@@ -165,6 +165,8 @@ impl App {
     /// A failed call: the catalogue title of the action, Core's message as the headline, the
     /// code behind a disclosure.
     pub(super) fn fail(&mut self, action: &str, code: &str, message: &str) {
+        // A service older than this window says so in words a person can act on.
+        let message = super::cx::older_words(action, code).unwrap_or(message);
         let (text, detail) = super::notices::failure(action, code, message);
         let title = self.failure_title(action);
         self.notify_error(&title, &text, detail);
@@ -178,6 +180,43 @@ impl App {
     }
 
     pub(super) fn notify_error(&mut self, title: &str, text: &str, detail: Option<String>) {
+        self.record_error_notice(title, text, detail, false);
+    }
+
+    pub(super) fn agent_access_denied(&mut self, reason: &str) {
+        let (title, text, settings) = match reason {
+            "shared_mcp_off" => (
+                "Agent integration is off",
+                "Review shared access in Agent Settings, then retry the action.",
+                true,
+            ),
+            "pane_credential" => (
+                "Pane access is unavailable",
+                "Reconnect the agent from its Seyal pane, then retry the action.",
+                false,
+            ),
+            "connection_credential" => (
+                "Reconnect the agent tool",
+                "This connection needs a current grant. Reconnect, then retry the action.",
+                false,
+            ),
+            "outside_grant" => (
+                "Agent access denied",
+                "Check the tool reply for the target and its access limits. Try from a pane the agent can access.",
+                false,
+            ),
+            _ => return,
+        };
+        self.record_error_notice(title, text, None, settings);
+    }
+
+    fn record_error_notice(
+        &mut self,
+        title: &str,
+        text: &str,
+        detail: Option<String>,
+        agent_settings: bool,
+    ) {
         let id = self.notices.push_titled(
             super::notices::Level::Error,
             Some(title),
@@ -185,6 +224,9 @@ impl App {
             detail,
             Instant::now(),
         );
+        if agent_settings {
+            self.notices.offer_agent_settings(id);
+        }
         if self.toast_mode != super::notices::Mode::Off
             && self.notices.should_announce(id, Instant::now())
         {
@@ -250,8 +292,19 @@ impl App {
     /// Closing works like a document app: the last pane of a tab closes the tab, and closing the
     /// last tab closes the window. The service and its shells keep running either way.
     pub(super) fn after_action(&mut self, name: &str, value: &Value) {
+        if matches!(name, "agent.start" | "agent.start_preset")
+            && value["prompt"] == "queued"
+            && value["initial_prompt"]["status"] == "waiting"
+        {
+            self.confirm("Task is waiting for the agent to be ready.");
+            return;
+        }
         if name == update::ACTION {
             self.update_checked(value);
+            return;
+        }
+        if name == "agent.focus" && value.get("error").is_none() {
+            self.clear_run_detail_for_context_change();
             return;
         }
         // A new workspace starts with one terminal, like a new window would.
@@ -355,7 +408,8 @@ impl App {
                 Err(e) => self.fail("attention.jump", &e.code, &e.message),
             },
             Command::ToggleInbox => self.show_notifications(),
-            Command::ToggleConnections => self.toggle_connections(),
+            Command::ToggleConnections => self.cx_request(super::cx::View::Quick),
+            Command::OpenConnections => self.cx_request(super::cx::View::Manage),
             Command::CompactSidebar => self.compact_sidebar(),
             Command::ToggleSidebar => self.toggle_panel("sidebar"),
             Command::ToggleChanges => self.toggle_panel("changes"),
@@ -574,6 +628,9 @@ impl App {
     /// A left press while the link modifier is held: a click opens the link under it, a drag
     /// (with the move gesture) moves the pane. Which one it is is only known on release.
     pub(super) fn press_with_modifier(&mut self) {
+        if self.cx_press() {
+            return;
+        }
         let pointer = self.logical_pointer();
         if self.overlay != Overlay::None {
             return;
@@ -586,10 +643,10 @@ impl App {
         }
         let (x, y) = self.geometry().terminal_cell(&pane, point);
         let (session, pane_id) = (v.session.clone(), v.pane.clone());
-        self.pending_link = self.link_url_at(&session, x, y);
+        self.pending_link = self.link_at(&session, x, y);
         // The banner showed the address under the pointer a moment ago: a click that would open
         // a different one (the output changed in between) is not opened.
-        if let Some(url) = &self.pending_link
+        if let Some(super::links::Click::Target(url)) = &self.pending_link
             && !super::links::click_matches_hover(
                 self.hover_link.as_ref().map(|h| h.url.as_str()),
                 url,
@@ -604,8 +661,8 @@ impl App {
             self.pane_drag_moved = false;
             self.content_drag = true;
             self.drop_preview = None;
-        } else if let Some(url) = self.pending_link.take() {
-            self.activate_link(&url);
+        } else if let Some(link) = self.pending_link.take() {
+            self.activate_link_click(link);
         }
     }
 
@@ -613,7 +670,11 @@ impl App {
     pub(super) fn update_hover_link(&mut self) {
         let busy =
             self.pane_drag.is_some() || self.resize_drag.is_some() || self.selecting.is_some();
-        let found = if self.link_modifier_held() && self.overlay == Overlay::None && !busy {
+        let found = if self.link_modifier_held()
+            && self.overlay == Overlay::None
+            && !self.cx_open()
+            && !busy
+        {
             let point = self.logical_pointer();
             self.pane_at(point)
                 .filter(|(_, pane, p)| contains(pane.content, *p))
@@ -656,7 +717,7 @@ impl App {
                 self.force_dirty = true;
             }
         } else {
-            let target = (answer["source"] == "osc8")
+            let target = matches!(answer["kind"].as_str(), Some("osc8" | "markdown"))
                 .then(|| answer["url"].as_str().map(super::links::link_target))
                 .flatten();
             self.hover_link = Some(HoverLink {
@@ -670,7 +731,7 @@ impl App {
         }
     }
 
-    fn clear_hover_link(&mut self) {
+    pub(super) fn clear_hover_link(&mut self) {
         self.link_probe = None;
         if self.hover_link.take().is_some() {
             self.set_link_cursor(false);
@@ -688,12 +749,9 @@ impl App {
         }
     }
 
-    /// The valid link under a cell, if any (for opening it on release).
-    pub(super) fn link_url_at(&self, session: &str, x: u16, y: u16) -> Option<String> {
+    fn link_at(&self, session: &str, x: u16, y: u16) -> Option<super::links::Click> {
         let answer = self.call("session.link_at", json!({"session":session,"x":x,"y":y}));
-        (answer["valid"] == true)
-            .then(|| answer["url"].as_str().map(str::to_owned))
-            .flatten()
+        super::links::Click::from_reply(&answer)
     }
 
     /// Tab strip drag: follows the pointer and remembers the tab it is over.

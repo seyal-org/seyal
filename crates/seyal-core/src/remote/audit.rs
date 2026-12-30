@@ -61,6 +61,8 @@ pub(crate) fn recorded(m: &str) -> bool {
             | "forward.socket"
             | "forward.close"
             | "remote.open_session"
+            | "remote.open_typed"
+            | "remote.reopen_session"
             | "remote.exec"
             | "remote.read_file"
             | "remote.write_file"
@@ -90,6 +92,16 @@ fn text(p: &Value, k: &str) -> String {
 }
 
 /// The exact command, API method or transfer for one call, before masking.
+/// A record as it is read: one written before passwords were masked in it is masked now.
+fn masked_user_info(mut record: Value) -> Value {
+    for field in record.as_object_mut().into_iter().flatten() {
+        if let Some(text) = field.1.as_str() {
+            *field.1 = Value::String(crate::redact::mask_user_info(text));
+        }
+    }
+    record
+}
+
 fn command_of(m: &str, p: &Value, prof: Option<&super::profile::Profile>) -> String {
     match m {
         "host.exec" | "remote.exec" => text(p, "command"),
@@ -149,9 +161,11 @@ fn command_of(m: &str, p: &Value, prof: Option<&super::profile::Profile>) -> Str
         }
         "forward.socket" => format!("-L <private socket>:{}", text(p, "remote_socket")),
         "forward.close" => format!("cancel {}", text(p, "forward_id")),
-        "remote.open_session" => prof
+        "remote.open_session" | "remote.reopen_session" => prof
             .map(|x| super::ssh::pane_argv(x).join(" "))
             .unwrap_or_else(|| "interactive ssh session".into()),
+        // What was typed is never recorded from here: a call that ran records `typed_line`.
+        "remote.open_typed" => "interactive ssh session".into(),
         "remote.session" => crate::remote::session_argv(&text(p, "host"))
             .map(|a| a.join(" "))
             .unwrap_or_else(|_| "interactive ssh session".into()),
@@ -168,8 +182,54 @@ fn command_of(m: &str, p: &Value, prof: Option<&super::profile::Profile>) -> Str
     }
 }
 
-fn outcome_of(r: &CallResult) -> Value {
+/// The record of a typed line that ran: only what was read back from it, never its own words,
+/// so no option value or remote command can slip past masking.
+fn typed_line(line: &str) -> String {
+    let Ok(a) = super::ssh_text::parse(line) else {
+        return "interactive ssh session".into();
+    };
+    let base = |file: &str| {
+        Path::new(file)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    };
+    let mut words = vec!["ssh".to_owned()];
+    for (flag, value) in [
+        ("-p", a.port.map(|p| p.to_string())),
+        ("-J", a.jump.clone()),
+        ("-i", a.identity_file.as_deref().and_then(base)),
+        ("-F", a.config_file.as_deref().and_then(base)),
+    ] {
+        if let Some(value) = value {
+            words.extend([flag.to_owned(), value]);
+        }
+    }
+    words.push(match &a.user {
+        Some(user) => format!("{user}@{}", a.host),
+        None => a.host.clone(),
+    });
+    let line = super::ssh_text::masked(words.iter().map(String::as_str));
+    let more: Vec<&str> = [
+        (a.other_count > 0, "other options"),
+        (a.remote_command, "a remote command"),
+    ]
+    .into_iter()
+    .filter_map(|(present, what)| present.then_some(what))
+    .collect();
+    if more.is_empty() {
+        line
+    } else {
+        format!("{line} ({})", more.join(", "))
+    }
+}
+
+fn outcome_of(m: &str, r: &CallResult) -> Value {
     match r {
+        Ok(v) if m == "host.install_key" && v.get("status").is_none() => {
+            // This action returns when its pane is opened. The command's exit
+            // is not available at this call boundary.
+            json!({"started": true, "outcome_tracked": false})
+        }
         Ok(v) if v.get("status").is_some() => json!({"status": v["status"]}),
         Ok(_) => json!({"ok": true}),
         Err(e) if e.code == "outcome_uncertain" => json!({"uncertain": true, "error": e.code}),
@@ -358,6 +418,18 @@ impl Runtime {
                 .find(|x| x.id == id)
                 .map(|x| x.host_id.clone());
         }
+        if m == "remote.reopen_session" {
+            let pane = p["pane"].as_str()?;
+            let session = self
+                .model
+                .locked()
+                .panes
+                .iter()
+                .find(|x| x.id == pane)?
+                .session
+                .clone();
+            return self.remote_origin(&session);
+        }
         p["host_id"].as_str().map(str::to_string)
     }
 
@@ -377,7 +449,10 @@ impl Runtime {
         r: &CallResult,
         command: Option<String>,
     ) {
-        if !recorded_call(m, p) || (m == "host.install_key" && r.is_err()) {
+        // Going to a pane that runs it already started no ssh.
+        let went =
+            m == "remote.open_typed" && r.as_ref().is_ok_and(|v| v.get("existing").is_some());
+        if !recorded_call(m, p) || (m == "host.install_key" && r.is_err()) || went {
             // A refused install_key opened no pane and touched no host: nothing to record.
             return;
         }
@@ -387,6 +462,12 @@ impl Runtime {
         let prof = host.as_deref().and_then(|h| self.host(h).ok());
         let text = match (command, m, r) {
             (Some(command), _, _) => command,
+            // Read only for a call that ran: a refused one records no text and learns nothing
+            // about an id.
+            (None, "remote.open_typed", Ok(_)) if p["typed_id"].is_string() => {
+                self.typed_command(&text(p, "typed_id"))
+            }
+            (None, "remote.open_typed", Ok(_)) => typed_line(&text(p, "text")),
             // The command was built (and shown) by the action itself, with the key's fingerprint.
             (None, "host.install_key", Ok(v)) => {
                 v["command"].as_str().unwrap_or_default().to_string()
@@ -399,7 +480,7 @@ impl Runtime {
             "action": m,
             "caller": caller_of(),
             "command": command,
-            "outcome": outcome_of(r),
+            "outcome": outcome_of(m, r),
         });
         if let Some(h) = &host {
             // As given by the caller, so masked like the command: an unknown id is still recorded.
@@ -424,6 +505,11 @@ impl Runtime {
         }
         if let Some(t) = p["host"].as_str().filter(|_| m.starts_with("remote.")) {
             rec["host"] = json!(cut(&self.scrub_text(t), MAX_FIELD));
+        }
+        if let (true, Ok(v)) = (m == "remote.open_typed", r)
+            && let Some(display) = v["display"].as_str()
+        {
+            rec["host"] = json!(cut(&self.scrub_text(display), MAX_FIELD));
         }
         if let (true, Ok(v)) = (m == "host.install_key", r)
             && let Some(fp) = v["fingerprint"].as_str()
@@ -464,6 +550,19 @@ impl Runtime {
                 Some("person") => v["caller"]["kind"] == "person",
                 Some("agent") => v["caller"]["kind"] == "agent",
                 Some(g) => v["caller"]["grant"] == g || v["caller"]["approved_for"] == g,
+            })
+            .map(|mut v| {
+                // Before launch outcomes were recorded as {ok:true}. They
+                // describe the same launch-only call, not a completed install.
+                if v["action"] == "host.install_key"
+                    && v["outcome"]["ok"] == true
+                    && v["outcome"]["status"].is_null()
+                    && v["outcome"]["error"].is_null()
+                    && v["outcome"]["uncertain"] != true
+                {
+                    v["outcome"] = json!({"started": true, "outcome_tracked": false});
+                }
+                masked_user_info(v)
             })
             .collect();
         Ok((picked, damaged))
@@ -537,6 +636,24 @@ mod tests {
 
     fn rec(t: u64) -> Value {
         json!({"time_ms": t, "action": "host.exec", "caller": {"kind": "person"}, "command": "x".repeat(100), "outcome": {"status": 0}})
+    }
+
+    #[test]
+    fn key_install_success_records_started_not_completed() {
+        let outcome = outcome_of(
+            "host.install_key",
+            &Ok(json!({"session": "s1", "pane": "p1"})),
+        );
+        assert_eq!(outcome, json!({"started": true, "outcome_tracked": false}));
+    }
+
+    #[test]
+    fn key_install_status_is_preserved_when_authoritatively_available() {
+        let outcome = outcome_of(
+            "host.install_key",
+            &Ok(json!({"status": 0, "session": "s1"})),
+        );
+        assert_eq!(outcome, json!({"status": 0}));
     }
 
     #[test]

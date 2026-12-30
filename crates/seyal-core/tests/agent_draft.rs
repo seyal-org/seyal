@@ -52,6 +52,7 @@ fn start(r: &Arc<Runtime>, name: &str, kind: &str, prompt: &str) {
                 l.trim_end().ends_with(['>', '❯', '»', '%'])
                     || l.contains("Open the PR")
                     || l.contains("Try \"how")
+                    || l.contains("Try\"how")
             })
             .then_some(())
     });
@@ -81,7 +82,7 @@ fn a_draft_is_kept_byte_for_byte_and_delivery_waits_until_it_is_sent() {
     let kinds = [
         ("one", "claude", "printf '> '"),
         ("two", "codex", "printf '> '"),
-        ("three", "gemini", "printf '❯ '"),
+        ("three", "gemini", "printf '> '"),
         ("four", "cust", "printf '» '"),
     ];
     ok(
@@ -160,6 +161,27 @@ fn a_dimmed_placeholder_or_suggestion_in_an_empty_box_is_not_a_draft() {
             screen(&r, n).contains("got: AUTOMATED").then_some(())
         });
     }
+}
+
+#[test]
+fn a_blank_cell_inside_a_plain_suggestion_is_not_a_draft() {
+    let r = Runtime::new();
+    // CSI cursor-forward leaves a real blank cell between `Try` and the quote. A plain cursor
+    // placement then puts the visible cursor at the start of this suggested text.
+    start(
+        &r,
+        "gap",
+        "claude",
+        "printf '❯ Try\\033[1C\"how do I log\"\\033[1;1H'",
+    );
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "gap"}))["person_draft"],
+        false
+    );
+    prompt(&r, "gap", "AUTOMATED").expect("a spaced suggestion is a placeholder");
+    until("delivered", || {
+        screen(&r, "gap").contains("got: AUTOMATED").then_some(())
+    });
 }
 
 #[test]
@@ -254,8 +276,12 @@ fn the_screen_decides_where_it_can_read_and_keys_that_do_not_type_change_nothing
     prompt(&r, "esc", "AUTOMATED").expect("keys that type nothing leave no draft");
     // A draft that merely contains the placeholder words is a draft.
     start(&r, "tryq", "claude", "printf '> '");
-    person_types(&r, "tryq", "fix it, try \"cargo test -p x\"");
+    person_types(&r, "tryq", "Try \"cargo test -p x\"");
     past_grace();
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "tryq"}))["person_draft"],
+        true
+    );
     assert_eq!(prompt(&r, "tryq", "AUTOMATED").unwrap_err(), "person_draft");
     // A hidden cursor: the input line is still read from its text.
     start(&r, "hidden", "gemini", "printf '\\033[?25l> '");
@@ -464,6 +490,42 @@ fn an_answer_refuses_when_the_screen_shows_a_draft_the_dialog_is_not() {
     assert_eq!(e.code, "person_draft", "{}", e.message);
 }
 
+#[test]
+fn an_answer_preserves_unsent_placeholder_text_when_the_cursor_is_home() {
+    let r = Runtime::new();
+    start(
+        &r,
+        "gapped-dlg",
+        "claude",
+        "stty -echo; printf 'Do you want to proceed?\\n> Try\\033[1C\"how do I log\"\\r'",
+    );
+    until("blocked", || {
+        (ok(&r, "agent.get", json!({"agent": "gapped-dlg"}))["state"] == "blocked").then_some(())
+    });
+    let sid = session(&r, "gapped-dlg");
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session": sid, "text": "Try \"how do I log\""}),
+    );
+    past_grace();
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "gapped-dlg"}))["person_draft"],
+        true
+    );
+    let fp = ok(&r, "agent.blocked", json!({"agent": "gapped-dlg"}))["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let error = r
+        .call(
+            "agent.answer",
+            json!({"agent":"gapped-dlg", "fingerprint":fp, "choice":"deny"}),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "person_draft", "{error:?}");
+}
+
 /// The approval route's input gate and the draft guard stand side by side: an open prompt is
 /// refused as `denied` (waiting on an approval prompt), a draft as `person_draft`, and an
 /// approver is refused by neither for the prompt.
@@ -516,7 +578,7 @@ fn the_approval_gate_and_the_draft_guard_refuse_for_their_own_reasons() {
     child(
         &mut orch,
         "asking",
-        "gemini",
+        "opencode",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     child(
@@ -570,4 +632,90 @@ fn the_approval_gate_and_the_draft_guard_refuse_for_their_own_reasons() {
         true
     );
     let _ = common::remove_own(&dir);
+}
+
+#[test]
+fn agent_paste_delay_allows_enter_without_merging_person_input() {
+    let python = std::process::Command::new("python3")
+        .arg("--version")
+        .output();
+    if !python.is_ok_and(|output| output.status.success()) {
+        common::skipped("python3 is not installed");
+        return;
+    }
+    let r = Runtime::new();
+    let fixture = r#"
+import os, time, tty
+tty.setraw(0)
+os.write(1, b"\x1b[?2004h> ")
+data = bytearray()
+finished = None
+phase = "paste"
+while True:
+    for byte in os.read(0, 4096):
+        if phase == "paste":
+            data.append(byte)
+            if data.endswith(b"\x1b[201~"):
+                finished = time.monotonic()
+                phase = "enter"
+                os.write(1, b"\r\nPaste read\r\n")
+        elif phase == "enter":
+            if byte != 13:
+                os.write(1, b"\r\nMixed input\r\n")
+            elif time.monotonic() - finished < .04:
+                os.write(1, b"\r\nEnter ignored\r\n")
+            elif data == b"\x1b[200~AUTOMATION\x1b[201~":
+                os.write(1, b"\r\nPrompt accepted\r\n")
+            phase = "human"
+        else:
+            os.write(1, bytes([byte]))
+"#;
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"delayed","kind":"gemini","argv":["python3","-c",fixture]}),
+    );
+    until("fixture prompt", || {
+        screen(&r, "delayed").contains('>').then_some(())
+    });
+    prompt(&r, "delayed", "AUTOMATION").unwrap();
+    let session = session(&r, "delayed");
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session":session,"text":"PERSON"}),
+    );
+    let seen = until("submit and following input", || {
+        let output = screen(&r, "delayed");
+        (output.contains("PERSON") || output.contains("Mixed input")).then_some(output)
+    });
+    assert!(seen.contains("Prompt accepted"), "{seen}");
+    assert!(
+        !seen.contains("Enter ignored") && !seen.contains("Mixed input"),
+        "{seen}"
+    );
+}
+
+#[test]
+fn a_prompt_left_in_the_composer_does_not_count_as_activity() {
+    let r = Runtime::new();
+    let script = "printf '> '; while IFS= read -r _; do printf '> Pasted text'; done";
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"stalled","kind":"generic","argv":["/bin/sh","-c",script]}),
+    );
+    until("fixture prompt", || {
+        screen(&r, "stalled").contains('>').then_some(())
+    });
+    ok(
+        &r,
+        "agent.prompt",
+        json!({"agent":"stalled","text":"AUTOMATION"}),
+    );
+    let view = until("pending composer", || {
+        let view = ok(&r, "agent.get", json!({"agent":"stalled"}));
+        (view["submission_input_pending"] == true).then_some(view)
+    });
+    assert_eq!(view["submission_settled"], false, "{view}");
 }

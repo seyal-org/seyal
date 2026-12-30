@@ -15,7 +15,7 @@ In release 2026.12.16, `settings.set` requires the `approve` scope for `mcp.gran
 
 In release 2026.12.16, a shared CLI reset of `mcp.grant` turns access off and can immediately stop work owned by the shared grant. The development branch checks the `approve` scope for resets of consent settings, adds `timeline.*` to the protected keys, and holds changes from the config file for your approval. A shared CLI reset of `mcp.grant` enables access on that branch. (**Not in release 2026.12.16** applies to the development rules.) See [resetting preferences](/configure/customize/#reset).
 
-When the configuration file asks for a different value, Seyal keeps the approved value and raises a request. Choose **Allow once** when the [approval card](/terminal/notifications/#answer-a-request-or-approval) offers it to apply and save the new value, or **Don't allow** to keep the approved value. You can also answer from the CLI using the request ID. After a denial, Seyal waits for the file to ask for a different value. `config.issues` and the `config check` command list held changes. (**Not in release 2026.12.16**)
+When the configuration file asks for a different value, Seyal keeps the approved value and raises a request. Choose **Allow once** when the [approval card](/terminal/notifications/#answer-a-request-or-approval) offers it to apply and save the new value, or **Don't allow** to keep the approved value. You can also answer from the CLI using the request ID. After a denial, Seyal waits for the file to ask for a different value. `config.issues` and the `config check` command list held changes. A held row in `config.issues` includes the `request` ID while a request is open. During the pause before Seyal can ask again, the row omits that field. (**Not in release 2026.12.16**)
 
 Seyal keeps approved values in its settings store across upgrades. If the store is missing or damaged, most consent settings use their defaults. For `mcp.grant`, surviving state such as a saved layout identifies an existing installation, so the grant starts off. A file value can prompt for approval only if it differs from the effective approved value. To approve it without the window, run `seyal --ctl request.list`, then `seyal --ctl request.answer '{"id":"<id from the list>","approve":true}'`. After a denial, a different file value is listed as held and Seyal asks at most once every 10 minutes per setting. (**Not in release 2026.12.16**)
 
@@ -23,7 +23,7 @@ Seyal keeps approved values in its settings store across upgrades. If the store 
 
 Without a valid token, a program identified as running inside a pane gets read and input scope restricted to its own session and pane. A program that a pane's shell left running, for example with `nohup`, keeps those limits after the shell exits or the pane is closed, until the program exits. A tokenless program identified inside a managed job gets read scope only. While panes or jobs are open, or such a program is still running, a tokenless program Seyal cannot identify, for example one whose parent has already exited, is limited to read scope. After successful authentication, the token's granted scopes and targets apply instead; an origin-restricted connection cannot use `approve`. (Not in release 2026.12.16)
 
-Tools started inside an ordinary pane, such as an MCP server for an agent, must keep the pane's environment. A pane's shell is given `SEYAL_PANE_TOKEN` (the credential), `SEYAL_PANE`, `SEYAL_SESSION` and `SEYAL_CLI`, but not the socket path: `seyalctl` and `seyal-mcp` find the socket themselves (from `SEYAL_SOCKET` if it is set, otherwise from the usual per-user locations), so the token is what must be inherited. A resumed session gets the current `SEYAL_SESSION` and `SEYAL_CLI` but no token or stale pane identity; a saved-host SSH pane gets no Seyal runtime variables. If a tool starts with a cleaned environment and has no token, it holds only the tokenless pane limits, and the answer says so. If you run a command that needs more, for example a `settings.set` call, from a Seyal pane, the answer tells you to run it from a terminal outside Seyal or make the change in the Seyal window. Start Seyal from Finder, the Dock or a terminal outside Seyal: a Seyal window started from inside a Seyal pane is treated like any other program in that pane and cannot change these settings. (Not in release 2026.12.16)
+Tools started inside an ordinary pane, such as an MCP server for an agent, must keep the pane's environment. A pane's shell receives `SEYAL_PANE_TOKEN` for access and `SEYAL_PANE_ROUTE` to find its service. The CLI and MCP adapter use that route for both default and named sessions, including when the service uses a custom socket directory. They stop if they cannot verify the pane's service. The pane environment contains a reference to the private route descriptor and keeps the underlying socket path out of the environment. A resumed session gets the route to its runtime and the current `SEYAL_SESSION` and `SEYAL_CLI`. It has no pane token or stale pane identity; a saved-host SSH pane gets no Seyal runtime variables. If a command from a Seyal pane is denied, for example a `settings.set` call, the message explains what was refused and suggests running it from a terminal outside Seyal or making the change in the Seyal window. If the pane command connected without authenticating, the message also reminds tool authors to preserve `SEYAL_PANE_TOKEN`. Start Seyal from Finder, the Dock or a terminal outside Seyal: a Seyal window started from inside a Seyal pane is treated like any other program in that pane and cannot change these settings. (Not in release 2026.12.16)
 
 `token.list` can contain up to 256 authenticatable grants, including pane credentials. It also retains up to 256 inactive history rows through the expiry grace period and keeps ambiguous legacy rows separately for inspection. (**Not in release 2026.12.16**)
 
@@ -31,24 +31,26 @@ Key bindings run with your own authority when you press the key, so only you can
 
 ## What Seyal runs on your machines
 
-Seyal runs nothing on a remote machine unless you, or an agent you granted access to that host, ask for it. Typing `ssh` in a pane, saving a host, opening or refreshing the Connections popover, checking a connection's state and restoring a layout run no remote command. A saved-host pane opens only your interactive login shell, and the remote shell history holds only what you type. Seyal installs nothing remotely and never changes remote files or shell startup files on its own. (**Not in release 2026.12.16**)
+Seyal runs nothing on a remote machine unless you, or an agent you granted access to that host, ask for it. Typing `ssh` in a pane, saving a host, opening or searching Quick Connect or Connections, checking a connection's state and restoring a layout run no remote command. A saved-host pane opens only your interactive login shell, and the remote shell history holds only what you type. Seyal installs nothing remotely and never changes remote files or shell startup files on its own. (**Not in release 2026.12.16**)
 
 The first table lists each action that can touch a remote machine and exactly what it runs there. "No command" means the action opens or closes the connection, or asks your local ssh client for a forward or the connection's state: it runs no command, though a sign-in and a forward request can appear in the remote's ssh log. The second table lists actions that reach a host only by calling one of the first table's actions. (**Not in release 2026.12.16**)
 
 <!-- remote-commands:begin -->
 | Action | On the remote | Command | When |
 |---|---|---|---|
-| `host.connect` | no command | `ssh <base> -O check -- <dest>` | managed profile: is the connection already up |
+| `host.connect` | no command | `ssh -F /dev/null <base> -O check -- <dest>` | managed profile: is the connection already up |
 | `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=900 -N -f -- <dest>` | managed profile |
 | `host.connect` | no command | `ssh <user-base> -O check -- <dest>` | unmanaged profile: is your own ssh connection sharing (ControlMaster) already up for it |
 | `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=5 -N -f -- <dest>, then ssh <base> -O exit -- <dest>` | unmanaged profile otherwise: a sign-in test on a private, temporary control path |
 | `host.connect` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | managed profile: each saved forward rule marked auto_start that is not open yet; the ssh control connection only |
-| `host.status` | no command | `ssh <base> -O check -- <dest>` | managed profile marked connected; forward.list and forward.rule_list run the same check for each such host with an open forward |
+| `host.status` | no command | `ssh -F /dev/null <base> -O check -- <dest>` | managed profile marked connected; forward.list and forward.rule_list run the same check for each such host with an open forward |
 | `host.disconnect` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | each open forward; also host.remove, a connection change by host.edit and revoking the grant that owns the connection |
 | `host.disconnect` | no command | `ssh <base> -O exit -- <dest>` | managed profile; also host.remove, a connection change by host.edit, revoking the owning grant and Seyal shutting down |
 | `forward.open` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | also for a saved rule (rule_id); the ssh control connection only |
 | `forward.socket` | no command | `ssh -F /dev/null <base> -O forward -L <local socket>:<remote socket> -- <dest>` |  |
 | `forward.close` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket), and after a forward request that timed out |
+| `host.check` | no command | `ssh -F /dev/null <base> -O check -- <dest> (unmanaged: <user-base>)` | first: is a shared connection already open, so that the run would check nothing anew |
+| `host.check` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | then: your local StrictHostKeyChecking for the host; connects to nothing |
 | `host.check` | runs this command | `uname -sm 2>/dev/null; echo @; command -v seyalctl 2>/dev/null; echo @; command -v seyald 2>/dev/null` |  |
 | `host.check` | runs this command | `seyalctl core.info '{}'` | only when the probe found seyalctl and seyald |
 | `host.exec` | runs this command | `<command>` | exactly the command given |
@@ -67,9 +69,12 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `host.copy_from` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify |
 | `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
 | `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `remote.open_typed` | interactive login shell | `ssh <your words>` | the ssh command line the person typed or pasted, run in a pane; nothing is added, and only a leading `~/` of a `-F` or `-E` file is written out in full. With typed_id: `ssh [-p <port>] [-l <user>] [-i <identity>] [-F <file>] [-J <jump>] [-o HostName=<name>] -- <host>`, from the fields kept of a remembered typed host |
+| `remote.reopen_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` | Reconnect: the saved host of the pane, again in that pane |
 | `host.install_key` | interactive login shell | `ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>` | only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there |
 | `host.install_key` | runs this command | `sh -c '<install script>' seyal '<public key line>'` | only with confirm:true and when ssh-copy-id is not found; run through ssh -tt (as remote.open_session) in a pane; the script creates ~/.ssh (mode 700), appends the key line unless it is already there and sets ~/.ssh/authorized_keys to mode 600 |
 | `sshkey.list` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run) |
+| `host.known_hosts_path` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | one local evaluation of your ssh config, to say which known_hosts file the host uses; connects to nothing (`Match exec` commands in your config still run) |
 | `remote.session` | interactive login shell | `ssh -tt -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o ServerAliveInterval=15 -- <host>` |  |
 | `remote.exec` | runs this command | `<command>` | exactly the command given, over `<direct>` |
 | `remote.read_file` | runs this command | `head -c 8388609 -- '<path>'` | over `<direct>` |
@@ -100,9 +105,10 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `<user-base>` | `<base>` without `-o ControlPath`: your ssh config's own ControlPath applies |
 | `<dest>` | `[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config |
 | `<alias>` | a `Host` name from your ssh config |
-| `<file>` | the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead) |
+| `<your words>` | the words you typed or pasted after `ssh`, in order, with a leading `~/` of a `-F` or `-E` file written out in full |
+| `<file>` | the ssh config an imported host came from, when it is not your default one (the forward and control-check rows use `-F /dev/null` instead) |
 | `<host>` | the destination given to the action |
-| `<part>` | the partial upload, `<remote_path>.seyal-part` |
+| `<part>` | the partial upload beside the remote path with a channel-specific suffix |
 | `<direct>` | `ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>` |
 | `<sha256>` | `{ sha256sum 2>/dev/null \|\| shasum -a 256 2>/dev/null; } \| cut -d' ' -f1` |
 <!-- remote-commands:end -->
@@ -119,7 +125,7 @@ On the development branch, panes and hosts with a protected environment label (o
 
 ## Agent access to hosts and contexts
 
-On the development branch, a grant can name the saved hosts and Kubernetes contexts an agent may reach, and the kinds of action it may run there: `exec`, `open_pane`, `forward`, `copy`, `kube.read`, `kube.exec` and `protected`. A grant with no list allows every kind, as grants did before. Anything else is refused with `missing_scope`, naming what the grant lacks, and you can approve that one call when the agent asks. Revoking a grant closes the port forwards it opened at once; panes it opened on a host or context stay open unless you turn on `connections.revoke_close_panes`. The Connections popover lists the agents that reach each host, with a Revoke button. (**Not in release 2026.12.16**)
+On the development branch, a grant can name the saved hosts and Kubernetes contexts an agent may reach, and the kinds of action it may run there: `exec`, `open_pane`, `forward`, `copy`, `kube.read`, `kube.exec` and `protected`. A grant with no list allows every kind, as grants did before. Anything else is refused with `missing_scope`, naming what the grant lacks, and you can approve that one call when the agent asks. Revoking a grant closes the port forwards it opened at once; panes it opened on a host or context stay open unless you turn on `connections.revoke_close_panes`. A command it is already running on a host with `host.exec` or `remote.exec` is not stopped. The Connections view lists the agents that reach each host, on its **Agent Access** page and in a host's **Agents** tab, with a **Stop Access** button. (**Not in release 2026.12.16**)
 
 ## Where these checks apply
 

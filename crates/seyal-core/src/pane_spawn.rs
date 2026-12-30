@@ -90,6 +90,47 @@ thread_local! {
     static ORIGIN: RefCell<Option<Origin>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    static ACP_TASK_PERMIT: RefCell<Option<crate::agents::acp::managed::PaneTaskGrant>> = const { RefCell::new(None) };
+}
+
+fn with_acp_task_permit<T>(
+    permit: Option<crate::agents::acp::managed::PaneTaskGrant>,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Reset(Option<crate::agents::acp::managed::PaneTaskGrant>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ACP_TASK_PERMIT.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = ACP_TASK_PERMIT.with(|slot| slot.replace(permit));
+    let _reset = Reset(previous);
+    run()
+}
+
+pub(crate) fn current_acp_task_permit() -> Option<crate::agents::acp::managed::PaneTaskGrant> {
+    ACP_TASK_PERMIT.with(|slot| slot.borrow().clone())
+}
+
+pub(crate) fn bind_acp_task_id(task_id: &str) -> bool {
+    ACP_TASK_PERMIT.with(|slot| {
+        let mut current = slot.borrow_mut();
+        let Some(permit) = current.as_mut() else {
+            return false;
+        };
+        if permit.task_id.is_some() || task_id.is_empty() {
+            return false;
+        }
+        permit.task_id = Some(task_id.to_owned());
+        true
+    })
+}
+
+fn exact_one(items: Option<&[String]>, expected: &str) -> bool {
+    items.is_some_and(|items| items.len() == 1 && items[0] == expected)
+}
+
 /// What a call under the pane-spawn gate knows about the yes that covers it.
 #[derive(Default)]
 struct GateCall {
@@ -192,6 +233,11 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
+    /// Pane grants cannot survive without the live ancestry that bounds their use.
+    pub(crate) fn blocks_live_handoff(&self) -> bool {
+        !self.pending.is_empty() || self.children.values().any(|child| !child.closed)
+    }
+
     fn ancestors<'a>(&'a self, session: &'a str) -> impl Iterator<Item = &'a str> + 'a {
         std::iter::successors(Some(session), |id| {
             self.children.get(*id).map(|child| child.parent.as_str())
@@ -439,6 +485,144 @@ impl Runtime {
         Ok(true)
     }
 
+    fn pane_acp_task_permit(
+        &self,
+        caller: &Caller,
+        method: &str,
+        params: &Value,
+        origin: &Origin,
+    ) -> Option<crate::agents::acp::managed::PaneTaskGrant> {
+        if method != "agent.task"
+            || params["new"]["driver"] != "acp"
+            || !params["new"]["from"].is_null()
+            || !params["task"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+            || caller.trust != crate::access::Trust::Managed
+            || caller.approved_for.is_some()
+            || caller.remote_grant.is_some()
+            || caller.hosts.is_some()
+            || caller.kube_contexts.is_some()
+            || caller.families.is_some()
+            || caller.scopes.len() != 3
+            || !["read", "input", SPAWN_SCOPE]
+                .iter()
+                .all(|scope| caller.scopes.iter().any(|actual| actual == scope))
+            || !exact_one(caller.sessions.as_deref(), &origin.session)
+            || !exact_one(caller.panes.as_deref(), &origin.pane)
+        {
+            return None;
+        }
+        let token_id = caller.token.as_deref()?;
+        let kind = params["new"]["kind"].as_str()?.to_owned();
+        let cwd = params["new"]["cwd"].as_str()?;
+        let cwd = std::path::Path::new(cwd);
+        if !cwd.is_absolute() || !cwd.is_dir() {
+            return None;
+        }
+        let cwd = std::fs::canonicalize(cwd)
+            .ok()?
+            .to_string_lossy()
+            .into_owned();
+
+        // The parent identity and the pane credential are checked together in the normal agents
+        // to tokens lock order. A caller-authored caller object is never enough.
+        let agents = self.agents.locked();
+        let mut parents = agents.values().filter(|agent| {
+            agent.session == origin.session && agent.pane.as_deref() == Some(&origin.pane)
+        });
+        let parent = parents.next()?;
+        if parents.next().is_some() || !parent.run.valid() {
+            return None;
+        }
+        let tokens = self.tokens();
+        let grant = tokens.items.iter().find(|grant| grant.id == token_id)?;
+        if !crate::agents::acp::managed::pane_token_matches(
+            grant,
+            token_id,
+            &origin.session,
+            &origin.pane,
+        ) {
+            return None;
+        }
+        Some(crate::agents::acp::managed::PaneTaskGrant {
+            token_id: token_id.to_owned(),
+            pane: origin.pane.clone(),
+            session: origin.session.clone(),
+            parent: parent.name.clone(),
+            parent_run: parent.run.id.clone(),
+            kind,
+            cwd,
+            child_name: params["new"]["name"].as_str().map(str::to_owned),
+            task_id: None,
+        })
+    }
+
+    /// Recheck a private permit immediately before an ACP launch or delivery. The token table,
+    /// exact parent occupancy, launch identity and checkout must still match their admission
+    /// values; a stale or replaced name never inherits this permit.
+    pub(crate) fn validate_pane_acp_task_permit(
+        &self,
+        permit: &crate::agents::acp::managed::PaneTaskGrant,
+        params: &Value,
+        require_task: bool,
+    ) -> bool {
+        if permit.task_id.is_none() == require_task
+            || params["kind"].as_str() != Some(permit.kind.as_str())
+            || params["parent"]
+                .as_str()
+                .is_some_and(|parent| parent != permit.parent)
+            || params["name"].as_str().is_some_and(|name| {
+                permit
+                    .child_name
+                    .as_deref()
+                    .is_some_and(|expected| expected != name)
+            })
+            || require_task
+                && (params["parent"].as_str() != Some(permit.parent.as_str())
+                    || permit
+                        .child_name
+                        .as_deref()
+                        .is_some_and(|name| params["name"].as_str() != Some(name)))
+        {
+            return false;
+        }
+        let Some(cwd) = params["cwd"].as_str() else {
+            return false;
+        };
+        let Ok(canonical) = std::fs::canonicalize(cwd) else {
+            return false;
+        };
+        if canonical.to_string_lossy() != permit.cwd {
+            return false;
+        }
+        let Some(current_token) = Self::grant_token() else {
+            return false;
+        };
+        if current_token != permit.token_id {
+            return false;
+        }
+        let agents = self.agents.locked();
+        let Some(parent) = agents.get(&permit.parent) else {
+            return false;
+        };
+        if parent.session != permit.session
+            || parent.run.id != permit.parent_run
+            || parent.pane.as_deref() != Some(permit.pane.as_str())
+        {
+            return false;
+        }
+        let tokens = self.tokens();
+        tokens.items.iter().any(|grant| {
+            crate::agents::acp::managed::pane_token_matches(
+                grant,
+                &permit.token_id,
+                &permit.session,
+                &permit.pane,
+            )
+        })
+    }
+
     pub(crate) fn invoke_pane_spawn(
         self: &Arc<Self>,
         caller: &Caller,
@@ -446,6 +630,8 @@ impl Runtime {
         p: Value,
         approved: bool,
     ) -> CallResult {
+        crate::schema::validate_call(method, &p)
+            .map_err(|message| err("invalid_params", message))?;
         self.gate(caller, method, &p)?;
         let (pane, session) = crate::access::spawn_source(caller)
             .ok_or_else(|| err("denied", "pane spawning requires a pane token"))?;
@@ -493,6 +679,7 @@ impl Runtime {
             }
         }
         drop(serial);
+        let acp_permit = self.pane_acp_task_permit(caller, method, &p, &origin);
         // Record the occupant before running the authorized launch. Identifying the creator
         // during a later Activity refresh would give new occupants credit for older panes.
         let creator = self
@@ -505,7 +692,9 @@ impl Runtime {
             creator.or_else(|| self.pane_tree.locked().activity_creator(session).cloned());
         // A call a person's yes covered is not asked about again by what it does inside.
         let approved_call = ApprovedCall::set(approved || consumed.is_some(), consumed);
-        let result = with_origin(&self.pane_tree, origin, || self.call(method, p));
+        let result = with_origin(&self.pane_tree, origin, || {
+            with_acp_task_permit(acp_permit, || self.call(method, p))
+        });
         // Any early failure before a program started (a refusal, a bad parameter, a taken name, a
         // failed fork) gives the person's yes back: they are not asked twice for nothing.
         if result.is_err()
@@ -650,16 +839,57 @@ mod tests {
                 },
             );
         };
+        assert!(!tree.locked().blocks_live_handoff());
         tree.locked().reserve("root");
+        assert!(
+            tree.locked().blocks_live_handoff(),
+            "reservation alone blocks transfer"
+        );
         spawn("root", "first");
+        assert!(
+            tree.locked().blocks_live_handoff(),
+            "the surviving child needs ancestry"
+        );
         tree.locked().reserve("first");
         tree.locked().end("first");
         assert!(tree.locked().limited("root", 1, 2));
         spawn("first", "second");
-        let tree = tree.locked();
+        let mut tree = tree.locked();
         assert!(tree.owns("root", "second"));
         assert!(!tree.owns("first", "second"));
         assert!(tree.limited("second", 4, 2));
+        assert!(tree.blocks_live_handoff());
+        tree.end("second");
+        assert!(!tree.blocks_live_handoff());
+    }
+
+    #[test]
+    fn a_headless_child_consumes_its_spawn_reservation_and_ends_cleanly() {
+        let tree = crate::lockrank::Ranked::new(
+            crate::lockrank::rank::PANE_TREE,
+            "pane_tree",
+            Tree::default(),
+        );
+        tree.locked().reserve("lead-session");
+        with_origin(
+            &tree,
+            Origin {
+                pane: "lead-pane".into(),
+                session: "lead-session".into(),
+                reserved: true,
+                activity_creator: None,
+            },
+            || tree.locked().record("headless-acp-session", None),
+        );
+        assert!(tree.locked().owns("lead-session", "headless-acp-session"));
+        assert!(
+            tree.locked().children["headless-acp-session"]
+                .pane
+                .is_none()
+        );
+        tree.locked().end("headless-acp-session");
+        assert!(!tree.locked().owns("lead-session", "headless-acp-session"));
+        assert!(!tree.locked().blocks_live_handoff());
     }
 
     #[test]

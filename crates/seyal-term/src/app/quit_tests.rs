@@ -101,6 +101,113 @@ fn closing_and_quitting_with_only_idle_shells_keep_them_running_quietly() {
     assert_eq!(stops.load(Ordering::SeqCst), 0, "quitting keeps the shells");
 }
 
+#[test]
+fn ignored_background_work_still_opens_the_quit_dialog() {
+    let (mut app, stops) = app_with(0, 1, None);
+    let session = app.call("layout.get", json!({}))["model"]["panes"][0]["session"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+    app.call(
+        "settings.set",
+        json!({"key":"activity.ignore","value":"sleep"}),
+    );
+    app.call(
+        "session.type_text",
+        json!({"session":session,"text":"sleep 30 &\n"}),
+    );
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call("session.running", json!({"include_ignored":true}))["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        assert!(Instant::now() < end, "the ignored process never started");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        app.call("session.running", json!({}))["items"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "the public running view keeps its filter"
+    );
+
+    app.request_quit(quit::Verb::Quit);
+    assert!(
+        app.overlay == Overlay::Quit,
+        "quit must ask before stopping work"
+    );
+    assert!(app.quit.is_some());
+    assert_eq!(
+        stops.load(Ordering::SeqCst),
+        0,
+        "nothing stopped before a choice"
+    );
+}
+
+#[test]
+fn quit_with_unreadable_running_state_falls_back_to_explicit_stop_confirmation() {
+    let (mut app, stops) = app_with(0, 1, None);
+    app.fail_running_read = true;
+    app.request_quit(quit::Verb::Quit);
+    assert!(app.overlay == Overlay::Confirm);
+    assert!(app.confirm.is_some());
+    assert_eq!(
+        app.confirm.as_ref().map(|card| card.action.as_str()),
+        Some("app.quit_all"),
+        "the Core stop card must use the window's exit-completion action"
+    );
+    assert_eq!(
+        stops.load(Ordering::SeqCst),
+        0,
+        "nothing stops without a choice"
+    );
+}
+
+#[test]
+fn unreadable_running_state_accepts_through_quit_all_and_cancel_keeps_work() {
+    let (mut app, stops) = app_with(0, 1, None);
+    app.fail_running_read = true;
+    app.request_quit(quit::Verb::Quit);
+    for c in "discard".chars() {
+        press(
+            &mut app,
+            ModifiersState::empty(),
+            WinitKey::Character(c.to_string().into()),
+        );
+    }
+    assert!(
+        app.confirm
+            .as_ref()
+            .is_some_and(|card| card.accept_enabled()),
+        "the fallback keeps Core's typed confirmation"
+    );
+    assert_eq!(
+        app.confirm
+            .as_ref()
+            .expect("fallback card")
+            .accepted_params()["confirm"],
+        json!(true)
+    );
+    app.close_confirm(true);
+    assert!(app.confirm.is_none(), "accept closes the fallback card");
+    assert_eq!(
+        stops.load(Ordering::SeqCst),
+        1,
+        "accepting the Core stop card runs app.quit_all"
+    );
+
+    let (mut app, stops) = app_with(0, 1, None);
+    app.fail_running_read = true;
+    app.request_quit(quit::Verb::Quit);
+    named(&mut app, NamedKey::Escape);
+    assert_eq!(
+        stops.load(Ordering::SeqCst),
+        0,
+        "cancelling the fallback preserves the running shell"
+    );
+    assert!(!app.close_window, "cancel does not close the window");
+}
+
 /// The real key path: Super+Q with no dialog open reaches the dialog (macOS), and a key whose
 /// text differs from its base key (a dead-key or non-Latin layout) still counts.
 #[cfg(target_os = "macos")]
@@ -235,7 +342,10 @@ fn the_dialog_names_itself_to_a_screen_reader() {
     let (mut app, _) = app_with(1, 0, None);
     app.request_quit(quit::Verb::Quit);
     let dialog = app.quit.as_ref().expect("dialog");
-    assert_eq!(dialog.title(), "Quit Seyal?");
+    assert_eq!(
+        dialog.title(),
+        format!("Quit {}?", seyal_client::channel::APP_NAME)
+    );
     assert!(dialog.summary().contains("1 thing is running right now"));
 }
 

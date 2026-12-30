@@ -115,15 +115,28 @@ fn real_adapter(
     std::process::ChildStdin,
     std::io::BufReader<std::process::ChildStdout>,
 ) {
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_seyal-mcp"))
-        .env("SEYAL_SOCKET", socket)
+    real_adapter_with_token(socket, None)
+}
+
+fn real_adapter_with_token(
+    socket: &std::path::Path,
+    token: Option<&str>,
+) -> (
+    std::process::Child,
+    std::process::ChildStdin,
+    std::io::BufReader<std::process::ChildStdout>,
+) {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_seyal-mcp"));
+    cmd.env("SEYAL_SOCKET", socket)
         .env_remove("SEYAL_TOKEN")
         .env_remove("SEYAL_PANE_TOKEN")
         .env_remove("SEYAL_SCOPES")
         .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stdout(std::process::Stdio::piped());
+    if let Some(token) = token {
+        cmd.env("SEYAL_TOKEN", token);
+    }
+    let mut child = cmd.spawn().unwrap();
     let input = child.stdin.take().unwrap();
     let output = std::io::BufReader::new(child.stdout.take().unwrap());
     (child, input, output)
@@ -149,6 +162,294 @@ fn call_action(
 
 fn is_error(reply: &Value) -> bool {
     reply["result"]["isError"] == true
+}
+
+fn access_notice_daemon(
+    name: &str,
+) -> (
+    common::Daemon,
+    std::path::PathBuf,
+    seyal_core::client::Client,
+) {
+    use std::process::{Command, Stdio};
+
+    let dir = common::unique_dir(name);
+    let socket = dir.join("core.sock");
+    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(&socket)
+        .env("SEYAL_STATE_DIR", &dir)
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let daemon = common::Daemon {
+        child,
+        extra: vec![],
+    };
+    common::wait_ready(&socket);
+    let owner = seyal_core::client::Client::connect(&socket).unwrap();
+    (daemon, socket, owner)
+}
+
+fn access_notices(owner: &mut seyal_core::client::Client) -> Vec<Value> {
+    owner.call("events.poll", json!({"after": 0})).unwrap()["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "agent.access_denied")
+        .map(|event| event["data"].clone())
+        .collect()
+}
+
+#[test]
+fn agent_access_notice_is_for_actions_and_is_bounded_across_mcp_connections() {
+    let (mut daemon, socket, mut owner) = access_notice_daemon("agent-access-notice");
+    owner
+        .call("settings.set", json!({"key": "mcp.grant", "value": false}))
+        .unwrap();
+    for action in ["agent.list", "agent.start", "agent.start"] {
+        let (mut adapter, mut input, mut output) = real_adapter(&socket);
+        let reply = call_action(
+            &mut input,
+            &mut output,
+            1,
+            action,
+            json!({"kind": "never-start-this-agent"}),
+        );
+        assert!(is_error(&reply));
+        assert!(text(&reply).contains("mcp profile is off"), "{reply}");
+        drop(input);
+        assert!(adapter.wait().unwrap().success());
+        if action == "agent.list" {
+            assert!(access_notices(&mut owner).is_empty());
+        }
+    }
+    assert_eq!(
+        access_notices(&mut owner),
+        vec![json!({"reason": "shared_mcp_off"})]
+    );
+    owner.call("core.stop", json!({})).unwrap();
+    assert!(daemon.wait().unwrap().success());
+}
+
+#[test]
+fn an_external_mcp_token_refusal_offers_reconnect_once() {
+    let (mut daemon, socket, mut owner) = access_notice_daemon("agent-connection-access");
+    let token = owner
+        .call(
+            "token.issue",
+            json!({
+                "kind": "agent", "label": "expired connection fixture", "subject": "external-client",
+                "ttl_secs": 60, "scopes": ["control", "read"]
+            }),
+        )
+        .unwrap();
+    owner
+        .call("token.revoke", json!({"token_id": token["token_id"]}))
+        .unwrap();
+
+    let (mut adapter, mut input, mut output) =
+        real_adapter_with_token(&socket, token["token"].as_str());
+    let inventory = call_action(&mut input, &mut output, 1, "agent.list", json!({}));
+    assert!(is_error(&inventory), "{inventory}");
+    assert!(text(&inventory).contains("auth_failed"), "{inventory}");
+    assert_eq!(
+        access_notices(&mut owner),
+        vec![json!({"reason": "connection_credential"})]
+    );
+    let denied = call_action(&mut input, &mut output, 2, "agent.start", json!({}));
+    assert!(is_error(&denied), "{denied}");
+    assert!(text(&denied).contains("auth_failed"), "{denied}");
+    assert_eq!(
+        access_notices(&mut owner),
+        vec![json!({"reason": "connection_credential"})]
+    );
+    drop(input);
+    assert!(adapter.wait().unwrap().success());
+    owner.call("core.stop", json!({})).unwrap();
+    assert!(daemon.wait().unwrap().success());
+}
+
+#[test]
+fn a_pane_target_refusal_does_not_disclose_target_details_in_the_access_notice() {
+    use seyal_core::client::Client;
+
+    let (mut daemon, socket, mut owner) = access_notice_daemon("agent-access-target");
+    let mut pane = || {
+        owner
+            .call("pane.new", json!({"argv": ["/bin/sleep", "60"]}))
+            .unwrap()["pane"]
+            .clone()
+    };
+    let permitted = pane();
+    let unrelated = pane();
+    let grant = owner
+        .call(
+            "token.issue",
+            json!({
+                "kind": "agent", "label": "pane access test", "subject": "test-client",
+                "ttl_secs": 60, "scopes": ["control", "read"], "panes": [permitted]
+            }),
+        )
+        .unwrap();
+
+    let mut client = Client::connect(&socket).unwrap();
+    client
+        .call("core.auth", json!({"token": grant["token"]}))
+        .unwrap();
+    client
+        .call("pane.focus", json!({"pane": permitted}))
+        .unwrap();
+    let denied = client
+        .call("pane.focus", json!({"pane": unrelated}))
+        .unwrap_err();
+    assert!(denied.to_string().contains("denied"), "{denied}");
+    assert_eq!(
+        access_notices(&mut owner),
+        vec![json!({"reason": "outside_grant"})]
+    );
+    assert!(
+        access_notices(&mut client).is_empty(),
+        "the notice is for the owner, not the target-restricted caller"
+    );
+    drop(client);
+    owner.call("core.stop", json!({})).unwrap();
+    assert!(daemon.wait().unwrap().success());
+}
+
+#[test]
+fn registered_agent_placement_works_through_mcp_without_direct_pane_actions() {
+    use seyal_core::client::Client;
+    use std::process::{Command, Stdio};
+
+    let dir = common::unique_dir("mcp-placement");
+    let socket = dir.join("core.sock");
+    let launch_cwd = dir.join("agent-cwd");
+    std::fs::create_dir(&launch_cwd).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", dir.join("review-agent")).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(&socket)
+        .env("SEYAL_STATE_DIR", &dir)
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut daemon = common::Daemon {
+        child,
+        extra: vec![],
+    };
+    common::wait_ready(&socket);
+    let mut owner = Client::connect(&socket).unwrap();
+    owner
+        .call("settings.set", json!({"key":"mcp.grant", "value":true}))
+        .unwrap();
+    // A person registers a hermetic stand-in for Codex. Check its output to prove that the
+    // requested placement spawns the registered program in a real PTY.
+    let argv = [
+        "./review-agent",
+        "-c",
+        "printf 'ready: %s\\n' \"$SEYAL_AGENT_NAME\"; read line",
+    ];
+    let manifest = json!({"version":1, "kinds":{"codex":{"command":argv}}});
+    owner
+        .call("agent.manifest_load", json!({"json":manifest.to_string()}))
+        .unwrap();
+    let anchor = owner
+        .call(
+            "agent.start",
+            json!({"kind":"codex", "placement":"tab", "cwd":launch_cwd}),
+        )
+        .unwrap();
+    let mut issue = json!({"kind":"agent", "label":"review", "subject":"review",
+        "ttl_secs":600, "profile":"mcp"});
+    let preview = owner.call("token.issue", issue.clone()).unwrap();
+    issue["confirm"] = json!(true);
+    issue["digest"] = preview["digest"].clone();
+    let token = owner.call("token.issue", issue).unwrap();
+
+    for (profile, token) in [("shared", None), ("issued", Some(&token["token"]))] {
+        let (mut adapter, mut input, mut output) = real_adapter(&socket);
+        let mut call = |action, args| call_action(&mut input, &mut output, 1, action, args);
+        if let Some(token) = token {
+            let bound = call("core.auth", json!({"token":token}));
+            assert!(!is_error(&bound), "{bound}");
+        }
+        let before = owner.call("layout.get", json!({})).unwrap()["model"].clone();
+        let direct = call("pane.new", json!({"argv":argv}));
+        assert!(
+            text(&direct).contains("token.issue") && text(&direct).contains("reconnect"),
+            "{direct}"
+        );
+        let explicit = call(
+            "agent.start",
+            json!({"kind":"codex", "argv":argv,
+            "placement":"split", "anchor":anchor["pane"]}),
+        );
+        for denied in [&direct, &explicit] {
+            assert!(
+                is_error(denied) && text(denied).contains("pane.new"),
+                "{denied}"
+            );
+        }
+        assert_eq!(
+            owner.call("layout.get", json!({})).unwrap()["model"],
+            before
+        );
+
+        let started = ["split", "tab", "auto"].map(|placement| {
+            let reply = call(
+                "agent.start",
+                json!({"name":format!("{profile}-{placement}"),
+                "kind":"codex", "placement":placement, "anchor":anchor["pane"], "cwd":launch_cwd}),
+            );
+            (placement, reply)
+        });
+        assert!(
+            started.iter().all(|(_, reply)| !is_error(reply)),
+            "{profile}: {started:?}"
+        );
+        for (placement, reply) in started {
+            let agent: Value = serde_json::from_str(&text(&reply)).unwrap();
+            assert_ne!(agent["pane"], anchor["pane"], "{agent}");
+            assert!(agent["pane"].is_string(), "{agent}");
+            assert_eq!(
+                agent["tab"]["id"] == anchor["tab"]["id"],
+                placement != "tab",
+                "{agent}"
+            );
+            let layout = call("layout.get", json!({}));
+            assert!(!is_error(&layout), "{layout}");
+            let layout: Value = serde_json::from_str(&text(&layout)).unwrap();
+            let tab_id = agent["tab"]["id"].as_str().unwrap();
+            let tiles = layout["rects"][tab_id].as_array().expect("tab in layout");
+            assert!(
+                tiles.iter().any(|tile| tile["pane"] == agent["pane"]),
+                "{tiles:?}"
+            );
+
+            let name = agent["agent"].as_str().unwrap();
+            let marker = format!("ready: {name}");
+            let ready = call(
+                "session.wait",
+                json!({"session":agent["session"], "contains":marker, "timeout_ms":5000}),
+            );
+            assert!(!is_error(&ready), "{ready}");
+            let ready: Value = serde_json::from_str(&text(&ready)).unwrap();
+            assert_eq!(ready["matched"], true, "{ready}");
+            let read = call("agent.read", json!({"agent": name}));
+            assert!(!is_error(&read), "{read}");
+            let read: Value = serde_json::from_str(&text(&read)).unwrap();
+            assert!(read["text"].as_str().unwrap().contains(&marker), "{read}");
+
+            let closed = call("agent.close", json!({"agent": name, "confirm":true}));
+            assert!(!is_error(&closed), "{closed}");
+        }
+
+        drop(input);
+        assert!(adapter.wait().unwrap().success());
+    }
+    owner.call("core.stop", json!({})).unwrap();
+    assert!(daemon.wait().unwrap().success());
 }
 
 #[test]
@@ -1015,6 +1316,16 @@ fn an_input_only_in_band_token_can_run_a_command_on_a_wait_lane() {
 /// The adapter and the service use one rule, so a cancel that waits for its effect needs a lane.
 #[test]
 fn a_list_and_an_immediate_cancel_are_answered_while_agent_waits_hold_every_lane() {
+    exercise_quick_calls(1);
+}
+
+#[test]
+#[ignore = "measures real MCP stdio round trips with every wait lane held"]
+fn quick_call_latency_with_all_wait_lanes_occupied() {
+    exercise_quick_calls(100);
+}
+
+fn exercise_quick_calls(samples: usize) {
     use seyal_core::{limits::Gauges, mcp::MAX_IN_FLIGHT, runtime::Runtime, server};
 
     let rt = Runtime::new();
@@ -1052,8 +1363,27 @@ fn a_list_and_an_immediate_cancel_are_answered_while_agent_waits_hold_every_lane
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    let list = call_action(&mut input, &mut output, 1, "agent.list", json!({}));
-    assert!(!is_error(&list), "{list}");
+    let mut latencies = Vec::with_capacity(samples);
+    for i in 0..samples {
+        let at = Instant::now();
+        let list = call_action(
+            &mut input,
+            &mut output,
+            1_000 + i as u64,
+            "agent.list",
+            json!({}),
+        );
+        latencies.push(at.elapsed());
+        assert!(!is_error(&list), "{list}");
+        assert_eq!(gauges.in_flight().1, MAX_IN_FLIGHT, "a wait ended early");
+    }
+    if samples == 100 {
+        latencies.sort();
+        eprintln!(
+            "MCP agent.list: {samples} samples, {MAX_IN_FLIGHT} active waits, p50 {:?}, p99 {:?}, max {:?}",
+            latencies[49], latencies[98], latencies[99]
+        );
+    }
     // Waiting to see the cancel take effect is a wait: every lane is taken.
     let waiting = call_action(
         &mut input,

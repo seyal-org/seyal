@@ -8,7 +8,52 @@ display = "Copilot"
 order = 8
 
 [detect]
+process_names = ["copilot", "copilot-darwin-arm64", "copilot-darwin-x64", "copilot-linux-arm64", "copilot-linux-x64"]
+identify = ["copilot v"]
+drop_rules = ["*"]
+
+[[detect.rules]]
+id = "folder-trust"
+state = "blocked"
+tail = 9
+contains = ["do you trust the files in this folder?", "yes, and remember this folder for future sessions"]
+
+# Only the highlighted one-time choice is safe to answer with Enter.
+[[detect.rules]]
+id = "command-allow-once"
+state = "blocked"
+tail = 8
+contains = ["do you want to run this command?", "│ ❯ 1. yes", "│   2. yes, and don't ask again", "│   3. no, and tell copilot"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "command-confirmation"
+state = "blocked"
+tail = 8
+contains = ["do you want to run this command?", "no, and tell copilot"]
+
+[[detect.rules]]
+id = "working"
+state = "working"
+tail = 4
+contains = ["working ctrl+c interrupt"]
+
+[[detect.rules]]
+id = "composer"
+state = "idle"
+tail = 5
+contains = ["interactive · manual approval · / commands", "❯"]
+
+[[detect.rules]]
+id = "composer-boxed"
+state = "idle"
+tail = 5
+contains = ["interactive · manual approval · / commands", "╹▀", "┃"]
+
+[input]
+marks = ["❯", "┃"]
+borders = ["│"]
 
 [launch]
 command = ["copilot"]
-hide_presets = true

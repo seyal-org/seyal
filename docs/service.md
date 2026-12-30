@@ -12,16 +12,38 @@
   window changes nothing in the service. A window that finds its service gone restarts it when it
   crashed (stale socket) and exits when it was stopped on purpose.
 
+## Release channels
+
+Production, Beta and Dev have independent default socket, config and state paths. Each macOS
+bundle launches a helper with a channel-specific bundle identifier. See [local launch commands](term-product-README.md#run-channels-side-by-side-on-macos).
+
+A local client checks the channel advertised by its service before sending commands or pane
+credentials. A custom socket must identify its channel. Older services can still be reached
+at the defaults for their channel. A different channel can neither claim a reserved default
+socket nor take over another channel's state directory. A live handoff also verifies both
+channels before the old service releases its terminal processes. Upgrading from the older
+unmarked handoff envelope requires a planned service restart.
+
+## Agent client routing
+
+An agent in a Seyal pane should use the verified pane CLI and local socket first. The CLI resolves
+the owning service for named and resumed sessions and verifies the socket peer before using the
+pane credential. MCP is a caller-selected, already configured route to the same workspace and
+service, used only when the shell/CLI is unavailable or the CLI reports `error.mcp_fallback: true`
+before dispatch. Host permission refusals, credential failures and action denials stay in effect
+across clients. For an uncertain result, inspect state through an authorized route before retrying.
+Core remains the authority for actions and grants. See [ADR-0002](adr/0002-agent-native-api.md).
+
 ## Lifecycle
 
 | | |
 |---|---|
 | Socket | default session: the per-user socket (`core.sock`); named: `core-NAME.sock`; protocol bump N>1: `core-vN[-NAME].sock`. `SEYAL_SOCKET` moves the directory. |
-| One service per name | exclusive `flock` on `<socket>.lock` before the stale-socket check; a second service exits. The default session also refuses to start beside another live daemon of the same user (old in-window runtime, `seyald`). |
+| One service per name | exclusive `flock` on `<socket>.lock` before the stale-socket check; a second service exits. The default session also refuses to start beside another live daemon on the same channel’s default paths (old in-window runtime, `seyald`). |
 | macOS Dock | The app bundle runs the service from a signed helper with its own app identity and `LSUIElement` set. Finder and the Dock open the window bundle even while the helper owns live shells. An older service that remains running keeps its original identity until it hands off or stops. |
 | Stale socket | a connect that fails means leftover; it is removed on the next start. |
-| Older service after an app update | A new window inspects `workspace.create` through `api.schema`. If the service still requires `name`, it asks the service to hand off to the current embedded executable on the same socket. Live shell PIDs and visible screens survive; scrollback, terminal modes and the host label of `remote.session` panes do not. Handoff is refused for running jobs and saved-host SSH panes. 2026.12.16 and 2026.12.17 services also refuse handoff when they have no live terminals. A refused or failed handoff leaves the old service running, and the window does not open: it reports the reason on stderr, or in an alert when the app bundle is launched without a terminal (Finder, Dock). An upgrade delays the window briefly: measured app-bundle launches on an Apple silicon Mac took 0.27 to 0.49 s with 1 to 21 live shells. A refused handoff is reported at once. A schema check that fails or returns an unrecognised answer is ignored and the window connects as before. The app never cold-stops a service automatically. |
-| Protocol bump | the new window talks to a new socket; the old service keeps its shells until stopped. `seyal-term --stop-all` stops every service. |
+| Older service after an app update | Outside stable macOS releases, a new window inspects `workspace.create` through `api.schema`. Only if the service still requires `name` does that startup check request live handoff to the current embedded executable on the same socket. Both services must support version 5 and belong to the same channel. The current `/5` envelope preserves live PTY ownership, bounded screen-history ownership and bracketed-paste mode when supplied by the outgoing service. Handoff is refused above 200 PTYs or a 16 MiB envelope, and when an older handoff envelope is offered. Full scrollback, mouse mode, adopted child exit status and the host label of `remote.session` panes do not transfer. Output can be lost during the transfer. Handoff is refused for running jobs and saved-host SSH panes. 2026.12.16 and 2026.12.17 services also refuse handoff when they have no live terminals. A preflight refusal before the incumbent releases state leaves the old service serving. During takeover, compatible builds attempt to restore the original socket if terminal ownership has yet to transfer. A failure to recover the state claim or listener, or a failure after ownership transfers, can leave the service unreachable. When it cannot connect, the window reports the reason on stderr, or in an alert for Finder and Dock launches. An upgrade delays the window briefly: measured app-bundle launches on an Apple silicon Mac took 0.27 to 0.49 s with 1 to 21 live shells. A refused handoff is reported at once. A schema check that fails or returns an unrecognised answer is ignored and the window connects as before. Stable macOS releases use a cold service restart and reject live handoff. If the window can attach to a compatible service, use the palette's **Quit Seyal and End All Shells**, confirm, then relaunch to activate the updated Core. The saved layout returns with fresh shells. If an older service prevents the window from opening, its alert leaves the service running and gives a targeted stop command. Stopping ends that service's shell processes and jobs. See [session restore behavior](../website/src/content/docs/terminal/session-state.md). The app never cold-stops a service automatically. |
+| Protocol bump | the new window talks to a new socket; the old service keeps its shells until stopped. `seyal-term --stop-all` stops every service in that channel. |
 | Stop the service and end all shells | In release 2026.12.16, select `app.quit_all` from the palette and confirm. On the development branch, search the palette for and choose **Quit Seyal and End All Shells** (`core.stop`), and confirm in the card. (**Not in release 2026.12.16** applies to the development command.) These palette commands keep the saved layout. A direct `core.stop` call needs a confirmation argument only when it deletes the saved layout (`discard:true` requires `confirm:"discard"`). |
 | Close or quit the window | In release 2026.12.16, macOS Cmd+Q quits the app and leaves the background service running. The app menu’s Quit item does that in both versions. On the development branch, with `quit.behavior = "ask"` and an empty `session.running` list, closing and quitting both keep the service running quietly. With work in the list, choose whether to keep or stop it. (**Not in release 2026.12.16** applies to `quit.behavior`.) See [keyboard bindings](term-keys.md). |
 | Named sessions | `--session NAME`, `session start NAME`, `session list` (running and saved), `--ctl --session NAME ...`. |
@@ -33,6 +55,12 @@ interruption. The window acknowledges it through `notice.claim` after presenting
 An orderly service stop removes the socket. A reboot or a live handoff also needs no restart banner.
 Automatic pane recovery checks that the expected shell is still missing under Core's layout
 mutation lock. Older services without that guard can still serve live panes.
+
+## Headless service managers
+
+Units printed by `seyald --print-unit systemd` or `seyald --print-unit launchd` start a supervisor that remains the service manager’s main process. It follows the daemon that owns the public socket across a live handoff and leaves systemd and launchd in control of the service group. A managed handoff requires a successor that understands supervision and stays in that group. A direct daemon launch and the desktop service keep their usual lifecycle.
+
+Regenerate and reinstall older printed units before relying on managed live handoff. Older units start the daemon directly, so exiting the predecessor can end the successor and its shells. Save work before replacing a running unit. The printed systemd unit asks the daemon to close its socket before the manager signals any remaining processes during a stop. If a requested cold replacement fails to bind, check the daemon log and start the unit explicitly if the manager leaves it stopped.
 
 ## Screen sync (`screen.sync`, version 1)
 
@@ -66,9 +94,13 @@ sync 11.23 ms median.
 ## Windows and notifications
 
 Windows report `{id, socket, focused, session}` (`window.report`, every 3 s and on change; 10 s
-TTL, so a killed window is forgotten). The service raises a notification for a new blocked/done
-agent state unless a focused window shows that agent's terminal. `ui.screenshot` on the service
-forwards to the focused window, which serves it on a private socket.
+TTL, so a killed window is forgotten). For the `system` channel, the service skips alerts
+for an agent shown in a focused window. The macOS service falls back to desktop notification
+attempts for urgent `in_app` alerts when no window is attached. Its optional admin
+`window.alerts {seqs}` action coordinates ownership of those exact events and reports
+`desktop_attempted` sequences. A window using a service without the action handles events
+as usual. `ui.screenshot` on the service forwards to the focused window, which serves it
+on a private socket.
 
 ## Measured (Apple M5 Pro, release `seyald`/service, 64 MiB of text through one PTY)
 

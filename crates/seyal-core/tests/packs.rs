@@ -282,6 +282,57 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 /// typed or added after `fixtures/packs-baseline.json` was recorded. The recorded text is never
 /// edited; a change that is not additive fails here.
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
+    ("market.install", "version?", "version?:string"),
+    ("pane.focus", "{pane}", "{pane, expected_session?:string}"),
+    ("pane.reveal", "{pane}", "{pane, expected_session?:string}"),
+    (
+        "session.running",
+        "{pane?}",
+        "{pane?, include_ignored?:boolean}",
+    ),
+    (
+        "checkpoint.create",
+        "agent?, force?",
+        "agent?, run_id?, force?",
+    ),
+    ("ship.preview", "remote?}", "remote?, run_id?}"),
+    (
+        "privacy.delete",
+        "attachments], confirm:'delete'}",
+        "attachments], confirm:'delete', run_digest?:string, agent_tasks?:boolean}",
+    ),
+    (
+        "agent.report",
+        "state, message?",
+        "state, run_id?, message?",
+    ),
+    (
+        "agent.delegate",
+        "role?, lifetime?}",
+        "role?, lifetime?, cwd?, access?:read|write, worktree?:boolean, share?:boolean}",
+    ),
+    (
+        "agent.task",
+        "task, context?",
+        "task, request_id?, access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?",
+    ),
+    (
+        "agent.handover",
+        // The schema now reports typed preview fields and normalizes scoped context to object.
+        "task, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?",
+        "task, preview_id?:string, holder?:string, access?:read|write, worktree?:boolean, share?:boolean, context?:object, delivery_timeout_secs?:integer",
+    ),
+    // Jump can match pane objectives without sampling the terminal buffer.
+    (
+        "session.search",
+        "{query, limit?}",
+        "{query, limit?, metadata_only?}",
+    ),
+    // A host action needs a host to be available (#555).
+    ("actions.search", "task?}", "task?, host_id?}"),
+    // An explicit test asks afresh, and the rules of every host are read at once (#555).
+    ("host.check", "timeout_ms?}", "timeout_ms?, force?:bool}"),
+    ("forward.rule_list", "{host_id}", "{host_id?}"),
     ("tab.create", "cwd?}", "cwd?, env?:object}"),
     (
         "core.restrict",
@@ -293,12 +344,24 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "visibility?:[string], limit?, offset?, brief?}",
         "visibility?:[string], catalogued?, limit?, offset?, brief?, row?}",
     ),
+    // A cold restore names the session it found missing (#684).
+    (
+        "pane.restore",
+        "aspect_sensitive}",
+        "aspect_sensitive, expected_missing_session?:string}",
+    ),
+    ("notice.claim", "notice}", "notice, expected_boot?:string}"),
     ("pane.multifocus", "selected}", "selected, confirm?:bool}"),
     ("tab.broadcast", "on?}", "on?, confirm?:bool}"),
     (
         "layout.scheme.set",
         "scheme}",
         "scheme:alternating|spiral|longest_side|aspect_sensitive}",
+    ),
+    (
+        "agent.start",
+        "argv?, placement?:tab|split|auto",
+        "argv?, driver?:pty|acp|auto, placement?:tab|split|auto",
     ),
     (
         "agent.start",
@@ -313,7 +376,7 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
         "agent.focus",
         "client?}",
-        "client?, panel?:changes|files|activity}",
+        "client?, panel?:changes|files|activity, session?, pane?}",
     ),
     ("agent.start_preset", "{name, kind", "{name?, kind"),
     (

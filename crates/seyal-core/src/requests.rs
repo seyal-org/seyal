@@ -15,13 +15,13 @@ use crate::runtime::{CallResult, Runtime, err, params};
 
 const MAX_PENDING: usize = 256;
 const DEFAULT_TTL: Duration = Duration::from_secs(600);
-const MAX_ITEMS: usize = 200;
+pub(crate) const MAX_ITEMS: usize = 200;
 /// Longest a request may stay open: seven days. A larger `timeout_ms` is clamped to it.
 const MAX_TIMEOUT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
-const MAX_TITLE: usize = 200;
+pub(crate) const MAX_TITLE: usize = 200;
 /// Room for a plugin approval to list every hook, action and pane (see `plugins::approval_detail`).
 pub(crate) const MAX_DETAIL: usize = 16_000;
-const MAX_ID: usize = 64;
+pub(crate) const MAX_ID: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -74,6 +74,8 @@ pub struct Req {
     pub agent: Option<String>,
     /// Who made the request (the connection's client id, if known).
     pub requester: Option<String>,
+    /// Exact session that made the request, when the caller was a bound pane.
+    pub requester_session: Option<String>,
     /// The pane that had focus when the request was made; clients give focus back to it.
     pub return_pane: Option<String>,
     pub status: Status,
@@ -152,7 +154,7 @@ fn clean(text: &str, max: usize) -> String {
 }
 
 /// A title or requester: one plain line, as an approval shows other people's text (AGT-06).
-fn one_line(text: &str, max: usize) -> String {
+pub(crate) fn one_line(text: &str, max: usize) -> String {
     crate::approval_review::plain(text)
         .chars()
         .take(max)
@@ -166,6 +168,7 @@ fn view(id: &str, r: &Req) -> Value {
         "min": (r.kind == "multi").then_some(r.min), "max": (r.kind == "multi").then_some(r.max),
         "default": r.default, "schema": r.schema.as_ref().map(|s| json!({"type": s.ty, "min": s.min, "max": s.max, "min_len": s.min_len, "max_len": s.max_len, "pattern": s.pattern})),
         "agent": r.agent, "requester": r.requester, "return_pane": r.return_pane,
+        "session": r.requester_session,
         "status": r.status.name(), "answer": r.answer, "resolved_by": r.resolved_by, "reason": r.reason,
         "age_secs": r.created.elapsed().as_secs(),
         "expires_in_ms": (r.status == Status::Pending)
@@ -413,6 +416,8 @@ impl Runtime {
                 schema: a.schema,
                 agent: a.agent.map(|x| clean(&x, MAX_ID)),
                 requester: ctx_client().map(|c| one_line(&c, MAX_ID)),
+                requester_session: crate::access::spawn_source(&crate::access::current())
+                    .map(|(_, session)| session.to_owned()),
                 return_pane: a.pane.or(focused),
                 status: if empty {
                     Status::Cancelled
@@ -617,6 +622,18 @@ impl Runtime {
                     .items
                     .get_mut(&a.id)
                     .ok_or_else(|| err("not_found", format!("no request {}", a.id)))?;
+                if r.review
+                    .as_ref()
+                    .is_some_and(|v| v["kind"] == "acp_permission")
+                    && (!crate::access::acts_for_person(&crate::access::current())
+                        || crate::access::ambient()
+                            .is_some_and(|c| !crate::access::acts_for_person(&c)))
+                {
+                    return Err(err(
+                        "denied",
+                        "only a person can decide a structured agent permission",
+                    ));
+                }
                 // A routed agent prompt is answered by a person; an agent must not be able to
                 // dismiss it so that nobody is asked.
                 if a.cancel

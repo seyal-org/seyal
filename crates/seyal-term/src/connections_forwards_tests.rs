@@ -1,6 +1,7 @@
 use super::*;
+use crate::app::App;
+use crate::app::cx::forward_form;
 use serde_json::json;
-use winit::keyboard::{Key as WinitKey, NamedKey};
 
 fn rules() -> Value {
     json!([
@@ -49,19 +50,6 @@ fn rows_show_each_rule_with_its_state_and_forwards_opened_without_a_rule() {
 }
 
 #[test]
-fn each_state_offers_its_actions() {
-    let rows = parse_rows(&rules(), &open());
-    assert_eq!(rows[0].actions(true), [Act::Close, Act::Browser]);
-    assert_eq!(rows[1].actions(true), [Act::Open, Act::Edit, Act::Remove]);
-    assert_eq!(
-        rows[2].actions(false),
-        [Act::Edit, Act::Remove],
-        "nothing opens before the host is connected"
-    );
-    assert_eq!(rows[3].actions(true), [Act::Close], "SOCKS has no browser");
-}
-
-#[test]
 fn the_forms_send_the_typed_rule_actions_with_the_host() {
     let add = add_form("h7");
     assert_eq!(add.action, "forward.rule_add");
@@ -70,113 +58,17 @@ fn the_forms_send_the_typed_rule_actions_with_the_host() {
     assert_eq!(values["kind"], "local");
     assert_eq!(values["auto_start"], false);
     let rows = parse_rows(&rules(), &json!([]));
-    let edit = edit_form("h7", &rows[0]).unwrap();
+    let edit = forward_form::edit("h7", "", &rows[0]).unwrap();
     assert_eq!(edit.action, "forward.rule_edit");
     let values = edit.values();
     assert_eq!(values["rule_id"], "r1");
     assert_eq!(values["listen_port"], 8080);
     assert_eq!(values["target_port"], 3000);
     assert_eq!(values["auto_start"], true);
-    let socks = edit_form("h7", &rows[1]).unwrap();
+    let socks = forward_form::edit("h7", "", &rows[1]).unwrap();
     assert!(
         !socks.fields.iter().any(|f| f.key.starts_with("target")),
         "a SOCKS rule has no target"
-    );
-}
-
-fn app_with_rules() -> (App, String) {
-    let mut app = App::with_runtime(None, super::super::Runtime::new());
-    let h = app.call(
-        "host.add",
-        json!({"label":"lab","host":"lab.example","user":"me"}),
-    )["host_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    for p in [
-        json!({"host_id": h, "kind": "dynamic", "listen_port": 41080, "label": "proxy"}),
-        json!({"host_id": h, "kind": "local", "listen_port": 48080, "target_port": 3000}),
-    ] {
-        let r = app.call("forward.rule_add", p);
-        assert!(r.get("error").is_none(), "{r}");
-    }
-    app.refresh_hosts();
-    (app, h)
-}
-
-#[test]
-fn a_host_with_rules_offers_forwards_and_the_view_is_keyboard_operable() {
-    let (mut app, h) = app_with_rules();
-    let item = super::super::connections::items(&app)
-        .into_iter()
-        .find(|i| i.id.as_deref() == Some(h.as_str()))
-        .unwrap();
-    assert!(
-        item.actions()
-            .contains(&super::super::connections::Action::Forwards)
-    );
-    app.toggle_connections();
-    app.run_connection_target(super::super::connections::Target::Run {
-        id: Some(h.clone()),
-        action: super::super::connections::Action::Forwards,
-    });
-    let view = app
-        .conn
-        .forwards
-        .clone()
-        .expect("the Forwards view is shown");
-    assert_eq!(view.rows.len(), 2);
-    assert!(!view.connected);
-    // Down to the second rule, Right to Remove (Edit, Remove: not connected), Enter.
-    app.forwards_key(&WinitKey::Named(NamedKey::ArrowDown));
-    app.forwards_key(&WinitKey::Named(NamedKey::ArrowRight));
-    app.forwards_key(&WinitKey::Named(NamedKey::Enter));
-    let left = app.call("forward.rule_list", json!({"host_id": h}));
-    assert_eq!(left.as_array().unwrap().len(), 1, "{left}");
-    assert_eq!(app.conn.forwards.as_ref().unwrap().rows.len(), 1);
-    // Enter on the first rule's first action opens its Edit form.
-    app.forwards_key(&WinitKey::Named(NamedKey::ArrowUp));
-    app.forwards_key(&WinitKey::Named(NamedKey::Enter));
-    assert_eq!(
-        app.form.as_ref().map(|f| f.action.as_str()),
-        Some("forward.rule_edit")
-    );
-    // Esc goes back to the hosts.
-    app.form = None;
-    app.set_overlay(super::super::Overlay::Connections);
-    app.forwards_key(&WinitKey::Named(NamedKey::Escape));
-    assert!(app.conn.forwards.is_none());
-}
-
-#[test]
-fn the_view_is_one_accessible_panel_with_every_action() {
-    let (mut app, h) = app_with_rules();
-    app.open_forwards(&h);
-    let view = app.conn.forwards.clone().unwrap();
-    let panel = app.accessible_forwards(&view);
-    assert_eq!(panel.label, "Forwards on lab");
-    let names: Vec<&str> = panel.rows.iter().map(|r| r.1.as_str()).collect();
-    assert!(
-        names.iter().any(|n| n.starts_with("proxy, Closed")),
-        "{names:?}"
-    );
-    assert!(names.contains(&"Remove Rule: proxy"), "{names:?}");
-    assert!(names.contains(&"Add Forward"));
-    assert!(names.contains(&"All Hosts"));
-    // A screen reader's press on Remove runs it.
-    let remove = panel
-        .rows
-        .iter()
-        .find(|r| r.1 == "Remove Rule: proxy")
-        .unwrap()
-        .0;
-    assert!(app.accessible_forwards_click(accesskit::NodeId(remove)));
-    assert_eq!(
-        app.call("forward.rule_list", json!({"host_id": h}))
-            .as_array()
-            .unwrap()
-            .len(),
-        1
     );
 }
 
@@ -193,4 +85,117 @@ fn the_host_chip_counts_open_forwards() {
             .1
             .contains("3 forwards open on saved hosts")
     );
+}
+
+/// A rule with a value cleaning changes is still listed, turned on and off by its id; only
+/// editing, which would write the cleaned value back, is refused.
+#[test]
+fn a_rule_that_cannot_be_written_back_is_listed_but_not_edited() {
+    let rules = json!([{"rule_id":"r1","kind":"local","listen_port":8080,
+        "target_host":"127.0.0.1","target_port":80,"label":"d\u{200b}b","state":"open",
+        "forward_id":"f1"}]);
+    let open = json!([{"forward_id":"f1","kind":"local","listen":"127.0.0.1:8080",
+        "target":"127.0.0.1:80","rule_id":"r1","state":"open"}]);
+    let rows = parse_rows(&rules, &open);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].title, "db");
+    assert_eq!(rows[0].rule_id.as_deref(), Some("r1"));
+    assert_eq!(rows[0].forward_id.as_deref(), Some("f1"));
+    assert!(forward_form::edit("h1", "h", &rows[0]).is_none());
+    let pill = crate::app::cx::scopes::rules_from(&rules);
+    assert_eq!(pill.len(), 1);
+    assert_eq!((pill[0].id.as_str(), pill[0].title.as_str()), ("r1", "db"));
+}
+
+fn edited_open() -> (Value, Value) {
+    // Saved: edited since it was turned on. Live: what ssh is still doing.
+    let rules = json!([{"rule_id":"r1","kind":"local","listen_port":9999,
+        "target_host":"10.0.0.9","target_port":81,"label":"web","expose":false,
+        "listen":"127.0.0.1:9999","state":"open","forward_id":"f1"}]);
+    let open = json!([{"forward_id":"f1","kind":"local","listen":"0.0.0.0:8080",
+        "target":"127.0.0.1:3000","exposed":true,"rule_id":"r1","state":"open"}]);
+    (rules, open)
+}
+
+#[test]
+fn an_open_rule_reads_as_its_live_forward_and_is_edited_from_the_saved_one() {
+    let (rules, open) = edited_open();
+    let row = parse_rows(&rules, &open).remove(0);
+    let words = route_words(&row, "db", "db.example");
+    let machine = forward_form::this_machine();
+    assert_eq!(
+        words,
+        format!("{machine} 8080 \u{2192} db 3000 \u{b7} all interfaces")
+    );
+    assert!(
+        row.detail.contains("0.0.0.0:8080 \u{2192} 127.0.0.1:3000"),
+        "{}",
+        row.detail
+    );
+    assert!(row.detail.contains("all interfaces"), "{}", row.detail);
+    let edit = forward_form::edit("h1", "db", &row).expect("edit");
+    let values = edit.values();
+    assert_eq!(values["listen_port"], 9999);
+    assert_eq!(values["target_port"], 81);
+}
+
+fn edit_of(rule: Value) -> crate::app::form::Form {
+    let row = parse_rows(&json!([rule]), &json!([])).remove(0);
+    forward_form::edit("h1", "db", &row).expect("edit")
+}
+
+fn type_into(form: &mut crate::app::form::Form, key: &str, text: &str) {
+    let field = form.fields.iter_mut().find(|f| f.key == key).expect(key);
+    field.text = text.to_owned();
+}
+
+#[test]
+fn an_edit_sends_only_what_changed() {
+    let rule = json!({"rule_id":"r1","kind":"local","listen_port":8080,"target_host":"localhost",
+        "target_port":3000,"label":"web","auto_start":true,"state":"closed"});
+    let ids = json!({"host_id": "h1", "rule_id": "r1"});
+    let with = |extra: Value| {
+        let mut all = ids.clone();
+        for (key, value) in extra.as_object().expect("object") {
+            all[key] = value.clone();
+        }
+        all
+    };
+    // Untouched: `localhost` is not turned into an address.
+    let form = edit_of(rule.clone());
+    assert_eq!(forward_form::params(&form), ids);
+    let mut form = edit_of(rule.clone());
+    type_into(&mut form, "listen_port", "8081");
+    assert_eq!(
+        forward_form::params(&form),
+        with(json!({"listen_port": 8081}))
+    );
+    for text in ["true", "12", "null"] {
+        let mut form = edit_of(rule.clone());
+        type_into(&mut form, "label", text);
+        assert_eq!(forward_form::params(&form), with(json!({"label": text})));
+    }
+    let mut form = edit_of(rule);
+    type_into(&mut form, "label", "");
+    assert_eq!(forward_form::params(&form), with(json!({"label": null})));
+    // An emptied machine means the host itself again.
+    let mut form = edit_of(json!({"rule_id":"r1","kind":"local","listen_port":8080,
+        "target_host":"10.0.0.9","target_port":80,"state":"closed"}));
+    type_into(&mut form, "target_host", "");
+    assert_eq!(
+        forward_form::params(&form),
+        with(json!({"target_host": "127.0.0.1"}))
+    );
+}
+
+#[test]
+fn a_new_rules_name_and_machine_are_text() {
+    let mut form = add_form("h1");
+    type_into(&mut form, "listen_port", "8080");
+    type_into(&mut form, "target_port", "80");
+    type_into(&mut form, "label", "12");
+    type_into(&mut form, "target_host", "true");
+    let params = forward_form::params(&form);
+    assert_eq!(params["label"], "12");
+    assert_eq!(params["target_host"], "true");
 }

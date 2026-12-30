@@ -20,6 +20,7 @@ pub mod error;
 pub mod events;
 pub mod frame;
 pub mod limits;
+pub mod release_policy;
 pub mod screen;
 pub mod screen_sync;
 pub mod version;

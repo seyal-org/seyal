@@ -139,17 +139,27 @@ fn service_units_are_generated_safely_and_the_daemon_reloads_and_stops() {
     )
     .unwrap();
     for want in [
-        "ExecStart=",
+        r#"ExecStart="/opt/seyal/seyald" --supervise"#,
         "ExecReload=",
         "--reload",
         "ExecStop=",
-        "--stop",
+        "--stop --wait",
         "Restart=on-failure",
     ] {
         assert!(sys.contains(want), "systemd unit lacks {want}:\n{sys}");
     }
     let pl = service::unit("launchd", "/opt/a&b/seyald", "/tmp/s.sock").unwrap();
-    assert!(pl.contains("a&amp;b") && pl.contains("<key>KeepAlive</key>"));
+    assert!(
+        pl.contains("a&amp;b")
+            && pl.contains("<string>--supervise</string>")
+            && pl.contains("<key>KeepAlive</key>")
+    );
+    let label = match seyal_client::channel::DIR {
+        "seyal" => "seyald",
+        "seyal-beta" => "seyald-beta",
+        _ => "seyald-dev",
+    };
+    assert!(pl.contains(&format!("<key>Label</key><string>{label}</string>")));
     assert!(service::unit("systemd", "relative/seyald", "/s").is_err());
     assert!(service::unit("systemd", "/x\nExecStart=/bin/evil", "/s").is_err());
     assert!(service::unit("systemd", "/x\"y", "/s").is_err());
@@ -498,6 +508,8 @@ fn protocol_codes() -> Vec<seyal_protocol::ErrorCode> {
 /// the protocol's `ErrorCode`, or a code that was itself produced by `err`). A new site must be
 /// listed here, which is the moment to check what feeds it.
 const NON_LITERAL_ERR_SITES: &[(&str, &str)] = &[
+    // driver_error maps the closed set of local adapter errors to three literal codes.
+    ("agents/acp/managed.rs", "code"),
     ("agents/integ.rs", "&e.code"),
     ("agents/workflow.rs", "&e.code"),
     ("approvals.rs", "&e.code"),
@@ -978,8 +990,9 @@ fn registry_wide_missing_or_ambiguous_targets_are_rejected_at_runtime() {
             continue;
         }
         // No target at all: must be an error, never a silent success.
-        // forward.list is a read that lists every forward when unrestricted.
-        if a.name != "forward.list" && r.call(a.name, json!({})).is_ok() {
+        // forward.list and forward.rule_list are reads that list everything when unrestricted.
+        let lists = matches!(a.name, "forward.list" | "forward.rule_list");
+        if !lists && r.call(a.name, json!({})).is_ok() {
             accepted.push(a.name);
         }
     }

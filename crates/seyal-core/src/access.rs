@@ -43,8 +43,18 @@ pub const OPEN: &[&str] = &[
     "actions.list",
     "actions.search",
     "actions.describe",
+    "palette.scopes",
     "api.schema",
+    // The handler restricts the detailed onboarding view to the person and the bounded workers
+    // projection to eligible live leads. Keeping the entry reachable lets that check run for a
+    // pane caller instead of failing the generic no-target default deny.
+    "agent.guide",
+    // The task reply handler checks the same exact task giver rule as agent.await. Its selector
+    // is an opaque task id, not a terminal target.
+    "agent.reply",
     "events.poll",
+    // The action itself proves the target from kernel peer identity; its JSON cannot name one.
+    "agent.screen_reply_challenge",
     "help",
 ];
 
@@ -151,6 +161,9 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "pane.resize_percent"
         | "pane.reorder"
         | "pane.title"
+        | "pane.objective.get"
+        | "pane.objective.set"
+        | "pane.objective.clear"
         | "pane.report"
         | "pane.subagent"
         | "pane.timeline"
@@ -171,6 +184,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         "pane.swap" => PP,
         "pane.attach" => SP,
         "remote.open_session" | "host.install_key" => HP,
+        "remote.open_typed" | "remote.reopen_session" => P,
         "pane.retile" => PT,
         "host.status"
         | "host.check"
@@ -186,6 +200,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "forward.rule_edit"
         | "forward.rule_remove"
         | "forward.rule_list"
+        | "host.known_hosts_path"
         | "host.remove"
         | "host.copy_to"
         | "host.copy_from"
@@ -418,6 +433,22 @@ impl Caller {
             })
     }
 
+    fn require_action(&self, method: &str) -> Result<(), ErrorBody> {
+        if self.allows_action(method) || implied(method) {
+            return Ok(());
+        }
+        let mut message = format!("{method} is not among the actions this grant allows");
+        if matches!(
+            method,
+            "agent.start" | "pane.new" | "pane.split" | "pane.split_auto" | "tab.create"
+        ) {
+            message.push_str(
+                ". Ask the operator to use token.issue without a profile, with scope control and the required action, then reconnect with the issued token.",
+            );
+        }
+        Err(err("denied", message))
+    }
+
     /// Narrows one target list: the result is the intersection, never wider.
     pub fn narrow(slot: &mut Option<Vec<String>>, list: Vec<String>) {
         *slot = Some(match slot.take() {
@@ -426,13 +457,49 @@ impl Caller {
         });
     }
 
-    fn denied(&self, method: &str) -> ErrorBody {
+    /// Binds this caller to the grant `core.auth` answered: its scopes, action list, targets and
+    /// families. Only ever narrows, but for the pane scope a grant was issued with, which a
+    /// caller that narrowed nothing yet takes on.
+    pub(crate) fn bind(&mut self, grant: &Value) {
+        let strings = |key: &str| -> Option<Vec<String>> {
+            grant[key].as_array().map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+        };
+        let scopes = strings("scopes").unwrap_or_default();
+        let untouched = ALL_SCOPES
+            .iter()
+            .all(|s| self.scopes.iter().any(|c| c == s));
+        self.scopes.retain(|s| scopes.contains(s));
+        if untouched && scopes.iter().any(|s| s == SPAWN_SCOPE) {
+            self.scopes.push(SPAWN_SCOPE.into());
+        }
+        self.token = grant["token_id"].as_str().map(String::from);
+        if let Some(l) = strings("actions") {
+            self.actions = Some(match self.actions.take() {
+                Some(prev) => prev.into_iter().filter(|a| l.contains(a)).collect(),
+                None => l,
+            });
+        }
+        for (slot, key) in [
+            (&mut self.sessions, "sessions"),
+            (&mut self.panes, "panes"),
+            (&mut self.hosts, "hosts"),
+            (&mut self.kube_contexts, "kube_contexts"),
+            (&mut self.families, "families"),
+        ] {
+            if let Some(list) = strings(key) {
+                Caller::narrow(slot, list);
+            }
+        }
+    }
+
+    fn denied(method: &str) -> ErrorBody {
         err(
             "denied",
-            format!(
-                "{method}: this connection is limited to sessions {:?}, panes {:?}, hosts {:?}; cross-target calls are denied",
-                self.sessions, self.panes, self.hosts
-            ),
+            format!("This connection can't use {method} outside its permitted targets"),
         )
     }
 
@@ -486,25 +553,19 @@ impl Caller {
 
     /// Scope and target check for `method` with `params` (already known to exist as `scope`).
     pub fn authorize(&self, method: &str, scope: &str, params: &Value) -> Result<(), ErrorBody> {
-        if !self.allows_action(method) && !implied(method) {
-            return Err(err(
-                "denied",
-                format!("{method} is not among the actions this grant allows"),
-            ));
-        }
+        self.require_action(method)?;
         if !self.has(scope) {
             return Err(err("denied", format!("{method} needs scope {scope}")));
         }
         self.family_check(method)?;
-        let step = STEP.with(|c| c.get()) == Some(method);
-        if !self.restricted() || OPEN.contains(&method) || step {
+        if !self.restricted() || OPEN.contains(&method) {
             return Ok(());
         }
         let Some(declared) = schema(method) else {
-            return Err(self.denied(method));
+            return Err(Self::denied(method));
         };
         if widening(method).iter().any(|k| params[*k] == true) || BEYOND_TARGET.contains(&method) {
-            return Err(self.denied(method));
+            return Err(Self::denied(method));
         }
         for (key, kind) in declared {
             let list = match kind {
@@ -518,7 +579,7 @@ impl Caller {
                 if matches!(kind, Host | Kube) {
                     return Err(self.missing_target(method, *kind, params[*key].as_str()));
                 }
-                return Err(self.denied(method));
+                return Err(Self::denied(method));
             }
         }
         Ok(())
@@ -528,7 +589,6 @@ impl Caller {
 thread_local! {
     static CALLER: RefCell<Option<Caller>> = const { RefCell::new(None) };
     static IMPLIED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
-    static STEP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 /// Runs `f` where a grant's action allowlist also admits `method`: the one step an authorized
@@ -565,35 +625,13 @@ pub fn with_caller<T>(caller: Option<Caller>, f: impl FnOnce() -> T) -> T {
 }
 
 fn with_implied_cleared<T>(f: impl FnOnce() -> T) -> T {
-    struct Reset(Option<&'static str>, Option<&'static str>);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            IMPLIED.with(|c| c.set(self.0));
-            STEP.with(|c| c.set(self.1));
-        }
-    }
-    let _reset = Reset(
-        IMPLIED.with(|c| c.replace(None)),
-        STEP.with(|c| c.replace(None)),
-    );
-    f()
-}
-
-/// Runs `f`, one `method` step of a kube action already authorized on its context, such as
-/// making the pane it runs in. A caller limited by kube context and by no pane or session names
-/// no pane, so its target lists are not applied to that one action inside `f`. Everything else
-/// still applies to the caller as it is: its action allowlist, scopes and grant, which also owns
-/// whatever `f` creates. Any other caller runs `f` unchanged.
-pub(crate) fn with_context_step<T>(method: &'static str, f: impl FnOnce() -> T) -> T {
     struct Reset(Option<&'static str>);
     impl Drop for Reset {
         fn drop(&mut self) {
-            STEP.with(|c| c.set(self.0));
+            IMPLIED.with(|c| c.set(self.0));
         }
     }
-    let lift = ambient()
-        .is_some_and(|c| c.kube_contexts.is_some() && c.panes.is_none() && c.sessions.is_none());
-    let _reset = Reset(STEP.with(|c| c.replace(lift.then_some(method))));
+    let _reset = Reset(IMPLIED.with(|c| c.replace(None)));
     f()
 }
 
@@ -673,6 +711,22 @@ pub(crate) fn acts_for_person(caller: &Caller) -> bool {
     caller.unlimited()
 }
 
+/// A personal note is local by default. Sharing it through an explicit pane-targeted grant
+/// requires both the action and that pane, in addition to the normal target and scope gate.
+pub(crate) fn objective_allowed(method: &str, pane: &str) -> bool {
+    let caller = current();
+    caller.remote_grant.is_none()
+        && (acts_for_person(&caller)
+            || (caller
+                .actions
+                .as_ref()
+                .is_some_and(|actions| actions.iter().any(|s| s == method))
+                && caller
+                    .panes
+                    .as_ref()
+                    .is_some_and(|panes| panes.iter().any(|p| p == pane))))
+}
+
 /// Whether `method` is refused to `caller` whatever it names, because only a person may do it.
 pub(crate) fn person_only(caller: &Caller, method: &str) -> bool {
     caller.is_grant() && KEY_CHANGES.contains(&method)
@@ -721,12 +775,7 @@ impl Runtime {
             ));
         }
         // A grant's allowlist comes first: the spawn gates below can only allow what it names.
-        if !caller.allows_action(method) && !implied(method) {
-            return Err(err(
-                "denied",
-                format!("{method} is not among the actions this grant allows"),
-            ));
-        }
+        caller.require_action(method)?;
         if crate::profiles::programs_withheld(caller, method, params) {
             return Err(err(
                 "denied",

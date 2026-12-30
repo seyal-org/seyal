@@ -139,6 +139,11 @@ version = 1
 # favorite_key = "ctrl+d"
 # Chord that opens the actions menu of the highlighted palette or list row (empty: Command+K on macOS, Ctrl+K elsewhere) (text)
 # actions_key = ""
+#
+# Scope words: typing one narrows the palette to SSH, Kubernetes or Forward.
+# Each list replaces the shipped words of its scope; words = [] switches them off.
+# [palette.scopes.ssh]
+#   words = ["ssh", "host", "box"]
 
 [agents]
 # Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) (whole number 0 to 64)
@@ -149,6 +154,8 @@ version = 1
 # spawn_max_children = 4
 # Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval (whole number 1 to 4)
 # spawn_max_depth = 2
+# Allow task hand-offs outside the sender's recorded folders. A person must approve each agent-initiated request for another folder (true or false)
+# cross_workspace = true
 # Most tasks one orchestrating root may have delivered and running at once; more needs a person's approval (whole number 1 to 32)
 # max_parallel_turns = 4
 # Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports (text)
@@ -300,6 +307,22 @@ version = 1
 # MCP tool names (comma separated) to leave out of the tool list. List only, not a block: a call by name is still governed by the grant, not by this list (text)
 # tools_deny = ""
 
+[runs]
+# Keep private, bounded run metadata for new agent sessions. Turning this off keeps new runs in memory. (true or false)
+# enabled = true
+# Retain up to 500 characters of each submitted prompt or reported reply. Never store screen or transcript text here. (true or false)
+# save_text = false
+# Keep local Git snapshots under private run refs for verified repositories. This may retain uncommitted files until pruned. (true or false)
+# git_evidence = false
+# Unpinned ended runs older than this are candidates for pruning. (whole number 1 to 3650)
+# max_age_days = 30
+# Keep this many recent runs when pruning. Live and pinned runs are always protected. (whole number 1 to 2048)
+# max_records = 256
+# Limit retained run metadata to this many bytes when pruning. Live and pinned runs count but stay protected. Git object sizes are separate. (whole number 65536 to 1073741824)
+# max_bytes = 33554432
+# Flag a working run after this long without new activity. No action is taken on its behalf. (whole number 30 to 86400)
+# quiet_secs = 900
+
 [agent]
 # How long a reported agent state overrides observation (whole number 5 to 86400)
 # report_ttl_secs = 120
@@ -441,6 +464,8 @@ version = 1
 [connections]
 # Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show (true or false)
 # protection = true
+# Remember the hosts you connect to by typing ssh in a pane (user, host, port, jump host and the paths of a key or config file, on this computer only), so Quick Connect can offer them again. An ssh that ends within 30 seconds is skipped. Off records nothing and hides what was remembered; remove entries with host.typed_remove (true or false)
+# remember_typed = true
 # When a grant is revoked or ends, also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them, because a person may be working in one; the forwards and port forwards the grant opened are always closed (true or false)
 # revoke_close_panes = false
 #

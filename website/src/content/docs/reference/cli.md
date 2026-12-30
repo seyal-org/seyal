@@ -5,6 +5,8 @@ description: Discover actions, target the right Seyal runtime, and handle comman
 
 Use the CLI to inspect and control the same runtime that owns your terminal sessions. On desktop, open Seyal first and run `seyal --ctl`. With the separate [headless runtime](/reference/headless/), use `seyalctl`. If the desktop cask link is unavailable, substitute the absolute path to the bundled `seyal-term` executable for `seyal`.
 
+On the development branch, `seyal --help` describes the app’s launch modes and `seyal --version` reports its release. Both exit with status 0. An unrecognized top-level argument exits with status 2. `seyal --ctl --version` reports the CLI package version. (**Not in release 2026.12.16**)
+
 ## Discover actions
 
 ```sh
@@ -48,7 +50,17 @@ Open or attach to a named desktop service with `seyal --session work`. List runn
 seyal --ctl --session work session.list
 ```
 
-For `seyalctl`, set `SEYAL_SOCKET` to the socket path when selecting a specific service. A CLI process launched inside a Seyal pane can inherit a token that restricts its calls to that pane and its session.
+Outside Seyal, set `SEYAL_SOCKET` to select a specific service. Inside a pane, `seyalctl` uses the pane’s inherited service route and scoped token. This also works for named sessions and custom socket directories. If the pane’s service cannot be reached, the command stops. This routing is not in release 2026.12.16.
+
+## Use Seyal from an agent pane
+
+From an agent that can run local commands in its pane, prefer the CLI supplied by Seyal:
+
+```sh
+"$SEYAL_CLI" --json core.info
+```
+
+The CLI uses the pane's existing access. A client can use an already configured [MCP connection](/reference/mcp/) to the same service when local command execution is unavailable. After an action or credential refusal, show the reason and ask the person to review access before retrying. Keep the original connection's grant in effect.
 
 ## Use results in scripts
 
@@ -67,4 +79,4 @@ Some subcommands have their own exit behavior. For example, `seyal --ctl run --w
 
 To follow events from a running service, use `seyal --ctl events`. Pass a known event sequence number after `events` to resume from that point. If continuity is lost, read the current state again. See [Socket API](/reference/socket-api/) for event cursors.
 
-If a command times out or reports `outcome_uncertain`, look up the actual state before retrying a write. See [Troubleshooting](/help/troubleshooting/) for connection and grant errors.
+With `--json`, generic action connection and request errors include `error.outcome` and `error.mcp_fallback`. The value `true` indicates the local socket was unavailable before the request was sent. An authorization refusal, a socket identity failure, or an incompatible service keeps this value false. If the outcome is `unknown` or the service reports `outcome_uncertain`, look up the actual state before retrying a write. (**Not in release 2026.12.16**) See [Troubleshooting](/help/troubleshooting/) for connection and grant errors.

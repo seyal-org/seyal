@@ -1,12 +1,12 @@
-//! Which install this build is: the released app, or a local development build.
-//!
-//! The channel is fixed at compile time by `SEYAL_CHANNEL` (`release` or `dev`, the default), so
-//! a build made while developing Seyal never shares a socket, state, config file or agent
-//! registration with the Seyal a person is running. Only the release and packaging steps ask for
-//! `release`. A binary, its client and the hooks in its panes are built together, so they agree
-//! without any environment variable.
+//! The install channel is fixed at compile time by `SEYAL_CHANNEL`.
+//! A build and its bundled tools agree on the default socket, state and registration names.
 
-use std::ffi::OsStr;
+use std::{
+    ffi::OsStr,
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
 use crate::ClientError;
 
@@ -25,43 +25,72 @@ const fn equals(a: &str, b: &str) -> bool {
     true
 }
 
-/// True only in a build made with `SEYAL_CHANNEL=release`. Any other value than `release`,
-/// `dev` or unset fails the build, so a typing mistake cannot pick a channel silently.
-pub const RELEASE: bool = match option_env!("SEYAL_CHANNEL") {
-    None => false,
-    Some(v) if equals(v, "release") => true,
-    Some(v) if equals(v, "dev") || v.is_empty() => false,
-    Some(_) => panic!("SEYAL_CHANNEL must be `release` or `dev`"),
-};
-
-const fn pick(release: &'static str, dev: &'static str) -> &'static str {
-    if RELEASE { release } else { dev }
+enum Channel {
+    Release,
+    Beta,
+    Dev,
 }
 
-/// The per-user directory name: under the runtime, data and config directories. Also the name of
-/// the command-line link and of the tool server's registration with agents.
-pub const DIR: &str = pick("seyal", "seyal-dev");
+const CHANNEL: Channel = match option_env!("SEYAL_CHANNEL") {
+    None => Channel::Dev,
+    Some(v) if equals(v, "release") => Channel::Release,
+    Some(v) if equals(v, "beta") => Channel::Beta,
+    Some(v) if equals(v, "dev") || v.is_empty() => Channel::Dev,
+    Some(_) => panic!("SEYAL_CHANNEL must be `release`, `beta` or `dev`"),
+};
+
+/// True for production and legacy alpha builds.
+pub const RELEASE: bool = matches!(CHANNEL, Channel::Release);
+
+const fn pick(release: &'static str, beta: &'static str, dev: &'static str) -> &'static str {
+    match CHANNEL {
+        Channel::Release => release,
+        Channel::Beta => beta,
+        Channel::Dev => dev,
+    }
+}
+
+/// The per-user directory name and the tool server's registration name.
+pub const DIR: &str = pick("seyal", "seyal-beta", "seyal-dev");
 
 /// The per-user state directory name (under `$XDG_STATE_HOME` or `~/.local/state`).
-pub const STATE_DIR: &str = pick("seyal-next", "seyal-dev-next");
+pub const STATE_DIR: &str = pick("seyal-next", "seyal-beta-next", "seyal-dev-next");
 
 /// The app's name as a person reads it.
-pub const APP_NAME: &str = pick("Seyal", "Seyal Dev");
+pub const APP_NAME: &str = pick("Seyal", "Seyal Beta", "Seyal Dev");
 
 /// The window's name where the terminal has not set one.
-pub const WINDOW_TITLE: &str = pick("Seyal Terminal", "Seyal Dev Terminal");
+pub const WINDOW_TITLE: &str = pick(
+    "Seyal Terminal",
+    "Seyal Beta Terminal",
+    "Seyal Dev Terminal",
+);
+
+/// Short channel marker for SSH control paths, which must fit a Unix socket address.
+pub const SSH_MARK: &str = pick("", "b", "d");
+
+/// Resumable transfer suffix for an app-owned partial file beside the user-selected target.
+pub const TRANSFER_PART_SUFFIX: &str = pick(".seyal-part", ".seyal-beta-part", ".seyal-dev-part");
+
+/// Service manager name for a user-installed headless runtime.
+pub const DAEMON_LABEL: &str = pick("seyald", "seyald-beta", "seyald-dev");
 
 /// The pane variable that names the channel of the app a pane belongs to.
 pub const PANE_CHANNEL_VAR: &str = "SEYAL_PANE_CHANNEL";
 
-/// True in a development build running in a pane of another app: the released one (also a
-/// release from before panes named their channel). Such a pane's token and `SEYAL_CLI` belong
-/// to that app. A release build never says so, so it treats every pane as it always has.
+/// A marked pane belongs to the channel that launched it. Older unmarked panes are
+/// treated as production panes so their credentials keep the legacy behavior.
 pub fn in_foreign_pane() -> bool {
     foreign(
-        RELEASE,
         std::env::var_os(PANE_CHANNEL_VAR).as_deref(),
         std::env::var_os("SEYAL_SESSION").is_some(),
+    )
+}
+
+/// A marked foreign pane cannot use this channel's service without losing its pane scope.
+pub fn foreign_pane_refusal() -> Option<&'static str> {
+    (std::env::var_os(PANE_CHANNEL_VAR).is_some() && in_foreign_pane()).then_some(
+        "This command targets a different Seyal channel. Run it from that channel's pane or from outside Seyal.",
     )
 }
 
@@ -85,8 +114,51 @@ pub fn pane_id() -> Option<String> {
     std::env::var("SEYAL_PANE").ok()
 }
 
-fn foreign(release: bool, marker: Option<&OsStr>, in_pane: bool) -> bool {
-    !release && in_pane && marker != Some(OsStr::new(DIR))
+fn foreign(marker: Option<&OsStr>, in_pane: bool) -> bool {
+    in_pane && marker.unwrap_or_else(|| OsStr::new("seyal")) != OsStr::new(DIR)
+}
+
+/// Resolve an existing alias and retain any final components that have yet to be created.
+pub fn resolve_profile_path(path: &Path) -> std::io::Result<PathBuf> {
+    let path = std::path::absolute(if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    })?;
+    let mut ancestor = path.as_path();
+    let mut missing = Vec::new();
+    loop {
+        match fs::canonicalize(ancestor) {
+            Ok(mut resolved) => {
+                resolved.extend(missing.into_iter().rev());
+                return Ok(resolved);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // A broken symlink or '..' below a missing parent cannot be resolved safely.
+                if fs::symlink_metadata(ancestor).is_ok() {
+                    return Err(e);
+                }
+                missing.push(ancestor.file_name().ok_or_else(|| {
+                    std::io::Error::other("profile path has an unresolved parent")
+                })?);
+                ancestor = ancestor.parent().ok_or(e)?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Whether a resolved path belongs to a profile, including macOS aliases.
+pub fn profile_contains(dir: &Path, root: &Path) -> bool {
+    if resolve_profile_path(root).is_ok_and(|resolved| dir.starts_with(resolved)) {
+        return true;
+    }
+    // macOS can expose the same inode through both a firmlink and its backing volume path.
+    fs::metadata(root).is_ok_and(|root| {
+        dir.ancestors().any(|ancestor| {
+            fs::metadata(ancestor).is_ok_and(|m| m.dev() == root.dev() && m.ino() == root.ino())
+        })
+    })
 }
 
 #[cfg(test)]
@@ -94,35 +166,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_development_build_calls_a_pane_foreign() {
+    fn each_channel_recognizes_foreign_panes() {
         let ours = Some(OsStr::new(DIR));
-        let released = Some(OsStr::new("seyal"));
-        assert!(!foreign(true, None, true));
-        assert!(!foreign(true, Some(OsStr::new("seyal-dev")), true));
-        assert!(!foreign(false, ours, true));
-        assert!(!foreign(false, None, false));
-        assert!(foreign(false, None, true), "a release that set no marker");
-        if !RELEASE {
-            assert!(foreign(false, released, true));
+        assert!(!foreign(ours, true));
+        assert!(!foreign(None, false));
+        assert_eq!(foreign(None, true), !RELEASE, "an older unmarked release");
+        for other in ["seyal", "seyal-beta", "seyal-dev"]
+            .into_iter()
+            .filter(|name| *name != DIR)
+        {
+            assert!(foreign(Some(OsStr::new(other)), true), "{other}");
         }
     }
 
     #[test]
     fn each_channel_has_its_own_names() {
-        // The released names are what installed copies already use: changing one orphans them.
-        let names = [DIR, STATE_DIR, APP_NAME, WINDOW_TITLE];
-        if RELEASE {
-            assert_eq!(names, ["seyal", "seyal-next", "Seyal", "Seyal Terminal"]);
-        } else {
-            assert_eq!(
-                names,
-                [
-                    "seyal-dev",
-                    "seyal-dev-next",
-                    "Seyal Dev",
-                    "Seyal Dev Terminal"
-                ]
-            );
-        }
+        let names = [DIR, STATE_DIR, APP_NAME, WINDOW_TITLE, SSH_MARK];
+        let expected = match CHANNEL {
+            Channel::Release => ["seyal", "seyal-next", "Seyal", "Seyal Terminal", ""],
+            Channel::Beta => [
+                "seyal-beta",
+                "seyal-beta-next",
+                "Seyal Beta",
+                "Seyal Beta Terminal",
+                "b",
+            ],
+            Channel::Dev => [
+                "seyal-dev",
+                "seyal-dev-next",
+                "Seyal Dev",
+                "Seyal Dev Terminal",
+                "d",
+            ],
+        };
+        assert_eq!(names, expected);
     }
 }

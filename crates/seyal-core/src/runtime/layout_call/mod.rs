@@ -50,6 +50,9 @@ pub(crate) fn handles(method: &str) -> bool {
             | "workspace.slot"
             | "workspace.activate_slot"
             | "pane.title"
+            | "pane.objective.get"
+            | "pane.objective.set"
+            | "pane.objective.clear"
             | "pane.multifocus"
             | "pane.move"
             | "tab.move"
@@ -97,7 +100,8 @@ impl Runtime {
             .flat_map(|w| w.tabs.iter())
             .map(|t| (t.id.clone(), m.tab_rects(&t.id).unwrap_or_default()))
             .collect();
-        json!({"model": m, "rects": tabs.into_iter().map(|(t, r)| (t, r.into_iter().map(|(p, r)| json!({"pane": p, "rect": r})).collect::<Vec<_>>())).collect::<std::collections::BTreeMap<_, _>>()})
+        let model = m.public_layout();
+        json!({"model": model, "rects": tabs.into_iter().map(|(t, r)| (t, r.into_iter().map(|(p, r)| json!({"pane": p, "rect": r})).collect::<Vec<_>>())).collect::<std::collections::BTreeMap<_, _>>()})
     }
 
     pub(super) fn layout_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
@@ -163,6 +167,9 @@ impl Runtime {
             | "pane.attach"
             | "pane.focus_directional"
             | "pane.title"
+            | "pane.objective.get"
+            | "pane.objective.set"
+            | "pane.objective.clear"
             | "pane.multifocus"
             | "pane.focus"
             | "pane.zoom" => self.pane_focus_arms(method, p),

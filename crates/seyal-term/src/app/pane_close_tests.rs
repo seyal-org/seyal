@@ -3,6 +3,7 @@
 
 use super::keyboard::KeyInput;
 use super::*;
+use winit::keyboard::ModifiersState;
 
 /// A workspace with a tab running `sleep` (a program), a tab with an idle shell, and a split
 /// idle shell beside the program, so closing never empties the tab or the workspace.
@@ -99,6 +100,69 @@ fn pane_count(app: &mut App) -> usize {
 }
 
 #[test]
+fn ignored_background_work_still_asks_before_closing_its_pane() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.viewport_size = (1300, 820);
+    let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+        .as_str()
+        .expect("workspace")
+        .to_owned();
+    let opened = app.call(
+        "tab.create",
+        json!({"workspace":ws,"name":"p","argv":["/bin/sh","-i"]}),
+    );
+    let pane = opened["pane"].as_str().expect("pane").to_owned();
+    let session = opened["session"].as_str().expect("session").to_owned();
+    app.refresh_layout();
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call("session.running", json!({"pane":pane}))["idle_shells"] == 0 {
+        assert!(Instant::now() < end, "the shell never became idle");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    app.call(
+        "settings.set",
+        json!({"key":"activity.ignore","value":"sleep"}),
+    );
+    app.call(
+        "session.type_text",
+        json!({"session":session,"text":"sleep 30 &\n"}),
+    );
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call(
+        "session.running",
+        json!({"pane":pane,"include_ignored":true}),
+    )["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        assert!(Instant::now() < end, "the ignored process never started");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        app.call("session.running", json!({"pane":pane}))["items"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "the public running view keeps its filter"
+    );
+    let activity = app.call("activity.state", json!({}));
+    assert!(
+        activity["background"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item["name"] != "sleep")),
+        "the activity panel keeps its filter: {activity}"
+    );
+
+    app.request_pane_close(&pane);
+    let strip = app
+        .strip
+        .as_ref()
+        .expect("ignored work asks before closing");
+    assert_eq!(strip.pane, pane);
+    assert_eq!(strip.focus, pane_close::Focus::Keep);
+    assert!(app.overlay == Overlay::None, "the in-pane strip is used");
+}
+
+#[test]
 fn an_idle_pane_closes_at_once_in_silence_and_reopen_brings_it_back() {
     let (mut app, _busy, idle) = app_with_panes();
     let before = pane_count(&mut app);
@@ -134,6 +198,61 @@ fn closing_a_running_pane_without_asking_raises_one_undo_toast_naming_the_progra
         "{}",
         toast.toast.body
     );
+}
+
+#[test]
+fn the_undo_toast_and_close_strip_use_the_rebound_leader_sequence() {
+    let (mut app, busy, _) = app_with_panes();
+    let chord = "ctrl+g p";
+    let bound = app.call(
+        "keys.bind",
+        json!({"chord":chord, "action":"pane.reopen", "params":{}}),
+    );
+    assert!(bound.get("error").is_none(), "{bound}");
+    app.apply_events(json!([{"kind":"keys.changed"}]));
+    let expected = kit::format_chord(chord, kit::MAC);
+
+    app.request_pane_close(&busy);
+    let strip = app.strip.as_ref().unwrap();
+    assert_eq!(strip.hint.as_ref().unwrap().chord, expected);
+    named(&mut app, NamedKey::Tab);
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(
+        app.toast_layout().unwrap().undo_chord.as_deref(),
+        Some(expected.as_str())
+    );
+
+    let closed = pane_count(&mut app);
+    for (key, modifiers) in [
+        ("g", ModifiersState::CONTROL),
+        ("p", ModifiersState::empty()),
+    ] {
+        app.modifiers = modifiers;
+        app.handle_key(&KeyInput {
+            logical: WinitKey::Character(key.into()),
+            bare: WinitKey::Character(key.into()),
+            text: Some(key.into()),
+            repeat: false,
+        });
+    }
+    assert_eq!(pane_count(&mut app), closed + 1);
+}
+
+#[test]
+fn the_undo_button_omits_the_shortcut_when_the_default_is_claimed() {
+    let (mut app, busy, _) = app_with_panes();
+    let (mods, key) = keys::default_chord(kit::MAC, "pane.reopen", None).unwrap();
+    let chord = palette_rows::chord_string(mods, key);
+    let bound = app.call(
+        "keys.bind",
+        json!({"chord":chord, "action":"pane.zoom_toggle", "replace":true, "params":{}}),
+    );
+    assert!(bound.get("error").is_none(), "{bound}");
+    app.apply_events(json!([{"kind":"keys.changed"}]));
+    close_busy_without_asking(&mut app, &busy);
+    let layout = app.toast_layout().unwrap();
+    assert!(layout.undo.is_some());
+    assert!(layout.undo_chord.is_none());
 }
 
 #[test]

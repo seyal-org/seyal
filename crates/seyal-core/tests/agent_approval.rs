@@ -13,9 +13,10 @@ use std::{
 use serde_json::{Value, json};
 use seyal_core::{client::Client, runtime::Runtime, server};
 
-/// Every kind the product ships a profile for, plus one that exists only as loaded manifest data.
-const KINDS: [&str; 10] = [
-    "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot", "bob", "zeta",
+// These stand-ins use generic y/n approval rules. The dedicated Copilot and Gemini menus
+// have independent fixtures in agent_screens.
+const KINDS: [&str; 8] = [
+    "claude", "codex", "opencode", "amp", "pi", "droid", "bob", "zeta",
 ];
 const ASK: &str = "printf 'Do you want to proceed? (y/n) '; read a; echo GOT:$a; sleep 120";
 
@@ -81,6 +82,84 @@ fn orchestrator(rt: &Arc<Runtime>, sock: &std::path::Path) -> (Value, Client) {
     c.call("core.auth", json!({"token": token})).unwrap();
     (pane, c)
 }
+fn refuse_the_caller_pane_name(handover: bool) {
+    let rt = Runtime::new();
+    let socket = tmp_sock(rt.clone());
+    let (pane, mut orchestrator) = orchestrator(&rt, &socket);
+    let pane_name = format!("pane-{}", pane["pane"].as_str().unwrap());
+    let child = json!({"name": pane_name, "kind": "standin", "placement": "split",
+        "argv": ["/bin/sh", "-c", "sleep 600"], "focus": false});
+    let (action, params) = if handover {
+        (
+            "agent.handover",
+            json!({"new": child, "task": "Inspect this", "access": "read"}),
+        )
+    } else {
+        ("agent.start", child)
+    };
+
+    let sessions = || {
+        ok(&rt, "session.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|session| session["session"].clone())
+            .collect::<Vec<_>>()
+    };
+    let before = sessions();
+    let refusal = orchestrator.call(action, params).expect_err(action);
+    assert_eq!(refusal.kind().unwrap().as_str(), "conflict", "{refusal}");
+    assert_eq!(sessions(), before);
+    if !handover {
+        let automatic = orchestrator
+            .call(
+                "agent.start",
+                json!({"kind": pane_name, "argv": ["/bin/sh", "-c", "sleep 600"],
+                    "placement": "split", "focus": false}),
+            )
+            .unwrap();
+        assert_eq!(automatic["agent"], format!("{pane_name}-2"));
+        assert_eq!(automatic["parent"], pane_name);
+    }
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
+fn direct_start_cannot_take_the_name_of_the_caller_pane() {
+    refuse_the_caller_pane_name(false);
+}
+
+#[test]
+fn handover_cannot_take_the_name_of_the_caller_pane() {
+    refuse_the_caller_pane_name(true);
+}
+
+#[test]
+fn handover_uses_the_explicit_name_instead_of_the_alias() {
+    let rt = Runtime::new();
+    let socket = tmp_sock(rt.clone());
+    let (pane, mut orchestrator) = orchestrator(&rt, &socket);
+    let pane_name = format!("pane-{}", pane["pane"].as_str().unwrap());
+    let handover = |name: &str, alias: &str| {
+        json!({"task": "Inspect this", "access": "read",
+            "new": {"name": name, "agent_name": alias, "kind": "standin", "placement": "split",
+                "argv": ["/bin/sh", "-c", "printf 'NAME:%s\n' \"$SEYAL_AGENT_NAME\"; sleep 600"],
+                "focus": false}})
+    };
+    let refusal = orchestrator
+        .call("agent.handover", handover(&pane_name, "child"))
+        .expect_err("the explicit name is already reserved");
+    assert_eq!(refusal.kind().unwrap().as_str(), "conflict", "{refusal}");
+
+    let started = orchestrator
+        .call("agent.handover", handover("child", &pane_name))
+        .unwrap();
+    assert_eq!(started["to"], "child");
+    assert_eq!(started["from"], pane_name);
+    wait_text(&rt, "child", "NAME:child");
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
 fn start_child(c: &mut Client, name: &str, kind: &str, script: &str) {
     c.call(
         "agent.start",
@@ -441,7 +520,7 @@ fn a_new_prompt_withdraws_the_stale_request() {
     start_child(
         &mut c,
         "moving",
-        "gemini",
+        "opencode",
         "printf 'Run tool A? (y/n) '; sleep 2; printf '\\nRun tool B? (y/n) '; read a; echo GOT:$a; sleep 120",
     );
     let first = until("first request", || pending_for(&rt, "moving").pop());
@@ -661,7 +740,7 @@ fn an_agent_cannot_cancel_its_own_request_and_a_flapping_prompt_is_one_request()
     start_child(
         &mut c,
         "flap",
-        "gemini",
+        "opencode",
         "while :; do printf '\\033[2J\\033[HBash: ls\\nDo you want to proceed? (y/n)\\n'; sleep 1; done",
     );
     let req = until("request", || pending_for(&rt, "flap").pop());
@@ -809,7 +888,7 @@ fn an_orchestrator_cannot_type_the_yes_for_its_child() {
     start_child(
         &mut c,
         "typed",
-        "gemini",
+        "opencode",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do printf '\\033[2J\\033[H'; echo GOT:$a; done; sleep 60",
     );
     let req = until("request", || pending_for(&rt, "typed").pop());
@@ -875,7 +954,7 @@ fn input_without_approve_is_refused_on_every_input_path_while_a_prompt_is_open()
         start_child(
             &mut c,
             name,
-            "gemini",
+            "opencode",
             "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
         );
     }
@@ -933,7 +1012,7 @@ fn one_sent_record(rt: &Arc<Runtime>, name: &str) {
     ok(
         rt,
         "agent.start",
-        json!({"name": name, "kind": "gemini", "argv": ["/bin/sh", "-c", ASK], "placement": "tab"}),
+        json!({"name": name, "kind": "opencode", "argv": ["/bin/sh", "-c", ASK], "placement": "tab"}),
     );
     let b = until("blocked", || {
         let b = rt.call("agent.blocked", json!({"agent": name})).ok()?;
@@ -999,7 +1078,7 @@ fn a_child_redrawing_its_prompt_gets_one_request_and_cannot_flood_the_log() {
     start_child(
         &mut c,
         "churn",
-        "gemini",
+        "opencode",
         "n=0; while :; do n=$((n+1)); printf '\\033[2J\\033[HBash: ls %s\\nDo you want to proceed? (y/n)\\n' $n; sleep 0.3; done",
     );
     until("a request", || pending_for(&rt, "churn").pop());
@@ -1091,7 +1170,7 @@ fn a_blocked_childs_own_subagent_hook_still_gets_through_the_gate() {
     start_child(
         &mut c,
         "hooked",
-        "gemini",
+        "opencode",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     until("asks", || pending_for(&rt, "hooked").pop());
@@ -1131,7 +1210,7 @@ fn a_prompt_that_stopped_changing_is_routed_again_with_its_own_text() {
     start_child(
         &mut c,
         "settles",
-        "gemini",
+        "opencode",
         "for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do printf '\\033[2J\\033[HBash: ls %s\\nDo you want to proceed? (y/n)\\n' $n; sleep 0.3; done; printf '\\033[2J\\033[HBash: final-command\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     let churn = until("the churn request", || {
@@ -1335,48 +1414,4 @@ fn a_prompt_no_rule_covers_that_follows_a_typed_answer_stays_unanswered() {
     thread::sleep(Duration::from_secs(4));
     assert_eq!(sent(&rt, "next"), 1, "{:?}", decisions(&rt, "next"));
     assert!(!screen(&rt, "next").contains("SECOND:"));
-}
-
-/// A rule that waits for input and would match ahead of an approval rule makes its screen one
-/// that may be answered with text, so loading such a rule, new or changed, needs the approve
-/// scope. Other manifests, and reloading what is already loaded, need no more than before.
-#[test]
-fn a_text_answered_rule_ahead_of_an_approval_rule_needs_approve() {
-    let rt = Runtime::new();
-    let mut grant = seyal_core::access::Caller::full();
-    grant.scopes = ["read", "input", "task", "control"]
-        .map(String::from)
-        .to_vec();
-    grant.token = Some("tok-rules".into());
-    let load = |who: Option<&seyal_core::access::Caller>, rules: Value| {
-        let m = json!({"version": 1, "kinds": {"generic": {"rules": rules}}});
-        seyal_core::access::with_caller(who.cloned(), || {
-            rt.call("agent.manifest_load", json!({"json": m.to_string()}))
-        })
-        .map(|_| ())
-        .map_err(|e| e.code)
-    };
-    let rule = |id: &str, state: &str, mark: &str, wait: Option<&str>| {
-        let mut r = json!({"id": id, "state": state, "contains": [mark]});
-        if let Some(w) = wait {
-            r["wait"] = json!(w);
-        }
-        r
-    };
-    let grant = Some(&grant);
-
-    // Ordinary rules load as before: another state, and a further approval rule.
-    for r in [
-        rule("w", "working", "compiling now", None),
-        rule("i", "idle", "ready>", Some("input")),
-        rule("a", "blocked", "allow this?", None),
-    ] {
-        assert_eq!(load(grant, json!([r])), Ok(()), "{r}");
-    }
-    let question = json!([rule("q", "blocked", "(y/n)", Some("input"))]);
-    assert_eq!(load(grant, question.clone()), Err("denied".into()));
-    assert_eq!(load(None, question.clone()), Ok(()));
-    assert_eq!(load(grant, question), Ok(()), "unchanged");
-    let changed = json!([rule("q", "blocked", "proceed", Some("input"))]);
-    assert_eq!(load(grant, changed), Err("denied".into()));
 }

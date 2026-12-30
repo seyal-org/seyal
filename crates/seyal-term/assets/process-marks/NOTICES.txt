@@ -1,0 +1,16 @@
+Process mark artwork
+
+Git logomark by Jason Long, CC BY 3.0 Unported.
+Source: https://git-scm.com/community/logos
+License: https://creativecommons.org/licenses/by/3.0/
+Git and the Git logo are trademarks of Software Freedom Conservancy, Inc.,
+corporate home of the Git Project, in the United States and/or other countries.
+
+Rust programming language logo, licensed by the Rust Foundation under CC BY 4.0 International.
+Source: https://www.rust-lang.org/logos/rust-logo-blk.svg
+License: https://creativecommons.org/licenses/by/4.0/
+Rust and the Rust logo are trademarks of the Rust Foundation.
+
+Seyal uses these marks to identify Git and Rust contexts. No affiliation or
+endorsement is implied. For display, the original SVGs were converted to
+scaled outlines in a monochrome font and drawn in white on Seyal process tiles.

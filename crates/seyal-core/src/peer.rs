@@ -119,21 +119,21 @@ fn peer_uid(conn: &UnixStream) -> Option<u32> {
 }
 
 #[cfg(target_os = "linux")]
-fn peer_pid(conn: &UnixStream) -> Option<u32> {
+pub(crate) fn peer_pid(conn: &UnixStream) -> Option<u32> {
     nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::PeerCredentials)
         .ok()
         .and_then(|cred| u32::try_from(cred.pid()).ok())
 }
 
 #[cfg(target_os = "macos")]
-fn peer_pid(conn: &UnixStream) -> Option<u32> {
+pub(crate) fn peer_pid(conn: &UnixStream) -> Option<u32> {
     nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::LocalPeerPid)
         .ok()
         .and_then(|pid| u32::try_from(pid).ok())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn peer_pid(_conn: &UnixStream) -> Option<u32> {
+pub(crate) fn peer_pid(_conn: &UnixStream) -> Option<u32> {
     None
 }
 

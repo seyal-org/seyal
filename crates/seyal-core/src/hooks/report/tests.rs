@@ -38,6 +38,8 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
     let report = hook_report("p1", CLAUDE, "Stop", &huge, || {
         Some(Needs {
             revision: None,
+            digest: None,
+            digest_envelope: None,
             fields: vec!["a".into(), "b".into(), "c".into()],
             matched: Some(Vec::new()),
             exact: Vec::new(),
@@ -228,6 +230,218 @@ fn the_needs_answer_says_which_fields_are_compared_and_which_go_whole() {
     assert_eq!((older.fields.len(), older.matched), (1, None));
 }
 
+#[test]
+fn correlated_submit_is_digested_before_any_payload_is_forwarded() {
+    use crate::agents::manifest::{HookCorrelation, HookEvent};
+    let profile = HookProfile {
+        settings: vec![".fixture".into(), "hooks.json".into()],
+        events: vec![
+            HookEvent {
+                event: "UserPromptSubmit".into(),
+                report: "hook".into(),
+            },
+            HookEvent {
+                event: "Stop".into(),
+                report: "hook".into(),
+            },
+        ],
+        correlation: Some(HookCorrelation {
+            submit_event: "UserPromptSubmit".into(),
+            stop_event: "Stop".into(),
+            session_field: "session_id".into(),
+            submit_key_field: "prompt_id".into(),
+            prompt_field: "prompt".into(),
+            reply_field: "last_assistant_message".into(),
+            prompt_envelope: None,
+        }),
+        ..HookProfile::default()
+    };
+    let prompt = "a unique managed task body";
+    let payload = json!({"prompt":prompt, "session_id":"provider-session", "prompt_id":"p1"});
+    let mut requests = Vec::new();
+    let mut call = |request: Value| -> Result<Value, crate::client::ClientError> {
+        if request["hook"]["needs"] == true {
+            return Ok(needs_answer(&profile, "UserPromptSubmit"));
+        }
+        requests.push(request);
+        Ok(json!({"applied":false}))
+    };
+    send_hook_report(
+        "pane-1",
+        "fixture-agent",
+        "UserPromptSubmit",
+        &payload,
+        &mut call,
+        &|| true,
+    )
+    .unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]["hook"]["fields"]["prompt"],
+        crate::work::sha256_hex(prompt.as_bytes())
+    );
+    assert_ne!(requests[0]["hook"]["fields"]["prompt"], prompt);
+    assert_eq!(requests[0]["hook"]["revision"], profile_revision(&profile));
+    assert_eq!(requests[0]["hook"]["fields"]["prompt_id"], "p1");
+}
+
+#[test]
+fn claude_prompt_wrapper_is_stripped_once_before_digest_and_malformed_data_is_refused() {
+    let mut profile = prof(CLAUDE).unwrap();
+    profile.correlation.as_mut().unwrap().prompt_envelope = Some("pasted_content_v1".into());
+    let prompt = "Task t1 from lead.\n\nTask:\nReply only pong. No tools.";
+    let payload = json!({
+        "prompt": format!("\n\n<pasted_content id=\"767c\">\n{prompt}\n</pasted_content id=\"767c\">\n"),
+        "session_id":"provider-session", "prompt_id":"p1"
+    });
+    let mut requests = Vec::new();
+    let mut call = |request: Value| -> Result<Value, crate::client::ClientError> {
+        if request["hook"]["needs"] == true {
+            return Ok(needs_answer(&profile, "UserPromptSubmit"));
+        }
+        requests.push(request);
+        Ok(json!({"applied":false}))
+    };
+    send_hook_report(
+        "p1",
+        CLAUDE,
+        "UserPromptSubmit",
+        &payload,
+        &mut call,
+        &|| true,
+    )
+    .unwrap();
+    assert_eq!(
+        requests[0]["hook"]["fields"]["prompt"],
+        crate::work::sha256_hex(prompt.as_bytes())
+    );
+
+    let malformed = json!({
+        "prompt":"\n\n<pasted_content id=\"767c\">\nfirst\n</pasted_content id=\"1234\">\n",
+        "session_id":"provider-session", "prompt_id":"p2"
+    });
+    let mut sent = Vec::new();
+    let mut refuse = |request: Value| -> Result<Value, crate::client::ClientError> {
+        if request["hook"]["needs"] == true {
+            return Ok(needs_answer(&profile, "UserPromptSubmit"));
+        }
+        sent.push(request);
+        Ok(json!({"applied":false}))
+    };
+    send_hook_report(
+        "p1",
+        CLAUDE,
+        "UserPromptSubmit",
+        &malformed,
+        &mut refuse,
+        &|| true,
+    )
+    .unwrap();
+    let multiple = json!({
+        "prompt":"\n\n<pasted_content id=\"767c\">\nfirst\n</pasted_content id=\"767c\">\n\n<pasted_content id=\"1234\">\nsecond\n</pasted_content id=\"1234\">\n",
+        "session_id":"provider-session", "prompt_id":"p4"
+    });
+    send_hook_report(
+        "p1",
+        CLAUDE,
+        "UserPromptSubmit",
+        &multiple,
+        &mut refuse,
+        &|| true,
+    )
+    .unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent.iter()
+            .all(|request| request["hook"]["fields"]["prompt"].is_null())
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|request| request.to_string().contains("first"))
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|request| request.to_string().contains("second"))
+    );
+
+    let bare = json!({
+        "prompt":"single-line task t1", "session_id":"provider-session", "prompt_id":"p3"
+    });
+    let mut single = Vec::new();
+    let mut send_single = |request: Value| -> Result<Value, crate::client::ClientError> {
+        if request["hook"]["needs"] == true {
+            return Ok(needs_answer(&profile, "UserPromptSubmit"));
+        }
+        single.push(request);
+        Ok(json!({"applied":false}))
+    };
+    send_hook_report(
+        "p1",
+        CLAUDE,
+        "UserPromptSubmit",
+        &bare,
+        &mut send_single,
+        &|| true,
+    )
+    .unwrap();
+    assert_eq!(
+        single[0]["hook"]["fields"]["prompt"],
+        crate::work::sha256_hex(b"single-line task t1")
+    );
+}
+
+#[test]
+fn a_failed_needs_probe_never_sends_the_raw_payload() {
+    use crate::client::ClientError;
+    let payload = json!({"prompt":"never forward this text", "session_id":"s", "turn_id":"t"});
+    let mut sent = 0;
+    let mut call = |request: Value| -> Result<Value, ClientError> {
+        if request["hook"]["needs"] == true {
+            return Err(ClientError::Link("offline".into()));
+        }
+        sent += 1;
+        Ok(json!({"applied":true}))
+    };
+    assert!(matches!(
+        send_hook_report(
+            "pane",
+            "other-fixture",
+            "UserPromptSubmit",
+            &payload,
+            &mut call,
+            &|| true
+        ),
+        Err(SendFailure::Call(ClientError::Link(_)))
+    ));
+    assert_eq!(sent, 0);
+}
+
+#[test]
+fn metadata_only_declared_events_keep_only_normalized_scalar_receipts() {
+    let profile = HookProfile {
+        events: vec![crate::agents::manifest::HookEvent {
+            event: "SessionStart".into(),
+            report: "hook".into(),
+        }],
+        ..HookProfile::default()
+    };
+    let names = fields_read(&profile, "SessionStart");
+    assert!(names.contains(&"cwd".into()));
+    assert!(names.contains(&"tool_input.path".into()));
+    assert!(names.contains(&"push_remote".into()));
+    assert!(!names.contains(&"tool_input".into()));
+    assert!(fields_read(&profile, "Unknown").is_empty());
+    let fields = json!({"cwd":"/work","tool_input.path":"src/a.rs",
+        "tool_input":{"command":"never retained","path":"/raw"},"command":"never retained"});
+    let kept = Value::Object(bound_named(&fields, &names));
+    assert_eq!(kept["cwd"], "/work");
+    assert_eq!(kept["tool_input.path"], "src/a.rs");
+    assert!(kept.get("tool_input").is_none());
+    assert!(kept.get("command").is_none());
+}
+
 /// `Stop` rules competing for one report: two on `when` fields (`mode`, whose configured value a
 /// shortened longer value could equal, and `phase`), one on `kind` that fails, then a stop that may
 /// leave background work. Every rule names large text to show.
@@ -246,6 +460,7 @@ fn competing_profile() -> HookProfile {
     };
     HookProfile {
         opt_in_events: None,
+        correlation: None,
         settings: vec![".competing".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -429,6 +644,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         .collect();
     let profile = HookProfile {
         opt_in_events: None,
+        correlation: None,
         settings: vec![".largest".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -491,6 +707,8 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
     let needs = || {
         Some(Needs {
             revision: None,
+            digest: None,
+            digest_envelope: None,
             fields: names.clone(),
             matched: Some(names.clone()),
             exact: Vec::new(),

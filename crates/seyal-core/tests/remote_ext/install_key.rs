@@ -3,7 +3,6 @@
 //! fallback) and the call is recorded.
 use super::*;
 use seyal_core::access::{self, Caller};
-use std::os::unix::fs::PermissionsExt;
 
 const KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPL install-test";
@@ -30,15 +29,14 @@ fn public_key(d: &std::path::Path) -> PathBuf {
 fn fake_copy_id(d: &std::path::Path) -> (PathBuf, PathBuf) {
     let marker = d.join("copy-id-ran");
     let tool = d.join("fake-ssh-copy-id");
-    std::fs::write(
+    crate::common::write_program(
         &tool,
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nsleep 30\n",
+            // Renamed into place: the marker is complete as soon as it is there.
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}.part'\nmv '{0}.part' '{0}'\nsleep 30\n",
             marker.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     (tool, marker)
 }
 
@@ -158,6 +156,67 @@ fn the_preview_runs_nothing_and_confirm_opens_the_users_tool_in_a_pane() {
     assert_eq!(recs[0]["host_id"], h.as_str());
     assert_eq!(recs[0]["command"], done["command"]);
     assert_eq!(recs[0]["caller"]["kind"], "person");
+
+    // The launch result is durable even though the pane command's exit is not
+    // available at this call boundary.
+    drop(r);
+    let restarted = Runtime::with_state(Some(d.join("layout.json")));
+    let persisted = ok(&restarted, "activity.remote_list", json!({}));
+    assert_eq!(persisted["total"], 1, "{persisted}");
+    assert_eq!(
+        persisted["entries"][0]["outcome"],
+        json!({"started": true, "outcome_tracked": false}),
+        "{persisted}"
+    );
+}
+
+#[test]
+fn legacy_install_key_activity_is_normalized_and_redacted_in_list_and_export() {
+    let (r, d) = rt_in("install-key-legacy");
+    let path = d.join("ext/remote-activity.jsonl");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        json!({
+            "time_ms": 1_900_000_000_000u64,
+            "seq": 7,
+            "action": "host.install_key",
+            "caller": {"kind": "person", "approved_for": "legacy-approval"},
+            "host_id": "legacy.example",
+            "host_label": "legacy:label@label.example",
+            "command": "ssh-copy-id legacy:command-secret@command.example",
+            "outcome": {"ok": true}
+        })
+        .to_string()
+            + "\n",
+    )
+    .unwrap();
+
+    let listed = ok(&r, "activity.remote_list", json!({}));
+    assert_eq!(listed["total"], 1, "{listed}");
+    let entry = &listed["entries"][0];
+    assert_eq!(
+        entry["outcome"],
+        json!({"started": true, "outcome_tracked": false}),
+        "{entry}"
+    );
+    assert_eq!(entry["command"], "ssh-copy-id ***@command.example");
+    assert_eq!(entry["caller"]["approved_for"], "legacy-approval");
+    assert_eq!(entry["host_label"], "***@label.example");
+
+    let exported = ok(&r, "activity.remote_export", json!({}));
+    let line = exported["jsonl"].as_str().unwrap().trim();
+    let exported_entry: Value = serde_json::from_str(line).unwrap();
+    assert_eq!(
+        exported_entry["outcome"],
+        json!({"started": true, "outcome_tracked": false}),
+        "{exported_entry}"
+    );
+    assert_eq!(exported_entry["command"], "ssh-copy-id ***@command.example");
+    assert_eq!(exported_entry["caller"]["approved_for"], "legacy-approval");
+    assert_eq!(exported_entry["host_label"], "***@label.example");
+    assert!(!line.contains("command-secret"), "{line}");
+    assert!(!line.contains("legacy:label"), "{line}");
 }
 
 #[test]

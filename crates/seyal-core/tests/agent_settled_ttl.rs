@@ -148,9 +148,19 @@ fn work_shown_again_unsettles_a_child() {
         &r,
         "busy",
         Some("parent"),
-        "echo 'esc to interrupt'; while :; do sleep 1; done",
+        "stty -echo; printf '> '; IFS= read -r request; printf '\\033[2J\\033[Hesc to interrupt'; sleep 50",
     );
+    let get = || ok(&r, "agent.get", json!({"agent": "busy"}));
+    until("the busy child's initial prompt", || {
+        get()["state"] == "idle"
+    });
     ok(&r, "agent.prompt", json!({"agent": "busy", "text": "go"}));
+    until("the child to show current work", || {
+        get()["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("esc to interrupt"))
+            && get()["state"] == "working"
+    });
     let settled =
         || ok(&r, "agent.children", json!({"agent": "parent"}))["all_children_settled"].clone();
     complete(&r, "busy");

@@ -1395,7 +1395,7 @@ mod tests {
         let never = mk(format!("pane-{dead}-3"), None);
         // The id now belongs to another process: it started at another time.
         let reused = mk(format!("pane-{dead}-4"), None);
-        std::fs::write(reused.join("child"), format!("{me} 1")).unwrap();
+        std::fs::write(reused.join("child"), format!("{me} 1 0")).unwrap();
         settle_interrupted_installs(Some(&d));
         assert!(ours.exists(), "a live service's copy was removed");
         assert!(handed.exists(), "a running program's copy was removed");
@@ -1459,7 +1459,7 @@ mod tests {
         let me = std::process::id();
         std::fs::write(root.join(COPY_CHILD), me.to_string()).unwrap();
         assert!(host.claim_pane_copy(me as i32 + 1).is_none());
-        std::fs::write(root.join(COPY_CHILD), format!("{me} 1")).unwrap();
+        std::fs::write(root.join(COPY_CHILD), format!("{me} 1 0")).unwrap();
         assert!(
             host.claim_pane_copy(me as i32).is_none(),
             "another process's"

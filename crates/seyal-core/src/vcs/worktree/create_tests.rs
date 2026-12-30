@@ -7,8 +7,19 @@ use std::{
 
 use crate::vcs::{
     baseline_of, git,
-    worktree::{Create, FAULT, Fault, create, list, remove},
+    worktree::{Create, FAULT, Fault, create, default_path, list, prov_file, remove},
 };
+use seyal_client::channel::DIR;
+
+/// Where the checkout `name` of `repo` goes by default in this channel.
+fn place(repo: &Path, name: &str) -> PathBuf {
+    default_path(repo, name, false).unwrap()
+}
+
+/// The same, as an argument for git.
+fn at(repo: &Path, name: &str) -> String {
+    place(repo, name).to_str().unwrap().to_owned()
+}
 
 struct Repo(PathBuf);
 
@@ -41,7 +52,7 @@ fn want<'a>(name: &'a str) -> Create<'a> {
 }
 
 fn record(r: &Path, name: &str) -> Option<Vec<u8>> {
-    fs::read(r.join(format!(".git/seyal/worktrees/{name}.json"))).ok()
+    fs::read(prov_file(&r.join(".git"), name)).ok()
 }
 
 fn has_ref(r: &Path, name: &str) -> bool {
@@ -51,13 +62,13 @@ fn has_ref(r: &Path, name: &str) -> bool {
 /// Nothing of a create called `name` is left: no record, checkout, branch or baseline.
 fn assert_nothing_left(r: &Path, name: &str) {
     assert_eq!(record(r, name), None, "record left behind");
-    assert!(!r.join("worktrees").join(name).exists(), "checkout left");
+    assert!(!place(r, name).exists(), "checkout left");
     assert!(
-        !has_ref(r, &format!("refs/heads/seyal/{name}")),
+        !has_ref(r, &format!("refs/heads/{DIR}/{name}")),
         "branch left behind"
     );
     assert!(
-        !has_ref(r, &format!("refs/seyal/base/{name}")),
+        !has_ref(r, &format!("refs/{DIR}/base/{name}")),
         "baseline left behind"
     );
 }
@@ -98,26 +109,26 @@ fn a_duplicate_name_at_another_path_is_refused_and_changes_nothing() {
 #[test]
 fn a_create_over_existing_content_leaves_it_and_no_record_or_branch() {
     let r = repo("wt-occupied");
-    let mine = r.0.join("worktrees/mine");
+    let mine = place(&r.0, "mine");
     fs::create_dir_all(&mine).unwrap();
     fs::write(mine.join("keep.txt"), "k\n").unwrap();
     assert!(create(&r.0, &want("mine")).is_err());
     assert_eq!(fs::read_to_string(mine.join("keep.txt")).unwrap(), "k\n");
     assert_eq!(record(&r.0, "mine"), None);
-    assert!(!has_ref(&r.0, "refs/heads/seyal/mine"));
+    assert!(!has_ref(&r.0, &format!("refs/heads/{DIR}/mine")));
 
     // A link at the default path: what it points at is untouched.
     let target = r.0.parent().unwrap().join("target");
     fs::create_dir_all(&target).unwrap();
     fs::write(target.join("keep.txt"), "k\n").unwrap();
-    std::os::unix::fs::symlink(&target, r.0.join("worktrees/linked")).unwrap();
+    std::os::unix::fs::symlink(&target, place(&r.0, "linked")).unwrap();
     assert!(create(&r.0, &want("linked")).is_err());
     assert_eq!(fs::read_to_string(target.join("keep.txt")).unwrap(), "k\n");
-    assert!(r.0.join("worktrees/linked").is_symlink());
+    assert!(place(&r.0, "linked").is_symlink());
     assert_eq!(record(&r.0, "linked"), None);
 
     // An empty folder is usable, as before.
-    fs::create_dir_all(r.0.join("worktrees/empty")).unwrap();
+    fs::create_dir_all(place(&r.0, "empty")).unwrap();
     create(&r.0, &want("empty")).unwrap();
 }
 
@@ -150,7 +161,7 @@ fn a_baseline_that_cannot_be_recorded_undoes_the_checkout_and_allows_a_retry() {
     // A ref below the baseline's name makes the baseline impossible to write.
     git(
         &r.0,
-        &["update-ref", "refs/seyal/base/feat/x", "HEAD"],
+        &["update-ref", &format!("refs/{DIR}/base/feat/x"), "HEAD"],
         None,
     )
     .unwrap();
@@ -158,7 +169,12 @@ fn a_baseline_that_cannot_be_recorded_undoes_the_checkout_and_allows_a_retry() {
     c.base = Some("HEAD");
     assert!(create(&r.0, &c).is_err());
     assert_nothing_left(&r.0, "feat");
-    git(&r.0, &["update-ref", "-d", "refs/seyal/base/feat/x"], None).unwrap();
+    git(
+        &r.0,
+        &["update-ref", "-d", &format!("refs/{DIR}/base/feat/x")],
+        None,
+    )
+    .unwrap();
     create(&r.0, &c).unwrap();
 }
 
@@ -179,7 +195,7 @@ fn a_checkout_left_by_a_stopped_add_stays_removable() {
     assert!(create(&r.0, &want("feat")).is_err());
     FAULT.set(None);
     // Kept, with its record, until the person removes it: nothing is force-removed for them.
-    let path = r.0.join("worktrees/feat");
+    let path = place(&r.0, "feat");
     assert!(path.join("a.txt").exists());
     assert!(record(&r.0, "feat").is_some());
     // As git leaves it when stopped mid-add.
@@ -190,7 +206,7 @@ fn a_checkout_left_by_a_stopped_add_stays_removable() {
             "lock",
             "--reason",
             "initializing",
-            "worktrees/feat",
+            &at(&r.0, "feat"),
         ],
         None,
     )
@@ -206,7 +222,7 @@ fn a_checkout_left_by_a_stopped_add_stays_removable() {
 fn a_record_whose_checkout_is_gone_does_not_block_a_create() {
     let r = repo("wt-stale");
     let made = create(&r.0, &want("feat")).unwrap();
-    git(&r.0, &["worktree", "remove", "worktrees/feat"], None).unwrap();
+    git(&r.0, &["worktree", "remove", &at(&r.0, "feat")], None).unwrap();
     create(&r.0, &want("feat")).expect("the branch is used as it is");
     assert!(made.path.join("a.txt").exists());
 }
@@ -226,10 +242,10 @@ fn concurrent_creates_of_one_name_leave_exactly_one_whole_worktree() {
             1,
             "round {round}: {made:?}"
         );
-        assert!(r.0.join("worktrees/feat/a.txt").exists(), "round {round}");
+        assert!(place(&r.0, "feat").join("a.txt").exists(), "round {round}");
         let rec = record(&r.0, "feat").expect("the record of the winner");
         assert!(!String::from_utf8_lossy(&rec).contains("incomplete"));
-        assert!(has_ref(&r.0, "refs/seyal/base/feat"));
+        assert!(has_ref(&r.0, &format!("refs/{DIR}/base/feat")));
     }
 }
 
@@ -253,7 +269,7 @@ fn the_record_of_a_checkout_removed_with_git_does_not_answer_for_its_successor()
     assert_eq!(baseline_of(&at, None).unwrap(), made.baseline);
     assert_eq!(record(&r.0, "a-old"), None, "the stale record is dropped");
     // One left by an earlier version: the newest record of the path answers.
-    fs::write(r.0.join(".git/seyal/worktrees/a-old.json"), old).unwrap();
+    fs::write(prov_file(&r.0.join(".git"), "a-old"), old).unwrap();
     assert_eq!(provenance(&r.0, 1)["name"], "feat");
 }
 
@@ -264,7 +280,7 @@ fn provenance_follows_a_moved_worktree_and_a_renamed_repository() {
     fs::create_dir(r.0.join("other")).unwrap();
     git(
         &r.0,
-        &["worktree", "move", "worktrees/feat", "other/feat"],
+        &["worktree", "move", &at(&r.0, "feat"), "other/feat"],
         None,
     )
     .unwrap();

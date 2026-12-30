@@ -8,9 +8,13 @@ use std::{
     io::{ErrorKind, Read},
     os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
+    time::Instant,
 };
 
-use super::{Run, plain, risky_key, run_bounded_filtered};
+use super::{
+    plain, risky_key,
+    runner::{Run, before_deadline, run_bounded_filtered_until},
+};
 
 /// Most directories looked at, and most configs kept, below `<common>/modules`.
 const MODULE_VISITS: usize = 8192;
@@ -32,11 +36,14 @@ fn absent(e: &std::io::Error) -> bool {
 /// `diff` inside a submodule, and that child reads the submodule's own config. `None` when there
 /// are more than the limits allow, or a directory cannot be listed: the read is refused rather
 /// than partly scanned.
-pub(super) fn module_configs(common: &Path) -> Option<Vec<PathBuf>> {
+pub(super) fn module_configs(common: &Path, deadline: Option<Instant>) -> Option<Vec<PathBuf>> {
     let mut out = vec![];
     let mut visits = 0usize;
     let mut todo = vec![(common.join("modules"), 0u8)];
     while let Some((d, depth)) = todo.pop() {
+        if !before_deadline(deadline) {
+            return None;
+        }
         let rd = match std::fs::read_dir(&d) {
             Ok(rd) => rd,
             Err(e) if absent(&e) => continue,
@@ -136,16 +143,23 @@ pub(super) fn submodule_gitdirs(
     depth: u8,
     dirs: &mut Vec<PathBuf>,
     watch: &mut Vec<PathBuf>,
+    deadline: Option<Instant>,
 ) -> Option<()> {
+    if !before_deadline(deadline) {
+        return None;
+    }
     let mut c = plain(top);
     c.args(["ls-files", "--stage", "-z", "--full-name"]);
     // Only the gitlinks are kept, however long the listing is; a failure refuses the read.
-    let bytes = match run_bounded_filtered(c, Some(|r| r.starts_with(b"160000 "))) {
+    let bytes = match run_bounded_filtered_until(c, Some(|r| r.starts_with(b"160000 ")), deadline) {
         Run::Ok(b) => b,
         Run::Failed | Run::TimedOut => return None,
     };
     // Paths are bytes: a name that is not UTF-8 is as real to git as any other.
     for rec in bytes.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+        if !before_deadline(deadline) {
+            return None;
+        }
         let tab = rec.iter().position(|&b| b == b'\t')?;
         let sub_top = top.join(OsStr::from_bytes(&rec[tab + 1..]));
         watch.push(sub_top.join(".git"));
@@ -162,7 +176,7 @@ pub(super) fn submodule_gitdirs(
             // Deeper than the scan goes: refused, not skipped.
             return None;
         }
-        submodule_gitdirs(&sub_top, depth + 1, dirs, watch)?;
+        submodule_gitdirs(&sub_top, depth + 1, dirs, watch, deadline)?;
     }
     Some(())
 }

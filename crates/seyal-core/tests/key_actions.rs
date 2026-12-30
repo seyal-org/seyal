@@ -248,6 +248,89 @@ fn link_at_finds_urls_osc8_and_existing_files_and_refuses_other_schemes() {
     assert!(at(0, 0)["url"].is_null());
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn chat_links_find_markdown_targets_and_resolve_relative_files_from_the_process() {
+    let rt = Runtime::new();
+    let dir = std::env::temp_dir().join("chat-link-fixture");
+    let actual = dir.join("actual");
+    let reported = dir.join("reported");
+    for path in [&actual, &reported] {
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::write(path.join("sample.txt"), "synthetic").unwrap();
+    }
+    std::fs::write(actual.join("frame(1).svg"), "synthetic").unwrap();
+    let actual = actual.canonicalize().unwrap();
+    let sample = actual.join("sample.txt");
+    let script = r#"
+        cd "$1" || exit 1
+        printf '\033]7;file://localhost%s\007' "$2"
+        printf '[Absolute file](%s)\n' "$3"
+        printf '[File URL](file://%s)\n' "$3"
+        printf '[Relative file](./sample.txt)\n'
+        printf '[Bare relative](sample.txt)\n'
+        printf '[Balanced target](frame(1).svg)\n'
+        printf '[Plain web](http://example.test) and [Secure web](https://example.test)\n'
+        printf './sample.txt ../actual/sample.txt\n'
+        printf '[Missing file](./absent.txt)\n'
+        printf '[Unsafe target](mailto:person@example.test)\n'
+        printf 'chat fixture rendered\n'
+        sleep 20
+    "#;
+    let s = rt
+        .call(
+            "session.create",
+            json!({"argv":["/bin/sh","-c",script,"fixture",actual,reported,sample], "cols":120}),
+        )
+        .unwrap()["session"]
+        .clone();
+    rt.call(
+        "session.wait",
+        json!({"session":s,"contains":"chat fixture rendered","timeout_ms":10000}),
+    )
+    .unwrap();
+    let at = |x, y| {
+        rt.call("session.link_at", json!({"session":s,"x":x,"y":y}))
+            .unwrap()
+    };
+    let file_url = format!("file://{}", sample.display());
+    for y in 0..4 {
+        let link = at(2, y);
+        assert_eq!(link["kind"], "markdown", "{link}");
+        assert_eq!(link["url"], file_url, "{link}");
+        assert_eq!(link["valid"], true, "{link}");
+    }
+    assert_eq!(
+        at(2, 4)["url"],
+        format!("file://{}/frame%281%29.svg", actual.display())
+    );
+    assert_eq!(at(2, 5)["url"], "http://example.test");
+    assert_eq!(at(40, 5)["url"], "https://example.test");
+    assert_eq!(
+        at(0, 6)["url"],
+        file_url,
+        "the leading dot remains clickable"
+    );
+    assert_eq!(
+        at(13, 6)["url"],
+        format!("file://{}/../actual/sample.txt", actual.display())
+    );
+    let missing = at(2, 7);
+    assert_eq!(missing["valid"], false, "{missing}");
+    assert_eq!(missing["scheme"], "file", "{missing}");
+    assert_eq!(missing["reason"], "the file does not exist", "{missing}");
+    let unsafe_target = at(2, 8);
+    assert_eq!(unsafe_target["valid"], false, "{unsafe_target}");
+    assert!(
+        unsafe_target["reason"]
+            .as_str()
+            .unwrap()
+            .contains("not allowed"),
+        "{unsafe_target}"
+    );
+    assert!(unsafe_target["scheme"].is_null(), "{unsafe_target}");
+}
+
 #[test]
 fn break_out_moves_a_pane_to_its_own_tab_and_keeps_the_session() {
     let rt = Runtime::new();
@@ -502,6 +585,62 @@ fn work_left_running_behind_the_prompt_counts_and_an_exited_pane_is_not_an_idle_
         let v = gone.call("session.running", json!({"pane": pane})).unwrap();
         v["items"].as_array().is_some_and(Vec::is_empty) && v["idle_shells"] == 0
     });
+}
+
+#[test]
+fn activity_ignore_filters_session_running_by_default_but_confirmations_can_include_it() {
+    let rt = Runtime::new();
+    let (pane, session) = new_tab(&rt, json!(["/bin/sh", "-i"]));
+    wait_until("the shell never became idle", || {
+        rt.call("session.running", json!({"pane": pane})).unwrap()["idle_shells"] == 1
+    });
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.ignore","value":"sleep"}),
+    )
+    .unwrap();
+    rt.call(
+        "session.type_text",
+        json!({"session":session,"text":"sleep 30 &\n"}),
+    )
+    .unwrap();
+    wait_until("the ignored background process did not start", || {
+        rt.call(
+            "session.running",
+            json!({"pane":pane,"include_ignored":true}),
+        )
+        .unwrap()["items"]
+            .as_array()
+            .is_some_and(|items| items.len() == 1)
+    });
+
+    let visible = rt.call("session.running", json!({"pane":pane})).unwrap();
+    assert!(visible["items"].as_array().is_some_and(Vec::is_empty));
+    let activity = rt.call("activity.state", json!({})).unwrap();
+    assert!(
+        activity["background"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item["name"] != "sleep")),
+        "activity must keep filtering the ignored process: {activity}"
+    );
+    let for_confirmation = rt
+        .call(
+            "session.running",
+            json!({"pane":pane,"include_ignored":true}),
+        )
+        .unwrap();
+    assert_eq!(for_confirmation["items"][0]["name"], "sleep");
+    let schema = rt
+        .call("api.schema", json!({"action":"session.running"}))
+        .unwrap();
+    let field = schema["methods"][0]["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["name"] == "include_ignored")
+        .expect("confirmation query is in the typed action schema");
+    assert_eq!(field["type"], "boolean");
+    assert_eq!(field["required"], false);
 }
 
 #[test]

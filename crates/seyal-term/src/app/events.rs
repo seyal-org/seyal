@@ -117,71 +117,35 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.start_automatic_update_check();
         #[cfg(feature = "embedded")]
-        // One human switch, Integrate with installed agents (`mcp.grant`), also decides whether
-        // the tool server is registered; `integrations.auto_register` is the finer TOML control.
-        // A development build never registers itself: `seyalctl setup` still does it on request.
-        if seyal_client::channel::RELEASE
-            && auto_register_allowed(|key| self.rt.call("settings.get", json!({ "key": key })).ok())
-        {
+        // Preview builds can register explicitly without editing provider settings on startup.
+        if seyal_client::channel::RELEASE {
             let proxy = proxy.clone();
-            match std::env::current_exe().and_then(|exe| seyal_core::integrations::app_launch(&exe))
-            {
-                Ok(launch) => {
-                    let command_path = self
-                        .rt
-                        .call("settings.get", json!({"key": "agents.command_path"}))
-                        .ok()
-                        .and_then(|reply| reply["value"].as_str().map(str::to_owned))
-                        .unwrap_or_default();
-                    std::thread::spawn(move || {
-                        let outcomes = seyal_core::integrations::ensure_registered_on_path(
-                            launch,
-                            &command_path,
-                        );
-                        let newly_registered = outcomes.iter().any(|(_, outcome)| {
-                            *outcome == seyal_core::integrations::Outcome::Registered
-                        });
-                        let failures = outcomes
-                            .iter()
-                            .filter_map(|(agent, outcome)| match outcome {
-                                seyal_core::integrations::Outcome::Failed(error) => {
-                                    eprintln!(
-                                        "Seyal integration registration for {agent} failed: {error}"
-                                    );
-                                    Some(format!("{agent}: {error}"))
-                                }
-                                _ => None,
-                            })
-                            .collect::<Vec<_>>();
-                        let registered = outcomes
-                            .iter()
-                            .filter(|(_, outcome)| {
-                                *outcome == seyal_core::integrations::Outcome::Registered
-                            })
-                            .map(|(agent, _)| agent.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let status = if !failures.is_empty() {
-                            failures.join("; ").chars().take(1000).collect()
-                        } else if newly_registered {
-                            format!("Connected {registered} to Seyal")
-                        } else {
-                            "No installed agent needed connecting".to_owned()
-                        };
-                        let _ = proxy.send_event(UserEvent::IntegrationFinished {
-                            newly_registered,
-                            status,
-                        });
-                    });
-                }
-                Err(error) => {
-                    eprintln!("Seyal integration registration skipped: {error}");
-                    let _ = proxy.send_event(UserEvent::IntegrationFinished {
-                        newly_registered: false,
-                        status: format!("Registration unavailable: {error}"),
-                    });
-                }
-            }
+            // Core owns both automatic-registration gates and the active manifest preflight.
+            // Keep the window responsive while registration checks run off-thread.
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let launch = std::env::current_exe()
+                    .and_then(|exe| seyal_core::integrations::app_launch(&exe))
+                    .map_err(|error| error.to_string());
+                let result = launch.and_then(|launch| {
+                    seyal_core::integrations::auto_register(launch, |method, params| {
+                        rt.call_on_window_connection(method, params)
+                    })
+                    .map_err(|error| error.to_string())
+                });
+                let (newly_registered, status) = match result {
+                    Ok(Some(outcomes)) => registration_status(&outcomes),
+                    Ok(None) => return,
+                    Err(error) => {
+                        eprintln!("Seyal integration registration skipped: {error}");
+                        (false, format!("Registration unavailable: {error}"))
+                    }
+                };
+                let _ = proxy.send_event(UserEvent::IntegrationFinished {
+                    newly_registered,
+                    status,
+                });
+            });
         }
         let proxy = proxy.clone();
         let running = self.event_worker_running.clone();
@@ -246,7 +210,8 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
-                        && self.accessible_connections_click(request.target_node) => {}
+                        && (self.cx_accessible_click(request.target_node)
+                            || self.accessible_chip_click(request.target_node)) => {}
                 // Pop-up rows first, by their own id range, whatever else is open.
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
@@ -393,7 +358,18 @@ impl ApplicationHandler<UserEvent> for App {
                         })
                     })
                 });
+                let mail_changed = events.as_array().is_some_and(|items| {
+                    items.iter().any(|event| {
+                        matches!(
+                            event["kind"].as_str(),
+                            Some("agent.mail" | "agent.mail_ack")
+                        )
+                    })
+                });
                 self.apply_events(events);
+                if mail_changed {
+                    self.refresh_agent_status();
+                }
                 if requests_changed {
                     self.reload_pending(false);
                 }
@@ -406,8 +382,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
             }
             UserEvent::ServiceStopped => el.exit(),
-            UserEvent::PanelChanges(repo, value) => {
-                self.apply_changes(repo, value);
+            UserEvent::PanelChanges(ticket, repo, value) => {
+                self.apply_changes_response(ticket, repo, value);
                 self.sync();
             }
             UserEvent::InputError(epoch, message) => {
@@ -474,7 +450,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.sync();
             }
             UserEvent::PasteReady(session, text, result) => {
-                let keep_input = self.finish_paste(session, text, result);
+                let keep_input = self.paste_answered(session, text, result);
                 self.complete_input_transition(keep_input);
                 self.sync();
             }
@@ -511,6 +487,14 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::PanelState(state) => {
                 self.panel_state_finished(state);
+                self.sync();
+            }
+            UserEvent::RunIo(reply) => {
+                self.run_io_finished(reply);
+                self.sync();
+            }
+            UserEvent::ActivityRuns(reply) => {
+                self.activity_runs_finished(reply);
                 self.sync();
             }
             UserEvent::SettingsReady => {
@@ -674,6 +658,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
+                self.force_dirty |= !self.panels.activity.agents.is_empty();
                 self.hints_modifiers_changed();
                 if focused {
                     // X11 leaves the urgency hint set until the client clears it.
@@ -701,6 +686,13 @@ impl ApplicationHandler<UserEvent> for App {
         if self.close_window {
             el.exit();
             return;
+        }
+        if self
+            .agent_icon_wake
+            .is_some_and(|end| end <= Instant::now())
+        {
+            self.agent_icon_wake = None;
+            self.force_dirty = true;
         }
         if self
             .pending_key_sequence
@@ -856,7 +848,7 @@ impl ApplicationHandler<UserEvent> for App {
             )
             .map_or(next, |deadline| next.min(deadline));
             // Signal motion: at most one frame per 33 ms (about 30 a second), only for a visible,
-            // focused window with a pane that animates; the scene is not rebuilt, only the
+            // focused window with an active signal; the scene is not rebuilt, only the
             // shader clock moves. A redraw is requested only when the interval has passed, or
             // the redraw itself would wake the loop again at the display rate.
             let next = if self.signal_frames_due() {
@@ -899,10 +891,12 @@ impl ApplicationHandler<UserEvent> for App {
             let next = hints_due.map_or(next, |due| next.min(due));
             let next = reread_due.map_or(next, |due| next.min(due.max(now)));
             let next = held_until.map_or(next, |due| next.min(due.max(now)));
+            let next = self.cx_tick(now).map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self
                 .needs_pulse_tick(now)
                 .map_or(next, |wake| next.min(wake));
+            let next = self.agent_icon_wake.map_or(next, |wake| next.min(wake));
             let next = self
                 .pending_key_sequence
                 .as_ref()
@@ -939,6 +933,7 @@ impl App {
     /// while nothing was probing.
     pub(super) fn occlusion_changed(&mut self, occluded: bool) {
         self.window_occluded = occluded;
+        self.force_dirty |= !self.panels.activity.agents.is_empty();
         if !occluded {
             self.last_os_probe = None;
             self.poll_os_appearance();
@@ -950,6 +945,9 @@ impl App {
         if self.worktree_form_complete(&name, &value) {
             self.force_dirty = true;
             return;
+        }
+        if self.cx_answered(&name, &value) {
+            return self.sync();
         }
         if self.connection_read_answered(&name, &value) {
             return self.sync();
@@ -966,20 +964,9 @@ impl App {
         if name == "pane.reopen" && value.get("error").is_none() {
             self.undo_toast = None;
         }
-        if name == "remote.session" && value.get("error").is_none() {
-            self.ssh_session_opened(&value);
-        }
-        if name.starts_with("host.") {
-            self.hosts_answered(&name, &value);
-        }
-        if name == "token.revoke" {
-            self.agents_answered();
-        }
-        if name.starts_with("forward.") {
-            self.forwards_answered();
-        }
-        if name == "sshkey.list" {
-            self.keys_listed(&value);
+        // The host chip counts hosts' states and open forwards.
+        if name.starts_with("host.") || name.starts_with("forward.") {
+            self.hosts_answered();
         }
         self.settings_action_done(&name, &value);
         // A failed task is shown in its reopened form, not as a second notice.
@@ -1048,6 +1035,23 @@ impl App {
 /// state travel in the event's `data` payload.
 fn agent_announcement(event: &serde_json::Value) -> String {
     let data = &event["data"];
+    match event["kind"].as_str() {
+        Some("agent.mail") => {
+            let who = data["to"].as_str().filter(|name| !name.is_empty());
+            return who.map_or_else(
+                || "New agent mail arrived.".to_owned(),
+                |who| format!("New agent mail for {who}."),
+            );
+        }
+        Some("agent.mail_ack") => {
+            let who = data["agent"].as_str().filter(|name| !name.is_empty());
+            return who.map_or_else(
+                || "Agent mail was acknowledged.".to_owned(),
+                |who| format!("Mail acknowledged for {who}."),
+            );
+        }
+        _ => {}
+    }
     let who = data["agent"].as_str().filter(|n| !n.is_empty());
     match (who, data["state"].as_str()) {
         (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
@@ -1056,68 +1060,30 @@ fn agent_announcement(event: &serde_json::Value) -> String {
     }
 }
 
-/// Whether the tool server may register itself with installed agents: only while both the human
-/// switch (`mcp.grant`) and the finer `integrations.auto_register` read on. A setting that cannot be
-/// read, or is not a plain `true`, means no registration, so an upgraded install that is off stays
-/// unregistered.
-#[cfg_attr(not(feature = "embedded"), allow(dead_code))]
-fn auto_register_allowed(get: impl Fn(&str) -> Option<serde_json::Value>) -> bool {
-    ["integrations.auto_register", "mcp.grant"]
-        .iter()
-        .all(|key| get(key).and_then(|value| value["value"].as_bool()) == Some(true))
-}
+#[cfg(feature = "embedded")]
+fn registration_status(outcomes: &[(String, seyal_core::integrations::Outcome)]) -> (bool, String) {
+    use seyal_core::integrations::Outcome;
 
-#[cfg(test)]
-mod auto_register_tests {
-    use super::auto_register_allowed;
-    use serde_json::json;
-
-    fn reads(grant: Option<bool>, auto: Option<bool>) -> bool {
-        auto_register_allowed(|key| {
-            let value = match key {
-                "mcp.grant" => grant,
-                "integrations.auto_register" => auto,
-                _ => None,
-            };
-            value.map(|v| json!({ "value": v }))
-        })
+    let mut failures = Vec::new();
+    let mut registered = Vec::new();
+    for (agent, outcome) in outcomes {
+        match outcome {
+            Outcome::Failed(error) => {
+                eprintln!("Seyal integration registration for {agent} failed: {error}");
+                failures.push(format!("{agent}: {error}"));
+            }
+            Outcome::Registered => registered.push(agent.as_str()),
+            _ => {}
+        }
     }
-
-    #[test]
-    fn registration_follows_the_agent_switch_and_refuses_when_unsure() {
-        assert!(reads(Some(true), Some(true)));
-        assert!(
-            !reads(Some(false), Some(true)),
-            "the switch off never registers"
-        );
-        assert!(
-            !reads(Some(true), Some(false)),
-            "the finer setting off never registers"
-        );
-        assert!(
-            !reads(None, Some(true)),
-            "an unreadable switch never registers"
-        );
-        assert!(!auto_register_allowed(|_| Some(json!({ "value": "yes" }))));
-    }
-}
-
-#[cfg(test)]
-mod announcement_tests {
-    use super::agent_announcement;
-    use serde_json::json;
-
-    #[test]
-    fn agent_announcement_reads_the_data_payload() {
-        let event = json!({"kind":"agent.state","data":{"agent":"w1","state":"blocked"}});
-        assert_eq!(agent_announcement(&event), "Agent w1 is now blocked.");
-        let event = json!({"kind":"agent.seen","data":{"agent":"w1"}});
-        assert_eq!(agent_announcement(&event), "Agent w1 changed.");
-        assert_eq!(
-            agent_announcement(&json!({"kind":"agent.state"})),
-            "An agent changed state."
-        );
-    }
+    let status = if !failures.is_empty() {
+        failures.join("; ").chars().take(1000).collect()
+    } else if !registered.is_empty() {
+        format!("Connected {} to Seyal", registered.join(", "))
+    } else {
+        "No installed agent needed connecting".to_owned()
+    };
+    (!registered.is_empty(), status)
 }
 
 /// One read for the restored strips and the resume offer: the sessions' continuity, and, only
@@ -1144,4 +1110,31 @@ fn restore_poll(rt: &Backend) -> Option<Value> {
     Some(
         json!({"sessions": sessions, "summary": summary, "records": records, "card_enabled": card_enabled}),
     )
+}
+
+#[cfg(test)]
+mod announcement_tests {
+    use super::agent_announcement;
+    use serde_json::json;
+
+    #[test]
+    fn agent_announcement_reads_the_data_payload() {
+        let event = json!({"kind":"agent.state","data":{"agent":"w1","state":"blocked"}});
+        assert_eq!(agent_announcement(&event), "Agent w1 is now blocked.");
+        let event = json!({"kind":"agent.seen","data":{"agent":"w1"}});
+        assert_eq!(agent_announcement(&event), "Agent w1 changed.");
+        assert_eq!(
+            agent_announcement(&json!({"kind":"agent.state"})),
+            "An agent changed state."
+        );
+        let mail = json!({"kind":"agent.mail","data":{"to":"review","body":"secret"}});
+        assert_eq!(agent_announcement(&mail), "New agent mail for review.");
+        assert!(!agent_announcement(&mail).contains("secret"));
+        assert_eq!(
+            agent_announcement(
+                &json!({"kind":"agent.mail_ack","data":{"agent":"review","unread":0}})
+            ),
+            "Mail acknowledged for review."
+        );
+    }
 }

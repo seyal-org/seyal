@@ -114,16 +114,20 @@ jobs:
         if: steps.unsigned.outputs.reuse == 'false'
         env:
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          RELEASE_CHANNEL: ${{inputs.channel}}
         run: |
           test "$(uname -m)" = arm64
           export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
           test -d "$DEVELOPER_DIR" || { echo "::error::Xcode 16.4 is not on this runner image; the release pins its SDK."; exit 1; }
           xcrun --show-sdk-version
-          SEYAL_BUNDLE_VERSION="$RELEASE_VERSION" make bundle CHANNEL=release
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' target/Seyal.app/Contents/Info.plist)" = dev.seyal.term
-          test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyal-term)" = arm64
-          test -x target/Seyal.app/Contents/MacOS/seyalctl
-          test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyalctl)" = arm64
+          . scripts/macos-channel.sh
+          macos_channel "$RELEASE_CHANNEL"
+          SEYAL_BUNDLE_VERSION="$RELEASE_VERSION" make bundle CHANNEL="$build_channel"
+          app="target/$app_file"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = "$bundle_id"
+          test "$(lipo -archs "$app/Contents/MacOS/seyal-term")" = arm64
+          test -x "$app/Contents/MacOS/seyalctl"
+          test "$(lipo -archs "$app/Contents/MacOS/seyalctl")" = arm64
           python3 -I scripts/release-evidence.py build dist
 
       - name: Generate desktop dependency inventory
@@ -142,23 +146,24 @@ jobs:
         if: steps.unsigned.outputs.reuse == 'false'
         env:
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
-          CASK_CHANNEL: ${{inputs.channel}}
         run: |
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           mkdir -p dist
           archive="dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
-          ditto -c -k --keepParent target/Seyal.app "$archive"
+          . scripts/macos-channel.sh
+          macos_channel "$RELEASE_CHANNEL"
+          ditto -c -k --keepParent "target/$app_file" "$archive"
           ditto -x -k "$archive" "$work"
-          codesign --verify --strict "$work/Seyal.app"
-          test -x "$work/Seyal.app/Contents/MacOS/seyalctl"
-          if unzip -Z1 "$archive" | grep -v '^Seyal[.]app/'; then
-            echo "The direct-download archive must contain only Seyal.app."
+          codesign --verify --deep --strict "$work/$app_file"
+          test -x "$work/$app_file/Contents/MacOS/seyalctl"
+          if unzip -Z1 "$archive" | awk -v root="$app_file/" 'index($0, root) != 1' | grep .; then
+            echo "The direct-download archive must contain only $app_file."
             exit 1
           fi
           (cd dist && shasum -a 256 "Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" > SHA256SUMS)
-          if [ "$CASK_CHANNEL" != "alpha" ]; then
-            python3 -I scripts/homebrew-cask.py "$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
+          if [ "$RELEASE_CHANNEL" != "alpha" ]; then
+            python3 -I scripts/homebrew-cask.py "$archive" --channel "$RELEASE_CHANNEL" > dist/seyal.rb
           fi
 
       - name: Record the unsigned build identity
@@ -200,7 +205,6 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           RELEASE_VERSION: ${{ steps.tag.outputs.version }}
           SEYAL_NOTARY_RESULT_PATH: ${{ runner.temp }}/seyal-notary-result.json
-          CASK_CHANNEL: ${{ inputs.channel }}
         run: bash scripts/sign-notarize-macos.sh
 
       - name: Verify final packaged app and record release evidence

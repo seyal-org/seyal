@@ -119,9 +119,13 @@ impl App {
             let direction = old_index.map_or(1.0, |old| if old > wi { -1.0 } else { 1.0 });
             self.ws_slide = self.motion_allowed().then(|| (Instant::now(), direction));
         }
+        let previous_focus = self.focused.clone();
         let previous_tab =
             std::mem::replace(&mut self.tab, t["id"].as_str().unwrap_or("").to_owned());
         self.focused = t["focus"].as_str().unwrap_or("").to_owned();
+        if previous_tab != self.tab || previous_focus != self.focused {
+            self.clear_run_detail_for_context_change();
+        }
         let mut vs = vec![];
         let floating = t["floating"]["pane"].as_str().map(str::to_owned);
         self.tab_pane_count = tree_pane_count(&t["root"]);
@@ -205,6 +209,11 @@ impl App {
             let replayed = e["replayed"] == true;
             match e["kind"].as_str().filter(|_| !replayed) {
                 Some("clipboard.written") => clipboard_written = true,
+                Some("agent.access_denied") => {
+                    if let Some(reason) = e["data"]["reason"].as_str() {
+                        self.agent_access_denied(reason);
+                    }
+                }
                 // A program's OSC 52 request the policy refused (an agent's own write gets
                 // its error from the call).
                 Some("clipboard.denied") => {
@@ -221,7 +230,21 @@ impl App {
                 self.settings_reload();
                 self.reload_user_bindings();
                 self.refresh_agent_status();
+                let live_run_id: Option<String> = self
+                    .panels
+                    .run_evidence
+                    .as_ref()
+                    .filter(|run| run.disposition == "live")
+                    .map(|run| run.run_id.clone());
+                if let Some(run_id) = live_run_id {
+                    self.run_updated_event(&run_id);
+                }
                 layout_changed = true;
+            }
+            if e["kind"] == "run.updated"
+                && let Some(run_id) = e["data"]["run_id"].as_str()
+            {
+                self.run_updated_event(run_id);
             }
             if matches!(
                 e["kind"].as_str(),
@@ -231,6 +254,7 @@ impl App {
                 // Palette, CLI, MCP and the config file can change a value while the sheet is open.
                 self.settings_reload();
             }
+            self.cx_event(e);
             if e["kind"] == "host.transfer" {
                 self.transfer_event(e);
             }
@@ -257,7 +281,7 @@ impl App {
             {
                 self.refresh_hosts();
             }
-            if e["kind"] == "alert.new" {
+            if e["kind"] == "alert.new" && e["desktop_attempted"] != true {
                 if e["replayed"] != true {
                     self.request_alert_attention(&e["data"]);
                 }

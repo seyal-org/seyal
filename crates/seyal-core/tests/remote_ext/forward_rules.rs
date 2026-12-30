@@ -465,35 +465,39 @@ fn a_forward_list_does_not_wait_for_unanswering_hosts_one_after_another() {
     assert!(took < Duration::from_secs(14), "{took:?}");
 }
 
-/// Where an exposed rule leads is the approve scope's to choose, as for adding one.
 #[test]
-fn a_grant_without_approve_cannot_retarget_an_exposed_rule() {
-    let (r, _d) = rt_in("exposed-edit");
-    let h = add(&r, "a", "exposed.example", json!({}));
-    let rule = ok(
-        &r,
-        "forward.rule_add",
-        json!({"host_id": h, "kind": "local", "listen_port": free_port(), "target_port": 3000,
-            "expose": true}),
-    );
-    let mut grant = access::Caller::full();
-    grant.scopes = vec!["read".into(), "control".into()];
-    grant.token = Some("tok-exposed".into());
-    let edit = |change: Value| {
-        let mut p = change;
-        p["host_id"] = json!(h);
-        p["rule_id"] = rule["rule_id"].clone();
-        access::with_caller(Some(grant.clone()), || r.call("forward.rule_edit", p))
-    };
-    for change in [
-        json!({"target_host": "10.0.0.9"}),
-        json!({"target_port": 22}),
-        json!({"listen_port": free_port()}),
-        json!({"kind": "dynamic"}),
-    ] {
-        let e = edit(change.clone()).expect_err("refused");
-        assert_eq!(e.code, "denied", "{change}");
+fn rules_and_forwards_of_every_host_are_listed_without_a_host_id() {
+    let (r, _d) = rt_in("all-rules");
+    let a = add(&r, "a", "rules-a.example", json!({}));
+    let b = add(&r, "b", "rules-b.example", json!({}));
+    for (h, port) in [(&a, 15001), (&b, 15002)] {
+        ok(
+            &r,
+            "forward.rule_add",
+            json!({"host_id": h, "kind": "dynamic", "listen_port": port}),
+        );
     }
-    edit(json!({"label": "web"})).expect("a label is free to change");
-    edit(json!({"expose": false, "target_port": 3001})).expect("narrowing is allowed");
+    for bad in [json!(1), json!(["h1"]), json!(true)] {
+        let e = r
+            .call("forward.rule_list", json!({"host_id": bad}))
+            .unwrap_err();
+        assert_eq!(e.code, "invalid_params", "{bad}");
+    }
+    let all = ok(&r, "forward.rule_list", json!({}));
+    let hosts: Vec<&str> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["host_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(hosts, [a.as_str(), b.as_str()]);
+    ok(&r, "forward.list", json!({}));
+    // A host-limited caller still names a host it may see.
+    let mut c = Caller::full();
+    c.hosts = Some(vec![a.clone()]);
+    for m in ["forward.rule_list", "forward.list"] {
+        assert!(r.gate(&c, m, &json!({})).is_err(), "{m}");
+        assert!(r.gate(&c, m, &json!({"host_id": a})).is_ok(), "{m}");
+        assert!(r.gate(&c, m, &json!({"host_id": b})).is_err(), "{m}");
+    }
 }

@@ -205,8 +205,8 @@ impl App {
                 Overlay::WorkspaceMenu
                     | Overlay::Bell
                     | Overlay::Workspaces
-                    | Overlay::Connections
                     | Overlay::Sessions
+                    | Overlay::ConnectionsView
             )
     }
     /// How long a popover takes to appear (240 ms, a dialog 300 ms, both on the spring) or to
@@ -500,27 +500,14 @@ impl App {
                     super::tokens::Elevation::Card
                 },
             );
-            let model_pane = self.last_layout["model"]["panes"]
-                .as_array()
-                .and_then(|panes| panes.iter().find(|pane| pane["id"] == view.pane));
-            let cwd = metadata
-                .and_then(|row| row.cwd.as_deref())
-                .or(snap.screen.cwd.as_deref())
-                .or_else(|| model_pane.and_then(|pane| pane["cwd"].as_str()));
-            let directory_name = cwd
-                .filter(|_| self.appearance.show_cwd)
-                .map(tabstrip::cwd_name);
-            let title = model_pane
-                .and_then(|pane| pane["title_override"].as_str())
-                .or(directory_name.as_deref())
-                .unwrap_or("Terminal");
+            let (title, cwd) = self.header_words(&view.pane, snap.screen.cwd.as_deref());
             accessible_panes.push(AccessiblePane {
                 id: view.pane.clone(),
                 screen: Arc::clone(&snap.screen),
                 header: pane.header,
                 pop_out: self.pop_out_state(&view.pane),
                 zoomed: self.zoomed(&view.pane),
-                title: title.to_owned(),
+                title: title.clone(),
                 tab: active_tab_title.clone(),
                 process_description: self.with_restore_words(&view.session, {
                     let process = metadata.and_then(|row| {
@@ -539,7 +526,6 @@ impl App {
                     }
                 }),
             });
-            let cwd = cwd.map(display_cwd).filter(|path| path != title);
             let location = self.header_location(metadata);
             let header_status = metadata.and_then(panels::PaneRow::header_status);
             chrome::header(
@@ -548,7 +534,7 @@ impl App {
                 view,
                 pane.header,
                 chrome::HeaderText {
-                    title,
+                    title: &title,
                     cwd: cwd.as_deref(),
                     process,
                     tile,
@@ -580,7 +566,9 @@ impl App {
                 continue;
             }
             let target_size = (cw as u16, ch as u16);
-            if self.pane_sizes.get(&view.pane) != Some(&target_size) {
+            if self.pane_sizes.get(&view.pane) != Some(&target_size)
+                && !self.cx_keeps_size(&view.pane)
+            {
                 let cell = (self.cell.0.round() as u32, self.cell.1.round() as u32);
                 let params =
                     self.rt
@@ -836,6 +824,10 @@ impl App {
             }
         }
         let panel_full = self.panel_full;
+        let mut agent_motion = panels::agents::AgentIconMotion::new(
+            (motion_ok && (self.window_focused || self.snapshot_mode) && !self.window_occluded)
+                .then_some(now),
+        );
         if let Some(rect) = left {
             let lens = &mut self.sidebar_lens;
             // While the width eases the rows move every frame: the lens follows them exactly.
@@ -855,6 +847,7 @@ impl App {
                 colors,
                 &self.appearance,
                 Some(&mut glide),
+                &mut agent_motion,
             );
             // Changing between the full list and the rail fades the new content in over the
             // sidebar's surface (the first command), while the width eases.
@@ -879,11 +872,15 @@ impl App {
                 host,
                 &self.host_chip(),
                 self.panels.rail_shown(),
-                self.overlay == Overlay::Connections
+                self.overlay == Overlay::ConnectionsView
                     || (self.overlay == Overlay::None && super::scene::contains(host, pointer)),
                 colors,
             );
             fade_with_width(&mut chrome, start, rect, panel_full[0]);
+        }
+        self.agent_icon_wake = agent_motion.next_settle;
+        if agent_motion.active {
+            self.signal_animating.set(true);
         }
         if let Some(rect) = right {
             let start = chrome.len();
@@ -933,6 +930,9 @@ impl App {
         });
         let scene_interruption = self.draw_workspace_banner(&mut chrome, &geometry, colors, banner);
         self.draw_restore_strips(&mut chrome, &geometry, colors);
+        self.recovery_refresh();
+        self.watch_list();
+        self.cx_reads();
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(
             &mut chrome,
@@ -943,7 +943,7 @@ impl App {
             self.motion_allowed(),
         );
         self.draw_hints(&mut chrome, &toolbar, &geometry, colors);
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);
         } else if self.pane_drag.is_none()
@@ -963,6 +963,8 @@ impl App {
                 geometry.viewport,
                 colors,
             );
+        } else if let Some((rect, text)) = self.chip_tooltip() {
+            chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if self.appearance.show_cwd
             && let Some((row, text)) = geometry
                 .left_panel
@@ -1019,8 +1021,6 @@ impl App {
                     viewport,
                     if self.popover_drop() {
                         gpu::Anchor::Center
-                    } else if self.overlay == Overlay::Connections {
-                        gpu::Anchor::BottomLeft
                     } else {
                         gpu::Anchor::TopLeft
                     },
@@ -1131,7 +1131,10 @@ impl App {
                 .borrow()
                 .as_ref()
                 .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""));
-            let question = !matches!(card.kind, super::request_card::Kind::Approve(_));
+            let question = !matches!(
+                card.kind,
+                super::request_card::Kind::Approve(_) | super::request_card::Kind::AgentPrompt(_)
+            );
             let _ = drawn;
             (text, laid.controls, question)
         });
@@ -1190,7 +1193,14 @@ impl App {
                                 false,
                             )
                         });
-                        std::iter::once(first).chain(jump)
+                        let settings = p.agent_settings.map(|_| {
+                            (
+                                accessibility::A11Y_POPUPS + 9 + i as u64,
+                                "Open Agent Settings".to_owned(),
+                                false,
+                            )
+                        });
+                        std::iter::once(first).chain(jump).chain(settings)
                     })
                     .collect(),
             });
@@ -1198,8 +1208,8 @@ impl App {
         if self.overlay == Overlay::Bell {
             panel_nodes.push(self.accessible_inbox());
         }
-        if self.overlay == Overlay::Connections {
-            panel_nodes.push(self.accessible_connections());
+        if let Some(panel) = self.cx_or_recovery_accessible() {
+            panel_nodes.push(panel);
         }
         if geometry
             .left_panel
@@ -1350,39 +1360,6 @@ impl App {
             AccessibleLists {
                 panels: &panel_nodes,
                 tabs: &accessible_tabs,
-            },
-        )
-    }
-    pub(super) fn render_snapshot(&self, painter: &mut GpuPainter) -> Result<FrameTexture, String> {
-        let screen = self
-            .screen
-            .as_ref()
-            .ok_or("UI composition produced no screen")?;
-        painter.set_underlay(&self.underlay, self.scale);
-        painter.set_ui(&self.chrome, self.scale);
-        painter.set_images(&self.images);
-        painter.upload_rows_positioned_animated(
-            screen,
-            &(0..screen.rows.len()).collect::<Vec<_>>(),
-            &self.cell_offsets,
-            &self.cell_transforms,
-        );
-        let now = Instant::now();
-        let (popover_progress, popover_opening) = self.popover_progress(now);
-        let (popover_raw, _) = self.popover_raw_progress(now);
-        painter.render_snapshot_animated(
-            self.viewport_size,
-            screen,
-            FrameAnimation {
-                cursor_transform: self.cursor_transform,
-                pane_progress: self.pane_progress(now),
-                popover_progress,
-                popover_opening,
-                swap_fade: self.fading_in(),
-                popover_origin: self.popover_origin,
-                popover_raw,
-                popover_drop: self.popover_drop(),
-                clock: 0.0,
             },
         )
     }

@@ -129,6 +129,8 @@ pub(crate) struct UiText {
     pub align_center: bool,
     /// Draw in the terminal's font (code, diffs) instead of the interface face.
     pub mono: bool,
+    /// A bundled process logomark, independent of the configured UI face.
+    pub process_mark: Option<char>,
     pub caret: bool,
     pub caret_index: Option<usize>,
     /// Approval text: the renderer must not cut it. When the face is wider than the layout
@@ -170,7 +172,6 @@ struct Command {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Anchor {
     TopLeft,
-    BottomLeft,
     Center,
 }
 
@@ -281,6 +282,29 @@ impl UiScene {
         }
     }
 
+    /// [`clip_from`](Self::clip_from) for a list that scrolls: what is above or below `area` is
+    /// cut away too. A shape wholly outside draws nothing.
+    pub(crate) fn clip_rows_from(&mut self, start: usize, area: UiRect) {
+        let bottom = area[1] + area[3];
+        let cut = |rect: UiRect| {
+            let top = rect[1].max(area[1]);
+            let tall = ((rect[1] + rect[3]).min(bottom) - top).max(0.0);
+            [rect[0], top, rect[2], tall]
+        };
+        for command in self.commands.iter_mut().skip(start) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    shape.rect = cut(shape.rect);
+                    if shape.rect[3] == 0.0 {
+                        shape.rect[2] = 0.0;
+                    }
+                }
+                Primitive::Text(text) => text.clip = Some(cut(text.clip.unwrap_or(text.rect))),
+            }
+        }
+        self.clip_from(start, area);
+    }
+
     /// Move and scale the commands from `start` on: a scale about `origin` and then a shift of
     /// `dy` points down. This is the entry motion of a toast or a dialog (translate and scale on
     /// the spring); only rects, radii, shadows and strokes change, never the type size, so no
@@ -385,7 +409,6 @@ impl UiScene {
         }
         match (origin, far, anchor) {
             (Some(o), Some(f), Anchor::Center) => Some([(o[0] + f[0]) * 0.5, (o[1] + f[1]) * 0.5]),
-            (Some(o), Some(f), Anchor::BottomLeft) => Some([o[0], f[1]]),
             _ => origin,
         }
     }
@@ -854,6 +877,36 @@ impl Raster<'_> {
         }
 
         let color = linear_color(text.color);
+        if let Some(mark) = text.process_mark {
+            return match self
+                .atlas
+                .process_mark(self.queue, mark, size.round().max(1.0) as u32)
+            {
+                Ok(glyph) => {
+                    let (width, height) = (glyph.width as f32, glyph.height as f32);
+                    let rect = [
+                        (clip[0] + (clip[2] - width) * 0.5).round(),
+                        (clip[1] + (clip[3] - height) * 0.5).round(),
+                        width,
+                        height,
+                    ];
+                    let clip = match text.clip {
+                        Some(extra) => intersect(clip, extra.map(|v| v * scale)),
+                        None => Some(clip),
+                    };
+                    out.extend(clip.and_then(|clip| Instance::glyph(rect, glyph, clip, color)));
+                    true
+                }
+                Err(AtlasError::Full) if self.retry_atlas => false,
+                Err(error) => {
+                    if !self.reported_error {
+                        eprintln!("pixel UI process mark atlas: {error}");
+                        self.reported_error = true;
+                    }
+                    true
+                }
+            };
+        }
         let caret_width = scale.min(clip[2]);
         let caret_gap = 2.0 * scale;
         let reserve = if text.caret {

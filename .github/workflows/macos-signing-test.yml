@@ -12,7 +12,7 @@ env:
   SOURCE_COMMIT: 8d2728f8587ae763971d8048e95ef19b421e0d9c
   SOURCE_SHA256: 26b1b95b2e92f2d827c09c16909ed52b1e0eed362e7df8312482c651716ce0d3
   RELEASE_VERSION: 0.0.1-beta.3
-  CASK_CHANNEL: beta
+  RELEASE_CHANNEL: beta
   GH_REPO: ${{ github.repository }}
 
 jobs:
@@ -71,6 +71,19 @@ jobs:
           PY
           fi
           test -x "$helper/Contents/MacOS/seyal-term-service"
+          # The historical beta used the production identity. Make this a beta-shaped signing
+          # fixture; it exercises packaging and signatures, not the historical runtime.
+          for plist in "$app/Contents/Info.plist" "$helper/Contents/Info.plist"; do
+            id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")
+            case "$id" in
+              dev.seyal.term) beta_id=dev.seyal.term.beta ;;
+              dev.seyal.term.service) beta_id=dev.seyal.term.beta.service ;;
+              *) exit 1 ;;
+            esac
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $beta_id" "$plist"
+          done
+          mv "$app" "$work/Seyal Beta.app"
+          app="$work/Seyal Beta.app"
           rm "dist/$archive"
           ditto -c -k --keepParent "$app" "dist/$archive"
 
@@ -117,7 +130,7 @@ jobs:
         run: |
           (cd dist && shasum -a 256 -c SHA256SUMS)
           python3 -I scripts/homebrew-cask.py "dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" \
-            --channel "$CASK_CHANNEL" | cmp - dist/seyal.rb
+            --channel "$RELEASE_CHANNEL" | cmp - dist/seyal.rb
       - name: Upload to a uniquely named test draft and verify download
         env:
           GH_TOKEN: ${{ github.token }}

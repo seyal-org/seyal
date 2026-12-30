@@ -376,6 +376,12 @@ pub const DEFS: &[Def] = &[
         description: "Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval",
     },
     Def {
+        key: "agents.cross_workspace",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Allow task hand-offs outside the sender's recorded folders. A person must approve each agent-initiated request for another folder",
+    },
+    Def {
         key: "agents.max_parallel_turns",
         kind: Kind::Int(1, 32),
         default: || json!(4),
@@ -783,6 +789,48 @@ pub const DEFS: &[Def] = &[
         description: "Focus the pane under the pointer when it moves",
     },
     Def {
+        key: "runs.enabled",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Keep private, bounded run metadata for new agent sessions. Turning this off keeps new runs in memory.",
+    },
+    Def {
+        key: "runs.save_text",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "Retain up to 500 characters of each submitted prompt or reported reply. Never store screen or transcript text here.",
+    },
+    Def {
+        key: "runs.git_evidence",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "Keep local Git snapshots under private run refs for verified repositories. This may retain uncommitted files until pruned.",
+    },
+    Def {
+        key: "runs.max_age_days",
+        kind: Kind::Int(1, 3650),
+        default: || json!(30),
+        description: "Unpinned ended runs older than this are candidates for pruning.",
+    },
+    Def {
+        key: "runs.max_records",
+        kind: Kind::Int(1, 2048),
+        default: || json!(256),
+        description: "Keep this many recent runs when pruning. Live and pinned runs are always protected.",
+    },
+    Def {
+        key: "runs.max_bytes",
+        kind: Kind::Int(65536, 1073741824),
+        default: || json!(33554432),
+        description: "Limit retained run metadata to this many bytes when pruning. Live and pinned runs count but stay protected. Git object sizes are separate.",
+    },
+    Def {
+        key: "runs.quiet_secs",
+        kind: Kind::Int(30, 86400),
+        default: || json!(900),
+        description: "Flag a working run after this long without new activity. No action is taken on its behalf.",
+    },
+    Def {
         key: "agent.report_ttl_secs",
         kind: Kind::Int(5, 86_400),
         default: || json!(120),
@@ -1094,6 +1142,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Bool,
         default: || json!(true),
         description: "Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show",
+    },
+    Def {
+        key: "connections.remember_typed",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Remember the hosts you connect to by typing ssh in a pane (user, host, port, jump host and the paths of a key or config file, on this computer only), so Quick Connect can offer them again. An ssh that ends within 30 seconds is skipped. Off records nothing and hides what was remembered; remove entries with host.typed_remove",
     },
     // ---- agent access scoped to hosts and contexts (CONN-012)
     Def {

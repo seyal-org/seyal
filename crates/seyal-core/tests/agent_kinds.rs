@@ -8,7 +8,9 @@ use std::path::Path;
 
 use serde_json::json;
 use seyal_core::agents::manifest::{Manifest, Store};
-use seyal_core::integrations::{Outcome, ensure_registered_in, register_in, registrable};
+use seyal_core::integrations::{
+    Outcome, ensure_registered_from_projection, ensure_registered_in, register_in, registrable,
+};
 
 /// Lines naming a built-in kind as a string literal.
 fn kind_lines(text: &str) -> usize {
@@ -88,6 +90,7 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
     std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let mut m = Manifest::builtin();
+    m.kinds.clear();
     let extra: Manifest = serde_json::from_value(json!({"version": 1, "kinds": {"zeta": {
         "command": [prog.to_string_lossy()],
         "mcp_list": ["servers"],
@@ -205,6 +208,105 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
 }
 
 #[test]
+fn desktop_registration_projection_uses_custom_kinds_and_rejects_missing_data() {
+    use seyal_core::runtime::Runtime;
+
+    let dir = common::root().join("projection-bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let fixture = |name: &str| {
+        let fixture_dir = dir.join(name);
+        std::fs::create_dir_all(&fixture_dir).unwrap();
+        let state = fixture_dir.join("registered");
+        let program = fixture_dir.join(name);
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\ncase \"$1\" in\n  servers) cat '{s}' 2>/dev/null; exit 0;;\n  attach) shift; echo \"$*\" >> '{s}'; exit 0;;\nesac\nexit 2\n",
+                s = state.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (program, state)
+    };
+    let (zeta_program, zeta_state) = fixture("zeta-agent");
+    let (codex_program, codex_state) = fixture("codex-agent");
+
+    let rt = Runtime::new();
+    rt.call(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {
+            "zeta": {
+                "command": [zeta_program.to_string_lossy()],
+                "mcp_list": ["servers"],
+                "mcp_add": ["attach", "{name}", "--"],
+            },
+            "codex": {
+                "command": [codex_program.to_string_lossy()],
+                "mcp_list": ["servers"],
+                "mcp_add": ["attach", "{name}", "--"],
+            },
+        }}).to_string()}),
+    )
+    .unwrap();
+    let active = rt
+        .call("agent.manifest", json!({"registration": true}))
+        .unwrap()["registration"]
+        .clone();
+    let projection = json!({
+        "version": active["version"],
+        "kinds": {
+            "zeta": active["kinds"]["zeta"],
+            "codex": active["kinds"]["codex"],
+        }
+    });
+    assert_eq!(
+        projection["kinds"]["zeta"]["command"][0],
+        zeta_program.to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        projection["kinds"]["codex"]["command"][0],
+        codex_program.to_string_lossy().as_ref()
+    );
+    let outcomes = ensure_registered_from_projection(
+        &projection,
+        vec!["/bin/sh".into()],
+        "/seyal-test-no-agent-commands",
+    )
+    .unwrap();
+    assert_eq!(
+        outcomes,
+        vec![
+            ("codex".into(), Outcome::Registered),
+            ("zeta".into(), Outcome::Registered),
+        ]
+    );
+    for state in [&codex_state, &zeta_state] {
+        let registered = std::fs::read_to_string(state).unwrap();
+        assert!(registered.contains(&format!("{} -- /bin/sh", seyal_client::channel::DIR)));
+    }
+
+    let unavailable = ensure_registered_from_projection(&json!({"kinds": {}}), vec![], "")
+        .unwrap_err()
+        .to_string();
+    assert!(unavailable.contains("unavailable or invalid"));
+    let missing_kinds = ensure_registered_from_projection(&json!({"version": 1}), vec![], "")
+        .unwrap_err()
+        .to_string();
+    assert!(missing_kinds.contains("unavailable or invalid"));
+    let before_codex = std::fs::read_to_string(&codex_state).unwrap();
+    let before_zeta = std::fs::read_to_string(&zeta_state).unwrap();
+    let mut unsupported = projection.clone();
+    unsupported["version"] = json!(99);
+    let invalid = ensure_registered_from_projection(&unsupported, vec!["/bin/sh".into()], "")
+        .unwrap_err()
+        .to_string();
+    assert!(invalid.contains("invalid"));
+    assert_eq!(std::fs::read_to_string(&codex_state).unwrap(), before_codex);
+    assert_eq!(std::fs::read_to_string(&zeta_state).unwrap(), before_zeta);
+}
+
+#[test]
 fn a_fictional_kind_with_legacy_json_data_gets_the_older_installer() {
     let r = seyal_core::runtime::Runtime::new();
     let load = |legacy: serde_json::Value| {
@@ -314,6 +416,227 @@ fn setup_previews_the_active_profile_without_running_it_and_requires_consent() {
     assert!(String::from_utf8_lossy(&denied.stderr).contains("requires consent"));
     assert!(!marker.exists());
     rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn setup_without_a_daemon_previews_the_configured_profile() {
+    use std::process::Command;
+
+    let root = common::root().join("offline-profile-setup");
+    let home = root.join("home");
+    let config = root.join("config");
+    let state = root.join("state");
+    let profiles = config.join("seyal/agents");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("zeta.toml"),
+        r#"id = "zeta"
+version = "1"
+engine = 1
+
+[launch]
+command = ["/usr/bin/touch"]
+
+[mcp]
+list = ["/usr/bin/touch", "list"]
+register = ["/usr/bin/touch", "fictional-attach", "{launch...}"]
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    let saved = state.join("agent-profiles.json");
+    let temp = state.join(".agent-profiles.json.tmp-999999999-preview");
+    let corrupt = b"{this is not valid store json";
+    std::fs::write(&saved, corrupt).unwrap();
+    std::fs::write(&temp, b"temporary bytes").unwrap();
+    let setup = |kind: &str| {
+        Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &config)
+            .env("XDG_STATE_HOME", root.join("xdg-state"))
+            .env("SEYAL_CONFIG", config.join("seyal/config.toml"))
+            .env("SEYAL_STATE_DIR", &state)
+            .env("SEYAL_SOCKET", root.join("no-daemon.sock"))
+            .env("SEYAL_MCP_ALLOW_BUILD_PATH", "1")
+            .env_remove("SEYAL_TOKEN")
+            .env_remove("SEYAL_PANE_TOKEN")
+            .args(["setup", kind, "--dry-run"])
+            .output()
+            .unwrap()
+    };
+    let output = setup("zeta");
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("Registered  (/usr/bin/touch fictional-attach"),
+        "{output:?}"
+    );
+    assert_eq!(std::fs::read(&saved).unwrap(), corrupt);
+    assert_eq!(std::fs::read(&temp).unwrap(), b"temporary bytes");
+    assert!(std::fs::read_dir(&state).unwrap().flatten().all(|entry| {
+        !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("agent-profiles.json.corrupt-")
+    }));
+
+    let legacy_profile = r#"id = "alpha"
+version = "1"
+engine = 1
+
+[launch]
+command = ["/usr/bin/touch"]
+
+[mcp]
+list = ["/usr/bin/touch", "list"]
+register = ["/usr/bin/touch", "legacy-attach", "{launch...}"]
+"#;
+    let legacy = serde_json::json!({
+        "profiles": [{
+            "id": "alpha",
+            "sha256": "test-digest",
+            "source": "test",
+            "text": legacy_profile,
+            "loaded_ms": 1
+        }]
+    });
+    let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+    std::fs::write(&saved, &legacy_bytes).unwrap();
+    let output = setup("alpha");
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("Registered  (/usr/bin/touch legacy-attach"),
+        "{output:?}"
+    );
+    assert_eq!(std::fs::read(&saved).unwrap(), legacy_bytes);
+    assert_eq!(std::fs::read(&temp).unwrap(), b"temporary bytes");
+    assert!(!state.join("agent-profiles.json.v0.bak").exists());
+
+    let current_bytes = serde_json::to_vec(&serde_json::json!({
+        "store_schema": 1,
+        "saved_by": "test",
+        "data": legacy,
+    }))
+    .unwrap();
+    std::fs::write(&saved, &current_bytes).unwrap();
+    let output = setup("alpha");
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("legacy-attach"));
+    assert_eq!(std::fs::read(&saved).unwrap(), current_bytes);
+    assert_eq!(std::fs::read(&temp).unwrap(), b"temporary bytes");
+}
+
+#[test]
+fn desktop_registration_reads_the_active_manifest_and_honors_both_switches() {
+    use seyal_core::{integrations::auto_register, runtime::Runtime};
+
+    let rt = Runtime::new();
+    let root = common::unique_dir("desktop-registration");
+    let make_profile = |label: &str| {
+        let executable = root.join(label);
+        let marker = root.join(format!("{label}-registered"));
+        common::write_program(
+            &executable,
+            format!(
+                r#"#!/bin/sh
+case "$1" in
+  list-servers) if test -f '{marker}'; then /bin/cat '{marker}'; fi;;
+  add-server) printf '%s -- %s\n' "$2" "$4" > '{marker}';;
+  *) exit 2;;
+esac
+"#,
+                marker = marker.display()
+            ),
+        );
+        (
+            json!({"command": [executable], "mcp_list": ["list-servers"],
+                   "mcp_add": ["add-server", "{name}", "--"]}),
+            marker,
+        )
+    };
+    let (custom, custom_marker) = make_profile("custom-desktop");
+    let (overridden, override_marker) = make_profile("overridden-desktop");
+    let builtins = registrable(&Manifest::builtin());
+    let mut kinds = serde_json::Map::new();
+    // Suppress every other installed tool regardless of the machine running this test.
+    for kind in &builtins {
+        kinds.insert(
+            kind.clone(),
+            json!({"command": [root.join("not-installed")]}),
+        );
+    }
+    let override_kind = &builtins[0];
+    kinds.insert(override_kind.clone(), overridden);
+    kinds.insert("custom-desktop".into(), custom);
+    let manifest = json!({"version": 1, "kinds": kinds});
+    rt.call("agent.manifest_load", json!({"json": manifest.to_string()}))
+        .unwrap();
+
+    let setting = |key: &str, value| {
+        rt.call("settings.set", json!({"key": key, "value": value}))
+            .unwrap();
+    };
+    for (auto, grant) in [(false, true), (true, false)] {
+        setting("integrations.auto_register", auto);
+        setting("mcp.grant", grant);
+        let results = auto_register(vec!["/bin/sh".into()], |method, params| {
+            assert_eq!(method, "settings.get", "registration is disabled");
+            rt.call(method, params)
+        })
+        .unwrap();
+        assert!(results.is_none());
+        assert!(!custom_marker.exists());
+        assert!(!override_marker.exists());
+    }
+
+    for unreadable in [
+        Err(seyal_core::proto::ErrorBody::new(
+            "unavailable",
+            "cannot read settings",
+        )),
+        Ok(json!({"value": "yes"})),
+    ] {
+        assert!(
+            auto_register(vec!["/bin/sh".into()], |method, _| {
+                assert_eq!(method, "settings.get", "registration is disabled");
+                unreadable.clone()
+            })
+            .unwrap()
+            .is_none()
+        );
+    }
+
+    setting("mcp.grant", true);
+    setting("integrations.auto_register", true);
+    let register = || {
+        auto_register(vec!["/bin/sh".into()], |method, params| {
+            rt.call(method, params)
+        })
+        .unwrap()
+        .unwrap()
+    };
+    for (expected, results) in [
+        (Outcome::Registered, register()),
+        (Outcome::AlreadyRegistered, register()),
+    ] {
+        for kind in [override_kind.as_str(), "custom-desktop"] {
+            assert_eq!(
+                results
+                    .iter()
+                    .find(|(name, _)| name == kind)
+                    .map(|(_, out)| out),
+                Some(&expected),
+                "{results:?}"
+            );
+        }
+    }
+    for path in [custom_marker, override_marker] {
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            format!("{} -- /bin/sh\n", seyal_client::channel::DIR)
+        );
+    }
 }
 
 const CAPABILITIES: [&str; 7] = [

@@ -83,7 +83,7 @@ See [portable agent teams and optional workflows](../design/agent-teams.md), ref
 
 ## Local orchestration completion clarification (2026-12-26)
 
-See [local orchestration and task-aware execution completion plan](../design/agent-orchestration-completion.md) for an exact-base source audit, dependencies and acceptance evidence. This is a proposed delivery clarification under existing requirement owners (#89, #388, #134, #467); it does not replace the accepted run/task/ACP decisions or waive existing Foundation, release or security gates.
+The O0–O6 implementation merged in [PR #741](https://github.com/seyal-org/seyal/pull/741). See the [completion record](../design/agent-orchestration-completion.md) for the source audit, implementation evidence and remaining qualification limits. It does not replace the accepted run/task/ACP decisions or waive existing Foundation, release or security gates.
 
 - Distinguish an explicitly assigned objective (context), a Review work item (acceptance), a Teamwork task (delegated assignment), a run (agent occupancy), and a correlated turn. Link existing records; do not introduce a second task board, duplicated lifecycle, or model-based inference. Manual context and normal shell workflows work without AI. Managed descendants inherit only evidenced links; ambiguous links stay ambiguous.
 - For single-shot managed tasks, use task identity plus run/session and submission generation; a follow-up has a new task identity and a link. Evaluate a separate attempt identity only if explicit same-task retries become a requirement. A process, pane, agent alias or provider ID is not task authority. Keep delivery, turn settlement, task result and verified acceptance separate; early replies, child completion, elapsed time and quiet/unknown state do not prove completion or cessation. Durable effects require scoped admission, truthful recovery and no silent replay; only qualified cancellation or exit confirms stop.
@@ -94,3 +94,21 @@ The [implementation handoff](../design/agent-orchestration-completion.md#10-impl
 
 ## Domain ownership clarification (2026-12-26)
 The amended [ADR-0005](0005-agents-crate.md) is authoritative for placement: Teamwork owns coordination, delegated task state, dependencies, reservations and receipts; the existing agent domain owns basic agent profiles/turn facts and run projections according to their record ownership; Review owns acceptance evidence. Core owns managed-effect, authorization, process and session authority, and exposes the single action/projection contract. The word Core in earlier decisions describes that authority or the current physical runtime, not ownership of every task algorithm. Use existing Teamwork pack boundaries, no mandatory Core dependency on orchestration, no new pack/service or physical extraction gate. Core/basic-agent/SSH/Kubernetes paths remain usable with Teamwork off, with protective and reconciliation hooks preserved. See [dependency audit](../design/agent-orchestration-completion.md#11-dependency-audit-and-core-independence) and #86. Existing run/turn/task and verification requirements stay intact.
+
+## Run history and recovery on the development branch (2026-12-28)
+
+The agent domain keeps the run projection and its bounded event tail together in a versioned, atomically replaced file. A durable write cannot pair one revision’s projection with another revision’s log. An abrupt exit can lose observations since the last flush. An unconfirmed outcome remains orphaned on cold restore. A tentative live successor neither settles nor rewrites the previous owner’s records before the handoff commits. Malformed, linked, unreadable and future records are counted and left alone.
+
+The history lock is a leaf. File commits use the same state-directory writer fence as the existing task and approval stores. Those stores retain their own authorities and recovery contracts. A run carries only a bounded display copy of relevant receipts. Archived paths, names, session handles and reported messages confer no permission. Text excerpts and Git object retention are separate opt-ins. The operator reviews an exact cleanup digest before any removal.
+
+Private Git refs use a bounded transaction journal in the same atomic run record. Before refs
+change, `pending_git` records the proposed bounded link set while the worktree projection remains
+the original state. On committed owner restore, recovery verifies each repository identity and
+either observes the original refs or compare-and-swaps exactly the proposal back to the original.
+Missing or displaced refs leave the marker and a visible problem; cleanup, scans, pinning and
+resume/takeover claims remain blocked. This is process-crash recovery using the local filesystem's
+reported durability; it does not claim recovery from arbitrary hardware or filesystem failure.
+Tentative handoff does no journal recovery writes. A
+successful ref update is published by atomically replacing the row with the proposed projection.
+Prune writes the same marker before removing private refs, so an interrupted prune restores its
+original pins instead of guessing whether cleanup completed.

@@ -22,6 +22,7 @@ redact.rs platform
 store_schema.rs platform
 store_writer.rs platform
 socket.rs platform
+pane_route.rs platform
 client.rs platform
 screen_client.rs platform
 lru.rs platform
@@ -70,9 +71,11 @@ userconfig.rs workspace
 userconfig_edit.rs workspace
 runtime/layout_call workspace
 runtime/sessions.rs workspace
+runtime/reopen_pane.rs workspace
 runtime/sessions_tests.rs workspace
 runtime/hints.rs workspace
 # agents: agent lifecycle, activity, orchestration, dispatch
+agent_wait.rs kernel
 agent.rs agents
 agent agents
 agents_api.rs agents
@@ -120,12 +123,15 @@ plugins.rs plugins
 plugins plugins
 # events: log, subscriptions, schedules, alerts, notifications
 events events
+access_notice.rs events
 # remote: hosts, ssh, forwards, remote sessions, the agent browser actions (it reaches web hosts)
 remote remote
 browser.rs remote
 # kernel: action registry, dispatch, contract
 runtime/mod.rs kernel
 runtime/cwd_save.rs kernel
+runtime/adoption.rs kernel
+runtime/discovery.rs kernel
 runtime/call.rs kernel
 runtime/actions.rs kernel
 runtime/families.rs kernel

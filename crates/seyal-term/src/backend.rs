@@ -51,12 +51,16 @@ pub(crate) struct Remote {
 /// The majors this window speaks. The service picks the highest it shares; with none in common
 /// the window refuses the connection and says which side to upgrade.
 fn window_hello() -> seyal_protocol::Hello {
+    // This is optional because an older service can still safely host the window. New
+    // confirmation queries are attempted only at the point of use and fail closed there.
     seyal_protocol::Hello::new(1, seyal_protocol::version::VERSION)
 }
 
 /// Connects and negotiates (`core.hello`); a connection that did not agree is never returned.
 fn connect_window(path: &std::path::Path) -> Result<Client, ClientError> {
-    Client::connect_negotiated(path, &window_hello())
+    let mut client = Client::connect_negotiated(path, &window_hello())?;
+    client.verify_local_channel()?;
+    Ok(client)
 }
 
 /// Why a window could not use the service. A version or feature mismatch keeps its typed code
@@ -68,7 +72,13 @@ fn connect_refusal(error: ClientError) -> ErrorBody {
             format!("this window cannot use the running service: {}", e.message),
         ),
         ClientError::Service(e)
-            if matches!(e.code.as_str(), "incompatible_protocol" | "missing_feature") =>
+            if matches!(
+                e.code.as_str(),
+                "incompatible_protocol"
+                    | "missing_feature"
+                    | "foreign_channel"
+                    | "unverified_channel"
+            ) =>
         {
             ErrorBody::new(
                 e.code,
@@ -182,7 +192,10 @@ impl Remote {
             };
             // The first request on a connection is `core.hello`; one that does not agree is
             // dropped and never used (the typed refusal tells the person which side to upgrade).
-            if let Err(e) = client.ensure_negotiated(&window_hello()) {
+            if let Err(e) = client
+                .ensure_negotiated(&window_hello())
+                .and_then(|()| client.verify_local_channel())
+            {
                 *conn = None;
                 if matches!(e, ClientError::Negotiation(_) | ClientError::Service(_)) {
                     return Err(connect_refusal(e));
@@ -289,7 +302,10 @@ impl Backend {
     }
 
     /// Arbitrary palette commands keep the window connection, including commands that share
-    /// transfers, buffers or other connection-scoped state. These independent actions can be slow.
+    /// transfers, buffers or other connection-scoped state. These independent actions can be slow
+    /// (they run `ssh`, `kubectl` or a key tool), so they must not hold the lock the window's own
+    /// calls need. Core keeps nothing of them on the connection that asked: what they open or
+    /// start belongs to the daemon, or to the grant that asked.
     pub(crate) fn independent_action(method: &str) -> bool {
         matches!(
             method,
@@ -303,6 +319,48 @@ impl Backend {
                 | "kube.contexts"
                 | "kube.pane_context"
                 | "activity.remote_list"
+                | "sshkey.list"
+                | "host.read_address"
+                | "host.import_ssh_config"
+                | "host.export_ssh_config"
+                | "host.check"
+                | "host.connect"
+                | "host.status"
+                | "host.known_hosts_path"
+                | "host.install_key"
+                | "forward.open"
+                | "forward.close"
+                | "kube.pods"
+                | "kube.open_pane"
+                | "kube.exec_pane"
+                | "kube.logs_pane"
+                | "kube.port_forward"
+                // Read by the window's own surfaces, and a pane's reopen.
+                | "host.list"
+                | "token.list"
+                | "forward.rule_list"
+                | "forward.list"
+                | "connections.environments"
+                | "remote.reopen_session"
+        )
+    }
+
+    /// The reads of the window's surfaces and a pane's reopen wait in a queue of their own, so
+    /// that none waits behind a slow action. A names-only config page reads local files, while an
+    /// effective or confirmed import stays ordered with other actions.
+    pub(crate) fn read_queue_action(method: &str, params: &Value) -> bool {
+        if method == "host.import_ssh_config" {
+            return params["names_only"] == true && params["confirm"] != true;
+        }
+        matches!(
+            method,
+            "host.list"
+                | "token.list"
+                | "forward.rule_list"
+                | "forward.list"
+                | "connections.environments"
+                | "activity.remote_list"
+                | "remote.reopen_session"
         )
     }
 
@@ -553,12 +611,48 @@ fn mark_replayed_alerts(mut batch: Value, live_after: &mut u64) -> Value {
             // A replayed clipboard event must never put old text back on the clipboard.
             if matches!(
                 event["kind"].as_str(),
-                Some("alert.new" | "clipboard.written" | "clipboard.denied")
+                Some(
+                    "alert.new"
+                        | "clipboard.written"
+                        | "clipboard.denied"
+                        | "connections.show"
+                        | "agent.access_denied"
+                )
             ) && seq <= *live_after
             {
                 event["replayed"] = Value::Bool(true);
             }
             *live_after = (*live_after).max(seq);
+        }
+    }
+    batch
+}
+
+// An older or Core-only service will refuse this optional action. Keep its normal toasts.
+fn coordinate_desktop_alerts(mut batch: Value, client: &mut Client) -> Value {
+    let Some(events) = batch.as_array_mut() else {
+        return batch;
+    };
+    let urgent = |event: &Value| {
+        event["kind"] == "alert.new"
+            && crate::app::service::has_notification_fallback(&event["data"])
+    };
+    let seqs: Vec<_> = events
+        .iter()
+        .filter(|event| urgent(event))
+        .filter_map(|event| event["seq"].as_u64())
+        .collect();
+    if !seqs.is_empty()
+        && let Ok(Ok(reply)) = client.call_checked(
+            crate::app::service::ALERT_CLAIM_ACTION,
+            json!({"seqs": seqs}),
+        )
+        && let Some(attempted) = reply["desktop_attempted"].as_array()
+    {
+        for event in events.iter_mut().filter(|event| urgent(event)) {
+            if attempted.contains(&event["seq"]) {
+                event["desktop_attempted"] = Value::Bool(true);
+            }
         }
     }
     batch
@@ -608,7 +702,7 @@ impl EventSource {
                         let batch = normalize_poll(&v, after);
                         let live_after = live_after
                             .get_or_insert_with(|| v["last_seq"].as_u64().unwrap_or(*after));
-                        mark_replayed_alerts(batch, live_after)
+                        coordinate_desktop_alerts(mark_replayed_alerts(batch, live_after), c)
                     }
                     Ok(Err(_)) => {
                         std::thread::sleep(Duration::from_millis(500));
@@ -747,11 +841,65 @@ mod lost_reply_tests {
             panic!("expected core.hello first");
         };
         assert_eq!(q.method, "core.hello");
-        write_frame(conn, &Response::success(q.id, json!({"negotiated": 1}))).unwrap();
+        write_frame(
+            conn,
+            &Response::success(
+                q.id,
+                json!({"negotiated": 1, "channel": seyal_client::channel::DIR}),
+            ),
+        )
+        .unwrap();
     }
 
-    /// A stand-in service speaking majors `min..=max`: it answers `core.hello` as the real one
-    /// does, and counts every other request.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn fresh_window_uses_desktop_attempts_only_when_the_service_reports_them() {
+        for supports_claims in [false, true] {
+            let path = crate::test_support::unique_socket("window-alert-replay");
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            let service = std::thread::spawn(move || {
+                let (mut conn, _) = listener.accept().unwrap();
+                answer_hello(&mut conn);
+                let Some(Frame::Request(poll)) = read_frame(&mut conn).unwrap() else {
+                    panic!("expected events.poll");
+                };
+                assert_eq!(poll.method, "events.poll");
+                assert_eq!(poll.params["after"], 0);
+                let result = json!({
+                    "boot": "test", "last_seq": 3, "gap": false,
+                    "events": [
+                        {"seq": 1, "kind": "alert.new", "data": {"kind": "request", "channel": "in_app"}},
+                        {"seq": 2, "kind": "alert.new", "data": {"kind": "failed", "channel": "in_app"}},
+                        {"seq": 3, "kind": "alert.new", "data": {"kind": "turn", "channel": "in_app"}}
+                    ]
+                });
+                write_frame(&mut conn, &Response::success(poll.id, result)).unwrap();
+                let Some(Frame::Request(claim)) = read_frame(&mut conn).unwrap() else {
+                    panic!("expected window.alerts");
+                };
+                assert_eq!(claim.method, crate::app::service::ALERT_CLAIM_ACTION);
+                assert_eq!(claim.params["seqs"], json!([1, 2]));
+                let reply = if supports_claims {
+                    Response::success(claim.id, json!({"desktop_attempted": [1]}))
+                } else {
+                    Response::failure(claim.id, ErrorBody::new("unknown_method", "unsupported"))
+                };
+                write_frame(&mut conn, &reply).unwrap();
+            });
+
+            let mut source = EventSource::Remote(path.clone(), None, None, None);
+            let batch = source.poll(&mut 0);
+            service.join().unwrap();
+            assert_eq!(batch[0]["replayed"], true);
+            assert_eq!(batch[0]["desktop_attempted"] == true, supports_claims);
+            assert!(batch[1]["desktop_attempted"].is_null());
+            assert!(batch[2]["desktop_attempted"].is_null());
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    /// A stand-in service speaking majors `min..=max`, with the strict session.running contract
+    /// from an older build.
     fn stand_in(min: u32, max: u32, other: Arc<AtomicU64>) -> (PathBuf, PathBuf) {
         let dir =
             crate::test_support::root().join(format!("hello-{min}-{max}-{}", std::process::id()));
@@ -777,7 +925,14 @@ mod lost_reply_tests {
                                     seyal_protocol::version::negotiate(&offer, &h)
                                         .map_err(ErrorBody::from)
                                 })
-                                .map(|v| json!({"negotiated": v}))
+                                .map(|v| json!({"negotiated": v, "channel": seyal_client::channel::DIR}))
+                        } else if q.method == "session.running"
+                            && q.params["include_ignored"] == true
+                        {
+                            Err(ErrorBody::new(
+                                "invalid_params",
+                                "unknown parameter include_ignored",
+                            ))
                         } else {
                             other.fetch_add(1, Ordering::SeqCst);
                             Ok(json!({"ok": true}))
@@ -828,6 +983,25 @@ mod lost_reply_tests {
         let _ = std::fs::remove_dir(&dir);
     }
 
+    #[test]
+    fn an_older_service_keeps_working_but_rejects_the_optional_confirmation_query() {
+        let other = Arc::new(AtomicU64::new(0));
+        let (dir, path) = stand_in(1, seyal_protocol::version::VERSION, other.clone());
+        let remote = Remote::connect(path.clone(), || {}, || {});
+        assert_eq!(remote.call("core.info", json!({})).unwrap()["ok"], true);
+        let e = remote
+            .call("session.running", json!({"include_ignored":true}))
+            .unwrap_err();
+        assert_eq!(e.code, "invalid_params", "{e}");
+        assert_eq!(
+            other.load(Ordering::SeqCst),
+            1,
+            "ordinary requests still work"
+        );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
     /// How the fake service answers `pane.new` after running it.
     #[derive(Clone, Copy)]
     enum Bad {
@@ -861,7 +1035,10 @@ mod lost_reply_tests {
                             // Answers `core.hello` (the window negotiates first) and everything else.
                             let _ = write_frame(
                                 &mut conn,
-                                &Response::success(q.id, json!({"negotiated": 1})),
+                                &Response::success(
+                                    q.id,
+                                    json!({"negotiated": 1, "channel": seyal_client::channel::DIR}),
+                                ),
                             );
                             continue;
                         }
@@ -921,7 +1098,10 @@ mod lost_reply_tests {
                         }
                         let _ = write_frame(
                             &mut conn,
-                            &Response::success(q.id, json!({"protocol": 1, "negotiated": 1})),
+                            &Response::success(
+                                q.id,
+                                json!({"protocol": 1, "negotiated": 1, "channel": seyal_client::channel::DIR}),
+                            ),
                         );
                     }
                 });
@@ -974,7 +1154,10 @@ mod lost_reply_tests {
                         }
                         let _ = write_frame(
                             &mut conn,
-                            &Response::success(q.id, json!({"protocol": 1, "negotiated": 1})),
+                            &Response::success(
+                                q.id,
+                                json!({"protocol": 1, "negotiated": 1, "channel": seyal_client::channel::DIR}),
+                            ),
                         );
                     }
                 });

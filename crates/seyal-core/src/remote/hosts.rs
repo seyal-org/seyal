@@ -48,6 +48,7 @@ pub(crate) struct Hosts {
     pub(crate) profiles: Vec<Profile>,
     pub(crate) next: u64,
     pub(crate) conns: std::collections::HashMap<String, Conn>,
+    pub(crate) connects: super::cancel::Connects,
 }
 
 pub struct State {
@@ -58,6 +59,12 @@ pub struct State {
     pub(crate) ctl_live: std::sync::OnceLock<PathBuf>,
     ctl_init: Mutex<()>,
     pub(crate) hosts: Mutex<Hosts>,
+    /// The hosts a person typed into `ssh` (`typed-hosts.json`).
+    pub(crate) typed: Mutex<super::typed_hosts::TypedHosts>,
+    /// The contexts `kube.open_pane` opened (`kube-recent.json`).
+    pub(crate) kube_recent: Mutex<super::list_file::Raw>,
+    /// How saved-host panes ended (see `ended`).
+    pub(crate) ended: Mutex<super::ended::Ends>,
     pub(crate) fwd: Mutex<Forwards>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
     /// Running transfers by id: the host they belong to and the flag `host.copy_cancel` sets.
@@ -72,6 +79,8 @@ pub struct State {
     /// Why saved hosts are not written (the file could not be read, or belongs to a successor);
     /// `None` normally. Changed only under the `hosts` lock, which every save holds.
     pub(crate) hosts_frozen: Mutex<Option<String>>,
+    /// Loaded while the files were a successor's: the hosts are read again at the thaw.
+    hosts_unread: std::sync::atomic::AtomicBool,
     /// A change to the hosts was dropped because the file is frozen, and whether that was
     /// reported (see `Runtime::report_dropped_changes`).
     pub(crate) hosts_drop: [std::sync::atomic::AtomicBool; 2],
@@ -91,6 +100,91 @@ pub(crate) struct Op {
     pub(crate) digest: String,
 }
 
+/// `hosts.json` of `dir`, checked, and why it may not be written if it may not. With
+/// `handed_off` the file is a successor's: it is only read.
+fn read_hosts(dir: Option<&Path>, handed_off: bool) -> (Vec<Profile>, Option<String>) {
+    let mut hosts_frozen = None;
+    // Check the version first. A newer store can still be readable, but it must stay in place.
+    if let Some(d) = dir
+        && let Ok(b) =
+            crate::private::read_bounded(&d.join(META_FILE), crate::private::MAX_STATE_BYTES)
+        && serde_json::from_slice::<Value>(&b)
+            .ok()
+            .and_then(|m| m["version"].as_u64())
+            .is_some_and(|v| v > STORE_VERSION)
+    {
+        hosts_frozen = Some("hosts.json was written by a newer version; left untouched".into());
+    }
+
+    // Only a missing file means "no hosts". A file that is there but cannot be read (permission,
+    // I/O error, too large) freezes saving so the next save cannot replace it; one that is
+    // not valid profiles is set aside whole.
+    let profiles: Vec<Profile> = dir
+        .and_then(|d| {
+            let f = d.join("hosts.json");
+            let b = match crate::private::read_bounded(&f, crate::private::MAX_STATE_BYTES) {
+                Ok(b) => b,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+                Err(e) => {
+                    hosts_frozen.get_or_insert_with(|| {
+                        format!("hosts.json is unreadable ({:?}); left untouched", e.kind())
+                    });
+                    return None;
+                }
+            };
+            match serde_json::from_slice(&b) {
+                Ok(p) => Some(p),
+                Err(_) => {
+                    // A successor's file (`handed_off`) is left where it is.
+                    if !handed_off
+                        && hosts_frozen.is_none()
+                        && crate::private::set_aside(&f, "corrupt").is_err()
+                    {
+                        hosts_frozen =
+                            Some("hosts.json is unreadable and could not be set aside".into());
+                    }
+                    None
+                }
+            }
+        })
+        .unwrap_or_default();
+    let profiles: Vec<Profile> = profiles
+        .into_iter()
+        .filter(|p| p.validate().is_ok())
+        .collect();
+    (profiles, hosts_frozen)
+}
+
+/// Gives each profile without one a unique id; true if one was given.
+fn assign_uids(profiles: &mut [Profile]) -> bool {
+    let mut assigned = false;
+    for p in profiles.iter_mut().filter(|p| p.uid.is_empty()) {
+        if let Ok(uid) = token::random_hex(8) {
+            p.uid = uid;
+            assigned = true;
+        }
+    }
+    assigned
+}
+
+/// The highest `h<n>` ever given: what `profiles` holds, and the mark in the meta file of `dir`.
+/// A grant can name a host id, so the id of a removed host must not reach a host added later;
+/// the mark only grows, so a restart goes on past every id there was.
+fn last_id(dir: Option<&Path>, profiles: &[Profile]) -> u64 {
+    let mark = dir
+        .and_then(|d| {
+            crate::private::read_bounded(&d.join(META_FILE), crate::private::MAX_STATE_BYTES).ok()
+        })
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok()?["next_id"].as_u64())
+        .map_or(0, |n| n.min(MAX_ID_MARK));
+    highest_held(profiles).max(mark)
+}
+
+/// The highest `h<n>` in `profiles`.
+fn highest_held(profiles: &[Profile]) -> u64 {
+    profiles.iter().filter_map(id_number).max().unwrap_or(0)
+}
+
 impl State {
     /// Clears poison on this module's locks; names the ones that had it.
     pub(crate) fn repair(&self) -> Vec<&'static str> {
@@ -103,76 +197,13 @@ impl State {
     /// Loads the pack's files. With `handed_off` (the reason) they are a successor's already:
     /// they are read, never written, until [`State::thaw`].
     pub fn new(dir: Option<PathBuf>, handed_off: Option<&str>) -> State {
-        // Only a missing file means "no hosts". A file that is there but cannot be read (permission,
-        // I/O error, too large) freezes saving so the next save cannot replace it; one that is
-        // not valid profiles is set aside whole.
-        let mut hosts_frozen = None;
-        let profiles: Vec<Profile> = dir
-            .as_ref()
-            .and_then(|d| {
-                let f = d.join("hosts.json");
-                let b = match crate::private::read_bounded(&f, crate::private::MAX_STATE_BYTES) {
-                    Ok(b) => b,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-                    Err(e) => {
-                        hosts_frozen = Some(format!(
-                            "hosts.json is unreadable ({:?}); left untouched",
-                            e.kind()
-                        ));
-                        return None;
-                    }
-                };
-                match serde_json::from_slice(&b) {
-                    Ok(p) => Some(p),
-                    Err(_) => {
-                        if crate::private::set_aside(&f, "corrupt").is_err() {
-                            hosts_frozen =
-                                Some("hosts.json is unreadable and could not be set aside".into());
-                        }
-                        None
-                    }
-                }
-            })
-            .unwrap_or_default();
-        let mut profiles: Vec<Profile> = profiles
-            .into_iter()
-            .filter(|p| p.validate().is_ok())
-            .collect();
-        // A store marked by a newer build is left as it is: this one cannot know what it holds.
-        if hosts_frozen.is_none()
-            && let Some(d) = &dir
-            && let Ok(b) =
-                crate::private::read_bounded(&d.join(META_FILE), crate::private::MAX_STATE_BYTES)
-            && serde_json::from_slice::<Value>(&b)
-                .ok()
-                .and_then(|m| m["version"].as_u64())
-                .is_some_and(|v| v > STORE_VERSION)
-        {
-            hosts_frozen = Some("hosts.json was written by a newer version; left untouched".into());
-        }
+        let (mut profiles, mut hosts_frozen) = read_hosts(dir.as_deref(), handed_off.is_some());
         if let Some(why) = handed_off {
             hosts_frozen.get_or_insert_with(|| why.into());
         }
         // Profiles from before unique ids get one now; it is saved below so it stays stable.
-        let mut assigned = false;
-        for p in profiles.iter_mut().filter(|p| p.uid.is_empty()) {
-            if let Ok(uid) = token::random_hex(8) {
-                p.uid = uid;
-                assigned = true;
-            }
-        }
-        let mut next = profiles.iter().filter_map(id_number).max().unwrap_or(0);
-        // Host ids are never reused: a grant can name a host id, so a freed id (a removed host)
-        // must not later reach a newly-added host. The high-water mark in the meta file only ever
-        // grows, so a restart continues past every id ever issued, not just the ones still present.
-        if let Some(d) = &dir
-            && let Ok(b) =
-                crate::private::read_bounded(&d.join(META_FILE), crate::private::MAX_STATE_BYTES)
-            && let Ok(hw) = serde_json::from_slice::<Value>(&b)
-            && let Some(hw) = hw["next_id"].as_u64()
-        {
-            next = next.max(hw.min(MAX_ID_MARK));
-        }
+        let assigned = assign_uids(&mut profiles);
+        let next = last_id(dir.as_deref(), &profiles);
         let uid = current_uid();
         let ctl = ctl_base(uid).join(format!(
             "{}-{}",
@@ -185,9 +216,16 @@ impl State {
             ctl_init: Mutex::new(()),
             hosts: Mutex::new(Hosts {
                 conns: Default::default(),
+                connects: Default::default(),
                 profiles,
                 next,
             }),
+            ended: Default::default(),
+            typed: Mutex::new(super::typed_hosts::TypedHosts::load(
+                dir.as_deref(),
+                handed_off,
+            )),
+            kube_recent: Mutex::new(super::list_file::kube_recent(dir.as_deref(), handed_off)),
             fwd: Mutex::new(Forwards::default()),
             transfers: Mutex::new(Default::default()),
             ops: Mutex::new(Default::default()),
@@ -196,6 +234,7 @@ impl State {
             )),
             telling: Default::default(),
             hosts_frozen: Mutex::new(hosts_frozen),
+            hosts_unread: handed_off.is_some().into(),
             hosts_drop: Default::default(),
             hosts_write_error: Mutex::new(None),
             hosts_saves: Default::default(),
@@ -225,6 +264,10 @@ impl State {
             let _writes = crate::sync::LockExt::locked(&self.hosts);
             crate::sync::LockExt::locked(&self.hosts_frozen).get_or_insert_with(|| reason.into());
         }
+        crate::sync::LockExt::locked(&self.typed).freeze(reason);
+        crate::sync::LockExt::locked(&self.kube_recent)
+            .0
+            .freeze(reason);
         crate::sync::LockExt::locked(&self.reached).freeze(reason);
     }
 
@@ -233,15 +276,33 @@ impl State {
     pub(crate) fn thaw(&self, reason: &str) {
         use std::sync::atomic::Ordering::SeqCst;
         {
-            let h = crate::sync::LockExt::locked(&self.hosts);
+            let mut h = crate::sync::LockExt::locked(&self.hosts);
             let mut why = crate::sync::LockExt::locked(&self.hosts_frozen);
             if why.as_deref() == Some(reason) {
                 *why = None;
+                // Never written over unread: what is there now is loaded first (and a file that
+                // is not profiles is set aside, or freezes again).
+                let unread = self.hosts_unread.swap(false, SeqCst);
+                if unread {
+                    let (mut profiles, frozen) = read_hosts(self.dir.as_deref(), false);
+                    let assigned = assign_uids(&mut profiles);
+                    h.next = h.next.max(last_id(self.dir.as_deref(), &profiles));
+                    h.profiles = profiles;
+                    *why = frozen;
+                    self.hosts_drop[0].fetch_or(assigned, SeqCst);
+                }
                 drop(why);
                 self.hosts_drop[1].store(false, SeqCst);
                 if self.hosts_drop[0].swap(false, SeqCst) {
                     self.save_hosts(&h);
                 }
+            }
+        }
+        crate::sync::LockExt::locked(&self.typed).thaw(reason);
+        {
+            let mut recent = crate::sync::LockExt::locked(&self.kube_recent);
+            if let Some(items) = recent.0.thaw(reason) {
+                recent.1 = items;
             }
         }
         crate::sync::LockExt::locked(&self.reached).thaw(reason);
@@ -261,7 +322,7 @@ impl State {
             let marked = self.write_meta(d, h.next);
             // Without the mark, `hosts.json` is written only while its own highest id still says
             // how far ids have gone; otherwise a restart could issue a removed host's id again.
-            let held = h.profiles.iter().filter_map(id_number).max().unwrap_or(0);
+            let held = highest_held(&h.profiles);
             // Refuse a file the loader could not read back (over MAX_STATE_BYTES): keep the
             // previous, readable hosts.json rather than one that loads empty at the next start.
             let r = match &marked {
@@ -308,7 +369,7 @@ impl State {
     }
 
     /// Creates the private control directory (0700, ours) on first use. The shared parent
-    /// (`/tmp/sc<uid>`, `/tmp/scd<uid>` in a development build, or the per-user runtime directory) is made non-recursively and checked
+    /// (the channel-specific runtime or temporary directory) is made non-recursively and checked
     /// with `symlink_metadata` (a directory of ours, mode 0700, not a link). A parent that fails
     /// the check is not used: a fresh randomly named private directory takes its place, so
     /// another user cannot block or pre-create the path. Errors name the directory.
@@ -382,18 +443,13 @@ fn temporary_socket(name: &str) -> bool {
 }
 
 /// The shared parent of the control directories: the per-user runtime directory when there is
-/// one and it is short enough for a unix socket path, else `/tmp/sc<uid>` (`/tmp/scd<uid>` in a development build).
+/// one and it is short enough for a Unix socket path, else a short channel-specific path in `/tmp`.
 fn ctl_base(uid: u32) -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(|d| PathBuf::from(d).join(format!("{}-ssh", seyal_client::channel::DIR)))
         .filter(|d| d.is_absolute() && d.as_os_str().len() <= 48)
         .unwrap_or_else(|| {
-            let mark = if seyal_client::channel::RELEASE {
-                ""
-            } else {
-                "d"
-            };
-            PathBuf::from(format!("/tmp/sc{mark}{uid}"))
+            PathBuf::from(format!("/tmp/sc{}{uid}", seyal_client::channel::SSH_MARK))
         })
 }
 
@@ -457,7 +513,7 @@ fn reap_stale_masters(base: &Path, own: &Path) {
             if ext == Some("sock") {
                 // census: host.disconnect (a master an earlier run left behind)
                 let mut c = crate::childenv::command(ssh::program());
-                c.args(["-o", "BatchMode=yes", "-o"])
+                c.args(["-F", "/dev/null", "-o", "BatchMode=yes", "-o"])
                     .arg(format!("ControlPath={}", sock.display()))
                     .args(["-O", "exit", "--", "seyal-stale-master"]);
                 let _ = crate::remote::run(c, None, Duration::from_secs(5));
@@ -537,6 +593,61 @@ mod tests {
         let _ = crate::test_support::remove_own(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_newer_incompatible_host_store_is_preserved_in_place() {
+        let dir = root("future-host-store");
+        let hosts = dir.join("hosts.json");
+        let marker = dir.join(META_FILE);
+        let future_payload = br#"{"profiles":[]}"#;
+        let future_marker = serde_json::json!({"version": STORE_VERSION + 1}).to_string();
+        std::fs::write(&hosts, future_payload).unwrap();
+        std::fs::write(&marker, &future_marker).unwrap();
+
+        let state = State::new(Some(dir.clone()), None);
+        let current = crate::sync::LockExt::locked(&state.hosts);
+        assert!(current.profiles.is_empty());
+        state.save_hosts(&current);
+        assert_eq!(
+            crate::sync::LockExt::locked(&state.hosts_frozen).as_deref(),
+            Some("hosts.json was written by a newer version; left untouched")
+        );
+        assert_eq!(std::fs::read(&hosts).unwrap(), future_payload);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), future_marker);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        drop(current);
+        drop(state);
+        crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_current_host_store_is_set_aside() {
+        let dir = root("corrupt-host-store");
+        let hosts = dir.join("hosts.json");
+        let marker = dir.join(META_FILE);
+        let current_marker = serde_json::json!({"version": STORE_VERSION}).to_string();
+        let corrupt_payload = b"[{";
+        std::fs::write(&hosts, corrupt_payload).unwrap();
+        std::fs::write(&marker, &current_marker).unwrap();
+
+        let (profiles, frozen) = read_hosts(Some(&dir), false);
+        assert!(profiles.is_empty());
+        assert!(frozen.is_none());
+        assert!(!hosts.exists());
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), current_marker);
+        let quarantine = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .as_encoded_bytes()
+                    .starts_with(b"hosts.json.corrupt-")
+            })
+            .unwrap();
+        assert_eq!(std::fs::read(quarantine).unwrap(), corrupt_payload);
+        crate::test_support::remove_own(&dir).unwrap();
     }
 
     /// SEC-01 / LNX-04: a parent that is another mode or a link is not used, and nothing

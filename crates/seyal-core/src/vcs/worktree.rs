@@ -1,7 +1,7 @@
 //! Worktree discovery with ownership checks and provenance, change review from a recorded
 //! starting state, and checkpoint diff/preview/verified restore (AGT-027..030, 048, 049).
 //!
-//! Everything is the git CLI plus private refs under `refs/seyal/`; nothing here touches the
+//! Everything is the git CLI plus private refs under the channel’s namespace; nothing here touches the
 //! user's index, HEAD or branches except where an action says so (creating a worktree adds a
 //! branch; restoring rewrites the working directory after a safety snapshot).
 
@@ -12,7 +12,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::vcs::{git, resolve, snapshot_tree, valid};
+use crate::vcs::{git, private_ref, resolve, snapshot_tree, valid};
 
 type R<T> = Result<T, String>;
 
@@ -39,11 +39,19 @@ fn common_dir(top: &Path) -> R<PathBuf> {
     Ok(if c.is_absolute() { c } else { top.join(c) })
 }
 
+/// Where this channel keeps its records in the common git directory.
+fn records_dir(common: &Path) -> PathBuf {
+    common.join(seyal_client::channel::DIR).join("worktrees")
+}
+
 fn prov_file(common: &Path, name: &str) -> PathBuf {
-    common.join("seyal/worktrees").join(format!("{name}.json"))
+    records_dir(common).join(format!("{name}.json"))
 }
 
 fn read_prov(common: &Path, name: &str) -> Option<Value> {
+    if !valid(name) {
+        return None;
+    }
     serde_json::from_slice(&crate::private::read_regular(
         &prov_file(common, name),
         1 << 20,
@@ -53,7 +61,7 @@ fn read_prov(common: &Path, name: &str) -> Option<Value> {
 
 /// Every readable worktree record, with its file.
 fn records(common: &Path) -> Vec<(PathBuf, Value)> {
-    let Ok(dir) = std::fs::read_dir(common.join("seyal/worktrees")) else {
+    let Ok(dir) = std::fs::read_dir(records_dir(common)) else {
         return vec![];
     };
     let mut out: Vec<(PathBuf, Value)> = dir
@@ -121,7 +129,7 @@ pub(crate) fn recorded_baseline(path: &Path) -> Option<String> {
     let name = rec["name"].as_str()?;
     git(
         &top,
-        &["rev-parse", &format!("refs/seyal/base/{name}")],
+        &["rev-parse", &private_ref(format_args!("base/{name}"))],
         None,
     )
     .ok()
@@ -167,29 +175,24 @@ pub(crate) fn is_bare(dir: &Path) -> bool {
     git(dir, &["rev-parse", "--is-bare-repository"], None).is_ok_and(|v| v == "true")
 }
 
-/// Where a worktree named `name` goes by default: `<repo>/worktrees/<name>`, and for a bare
-/// repository (whose own `worktrees` folder is git's) beside it as `<name>`.
-fn default_path(top: &Path, name: &str) -> Option<PathBuf> {
-    if is_bare(top) {
-        Some(top.parent()?.join(name))
+/// Production retains its existing checkout layout. Other channels use a
+/// channel subdirectory so the same worktree name can coexist in one repository.
+fn default_path(top: &Path, name: &str, bare: bool) -> Option<PathBuf> {
+    let parent = if bare {
+        if seyal_client::channel::RELEASE {
+            return Some(top.parent()?.join(name));
+        }
+        top.parent()?
+            .join(format!(".{}-worktrees", seyal_client::channel::DIR))
+            .join(top.file_name()?)
     } else {
-        Some(top.join("worktrees").join(name))
-    }
-}
-
-/// Whether `remove` accepts this entry of `list` for the repository at `root`: one Seyal
-/// recorded, or (not for a bare repository, where siblings are the user's own) one at the default
-/// `<repo>/worktrees/<name>`. What a picker offers and what remove accepts are the same.
-pub(crate) fn removable(root: &Path, bare: bool, entry: &Value) -> bool {
-    if entry["provenance"].is_object() {
-        return true;
-    }
-    let (Some(path), Some(name)) = (entry["path"].as_str(), entry["name"].as_str()) else {
-        return false;
+        let mut parent = top.join("worktrees");
+        if !seyal_client::channel::RELEASE {
+            parent.push(format!(".{}", seyal_client::channel::DIR));
+        }
+        parent
     };
-    !bare
-        && std::fs::canonicalize(path).ok()
-            == std::fs::canonicalize(root.join("worktrees").join(name)).ok()
+    Some(parent.join(name))
 }
 
 /// The main repository's root for any folder inside it or inside one of its linked worktrees,
@@ -355,7 +358,7 @@ fn faulted(f: Fault) -> R<()> {
 /// until the returned file is dropped.
 fn lock_records(common: &Path) -> R<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    let dir = common.join("seyal/worktrees");
+    let dir = records_dir(common);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let f = std::fs::OpenOptions::new()
         .write(true)
@@ -474,7 +477,7 @@ impl Attempt<'_> {
     }
 }
 
-/// Creates a worktree. By default `<repo>/worktrees/<name>` on a new branch `seyal/<name>` from
+/// Creates a worktree. By default it uses the channel’s checkout directory and branch, from
 /// `base`. An explicit `branch` that already exists is used as it is (never reset, and `base`
 /// must not be given); an explicit `path` must be a new or empty absolute directory outside
 /// `.git`. Provenance is recorded next to the repository, not in the working tree.
@@ -484,16 +487,17 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
     }
     let top = top_of(repo, &[])?;
     let common = common_dir(&top)?;
-    if !is_bare(&top) {
+    let bare = is_bare(&top);
+    if !bare {
         ensure_excluded(&top, &common)?;
     }
     let path = match c.path {
         None => {
-            let path = default_path(&top, c.name)
+            let path = default_path(&top, c.name, bare)
                 .ok_or("a bare repository at the root has no folder beside it")?;
             // Beside a bare repository the folder must be new: never an existing empty folder or
             // a link someone left there.
-            if is_bare(&top) && std::fs::symlink_metadata(&path).is_ok() {
+            if bare && std::fs::symlink_metadata(&path).is_ok() {
                 return Err(format!("{} already exists", path.display()));
             }
             path
@@ -522,7 +526,7 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
         }
     };
     let branch = match c.branch {
-        None => format!("seyal/{}", c.name),
+        None => format!("{}/{}", seyal_client::channel::DIR, c.name),
         Some(b) => {
             if b.is_empty()
                 || b.len() > 200
@@ -562,7 +566,7 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
             record["path"].as_str().unwrap_or("")
         ));
     }
-    let base_ref = format!("refs/seyal/base/{}", c.name);
+    let base_ref = private_ref(format_args!("base/{}", c.name));
     let mut attempt = Attempt {
         top: &top,
         path: &path,
@@ -651,7 +655,7 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
         .and_then(|p| p["path"].as_str().map(PathBuf::from))
         // Only Seyal's own record names a worktree of a bare repository: its siblings are the
         // user's checkouts, never removed by a guess at their folder.
-        .or_else(|| (!is_bare(&top)).then(|| top.join("worktrees").join(name)))
+        .or_else(|| default_path(&top, name, false).filter(|_| !is_bare(&top)))
         .ok_or_else(|| {
             format!(
                 "no worktree {name} recorded by Seyal in this bare repository; remove it with git"
@@ -711,7 +715,7 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
         }
         let base = git(
             &top,
-            &["rev-parse", &format!("refs/seyal/base/{name}")],
+            &["rev-parse", &private_ref(format_args!("base/{name}"))],
             None,
         )
         .unwrap_or_else(|_| "HEAD".into());
@@ -792,7 +796,11 @@ pub fn begin(path: &Path, label: &str) -> R<Value> {
     let id = format!("{label}-{stamp}");
     git(
         path,
-        &["update-ref", &format!("refs/seyal/begin/{id}"), &commit],
+        &[
+            "update-ref",
+            &private_ref(format_args!("begin/{id}")),
+            &commit,
+        ],
         None,
     )?;
     Ok(json!({"id": id, "head": head, "dirty_at_start": dirty, "source": "observed"}))
@@ -804,7 +812,11 @@ fn begin_ref(path: &Path, id: &str) -> R<(String, Value)> {
     }
     let sha = git(
         path,
-        &["rev-parse", "--verify", &format!("refs/seyal/begin/{id}")],
+        &[
+            "rev-parse",
+            "--verify",
+            &private_ref(format_args!("begin/{id}")),
+        ],
         None,
     )
     .map_err(|_| format!("no review start {id}"))?;
@@ -907,7 +919,7 @@ fn cp_commit(path: &Path, id: &str) -> R<String> {
         &[
             "rev-parse",
             "--verify",
-            &format!("refs/seyal/cp/{id}^{{commit}}"),
+            &private_ref(format_args!("cp/{id}^{{commit}}")),
         ],
         None,
     )

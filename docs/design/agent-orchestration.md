@@ -2,9 +2,11 @@
 
 For the exact-base audit, delivery sequence and local completion evidence, see [local orchestration and task-aware execution completion plan](agent-orchestration-completion.md). It clarifies sequencing and status without replacing this action contract.
 
-The task examples using `agent.task`, `agent.await` and `agent.task_cancel` are implemented for pane (pty) children; `agent.reply`, `agent.grant` and headless (`acp`) drivers are proposed interfaces. (**Not in release 2026.12.16**)
+**Development build.** `agent.task`, `agent.await` and `agent.task_cancel` support visible PTYs and configured local ACP workers. `agent.handover` and `agent.delegate` keep their existing caller contracts and share task admission. `agent.grant` can authorize bounded decisions on matching descendant prompts. An exact reply read exposes its provenance and availability. These additions are absent from release 2026.12.16.
 
-Implemented differences: task statuses reported are queued, working, blocked, done, orphaned, cancelled, deadline, dependency_failed, undelivered; result sources are `result` and `screen` (no protocol or hook source yet); `reply:turn` infers the reply from the settled screen; the parallel-turn limit (`agents.max_parallel_turns`) counts waiting, queued and running tasks per root, reserved in the same step as the count; children and depth are per root for callers outside a pane, and a tool in a pane keeps the per-pane limits of the pane-spawn gate (so AGT-070 per-root children/depth is partial for pane callers); approval is an error to repeat after the yes, and a call that fails before sending gives its yes back; `verify` needs the right to run a command; tasks persist to `runs/tasks.jsonl` (written and read back only by the runtime that owns the state directory (never after a handoff or a lost one; an embedder built with `with_state` or `with_default_state` claims nothing and so keeps no task file); bounded; unfinished records never dropped), are read at start before ids are issued, and in-flight ones read orphaned (queued deliveries do not resume; a restored task has no owning session, so only non-pane callers read it). AGT-060 is partial: no headless (acp) children; `agent.handover` and `agent.delegate` remain separate verbs.
+Admission reserves the parallel-turn budget and the writer’s checkout before launch. A new keyed request records the caller and request identity. Retries return the original task ID. Pane callers retain their separate child and depth limits. When an approval is required, repeat the exact request after approval. Verification also requires authority to run the check.
+
+The service that owns the state directory stores bounded task history under `runs/tasks.jsonl`. In-memory embedders have no durable task file. At cold restart unresolved work becomes orphaned and queued prompts stay unsent. See [operator guidance](../../website/src/content/docs/agents/coordination.md) for current actions and limits. The remaining design examples describe the intended contract where they differ from the implementation.
 
 **Goal.** Claude, Codex, Bob or any profiled agent, from its own pane or headless, opens panes/tabs,
 starts the same or another kind, sends it work, gets the answer, follows up, and continues its own
@@ -64,22 +66,18 @@ ended without a result. At timeout → `pending`; the caller loops (keeps MCP to
 `agent.task_cancel {task, tree?: true}`: children first; ACP `session/cancel`, else the profile's
 cancel capability, else the interrupt key; outcome `requested` vs `confirmed` (AGT-026).
 
-`agent.reply {task | run, turn?}` → the full reply text of that turn (up to 64 KiB, per
-`runs.reply_text`), for summarizing beyond the bounded await result.
+`agent.reply {task}` belongs to Teamwork. It uses the same task-giver boundary as `agent.await`. The local owner can also call `run.reply {run_id, turn?}` with Teamwork off. `turn` is the numeric submission generation. Both paths can return up to 64 KiB of a live structured reply after a qualified end. Receipt text and the optional 500-character retained run excerpt have separate limits. Every response identifies its source, provenance, availability and untrusted text.
 
-**Fix loop.** A wrong or failed result is followed up on the same child with `thread` (same run,
-same context, same pane). If that child was closed meanwhile, `agent.task {thread}` answers
-`orphaned` with `resumable: true` when its profile can resume the provider session; `new: {resume:
-<run>}` starts the agent again with its earlier conversation (STATE-005 path, profile-driven).
+**Follow-up.** Continue a live assignment with `agent.task {thread: …}`. A failed check requires an explicit follow-up. Inspect an orphaned assignment before starting new work. Resuming a qualified provider conversation and submitting a new task are separate decisions.
 
 ## Result sources (labelled in every result)
-1. `protocol`: ACP turn reply (exact).
-2. `result`: explicit `agent.result` from the child.
-3. `hook`: profile `fields.reply` at turn end (e.g. Bob/`Stop.last_assistant_message`).
-4. `transcript`: profile selector over the reported transcript path (deferred until qualified).
-5. `screen`: reply extraction since the delivery mark (`inferred`; long-reply-recovery.md, implemented here).
-Bounded 16 KiB in await results (full text per `runs.reply_text` in the log), redacted, never
-executed or pasted anywhere automatically.
+1. `acp` identifies the negotiated protocol turn’s reply.
+2. `result` is the PTY child’s explicit `agent.result` for this task.
+3. `hook` requires a profile rule that correlates the provider’s reply to the submitted turn.
+4. `transcript` requires a qualified selector and the same provider session and turn.
+5. `screen` requires an opt-in wrapper, a one-use challenge and an intact frame for the same PTY input. Ordinary screen text cannot establish a reply.
+
+Core bounds task results to 16 KiB, redacts them and labels them untrusted. A cooperative frame has a separate 8 KiB limit. A settled turn without qualified text can report `unavailable`. A reply by itself cannot authorize input, settle a turn or certify verification.
 
 ## Safety (AGT-070)
 - **Budgets per root:** `agents.max_depth` (2, as the pane-token default), `agents.max_children`
@@ -97,7 +95,7 @@ A child's permission request (ACP `session/request_permission`, or a screen/hook
 becomes one Core request in the cross-agent inbox (`run.inbox`), notifying per the user's settings.
 Decided by, in order: a matching user policy rule (`agents.approval_rules`, e.g. `{root, kind,
 tool_kinds: ["read","search"], decision: "allow_once"}`), an approve grant a person gave to an
-ancestor run (`agent.grant {run, scope: subtree, tool_kinds?, expires_secs}`), else a person. The
+ancestor session (`agent.grant {agent|session, scope: subtree, rules, kinds?, expires_secs}`), else a person. The
 orchestrator sees `blocked` in `agent.await` and may tell its user; it cannot answer without a
 grant. For `pty` children the answer uses the profile's approve/deny keys (`agent.answer`). Every
 decision is logged with its decider.
@@ -153,52 +151,25 @@ without a grant; close only what it opened. `agent.guide` returns the same text 
 a skill system.
 
 ## Hand-off to an agent in another folder (AGT-079)
-**Why.** Many agents, especially under company policy, may only work inside the folder they were
-opened in. When the person's work spans two repositories, the agent can only offer "open another
-agent in that folder yourself" and the person copies the context across by hand. That limit is the
-agent's and the company's to set; Seyal must not weaken it. What Seyal can do is what the person
-would do by hand: open a second, separate agent session in the other folder, with consent, and
-carry the selected context and the result.
+**Development build.** The local owner can open **Hand Off Work…** from a managed pane.
+Term asks Core for `agent.handover.preview` with the agent name, pane, session and run ID.
+A qualified, settled task reply for that submission can supply an editable brief. An unavailable
+reply leaves it empty. The same flow works across enabled profiles without parsing refusal text
+or widening access to the sender’s folders.
 
-**Rules (same for every kind; nothing here names or special-cases an agent).**
-- **Never widen an agent's own access**: no restart with extra folders, no extra-directory flags,
-  no answering the agent's own menus, no editing its settings.
-- **Never detect the refusal.** Each agent words "outside the workspace" differently and no hook
-  reports it; parsing screens for it would be per-agent and fragile. The hand-off is offered as a
-  general action, not as a reaction to a detected refusal.
-- **The person decides.** Person-started hand-offs are consent by themselves; agent-requested ones
-  always show a confirmation card. There is no pre-approved mode for agent requests.
-- **Only selected content crosses**, inline in the brief, bounded by `agents.handoff_max_bytes`
-  (256 KiB); larger is refused with "trim the selection". Nothing is written into the target folder.
-- `agents.cross_workspace` = `ask` (default) | `off`. `off` refuses both paths with a reason the
-  agent can relay, for organizations that forbid moving content between projects (Seyal cannot
-  know a project's sensitivity, so it does not guess).
+On **Review Handoff**, a second preview call binds the source, target folder, receiver profile,
+brief and selected notes. Each text field is bounded to 4,096 UTF-8 bytes. The one-use
+`preview_id` expires after 120 seconds. Core keeps at most 32 pending previews in memory.
+Confirmation calls `agent.handover` with the reviewed values. The receiver starts in a new tab
+in the selected directory. The form passes text inline and creates no file in the destination.
+The existing task receipt and labelled result paths apply.
 
-**Person-started (primary path).** Pane menu and palette: "Hand off to an agent in another
-folder…". The sheet: target folder (folder picker plus recent folders), agent kind (a list built
-from enabled profiles' `display`, default the pane's current kind), placement (split | tab), the
-brief prefilled from the agent's last reply (`agent.reply`, sanitized) and editable, optional
-attachments (files or a diff from the source run's changes, each shown with its size), and "send
-the result back to this agent" (default on). Submit = `agent.task {new: {kind, cwd, placement},
-task, context, reply_to: <source run>}` with `started_by: Person`.
-
-**Agent-requested.** An agent calls `agent.task` with `new.cwd` outside its run's folders (the run's
-repositories and worktrees, AGT-077, plus its start cwd). Core turns it into a request in the
-inbox (`run.inbox`) with a card: source agent, target folder, kind, task text and every attached
-item with its size; Allow once | Deny. Approval rules and grants (AGT-069) do not apply to this
-request kind. While pending, `agent.task` returns `{status: "needs_person", request}`; denial ends
-the task `refused` with the reason.
-
-**Result.** The child is a normal task: own pane, own run (parent = source run, `how: handoff`),
-follow-ups through `thread`. With `reply_to`, the result is delivered to the source agent as
-labelled, untrusted text through the existing mail path when it is idle; the source agent cannot
-read the target folder and gets nothing beyond the result text.
-
-**Skill text (identical for every kind).** "If a path is refused because it is outside your
-workspace, do not work around it. Tell the person they can hand the work off to an agent in that
-folder through Seyal (pane menu: Hand off to an agent in another folder), or request it with
-`agent.task {new: {cwd}}`, which the person must confirm." The skill only advises; the menu path
-works whether or not the agent follows it.
+`agents.cross_workspace` is a boolean, enabled by default. Disabling it refuses both routes
+outside the sender’s recorded folders. An agent requesting such a task receives
+`approval_required`. It can repeat the exact request after the person approves the destination
+and content. The approval is bound to the physical directory. No saved grant replaces that
+decision. A folder picker with attachments, automatic diff selection and placement controls
+remain proposals beyond the current form.
 
 ## Wake
 When a task of an idle orchestrator finishes, Seyal uses the metadata-only wake (AGT-043): one
@@ -206,16 +177,12 @@ line naming the task and `agent.await`, never the result body, only when it is i
 types; for an ACP orchestrator, a turn is not started (it is told on its next await). Opt out per run.
 
 ## Persistence
-Tasks live in the run store (`$STATE/runs/tasks.jsonl`, projections rebuilt on start), globally
-unique ids. On restart: queued deliveries resume if the child run is live; ACP children are
-resumable (`run.resume`), otherwise `orphaned`. Aliases `agent.delegate`, `agent.handover`,
-`agent.handovers`, `agent.delegation` keep their fields.
 
-## MCP (curated profile)
-Add `seyal_agent_task`, `seyal_agent_await`, `seyal_agent_reply`, `seyal_agent_task_cancel`,
-`seyal_run_now`, `seyal_run_tree`; keep `seyal_agent_handover` as alias. Descriptions lead with the flow:
-task (new or to) → await → follow-up with `thread` → close. Verified as in mcp-surface.md with real
-Claude, Codex and Bob orchestrators when installed and signed in.
+The service rebuilds bounded history from `$STATE/runs/tasks.jsonl`. At cold start it preserves terminal outcomes and marks unfinished tasks `orphaned`. An uncertain write stays uncertain. No queued prompt is replayed. A matching keyed retry returns the original task ID even after the task body is compacted. A qualified `run.resume` creates a linked run and sends no prompt. `agent.delegate`, `agent.handover`, `agent.handovers` and `agent.delegation` keep their fields.
+
+## MCP discovery
+
+The curated profile includes `seyal_agent_guide`, `seyal_agent_task`, `seyal_agent_await`, `seyal_agent_reply` and `seyal_agent_task_cancel` where the connection and pack settings allow them. The full profile also lists the legacy `seyal_agent_handover` schema. Direct calls to the alias keep their existing checks. A lead can discover eligible workers, assign a task, wait for it, inspect its exact reply and submit an explicit follow-up with `thread`. See the [recorded trials](agent-recording.md#scoped-mixed-provider-pty-delegation-on-2026-12-28) for qualified combinations.
 
 ## The reference workflow (acceptance scenario)
 A person asks an orchestrator (Claude, Codex or Bob, in a Seyal pane): "in separate panes, use Codex
@@ -231,7 +198,7 @@ agent.await {tasks:[t1b]} → done, verified:true on current candidate
 # Only now submit task 3 using the accepted corrected result; do not attach t1.
 t3 = agent.task {new:{kind:"codex", placement:"split"}, task:"task 3", after:[t1b,t2],
                  context:{results:[t1b,t2]}}
-agent.await {tasks:[t3]} → done; agent.reply {task:t3} → full text → orchestrator summarizes
+agent.await {tasks:[t3]} → done → agent.reply {task:t3} → check availability and evidence → summarize
 ```
 This example uses explicit caller verification before submission; an optional team recipe would enforce the same readiness condition in Core before dispatch, without relying on the lead to obey instructions. If the accepted candidate changes, the gate must revalidate; no automatic correction or retry.
 
@@ -254,7 +221,7 @@ Hand-off (AGT-079), with stand-in agents of two kinds and two temp repos: person
 pane → child in the other folder with the edited brief and attachments, nothing written there,
 result back to the source as labelled mail; agent-requested with an outside cwd → card, pending
 status, allow → delivered, deny → `refused`; an inside cwd → no card; a grant or rule does not
-auto-approve it; `cross_workspace = off` refuses both; oversize content refused; the kind list
+auto-approve it; `agents.cross_workspace = false` refuses both; oversize content refused; the kind list
 equals the enabled profiles; no source string or menu entry names an agent.
 
 The reference workflow end to end with stand-in agents of three made-up kinds (and live with real

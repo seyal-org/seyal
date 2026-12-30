@@ -108,354 +108,15 @@ fn session_pid(c: &mut Client, s: &str) -> i64 {
         .unwrap()
 }
 
-// ---- STATE-009, STATE-025: live daemon handoff over SCM_RIGHTS ---------------------------
-
-#[test]
-fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() {
-    let dir = tmp("live");
-    let sock = dir.join("core.sock");
-    let mut old = start_daemon(&sock);
-    let mut c = Client::connect(&sock).unwrap();
-    let s = echo_tab(&mut c);
-    wait_text(&sock, &s, "UP-");
-    let before = read(&mut c, &s);
-    let pid = session_pid(&mut c, &s);
-    assert!(before.contains(&format!("UP-{pid}")), "{before}");
-    let snap = c.call("handoff.snapshot", json!({})).unwrap()["snapshot"].clone();
-    let old_pid = snap["daemon"]["pid"].as_i64().unwrap();
-
-    let r = c.call("handoff.live", json!({})).unwrap();
-    assert_eq!(r["handed_off"][0]["pid"].as_i64(), Some(pid), "{r}");
-    assert_ne!(r["successor_pid"].as_i64(), Some(old_pid));
-    // The successor is not our child: the guard kills it (and the shell) if the test panics.
-    let successor = r["successor_pid"].as_i64().unwrap();
-    old.extra.extend([successor, pid]);
-    drop(c);
-    let _ = old.wait();
-    assert!(!alive(old_pid), "predecessor exited");
-
-    // The successor answers on the same socket with the same child, screen and generation.
-    wait_for("successor", 20, || Client::connect(&sock).is_ok());
-    let mut c = Client::connect(&sock).unwrap();
-    let v = c.call("handoff.verify", json!({"snapshot": snap})).unwrap();
-    assert_eq!(v["verdict"], "continuous", "{v}");
-    assert_eq!(v["daemon_pid_changed"], true);
-    assert!(alive(pid), "the shell survived the upgrade");
-    assert_eq!(session_pid(&mut c, &s), pid);
-    assert!(read(&mut c, &s).contains(&format!("UP-{pid}")));
-    let list = c.call("session.list", json!({})).unwrap();
-    assert_eq!(list[0]["origin"], "handed_off", "{list}");
-
-    // And the adopted terminal is live: input goes in, output comes back.
-    c.call(
-        "session.send_text",
-        json!({"session": s, "text": "after-handoff\n"}),
-    )
-    .unwrap();
-    wait_text(&sock, &s, "GOT:after-handoff");
-    // The process is the same one: it still reports the original pid on the same screen.
-    assert!(read(&mut c, &s).contains(&format!("UP-{pid}")));
-    // Stopping the successor ends the daemon; clean up the shell.
-    let _ = c.call("core.stop", json!({}));
-    wait_for("successor stop", 10, || Client::connect(&sock).is_err());
-    // SAFETY: kill a process this test started.
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-    // Nothing of this test is left running: the successor has ended too.
-    wait_for("the successor to be gone", 10, || !alive(successor));
-}
-
-/// #431: a pane opened with `remote.session` keeps where it runs across a live handoff, so
-/// Connections never shows it as a local pane; a local pane stays local.
-#[test]
-fn live_handoff_keeps_where_each_pane_runs() {
-    let dir = tmp("ep");
-    let sock = dir.join("core.sock");
-    // The ssh client is a stand-in that only stays up: nothing connects anywhere.
-    let ssh = dir.join("fake-ssh");
-    std::fs::write(&ssh, "#!/bin/sh\necho FAKE-SSH-UP; exec sleep 300\n").unwrap();
-    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
-        .arg(&sock)
-        .env("SEYAL_SSH", &ssh)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut old = common::Daemon {
-        child,
-        extra: vec![],
-    };
-    wait_for("daemon", 20, || Client::connect(&sock).is_ok());
-    let mut c = Client::connect(&sock).unwrap();
-    let local = echo_tab(&mut c);
-    let remote = c
-        .call("remote.session", json!({"host": "me@handoff.example"}))
-        .unwrap()["session"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let focus = c.call("layout.get", json!({})).unwrap()["model"]["panes"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let remote_pane = c
-        .call(
-            "pane.attach",
-            json!({"session": remote, "pane": focus, "dir": "right"}),
-        )
-        .unwrap()["pane"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    wait_text(&sock, &local, "UP-");
-    wait_text(&sock, &remote, "FAKE-SSH-UP");
-    let pids = [session_pid(&mut c, &local), session_pid(&mut c, &remote)];
-
-    let r = c.call("handoff.live", json!({})).unwrap();
-    let successor = r["successor_pid"].as_i64().unwrap();
-    old.extra.push(successor);
-    old.extra.extend(pids);
-    drop(c);
-    let _ = old.wait();
-    wait_for("successor", 20, || Client::connect(&sock).is_ok());
-    let mut c = Client::connect(&sock).unwrap();
-
-    let state = c.call("panel.state", json!({})).unwrap();
-    let rows = state["rows"].as_array().unwrap();
-    let row = |session: &str| {
-        rows.iter()
-            .find(|x| x["session"] == session)
-            .unwrap()
-            .clone()
-    };
-    let remote_row = row(&remote);
-    assert_eq!(remote_row["pane"], remote_pane.as_str());
-    assert_eq!(remote_row["host"], "me@handoff.example", "{remote_row}");
-    assert!(remote_row["endpoint"].is_null(), "{remote_row}");
-    assert_eq!(remote_row["identity"]["connection"], "remote");
-    assert!(remote_row["repo"].is_null() && remote_row["process"].is_null());
-    let local_row = row(&local);
-    assert!(
-        local_row["host"].is_null() && local_row["endpoint"].is_null(),
-        "{local_row}"
-    );
-    let list = c.call("session.list", json!({})).unwrap();
-    let endpoint = |s: &str| {
-        list.as_array()
-            .unwrap()
-            .iter()
-            .find(|x| x["session"] == s)
-            .unwrap()["endpoint"]
-            .clone()
-    };
-    assert_eq!(endpoint(&remote), "remote");
-    assert_eq!(endpoint(&local), "local");
-
-    let _ = c.call("core.stop", json!({}));
-    wait_for("successor stop", 10, || Client::connect(&sock).is_err());
-    for pid in pids {
-        // Processes this test started; `kill` keeps the test free of unsafe code.
-        let _ = std::process::Command::new("kill")
-            .args(["-9", &pid.to_string()])
-            .status();
-    }
-    wait_for("the successor to be gone", 10, || !alive(successor));
-}
-
-#[test]
-fn live_handoff_replaces_a_service_with_no_live_sessions() {
-    let dir = tmp("le");
-    let sock = dir.join("core.sock");
-    let mut old = start_daemon(&sock);
-    let mut c = Client::connect(&sock).unwrap();
-    let snap = c.call("handoff.snapshot", json!({})).unwrap()["snapshot"].clone();
-    let old_pid = snap["daemon"]["pid"].as_i64().unwrap();
-    assert!(snap["sessions"].as_array().unwrap().is_empty());
-
-    let r = c.call("handoff.live", json!({})).unwrap();
-    assert!(r["handed_off"].as_array().unwrap().is_empty(), "{r}");
-    let successor = r["successor_pid"].as_i64().unwrap();
-    assert_ne!(successor, old_pid);
-    old.extra.push(successor);
-    drop(c);
-    let _ = old.wait();
-    assert!(!alive(old_pid), "predecessor exited");
-
-    wait_for("empty-session successor", 20, || {
-        Client::connect(&sock).is_ok_and(|mut c| c.call("core.info", json!({})).is_ok())
-    });
-    let mut c = Client::connect(&sock).unwrap();
-    let created = c.call("workspace.create", json!({})).unwrap();
-    assert!(created["workspace"].is_string(), "{created}");
-    let _ = c.call("core.stop", json!({}));
-    wait_for("empty-session successor stop", 10, || {
-        Client::connect(&sock).is_err()
-    });
-}
-
-#[test]
-fn live_handoff_failure_leaves_the_old_daemon_serving_and_jobs_block_it() {
-    let dir = tmp("livefail");
-    let sock = dir.join("core.sock");
-    let mut old = start_daemon(&sock);
-    let mut c = Client::connect(&sock).unwrap();
-    let s = echo_tab(&mut c);
-    wait_text(&sock, &s, "UP-");
-    let pid = session_pid(&mut c, &s);
-    // A successor that is not a seyald (exits at once) fails the handoff; nothing is touched.
-    let e = c
-        .call("handoff.live", json!({"exe": "/usr/bin/true"}))
-        .unwrap_err();
-    assert!(e.to_string().contains("handoff_failed"), "{e}");
-    // Relative and missing executables are refused before anything starts.
-    assert!(c.call("handoff.live", json!({"exe": "seyald"})).is_err());
-    assert!(
-        c.call("handoff.live", json!({"exe": "/nonexistent/x"}))
-            .is_err()
-    );
-    assert!(alive(pid));
-    c.call(
-        "session.send_text",
-        json!({"session": s, "text": "still-here\n"}),
-    )
-    .unwrap();
-    wait_text(&sock, &s, "GOT:still-here");
-    // Running jobs are not handed off, so the action refuses.
-    let j = c
-        .call("job.start", json!({"argv": ["/bin/sh","-c","sleep 30"]}))
-        .unwrap()["job"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let e = c.call("handoff.live", json!({})).unwrap_err();
-    assert!(e.to_string().contains("busy"), "{e}");
-    c.call("job.cancel", json!({"job": j, "grace_ms": 200}))
-        .unwrap();
-    let _ = c.call("core.stop", json!({}));
-    let _ = old.wait();
-    // SAFETY: kill a process this test started.
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-}
-
-/// A successor launcher (exec keeps the pid, so `$3.$$` is the name the successor binds under
-/// first) that runs `before`, then `seyald`, with its stderr in `log`.
-fn successor_script(dir: &Path, before: &str, log: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let wrapper = dir.join("successor.sh");
-    std::fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\n{before}\nexec {} \"$@\" 2>{}\n",
-            env!("CARGO_BIN_EXE_seyald"),
-            log.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
-    wrapper
-}
-
-/// A successor that adopts the sessions and then cannot bind (its temporary socket name is taken
-/// by a directory) must leave the old daemon answering on the public path with its shell intact.
-#[test]
-fn live_handoff_that_fails_after_adoption_leaves_the_old_daemon_reachable() {
-    let dir = tmp("bf");
-    let sock = dir.join("core.sock");
-    let mut old = start_daemon(&sock);
-    let mut c = Client::connect(&sock).unwrap();
-    let s = echo_tab(&mut c);
-    wait_text(&sock, &s, "UP-");
-    let pid = session_pid(&mut c, &s);
-    let log = dir.join("successor.log");
-    let wrapper = successor_script(&dir, "mkdir \"$3.$$\"", &log);
-    let e = c.call("handoff.live", json!({"exe": wrapper})).unwrap_err();
-    assert!(e.to_string().contains("handoff_failed"), "{e}");
-    // The successor got as far as adopting the sessions before it failed to bind.
-    let said = std::fs::read_to_string(&log).unwrap_or_else(|x| format!("no log: {x}; {e}"));
-    assert!(said.contains("handoff adopted"), "{said}");
-    // The public path still names the old daemon, on a fresh connection.
-    let mut again = Client::connect(&sock).unwrap();
-    assert_eq!(session_pid(&mut again, &s), pid);
-    assert!(alive(pid));
-    again
-        .call(
-            "session.send_text",
-            json!({"session": s, "text": "after-failed-handoff\n"}),
-        )
-        .unwrap();
-    wait_text(&sock, &s, "GOT:after-failed-handoff");
-    let _ = again.call("core.stop", json!({}));
-    let _ = old.wait();
-    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
-}
-
-/// A public path at the socket-path limit leaves no room for the successor's temporary name, so
-/// the handoff is refused instead of removing the old daemon's socket to bind in place.
-#[test]
-fn live_handoff_for_a_path_at_the_socket_limit_is_refused_and_the_old_daemon_keeps_it() {
-    let limit = if cfg!(target_os = "macos") { 103 } else { 107 };
-    // The service's state directory is the socket's, so it also holds the handoff socket
-    // (`handoff-<pid>.sock`): the file name is what makes the public path long, not the directory.
-    let dir = tmp("ll");
-    // The directory must leave room for `handoff-<pid>.sock` (up to 19 characters with the slash).
-    if dir.as_os_str().len() + 19 > limit {
-        common::skipped("TMPDIR is too long to build a public path at the socket limit");
-        let _ = common::remove_own(&dir);
-        return;
-    }
-    let sock = dir.join("s".repeat(limit - dir.as_os_str().len() - 1));
-    assert_eq!(sock.as_os_str().len(), limit);
-    let mut old = start_daemon(&sock);
-    let mut c = Client::connect(&sock).unwrap();
-    let s = echo_tab(&mut c);
-    wait_text(&sock, &s, "UP-");
-    let pid = session_pid(&mut c, &s);
-    let log = dir.join("successor.log");
-    let wrapper = successor_script(&dir, "", &log);
-    let e = c.call("handoff.live", json!({"exe": wrapper})).unwrap_err();
-    assert!(e.to_string().contains("handoff_failed"), "{e}");
-    let said = std::fs::read_to_string(&log).unwrap_or_else(|x| format!("no log: {x}; {e}"));
-    assert!(said.contains("handoff adopted"), "{said}");
-    let mut again = Client::connect(&sock).unwrap();
-    assert_eq!(session_pid(&mut again, &s), pid);
-    again
-        .call(
-            "session.send_text",
-            json!({"session": s, "text": "after-long-path\n"}),
-        )
-        .unwrap();
-    wait_text(&sock, &s, "GOT:after-long-path");
-    let _ = again.call("core.stop", json!({}));
-    let _ = old.wait();
-    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
-    let _ = common::remove_own(&dir);
-}
-
-#[test]
-fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fallback() {
-    use seyal_core::persistence::live::check_compat;
-    let ok = json!({"schema": "seyal.handoff.live/1", "daemon": {"protocol": seyal_core::proto::VERSION}});
-    assert!(check_compat(&ok).is_ok());
-    let old = json!({"schema": "seyal.handoff.live/1", "daemon": {"protocol": 0}});
-    assert!(
-        check_compat(&old)
-            .unwrap_err()
-            .contains("protocol mismatch")
-    );
-    let future = json!({"schema": "seyal.handoff.live/2", "daemon": {"protocol": seyal_core::proto::VERSION}});
-    assert!(check_compat(&future).unwrap_err().contains("schema"));
-    // handoff.plan now says live handoff is supported and still describes the cold restart.
-}
-
-// ---- STATE-014: descendants reparented to init are still found and ended ------------------
+#[path = "fr_c/handoff.rs"]
+mod handoff;
 
 fn ppid_of(pid: i64) -> Option<i64> {
-    let o = Command::new("ps")
+    let output = Command::new("ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .output()
         .ok()?;
-    String::from_utf8_lossy(&o.stdout).trim().parse().ok()
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
 #[test]
@@ -538,7 +199,7 @@ fn job_logs_survive_a_daemon_restart_are_bounded_and_expire() {
     // One that is still running when the daemon is killed hard.
     let live = start(
         &mut c,
-        json!({"argv":["/bin/sh","-c","echo started; sleep 6012"],"retain_secs":3600}),
+        json!({"argv":["/bin/sh","-c","echo started-$$; exec sleep 6012"],"retain_secs":3600}),
     );
     for j in [&done, &short, &flood] {
         c.call("job.wait", json!({"job": j, "timeout_ms": 20000}))
@@ -549,12 +210,19 @@ fn job_logs_survive_a_daemon_restart_are_bounded_and_expire() {
         json!({"job": live, "contains": "started", "timeout_ms": 20000}),
     )
     .unwrap();
-    let live_pid = {
-        let g = c.call("job.get", json!({"job": live})).unwrap();
-        assert_eq!(g["state"], "running");
-        g
-    };
-    let _ = live_pid;
+    let g = c.call("job.get", json!({"job": live})).unwrap();
+    assert_eq!(g["state"], "running");
+    let running = c.call("job.output", json!({"job": live})).unwrap();
+    let live_pid = running["text"]
+        .as_str()
+        .unwrap()
+        .trim()
+        .strip_prefix("started-")
+        .unwrap()
+        .parse()
+        .unwrap();
+    // The job may outlive its daemon's forced stop. Reap only this fixture.
+    d.extra.push(live_pid);
     let before = c.call("job.log", json!({"job": done})).unwrap();
     let jobs_dir = dir.join("jobs");
     for f in std::fs::read_dir(&jobs_dir).unwrap().flatten() {
@@ -631,8 +299,6 @@ fn job_logs_survive_a_daemon_restart_are_bounded_and_expire() {
     assert!(jobs_dir.join("j999.corrupt").exists());
     let _ = c.call("core.stop", json!({}));
     let _ = d3.wait();
-    // SAFETY: the sleeping job outlived its killed daemon; clean it up by process group.
-    let _ = Command::new("pkill").args(["-f", "sleep 6012"]).status();
 }
 
 use seyal_core::runtime::Runtime;
@@ -1203,8 +869,7 @@ fn topology_edits_from_many_clients_are_ordered_and_copy_cursors_stay_per_client
 fn history_includes_scrollback_is_bounded_and_is_shown_before_the_new_shell_after_a_restart() {
     let dir = tmp("hist");
     let sock = dir.join("core.sock");
-    let marker = PathBuf::from(format!("/tmp/sfc{}-pwned", std::process::id()));
-    let _ = std::fs::remove_file(&marker);
+    let marker = dir.join("history-was-run");
     let mut d = start_daemon(&sock);
     let mut c = Client::connect(&sock).unwrap();
     c.call("history.policy", json!({"enabled": true, "max_lines": 60}))
@@ -1214,7 +879,7 @@ fn history_includes_scrollback_is_bounded_and_is_shown_before_the_new_shell_afte
         .unwrap()
         .to_string();
     let script = format!(
-        "i=0; while [ $i -lt 100 ]; do echo row-$i; i=$((i+1)); done; echo 'touch {}'; sleep 6011",
+        "i=0; while [ $i -lt 100 ]; do echo row-$i; i=$((i+1)); done; echo 'touch {}'; exec sleep 6011",
         marker.display()
     );
     c.call(
@@ -1267,23 +932,31 @@ fn history_includes_scrollback_is_bounded_and_is_shown_before_the_new_shell_afte
     });
     wait_text(&sock, &s, "end of restored history");
     let mut c = Client::connect(&sock).unwrap();
-    c.call("history.policy", json!({"enabled": true, "max_lines": 300}))
+    let capture = c
+        .call(
+            "pane.capture",
+            json!({"session": s, "scope": "all", "unwrap": true}),
+        )
         .unwrap();
-    c.call("history.save", json!({"session": s})).unwrap();
-    let h = c.call("history.get", json!({"session": s})).unwrap();
-    let text = h["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|l| l.as_str().unwrap())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let text = capture["text"].as_str().unwrap();
     let begin = text.find("restored history: ").expect("start boundary");
     let end = text.find("end of restored history").expect("end boundary");
     let row = text.find("row-99").expect("old output shown");
     assert!(
         begin < row && row < end,
         "history sits between the boundaries"
+    );
+
+    c.call("history.policy", json!({"enabled": true, "max_lines": 300}))
+        .unwrap();
+    c.call("history.save", json!({"session": s})).unwrap();
+    let h = c.call("history.get", json!({"session": s})).unwrap();
+    let lines = h["lines"].as_array().unwrap();
+    assert!(lines.iter().any(|line| line == "row-99"));
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.as_str().unwrap().contains("restored history"))
     );
     std::thread::sleep(Duration::from_millis(400));
     assert!(!marker.exists(), "restored text is never run");
@@ -1294,7 +967,6 @@ fn history_includes_scrollback_is_bounded_and_is_shown_before_the_new_shell_afte
     assert!(c.call("history.get", json!({"session": s})).is_err());
     let _ = c.call("core.stop", json!({"discard": false, "restore": false}));
     let _ = d.wait();
-    let _ = Command::new("pkill").args(["-f", "sleep 6011"]).status();
 }
 
 // ---- STATE-005: native agent resume against a stand-in harness on PATH --------------------
@@ -1311,7 +983,7 @@ fn native_resume_launches_the_known_form_with_the_users_environment_and_reports_
     std::fs::write(
         bin.join("claude"),
         format!(
-            "#!/bin/sh\necho \"$*\" > {}\necho HARNESS-READY-$1\nsleep 6021\n",
+            "#!/bin/sh\necho \"$*\" > {}\necho HARNESS-READY-$1\nexec sleep 6021\n",
             record.display()
         ),
     )
@@ -1400,7 +1072,6 @@ fn native_resume_launches_the_known_form_with_the_users_environment_and_reports_
     assert!(read(&mut c, &sid).contains("no such session"));
     let _ = c.call("core.stop", json!({}));
     let _ = d.wait();
-    let _ = Command::new("pkill").args(["-f", "sleep 6021"]).status();
 }
 
 #[path = "fr_c/reported_resume.rs"]

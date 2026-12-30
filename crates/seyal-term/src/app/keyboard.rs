@@ -117,6 +117,9 @@ impl App {
     }
 
     pub(super) fn handle_paste(&mut self) {
+        if self.cx_open() {
+            return self.cx_paste();
+        }
         let Some(session) = self.active_session().map(str::to_owned) else {
             return;
         };
@@ -471,9 +474,9 @@ impl App {
     /// Opens the pane search overlay with an empty query.
     pub(super) fn open_pane_search(&mut self) {
         self.query.clear();
-        self.refresh_search_results();
         self.selected = 0;
         self.set_overlay(Overlay::Search);
+        self.refresh_search_results();
     }
 
     /// Opens the key bindings overlay with the current bindings and their conflicts.
@@ -516,10 +519,64 @@ impl App {
         self.handle_key(&KeyInput::from(&event));
     }
 
+    /// Whether keys go to something of the window's own, not to the focused pane's program.
+    pub(super) fn surface_has_keys(&mut self) -> bool {
+        self.cx_open()
+            || self.chip_menu_open()
+            || (self.overlay != Overlay::None
+                && (self.overlay != Overlay::Attention || self.attention_focused))
+            || self.strip_has_keys()
+            || self.renaming_sidebar_item()
+            || self.settings_open()
+            || self.pending_paste.is_some()
+    }
+
+    /// What Return would act on in Sessions or the inbox.
+    fn list_lit(&self) -> Option<String> {
+        match self.overlay {
+            Overlay::Sessions => filtered_session_tabs(self)
+                .get(self.selected)
+                .map(|tab| tab.id.clone()),
+            Overlay::Bell => {
+                let entries = self.inbox_entries();
+                let entry = entries.get(self.selected)?;
+                let row = self.panels.bell.get(entry.source)?;
+                let act = entry.acts.get(self.inbox_act).unwrap_or(&entry.primary);
+                Some(format!(
+                    "{act:?} {} {} {} {} {}",
+                    entry.title, row["notice_id"], row["alert_id"], row["request_id"], row["pane"]
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Looks at the lit row: before a frame, and before a key.
+    pub(super) fn watch_list(&mut self) {
+        if matches!(self.overlay, Overlay::Sessions | Overlay::Bell) {
+            let now = self.list_lit();
+            self.lit_list.look(now);
+        }
+    }
+
+    /// The person's own key or pointer put the lit row where it is.
+    pub(super) fn list_is_mine(&mut self) {
+        if matches!(self.overlay, Overlay::Sessions | Overlay::Bell) {
+            let now = self.list_lit();
+            self.lit_list.mine(now);
+        }
+    }
+
     /// The whole key policy, on the four facts of a press it uses. Tests call this directly because
     /// a `winit::event::KeyEvent` has a platform-private field and cannot be built outside winit.
     pub(super) fn handle_key(&mut self, input: &KeyInput) {
         let key = input.logical.clone();
+        // A held key moves and edits on any surface; it never presses anything.
+        if input.repeat && self.surface_has_keys() && !rules::repeats(&key, self.modifiers) {
+            return;
+        }
+        self.typed_before = self.last_typed_at;
+        self.cx.held_key = input.repeat;
         if self.overlay == Overlay::None {
             self.last_typed_at = Some(Instant::now());
         }
@@ -538,6 +595,9 @@ impl App {
         if self.is_quit_chord(base) {
             self.request_quit(quit::Verb::Quit);
             return;
+        }
+        if self.cx_open() {
+            return self.cx_input(input, base);
         }
         if self.strip_has_keys() {
             self.strip_key(&key);
@@ -582,6 +642,10 @@ impl App {
             )
             && !self.user_binding_claims(&key)
         {
+            // A held chord opens, closes and starts nothing more.
+            if input.repeat && !repeats_command(&command) {
+                return;
+            }
             self.run_command(command);
             return;
         }
@@ -597,8 +661,6 @@ impl App {
         };
         if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("p"))
         {
-            // Saved hosts are palette rows ("Open SSH: ..."); read them as the list opens.
-            self.refresh_hosts();
             self.set_overlay(Overlay::Palette);
             self.force_dirty = true;
             self.query.clear();
@@ -774,9 +836,11 @@ impl App {
                     }
                 }
                 WinitKey::Character(ref text) if !leader => {
-                    self.query.push_str(text);
-                    self.selected = 0;
-                    self.refresh_search_results();
+                    if let Some(line) = self.field_text(text) {
+                        self.query.push_str(&line);
+                        self.selected = 0;
+                        self.refresh_search_results();
+                    }
                 }
                 _ => {}
             }
@@ -831,10 +895,6 @@ impl App {
             self.sync();
             return;
         }
-        if self.overlay == Overlay::Connections {
-            self.connections_key(&key, input.text.as_deref());
-            return;
-        }
         if self.overlay == Overlay::Workspaces {
             let count = self.workspace_row_count();
             match key {
@@ -861,8 +921,10 @@ impl App {
                         && !self.modifiers.super_key()
                         && !self.modifiers.alt_key() =>
                 {
-                    if let Some(text) = input.text.as_deref().filter(|t| !t.is_empty()) {
-                        self.query.push_str(text);
+                    if let Some(text) = input.text.as_deref().filter(|t| !t.is_empty())
+                        && let Some(line) = self.field_text(text)
+                    {
+                        self.query.push_str(&line);
                         self.selected = 0;
                     }
                 }
@@ -875,6 +937,14 @@ impl App {
             self.force_dirty = true;
             self.sync();
             return;
+        }
+        // A row that came or went under Return by itself waits (`rules`).
+        if matches!(self.overlay, Overlay::Sessions | Overlay::Bell) {
+            self.watch_list();
+            if !self.lit_list.moved.key(&key, self.modifiers) {
+                self.force_dirty = true;
+                return;
+            }
         }
         if self.overlay == Overlay::Sessions {
             let tabs = filtered_session_tabs(self);
@@ -911,12 +981,15 @@ impl App {
                     }
                 }
                 WinitKey::Character(ref text) if !self.modifiers.control_key() => {
-                    self.query.push_str(text);
-                    self.selected = 0;
-                    self.overflow_first = 0;
+                    if let Some(line) = self.field_text(text) {
+                        self.query.push_str(&line);
+                        self.selected = 0;
+                        self.overflow_first = 0;
+                    }
                 }
                 _ => {}
             }
+            self.list_is_mine();
             self.force_dirty = true;
             self.sync();
             return;
@@ -954,6 +1027,7 @@ impl App {
                 return;
             }
             self.bell_key(&key);
+            self.list_is_mine();
             return;
         }
         if self.overlay == Overlay::None
@@ -1254,6 +1328,9 @@ impl App {
         {
             return;
         }
+        if self.recovery_takes(&key, input.repeat) {
+            return;
+        }
         let key = input::pressed_key(&key, &input.bare, self.modifiers);
         if let Some(p) = key_press(&key, self.modifiers, input.text.clone()) {
             self.send(&p);
@@ -1275,12 +1352,16 @@ impl App {
             self.popover_transition = None;
             self.force_dirty = true;
         }
-        if self.settings_open() {
+        if self.cx_open() {
+            self.cx_text(&t);
+        } else if self.settings_open() {
             self.settings_text(&t);
         } else if self.overlay == Overlay::Confirm {
-            // Committed composed text goes into the typed word, cleaned and bounded.
-            if let Some(card) = self.confirm.as_mut() {
-                card.type_text(&t);
+            // Committed composed text goes into the typed word, as it is or not at all.
+            if let Some(card) = self.confirm.as_mut()
+                && let Err(why) = card.type_text(&t)
+            {
+                self.failed("Not added", why);
             }
             self.force_dirty = true;
             self.sync();
@@ -1294,9 +1375,11 @@ impl App {
             self.force_dirty = true;
             self.sync();
         } else if self.overlay == Overlay::Search {
-            self.query.push_str(&t);
-            self.selected = 0;
-            self.refresh_search_results();
+            if let Some(line) = self.field_text(&t) {
+                self.query.push_str(&line);
+                self.selected = 0;
+                self.refresh_search_results();
+            }
             self.force_dirty = true;
             self.sync();
         } else if self.overlay == Overlay::Attention
@@ -1305,7 +1388,7 @@ impl App {
                 .eligible_request()
                 .is_some_and(|r| r["kind"] == "prompt")
         {
-            self.attention_query.push_str(&t);
+            self.answer_text(&t);
             self.force_dirty = true;
             self.sync();
         } else if self.renaming_sidebar_item() {
@@ -1327,13 +1410,12 @@ impl App {
             }
             self.force_dirty = true;
             self.sync();
-        } else if matches!(
-            self.overlay,
-            Overlay::Sessions | Overlay::Workspaces | Overlay::Connections
-        ) {
-            self.query.push_str(&t);
-            self.selected = 0;
-            self.overflow_first = 0;
+        } else if matches!(self.overlay, Overlay::Sessions | Overlay::Workspaces) {
+            if let Some(line) = self.field_text(&t) {
+                self.query.push_str(&line);
+                self.selected = 0;
+                self.overflow_first = 0;
+            }
             self.force_dirty = true;
             self.sync();
         } else if !self.copy_mode
@@ -1345,6 +1427,26 @@ impl App {
             }
         }
     }
+}
+
+/// The app commands a held chord repeats: they move, scroll or size, and change nothing else.
+fn repeats_command(command: &keys::Command) -> bool {
+    use keys::Command::*;
+    matches!(
+        command,
+        NextTab
+            | PreviousTab
+            | NextPane
+            | PreviousPane
+            | FontLarger
+            | FontSmaller
+            | ScrollLines(_)
+            | ScrollPages(_)
+            | ScrollTop
+            | ScrollBottom
+            | PreviousPrompt
+            | NextPrompt
+    )
 }
 
 #[cfg(test)]

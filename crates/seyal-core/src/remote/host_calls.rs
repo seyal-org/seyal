@@ -7,7 +7,6 @@ use crate::remote::Output;
 use crate::remote::hosts::Op;
 use crate::remote::hosts::dur;
 use crate::remote::quote;
-use crate::remote::ssh::Fail;
 use crate::remote::version;
 use crate::runtime::CallResult;
 use crate::runtime::Runtime;
@@ -134,35 +133,10 @@ pub(crate) fn narrow(c: &mut crate::client::Client, limits: &Value) -> Result<()
     Ok(())
 }
 
-/// Most of the received output quoted in the error for a run that ended in 255.
-const PARTIAL_MAX: usize = 1000;
-
-/// A run that ended in 255: its class and the error to answer. Output received means the session
-/// had started, so whatever stderr says, this is a dropped link and not a refused login or an
-/// unreachable host (which would block the host or free the key). The message quotes the start of
-/// that output, masked and bounded.
-pub(crate) fn ssh_failure(o: &Output) -> (Fail, ErrorBody) {
-    let mut f = super::ssh::classify(&o.stderr);
-    let started = !o.stdout.is_empty();
-    if started && matches!(f, Fail::Auth | Fail::HostKey | Fail::Network) {
-        f = Fail::Dropped;
-    }
-    let mut e = super::hosts::fail_err(f, &o.stderr);
-    if started {
-        let seen = crate::redact::redact(&String::from_utf8_lossy(&o.stdout));
-        e.message
-            .push_str("\nOutput received before it ended (may be incomplete):\n");
-        e.message
-            .push_str(&crate::redact::sanitize_text(&seen, PARTIAL_MAX, true));
-    }
-    (f, e)
-}
-
 /// What an ssh run of a state-changing request tells about its key. A spawn failure sent nothing;
-/// a timeout or a cancelled or killed run may have run it; exit 255 is classified by
-/// [`ssh_failure`] (authentication, host key and unreachable host sent nothing; anything else,
-/// and any run that printed output, may have run). A remote command that itself exits 255 cannot
-/// be told from that, so its outcome is uncertain too.
+/// a timeout or a cancelled run may have run it; ssh's own exit 255 is classified (authentication,
+/// host key and unreachable host sent nothing; anything else may have). A remote command that
+/// itself exits 255 is told apart by its output: ssh's own failure prints nothing to stdout.
 pub(crate) fn settle_ssh(res: Result<Output, String>) -> Result<Output, KeyedErr> {
     let o = match res {
         Ok(o) => o,
@@ -176,8 +150,9 @@ pub(crate) fn settle_ssh(res: Result<Output, String>) -> Result<Output, KeyedErr
             "timeout",
             "the command timed out or was killed; it may still be running remotely",
         ))),
-        Some(255) => {
-            let (_, e) = ssh_failure(&o);
+        Some(255) if o.stdout.is_empty() => {
+            let f = super::ssh::classify(&o.stderr);
+            let e = super::hosts::fail_err(f, &o.stderr);
             Err(if nothing_sent(&e.code) {
                 KeyedErr::Forget(e)
             } else {
@@ -404,9 +379,19 @@ impl Runtime {
         };
         self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
         let to = dur(p, 20_000);
+        // Over an open shared connection ssh neither checks the host key nor signs in again.
+        let reused = if prof.managed_control {
+            self.master_alive(&prof)
+        } else {
+            super::conn::users_master_alive(&prof, &|| false)
+        };
+        let (policy, jumps) = self.host_key_policy(&prof);
+        // A changed or unknown key is refused under these; under the others it may not be.
+        let strict = matches!(policy.as_deref(), Some("true" | "yes" | "ask"));
         let mut checks = vec![];
         let mut push = |name: &str, ok: bool, detail: Value| {
-            checks.push(json!({"check": name, "ok": ok, "detail": detail}))
+            checks.push(json!({"check": name, "ok": ok, "detail": detail,
+                "state": if ok { "ok" } else { "failed" }, "code": null}))
         };
         // census: host.check
         let o = match self.host_run(&prof, super::census::CHECK_PROBE, None, to) {
@@ -432,20 +417,32 @@ impl Runtime {
                         "not reached".into()
                     }),
                 );
-                return Ok(json!({"host_id": prof.id, "ok": false, "checks": checks}));
+                push("platform", false, json!("not reached"));
+                failed_steps(&mut checks, &e.code);
+                // Sign-in comes after the host key: a sign-in failure means the key was passed.
+                // Behind a jump host it may be the jump's sign-in, before this host was met.
+                let trusted = !reused && strict && !jumps && e.code == "auth_failed";
+                let mut out = reply(&prof, false, checks);
+                verified(&mut out, reused, trusted, false, policy);
+                return Ok(out);
             }
         };
-        push("link", true, json!("ssh command ran"));
-        push(
-            "host_trust",
-            true,
-            json!("ssh accepted the host key under your known_hosts policy"),
-        );
-        push(
-            "authentication",
-            true,
-            json!("key/agent authentication worked without prompting"),
-        );
+        let [link, trust, sign_in] = if reused {
+            [
+                "ssh command ran over a connection that was already open",
+                "a connection was already open: this run did not check the host key again",
+                "a connection was already open: this run did not sign in again",
+            ]
+        } else {
+            [
+                "ssh command ran",
+                "ssh accepted the host key under your known_hosts policy",
+                "key/agent authentication worked without prompting",
+            ]
+        };
+        push("link", true, json!(link));
+        push("host_trust", true, json!(trust));
+        push("authentication", true, json!(sign_in));
         let text = String::from_utf8_lossy(&o.stdout).to_string();
         let parts: Vec<&str> = text.split("@\n").collect();
         let platform = parts
@@ -492,7 +489,28 @@ impl Runtime {
             }
         }
         let all = checks.iter().all(|c| c["ok"] == true);
-        Ok(json!({"host_id": prof.id, "ok": all, "checks": checks, "protocol": proto}))
+        let mut out = reply(&prof, all, checks);
+        out["protocol"] = proto;
+        verified(&mut out, reused, !reused && strict, !reused, policy);
+        Ok(out)
+    }
+
+    /// `StrictHostKeyChecking` as `ssh -G` resolves it for the host, and whether another
+    /// machine or program stands between; contacts nothing.
+    fn host_key_policy(&self, prof: &Profile) -> (Option<String>, bool) {
+        let argv = super::ssh::config_argv(prof);
+        // census: host.check
+        let program = super::ssh::program();
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let printed = super::sshkeys::run(&program, &args, &[]).filter(|o| o.status == Some(0));
+        let printed = printed.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        let lines = || printed.iter().flat_map(|t| t.lines());
+        let policy = lines()
+            .find_map(|l| l.strip_prefix("stricthostkeychecking "))
+            .map(|v| v.trim().to_owned());
+        let jumps = prof.proxy_jump.is_some()
+            || lines().any(|l| l.starts_with("proxyjump ") || l.starts_with("proxycommand "));
+        (policy, jumps)
     }
 
     pub(crate) fn remote_info(&self, prof: &Profile, to: Duration) -> Result<Value, String> {
@@ -666,6 +684,42 @@ impl Runtime {
         }
         serde_json::from_slice(&o.stdout)
             .map_err(|e| err("remote_failed", format!("unreadable reply: {e}")))
+    }
+}
+
+/// Adds what this run of `host.check` really established.
+fn verified(out: &mut Value, reused: bool, host_key: bool, sign_in: bool, policy: Option<String>) {
+    out["reused"] = json!(reused);
+    out["verified"] = json!({"host_key": host_key, "authentication": sign_in});
+    out["host_key_policy"] = json!(policy);
+}
+
+/// What `host.check` answers, apart from the protocol.
+fn reply(prof: &Profile, ok: bool, checks: Vec<Value>) -> Value {
+    let host = prof.ssh_alias.as_deref().unwrap_or(&prof.host);
+    json!({"host_id": prof.id, "ok": ok, "checks": checks,
+        "reached": {"host": host, "via": prof.proxy_jump},
+        "user": prof.user, "identity_file": prof.identity_file})
+}
+
+/// Marks which of `link`, `host_trust`, `authentication` and `platform` the run failed at: the
+/// ones before it passed and the ones after it did not run.
+fn failed_steps(checks: &mut [Value], code: &str) {
+    let (at, code) = match code {
+        "host_key" => (1, "host_key"),
+        "auth_failed" => (2, "auth_failed"),
+        "network" => (0, "network"),
+        "timeout" => (0, "timeout"),
+        "connection_dropped" => (0, "dropped"),
+        _ => (0, "other"),
+    };
+    for (i, check) in checks.iter_mut().enumerate() {
+        check["state"] = json!(match i.cmp(&at) {
+            std::cmp::Ordering::Less => "ok",
+            std::cmp::Ordering::Equal => "failed",
+            std::cmp::Ordering::Greater => "not_run",
+        });
+        check["code"] = if i == at { json!(code) } else { Value::Null };
     }
 }
 

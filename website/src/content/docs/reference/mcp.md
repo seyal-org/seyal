@@ -3,11 +3,16 @@ title: MCP reference
 description: Register Seyal as a stdio MCP server, give a client access, and verify or revoke the grant.
 ---
 
-An MCP-compatible client can call Seyal actions through a stdio server. Start the Seyal runtime that owns your sessions before testing calls. Coding agents can also run normally in panes without MCP.
+An MCP-compatible client can call Seyal actions through a stdio server. Start the Seyal runtime that owns your sessions before testing calls. Coding agents with local shell tools should use the [pane CLI](/reference/cli/#use-seyal-from-an-agent-pane) first. Use an already configured MCP connection to the same service when local execution or transport is unavailable. If either route denies an action, review the grant before trying again. If a call could have run before losing its reply, verify the current state before repeating it.
 
 ## Register the server
 
-At startup, the desktop attempts to register the server with installed clients when `integrations.auto_register` is on, which is the default. On the development branch, it also checks that `mcp.grant` is on. (**Not in release 2026.12.16**)
+At startup, the desktop attempts to register the server with installed clients when `integrations.auto_register` is on, which is the default. It uses the active agent manifest, matching `seyalctl setup`; if that manifest is unavailable or invalid, it stops without using bundled profiles. On the development branch, it also checks that `mcp.grant` is on. (**Not in release 2026.12.16**)
+
+On builds with [channel isolation](/start/install/#run-channels-side-by-side), Beta and
+Dev use manual setup so starting a preview build leaves your provider settings alone.
+Use the channel's command with `--ctl setup` or register its bundled executable with
+`--mcp` under `seyal-dev` or `seyal-beta`.
 
 For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
 
@@ -55,7 +60,7 @@ seyal --ctl token.issue '{"profile":"mcp","kind":"agent","label":"My MCP client"
 
 Review the actions, targets, and expiration before repeating the request with `"confirm":true` and the returned `"digest"` in the same JSON object. Pass the issued secret as `SEYAL_TOKEN` through the client's server environment. Keep it out of prompts, logs, and support reports.
 
-A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation. See [Update Seyal](/help/updates/#before-restarting-the-service) before upgrading across policy revisions.
+A local MCP adapter launched inside a Seyal pane can inherit the pane token (`SEYAL_PANE_TOKEN`) and the route to its own service (`SEYAL_PANE_ROUTE`). When the route is present, the adapter verifies the service before transmitting the token. Pane routing for named sessions is not in release 2026.12.16. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation. See [Update Seyal](/help/updates/#before-restarting-the-service) before upgrading across policy revisions.
 
 ### Allow one MCP client to open one saved host in one pane
 
@@ -79,11 +84,19 @@ seyal --ctl settings.set '{"key":"mcp.grant","value":true}'
 
 The shared profile permits reading, terminal input, task actions, and session control. It does not run a program of the caller's choosing (`job.start`, `script.exec`, `isolation.run`, `session.create`, `pane.new`, `pane.split`, `pane.split_auto`, `pane.restore`, `session.resume`, `tab.create`, `fan.start`, `fan.verify`, or an `argv` or `command` on `agent.start`, `agent.task` and `agent.handover`), close a pane, tab or session of its choosing (`pane.close`, `pane.close_others`, `pane.terminate`, `tab.close`, `tab.close_others`, `session.close`), or grant approval authority, secret access, clipboard access, or remote-host targets. Terminal execution runs under your local user account. It still starts agents by registered kind and ends them with `agent.close`. The profile preview (`token.issue` without `confirm`) lists what it leaves out as `excluded_programs` and `excluded_closing`. To allow one of these actions, issue a token that names the scopes and the actions without a profile (`token.issue` with `scopes` and `actions`); a person at the terminal or the CLI is not limited. Set `SEYAL_SCOPES=read` in a client's server environment to narrow that client's connection. A scope setting cannot expand an issued grant.
 
+With `agent.start` and the `control` scope, a grant can start a registered kind in a split or tab where its target permissions allow it. For example, call `agent.start` with `{"kind":"codex","placement":"tab"}` for an installed Codex. A valid existing grant with these permissions works on the updated service. (**Not in release 2026.12.16**)
+
+If a direct pane or tab creation call is denied, ask the operator to preview a token with `token.issue`, using `scopes` and `actions` to name the required scope and action. After confirming the preview, restart the MCP adapter with the issued token as `SEYAL_TOKEN`. Retrying on the same grant keeps its original permissions. (**Not in release 2026.12.16** applies to the updated denial message.)
+
 ## Discover tools and verify
 
 Ask the MCP client to use `tools/list` and try a read action such as listing the recognized agents. An empty agent list is a valid result. The curated names include `seyal_agent_list` and `seyal_layout_get`. `seyal_call` can dispatch other allowed actions by name. **Not in release 2026.12.16:** that includes `thread.transcript`, which an agent in a pane can use to read its descendants' newest assistant messages, or its own newest messages ([coordinate agents](/agents/coordination/#read-an-agents-transcript)). Each call is checked against the grant.
 
 Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools available to the caller. This changes discovery only. If calls report that the MCP profile is off, check the selected runtime, token or shared grant, and requested scope.
+
+**Unreleased.** With a pane token that can delegate, use `seyal_agent_guide` with `{"workers":true}` to discover eligible profiles. Use `seyal_agent_task` to assign work in that pane’s own tree or start an authorized child. Wait with `seyal_agent_await`, then read the [reply for the assignment](/agents/coordination/#read-an-agents-reply) with `seyal_agent_reply`. Worker discovery requires a live lead or the local owner. An external client with access to `agent.presets` can use `seyal_call` with `{"action":"agent.presets","params":{}}` to get the same profiles as **New Agent Task**.
+
+The older `seyal_agent_handover` name still accepts calls subject to the same permissions. Choose the full profile to see its schema in `tools/list`.
 
 ## Long waits and concurrent calls
 

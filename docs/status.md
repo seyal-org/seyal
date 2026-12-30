@@ -6,9 +6,13 @@ One place for what is shipped, what is verified and what is open. Detail lives i
 
 - **`seyal-core`**: headless runtime (`seyald`, `seyalctl`, `seyal-mcp`). Sessions (PTY + libghostty-vt), layout, agents and activity, jobs, requests and approvals, plugins, git worktrees/checkpoints/ship, ssh hosts, scoped tokens, persistence with recovery. Everything is a typed action in one registry ([architecture](architecture.md)).
 - **`seyal-term`**: the native client (wgpu, winit, AccessKit). A window is a client of a persistent service (`seyal-term --service`); `--local` embeds a runtime. Also `--ctl` and `--mcp` ([service](service.md), [keys](term-keys.md), [panels](panels.md), [config](config.md)).
+- **Run channels** ([REL-002](https://github.com/seyal-org/seyal/issues/783), development branch only). Production, Beta and Dev use distinct macOS app identities and independent service, config and state defaults. See [local launch commands](term-product-README.md#run-channels-side-by-side-on-macos).
+- **Connections** (#445 build order A and B, #555; not in a release yet): Quick Connect (⇧⌘K), the Connections view (⌥⇧⌘K) with New Host, connection test, forwards, keys, activity, agent access and Kubernetes pages, scope pills, typed-host memory and recovery cards for a saved-host pane whose ssh failed. Checked on Linux by unit and scene tests (`crates/seyal-core/tests/{open_typed,typed_hosts,ended}.rs`, `crates/seyal-term/src/cx/*_tests.rs`, [scenes](screens/README.md)). macOS presentation, GPU and screen reader are **not verified**. Cloud accounts, run on many hosts, shared settings and a known-hosts list are not built.
 - **Agent browser** (BROWSER-001..007): Core drives a system Chromium-family browser for agents over the debugging pipe: accessibility snapshot with refs, actions that answer their consequence, `browser.events` back to the agent, `browser.pick` for the person. Verified headless on Linux; headed, macOS and a live model session not yet ([design](design/agent-browser.md)).
 - **`seyal-protocol`, `seyal-client`**: the wire contract and the typed client shared by both ([architecture](architecture.md), section 7).
 - Behaviour contracts: [limits](limits.md), [recovery](recovery.md), [runtime](runtime.md), [security](security.md), [MCP permissions](mcp-permissions.md). Changes that affect existing users: [upgrade notes](upgrade.md).
+
+- **Local agent orchestration** (development branch only). Core supports profile-based PTY and ACP execution, isolated workers, task dependencies, guarded approvals, verification and retained run history with optional Git evidence. Term shows the objective, attention and changes for the selected work. See the [implementation and qualification matrix](design/agent-orchestration-completion.md#candidate-evidence-2026-12-28) and the [agent platform design](design/agent-platform.md).
 
 ## Verified, and how
 
@@ -35,14 +39,12 @@ The workflow runs a macOS Arm64 unit-test PR gate and a weekly and manual Linux 
 
 ## Planned (designed, not built)
 
-- **Agent platform** (AGT-052..079, ADR-0005..0008): agent kinds as data profiles, an ACP driver for headless agents, event-sourced runs with monitoring, audit export and pinned git evidence, and orchestration (tasks, await, approval routing, budgets). Map: [agent-platform](design/agent-platform.md); acceptance anchor: the [reference workflow](design/agent-orchestration.md#the-reference-workflow-acceptance-scenario). Order (after #388 acceptance and Foundation acceptance): A1 [domain boundary](tasks/agents-crate.md) (physical extraction subject to #86 review) → A3 [pipeline+runs](tasks/agents-runs.md) ∥ A2 [profiles](tasks/agents-profiles.md) → A5 [ACP](tasks/agents-acp.md) → A4 [orchestration](tasks/agents-orch.md) → A6 [Bob](tasks/agents-bob.md) → [term-runs](tasks/term-runs.md). Blocker for A6 and live qualification: signed-in Bob, Claude, Codex and Gemini installs.
-  **Not in release 2026.12.16.** The full #134 and #388 gates remain open. See [qualification status](performance.md#status-of-134-and-388) for the measured scope and remaining evidence.
 - **Quit and background work** (MUX-049, MUX-050): an explicit Close Window vs Quit and End All choice (`app.on_close`, default ask), a background notice and a status item; restart behaviour stated. [Design](design/quit-and-background.md), task [term-quit](tasks/term-quit.md).
 
 ## Open
 
-- Accessibility: AccessKit tree has unit tests only; no screen-reader, zoom or contrast run ([accessibility](accessibility.md)).
-- Real agent sessions: Claude Code and Codex are not exercised live (no authenticated session was run); fixtures and stand-ins only ([baseline](baseline.md)).
+- Accessibility: AccessKit tree (Connections surfaces included) has unit tests only; no screen-reader, zoom or contrast run ([accessibility](accessibility.md)).
+- Local trials cover Claude Code, Codex and OpenCode in terminal panes, plus Codex and OpenCode over ACP. The OpenCode worker used an existing OpenAI connection. Bob Shell remains unverified. See the [provider checks](design/agent-recording.md#opencode-acp-and-mixed-drivers) and [open #89, #134 and #388 gates](performance.md#status-of-134-and-388).
 - No remote network transport (local Unix socket only); no sixel; one window per client process (no tear-off or global hotkey).
 - Perf rows the harness reports as `unsupported` (input-to-present latency, atlas pressure, idle wakeups): [perf-harness](perf-harness.md). Scale is measured, not unsupported: the `service` row records seyald and child RSS at 1, 4, 16 and 50 panes with the per-pane increment (F15); other scale columns (search, scrollback, reconnect under load) are not measured.
 - Historical notes per task, kept for context only: [`docs/tasks/`](tasks/), [`docs/design/`](design/), [baseline](baseline.md) (a snapshot of the repository before the Foundation work).

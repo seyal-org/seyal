@@ -222,13 +222,16 @@ impl Out<'_> {
     /// Not wholly inside the scroll area (so not reachable).
     fn clipped(&self, rect: UiRect) -> bool {
         self.clip
-            .is_some_and(|[t, b]| rect[1] < t - 0.5 || rect[1] + rect[3] > b + 0.5)
+            .is_some_and(|[t, b]| rect[1] < t || rect[1] + rect[3] > b)
     }
 
-    /// Wholly outside the scroll area (so not drawn at all).
+    /// Outside the scroll area or clipped to a sliver no taller than two device pixels.
     fn outside(&self, rect: UiRect) -> bool {
-        self.clip
-            .is_some_and(|[t, b]| rect[1] + rect[3] <= t || rect[1] >= b)
+        self.clip.is_some_and(|[top, bottom]| {
+            let end = rect[1] + rect[3];
+            let visible = end.min(bottom) - rect[1].max(top);
+            visible <= 0.0 || ((rect[1] < top || end > bottom) && visible * self.scale <= 2.0)
+        })
     }
 
     pub(super) fn shape(
@@ -495,7 +498,7 @@ impl Out<'_> {
     }
 
     pub(super) fn hovered(&self, rect: UiRect) -> bool {
-        self.pointer.is_some_and(|p| contains(rect, p))
+        !self.clipped(rect) && self.pointer.is_some_and(|p| contains(rect, p))
     }
 
     /// Records a control and draws its focus ring. `active` controls may be reached now.
@@ -711,8 +714,8 @@ fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
     if !sheet.query.is_empty() {
         let mut items = vec![Item::Card("Results".to_owned())];
         // A moved command whose name holds the query leads; the others follow the settings.
-        let q = sheet.query.trim().to_lowercase();
-        let named = |f: &&Found| f.title.to_lowercase().contains(&q);
+        let q = crate::app::form::fold(crate::app::form::trim_spaces(&sheet.query));
+        let named = |f: &&Found| crate::app::form::fold(&f.title).contains(&q);
         items.extend(sheet.found.iter().filter(named).cloned().map(Item::Found));
         items.extend(
             sheet

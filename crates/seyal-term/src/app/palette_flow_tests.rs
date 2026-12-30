@@ -276,36 +276,6 @@ fn each_failed_task_reopens_its_own_form() {
 }
 
 #[test]
-fn open_ssh_pane_here_asks_for_a_host_and_opens_the_session_beside_the_focused_pane() {
-    let mut app = opened();
-    let before = app.views.len();
-    app.open_palette_for("remote.session");
-    app.settle_palette();
-    let form = app.form.as_ref().expect("the remote.session form");
-    assert_eq!(form.action, "remote.session");
-    assert!(
-        form.fields.iter().any(|f| f.key == "host"),
-        "it asks for the host"
-    );
-    for ch in "example.invalid".chars() {
-        app.form_key(&WinitKey::Character(ch.to_string().into()));
-    }
-    app.form_key(&WinitKey::Named(NamedKey::Enter));
-    assert!(app.form.is_none(), "the form was submitted");
-    app.refresh_layout();
-    assert_eq!(
-        app.views.len(),
-        before + 1,
-        "a pane now holds the ssh session"
-    );
-    let hosts = app.call("panel.state", json!({}));
-    assert!(
-        hosts.to_string().contains("example.invalid"),
-        "the new pane is marked as running on that host: {hosts}"
-    );
-}
-
-#[test]
 fn escape_cancels_a_form_and_closes_the_palette() {
     let mut app = opened();
     app.open_palette_for("agent.start");
@@ -389,6 +359,34 @@ fn row_titled(app: &App, title: &str) -> usize {
 fn search_for(app: &mut App, query: &str) {
     app.query = query.into();
     app.refilter_now();
+}
+
+#[test]
+fn jump_lists_bounded_objective_panes_and_enters_a_unique_match() {
+    let (mut app, tabs) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.set_overlay(Overlay::Palette);
+    let pane = super::ui_tests::pane_of_tab(&app, &tabs[0]).expect("tab pane");
+    let objective = "violet projector parser migration";
+    app.call(
+        "pane.objective.set",
+        json!({"pane":pane,"objective":objective}),
+    );
+
+    search_for(&mut app, "violet projector parser migration");
+    let row = app
+        .filtered
+        .iter()
+        .find(|row| row["kind"] == "pane" && row["pane"] == pane)
+        .expect("pane objective appears with command results");
+    assert_eq!(row["objective_match"], objective);
+    assert_eq!(row["section"], "Panes");
+    assert_eq!(app.filtered[app.selected]["pane"], pane);
+
+    app.run_palette_entry(app.selected);
+    assert_eq!(app.focused, pane);
+    assert_eq!(app.overlay, Overlay::None);
 }
 
 fn pane_count(app: &mut App) -> usize {
@@ -641,7 +639,7 @@ fn a_chord_never_types_a_letter_into_a_form_field_and_a_and_v_work() {
 }
 
 #[test]
-fn cmd_v_pastes_the_first_clean_line_into_the_focused_field() {
+fn cmd_v_pastes_one_clean_line_into_the_focused_field_or_nothing() {
     let mut app = opened();
     app.fake_clipboard = Some("first line\nsecond\u{202e}".into());
     app.form = Some(form::Form::new(
@@ -651,7 +649,48 @@ fn cmd_v_pastes_the_first_clean_line_into_the_focused_field() {
         vec![form::Field::new("name", "Name", form::Control::Text)],
     ));
     press(&mut app, ch("v"), chord_mods());
+    let field = &app.form.as_ref().unwrap().fields[0];
+    assert_eq!(field.text, "", "never the first of several lines");
+    assert_eq!(field.error.as_deref(), Some(form::PASTE_LINE));
+    app.fake_clipboard = Some("first line\u{202e}\n".into());
+    press(&mut app, ch("v"), chord_mods());
+    let field = &app.form.as_ref().unwrap().fields[0];
+    assert_eq!(field.text, "", "never cleaned");
+    assert_eq!(field.error.as_deref(), Some(form::UNSHOWN_TEXT));
+    app.fake_clipboard = Some("first line\n".into());
+    press(&mut app, ch("v"), chord_mods());
     assert_eq!(app.form.as_ref().unwrap().fields[0].text, "first line");
+}
+
+#[test]
+fn native_text_and_cmd_v_keep_multiline_content_for_the_utf8_limit_check() {
+    let mut app = opened();
+    app.form = Some(form::Form::new(
+        "agent.handover",
+        "Hand Off",
+        "Review",
+        vec![form::Field::new(
+            "task",
+            "Brief",
+            form::Control::Multiline {
+                max_bytes: 10,
+                rows: 3,
+            },
+        )],
+    ));
+    app.form_text("first line\n second");
+    let field = &app.form.as_ref().unwrap().fields[0];
+    assert_eq!(
+        field.text, "",
+        "oversize native text is rejected as a whole"
+    );
+    assert!(field.error.as_deref().unwrap().contains("10 UTF-8 bytes"));
+
+    app.form.as_mut().unwrap().fields[0].text.clear();
+    app.form.as_mut().unwrap().fields[0].error = None;
+    app.fake_clipboard = Some("one\n  two".into());
+    press(&mut app, ch("v"), chord_mods());
+    assert_eq!(app.form.as_ref().unwrap().fields[0].text, "one\n  two");
 }
 
 #[test]
@@ -1060,6 +1099,7 @@ fn spread(mut ms: Vec<f64>) -> (f64, f64) {
 /// multiples of the reference run, so a loaded host passes and an order-of-magnitude regression
 /// fails. Figures and hardware are recorded in `docs/perf-core.md`.
 #[test]
+#[ignore = "reference-machine timing budget; run alone via scripts/test.sh fast or full"]
 fn the_palette_stays_responsive_with_many_panes_and_many_rows() {
     // 40 panes: the jump list holds every tab, and each typed letter asks Core again.
     let (mut app, _) = app_with_real_tabs(40);
@@ -1324,7 +1364,7 @@ fn row_of(app: &mut App, query: &str, name: &str) -> (usize, Value) {
 fn an_action_of_a_pack_that_is_off_is_listed_unavailable_with_cores_reason_and_does_not_run() {
     let mut app = opened();
     // On: the row is available and Enter starts it (its form opens).
-    let (at, row) = row_of(&mut app, "add remote host", "host.add");
+    let (at, row) = row_of(&mut app, "rename", "host.rename_group");
     assert_eq!(row["available"], true);
     let before = app.prep_seq;
     app.run_palette_entry(at);
@@ -1339,7 +1379,7 @@ fn an_action_of_a_pack_that_is_off_is_listed_unavailable_with_cores_reason_and_d
         "settings.set",
         json!({"key": "packs.remote", "value": "off"}),
     );
-    let (at, row) = row_of(&mut app, "add remote host", "host.add");
+    let (at, row) = row_of(&mut app, "rename", "host.rename_group");
     assert_eq!(row["available"], false, "listed, not hidden");
     assert_eq!(row["code"], "pack_off", "Core's code");
     let reason = row["reason"].as_str().unwrap();
@@ -1358,7 +1398,7 @@ fn an_action_of_a_pack_that_is_off_is_listed_unavailable_with_cores_reason_and_d
         "{shown:?}"
     );
     // The selection skips it and Enter on it runs nothing.
-    assert!(!matches!(app.filtered.get(app.selected), Some(r) if r["name"] == "host.add"));
+    assert!(!matches!(app.filtered.get(app.selected), Some(r) if r["name"] == "host.rename_group"));
     let before = app.prep_seq;
     app.run_palette_entry(at);
     assert_eq!(app.prep_seq, before, "an unavailable row does not start");

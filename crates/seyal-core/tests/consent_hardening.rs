@@ -74,11 +74,45 @@ fn settings_deletion_keeps_approved_mcp_value_before_and_after_restart() {
     drop(r);
     let r = Runtime::with_state(Some(d.join("layout.json")));
     assert_eq!(value(&r, "mcp.grant"), false);
+    ok(
+        &r,
+        "privacy.delete",
+        json!({"what":["settings"], "confirm":"delete"}),
+    );
+    let events_before_reset = ok(&r, "events.poll", json!({"after": 0}));
+    let count_before_reset = events_before_reset
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "settings.changed" && event["data"]["key"] == "mcp.grant")
+        .count();
     ok(&r, "settings.reset", json!({"key":"mcp.grant"}));
     assert_eq!(
         value(&r, "mcp.grant"),
         true,
         "a person's explicit reset uses the current default"
+    );
+    let events_after_reset = ok(&r, "events.poll", json!({"after": 0}));
+    let count_after_reset = events_after_reset
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "settings.changed" && event["data"]["key"] == "mcp.grant")
+        .count();
+    assert_eq!(count_after_reset, count_before_reset + 1);
+    ok(&r, "settings.reset", json!({"key":"mcp.grant"}));
+    let events_after_noop = ok(&r, "events.poll", json!({"after": 0}));
+    assert_eq!(
+        events_after_noop
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(
+                |event| event["kind"] == "settings.changed" && event["data"]["key"] == "mcp.grant"
+            )
+            .count(),
+        count_after_reset,
+        "resetting the effective default again emits no duplicate change"
     );
 }
 
@@ -477,12 +511,17 @@ fn a_program_in_a_pane_is_capped_whatever_it_presents_and_an_outside_client_is_n
         assert_eq!(rc.trim(), "4", "{name} was not denied: {text}");
     }
     let text = read(&out.join("stripped.out"));
-    assert!(
-        text.contains("outside Seyal")
-            && text.contains("Seyal window")
-            && text.contains("SEYAL_PANE_TOKEN"),
-        "the way forward is named: {text}"
+    let recovery = text.find(
+        "Run the command from a terminal outside Seyal, or make the change in the Seyal window.",
     );
+    let tool_hint = text.find("SEYAL_PANE_TOKEN");
+    assert!(
+        matches!((recovery, tool_hint), (Some(recovery), Some(hint)) if recovery < hint),
+        "the recovery advice comes before the tool hint: {text}"
+    );
+    let text = read(&out.join("token.out"));
+    assert!(text.contains("outside Seyal"), "{text}");
+    assert!(!text.contains("SEYAL_PANE_TOKEN"), "{text}");
     assert_eq!(
         read(&out.join("read.rc")).trim(),
         "0",
@@ -1165,13 +1204,17 @@ fn a_file_that_flips_a_value_after_a_no_does_not_ask_again_for_a_while() {
     edit(&r, &f, &text(70000));
     assert_eq!(pending(&r).len(), 1);
     let id = pending(&r)[0]["id"].clone();
+    let issues = ok(&r, "config.issues", json!({}));
+    assert_eq!(issues["issues"][0]["request"], id);
     ok(&r, "request.answer", json!({"id": id, "approve": false}));
     for i in 0..9 {
         edit(&r, &f, &text(if i % 2 == 0 { 80000 } else { 70000 }));
         assert!(pending(&r).is_empty(), "asked again on flip {i}");
     }
     let issues = ok(&r, "config.issues", json!({}));
-    let m = issues["issues"][0]["message"].as_str().unwrap();
+    let held = &issues["issues"][0];
+    assert!(held.get("request").is_none(), "{issues}");
+    let m = held["message"].as_str().unwrap();
     assert!(m.starts_with("held for approval"), "{issues}");
     assert_eq!(value(&r, "timeline.pane_bytes"), before);
 }

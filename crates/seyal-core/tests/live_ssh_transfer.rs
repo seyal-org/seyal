@@ -160,7 +160,12 @@ fn upload_and_download_verify_names_with_spaces_and_unicode_and_honour_limit_and
         "1",
         "no final file after a cancel"
     );
-    assert!(v["partial"].as_str().unwrap().ends_with(".seyal-part"));
+    assert!(
+        v["partial"]
+            .as_str()
+            .unwrap()
+            .ends_with(seyal_client::channel::TRANSFER_PART_SUFFIX)
+    );
     let again = ok(
         &r,
         "host.copy_to",

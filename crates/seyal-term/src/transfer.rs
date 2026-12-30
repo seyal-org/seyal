@@ -420,7 +420,7 @@ impl App {
     pub(super) fn transfer_host(&self, pane: &str) -> Option<super::connections::SavedLocation> {
         self.panels
             .pane_metadata(pane)
-            .filter(|r| r.host.is_some() && !r.endpoint_unknown)
+            .filter(|r| r.host.is_some() && !r.endpoint_unknown && !r.exited)
             .and_then(|r| r.saved_host.clone())
     }
 

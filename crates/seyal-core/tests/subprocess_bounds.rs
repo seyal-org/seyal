@@ -74,6 +74,11 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "`kill -0 <pid>`: answers at once, cannot block",
     ),
     ("redact.rs", 1, "`Backtrace::status()`, not a process"),
+    (
+        "session/tests/ssh_recovery.rs",
+        3,
+        "test-only loopback SSH fixture: tool version, key generation, and local readiness probe",
+    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

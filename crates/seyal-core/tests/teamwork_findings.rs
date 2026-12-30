@@ -3,7 +3,12 @@
 //! read-scope caller must not advance.
 mod common;
 
-use std::{path::PathBuf, process::Command, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    process::Command,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde_json::{Value, json};
 use seyal_core::{
@@ -235,16 +240,34 @@ fn repo(name: &str) -> PathBuf {
 fn a_read_scope_fan_status_launches_nothing_and_a_control_caller_does() {
     let r = Runtime::new();
     let d = repo("fan");
+    let release = d.join("release-first-attempt");
     let f = ok(
         &r,
         "fan.start",
         json!({"id": "fx", "repo": d, "prompt": "p", "max_parallel": 1,
-            "attempts": [{"kind": "fake", "argv": ["sh", "-c", "true"]},
+            "attempts": [{"kind": "fake", "argv": ["sh", "-c",
+                "while [ ! -e \"$1\" ]; do sleep 0.05; done", "standin", release]},
                          {"kind": "fake", "argv": ["sh", "-c", "sleep 30"]}]}),
     );
-    assert_eq!(f["attempts"][1]["status"], "pending");
-    // Let the first attempt end so a slot is free.
-    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(f["attempts"][1]["status"], "pending", "{f}");
+    // Release the first worker only after fan.start returned. Wait for actual exit evidence
+    // before checking that a read-only caller cannot use the free slot.
+    std::fs::write(&release, "").unwrap();
+    let first = &f["attempts"][0]["agent"];
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let sampled = r.call("agent.get", json!({"agent":first}));
+        if matches!(&sampled, Ok(v) if v["process"]["exited"] == true)
+            || matches!(&sampled, Err(e) if e.code == "not_found")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "worker did not exit: {sampled:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
     let mut read = Caller::full();
     read.scopes = vec!["read".into()];
     for m in ["fan.status", "fan.compare"] {

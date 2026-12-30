@@ -27,12 +27,13 @@ import tempfile
 # is listed here with a reason in the PR.
 EMBEDDED = {
     "daemon::run",
-    "integrations::Outcome::Failed",
-    "integrations::Outcome::Registered",
-    # The app registers its own launch command; Core resolves it to an absolute path (#512).
+    # Embedded startup registers the local app using the active service's manifest (#746).
+    "integrations::Outcome",
     "integrations::app_launch",
-    "integrations::ensure_registered_on_path",
+    "integrations::auto_register",
     "integrations::mcp_stdio",
+    # The embedded service preflights live handoff compatibility before taking the state claim.
+    "daemon::preflight_adoption",
     # `seyal-term --service` caps the allocator's arenas first in main, as `seyald` does.
     "platform::limit_allocator_arenas",
     "runtime::ActionSpec",

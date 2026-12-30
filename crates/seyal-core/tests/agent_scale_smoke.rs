@@ -1,11 +1,13 @@
 //! A small, hermetic form of the #134 scale check: many agents each have a caller waiting for
 //! them, and one completion must reach its own waiter promptly while the runtime stays
-//! responsive. The full gate (100–300 sessions, real harnesses) is run separately.
+//! responsive. The full gate (100–300 synthetic stand-ins) is run separately; it does not qualify a provider.
 //!
 //! `scale_gate_*` is the opt-in `#[ignore]` form at N agents (`SEYAL_SCALE_AGENTS`, default 100):
-//! synthetic stand-in agents, a liveness and latency smoke gate, not a benchmark and not real-provider
+//! synthetic stand-in agents, a liveness and latency smoke gate, not a benchmark or real-provider
 //! qualification (docs/performance.md, "Agent scale gate").
 mod common;
+#[path = "agent_scale_smoke/resources.rs"]
+mod resources;
 
 use std::{
     sync::Arc,
@@ -102,16 +104,28 @@ fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_resp
 /// appears, and every waiter returns on the observed idle (the settle window set short).
 #[test]
 fn observed_only_agents_complete_without_any_report() {
-    const N: usize = 5;
+    let wide = std::env::var("SEYAL_SCALE_MODE").as_deref() == Ok("300-no-tab");
+    let n = if wide || std::env::var_os("SEYAL_SCALE_AGENTS").is_some() {
+        gate_agents()
+    } else {
+        5
+    };
     let dir = std::env::temp_dir().join(format!("syobs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let r = Runtime::new();
+    if wide {
+        ok(
+            &r,
+            "settings.set",
+            json!({"key":"core.max_sessions","value":320}),
+        );
+    }
     ok(
         &r,
         "settings.set",
         json!({"key": "agent.settle_ms", "value": 200}),
     );
-    for i in 0..N {
+    for i in 0..n {
         let flag = dir.join(format!("o{i}"));
         let script = format!(
             "echo 'esc to interrupt'; while [ ! -e '{}' ]; do sleep 0.05; done; clear; printf '> '; sleep 600",
@@ -123,7 +137,7 @@ fn observed_only_agents_complete_without_any_report() {
             json!({"name": format!("o{i}"), "kind": "generic", "argv": ["/bin/sh", "-c", script]}),
         );
     }
-    let waiters: Vec<_> = (0..N)
+    let waiters: Vec<_> = (0..n)
         .map(|i| {
             let r = r.clone();
             thread::spawn(move || {
@@ -138,27 +152,40 @@ fn observed_only_agents_complete_without_any_report() {
         .collect();
     thread::sleep(Duration::from_millis(300));
     let mut finished_at = vec![];
-    for i in 0..N {
+    for i in 0..n {
         finished_at.push(Instant::now());
         std::fs::write(dir.join(format!("o{i}")), b"").unwrap();
     }
+    let mut early = 0;
     for (i, w) in waiters.into_iter().enumerate() {
         let (returned, v) = w.join().unwrap();
         assert_eq!(v["satisfied"], true, "o{i}: {v}");
         assert_eq!(v["agents"][0]["source"], "observed", "o{i}: {v}");
-        assert!(returned >= finished_at[i], "o{i} returned before finishing");
+        early += usize::from(returned < finished_at[i]);
+    }
+    eprintln!(
+        "observed-only: {early} early returns out of {n} controlled busy-to-ready transitions"
+    );
+    assert_eq!(early, 0, "a waiter returned before its worker was released");
+    for i in 0..n {
+        ok(
+            &r,
+            "agent.close",
+            json!({"agent":format!("o{i}"),"confirm":true}),
+        );
     }
 }
 
 /// Agents the scale gate starts when `SEYAL_SCALE_AGENTS` is not set.
 const GATE_DEFAULT: usize = 100;
-/// The most the gate accepts. The runtime holds at most 256 sessions (`MAX_SESSIONS`); the
-/// gate keeps headroom for the churn step's replacements. The 300-agent target of #134 is not met:
-/// raising the cap needs measured per-session fds, threads and memory first (docs/performance.md).
+/// Stock visible-tab runs retain headroom under the default session setting.
 const GATE_MAX: usize = 240;
 const SAMPLES: usize = 100;
 
 fn gate_agents() -> usize {
+    if std::env::var("SEYAL_SCALE_MODE").as_deref() == Ok("300-no-tab") {
+        return 300;
+    }
     match std::env::var("SEYAL_SCALE_AGENTS") {
         Ok(v) => v
             .trim()
@@ -198,6 +225,14 @@ fn start_working(r: &Arc<Runtime>, name: &str) {
     );
 }
 
+fn start_working_no_tab(r: &Arc<Runtime>, name: &str) {
+    ok(
+        r,
+        "agent.start",
+        json!({"name": name, "kind": "generic", "argv": ["/bin/sh", "-c", WORKING]}),
+    );
+}
+
 /// 100 timed calls of `m`, one agent per call in turn. `thread.get` of an agent that has said
 /// nothing yet may answer `not_found`; any other refusal fails the gate.
 fn sample(r: &Arc<Runtime>, m: &str, names: &[String], p: impl Fn(&str) -> Value) -> Vec<Duration> {
@@ -220,40 +255,38 @@ fn sample(r: &Arc<Runtime>, m: &str, names: &[String], p: impl Fn(&str) -> Value
     t
 }
 
-/// User plus system CPU time of this process in clock ticks, and ticks per second (Linux only).
-fn cpu_ticks() -> Option<(u64, f64)> {
-    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
-    // Fields after the command name, which may hold spaces and parentheses: state is the first.
-    let rest = stat.get(stat.rfind(')')? + 1..)?;
-    let f: Vec<&str> = rest.split_whitespace().collect();
-    let used = f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?;
-    let hz = std::process::Command::new("getconf")
-        .arg("CLK_TCK")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok()?.trim().parse::<f64>().ok())
-        .unwrap_or(100.0);
-    Some((used, hz))
-}
-
-/// Cores this process used over `secs` with nothing changing; `None` where /proc is absent.
-fn cpu_cores(secs: u64) -> Option<f64> {
-    let (a, hz) = cpu_ticks()?;
-    let at = Instant::now();
-    thread::sleep(Duration::from_secs(secs));
-    let (b, _) = cpu_ticks()?;
-    Some((b - a) as f64 / hz / at.elapsed().as_secs_f64())
-}
-
-fn threads() -> Option<usize> {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix("Threads:")?.trim().parse().ok())
-}
-
 fn list_len(r: &Arc<Runtime>) -> usize {
     ok(r, "agent.list", json!({})).as_array().unwrap().len()
+}
+
+/// Use the normal service connection loop with one private socket. The accept source
+/// ends after this subscription so teardown never leaves a listener waiting for a peer.
+fn event_subscriber(rt: &Arc<Runtime>) -> seyal_core::client::Client {
+    use seyal_core::{client::Client, limits::Gauges, server};
+    use std::{
+        cell::RefCell,
+        os::unix::net::{UnixListener, UnixStream},
+    };
+
+    struct Once(RefCell<Option<UnixListener>>);
+    impl server::Accept for Once {
+        fn accept(&self) -> std::io::Result<Option<UnixStream>> {
+            self.0
+                .take()
+                .map(|l| l.accept().map(|(s, _)| s))
+                .transpose()
+        }
+    }
+
+    let socket = common::unique_socket("scale-events");
+    let listener = Once(RefCell::new(Some(UnixListener::bind(&socket).unwrap())));
+    let service = thread::spawn({
+        let rt = rt.clone();
+        move || server::serve_accepting(rt, &listener, Arc::new(Gauges::default())).unwrap()
+    });
+    let client = Client::connect(&socket).unwrap();
+    common::join_within(service, Duration::from_secs(5));
+    client
 }
 
 #[test]
@@ -261,19 +294,37 @@ fn list_len(r: &Arc<Runtime>) -> usize {
 fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     let n = gate_agents();
     let r = Runtime::new();
+    let wide = n == 300;
+    if wide {
+        ok(
+            &r,
+            "settings.set",
+            json!({"key":"core.max_sessions","value":320}),
+        );
+    }
+    eprintln!(
+        "scale gate: mode={} n={n}",
+        if wide { "300-no-tab" } else { "visible-tab" }
+    );
     let names: Vec<String> = (0..n).map(|i| format!("s{i}")).collect();
 
+    resources::report(n, "baseline");
     // 1. Every start succeeds and the list shows them all.
     let begun = Instant::now();
     for name in &names {
-        start_working(&r, name);
+        if wide {
+            start_working_no_tab(&r, name)
+        } else {
+            start_working(&r, name)
+        }
     }
     let started = begun.elapsed();
     assert_eq!(list_len(&r), n, "agent.list after {n} starts");
 
     // 4a. CPU with nothing waiting.
     thread::sleep(Duration::from_secs(1));
-    let quiet = cpu_cores(5);
+    resources::report(n, "agents");
+    let quiet = resources::cpu_cores(5);
 
     // 2. One wait per agent plus one for all of them, all outstanding.
     let singles: Vec<_> = names
@@ -286,7 +337,7 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
         singles.iter().all(|w| !w.is_finished()) && !everyone.is_finished(),
         "a wait returned while every agent was working"
     );
-    let waiting_threads = threads();
+    resources::report(n, "waiters");
 
     // 3. Ordinary calls stay quick with every wait outstanding.
     let mut worst = Duration::ZERO;
@@ -305,19 +356,20 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     }
 
     // 4b. CPU with every wait outstanding.
-    let busy = cpu_cores(5);
+    let busy = resources::cpu_cores(5);
     match (quiet, busy) {
         (Some(q), Some(b)) => {
             eprintln!(
-                "scale gate: n={n} cpu no waiters {q:.3} cores, {} waiters {b:.3} cores, ratio {:.2}, threads with waiters {:?}",
+                "scale gate: n={n} cpu no waiters {q:.3} cores, {} waiters {b:.3} cores, ratio {:.2}",
                 n + 1,
-                b / q.max(0.001),
-                waiting_threads
+                b / q.max(0.001)
             );
             assert!(q < 0.5, "{q:.3} cores with no waiters");
             assert!(b < 0.5, "{b:.3} cores with {} waiters", n + 1);
         }
-        _ => common::skipped("scale gate: CPU needs /proc (Linux); CPU assertions skipped"),
+        _ => common::skipped(
+            "scale gate: process CPU unavailable or non-monotonic; CPU assertions skipped",
+        ),
     }
     for (m, p99, max) in rows {
         assert!(p99 < Duration::from_millis(250), "{m} p99 {p99:?}");
@@ -325,6 +377,40 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     }
 
     // 5. Each agent works, then reports idle with a reply, last agent first.
+    // Measure an actual service consumer independently of agent.wait. Start its cursor
+    // after the launch burst, and acknowledge only events actually received.
+    let mut subscriber = event_subscriber(&r);
+    let mut cursor = r.last_seq();
+    let events = thread::spawn(move || {
+        let mut receipts = std::collections::HashMap::new();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while receipts.len() < n {
+            assert!(
+                Instant::now() < deadline,
+                "received {} of {n} completions",
+                receipts.len()
+            );
+            let batch = subscriber.poll_events(cursor, 1_000).unwrap();
+            let at = Instant::now();
+            assert_ne!(batch["gap"], true, "consumer lost its event position");
+            for event in batch["events"].as_array().unwrap() {
+                let seq = event["seq"].as_u64().unwrap();
+                assert!(seq > cursor);
+                cursor = seq;
+                let data = &event["data"];
+                if event["kind"] == "agent.state" && data["turn_finished"] == true {
+                    let key = data["agent"].as_str().unwrap().to_owned();
+                    let receipt = (data["submission"].clone(), at);
+                    assert!(
+                        receipts.insert(key, receipt).is_none(),
+                        "duplicate completion"
+                    );
+                }
+            }
+        }
+        receipts
+    });
+    let mut stamps = vec![Value::Null; n];
     let mut reported_at = vec![Instant::now(); n];
     let mut reported_done = vec![Instant::now(); n];
     for i in (0..n).rev() {
@@ -334,8 +420,24 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
         reported_at[i] = Instant::now();
         stamped(&r, &names[i], &stamp, "idle", Some(format!("done {i}")));
         reported_done[i] = Instant::now();
+        stamps[i] = stamp;
         thread::sleep(Duration::from_millis(10));
     }
+    let mut receipts = common::join_within(events, Duration::from_secs(10));
+    let mut delivery = Vec::with_capacity(n);
+    for (i, name) in names.iter().enumerate() {
+        let (stamp, at) = receipts.remove(name).unwrap();
+        assert_eq!(stamp, stamps[i], "{name}: stale completion");
+        assert!(at >= reported_at[i], "{name} finished before its report");
+        delivery.push(at.duration_since(reported_at[i]));
+    }
+    delivery.sort();
+    eprintln!(
+        "scale gate: n={n} terminal report start to socket event p50 {:?} p99 {:?} max {:?}",
+        pct(&delivery, 50.0),
+        pct(&delivery, 99.0),
+        delivery.last().unwrap()
+    );
     let mut lag = vec![];
     for (i, w) in singles.into_iter().enumerate() {
         let (returned, v) = common::join_within(w, Duration::from_secs(5));
@@ -370,7 +472,10 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     }
     lag.sort();
     let (p50, p99) = (pct(&lag, 50.0), pct(&lag, 99.0));
-    eprintln!("scale gate: n={n} completion-to-return p50 {p50:?} p99 {p99:?}");
+    eprintln!(
+        "scale gate: n={n} completion-to-return p50 {p50:?} p95 {:?} p99 {p99:?}",
+        pct(&lag, 95.0)
+    );
     assert!(p50 < Duration::from_millis(300), "p50 {p50:?}");
     assert!(p99 < Duration::from_secs(1), "p99 {p99:?}");
 
@@ -424,9 +529,11 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
         assert!(begun.elapsed() < Duration::from_secs(5), "agents remain");
         thread::sleep(Duration::from_millis(50));
     }
+    r.shutdown(Duration::from_secs(5));
+    let teardown = begun.elapsed();
+    resources::report(n, "shutdown");
     eprintln!(
-        "scale gate: n={n} ok, starts {started:?} ({:?} each), teardown {:?}, worst sampled call {worst:?}",
-        started / n as u32,
-        begun.elapsed()
+        "scale gate: n={n} ok, starts {started:?} ({:?} each), teardown {teardown:?}, worst sampled call {worst:?}",
+        started / n as u32
     );
 }

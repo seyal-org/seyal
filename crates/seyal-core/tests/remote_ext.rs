@@ -14,61 +14,7 @@ use std::{
 use serde_json::{Value, json};
 use seyal_core::{client::Client, runtime::Runtime, server};
 
-const FAKE_SSH: &str = r#"#!/bin/sh
-D="$(dirname "$0")"
-# A run with a very long command line (the remote activity tests send multi-kilobyte arguments)
-# is not logged: a long line is written in pieces and would interleave with the lines other
-# tests read from this shared log.
-line="$*"
-[ "${#line}" -le 1000 ] && printf '%s\n' "$line" >> "$D/log"
-PATH="$D:$PATH"
-ctl=""; op=""; master=0; fwd=""; interactive=0
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --) shift; break;;
-    -o) case "$2" in ControlPath=*) ctl="${2#ControlPath=}";; ControlMaster=yes) master=1;; esac; shift 2;;
-    -O) op="$2"; shift 2;;
-    -tt) interactive=1; shift;;
-    -p|-i|-J) shift 2;;
-    -L|-R|-D) fwd="$2"; shift 2;;
-    *) shift;;
-  esac
-done
-dest="$1"; shift
-host="${dest#*@}"
-case "$host" in
-  denied.example) echo "$dest: Permission denied (publickey)." >&2; exit 255;;
-  hostkey.example) echo "Host key verification failed." >&2; exit 255;;
-  unknown.example) echo "No ED25519 host key is known for unknown.example and you have requested strict checking." >&2; echo "Host key verification failed." >&2; exit 255;;
-  changed.example) echo "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@" >&2; echo "Host key verification failed." >&2; exit 255;;
-  weird.example) echo "something odd happened" >&2; exit 255;;
-  down.example) echo "ssh: connect to host down.example port 22: Connection refused" >&2; exit 255;;
-esac
-if [ "$interactive" = 1 ] && [ $# -eq 0 ]; then
-  printf 'ENV host=%s token_present=%s pane_present=%s session_present=%s cli_present=%s\n' "$host" "${SEYAL_TOKEN+x}" "${SEYAL_PANE_TOKEN+x}" "${SEYAL_SESSION+x}" "${SEYAL_CLI+x}" >> "$D/env-log"
-  exec cat
-fi
-if [ -n "$op" ]; then
-  case "$op" in
-    check) [ -e "$D/hang-$host" ] && sleep 12; [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
-    exit) rm -f "$ctl"; exit 0;;
-    forward) [ -e "$ctl" ] || exit 255
-      case "$fwd" in /*:/*) ln -sf "${fwd#*:}" "${fwd%%:*}";; esac; exit 0;;
-    cancel) [ -e "$ctl" ] || exit 255; exit 0;;
-  esac
-fi
-if [ "$master" = 1 ]; then touch "$ctl"; exit 0; fi
-case "$host" in drop*.example) dropping=1;; *) dropping=0;; esac
-if [ "$dropping" = 1 ]; then
-  # The request reaches the far side and runs; the link dies before the answer comes back.
-  sh -c "$1" >/dev/null 2>&1
-  echo "client_loop: send disconnect: Broken pipe" >&2; exit 255
-fi
-# The remote shell reports a filesystem permission error (a non-255 exit) for any command it is
-# asked to run: ssh connected fine, so this must not be mistaken for an ssh auth failure.
-case "$host" in permfail.example) echo "cat: /x: Permission denied" >&2; exit 1;; esac
-exec sh -c "$1"
-"#;
+const FAKE_SSH: &str = include_str!("remote_ext/fake_ssh.sh");
 
 const FAKE_SEYALCTL: &str = r#"#!/bin/sh
 case "$1" in
@@ -85,8 +31,7 @@ fn fake_dir() -> &'static Path {
         std::fs::create_dir_all(&d).unwrap();
         for (n, body) in [("ssh", FAKE_SSH), ("seyalctl", FAKE_SEYALCTL)] {
             let p = d.join(n);
-            std::fs::write(&p, body).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::common::write_program(&p, body);
         }
         // SAFETY: set once, before any test thread reads it (all tests call fake_dir first).
         unsafe {
@@ -127,7 +72,7 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
-    r.call(m, p).expect_err(m).code
+    common::code(r.call(m, p).expect_err(m))
 }
 fn add(r: &Arc<Runtime>, label: &str, host: &str, extra: Value) -> String {
     let mut p = json!({"label": label, "host": host, "user": "me"});
@@ -342,7 +287,9 @@ fn host_check_reports_setup_without_installing_anything() {
 #[test]
 fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
     let (r, _d) = rt_in("fwd");
-    let h = add(&r, "f", "fwd.ok", json!({}));
+    // The fake SSH reserves `fwd.*` for cancellation tests that hold a forward open.
+    let host = "forwards.ok";
+    let h = add(&r, "f", host, json!({}));
     let req = |port: u16, extra: Value| {
         let mut p =
             json!({"host_id": h, "direction": "local", "listen_port": port, "target_port": 3000});
@@ -360,7 +307,7 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
     assert_eq!(f["listen"], "127.0.0.1:48001");
     assert_eq!(f["exposed"], false);
     assert!(
-        log_lines("fwd.ok")
+        log_lines(host)
             .iter()
             .any(|l| l.contains("-O forward -L 127.0.0.1:48001:127.0.0.1:3000"))
     );
@@ -421,7 +368,7 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
         "forwards die with the connection"
     );
     assert!(
-        log_lines("fwd.ok")
+        log_lines(host)
             .iter()
             .any(|l| l.contains("-O cancel -R 127.0.0.1:9100"))
     );
@@ -674,7 +621,7 @@ fn tokens_are_scoped_hashed_expiring_revocable_and_bound_to_sessions() {
         .unwrap_err()
         .to_string();
     assert!(
-        wrong.starts_with("denied") && wrong.contains("limited to sessions"),
+        wrong.starts_with("denied") && wrong.contains("outside its permitted targets"),
         "{wrong}"
     );
     // Events are filtered to the token's sessions: no cross-session event leak.
@@ -825,15 +772,13 @@ fn no_agent_x11_or_port_forwarding_unless_the_profile_asks_and_forwards_are_expl
     assert!(fl[0].contains("-L 127.0.0.1:48411:127.0.0.1:3000"));
     assert!(!fl[0].contains("ClearAllForwardings") && fl[0].contains("-x"));
     // ...and it never reads the user's ssh config, whose LocalForward/RemoteForward/DynamicForward
-    // entries `ssh -O forward` would otherwise request too. Every other run still reads it.
+    // entries `ssh -O forward` would otherwise request too. A look at the held connection reads
+    // no config either (a `Match exec` of it would run); every other run still reads it.
     assert!(fl[0].contains("-F /dev/null"), "{}", fl[0]);
-    assert!(
-        log_lines("plain.ok")
-            .iter()
-            .filter(|l| !l.contains("-O forward"))
-            .all(|l| !l.contains("-F /dev/null")),
-        "only the forward request ignores the config"
-    );
+    for l in log_lines("plain.ok") {
+        let by_path = l.contains("-O forward") || l.contains("-O check");
+        assert_eq!(l.contains("-F /dev/null"), by_path, "{l}");
+    }
     // Agent forwarding is the profile's explicit opt-in, and only that.
     let a = add(&r, "agent", "agentfwd.ok", json!({"forward_agent": true}));
     ok(&r, "host.connect", json!({"host_id": a}));
@@ -978,7 +923,14 @@ fn local_copy_paths_stay_inside_the_authorized_roots_even_through_links() {
     assert!(!d.join("up.out").exists());
     // Download: the resumable partial is a link to a file outside: refused, nothing written.
     std::fs::write(d.join("remote.bin"), "payload").unwrap();
-    std::os::unix::fs::symlink(outside.join("secret"), d.join("dl.bin.seyal-part")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.join("secret"),
+        d.join(format!(
+            "dl.bin{}",
+            seyal_client::channel::TRANSFER_PART_SUFFIX
+        )),
+    )
+    .unwrap();
     let e = r
         .call(
             "host.copy_from",
@@ -1245,7 +1197,10 @@ fn an_interrupted_copy_reports_what_arrived_and_never_creates_the_final_file() {
     let data: Vec<u8> = (0..150_000u32).map(|i| (i % 239) as u8).collect();
     std::fs::write(&src, &data).unwrap();
     let dst = d.join("local-big.bin");
-    let part = d.join("local-big.bin.seyal-part");
+    let part = d.join(format!(
+        "local-big.bin{}",
+        seyal_client::channel::TRANSFER_PART_SUFFIX
+    ));
     // Download cut off after 50 000 bytes: the answer says so; only the partial exists.
     let a = ok(
         &r,
@@ -1353,6 +1308,11 @@ fn one_caller_cannot_fill_the_store_or_evict_anothers_completed_key() {
 }
 
 // Revocation and forwarded-socket narrowing tests live in their own module.
+#[path = "remote_ext/groups.rs"]
+mod groups;
+#[path = "remote_ext/host_cancel.rs"]
+mod host_cancel;
+
 #[path = "remote_ext_grants/mod.rs"]
 mod grants;
 
@@ -1421,6 +1381,37 @@ fn a_remote_pane_row_names_its_host_and_a_local_one_does_not() {
     let row = |pane: &str| rows.iter().find(|x| x["pane"] == pane).unwrap().clone();
     assert_eq!(row(&attached)["host"], "me@pane.example");
     assert!(row(&local)["host"].is_null());
+}
+
+#[test]
+fn relative_markdown_links_from_a_managed_remote_do_not_use_the_local_client_directory() {
+    let (r, _d) = rt_in("route-links");
+    let local_file = fake_dir().join("route-link.txt");
+    std::fs::write(&local_file, "synthetic").unwrap();
+    let s = ok(
+        &r,
+        "remote.session",
+        json!({"host": "me@route-links.example"}),
+    )["session"]
+        .clone();
+    ok(
+        &r,
+        "session.wait",
+        json!({"session":s,"contains":"[Web]","timeout_ms":10000}),
+    );
+    let at = |y| ok(&r, "session.link_at", json!({"session":s,"x":2,"y":y}));
+    let relative = at(0);
+    assert_eq!(relative["valid"], false, "{relative}");
+    assert_eq!(relative["scheme"], "file", "{relative}");
+    assert!(relative["url"].is_null(), "{relative}");
+    assert_eq!(
+        relative["reason"],
+        "relative links need a pane with a known local working directory"
+    );
+    let explicit = at(1);
+    assert_eq!(explicit["valid"], true, "{explicit}");
+    assert_eq!(explicit["url"], format!("file://{}", local_file.display()));
+    assert_eq!(at(2)["url"], "https://example.test");
 }
 
 #[path = "remote_ext/saved_host_panes.rs"]

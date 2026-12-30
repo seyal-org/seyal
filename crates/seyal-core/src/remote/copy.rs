@@ -1,4 +1,4 @@
-//! Resumable, verified file copy (REMOTE-023). Data goes to `<target>.seyal-part`; on retry the
+//! Resumable, verified file copy (REMOTE-023). Data goes to a channel-specific partial file beside the target; on retry the
 //! existing partial is checked against the source prefix hash and continued from that offset
 //! (or restarted when it does not match). The final bytes are hashed on both sides and the
 //! partial is renamed into place atomically. An existing target is never replaced unless asked.
@@ -21,7 +21,7 @@ use crate::remote::ssh::{R, SHA_CMD, Transport, ok};
 const CHUNK: usize = 4 * 1024 * 1024;
 /// Largest file one copy handles.
 pub const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
-pub const PART: &str = ".seyal-part";
+pub const PART: &str = seyal_client::channel::TRANSFER_PART_SUFFIX;
 
 /// Remote targets are constrained: absolute, no `..`, no control characters.
 pub fn check_remote_path(p: &str) -> R<()> {
@@ -440,7 +440,7 @@ mod tests {
             (true.into(), 100_000.into())
         );
         assert_eq!(std::fs::read(&dst).unwrap(), data);
-        assert!(!d.join("it's here.bin.seyal-part").exists());
+        assert!(!d.join(format!("it's here.bin{PART}")).exists());
         assert!(
             upload(&LocalTransport, &src, dst_s, &opts(None))
                 .unwrap_err()

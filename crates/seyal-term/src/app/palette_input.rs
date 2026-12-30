@@ -2,14 +2,27 @@
 //! action itself. Drawing is `popover::palette_ui` and `popover::form_ui`.
 
 use super::dispatch::Dispatch;
-use super::form::{Choice, Control, FormKey, Outcome};
+use super::form::{Choice, Control, Outcome};
 use super::form_build::{self, Context};
 use super::palette_rows::{self, SEARCH_LIMIT};
 use super::*;
 use std::sync::atomic::Ordering;
 
-/// The longest search the palette sends to the service.
-const MAX_QUERY_CHARS: usize = 200;
+/// The most of a plain search, and of any query the command search is asked about.
+const SEARCH_QUERY_CHARS: usize = 200;
+
+pub(super) fn bounded_pane_query(query: &str) -> String {
+    query
+        .chars()
+        .scan(0usize, |bytes, ch| {
+            let next = *bytes + ch.len_utf8();
+            (next <= 128).then(|| {
+                *bytes = next;
+                ch
+            })
+        })
+        .collect()
+}
 
 /// Whether a row's parameters include a saved layout to choose.
 fn names_a_layout(args: &Value) -> bool {
@@ -38,7 +51,7 @@ impl App {
 
     /// Rows only this window can run, matching `query`.
     fn local_palette_rows(&self, query: &str) -> Vec<Value> {
-        let lowered = query.to_lowercase();
+        let lowered = form::fold(query);
         let mut rows: Vec<Value> = self
             .palette_extras()
             .into_iter()
@@ -64,24 +77,31 @@ impl App {
     }
 
     fn search_page(&mut self, offset: usize) {
+        if self.scopes_search() {
+            return;
+        }
         self.palette_seq += 1;
         let seq = self.palette_seq;
         self.palette_latest.store(seq, Ordering::Release);
         // Only commands the catalogue has an entry for are listed. With nothing typed the list
         // is the primary ones; a search also finds the rest, ranked after them.
-        let visibility = if self.query.trim().is_empty() {
+        let visibility = if form::trim_spaces(&self.query).is_empty() {
             json!(["primary"])
         } else {
             json!(["primary", "advanced"])
         };
-        let browsing = self.query.trim().is_empty() && offset == 0;
+        let browsing = form::trim_spaces(&self.query).is_empty() && offset == 0;
         // A favorite that is not a primary command is not in the first page: with nothing typed,
         // the worker asks for the other catalogue rows too when a favorite is missing.
         let favorites_request = browsing.then(|| {
             json!({"query": "", "visibility": ["advanced"], "catalogued": true,
                 "context": self.palette_scope(), "limit": SEARCH_LIMIT, "brief": true})
         });
-        let request = json!({"query": self.query.trim(), "visibility": visibility,
+        let asked: String = form::trim_spaces(&self.query)
+            .chars()
+            .take(SEARCH_QUERY_CHARS)
+            .collect();
+        let request = json!({"query": asked, "visibility": visibility,
             "catalogued": true, "context": self.palette_scope(), "limit": SEARCH_LIMIT,
             "offset": offset, "brief": true});
         if self.palette_dispatch.is_none() {
@@ -106,7 +126,31 @@ impl App {
                     let favorites = worker
                         .call("settings.get", json!({"key": "palette.favorites"}))
                         .unwrap_or(Value::Null);
-                    let search = worker.call("actions.search", request).unwrap_or(Value::Null);
+                    let search = worker
+                        .call("actions.search", request.clone())
+                        .unwrap_or(Value::Null);
+                    let pane_query = request["query"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .scan(0usize, |bytes, ch| {
+                            let next = *bytes + ch.len_utf8();
+                            (next <= 128).then(|| {
+                                *bytes = next;
+                                ch
+                            })
+                        })
+                        .collect::<String>();
+                    let panes = if !pane_query.is_empty() {
+                        worker
+                            .call(
+                                "session.search",
+                                json!({"query":pane_query,"limit":8,"metadata_only":true}),
+                            )
+                            .unwrap_or(Value::Null)
+                    } else {
+                        Value::Null
+                    };
                     let wanted = palette_rows::parse_favorites(
                         favorites["value"].as_str().unwrap_or(""),
                     );
@@ -138,6 +182,7 @@ impl App {
                             Value::Null
                         },
                         "search": search,
+                        "panes": panes,
                         "favorites": favorites,
                         "favorite_rows": favorite_rows,
                         "favorite_key": worker
@@ -162,6 +207,21 @@ impl App {
 
     /// Takes in what the worker found. Replies to a search that is no longer the newest are dropped.
     pub(super) fn poll_palette(&mut self) {
+        while let Ok((seq, query, response)) = self.pane_search_rx.try_recv() {
+            if seq == self.pane_search_seq
+                && self.overlay == Overlay::Search
+                && query == bounded_pane_query(form::trim_spaces(&self.query))
+            {
+                self.pane_search_pending = false;
+                self.search_results = pane_search_results(response);
+                self.search_results
+                    .retain(|row| form::also_found(row, &query));
+                self.selected = self
+                    .selected
+                    .min(self.search_results.len().saturating_sub(1));
+                self.force_dirty = true;
+            }
+        }
         while let Ok((id, fetched)) = self.prep_rx.try_recv() {
             if self.form_prep.as_ref().is_some_and(|p| p.id == id)
                 && let Some(pending) = self.form_prep.take()
@@ -180,7 +240,9 @@ impl App {
     /// Waits (briefly) for the newest search. For tests and scripted captures, never the window.
     pub(super) fn settle_palette(&mut self) {
         let end = Instant::now() + Duration::from_secs(10);
-        while (self.palette_pending || self.form_prep.is_some()) && Instant::now() < end {
+        while (self.palette_pending || self.form_prep.is_some() || self.pane_search_pending)
+            && Instant::now() < end
+        {
             self.poll_palette();
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -194,10 +256,10 @@ impl App {
 
     fn apply_palette_reply(&mut self, offset: usize, reply: &Value) {
         // A search still in flight when a pick opened must not replace the choices.
-        if self.pick.is_some() {
+        if self.pick.is_some() || self.scopes.pilled() || self.overlay != Overlay::Palette {
             return;
         }
-        let query = self.query.trim().to_owned();
+        let query = form::trim_spaces(&self.query).to_owned();
         let mac = cfg!(target_os = "macos");
         if let Some(agents) = reply["agents"].as_array() {
             self.palette_agents = agents.clone();
@@ -240,6 +302,7 @@ impl App {
             .palette_raw
             .iter()
             .flat_map(|r| palette_rows::rows_from_search(r, mac, &claimed))
+            .filter(|row| form::also_found(row, &query))
             .collect();
         // Advanced rows fetched only because they are favorites; `arrange` lists them there.
         for extra in reply["favorite_rows"]["results"]
@@ -247,7 +310,8 @@ impl App {
             .into_iter()
             .flatten()
         {
-            for row in palette_rows::rows_from_search(extra, mac, &claimed) {
+            let found = palette_rows::rows_from_search(extra, mac, &claimed);
+            for row in found.into_iter().filter(|r| form::also_found(r, &query)) {
                 let key = palette_rows::key_of(&row);
                 if self.palette_favorites.iter().any(|f| f == key)
                     && !rows.iter().any(|r| palette_rows::key_of(r) == key)
@@ -266,6 +330,34 @@ impl App {
         if !query.is_empty() {
             rows.extend(self.local_palette_rows(&query));
         }
+        let pane_rows: Vec<Value> = if offset == 0 {
+            pane_search_results(reply["panes"].clone())
+                .into_iter()
+                .take(8)
+                .map(|pane| {
+                    let title = pane["title"].as_str().unwrap_or("Pane");
+                    let objective = pane["objective_match"].as_str();
+                    json!({
+                        "kind":"pane", "pane":pane["pane"], "session":pane["session"],
+                        "tab":pane["tab"], "workspace":pane["workspace"],
+                        "key":format!("pane:{}", pane["pane"].as_str().unwrap_or("")),
+                        "title":title, "name":title, "group":"Panes", "section":"Panes",
+                        "description":objective.unwrap_or("Open matching pane"),
+                        "objective_match":objective,
+                        "objective_historical":pane["objective_historical"],
+                        "available":true
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let no_command_matches = rows.is_empty();
+        let unique_objective = (no_command_matches
+            && pane_rows.len() == 1
+            && pane_rows[0]["objective_match"].as_str().is_some())
+        .then(|| palette_rows::key_of(&pane_rows[0]).to_owned());
+        rows.extend(pane_rows);
         // The row named by what was typed comes first; sections follow their best row.
         rows.sort_by_key(|row| super::palette::title_rank(row, &query));
         let (mut rows, empty_state) = palette_rows::arrange(
@@ -281,7 +373,7 @@ impl App {
             let section = row["section"].as_str().unwrap_or("");
             if !matches!(
                 section,
-                "Favorites" | "Recent" | "Popular" | "Advanced" | "Tabs" | "More"
+                "Favorites" | "Recent" | "Popular" | "Advanced" | "Tabs" | "Panes" | "More"
             ) {
                 row["section"] = json!(palette_rows::ACTION_SECTION);
             }
@@ -304,8 +396,18 @@ impl App {
         if left > 0 && !empty_state {
             rows.push(palette_rows::more_row(left));
         }
+        self.scopes_decorate(&mut rows);
         // A later page keeps the selection where the person was; so does a favorite toggle.
         let keep = offset > 0 && self.selected < rows.len();
+        // The same search listed again is not of the person's doing (their own `more` and
+        // favorite keys keep the row): a row it changes under Return waits (`rules`).
+        let again = offset == 0
+            && self.palette_reselect.is_none()
+            && self.scopes.listed.as_str() == self.query.as_str();
+        fn lit(rows: &[Value], at: usize) -> Option<String> {
+            rows.get(at).map(|row| palette_rows::key_of(row).to_owned())
+        }
+        let before = again.then(|| lit(&self.filtered, self.selected)).flatten();
         let reselect = self
             .palette_reselect
             .take()
@@ -315,8 +417,29 @@ impl App {
         } else if !keep {
             self.selected = palette_rows::first_selectable(&rows);
         }
+        // Nothing is picked for a search cut short, nor for one that cleaning would change.
+        if [&self.scopes.unselected, &self.scopes.untold]
+            .iter()
+            .any(|query| query.as_deref() == Some(self.query.as_str()))
+            || crate::app::text_safe::needs_clean(&self.query)
+        {
+            self.selected = rows.len();
+        }
+        self.cx
+            .quick
+            .moved
+            .by_itself(before, lit(&rows, self.selected));
         self.filtered = rows;
+        if let Some(key) = unique_objective
+            && let Some(at) = self
+                .filtered
+                .iter()
+                .position(|row| palette_rows::key_of(row) == key)
+        {
+            self.selected = at;
+        }
         self.force_dirty = true;
+        self.scopes_listed();
     }
 
     /// Adds the selected row to `palette.favorites`, or takes it out (`palette.favorite_key`).
@@ -371,6 +494,8 @@ impl App {
         self.probing = false;
         self.pending_action = None;
         self.param_fields.clear();
+        self.scopes.pills.0.clear();
+        self.scopes.held = None;
         // Whatever a search still in flight finds is no longer wanted.
         self.palette_latest.store(u64::MAX, Ordering::Release);
         self.palette_pending = false;
@@ -437,6 +562,34 @@ impl App {
         ctx
     }
 
+    /// The pane may belong to a tab other than the window's active one.
+    fn pane_move_destinations(&self, pane: &str) -> Vec<Choice> {
+        let source = self.last_layout["model"]["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|ws| ws["tabs"].as_array().into_iter().flatten())
+            .find(|tab| {
+                let mut panes = Vec::new();
+                tabstrip::collect(&tab["root"], &mut panes);
+                panes.iter().any(|id| id == pane)
+            })
+            .and_then(|tab| tab["id"].as_str());
+        let Some(source) = source else {
+            return Vec::new();
+        };
+        super::tab_jump::tabs(self, true)
+            .into_iter()
+            .filter(|tab| tab.id != source)
+            .map(|tab| {
+                let detail = tab.located();
+                let mut choice = Choice::new(tab.id, tab.title);
+                choice.detail = Some(detail);
+                choice
+            })
+            .collect()
+    }
+
     /// The full row of `name` in a `actions.search` reply (with its parameters).
     fn row_in_search(found: &Value, name: &str) -> Option<Value> {
         found["results"]
@@ -451,12 +604,33 @@ impl App {
     }
 
     pub(super) fn run_palette_entry(&mut self, index: usize) {
+        self.scopes.held = None;
         if self.pick.is_some() {
             return self.pick_choose(index);
+        }
+        if self.scopes_run_row(index) {
+            return;
         }
         let Some(row) = self.filtered.get(index).cloned() else {
             return;
         };
+        if row["kind"] == "pane" {
+            if let Some(workspace) = row["workspace"].as_str() {
+                let _ = self
+                    .rt
+                    .call("workspace.activate", json!({"workspace":workspace}));
+            }
+            if let Some(tab) = row["tab"].as_str() {
+                let _ = self.rt.call("tab.activate", json!({"tab":tab}));
+            }
+            if let Some(pane) = row["pane"].as_str() {
+                let _ = self.rt.call("pane.focus", json!({"pane":pane}));
+                self.focused = pane.to_owned();
+            }
+            self.refresh_layout();
+            self.set_overlay(Overlay::None);
+            return;
+        }
         if row["available"] == false {
             return;
         }
@@ -475,6 +649,7 @@ impl App {
     pub(super) fn open_palette_list(&mut self, prefix: &str) {
         self.query = prefix.to_owned();
         self.pending_action = None;
+        self.set_overlay(Overlay::Palette);
         self.reset_palette_items();
         if !prefix.is_empty() {
             self.filtered.retain(|action| {
@@ -484,7 +659,6 @@ impl App {
             });
         }
         self.selected = 0;
-        self.set_overlay(Overlay::Palette);
         self.force_dirty = true;
     }
 
@@ -524,8 +698,8 @@ impl App {
                 );
             }
             // Keep the public typed action discoverable while routing its required host pick
-            // through the existing Connections UI instead of exposing an incomplete form.
-            "remote.open_session" => return self.toggle_connections(),
+            // through Quick Connect instead of exposing an incomplete form.
+            "remote.open_session" => return self.cx_request(crate::app::cx::View::Quick),
             _ => {}
         }
         // A tab, agent or preset entry runs its own action at once.
@@ -678,6 +852,16 @@ impl App {
                 }
             }
         }
+        if name == "pane.move" && full["preset"]["tab"].is_null() {
+            // The current tab is never an implicit destination. A pane menu supplies its own
+            // source pane, even when another pane has focus.
+            ctx.tab = None;
+            let source = full["preset"]["pane"].as_str().or(ctx.pane.as_deref());
+            ctx.tabs = source.map_or_else(Vec::new, |pane| self.pane_move_destinations(pane));
+            if let Some(source) = source {
+                full["preset"]["pane"] = json!(source);
+            }
+        }
         let row = &full;
         let mut form = form_build::generic(row, &ctx);
         if name == "worktree.remove" {
@@ -716,8 +900,14 @@ impl App {
 
     /// Runs a validated form: the confirmation card for a destructive action, else the action.
     pub(super) fn run_form(&mut self, form: form::Form) {
+        if form.kind == form::Kind::Handover {
+            return self.review_handover(&form);
+        }
         if form.kind == form::Kind::Pods {
             return self.pods_form_run(form);
+        }
+        if matches!(form.kind, form::Kind::Forward(_)) {
+            return self.forward_form_run(form);
         }
         let (name, mut params) = if let Some(started) = agent_form::submit(&form) {
             started
@@ -768,6 +958,246 @@ impl App {
         self.set_overlay(Overlay::None);
         self.launch_action(name, params);
         self.force_dirty = true;
+    }
+
+    /// Turns the handoff form into a review card; no target-folder write occurs in this client.
+    pub(super) fn review_handover(&mut self, form: &form::Form) {
+        let values = form.values();
+        let kind = values
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let cwd = values
+            .get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let task = values.get("task").and_then(Value::as_str).unwrap_or("");
+        let notes = values.get("notes").and_then(Value::as_str).unwrap_or("");
+        if task.len() > 4096 || notes.len() > 4096 {
+            self.failed(
+                "Couldn’t review hand-off",
+                "The brief and selected content must each be at most 4096 UTF-8 bytes.",
+            );
+            return;
+        }
+        let task = form::clean_multiline(task);
+        let notes = form::clean_multiline(notes);
+        if kind.is_empty() || cwd.is_empty() || task.trim().is_empty() {
+            return;
+        }
+        let from = form
+            .preset
+            .get("from")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let mut params =
+            json!({"from":from,"new":{"kind":kind,"placement":"tab","cwd":cwd},"task":task});
+        if !notes.trim().is_empty() {
+            params["context"] = json!({"notes":notes});
+        }
+        let Some(preview_id) = form.preset.get("preview_id").and_then(Value::as_str) else {
+            self.failed(
+                "Couldn’t review hand-off",
+                "The reply preview expired. Open the form again.",
+            );
+            return;
+        };
+        let mut preview_params = params.clone();
+        preview_params["preview_id"] = json!(preview_id);
+        let preview = self.call("agent.handover.preview", preview_params);
+        if preview["bound"] != true {
+            self.failed(
+                "Couldn’t review hand-off",
+                "The source or destination changed. Open the form again.",
+            );
+            return;
+        }
+        let canonical_cwd = preview["cwd"].as_str().unwrap_or(&cwd).to_owned();
+        params["new"]["cwd"] = json!(canonical_cwd);
+        params["preview_id"] = json!(preview_id);
+        let clean_task = task.clone();
+        let clean_notes = notes.clone();
+        let mut rows = vec![
+            ("Folder".into(), canonical_cwd.clone()),
+            ("Agent kind".into(), kind.clone()),
+            ("Task brief".into(), clean_task),
+        ];
+        let reply_source = form
+            .preset
+            .get("reply_source")
+            .and_then(Value::as_str)
+            .unwrap_or("unavailable");
+        let generation = form
+            .preset
+            .get("submission_generation")
+            .and_then(Value::as_u64);
+        let reply_task = form
+            .preset
+            .get("reply_task")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        rows.push((
+            "Reply source".into(),
+            match generation {
+                Some(g) if reply_source != "unavailable" => {
+                    format!(
+                        "{} · generation {g} · {reply_task}",
+                        handoff_source_label(reply_source)
+                    )
+                }
+                _ => "Unavailable; brief entered by you".into(),
+            },
+        ));
+        rows.push((
+            "Selected content".into(),
+            if clean_notes.is_empty() {
+                "None".into()
+            } else {
+                clean_notes
+            },
+        ));
+        rows.push((
+            "Scope".into(),
+            "Only the reviewed brief and notes are sent.".into(),
+        ));
+        self.form = None;
+        self.confirm = Some(super::confirm::Confirm {
+            title: "Hand off work to another folder?".into(),
+            subject: canonical_cwd,
+            detail:
+                "Review the destination, kind, brief and selected content before creating the task."
+                    .into(),
+            agents: None,
+            action: "agent.handover".into(),
+            params,
+            label: "Hand Off".into(),
+            focus: 0,
+            remember: None,
+            dont_ask: false,
+            confirm_value: None,
+            rich: Some(super::confirm::Rich {
+                lead: "Start a new agent in this folder.".into(),
+                rows: Vec::new(),
+                note: None,
+                typed: None,
+                review: Some(super::confirm::ReviewBody {
+                    sections: rows,
+                    scroll: 0,
+                }),
+            }),
+        });
+        self.set_overlay(Overlay::Confirm);
+    }
+
+    /// Opens a bounded, person-editable brief from an exact qualified settled reply.
+    pub(super) fn open_cross_folder_handoff(&mut self, from: &str, pane: &str) {
+        let answer = self.call("agent.get", json!({"agent":from}));
+        let session = answer["session"].as_str().unwrap_or("");
+        let run_id = answer["run_id"].as_str().unwrap_or("");
+        if answer["agent"] != from
+            || answer["pane"] != pane
+            || session.is_empty()
+            || run_id.is_empty()
+        {
+            self.failed(
+                "Couldn’t hand off work",
+                "The source pane changed. Open the form again.",
+            );
+            return;
+        }
+        let preview = self.call(
+            "agent.handover.preview",
+            json!({"agent":from,"pane":pane,"session":session,"run_id":run_id}),
+        );
+        if preview["preview_id"].as_str().is_none() {
+            self.failed(
+                "Couldn’t hand off work",
+                "A person with full local access must open this hand-off preview.",
+            );
+            return;
+        }
+        let reply = preview["reply"].as_str().unwrap_or("");
+        let presets = self.call("agent.presets", json!({}));
+        let choices = presets
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|preset| {
+                let kind = preset["kind"].as_str()?;
+                let mut choice = form::Choice::new(kind, kind);
+                choice.disabled = preset["installed"] != true;
+                Some(choice)
+            })
+            .collect::<Vec<_>>();
+        if choices.is_empty() {
+            self.failed("Couldn’t hand off work", "No agent kinds are available.");
+            return;
+        }
+        let mut agent = form::Field::new("kind", "Agent kind", form::Control::Pick(choices));
+        agent.help = Some("Uses the enabled agent profile for this kind.".into());
+        let mut folder = form::Field::new("cwd", "Destination folder", form::Control::Folder);
+        folder.optional = false;
+        folder.placeholder = Some("Choose the other folder".into());
+        folder.help = Some(
+            "The receiving agent runs in this folder; nothing is written here by the form.".into(),
+        );
+        let mut task = form::Field::new(
+            "task",
+            "Brief",
+            form::Control::Multiline {
+                max_bytes: 4096,
+                rows: 3,
+            },
+        );
+        let qualified = preview["availability"] == "qualified";
+        task.text = if qualified {
+            form::clean_multiline(reply)
+        } else {
+            String::new()
+        };
+        task.help = Some(if qualified {
+            format!(
+                "Prefilled from the qualified settled {} reply, limited to 4096 UTF-8 bytes. Edit before sending.",
+                handoff_source_label(preview["reply_source"].as_str().unwrap_or("agent"))
+            )
+        } else {
+            "No qualified settled reply is available. Enter a brief to continue.".into()
+        });
+        let mut notes = form::Field::new(
+            "notes",
+            "Selected content",
+            form::Control::Multiline {
+                max_bytes: 4096,
+                rows: 3,
+            },
+        );
+        notes.optional = true;
+        notes.help = Some(
+            "Optional. Only content entered here is attached, bounded to 4096 UTF-8 bytes.".into(),
+        );
+        let mut form = form::Form::new(
+            "agent.handover",
+            "Hand Off Work…",
+            "Review Handoff",
+            vec![agent, folder, task, notes],
+        );
+        form.kind = form::Kind::Handover;
+        form.preset.insert("from".into(), json!(from));
+        form.preset
+            .insert("preview_id".into(), preview["preview_id"].clone());
+        form.preset
+            .insert("reply_source".into(), preview["reply_source"].clone());
+        form.preset
+            .insert("reply_task".into(), preview["reply_task"].clone());
+        form.preset.insert(
+            "submission_generation".into(),
+            preview["submission_generation"].clone(),
+        );
+        self.form = Some(form);
+        self.set_overlay(Overlay::Palette);
     }
 
     fn submit_form(&mut self) {
@@ -885,211 +1315,18 @@ impl App {
         }
         self.force_dirty = true;
     }
+}
 
-    /// Whether Cmd (macOS) or Ctrl (elsewhere) is held: a shortcut, never text.
-    pub(super) fn chord_held(&self) -> bool {
-        self.modifiers.super_key() || self.modifiers.control_key()
-    }
+#[path = "palette_input/form_keys.rs"]
+mod form_keys;
 
-    /// The first line of the clipboard, cleaned and bounded.
-    pub(super) fn clipboard_line(&self) -> Option<String> {
-        // Tests read a stand-in, never the person's clipboard.
-        #[cfg(test)]
-        let text = self.fake_clipboard.clone();
-        #[cfg(not(test))]
-        let text = {
-            use crate::clipboard::Clipboard;
-            crate::clipboard::RealClipboard.get_text().ok()
-        };
-        text.map(|t| form::clean_line(&t, 1024))
-            .filter(|t| !t.is_empty())
-    }
-
-    /// Feeds one key to the form. A held Cmd or Ctrl makes a shortcut: V pastes, A selects the
-    /// field, and nothing types a letter.
-    pub(super) fn form_key(&mut self, key: &WinitKey) {
-        let shift = self.modifiers.shift_key();
-        let key = if self.chord_held() {
-            match key {
-                WinitKey::Character(c) if c.eq_ignore_ascii_case("v") => {
-                    let Some(text) = self.clipboard_line() else {
-                        return;
-                    };
-                    FormKey::Paste(text)
-                }
-                WinitKey::Character(c) if c.eq_ignore_ascii_case("a") => FormKey::SelectAll,
-                WinitKey::Named(NamedKey::ArrowLeft) if cfg!(target_os = "macos") => FormKey::Home,
-                WinitKey::Named(NamedKey::ArrowRight) if cfg!(target_os = "macos") => FormKey::End,
-                _ => return,
-            }
-        } else {
-            match key {
-                WinitKey::Named(NamedKey::Escape) => FormKey::Escape,
-                WinitKey::Named(NamedKey::Enter) if self.modifiers.alt_key() => FormKey::AltEnter,
-                WinitKey::Named(NamedKey::Enter) => FormKey::Enter,
-                WinitKey::Named(NamedKey::Tab) if shift => FormKey::BackTab,
-                WinitKey::Named(NamedKey::Tab) => FormKey::Tab,
-                WinitKey::Named(NamedKey::ArrowLeft) => FormKey::Left,
-                WinitKey::Named(NamedKey::ArrowRight) => FormKey::Right,
-                WinitKey::Named(NamedKey::Home) => FormKey::Home,
-                WinitKey::Named(NamedKey::End) => FormKey::End,
-                WinitKey::Named(NamedKey::ArrowUp) => FormKey::Up,
-                WinitKey::Named(NamedKey::ArrowDown) => FormKey::Down,
-                WinitKey::Named(NamedKey::Backspace) => FormKey::Backspace,
-                WinitKey::Named(NamedKey::Space) => FormKey::Space,
-                WinitKey::Character(text) => FormKey::Text(text.to_string()),
-                _ => return,
-            }
-        };
-        let outcome = self.form.as_mut().map_or(Outcome::Nothing, |f| f.key(key));
-        self.form_outcome(outcome);
-    }
-
-    /// Text from an input method goes to the focused field.
-    pub(super) fn form_text(&mut self, text: &str) {
-        let outcome = self.form.as_mut().map_or(Outcome::Nothing, |f| {
-            f.key(FormKey::Text(form::clean_line(text, 1024)))
-        });
-        self.form_outcome(outcome);
-    }
-
-    /// Adds typed or pasted text to the palette's search: no control or direction characters, and
-    /// at most `MAX_QUERY_CHARS` in all, so a huge paste cannot become a huge search request.
-    pub(super) fn push_palette_query(&mut self, text: &str) {
-        let room = MAX_QUERY_CHARS.saturating_sub(self.query.chars().count());
-        self.query.push_str(&form::clean_line(text, room));
-    }
-
-    /// Keys while the palette list is showing. Returns after handling.
-    pub(super) fn palette_list_key(&mut self, key: &WinitKey, leader: bool) {
-        if self.pick.is_some() {
-            return self.pick_key(key, leader);
-        }
-        // While a chosen command's form loads there is no list: only Esc does anything.
-        if self.form_prep.is_some() {
-            if matches!(key, WinitKey::Named(NamedKey::Escape)) {
-                self.set_overlay(Overlay::None);
-            }
-            return;
-        }
-        if self.is_actions_key(key) {
-            self.open_row_actions();
-            return;
-        }
-        if keyboard::key_chord(key, self.modifiers).as_deref()
-            == Some(self.palette_favorite_key.as_str())
-        {
-            self.toggle_palette_favorite();
-            return;
-        }
-        if self.chord_held() {
-            // A shortcut is never text; V pastes the first line into the search.
-            if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
-                && let Some(text) = self.clipboard_line()
-            {
-                self.push_palette_query(&text);
-                self.refilter();
-            }
-            return;
-        }
-        match key {
-            WinitKey::Named(NamedKey::Escape) => {
-                self.pending_action = None;
-                self.param_fields.clear();
-                self.set_overlay(Overlay::None);
-            }
-            WinitKey::Named(NamedKey::Enter) => {
-                self.run_palette_entry(self.selected);
-            }
-            WinitKey::Named(NamedKey::ArrowDown) => {
-                self.selected = palette_rows::step_selection(&self.filtered, self.selected, 1)
-            }
-            WinitKey::Named(NamedKey::ArrowUp) => {
-                self.selected = palette_rows::step_selection(&self.filtered, self.selected, -1)
-            }
-            WinitKey::Named(NamedKey::Tab) => self.palette_tab(),
-            WinitKey::Named(NamedKey::Backspace) => {
-                self.query.pop();
-                self.refilter();
-            }
-            // The key after the leader is a shortcut of its own, never text.
-            WinitKey::Character(t) if !leader => {
-                self.push_palette_query(t);
-                self.refilter();
-            }
-            _ => {}
-        }
-    }
-
-    /// Keys for the one-line name prompt that renaming a workspace, tab or pane still uses.
-    pub(super) fn param_prompt_key(&mut self, key: &WinitKey, leader: bool) {
-        match key {
-            WinitKey::Named(NamedKey::Escape) => {
-                self.pending_action = None;
-                self.param_fields.clear();
-                self.set_overlay(Overlay::None);
-            }
-            WinitKey::Named(NamedKey::Enter) => self.accept_param_field(),
-            WinitKey::Named(NamedKey::Backspace) => {
-                self.query.pop();
-            }
-            WinitKey::Character(t) if !leader => self.push_palette_query(t),
-            _ => {}
-        }
-    }
-
-    /// A click inside the palette overlay at `pointer`; true when it hit something.
-    pub(super) fn palette_click(&mut self, width: f32, height: f32, pointer: [f32; 2]) -> bool {
-        if self.form.is_some() {
-            use super::popover::FormHit;
-            match super::popover::form_hit(self, width, height, pointer) {
-                Some(FormHit::Back) => self.form_back(),
-                Some(FormHit::Cancel) => self.form_outcome(Outcome::Cancel),
-                Some(FormHit::Run) => {
-                    let outcome = if self.form.as_mut().is_some_and(|f| f.validate()) {
-                        Outcome::Submit
-                    } else {
-                        Outcome::Changed
-                    };
-                    self.form_outcome(outcome);
-                }
-                Some(FormHit::Field(at, option)) => {
-                    if let Some(form) = self.form.as_mut() {
-                        match option {
-                            Some(o) => {
-                                form.select(at, o);
-                            }
-                            None if matches!(form.fields[at].control, Control::Toggle) => {
-                                form.toggle(at)
-                            }
-                            None => form.focus_field(at),
-                        }
-                    }
-                }
-                Some(FormHit::Choose(at)) => self.choose_folder(at),
-                Some(FormHit::Plus(at)) => {
-                    if let Some(f) = self.form.as_mut() {
-                        f.step(at, 1.0)
-                    }
-                }
-                Some(FormHit::Minus(at)) => {
-                    if let Some(f) = self.form.as_mut() {
-                        f.step(at, -1.0)
-                    }
-                }
-                None => return false,
-            }
-            self.force_dirty = true;
-            return true;
-        }
-        match super::popover::palette_hit(self, width, height, pointer) {
-            Some(super::popover::PaletteHit::Row(index)) => {
-                self.selected = index;
-                self.run_palette_entry(index);
-            }
-            None => return false,
-        }
-        self.force_dirty = true;
-        true
+fn handoff_source_label(source: &str) -> &'static str {
+    match source {
+        "result" => "agent-reported result",
+        "acp" => "settled ACP reply",
+        "hook" => "joined hook reply",
+        "transcript" => "bound transcript reply",
+        "screen" => "qualified screen reply",
+        _ => "qualified reply",
     }
 }

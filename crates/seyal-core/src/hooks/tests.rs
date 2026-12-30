@@ -183,7 +183,7 @@ fn codex_never_claims_input_or_background() {
             ..
         } | HookOut::Idle {
             background: None,
-            reply: None,
+            ..
         } | HookOut::Working
     )));
     // Claude-only events: rows for claude, none for codex.
@@ -243,8 +243,17 @@ fn a_stop_event_carries_what_the_agent_said_bounded() {
     assert_eq!(said(claude, json!({"last_assistant_message": 7})), None);
     assert_eq!(said(claude, json!({"last_assistant_message": "  "})), None);
     assert_eq!(said(claude, json!({})), None);
-    // Codex is not claimed to send it.
-    assert_eq!(said(codex, json!({"last_assistant_message": "x"})), None);
+    // Mapping extracts the field. Task delivery additionally requires the matching
+    // provider session, turn key and prompt digest.
+    assert_eq!(
+        said(codex, json!({"last_assistant_message": "x"})).as_deref(),
+        Some("x")
+    );
+    let long = "é".repeat(20_000);
+    let cut = said(codex, json!({"last_assistant_message": long})).unwrap();
+    assert!(cut.len() <= 8192 && cut.chars().all(|c| c == 'é'));
+    assert_eq!(said(codex, json!({})), None);
+    assert_eq!(said(codex, json!({"last_assistant_message": 7})), None);
 }
 
 #[test]
@@ -770,6 +779,7 @@ fn a_reinstall_under_a_smaller_profile_drops_the_event_it_no_longer_lists() {
 fn shared_profile(events: &[(&str, &str)]) -> HookProfile {
     HookProfile {
         opt_in_events: None,
+        correlation: None,
         settings: vec![".shared-agents".into(), "hooks.json".into()],
         events: events
             .iter()

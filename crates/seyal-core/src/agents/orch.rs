@@ -14,7 +14,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{manifest::redact, now_ms, req_str, sanitize};
+use super::{now_ms, req_str, sanitize};
 use crate::runtime::{CallResult, Runtime, err};
 
 pub(super) const MAX_DEPTH: usize = 3;
@@ -102,20 +102,14 @@ impl Runtime {
         let name = req_str(p, "name")?;
         self.x_guard(parent, p["holder"].as_str())?;
         self.check_spawn_limits(parent)?;
-        if self.x_team(|i| {
-            super::task_table::evict_finished(i);
-            i.tasks.len()
-        }) >= MAX_TASKS
-        {
-            return Err(err("busy", "too many delegation tasks"));
-        }
         let mut sp = json!({"name": name, "kind": p["kind"]});
-        for k in ["argv", "workspace", "role", "lifetime"] {
+        for k in ["argv", "workspace", "role", "lifetime", "cwd"] {
             if !p[k].is_null() {
                 sp[k] = p[k].clone();
             }
         }
         let req = json!({"task": p["prompt"], "from": parent, "holder": p["holder"], "new": sp,
+            "access":p["access"],"worktree":p["worktree"],"share":p["share"],
             "delivery_timeout_secs": super::READY_TIMEOUT_MS / 1000});
         let launch_started = Instant::now();
         let started = self.start_task(&req, super::task_shape::Shape::Delegate)?;
@@ -128,7 +122,7 @@ impl Runtime {
             "agent.delegated",
             json!({"task": id, "parent": parent, "child": name}),
         );
-        let submitted = if p["prompt"].is_string() {
+        let submitted = if p["prompt"].as_str().is_some_and(|s| !s.trim().is_empty()) {
             let end = Instant::now() + Duration::from_millis(super::READY_TIMEOUT_MS + 2_000);
             let session = self.get(&child_session)?;
             loop {
@@ -137,7 +131,13 @@ impl Runtime {
                     .unwrap_or_default();
                 match delivery.as_str() {
                     "delivered" => break Some(true),
-                    "undelivered" | "refused" | "agent_gone" | "timed_out" | "person_draft" => {
+                    "undelivered"
+                    | "refused"
+                    | "agent_gone"
+                    | "timed_out"
+                    | "person_draft"
+                    | "target_scope_changed"
+                    | "not_sent" => {
                         break Some(false);
                     }
                     _ => {}
@@ -152,7 +152,7 @@ impl Runtime {
                             && !super::task::is_terminal(&t.status)
                             && t.delivery != "delivered"
                         {
-                            t.status = "running".into();
+                            t.status = "undelivered".into();
                             t.delivery = "refused".into();
                         }
                     });
@@ -187,6 +187,8 @@ impl Runtime {
                         t.child.clone(),
                         t.parent_session.clone(),
                         t.child_session.clone(),
+                        t.ext.as_ref().and_then(|e| e.run_id.clone()),
+                        t.ext.as_ref().and_then(|e| e.submission),
                         t.status.clone(),
                         t.result.clone(),
                         t.depth,
@@ -195,10 +197,33 @@ impl Runtime {
                 })
             })
             .ok_or_else(|| err("not_found", format!("no task {id}")))?;
-        let (parent, child, parent_session, child_session, mut status, result, depth, created) = t;
+        let (
+            parent,
+            child,
+            parent_session,
+            child_session,
+            task_run,
+            task_submission,
+            mut status,
+            result,
+            depth,
+            created,
+        ) = t;
+        let result = result.map(|(text, at)| (self.scrub_text(&text), at));
         let child_state = self.x_state_in_session(&child, Some(&child_session)).ok();
         let parent_state = self.x_state_in_session(&parent, Some(&parent_session)).ok();
-        if status == "running"
+        let exact_child = self.agents.locked().get(&child).is_some_and(|agent| {
+            agent.session == child_session
+                && task_run.as_ref().is_none_or(|run| &agent.run.id == run)
+                && task_submission
+                    .is_none_or(|generation| agent.submission_generation == generation)
+        });
+        let pending_settlement = result.is_some() && status != "done";
+        if result.is_some() && matches!(status.as_str(), "running" | "done") {
+            status = "result_ready".into();
+        } else if result.is_none()
+            && exact_child
+            && matches!(status.as_str(), "running" | "orphaned")
             && child_state
                 .as_ref()
                 .is_some_and(|(v, _)| crate::agents::ended(v))
@@ -213,14 +238,14 @@ impl Runtime {
                 let text = v["text"].as_str().unwrap_or("");
                 let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
                 let tail = tail[tail.len().saturating_sub(10)..].join("\n");
-                redact(&tail).0
+                self.scrub_text(&tail)
             })
         });
         Ok(
             json!({"task": id, "parent": parent, "child": child, "depth": depth, "status": status, "age_ms": now_ms().saturating_sub(created),
             "child_state": child_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
             "parent_state": parent_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
-            "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "untrusted": true, "at_ms": at})),
+            "result_pending_settlement":pending_settlement, "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "untrusted": true, "at_ms": at})),
             "observed_evidence": {"screen_tail": evidence, "source": "observed"},
             "note": "the child finishing never marks the parent or the objective done"}),
         )
@@ -229,8 +254,11 @@ impl Runtime {
     fn x_delegation_result(self: &Arc<Self>, p: &Value) -> CallResult {
         let id = req_str(p, "task")?;
         let token = req_str(p, "token")?;
-        let text = sanitize(req_str(p, "result")?, 8192, true);
-        let (parent, child, parent_session, child_session) = self
+        let text = sanitize(&self.scrub_text(req_str(p, "result")?), 8192, true);
+        if text.trim().is_empty() {
+            return Err(err("invalid_params", "empty result"));
+        }
+        let (parent, child, parent_session, child_session, task_run, task_submission) = self
             .x_team(|i| {
                 i.tasks.get(id).map(|t| {
                     (
@@ -238,6 +266,8 @@ impl Runtime {
                         t.child.clone(),
                         t.parent_session.clone(),
                         t.child_session.clone(),
+                        t.ext.as_ref().and_then(|e| e.run_id.clone()),
+                        t.ext.as_ref().and_then(|e| e.submission),
                     )
                 })
             })
@@ -248,30 +278,80 @@ impl Runtime {
                 .get(&child)
                 .is_some_and(|per| per.session == sid && super::token_matches(&per.token, token))
         });
+        let mut agents = self.agents.locked();
+        let valid_run = agents.get(&child).is_some_and(|a| {
+            a.session == child_session
+                && task_run.as_ref().is_none_or(|run| &a.run.id == run)
+                && task_submission.is_none_or(|generation| a.submission_generation == generation)
+        });
         if sid != child_session || !valid_token {
             return Err(err(
                 "bad_token",
-                "token does not belong to the child of this task",
+                format!(
+                    "token does not belong to the current child of this task (session_match={}, token_match={valid_token})",
+                    sid == child_session
+                ),
             ));
         }
+        if !valid_run {
+            return Err(err(
+                "stale_submission",
+                "task result is not from the task's current run and submitted turn",
+            ));
+        }
+        let mut ignored_reason = "already_reported";
         // One result per task: a second report for the same submission is ignored and logged.
         let first = self.x_team(|i| match i.tasks.get_mut(id) {
-            Some(t) if t.result.is_none() => {
+            Some(t) if t.ext.as_ref().is_some_and(|e| e.inference_claimed) => {
+                ignored_reason = "already_settling";
+                false
+            }
+            Some(t)
+                if t.result.is_none()
+                    && !(t.kind == "delegate" && t.delivery == "none")
+                    && (task_submission.is_none() || t.delivery != "delivered") =>
+            {
+                ignored_reason = "not_delivered";
+                false
+            }
+            Some(t)
+                if t.result.is_none()
+                    && !super::task::is_terminal(&t.status)
+                    && !matches!(
+                        t.status.as_str(),
+                        "cancel_requested" | "closed" | "parent_closed"
+                    ) =>
+            {
                 t.result = Some((text.clone(), now_ms()));
-                // A cancel that was asked for is never undone by the report. A task of its own
-                // is confirmed by its driver; a handover or delegation has none, so the report
-                // (its agent finished) is the confirmation.
-                if t.status == "running" {
-                    t.status = "result_ready".into();
-                } else if t.status == "cancel_requested" && t.kind != "task" {
-                    t.status = "cancelled".into();
+                // A delegation without a prompt has no turn to settle. Every submitted
+                // turn stays live until the same driver's settlement is observed.
+                if t.kind == "delegate" && t.delivery == "none" {
+                    t.status = "done".into();
+                    if let Some(e) = t.ext.as_mut() {
+                        e.finished = true;
+                    }
                 }
-                // Until the notice below is delivered, this row is the only copy.
-                i.unread_results.insert(id.to_string());
                 true
             }
             _ => false,
         });
+        if first
+            && task_submission.is_some()
+            && let Some(ag) = agents.get_mut(&child)
+        {
+            ag.turn_record.note_result_activity();
+        }
+        drop(agents);
+        if first && let Err(error) = self.persist_task_checked(id) {
+            return Ok(json!({
+                "task": id,
+                "delivered": Value::Null,
+                "accepted": true,
+                "source": "claimed",
+                "persisted": false,
+                "notification": {"outcome":"not_attempted", "reason":"result_persistence_uncertain", "detail":error.to_string()}
+            }));
+        }
         if !first {
             self.x_team(|i| {
                 if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
@@ -280,17 +360,38 @@ impl Runtime {
             });
             self.emit(
                 "agent.result_ignored",
-                json!({"task": id, "child": child, "reason": "already_reported"}),
+                json!({"task": id, "child": child, "reason": ignored_reason}),
             );
             return Ok(
-                json!({"task": id, "delivered": Value::Null, "accepted": false, "reason": "already_reported", "source": "claimed"}),
+                json!({"task": id, "delivered": Value::Null, "accepted": false, "reason": ignored_reason, "source": "claimed", "notification":{"outcome":"not_attempted","reason":"duplicate_result"}}),
             );
         }
-        // Return through authorized mail: the child must be allowed to write to its parent. The
-        // result is already recorded above (result_ready) and readable via agent.await, so a failed
-        // back-channel notice (e.g. the parent was closed or replaced) is reported truthfully rather
-        // than as an error that would wrongly imply the result was not accepted.
-        match self.mail_deliver(super::workflow::Outgoing {
+        let durable =
+            self.task_store_required && self.owns_state_dir() && self.tasks_file().is_some();
+        if parent == "client" && parent_session.is_empty() {
+            return Ok(
+                json!({"task":id,"delivered":Value::Null,"accepted":true,"source":"claimed","persisted":durable,
+                "persistence":if durable {"durable"} else {"memory_only"},
+                "notification":{"outcome":"not_attempted","reason":"local_owner_uses_agent_await"}}),
+            );
+        }
+        let parent_outcome = {
+            let current = self.agents.locked();
+            match current.get(&parent) {
+                None => Some("parent_unavailable"),
+                Some(agent) if agent.session != parent_session => Some("parent_session_changed"),
+                Some(_) => None,
+            }
+        };
+        if let Some(reason) = parent_outcome {
+            return Ok(
+                json!({"task":id,"delivered":Value::Null,"accepted":true,"source":"claimed","persisted":durable,
+                "persistence":if durable {"durable"} else {"memory_only"},
+                "notification":{"outcome":"unavailable","reason":reason}}),
+            );
+        }
+        // Return through authorized mail: the child must be allowed to write to its parent.
+        let mail = self.mail_deliver(super::workflow::Outgoing {
             to: &parent,
             expected_session: Some(&parent_session),
             from: &child,
@@ -299,43 +400,19 @@ impl Runtime {
             thread: id,
             subject: "delegation result",
             body: &text,
-        }) {
-            Ok(mail) => {
-                self.x_team(|i| i.unread_results.remove(id));
-                Ok(json!({"task": id, "accepted": true, "delivered": mail, "source": "claimed"}))
-            }
-            Err(e) => {
-                self.emit(
-                    "agent.result_notice_failed",
-                    json!({"task": id, "child": child, "reason": e.code}),
-                );
-                Ok(
-                    json!({"task": id, "accepted": true, "delivered": Value::Null, "notify_error": e.code, "source": "claimed",
-                    "note": "the result was recorded (read it with agent.await); the parent could not be notified"}),
-                )
-            }
-        }
-    }
-
-    /// A reply that carried a task's result to anyone but the agent that produced it: it was
-    /// read, so its row may be reclaimed like any other.
-    pub(crate) fn note_results_read(&self, reply: &Value) {
-        let reader = self.caller_agent().map(|c| c.name);
-        let rows = reply["done"]
-            .as_array()
-            .or_else(|| reply.as_array())
-            .map_or(std::slice::from_ref(reply), Vec::as_slice);
-        self.x_team(|i| {
-            for row in rows.iter().filter(|r| !r["result"].is_null()) {
-                if let Some(id) = row["task"].as_str()
-                    && i.tasks
-                        .get(id)
-                        .is_some_and(|t| reader.as_deref() != Some(t.child.as_str()))
-                {
-                    i.unread_results.remove(id);
-                }
-            }
         });
+        match mail {
+            Ok(mail) => Ok(
+                json!({"task": id, "delivered": mail, "accepted":true,"source":"claimed","persisted":durable,
+                "persistence":if durable {"durable"} else {"memory_only"},
+                "notification":{"outcome":"sent"}}),
+            ),
+            Err(error) => Ok(
+                json!({"task": id, "delivered": Value::Null, "accepted":true,"source":"claimed","persisted":durable,
+                "persistence":if durable {"durable"} else {"memory_only"},
+                "notification":{"outcome":"unavailable","reason":error.code,"detail":error.message}}),
+            ),
+        }
     }
 
     fn x_children(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -464,10 +541,16 @@ impl Runtime {
         .into_iter()
         .map(|k| (k, vec![]))
         .collect();
+        let mut authorized = BTreeMap::new();
         for n in &names {
             let Ok((v, sid)) = self.x_state(n) else {
                 continue;
             };
+            let Some(run_id) = v["run_id"].as_str().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            let pane = v["pane"].as_str().map(str::to_owned);
+            authorized.insert(n.clone(), (sid.clone(), run_id.to_owned(), pane));
             let state = v["state"].as_str().unwrap_or("unknown");
             let (unread, settled, snooze, alias) = self.x_per(n, &sid, |per| {
                 (
@@ -496,9 +579,27 @@ impl Runtime {
                 list.push(item);
             }
         }
-        Ok(
-            json!({"groups": g, "note": "group comes from observed state plus human actions; unread is separate and never implies the work was accepted"}),
-        )
+        let mail = {
+            let agents = self.agents.locked();
+            self.packs
+                .inbox_items(self)
+                .into_iter()
+                .filter_map(|e| {
+                    let (session, run_id, pane) = authorized.get(&e.id)?;
+                    let current = agents.get(&e.id)?;
+                    if current.session != *session
+                        || current.run.id != *run_id
+                        || current.pane != *pane
+                    {
+                        return None;
+                    }
+                    Some(json!({"key": e.key, "agent": e.id, "pane": pane,
+                        "unread": e.title, "at_ms": e.at_ms}))
+                })
+                .collect::<Vec<_>>()
+        };
+        Ok(json!({"groups": g, "mail": mail,
+            "note": "group comes from observed state plus human actions; unread is separate and never implies the work was accepted; mail entries contain metadata only"}))
     }
 
     fn x_settle(self: &Arc<Self>, p: &Value, settle: bool) -> CallResult {
@@ -537,97 +638,5 @@ impl Runtime {
         let until = (ms > 0).then(|| now_ms() + ms);
         self.x_per(name, &sid, |per| per.snoozed_until = until);
         Ok(json!({"agent": name, "snoozed_until_ms": until}))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A notice that cannot be delivered leaves the result recorded and marked as not had; an
-    /// await by anyone but its author is the reading of it.
-    #[test]
-    fn a_result_whose_notice_failed_is_marked_until_the_parent_reads_it() {
-        let rt = Runtime::new();
-        for name in ["boss", "w"] {
-            rt.call(
-                "agent.start",
-                json!({"name": name, "kind": "fake", "argv": ["sleep", "60"], "placement": "tab"}),
-            )
-            .unwrap();
-        }
-        for _ in 0..64 {
-            rt.call("agent.mail_send", json!({"to": "boss", "body": "x"}))
-                .unwrap();
-        }
-        let task = rt
-            .call(
-                "agent.handover",
-                json!({"from": "boss", "to": "w", "task": "look"}),
-            )
-            .unwrap()["task"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let sid = rt.x_session("w").unwrap();
-        rt.x_per("w", &sid, |per| per.token = "syt_test".into());
-        let reply = rt
-            .call(
-                "agent.delegation_result",
-                json!({"task": task, "token": "syt_test", "result": "R"}),
-            )
-            .unwrap();
-        assert_eq!(reply["notify_error"], "mailbox_full", "{reply}");
-        let unread = || rt.x_team(|i| i.unread_results.contains(&task));
-        assert!(unread());
-        let got = rt
-            .call("agent.await", json!({"tasks": [task], "timeout_ms": 100}))
-            .unwrap();
-        assert_eq!(got["done"][0]["result"]["text"], "R", "{got}");
-        assert!(!unread());
-    }
-
-    /// A report that arrives after a cancel was asked for is recorded, and the task still ends
-    /// cancelled, never done.
-    #[test]
-    fn a_late_report_does_not_undo_a_cancel() {
-        let rt = Runtime::new();
-        for name in ["boss", "w"] {
-            rt.call(
-                "agent.start",
-                json!({"name": name, "kind": "fake", "argv": ["sleep", "60"], "placement": "tab"}),
-            )
-            .unwrap();
-        }
-        let sid = rt.x_session("w").unwrap();
-        for kind in ["task", "handover"] {
-            let task = rt
-                .call(
-                    "agent.handover",
-                    json!({"from": "boss", "to": "w", "task": kind}),
-                )
-                .unwrap()["task"]
-                .as_str()
-                .unwrap()
-                .to_string();
-            rt.x_team(|i| {
-                let t = i.tasks.get_mut(&task).unwrap();
-                t.kind = kind;
-                t.status = "cancel_requested".into();
-            });
-            rt.x_per("w", &sid, |per| per.token = "syt_test".into());
-            rt.call(
-                "agent.delegation_result",
-                json!({"task": task, "token": "syt_test", "result": "R"}),
-            )
-            .unwrap();
-            let status = rt.x_team(|i| i.tasks[&task].status.clone());
-            let want = if kind == "task" {
-                "cancel_requested"
-            } else {
-                "cancelled"
-            };
-            assert!(status == want || status == "cancelled", "{kind}: {status}");
-        }
     }
 }

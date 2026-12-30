@@ -34,6 +34,7 @@ pub(crate) fn target_param(method: &str) -> Option<&'static str> {
         "agent.wait" => Some("agents"),
         "agent.handover" | "agent.task" => Some("to"),
         "agent.await" => Some("tasks"),
+        "agent.mail_read" | "agent.mail_ack" => Some("agent"),
         "agent.task_cancel" => Some("task"),
         _ => ON_DESCENDANT
             .iter()
@@ -50,6 +51,9 @@ pub(crate) fn decided_by_spawn(method: &str) -> bool {
             | "agent.handover"
             | "agent.task"
             | "agent.await"
+            | "agent.reply"
+            | "agent.mail_read"
+            | "agent.mail_ack"
             | "agent.task_cancel"
             | "agent.guide"
             | "agent.handovers"
@@ -96,7 +100,20 @@ impl Runtime {
         };
         match method {
             "agent.guide" => Some(Ok(())),
-            "agent.await" | "agent.task_cancel" => {
+            "agent.mail_read" | "agent.mail_ack" => {
+                let named = params["agent"].as_str();
+                let live = self.agents.locked().get(&me).is_some_and(|agent| {
+                    agent.session == session && agent.pane.as_deref() == Some(pane)
+                });
+                if named == Some(me.as_str()) && live {
+                    Some(Ok(()))
+                } else {
+                    denied(format!(
+                        "{method}: an agent pane may access only its own mailbox"
+                    ))
+                }
+            }
+            "agent.await" | "agent.reply" | "agent.task_cancel" => {
                 let ids: Vec<String> = match method {
                     "agent.await" => params["tasks"]
                         .as_array()
@@ -106,6 +123,11 @@ impl Runtime {
                                 .collect()
                         })
                         .unwrap_or_default(),
+                    "agent.reply" => params["task"]
+                        .as_str()
+                        .map(String::from)
+                        .into_iter()
+                        .collect(),
                     _ => params["task"]
                         .as_str()
                         .map(String::from)
@@ -166,10 +188,11 @@ impl Runtime {
                             "{method}: a tool in a pane may hand over to its own agent's descendants only"
                         ));
                     }
-                    if params["context"]["files"]
-                        .as_array()
-                        .is_some_and(|a| !a.is_empty())
-                        || !params["context"]["git"].is_null()
+                    if method != "agent.task"
+                        && (params["context"]["files"]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty())
+                            || !params["context"]["git"].is_null())
                     {
                         return denied(format!(
                             "{method}: a pane token cannot attach files or repository context"

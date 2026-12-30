@@ -245,11 +245,16 @@ fn a_command_chord_never_types_its_letter_into_the_word_field() {
 }
 
 #[test]
-fn pasted_text_is_one_bounded_line_without_control_or_bidi_characters() {
+fn pasted_text_is_taken_as_it_is_or_not_at_all_and_bounded() {
     let mut app = app();
     app.open_confirm("privacy.delete", json!({"what":["history"]}));
     let card = app.confirm.as_mut().expect("card");
-    card.type_text(&format!("de\u{202e}le\u{200b}te\u{7}{}", "x".repeat(200)));
+    // Nothing that would have to be changed is taken at all.
+    let _ = card.type_text("de\u{202e}le\u{200b}te\u{7}");
+    let _ = card.type_text("delete\nmore");
+    let _ = card.type_text("delete");
+    // What does not fit is not cut to fit.
+    let _ = card.type_text(&"x".repeat(200));
     let typed = card
         .rich
         .as_ref()
@@ -257,9 +262,7 @@ fn pasted_text_is_one_bounded_line_without_control_or_bidi_characters() {
         .typed
         .as_ref()
         .expect("typed");
-    assert!(typed.input.starts_with("delete"));
-    assert_eq!(typed.input.chars().count(), 64, "bounded");
-    assert!(!typed.input.contains(['\u{202e}', '\u{200b}', '\u{7}']));
+    assert_eq!(typed.input, "delete");
 }
 
 #[test]
@@ -269,6 +272,8 @@ fn deleting_every_kind_of_data_lists_every_kind_core_declares() {
     let entry = app.action_entry("privacy.delete");
     let kinds = confirm_generic::declared_kinds(entry.as_ref(), "what");
     assert_eq!(kinds.len(), 12, "Core declares twelve kinds: {kinds:?}");
+    // Run deletion requires its own preview and digest. It is never a generic checkbox.
+    assert!(!kinds.iter().any(|kind| kind == "runs"));
     app.open_confirm("privacy.delete", json!({"what": kinds}));
     let rich = app
         .confirm
@@ -339,6 +344,26 @@ fn history_clear_and_discard_are_answered_with_the_word_core_checks() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn a_direct_core_stop_confirmation_preserves_its_action_and_options() {
+    let mut app = app();
+    let params = json!({
+        "if_idle": true,
+        "discard": true,
+        "restore": false,
+        "restart": true
+    });
+    app.open_generic_confirm("core.stop", params.clone());
+    let card = app.confirm.as_ref().expect("stop card");
+    assert_eq!(card.action, "core.stop");
+    let accepted = card.accepted_params();
+    assert_eq!(accepted["if_idle"], params["if_idle"]);
+    assert_eq!(accepted["discard"], params["discard"]);
+    assert_eq!(accepted["restore"], params["restore"]);
+    assert_eq!(accepted["restart"], params["restart"]);
+    assert_eq!(accepted["confirm"], "discard");
 }
 
 #[test]
@@ -525,6 +550,24 @@ fn quit_and_end_all_with_nothing_running_ends_the_shells_without_asking() {
     );
 }
 
+#[test]
+fn quit_and_end_all_confirms_when_running_state_cannot_be_read() {
+    let mut app = app();
+    app.fail_running_read = true;
+    app.request_end_all();
+    assert!(
+        app.overlay == Overlay::Confirm,
+        "unreadable state gets a card"
+    );
+    assert_eq!(
+        app.confirm.as_ref().map(|card| card.action.as_str()),
+        Some("app.quit_all"),
+        "the Core stop card accepts through the window quit action"
+    );
+    key(&mut app, WinitKey::Named(NamedKey::Escape));
+    assert!(app.confirm.is_none(), "cancel closes the fallback card");
+}
+
 const HOSTILE: &str = "a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{2028}f\u{180e}g\u{e0001}h\u{206a}i\u{7}j\
      k\u{e0048}\u{e0049}\u{e0044}\u{e0044}\u{e0045}\u{e004e}\u{e007f}";
 
@@ -677,10 +720,12 @@ fn hostile_names_reach_no_card_strip_toast_pane_name_or_accessible_node() {
 }
 
 #[test]
-fn committed_composed_text_goes_into_the_word_field_cleaned_and_bounded() {
+fn committed_composed_text_goes_into_the_word_field_as_it_is_and_bounded() {
     let mut app = app();
     app.open_confirm("privacy.delete", json!({"what":["history"]}));
-    app.ime_commit(format!("del\u{202e}ete{}", "x".repeat(100)));
+    app.ime_commit("del\u{202e}ete".into());
+    app.ime_commit("delete".into());
+    app.ime_commit("x".repeat(100));
     let typed = app
         .confirm
         .as_ref()
@@ -691,8 +736,7 @@ fn committed_composed_text_goes_into_the_word_field_cleaned_and_bounded() {
         .typed
         .clone()
         .expect("typed");
-    assert!(typed.input.starts_with("delete"));
-    assert_eq!(typed.input.chars().count(), 64);
+    assert_eq!(typed.input, "delete");
 }
 
 #[test]

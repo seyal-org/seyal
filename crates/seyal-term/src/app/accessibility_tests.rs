@@ -1199,3 +1199,47 @@ fn view_activity_is_an_accessible_action_when_the_link_is_visible() {
     );
     assert_eq!(ids.navigation_target(node), None);
 }
+
+fn heard(form: &crate::app::form::Form) -> String {
+    let nodes = overlay_nodes(AccessibleOverlay::Form(form));
+    let said = nodes.iter().flat_map(|(_, n)| [n.label(), n.description()]);
+    said.flatten().collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn the_line_under_a_forwards_sentence_is_spoken() {
+    use crate::app::cx::forward_form;
+    let new = forward_form::new_form("h1", "orders-db");
+    let said = heard(&new);
+    assert!(
+        said.contains(&forward_form::help("local", "orders-db")),
+        "{said}"
+    );
+    let rules = serde_json::json!([{"rule_id": "r1", "kind": "local", "listen_port": 8080,
+        "target_host": "127.0.0.1", "target_port": 80, "expose": true, "state": "closed"}]);
+    let rows = crate::app::connections_forwards::parse_rows(&rules, &serde_json::json!([]));
+    let edit = forward_form::edit("h1", "orders-db", &rows[0]).unwrap();
+    let said = heard(&edit);
+    assert!(said.contains("Saved for all interfaces"), "{said}");
+}
+
+#[test]
+fn what_a_form_draws_beside_its_fields_is_spoken() {
+    use crate::app::form::{Choice, Control, Field, Form};
+    let mut choice = Choice::new("tab", "New tab");
+    choice.detail = Some("Opens beside your other tabs.".into());
+    let fields = vec![
+        Field::new("where", "Where", Control::Choice(vec![choice])),
+        Field::new("key", "Key", Control::Pick(Vec::new())),
+    ];
+    let mut form = Form::new("x.y", "Forward", "Open", fields);
+    form.description = Some("The port closes with the pane.".into());
+    let said = heard(&form);
+    for drawn in [
+        "The port closes with the pane.",
+        "Opens beside your other tabs.",
+        "Nothing to choose from.",
+    ] {
+        assert!(said.contains(drawn), "{drawn}: {said}");
+    }
+}

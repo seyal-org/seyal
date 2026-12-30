@@ -11,7 +11,15 @@ For a vulnerability, use the [private reporting instructions](https://github.com
 
 ## Local data and privacy
 
-The default runtime state directory is `~/.local/state/seyal-next`. The default configuration file is `~/.config/seyal/config.toml`. The app collects no telemetry or analytics and makes no background network calls except the update check, which runs only when you ask for it or turn on `update.auto_check` (off by default; then at most once a day at startup). It is one HTTPS GET with a generic User-Agent and no other identifier. The website has its own privacy page, `/privacy/`, which says separately from the app whether and how the website counts visits. A window update check uses `update.release_source` or the project’s GitHub address. A CLI check uses the built-in GitHub address unless you pass a `source` argument. See [Update Seyal](/help/updates/). Commands, agents, plugins, hooks, browser sessions, and configured integrations can make network requests. See the [security and data reference](https://github.com/seyal-org/seyal/blob/main/docs/security.md).
+The default runtime state directory is `~/.local/state/seyal-next`. The default configuration file is `~/.config/seyal/config.toml`.
+
+On builds with [channel isolation](/start/install/#run-channels-side-by-side), Beta uses
+`~/.local/state/seyal-beta-next` and `~/.config/seyal-beta/config.toml`. Dev uses
+`~/.local/state/seyal-dev-next` and `~/.config/seyal-dev/config.toml`. On macOS, each
+channel’s default socket is at `~/Library/Application Support/<channel>/core.sock`,
+with `seyal`, `seyal-beta` or `seyal-dev` as the directory name.
+
+The app collects no telemetry or analytics and makes no background network calls except the update check, which runs only when you ask for it or turn on `update.auto_check` (off by default; then at most once a day at startup). It is one HTTPS GET with a generic User-Agent and no other identifier. The website has its own privacy page, `/privacy/`, which says separately from the app whether and how the website counts visits. A window update check uses `update.release_source` or the project’s GitHub address. A CLI check uses the built-in GitHub address unless you pass a `source` argument. See [Update Seyal](/help/updates/). Commands, agents, plugins, hooks, browser sessions, and configured integrations can make network requests. See the [security and data reference](https://github.com/seyal-org/seyal/blob/main/docs/security.md).
 
 Check [troubleshooting](/help/troubleshooting/) and [updates](/help/updates/) for recovery steps.
 
@@ -19,4 +27,6 @@ Check [troubleshooting](/help/troubleshooting/) and [updates](/help/updates/) fo
 
 **Not in release 2026.12.16:** The diagnostics report returned inline lists only the settings you changed and shortens long lists and values, marking each cut. `diagnostics.bundle` with an absolute `path` and `confirm: true` writes the full report to that file instead.
 
-**Not in release 2026.12.16:** Saved terminal history is off by default. When enabled, it keeps bounded, redacted logical lines from scrollback and screen; soft-wrapped display rows are joined before secret masking. `privacy.delete` removes saved history and suppresses automatic saves for sessions that already existed at deletion time, including across a live service handoff. A deliberate `history.save` can create a new snapshot for that session.
+**Not in release 2026.12.16:** Saved terminal history is off by default. When enabled, it keeps bounded, redacted logical lines from scrollback and screen; soft-wrapped display rows are joined before secret masking. `privacy.delete` removes saved history and suppresses automatic saves for sessions that already existed at deletion time, including across a live service handoff. `history.clear` does the same for the sessions it names, and **Reconnect** shows none of their lines. A deliberate `history.save` can create a new snapshot for such a session, holding what is on its screen. A snapshot holds only the session's own lines, not old output put there by **Reconnect** or `history.restore` from another session.
+
+The service tracks up to 4,096 separate ranges of consecutive session IDs cleared individually. A clear that would need another range returns `too_large` and leaves the session’s saved history available. (**Not in release 2026.12.16**)

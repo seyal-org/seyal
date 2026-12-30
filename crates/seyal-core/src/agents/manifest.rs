@@ -12,6 +12,14 @@ use serde_json::{Value, json};
 
 use super::{now_ms, sha_hex};
 
+mod active_marker;
+mod cursor_detection;
+pub(crate) use active_marker::ActiveMarker;
+pub use cursor_detection::Detection;
+#[cfg(test)]
+#[path = "manifest/cursor_detection_tests.rs"]
+mod cursor_detection_tests;
+
 const MAX_KINDS: usize = 64;
 const MAX_RULES: usize = 64;
 const MAX_STR: usize = 256;
@@ -26,12 +34,13 @@ const MAX_TAIL: usize = 200;
 pub const GENERIC: &str = "generic";
 
 mod input;
+mod painted_suggestion;
 pub use input::{Draft, InputProfile, cursor_line, input_line, read_draft};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub id: String,
-    /// blocked | working | idle
+    /// blocked | working | idle | failed (live composer only)
     pub state: String,
     /// Every string must appear (lower-case compare) in the tail. May be empty when `last_line`
     /// is not.
@@ -59,6 +68,9 @@ pub struct Rule {
     /// Declare `input` for a question that is safe to answer with text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<HookWait>,
+    /// Optional user-facing reason for a blocked screen. Errors use the observed banner text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 impl Rule {
     /// Digest of everything that decides what the rule matches and types; a user rule or grant is
@@ -91,7 +103,7 @@ fn conf_default() -> String {
     "medium".into()
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Perm {
     pub name: String,
     #[serde(default)]
@@ -161,6 +173,21 @@ pub struct HookRule {
     pub out: HookOut,
 }
 
+/// Data-only fields used to join a provider's submit and stop notifications to one Core task.
+/// The hook process hashes `prompt_field` before it crosses the Core boundary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookCorrelation {
+    pub submit_event: String,
+    pub stop_event: String,
+    pub session_field: String,
+    pub submit_key_field: String,
+    pub prompt_field: String,
+    pub reply_field: String,
+    /// Known provider-added prompt wrapper to remove before digesting; unknown shapes fail closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_envelope: Option<String>,
+}
+
 /// How an agent kind reports through its own hooks: where its settings file is (path components
 /// under the home directory), which events get a hook, and how an event's JSON maps to a state.
 /// An event with no rule changes nothing. A kind with no profile has no hook installer.
@@ -178,6 +205,9 @@ pub struct HookProfile {
     /// call). `None` keeps the documented default, `OPT_IN_DEFAULT`; `[]` makes none opt-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opt_in_events: Option<Vec<String>>,
+    /// Optional provider-neutral, data-only submit/stop correlation declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation: Option<HookCorrelation>,
 }
 
 /// The opt-in events of a profile that names none.
@@ -231,6 +261,14 @@ pub struct TranscriptText {
     pub field: String,
 }
 
+/// Optional exact turn identity carried on transcript lines. A reply can be inferred only when
+/// the line's provider session and turn key equal an independently accepted HookJoin identity.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptReplyProfile {
+    pub session_path: Vec<String>,
+    pub turn_path: Vec<String>,
+}
+
 /// How `thread.transcript` reads one provider's transcript file. `roots` are the only directories
 /// a reported transcript path may lie under (`~` is the home directory). Nothing is read for a
 /// kind that has no profile.
@@ -239,6 +277,8 @@ pub struct TranscriptProfile {
     pub roots: Vec<String>,
     pub select: TranscriptSelect,
     pub text: TranscriptText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<TranscriptReplyProfile>,
 }
 
 /// Where a kind reads instructions: `skill_dir` (a folder holding `SKILL.md`) or `managed_block`
@@ -313,6 +353,9 @@ pub struct KindManifest {
     /// How the older `integration.hook_install` installs this kind's hooks; `None` means it does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_hooks: Option<LegacyHooks>,
+    /// Explicit opt-in to the private cooperative screen-reply frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_reply: Option<ScreenReplyProfile>,
     /// Where this kind's transcript may be read from and which lines are assistant text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptProfile>,
@@ -328,6 +371,12 @@ pub struct KindManifest {
     /// `None` for an entry written as JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<super::profile::ProfileMeta>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenReplyProfile {
+    pub protocol: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -487,9 +536,29 @@ impl Manifest {
             }
             for rule in &m.rules {
                 s(&rule.id, "rule id")?;
-                if !matches!(rule.state.as_str(), "blocked" | "working" | "idle") {
+                if !matches!(
+                    rule.state.as_str(),
+                    "blocked" | "working" | "idle" | "failed"
+                ) {
                     return Err(format!(
-                        "{k}/{}: state must be blocked|working|idle",
+                        "{k}/{}: state must be blocked|working|idle|failed",
+                        rule.id
+                    ));
+                }
+                if let Some(detail) = &rule.detail {
+                    s(detail, "screen wait detail")?;
+                    if rule.state != "blocked" || detail.trim().is_empty() {
+                        return Err(format!("{k}/{}: detail is for blocked rules", rule.id));
+                    }
+                }
+                if rule.state == "failed"
+                    && (rule.contains.is_empty()
+                        || rule.wait.is_some()
+                        || !rule.approve_keys.is_empty()
+                        || !rule.deny_keys.is_empty())
+                {
+                    return Err(format!(
+                        "{k}/{}: failed rules need a banner match without answer keys or wait",
                         rule.id
                     ));
                 }
@@ -551,6 +620,13 @@ impl Manifest {
                 .and_then(|t| validate_transcript(k, t))
             {
                 return Err(e);
+            }
+            if let Some(profile) = &m.screen_reply
+                && (profile.protocol != "seyal-frame-v1" || m.command.is_empty())
+            {
+                return Err(format!(
+                    "{k}: screen_reply needs a declared seyal-frame-v1 protocol and launch command"
+                ));
             }
             if let Some(i) = &m.instructions {
                 let plain_part = |x: &String| {
@@ -681,6 +757,39 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
             "{k}: hooks.transcript_field must be a plain payload field name"
         ));
     }
+    if let Some(c) = &h.correlation {
+        let declared = |event: &str| {
+            h.events
+                .iter()
+                .any(|e| e.event == event && e.report == "hook")
+        };
+        let unique_fields: std::collections::HashSet<&str> = [
+            c.session_field.as_str(),
+            c.submit_key_field.as_str(),
+            c.prompt_field.as_str(),
+            c.reply_field.as_str(),
+        ]
+        .into_iter()
+        .collect();
+        if !plain(&c.submit_event, true)
+            || !plain(&c.stop_event, true)
+            || c.submit_event == c.stop_event
+            || !declared(&c.submit_event)
+            || !declared(&c.stop_event)
+            || [&c.session_field, &c.submit_key_field, &c.prompt_field, &c.reply_field]
+                .iter()
+                .any(|f| !field(f))
+            || unique_fields.len() != 4
+            || c.prompt_envelope
+                .as_deref()
+                .is_some_and(|envelope| envelope != "pasted_content_v1")
+            || !h.rules.iter().any(|r| r.event == c.submit_event && matches!(r.out, HookOut::Working))
+            || !h.rules.iter().any(|r| r.event == c.stop_event
+                && matches!(&r.out, HookOut::Idle { reply: Some(field), .. } if field == &c.reply_field))
+        {
+            return Some(format!("{k}: hooks.correlation needs distinct declared hook events and plain field names"));
+        }
+    }
     if let Some(list) = &h.opt_in_events
         && (list.len() > MAX_HOOK_EVENTS || list.iter().any(|e| !plain(e, true)))
     {
@@ -759,6 +868,12 @@ fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<String> {
     {
         return Some(format!("{k}: bad transcript.text"));
     }
+    if t.reply
+        .as_ref()
+        .is_some_and(|reply| !keys(&reply.session_path) || !keys(&reply.turn_path))
+    {
+        return Some(format!("{k}: bad transcript.reply identity paths"));
+    }
     None
 }
 
@@ -775,6 +890,7 @@ type Named = Box<dyn Fn(&str, &str) -> bool>;
 
 pub struct Store {
     pub active: Loaded,
+    pub(crate) active_marker: ActiveMarker,
     pub history: Vec<Loaded>,
     /// TOML profiles loaded through the action, kept across restarts (`profile_store.rs`).
     pub persisted: super::profile_store::Persisted,
@@ -803,6 +919,7 @@ impl Default for Store {
         let m = Manifest::builtin();
         let sha = sha_hex(&[&serde_json::to_string(&m).unwrap_or_default()]);
         Store {
+            active_marker: ActiveMarker::fresh(),
             active: Loaded {
                 manifest: m,
                 source: "builtin".into(),
@@ -836,6 +953,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.hooks != b.hooks
         || a.legacy_hooks != b.legacy_hooks
         || a.transcript != b.transcript
+        || a.screen_reply != b.screen_reply
         || a.instructions != b.instructions
 }
 
@@ -901,34 +1019,6 @@ fn wait_downgraded(old: &Rule, new: &Rule) -> bool {
     kind(old) == HookWait::Approval && kind(new) == HookWait::Input
 }
 
-/// Whether `after` lets a blocked rule that waits for input match ahead of an approval rule it did
-/// not come before: a screen both fit would then be answerable with text. A changed rule counts as
-/// new; which screens two rules share is not decided here, so coming first is enough.
-fn input_gets_ahead(before: &Manifest, after: &Manifest, kind: &str) -> bool {
-    fn blocked<'a>(m: &'a Manifest, kind: &str) -> Vec<&'a Rule> {
-        m.rules_for(kind)
-            .map(|(_, r)| r)
-            .filter(|r| r.state == "blocked")
-            .collect()
-    }
-    let input = |r: &Rule| r.wait == Some(HookWait::Input);
-    let same = |a: &Rule, b: &Rule| {
-        a.contains == b.contains
-            && a.last_line == b.last_line
-            && a.tail == b.tail
-            && input(a) == input(b)
-    };
-    let (old, new) = (blocked(before, kind), blocked(after, kind));
-    new.iter().enumerate().any(|(i, rule)| {
-        input(rule)
-            && new[i + 1..].iter().any(|later| {
-                old.iter()
-                    .position(|o| !input(o) && same(o, later))
-                    .is_some_and(|at| !old[..at].iter().any(|o| same(o, rule)))
-            })
-    })
-}
-
 /// Losing an effective blocked rule can let automation type into an approval prompt, and a weaker
 /// input profile can let it type over a person's draft. Compare both
 /// manifests' kinds because removing an entry can also remove its own blocked rules. A change of
@@ -940,13 +1030,16 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
     kinds
         .into_iter()
         .filter(|kind| {
-            if answers_differ(before, after, kind) || input_gets_ahead(before, after, kind) {
+            if answers_differ(before, after, kind) {
                 return true;
             }
             // Fewer marks or borders, or a new placeholder, hides a person's draft from the guard.
             let (was, now) = (before.input_for(kind), after.input_for(kind));
             if was.marks.iter().any(|m| !now.marks.contains(m))
                 || was.borders.iter().any(|b| !now.borders.contains(b))
+                || (now.styled.is_some() && now.styled != was.styled)
+                || (now.painted_suggestion.is_some()
+                    && now.painted_suggestion != was.painted_suggestion)
                 || now
                     .placeholders
                     .iter()
@@ -980,7 +1073,7 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
 
 /// The capability fields added after the first manifest release. An entry that omits one keeps
 /// what the kind already has; an entry that names it (an empty list, `null`) replaces it.
-const CAPABILITY_FIELDS: [&str; 7] = [
+const CAPABILITY_FIELDS: [&str; 8] = [
     "resume",
     "mcp_list",
     "mcp_add",
@@ -988,6 +1081,7 @@ const CAPABILITY_FIELDS: [&str; 7] = [
     "hooks",
     "legacy_hooks",
     "transcript",
+    "screen_reply",
 ];
 
 impl Store {
@@ -1024,7 +1118,9 @@ impl Store {
                     "mcp_remove" => n.mcp_remove,
                     "hooks" => n.hooks,
                     "legacy_hooks" => n.legacy_hooks,
-                    _ => n.transcript,
+                    "transcript" => n.transcript,
+                    "screen_reply" => n.screen_reply,
+                    _ => false,
                 }),
             )
         };
@@ -1047,6 +1143,7 @@ impl Store {
                 hooks,
                 legacy_hooks,
                 transcript,
+                screen_reply,
             ] = CAPABILITY_FIELDS;
             if !named(resume) {
                 kind.resume = active.resume.clone();
@@ -1071,6 +1168,9 @@ impl Store {
             }
             if !named(transcript) {
                 kind.transcript = active.transcript.clone();
+            }
+            if !named(screen_reply) {
+                kind.screen_reply = active.screen_reply.clone();
             }
             if name == GENERIC {
                 kind.rules = merge_rules(&active.rules, &kind.rules, &kind.drop_rules);
@@ -1170,6 +1270,7 @@ impl Store {
             },
         );
         self.history.push(old);
+        self.active_marker = ActiveMarker::fresh();
         if self.history.len() > 8 {
             self.history.remove(0);
         }
@@ -1179,6 +1280,7 @@ impl Store {
     pub fn rollback(&mut self) -> Result<(), String> {
         let undone = self.active.sha256.clone();
         self.active = self.history.pop().ok_or("nothing to roll back to")?;
+        self.active_marker = ActiveMarker::fresh();
         self.persisted.forget(&undone);
         Ok(())
     }
@@ -1189,27 +1291,6 @@ impl Store {
         json!({"source": self.active.source, "sha256": self.active.sha256, "version": self.active.manifest.version,
             "loaded_ms": self.active.loaded_ms, "kinds": kinds, "rollback_depth": self.history.len(),
             "saved_profiles": self.persisted.entries().len(), "problems": self.problems})
-    }
-}
-
-pub struct Detection {
-    pub state: &'static str,
-    pub rule: Option<Rule>,
-    pub scope: &'static str,
-    pub evidence: Vec<String>,
-    pub fingerprint: String,
-}
-
-impl Detection {
-    /// The lifecycle state this reads as: `Unknown` when no rule matched.
-    pub fn observed(&self) -> crate::agent::State {
-        use crate::agent::State;
-        match self.state {
-            "blocked" => State::Blocked,
-            "working" => State::Working,
-            "idle" => State::Idle,
-            _ => State::Unknown,
-        }
     }
 }
 
@@ -1312,13 +1393,17 @@ impl Loaded {
     /// outranks idle, and within a state the kind's rules come first. Returns the matching rule so
     /// it can be explained.
     pub fn detect(&self, kind: &str, text: &str) -> Detection {
+        self.detect_states(kind, text, &["blocked", "working", "idle"])
+    }
+
+    fn detect_states(&self, kind: &str, text: &str, states: &[&'static str]) -> Detection {
         // Newest line first, lower-cased once; each distinct tail is joined once.
         let lines: Vec<&str> = text.lines().rev().take(MAX_TAIL).collect();
         let low: Vec<String> = lines.iter().map(|l| l.to_lowercase()).collect();
         // The same tails in screen order with each row's spaces collapsed, joined at the row ends
         // with nothing and with a space: a narrow pane wraps a marker over rows.
         let mut joined: Vec<(usize, String, String, String)> = Vec::new();
-        for want in ["blocked", "working", "idle"] {
+        for &want in states {
             for (scope, rule) in self
                 .manifest
                 .rules_for(kind)
@@ -1416,12 +1501,11 @@ impl Loaded {
             .count()
     }
 
-    /// Whether `screen` shows a person's unsent text on the input line of `kind`.
-    pub fn draft(&self, kind: &str, screen: &seyal_protocol::screen::Screen) -> Draft {
-        read_draft(screen, &self.manifest.input_for(kind))
-    }
-
     pub fn kind(&self, kind: &str) -> Option<&KindManifest> {
         self.manifest.kinds.get(kind)
     }
 }
+
+#[cfg(test)]
+#[path = "manifest/styled_input_review_tests.rs"]
+mod styled_input_review_tests;

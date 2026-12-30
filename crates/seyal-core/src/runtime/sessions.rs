@@ -54,6 +54,15 @@ pub(crate) struct PlacedSession {
     pub tab: String,
 }
 
+/// The ended session a new one takes the place of, in the pane that shows it, and what the pane
+/// carries from now on. The new session is held at its start until `Session::release`.
+pub(crate) struct Replacing<'a> {
+    pub old: &'a str,
+    pub pane: &'a str,
+    pub environment: Option<String>,
+    pub saved_host: Option<crate::layout::SavedHost>,
+}
+
 impl Runtime {
     pub(crate) fn occupied_session_count(&self) -> usize {
         self.occupied_session_count_with_active(&self.sessions.locked())
@@ -331,6 +340,58 @@ impl Runtime {
         )
     }
 
+    /// A new session that takes the slot and the pane of one that has ended (`replacing`): at
+    /// `core.max_sessions` it needs no free one. Publishing it, giving it the pane and retiring
+    /// the ended session are one step under the same locks; a failure publishes nothing and
+    /// leaves the old session in place.
+    pub(crate) fn new_session_replacing(
+        &self,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        metadata: crate::runtime::state::SessMeta,
+        replacing: Replacing<'_>,
+    ) -> Result<String, ErrorBody> {
+        self.refuse_layout_if_handed_off()?;
+        self.grant_kind_admit("session")?;
+        self.admit_replacement(&replacing)?;
+        let id = self.reserve_session_id()?;
+        self.spawn_session_transaction(
+            &id,
+            argv,
+            cols,
+            rows,
+            None,
+            &[],
+            // As the open it repeats (`spawn_placed_session`): no Seyal context or credential.
+            PaneRef::Uncredentialed,
+            metadata,
+            None,
+            None,
+            Some(replacing),
+        )?;
+        Ok(id)
+    }
+
+    /// What would refuse a replacement, looked at before its program is started. Publication
+    /// looks again.
+    fn admit_replacement(&self, replacing: &Replacing<'_>) -> Result<(), ErrorBody> {
+        let cap = self.max_sessions();
+        {
+            let sessions = self.sessions.locked();
+            let ended = sessions.get(replacing.old);
+            let freed = ended.is_some_and(|old| old.exited_now());
+            if self.occupied_session_count_with_active(&sessions) - usize::from(freed) >= cap {
+                return Err(err("busy", "too many sessions"));
+            }
+        }
+        let shown = |p: &crate::layout::Pane| p.id == replacing.pane && p.session == replacing.old;
+        if !self.model.locked().panes.iter().any(shown) {
+            return Err(err("not_found", format!("no pane {}", replacing.pane)));
+        }
+        Ok(())
+    }
+
     /// Replacement variant: the incumbent is revalidated at the short publication commit.
     /// Preparing the child never holds a per-session or runtime-wide replacement lock.
     #[allow(
@@ -350,7 +411,7 @@ impl Runtime {
         incumbent: Option<&Arc<Session>>,
     ) -> Result<(), ErrorBody> {
         self.spawn_session_transaction(
-            id, argv, cols, rows, cwd, extra_env, pane, metadata, incumbent, None,
+            id, argv, cols, rows, cwd, extra_env, pane, metadata, incumbent, None, None,
         )
         .map(|_| ())
     }
@@ -391,6 +452,7 @@ impl Runtime {
             metadata,
             None,
             Some((placement, held)),
+            None,
         )?
         .ok_or_else(|| err("internal", "saved-host placement was not committed"))
     }
@@ -411,6 +473,7 @@ impl Runtime {
         metadata: crate::runtime::state::SessMeta,
         incumbent: Option<&Arc<Session>>,
         placement: Option<(PanePlacement, HeldIds)>,
+        replacing: Option<Replacing<'_>>,
     ) -> Result<Option<PlacedSession>, ErrorBody> {
         check_grid(cols.unwrap_or(80), rows.unwrap_or(24))?;
         #[cfg(test)]
@@ -431,6 +494,7 @@ impl Runtime {
         })?;
         // Output is coalesced by generation; clients follow it with session.wait.
         let mut env = crate::agents::spawn_env();
+        self.remember_launch(id, &env);
         // Core decides the colours, so a program that asks for them right away gets the answer
         // (a client that draws re-applies the same theme).
         let theme = self.effective_choice(None).ok().and_then(|(t, _)| t);
@@ -467,8 +531,12 @@ impl Runtime {
         let session_cap = self.max_sessions();
         let scrollback = self.setting_scrollback();
         let wake = self.session_wake.locked().clone();
+        let agent_wait = Arc::clone(&self.agent_wait);
+        let agent_wait_session = id.to_owned();
         let bell = Arc::clone(&self.screens.bell);
         let cursor = self.cursor_default();
+        let rebind = replacing.map(|r| (r.old, r.pane, r.environment, r.saved_host));
+        let replaces = rebind.as_ref().map(|r| r.0);
         // The shell runs from the fork on: until it is in `sessions` below, a connection from it
         // waits for this start (see `pane_peer::Starting`).
         let _starting = self.starting.begin();
@@ -482,10 +550,13 @@ impl Runtime {
                 theme,
                 scrollback,
                 cursor: Some(cursor),
+                // A replacement's output waits until the old lines are above it.
+                hold: rebind.is_some(),
             },
             move || {
                 // Runs on the session's engine thread: never with a runtime lock held.
                 crate::lockrank::assert_none_held("a session output callback");
+                agent_wait.publish_session(&agent_wait_session);
                 bell.ring();
                 if let Some(wake) = &wake {
                     wake();
@@ -504,17 +575,40 @@ impl Runtime {
             crate::runtime::SessionStartCheckpoint::ProcessStarted,
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
-        let _late_dispatch = placement.as_ref().map(|_| self.defer_dispatch());
-        let layout_gate = placement.as_ref().map(|_| {
+        let edits_layout = placement.is_some() || rebind.is_some();
+        let mut credential_sessions = vec![id.to_owned()];
+        if let Some((old, ..)) = rebind.as_ref() {
+            credential_sessions.push((*old).to_owned());
+        }
+        credential_sessions.sort();
+        credential_sessions.dedup();
+        let pane_token_ids = self
+            .pane_token_ids(&credential_sessions)
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        let pane_effect_gates = pane_token_ids
+            .iter()
+            .map(|token_id| self.tokens().effect_gate(token_id))
+            .collect::<Vec<_>>();
+        let _pane_effect_guards = pane_effect_gates
+            .iter()
+            .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+            .collect::<Vec<_>>();
+        #[cfg(test)]
+        self.checkpoint_session_start(
+            crate::runtime::SessionStartCheckpoint::PaneTokenGatesAcquired,
+            s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
+        );
+        let _late_dispatch = edits_layout.then(|| self.defer_dispatch());
+        let layout_gate = edits_layout.then(|| {
             self.st
                 .gate
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         });
-        if placement.is_some()
-            && let Err(error) = self.refuse_layout_if_handed_off()
-        {
+        if edits_layout && let Err(error) = self.refuse_layout_if_handed_off() {
             drop(layout_gate);
+            drop(_pane_effect_guards);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
             rejected_permit.dispose(s);
             return Err(error);
@@ -536,6 +630,7 @@ impl Runtime {
         {
             drop(m);
             drop(layout_gate);
+            drop(_pane_effect_guards);
             if incumbent.is_none() {
                 self.cleanup_unpublished_session(id, pane_token.as_deref());
             }
@@ -547,21 +642,47 @@ impl Runtime {
         }
         let occupied = self.occupied_session_count_with_active(&m);
         let replacing_live = m.get(id).is_some_and(|session| !session.exited_now());
-        if occupied >= session_cap && (!m.contains_key(id) || replacing_live) {
+        // The slot of the ended session this one replaces, counted under the same lock.
+        let freed = replaces.is_some_and(|old| m.get(old).is_some_and(|s| s.exited_now()));
+        if occupied - usize::from(freed) >= session_cap && (!m.contains_key(id) || replacing_live) {
             drop(m);
             drop(layout_gate);
+            drop(_pane_effect_guards);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
             rejected_permit.dispose(s);
             return Err(err("busy", "too many sessions"));
         }
         let live: std::collections::HashSet<String> = m.keys().cloned().collect();
         let mut tokens = self.tokens();
+        let current_pane_token_ids = tokens
+            .items
+            .iter()
+            .filter(|grant| {
+                matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if credential_sessions.contains(owner))
+            })
+            .map(|grant| grant.id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        if current_pane_token_ids != pane_token_ids {
+            drop(tokens);
+            drop(m);
+            drop(layout_gate);
+            drop(_pane_effect_guards);
+            if incumbent.is_none() {
+                self.cleanup_unpublished_session(id, pane_token.as_deref());
+            }
+            rejected_permit.dispose(s);
+            return Err(err(
+                "conflict",
+                "pane credentials changed while the session was being published",
+            ));
+        }
         let newly_reserved = match self.admit_session_publication(&mut tokens, &live, id) {
             Ok(newly_reserved) => newly_reserved,
             Err(error) => {
                 drop(tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 if incumbent.is_none() {
                     self.cleanup_unpublished_session(id, pane_token.as_deref());
                 }
@@ -579,6 +700,7 @@ impl Runtime {
                 drop(rollback_tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 if incumbent.is_none() {
                     self.cleanup_unpublished_session(id, pane_token.as_deref());
                 }
@@ -586,6 +708,29 @@ impl Runtime {
                 return Err(error);
             }
             tokens = self.tokens();
+            let current_pane_token_ids = tokens
+                .items
+                .iter()
+                .filter(|grant| {
+                    matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if credential_sessions.contains(owner))
+                })
+                .map(|grant| grant.id.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            if current_pane_token_ids != pane_token_ids {
+                self.rollback_session_publication(&mut tokens, id, newly_reserved);
+                drop(tokens);
+                drop(m);
+                drop(layout_gate);
+                drop(_pane_effect_guards);
+                if incumbent.is_none() {
+                    self.cleanup_unpublished_session(id, pane_token.as_deref());
+                }
+                rejected_permit.dispose(s);
+                return Err(err(
+                    "conflict",
+                    "pane credentials changed during consent revalidation",
+                ));
+            }
             let reserved = tokens.owned.get(&opt_in).is_some_and(|entries| {
                 entries
                     .iter()
@@ -595,6 +740,7 @@ impl Runtime {
                 drop(tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 if incumbent.is_none() {
                     self.cleanup_unpublished_session(id, pane_token.as_deref());
                 }
@@ -605,10 +751,12 @@ impl Runtime {
                 ));
             }
         }
-        let mut model = placement.as_ref().map(|_| self.model.locked());
+        let mut model = edits_layout.then(|| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
             (Some((target, held)), Some(model)) => {
-                let saved = crate::layout::SavedHost {
+                // A pane that only names a host (`remote.open_typed`) is not a saved-host pane.
+                let typed = metadata.pane_origin.is_none() && metadata.host.is_some();
+                let saved = (!typed).then(|| crate::layout::SavedHost {
                     id: metadata
                         .pane_origin
                         .as_ref()
@@ -620,7 +768,7 @@ impl Runtime {
                         .map(|o| o.label.clone())
                         .unwrap_or_default(),
                     endpoint: metadata.host.clone().unwrap_or_default(),
-                };
+                });
                 let environment = metadata.environment.clone();
                 commit_pane_placement(model, id, target, held, saved, environment).map(|result| {
                     if let Some(before) = shape_before.as_ref() {
@@ -636,6 +784,20 @@ impl Runtime {
             )),
             (None, _) => Ok(None),
         };
+        // The pane must still show the session being replaced.
+        let placement_commit = placement_commit.and_then(|placed| match &rebind {
+            Some((old, pane, ..))
+                if !model.as_ref().is_some_and(|model| {
+                    model
+                        .panes
+                        .iter()
+                        .any(|p| p.id == *pane && p.session == *old)
+                }) =>
+            {
+                Err(err("not_found", format!("no pane {pane}")))
+            }
+            _ => Ok(placed),
+        });
         let placement_result = match placement_commit {
             Ok(result) => result,
             Err(error) => {
@@ -644,6 +806,7 @@ impl Runtime {
                 drop(tokens);
                 drop(m);
                 drop(layout_gate);
+                drop(_pane_effect_guards);
                 self.cleanup_unpublished_session(id, pane_token.as_deref());
                 rejected_permit.dispose(s);
                 return Err(error);
@@ -661,14 +824,38 @@ impl Runtime {
                 .or_default()
                 .push(Arc::clone(old));
         }
-        let retired_credentials =
+        let mut retired_credentials =
             tokens.replace_pane_credentials_in_memory(id, pane_token.as_deref());
+        if let Some((old, ..)) = rebind.as_ref() {
+            retired_credentials += tokens.remove_pane_sessions_in_memory(&[(*old).to_owned()]);
+        }
+        drop(_pane_effect_guards);
+        // The pane moves to the new session and the old one leaves the table in this same step.
+        let mut retired_session = None;
+        if let Some((old, pane, environment, saved_host)) = rebind {
+            if let Some(model) = model.as_mut()
+                && let Some(record) = model.panes.iter_mut().find(|p| p.id == pane)
+            {
+                record.session = id.to_string();
+                record.environment = environment;
+                record.saved_host = saved_host;
+            }
+            let ended = m.remove(old);
+            if let Some(ended) = &ended {
+                self.closing_sessions
+                    .locked()
+                    .entry(old.to_string())
+                    .or_default()
+                    .push(Arc::clone(ended));
+            }
+            retired_session = Some((old.to_string(), ended));
+        }
         // The metadata table is unranked and never takes the session lock. Publish metadata in
         // the same transaction so readers cannot observe a live session without its launch data.
         let mut table = self.st.meta.locked();
         table.insert(id.to_string(), metadata);
         drop(table);
-        if placement_result.is_some() {
+        if edits_layout {
             // This is part of publishing the saved-host pane: persist the event while the
             // session transaction is still held, with callbacks deferred by the caller.
             self.emit("session.created", json!({"session": id}));
@@ -682,17 +869,27 @@ impl Runtime {
             old.terminate();
             drop(old);
         }
-        if retired_credentials > 0 {
-            self.tokens().save_current();
-        }
-        if placement_result.is_some() {
+        if edits_layout {
             self.st
                 .revision
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.save_layout();
-            self.emit("layout.changed", json!({"action": "remote.open_session"}));
+            let action = match retired_session {
+                Some(_) => "remote.reopen_session",
+                None => "remote.open_session",
+            };
+            self.emit("layout.changed", json!({ "action": action }));
         }
         drop(layout_gate);
+        if let Some((old, ended)) = retired_session {
+            if retired_credentials > 0 {
+                self.tokens().save_current();
+            }
+            self.packs.on_session_end(self, &old);
+            self.finish_ended_session(&old, ended);
+        } else if retired_credentials > 0 {
+            self.tokens().save_current();
+        }
         Ok(placement_result)
     }
 
@@ -778,8 +975,37 @@ impl Runtime {
 
     pub(crate) fn end_session(&self, id: &str) {
         self.packs.on_session_end(self, id);
-        let (ended, retired_credentials) = {
+        let (ended, retired_credentials) = loop {
+            let credential_sessions = vec![id.to_owned()];
+            let pane_token_ids = self
+                .pane_token_ids(&credential_sessions)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>();
+            let pane_effect_gates = pane_token_ids
+                .iter()
+                .map(|token_id| self.tokens().effect_gate(token_id))
+                .collect::<Vec<_>>();
+            let pane_effect_guards = pane_effect_gates
+                .iter()
+                .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+                .collect::<Vec<_>>();
             let mut sessions = self.sessions.locked();
+            let mut tokens = self.tokens();
+            let current_pane_token_ids = tokens
+                .items
+                .iter()
+                .filter(|grant| {
+                    matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == id)
+                })
+                .map(|grant| grant.id.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            if current_pane_token_ids != pane_token_ids {
+                drop(tokens);
+                drop(sessions);
+                drop(pane_effect_guards);
+                continue;
+            }
+            let retired = tokens.remove_pane_sessions_in_memory(&credential_sessions);
             let ended = sessions.remove(id);
             if let Some(session) = &ended {
                 // Publish the process identity before it leaves the table read by peer
@@ -790,11 +1016,19 @@ impl Runtime {
                     .or_default()
                     .push(Arc::clone(session));
             }
-            let retired = self
-                .tokens()
-                .remove_pane_sessions_in_memory(&[id.to_string()]);
-            (ended, retired)
+            drop(tokens);
+            drop(sessions);
+            drop(pane_effect_guards);
+            break (ended, retired);
         };
+        if retired_credentials > 0 {
+            self.tokens().save_current();
+        }
+        self.finish_ended_session(id, ended);
+    }
+
+    /// What ending a session still needs once it is out of the table.
+    fn finish_ended_session(&self, id: &str, ended: Option<Arc<Session>>) {
         #[cfg(test)]
         if ended.is_some() {
             self.checkpoint_session_end(id);
@@ -803,9 +1037,6 @@ impl Runtime {
             session.terminate();
         }
         self.cleanup_ended_session_env(id);
-        if retired_credentials > 0 {
-            self.tokens().save_current();
-        }
         self.agent_session_ended(id);
         // A `kube.open_pane` pane's front kubeconfig goes with its session.
         let kube = self
@@ -1099,7 +1330,7 @@ fn commit_pane_placement(
     session: &str,
     placement: &PanePlacement,
     held: &HeldIds,
-    saved_host: crate::layout::SavedHost,
+    saved_host: Option<crate::layout::SavedHost>,
     environment: Option<String>,
 ) -> Result<PlacedSession, ErrorBody> {
     let (pane, tab) = match placement {
@@ -1144,7 +1375,7 @@ fn commit_pane_placement(
         .iter_mut()
         .find(|entry| entry.id == pane)
         .ok_or_else(|| err("internal", "new saved-host pane was not recorded"))?;
-    record.saved_host = Some(saved_host);
+    record.saved_host = saved_host;
     record.environment = environment;
     Ok(PlacedSession { pane, tab })
 }

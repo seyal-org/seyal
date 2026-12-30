@@ -256,7 +256,7 @@ fn no_path_lets_a_caller_past_its_scopes_targets_or_allowlist() {
 /// An agent that shows work until `go` exists, then waits for input and echoes it.
 fn busy_until(rt: &Arc<Runtime>, name: &str, go: &Path) {
     let script = format!(
-        r#"printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l"; printf '> \n'; done"#,
+        r#"printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> '; while read l; do echo "GOT:$l"; printf '> '; done"#,
         go.display()
     );
     ok(
@@ -341,7 +341,7 @@ fn a_pending_handover_is_not_delivered_after_its_grant_ends() {
             &rt,
             c,
             "agent.handover",
-            json!({"from": from, "to": "to", "task": task}),
+            json!({"from": from, "to": "to", "task": task, "access": "read"}),
         )
         .unwrap()["task"]
             .clone()
@@ -351,9 +351,18 @@ fn a_pending_handover_is_not_delivered_after_its_grant_ends() {
     ok(&rt, "token.revoke", json!({"token_id": id}));
     std::fs::write(&go, "").unwrap();
     let delivery = |t: &Value| ok(&rt, "agent.handovers", json!({"task": t}))["delivery"].clone();
-    until("both handovers to settle", || {
-        delivery(&refused) == "refused" && delivery(&delivered) == "delivered"
-    });
+    let end = Instant::now() + Duration::from_secs(30);
+    while delivery(&refused) != "refused" || delivery(&delivered) != "delivered" {
+        let lost = ok(&rt, "agent.handovers", json!({"task": refused}));
+        let kept = ok(&rt, "agent.handovers", json!({"task": delivered}));
+        assert!(
+            Instant::now() < end
+                && kept["status"] != "undelivered"
+                && lost["delivery"] != "delivered",
+            "revoked handover {lost}, current handover {kept}"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
     assert_eq!(delivery(&refused), "refused");
     assert_eq!(delivery(&delivered), "delivered");
     let text = agent_text(&rt, "to");
@@ -431,7 +440,7 @@ fn a_queued_reply_and_a_handover_are_dropped_when_their_grant_expires() {
     as_caller(&rt, &c, "agent.start", start).unwrap();
     let reply = json!({"agent": "q", "text": "from-expired"});
     as_caller(&rt, &c, "agent.queue_reply", reply).unwrap();
-    let task = json!({"from": "from", "to": "to", "task": "expired-task"});
+    let task = json!({"from": "from", "to": "to", "task": "expired-task", "access": "read"});
     let task = as_caller(&rt, &c, "agent.handover", task).unwrap()["task"].clone();
     let last = json!({"agent": "q", "text": "from-person"});
     ok(&rt, "agent.queue_reply", last);
@@ -473,7 +482,7 @@ fn a_first_prompt_is_typed_only_while_the_grant_that_started_the_agent_stands() 
         let log = dir.join(name);
         std::fs::write(&log, "").unwrap();
         let script = format!(
-            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l" >> '{}'; done"#,
+            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> '; while read l; do echo "GOT:$l" >> '{}'; done"#,
             go.display(),
             log.display()
         );
@@ -533,7 +542,7 @@ fn work_begun_through_an_approval_ends_with_the_grant_that_asked() {
         let log = dir.join(name);
         std::fs::write(&log, "").unwrap();
         let script = format!(
-            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l" >> '{}'; done"#,
+            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> '; while read l; do echo "GOT:$l" >> '{}'; done"#,
             go.display(),
             log.display()
         );

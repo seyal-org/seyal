@@ -70,6 +70,194 @@ fn approval(app: &App) -> String {
     reply["request"].as_str().unwrap().to_owned()
 }
 
+#[test]
+fn a_fresh_agent_permission_card_focuses_open_pane() {
+    let request = json!({
+        "kind": "approve", "return_pane": "focused-pane", "review": {
+            "kind": "agent_prompt", "version": 1, "agent": "worker", "agent_kind":"fixture",
+            "session": "s1", "pane":"p7", "digest": "a".repeat(16),
+            "rule": "confirm", "rule_digest": "b".repeat(16), "churning":false,
+            "can_approve": true, "can_deny": false, "effect": "input",
+            "prompt": ["Run a command"],
+        }
+    });
+    assert_eq!(App::default_card_focus(&request), Target::OpenPane);
+}
+
+#[test]
+fn enter_on_agent_prompt_reveals_its_hidden_workspace_without_answering_in_its_pane() {
+    let mut app = fresh();
+    let home_workspace = app.call(
+        "workspace.create",
+        json!({"name":"Prompt home","focus":true}),
+    )["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let target_workspace = app.call(
+        "workspace.create",
+        json!({"name":"Prompt target","focus":false}),
+    )["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let started = app.call(
+        "agent.start",
+        json!({
+            "name":"prompt-worker", "kind":"shell", "workspace":target_workspace,
+            "placement":"tab", "focus":false,
+            "argv": ["/bin/sh", "-c", "printf 'Do you want to proceed?\\n'; read answer; printf 'Received: %s\\n' \"$answer\"; sleep 60"],
+        }),
+    );
+    let agent = started["agent"].as_str().unwrap().to_owned();
+    let target_pane = started["pane"].as_str().unwrap().to_owned();
+    let session = started["session"].as_str().unwrap().to_owned();
+    let before = app.call("layout.get", json!({}))["model"].clone();
+    let active = before["active_workspace"].as_u64().unwrap() as usize;
+    assert_ne!(before["workspaces"][active]["id"], target_workspace);
+    assert_ne!(
+        app.call("panel.state", json!({"processes":false}))["focused"]["pane"],
+        target_pane,
+        "the worker must still be in a hidden, unfocused workspace before Enter"
+    );
+    let prompt_before = {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let text = app.call("session.read", json!({"session":session}))["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            if text.contains("Do you want to proceed?") {
+                break text;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "synthetic pane prompt did not appear"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    assert!(prompt_before.contains("Do you want to proceed?"));
+    let request = json!({
+        "id":"agent-prompt", "kind":"approve", "return_pane":target_pane,
+        "title":"fixture is asking for permission", "detail":"Do you want to proceed?",
+        "review":{
+            "kind":"agent_prompt", "version":1, "agent":agent, "agent_kind":"shell",
+            "session":session, "pane":target_pane, "digest":"a".repeat(16),
+            "rule":"confirm", "rule_digest":"b".repeat(16), "churning":false,
+            "can_approve":true, "can_deny":false, "effect":"types one answer",
+            "prompt":["Do you want to proceed?"],
+        }
+    });
+    app.replace_pending(|app| app.pending_requests = vec![request]);
+    app.open_attention(true);
+    assert_eq!(app.card_focus, Target::OpenPane);
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(
+        app.focused, target_pane,
+        "Enter focuses the requesting pane"
+    );
+    let model = app.call("layout.get", json!({}))["model"].clone();
+    let active = model["active_workspace"].as_u64().unwrap() as usize;
+    assert_eq!(
+        model["workspaces"][active]["id"], target_workspace,
+        "the hidden workspace is revealed"
+    );
+    assert_ne!(app.workspace, home_workspace);
+    std::thread::sleep(Duration::from_millis(50));
+    let prompt_after = app.call("session.read", json!({"session":session}))["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(prompt_after.contains("Do you want to proceed?"));
+    assert!(!prompt_after.contains("Received:"));
+}
+
+/// A test-only capture path for matching visual evidence. The old card is represented by the same
+/// request with its agent_prompt review removed, which reproduces the previous no-review fallback.
+#[test]
+fn render_synthetic_agent_permission_card_before_and_after_when_requested() {
+    let Some(output_dir) = std::env::var_os("SEYAL_AGENT_PROMPT_CAPTURE_DIR") else {
+        return;
+    };
+    let output_dir = std::path::PathBuf::from(output_dir);
+    std::fs::create_dir_all(&output_dir).expect("create capture directory");
+    let prompt = vec![
+        "Command: $SEYAL_CLI agent result --id task-1".to_owned(),
+        "╌".repeat(64),
+        "Do you want to proceed?".to_owned(),
+        " 1. Yes".to_owned(),
+        " 2. No".to_owned(),
+    ];
+    let review = json!({
+        "kind":"agent_prompt", "version":1, "agent":"prompt-fixture", "agent_kind":"fixture",
+        "session":"s1", "pane":"p-synthetic", "digest":"a".repeat(16),
+        "rule":"confirm", "rule_digest":"b".repeat(16), "churning":false,
+        "can_approve":true, "can_deny":true, "effect":"types one answer",
+        "prompt":prompt,
+    });
+    let request = json!({
+        "id":"r-prompt-fixture", "kind":"approve", "status":"pending",
+        "title":"prompt-fixture is asking for permission", "agent":"prompt-fixture",
+        "return_pane":"p-synthetic", "detail":prompt.join("\n"), "review":review,
+    });
+    let mut old_card = request.clone();
+    old_card["review"] = json!({});
+
+    let (mut painter, info, hardware) = match pollster::block_on(super::gpu::create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("agent prompt capture GPU: {error}"));
+            return;
+        }
+    };
+    eprintln!(
+        "agent prompt capture adapter: {} ({:?}, hardware={hardware})",
+        info.name, info.device_type
+    );
+    for (request, name) in [(old_card, "before.png"), (request, "after.png")] {
+        let mut app = fresh();
+        app.viewport_size = (1280, 720);
+        app.scale = 1.0;
+        app.animations = false;
+        app.reduced_motion = true;
+        app.os_reduced_motion = true;
+        app.font_size = 14.0;
+        app.force_dirty = true;
+        painter.set_ui_font(&app.ui_font);
+        painter.set_font_size(app.font_size);
+        painter.set_font_options(
+            app.font_family.clone(),
+            app.font_fallback.clone(),
+            false,
+            false,
+            app.line_height,
+        );
+        app.cell = painter.resize_viewport(1280, 720, 1.0);
+        app.replace_pending(|app| app.pending_requests = vec![request]);
+        app.open_attention(true);
+        app.sync();
+        let frame = app
+            .render_snapshot(&mut painter, 0.0)
+            .expect("render synthetic request card");
+        let pixels = frame
+            .readback(painter.device(), painter.queue())
+            .expect("read rendered frame")
+            .pixels()
+            .expect("read rendered pixels");
+        let path = output_dir.join(name);
+        let file = std::fs::File::create(&path).expect("create capture PNG");
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 1280, 720);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("write capture header");
+        writer
+            .write_image_data(&pixels)
+            .expect("write capture pixels");
+        writer.finish().expect("finish capture PNG");
+    }
+}
+
 fn key(app: &mut App, named: NamedKey) {
     app.attention_key(&WinitKey::Named(named), false, false);
 }
@@ -321,6 +509,126 @@ fn enter_presses_the_focused_button_and_the_safe_default_is_dont_allow() {
 }
 
 #[test]
+fn agent_prompt_has_no_allow_or_denial_bypass_and_enter_only_sets_it_aside() {
+    let mut app = fresh();
+    let request = json!({
+        "id":"r-prompt", "kind":"approve", "status":"pending", "agent":"worker",
+        "title":"worker is asking", "return_pane":"unrelated-focused-pane",
+        "review": {
+            "kind":"agent_prompt", "version":1, "agent":"worker", "session":"s1",
+            "pane":null, "digest":"a".repeat(16), "churning":false,
+            "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(16),
+            "effect":"input",
+            "can_approve":false, "can_deny":false, "prompt":["Continue?"]
+        }
+    });
+    app.pending_requests = vec![request.clone()];
+    app.open_attention(true);
+    app.card_focus = App::default_card_focus(&request);
+    assert_eq!(app.card_focus, Target::NotNow);
+    ch(&mut app, "y");
+    let [_, _, w, h] = app.geometry().viewport;
+    let (card, laid) = app.lay_out_card(&request, w, h);
+    assert!(!laid.allow);
+    app.activate_card(Target::Allow, &request, &laid, false);
+    app.activate_card(Target::Deny, &request, &laid, false);
+    assert!(
+        app.result.is_none(),
+        "Y, Allow and Deny did not issue an answer"
+    );
+    key(&mut app, NamedKey::Enter);
+    assert!(
+        app.result.is_none(),
+        "Enter used Not now, not an answer action"
+    );
+    assert_eq!(app.pending_requests[0]["id"], card.id);
+    assert!(app.dismissed_approvals.contains("r-prompt"));
+}
+
+#[test]
+fn stale_and_unrecognized_agent_prompts_cannot_be_answered_from_the_card() {
+    for (version, churning) in [(json!(1), true), (json!(2), false)] {
+        let mut app = fresh();
+        let request = json!({
+            "id":"r-prompt", "kind":"approve", "status":"pending", "agent":"worker",
+            "title":"worker is asking", "return_pane":"unrelated-focused-pane",
+            "review": {
+                "kind":"agent_prompt", "version":version, "agent":"worker", "session":"s1",
+                "pane":null, "digest":"a".repeat(16), "churning":churning,
+                "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(16),
+                "effect":"input", "can_approve":true, "can_deny":false, "prompt":["Old prompt"]
+            }
+        });
+        app.pending_requests = vec![request.clone()];
+        app.open_attention(true);
+        let [_, _, w, h] = app.geometry().viewport;
+        let (card, laid) = app.lay_out_card(&request, w, h);
+        assert!(
+            !laid
+                .hits
+                .iter()
+                .any(|h| matches!(h.target, Target::Allow | Target::Deny))
+        );
+        ch(&mut app, "y");
+        app.activate_card(Target::Allow, &request, &laid, false);
+        app.activate_card(Target::Deny, &request, &laid, false);
+        key(&mut app, NamedKey::Enter);
+        assert!(app.result.is_none(), "no answer path for {card:?}");
+        assert_eq!(app.pending_requests[0]["id"], "r-prompt");
+    }
+}
+
+#[test]
+fn agent_prompt_inbox_rows_have_no_answer_or_unbound_show_action() {
+    for can_deny in [false, true] {
+        let mut app = fresh();
+        app.pending_requests = vec![json!({
+            "id":"r-prompt", "kind":"approve", "status":"pending", "agent":"worker",
+            "title":"worker is asking", "return_pane":"unrelated-focused-pane",
+            "review": {
+                "kind":"agent_prompt", "version":1, "agent":"worker", "session":"s1",
+                "pane":"p7", "digest":"a".repeat(16), "churning":false,
+                "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(16),
+                "effect":"input", "can_approve":true, "can_deny":can_deny, "prompt":["Continue?"]
+            }
+        })];
+        app.panels.bell = app.centre_rows();
+        let entries = app.inbox_entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].acts[0], Act::Review);
+        assert!(!entries[0].acts.contains(&Act::Answer));
+        assert!(!entries[0].acts.contains(&Act::Show));
+        assert_eq!(entries[0].acts.contains(&Act::Reject), can_deny);
+    }
+}
+
+#[test]
+fn a_failed_agent_prompt_pane_jump_keeps_the_request_pending() {
+    let mut app = fresh();
+    let request = json!({
+        "id":"r-prompt", "kind":"approve", "status":"pending", "agent":"missing-worker",
+        "title":"worker is asking", "return_pane":"unrelated-focused-pane",
+        "review": {
+            "kind":"agent_prompt", "version":1, "agent":"missing-worker", "session":"s1",
+            "pane":"p7", "digest":"a".repeat(16), "churning":false,
+            "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(16),
+            "effect":"input", "can_approve":true, "can_deny":false, "prompt":["Continue?"]
+        }
+    });
+    app.pending_requests = vec![request.clone()];
+    app.open_attention(true);
+    app.card_focus = App::default_card_focus(&request);
+    assert_eq!(app.card_focus, Target::OpenPane);
+    key(&mut app, NamedKey::Enter);
+    assert!(
+        app.notices.recent().count() > 0,
+        "the exact-pane jump failed visibly"
+    );
+    assert!(!app.dismissed_approvals.contains("r-prompt"));
+    assert_eq!(app.pending_requests[0]["id"], "r-prompt");
+}
+
+#[test]
 fn buttons_answer_when_clicked_and_allow_needs_the_card_to_have_been_drawn() {
     let mut app = fresh();
     let id = approval(&app);
@@ -357,15 +665,33 @@ fn a_schedule_allow_goes_through_schedule_approve() {
     );
     let id = request["id"].as_str().unwrap().to_owned();
     show(&mut app);
+    for _ in 0..60 {
+        key(&mut app, NamedKey::PageDown);
+    }
+    assert_eq!(
+        app.eligible_request().and_then(|row| row["id"].as_str()),
+        Some(id.as_str())
+    );
+    let (_, end) = app.lay_out_card(&request, 1300.0, 820.0);
+    assert!(
+        end.at_end && end.allow,
+        "the scheduled action review is readable and allowed"
+    );
     let before = app.call("schedule.list", json!({}));
-    assert!(before.to_string().contains("nightly"));
+    fn nightly(rows: &Value) -> Option<&Value> {
+        rows.as_array()?.iter().find(|row| row["name"] == "nightly")
+    }
+    assert_eq!(
+        nightly(&before).and_then(|row| row["approved"].as_bool()),
+        Some(false)
+    );
     ch(&mut app, "y");
     // `schedule.approve` answers the request itself, bound to the digest.
     assert_eq!(status(&app, &id), "answered");
-    let after = app.call("schedule.list", json!({})).to_string();
-    assert!(
-        after.contains("\"approved\":true") || after.contains("approved"),
-        "{after}"
+    let after = app.call("schedule.list", json!({}));
+    assert_eq!(
+        nightly(&after).and_then(|row| row["approved"].as_bool()),
+        Some(true)
     );
 }
 
@@ -603,22 +929,49 @@ fn a_plugin_approval_shows_every_line_or_is_not_approvable_in_the_window() {
     assert!(!short.reviewable && !short.allow);
 }
 
-/// More requests than one page holds: the badge and the centre's header show the same number.
 #[test]
-fn the_badge_and_the_centre_header_agree_with_more_than_a_page_of_requests() {
-    let rt = Runtime::new();
-    for i in 0..25 {
-        rt.call(
-            "request.create",
-            json!({"kind": "approve", "title": format!("r{i}"), "detail": "d"}),
-        )
-        .unwrap();
+fn all_pending_requests_can_be_reached_from_the_inbox() {
+    for count in [25, 85] {
+        walk_pending_requests_in_inbox(count);
     }
-    let mut app = App::with_runtime(None, rt);
+}
+
+fn walk_pending_requests_in_inbox(count: usize) {
+    let mut app = fresh();
+    for i in 0..count {
+        create(
+            &app,
+            json!({"kind": "approve", "title": format!("r{i}"), "detail": "d"}),
+        );
+    }
     app.refresh_pending();
-    assert_eq!(app.pending_total, 25);
-    let badge = app.attention_count();
-    assert_eq!(badge, 25);
+    app.run_command(keys::Command::ToggleInbox);
+    assert_eq!(app.overlay, Overlay::Bell);
+    assert_eq!(app.pending_total, count);
+    assert_eq!(app.attention_count(), count);
+
+    let entries = app.inbox_entries();
+    assert_eq!(entries.len(), count);
+    let layout = |app: &App| {
+        let [_, _, width, height] = app.geometry().viewport;
+        super::panels::inbox_layout(width, height, &entries, app.inbox_first)
+    };
+    let initial = layout(&app);
+    assert_eq!(initial.heads[0].2, count);
+    assert!(initial.shown < count, "the fixture must require scrolling");
+    for target in 1..count {
+        app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
+        assert_eq!(app.selected, target);
+        assert!(
+            layout(&app).rows.iter().any(|row| row.entry == target),
+            "the selected request must be visible"
+        );
+    }
+
+    let last = app.panels.bell[entries[count - 1].source]["request_id"].clone();
+    app.bell_key(&WinitKey::Named(NamedKey::Enter));
+    assert_eq!(app.overlay, Overlay::Attention);
+    assert_eq!(app.eligible_request().unwrap()["id"], last);
 }
 
 // ------------------------------------------------------------------ the inbox
@@ -900,6 +1253,21 @@ fn an_in_app_alert_toasts_by_kind_and_ui_toasts() {
     );
     // Nothing of it is in the notification centre.
     assert_eq!(app.notices.recent().count(), 0);
+}
+
+#[test]
+fn only_alerts_already_attempted_on_the_desktop_skip_in_app_toasts() {
+    let mut app = fresh();
+    app.toast_mode = notices::Mode::Important;
+    app.apply_events(json!([
+        {"seq": 1, "kind":"alert.new","replayed":true,"desktop_attempted":true,"data":alert("request", "a")},
+        {"seq": 2, "kind":"alert.new","desktop_attempted":true,"data":alert("failed", "b")},
+    ]));
+    assert!(app.popup_layout().is_empty());
+    app.apply_events(
+        json!([{"seq": 3, "kind":"alert.new","replayed":true,"data":alert("request", "a")}]),
+    );
+    assert_eq!(app.popup_layout().len(), 1);
 }
 
 #[test]

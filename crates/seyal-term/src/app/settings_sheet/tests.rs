@@ -628,6 +628,7 @@ fn the_palette_entry_and_the_toolbar_icon_open_the_sheet() {
     app.viewport_size = (1300, 820);
     app.setup_layout();
     app.reset_palette_items();
+    app.set_overlay(Overlay::Palette);
     app.query = "settings".into();
     app.refilter_now();
     let index = app
@@ -635,7 +636,6 @@ fn the_palette_entry_and_the_toolbar_icon_open_the_sheet() {
         .iter()
         .position(|a| a["name"] == "Settings…")
         .expect("the palette lists Settings…");
-    app.set_overlay(Overlay::Palette);
     app.run_palette_entry(index);
     assert!(app.settings_open());
     assert!(app.overlay == Overlay::Settings);
@@ -739,13 +739,15 @@ fn command_chords_never_type_and_keep_their_meaning() {
     press_with(&mut app, ModifiersState::SUPER, "q");
     press_with(&mut app, ModifiersState::CONTROL, "a");
     assert_eq!(sheet(&app).query, "abc", "no chord inserted a letter");
-    // Command+V pastes the first line of the clipboard into the field.
-    let mut clip = crate::clipboard::FakeClipboard {
-        text: Some("def\nignored".into()),
-        image: None,
-    };
-    app.settings_chord("v", &mut clip);
-    assert_eq!(sheet(&app).query, "abcdef");
+    // Command+V pastes one line into the field; several are refused whole.
+    for (pasted, then) in [("def\nmore", "abc"), ("def\n", "abcdef")] {
+        let mut clip = crate::clipboard::FakeClipboard {
+            text: Some(pasted.into()),
+            image: None,
+        };
+        app.settings_chord("v", &mut clip);
+        assert_eq!(sheet(&app).query, then);
+    }
     // Command+W closes the sheet, not a pane.
     let panes = app.call("layout.get", json!({}));
     press_with(&mut app, ModifiersState::SUPER, "w");
@@ -994,7 +996,7 @@ fn a_reset_notice_says_what_the_setting_is_now_and_never_points_at_a_missing_swi
 }
 
 #[test]
-fn a_pasted_line_is_cut_to_the_room_in_the_field_and_loses_hidden_characters() {
+fn a_pasted_line_is_refused_when_it_does_not_fit_or_holds_hidden_characters() {
     let mut app = open();
     let long = "a".repeat(500);
     let mut clip = crate::clipboard::FakeClipboard {
@@ -1002,18 +1004,16 @@ fn a_pasted_line_is_cut_to_the_room_in_the_field_and_loses_hidden_characters() {
         image: None,
     };
     app.settings_chord("v", &mut clip);
-    assert_eq!(sheet(&app).query.len(), 120);
-    // Multi-byte text is cut on a character boundary.
-    app.settings_key(&WinitKey::Named(NamedKey::Escape), None, false);
+    assert_eq!(sheet(&app).query, "", "not cut to fit");
+    // Multi-byte text is counted in bytes, and refused whole too.
     app.settings_text(&"é".repeat(70));
     assert!(
         sheet(&app).query.len() <= 120
             && sheet(&app).query.is_char_boundary(sheet(&app).query.len())
     );
-    app.settings_key(&WinitKey::Named(NamedKey::Escape), None, false);
-    // Bidirectional and zero-width characters are dropped.
+    // A line with bidirectional or zero-width characters is refused whole.
     app.settings_text("a\u{202E}b\u{200B}c\u{2066}d\u{FEFF}");
-    assert_eq!(sheet(&app).query, "abcd");
+    assert_eq!(sheet(&app).query, "");
     // The colour field holds seven characters at most.
     goto(&mut app, "Interface");
     app.settings_activate(Target::Swatch("ui.workspace_colors".into(), 0));
@@ -1317,7 +1317,8 @@ fn multibyte_text_never_panics_or_splits_a_character_in_any_field() {
                 app.settings_text(sample);
                 match &sheet(&app).popup {
                     Some(Popup::Color { hex, .. }) => {
-                        assert!(hex.len() <= 7 && hex.starts_with('#'), "{sample}: {hex}");
+                        let marked = hex.is_empty() || hex.starts_with('#');
+                        assert!(hex.len() <= 7 && marked, "{sample}: {hex}");
                     }
                     _ => panic!("colour popup"),
                 }

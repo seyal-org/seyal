@@ -92,7 +92,7 @@ impl Drop for Dispatch {
 
 /// Stops several workers together: every one is signalled first, then all are waited for under
 /// one shared deadline, so a service that never answers costs one wait, not one per worker.
-pub(super) fn stop_all(workers: [&mut Option<Dispatch>; 5]) {
+pub(super) fn stop_all<const N: usize>(workers: [&mut Option<Dispatch>; N]) {
     let mut taken: Vec<Dispatch> = workers.into_iter().filter_map(Option::take).collect();
     for worker in &mut taken {
         worker.signal_stop();
@@ -115,6 +115,11 @@ pub(super) enum DeferredInput {
 pub(super) enum FocusTarget {
     Tab(String, Option<String>),
     Pane(String),
+    Agent {
+        agent: String,
+        session: String,
+        pane: String,
+    },
 }
 
 #[derive(Default)]
@@ -141,6 +146,15 @@ impl InputTransition {
             self.events.clear();
             self.overflow = true;
         }
+    }
+
+    fn discard_until_next_focus(&mut self) {
+        let mut after_focus = false;
+        self.events.retain(|input| {
+            let focus = matches!(input, DeferredInput::Focus(_) | DeferredInput::Bound(..));
+            after_focus |= focus;
+            focus || matches!(input, DeferredInput::OpenTerminal(..)) || after_focus
+        });
     }
 }
 
@@ -233,7 +247,8 @@ impl App {
         self.change_focus(FocusTarget::Pane(pane));
     }
 
-    fn change_focus(&mut self, target: FocusTarget) {
+    pub(super) fn change_focus(&mut self, target: FocusTarget) {
+        let exact_agent = matches!(&target, FocusTarget::Agent { .. });
         if self.input_transition.pending {
             self.input_transition.push(DeferredInput::Focus(target));
             return;
@@ -249,6 +264,9 @@ impl App {
             }) {
                 self.input_transition.pending = true;
             } else {
+                if exact_agent {
+                    self.input_transition.discard_until_next_focus();
+                }
                 self.busy("Couldn\u{2019}t change focus", "command_queue_full");
             }
         } else if self.proxy.is_none() {
@@ -256,6 +274,9 @@ impl App {
             let layout = self.rt.call("layout.get", json!({})).ok();
             self.apply_focus(target, result, layout);
         } else {
+            if exact_agent {
+                self.input_transition.discard_until_next_focus();
+            }
             self.busy("Couldn\u{2019}t change focus", "focus_worker_unavailable");
         }
     }
@@ -266,14 +287,21 @@ impl App {
         result: backend::CallResult,
         layout: Option<Value>,
     ) -> bool {
+        let exact_agent = matches!(&target, FocusTarget::Agent { .. });
         if let Some(layout) = layout {
             self.apply_layout(layout);
         } else {
             self.layout_dirty = true;
+            if exact_agent {
+                self.input_transition.discard_until_next_focus();
+            }
             return false;
         }
         if let Err(error) = result {
             self.failed("Couldn\u{2019}t change focus", error.message);
+            if exact_agent {
+                self.input_transition.discard_until_next_focus();
+            }
             return false;
         }
         let ready = match target {
@@ -281,12 +309,18 @@ impl App {
                 self.tab == tab && pane.is_none_or(|p| self.focused == p)
             }
             FocusTarget::Pane(pane) => self.focused == pane,
+            FocusTarget::Agent { session, pane, .. } => {
+                self.focused == pane && self.active_session() == Some(session.as_str())
+            }
         };
         if !ready {
             self.internal(
                 "focus_changed_unconfirmed",
                 "terminal focus changed before it could be confirmed",
             );
+            if exact_agent {
+                self.input_transition.discard_until_next_focus();
+            }
         }
         ready
     }
@@ -374,12 +408,7 @@ impl App {
             // What was typed after a queued focus change is meant for the pane that change
             // reveals, which the replay below reaches; what came before it was for the tab that
             // did not become the active one, and is dropped.
-            let mut after_focus = false;
-            self.input_transition.events.retain(|input| {
-                let focus = matches!(input, DeferredInput::Focus(_) | DeferredInput::Bound(..));
-                after_focus |= focus;
-                focus || matches!(input, DeferredInput::OpenTerminal(..)) || after_focus
-            });
+            self.input_transition.discard_until_next_focus();
         }
         if self.layout_dirty {
             self.request_layout();
@@ -419,6 +448,14 @@ fn focus(
             Ok(activated)
         }
         FocusTarget::Pane(pane) => call("pane.reveal", json!({"pane":pane})),
+        FocusTarget::Agent {
+            agent,
+            session,
+            pane,
+        } => call(
+            "agent.focus",
+            json!({"agent":agent,"session":session,"pane":pane}),
+        ),
     }
 }
 
@@ -698,6 +735,40 @@ mod tests {
         app.inbox_act(index, crate::app::panels::Act::Show);
         assert!(app.overlay != Overlay::Bell, "the inbox closed");
         finish_and_type(&rt, &mut app, (&pane, &session), workspace);
+    }
+
+    #[test]
+    fn stale_exact_agent_focus_discards_following_text() {
+        let (rt, mut app, pane, _session, _) = waiting_elsewhere();
+        let active = app.active_session().unwrap().to_owned();
+        let active_pane = app.focused.clone();
+        app.input_transition
+            .push(DeferredInput::Focus(FocusTarget::Agent {
+                agent: "asks".into(),
+                session: "stale-session".into(),
+                pane,
+            }));
+        app.input_transition
+            .push(DeferredInput::Text("must not fall through\n".into()));
+        app.input_transition
+            .push(DeferredInput::Focus(FocusTarget::Pane(active_pane)));
+        app.input_transition
+            .push(DeferredInput::Text("safe sentinel\n".into()));
+        app.complete_input_transition(true);
+        let arrived = rt
+            .call(
+                "session.wait",
+                json!({"session":active,"contains":"safe sentinel","timeout_ms":20000}),
+            )
+            .unwrap();
+        assert_eq!(arrived["matched"], true);
+        let text = rt.call("session.read", json!({"session":active})).unwrap();
+        assert!(
+            !text["text"]
+                .as_str()
+                .unwrap()
+                .contains("must not fall through")
+        );
     }
 
     #[test]

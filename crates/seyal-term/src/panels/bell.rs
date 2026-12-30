@@ -1,5 +1,5 @@
-//! The bell's inbox: one popover under the title-bar bell with three groups. Needs you (approvals
-//! and questions with their buttons, agents waiting, problems), Working, and Done or Failed. This
+//! The bell's inbox: one popover under the title-bar bell with four groups. Needs you (approvals
+//! and questions with their buttons, agents waiting, problems), Working, Failed, and Done. This
 //! file is the pure part: what a row is, where it sits, how it is drawn. The window's side (what a
 //! button does) is in `panel_ctl.rs`. Every button runs an action Core already has.
 
@@ -30,6 +30,7 @@ const MIN_HEIGHT: f32 = 160.0;
 pub(in crate::app) enum Group {
     NeedsYou,
     Working,
+    Failed,
     Done,
 }
 
@@ -38,6 +39,7 @@ impl Group {
         match self {
             Group::NeedsYou => "Needs you",
             Group::Working => "Working",
+            Group::Failed => "Failed",
             Group::Done => "Done",
         }
     }
@@ -56,6 +58,7 @@ pub(in crate::app) enum Act {
     Show,
     /// Hides a pane's outcome for `ui.attention_snooze_minutes` (`inbox.snooze`).
     Snooze,
+    AgentSettings,
     /// Drops a notice from the list, or clears a pane's outcome (`inbox.dismiss`).
     Clear,
 }
@@ -69,6 +72,7 @@ impl Act {
             Act::Show => "Show",
             Act::Snooze => "Snooze",
             Act::Clear => "Clear",
+            Act::AgentSettings => "Agent Settings",
         }
     }
 }
@@ -109,7 +113,8 @@ fn rank(group: Group) -> u8 {
     match group {
         Group::NeedsYou => 0,
         Group::Working => 1,
-        Group::Done => 2,
+        Group::Failed => 2,
+        Group::Done => 3,
     }
 }
 
@@ -147,6 +152,7 @@ fn entry(
     Some(match row["type"].as_str() {
         Some("request") => {
             let approval = row["kind"] == "Approval";
+            let agent_prompt = row["kind"] == "Agent permission prompt";
             let aside = row["aside"] == true;
             let mut detail = plain(row["headline"].as_str().unwrap_or(""), 120);
             if aside {
@@ -154,10 +160,16 @@ fn entry(
             }
             let mut acts = if approval {
                 vec![Act::Review, Act::Reject]
+            } else if agent_prompt {
+                let mut acts = vec![Act::Review];
+                if row["can_reject"] == true {
+                    acts.push(Act::Reject);
+                }
+                acts
             } else {
                 vec![Act::Answer]
             };
-            if row["pane"].is_string() {
+            if row["pane"].is_string() && !agent_prompt {
                 acts.push(Act::Show);
             }
             InboxEntry {
@@ -199,8 +211,42 @@ fn entry(
                 primary: Act::Show,
             }
         }
+        Some("mail") => {
+            let mail = super::mail_summary(&row["mail"])?;
+            let name = plain(row["agent"].as_str().unwrap_or("agent"), 48);
+            let title = match row["workspace"].as_str().and_then(|id| workspaces.get(id)) {
+                Some(ws) if !ws.is_empty() => format!("{name} · {}", plain(ws, 32)),
+                _ => name,
+            };
+            InboxEntry {
+                group: if mail.unwoken > 0 {
+                    Group::NeedsYou
+                } else {
+                    Group::Working
+                },
+                source,
+                title,
+                detail: mail.detail,
+                age: age("age_secs"),
+                state: if mail.unwoken > 0 {
+                    "blocked"
+                } else {
+                    "working"
+                },
+                program: plain(row["kind"].as_str().unwrap_or(""), 48),
+                tile: Tile::Program,
+                evidence: "mail metadata".to_owned(),
+                acts: vec![Act::Show],
+                primary: Act::Show,
+            }
+        }
         Some("notice") => {
             let error = row["error"] == true;
+            let (acts, primary) = if row["agent_settings"] == true {
+                (vec![Act::AgentSettings, Act::Clear], Act::AgentSettings)
+            } else {
+                (vec![Act::Clear], Act::Clear)
+            };
             InboxEntry {
                 group: if error { Group::NeedsYou } else { Group::Done },
                 source,
@@ -211,8 +257,8 @@ fn entry(
                 program: String::new(),
                 tile: if error { Tile::Problem } else { Tile::Notice },
                 evidence: String::new(),
-                acts: vec![Act::Clear],
-                primary: Act::Clear,
+                acts,
+                primary,
             }
         }
         Some("background") => {
@@ -276,6 +322,11 @@ fn entry(
                     None => state_text(state).to_owned(),
                 },
             };
+            let mail = super::mail_summary(&row["mail"]);
+            let detail = mail
+                .as_ref()
+                .map(|mail| format!("{detail} · {}", mail.detail))
+                .unwrap_or(detail);
             let blocked = state == "blocked";
             // An outcome Core lets a person clear (its pane's attention key) can be snoozed or
             // cleared from here; waiting for a person never can.
@@ -285,7 +336,9 @@ fn entry(
             InboxEntry {
                 group: match state {
                     "blocked" => Group::NeedsYou,
+                    _ if mail.as_ref().is_some_and(|mail| mail.unwoken > 0) => Group::NeedsYou,
                     "working" => Group::Working,
+                    "failed" => Group::Failed,
                     _ => Group::Done,
                 },
                 source,
@@ -682,7 +735,10 @@ pub(in crate::app) fn draw_popups(
             program: &p.program,
             title: &p.title,
             body: &p.body,
-            has_details: p.details.is_some(),
+            secondary: crate::app::notices::secondary_label(
+                p.details.is_some(),
+                p.agent_settings.is_some(),
+            ),
             jump_chord: Some(chord.as_str()),
         };
         crate::app::kit::toast(

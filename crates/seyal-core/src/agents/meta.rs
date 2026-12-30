@@ -6,7 +6,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io::{Read, Seek, SeekFrom},
     sync::Arc,
     time::{Duration, Instant},
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::{Meta, manifest::redact, req_str, sanitize};
 use crate::{
-    agent::{Report, ReportDetails, State, valid_name},
+    agent::{Agent, Report, ReportDetails, State, valid_name},
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, screen_text},
 };
@@ -134,36 +134,52 @@ impl Runtime {
         }
         {
             let mut a = self.agents.locked();
-            if a.contains_key(to) {
-                return Err(err("conflict", format!("agent {to} already exists")));
-            }
-            let mut ag = a
-                .remove(from)
-                .ok_or_else(|| err("not_found", format!("no agent {from}")))?;
-            ag.name = to.to_string();
-            a.insert(to.to_string(), ag);
-            for c in a.values_mut().filter(|c| c.parent.as_deref() == Some(from)) {
-                c.parent = Some(to.to_string());
-            }
-            // A grant's agent keeps belonging to the grant under its new name (F09): renaming
-            // is not a way out of revocation. (Lock order: agents, then tokens; nothing takes
-            // them the other way round.)
-            for list in self.st.tokens.locked().owned.values_mut() {
-                for e in list.iter_mut().filter(|e| e.0 == "agent" && e.1 == from) {
-                    e.1 = to.to_string();
-                }
-            }
-            // The record and what packs keep under the name move before anyone can look the agent
-            // up again: mail delivered to the new name is never lost under the old one's.
-            self.x_inner(|i| {
-                if let Some(v) = i.per.remove(from) {
-                    i.per.insert(to.to_string(), v);
-                }
-            });
-            self.packs.on_agent_renamed(self, from, to);
+            self.rename_agent_locked(&mut a, from, to)?;
         }
         self.emit("agent.renamed", json!({"from": from, "to": to}));
         Ok(json!({"agent": to, "was": from}))
+    }
+
+    /// Moves an agent's full identity while its registry lock is held. The caller owns the
+    /// agents lock so no report can see the new name before its per-agent state and pack data.
+    pub(crate) fn rename_agent_locked(
+        &self,
+        agents: &mut HashMap<String, Agent>,
+        from: &str,
+        to: &str,
+    ) -> Result<(), ErrorBody> {
+        if agents.contains_key(to) {
+            return Err(err("conflict", format!("agent {to} already exists")));
+        }
+        let mut agent = agents
+            .remove(from)
+            .ok_or_else(|| err("not_found", format!("no agent {from}")))?;
+        agent.name = to.to_string();
+        self.run_renamed(&agent);
+        agents.insert(to.to_string(), agent);
+        for child in agents
+            .values_mut()
+            .filter(|child| child.parent.as_deref() == Some(from))
+        {
+            child.parent = Some(to.to_string());
+        }
+        self.x_inner(|inner| {
+            if let Some(per) = inner.per.remove(from) {
+                inner.per.insert(to.to_string(), per);
+            }
+        });
+        // A grant's agent keeps belonging to the grant under its new name (F09): renaming is not
+        // a way out of revocation. Agents -> ext.inner -> tokens is the documented lock order.
+        for list in self.st.tokens.locked().owned.values_mut() {
+            for entry in list
+                .iter_mut()
+                .filter(|entry| entry.0 == "agent" && entry.1 == from)
+            {
+                entry.1 = to.to_string();
+            }
+        }
+        self.packs.on_agent_renamed(self, from, to);
+        Ok(())
     }
 
     fn x_meta(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -389,6 +405,32 @@ impl Runtime {
         )
     }
 
+    fn wake_after_report(
+        &self,
+        name: &str,
+        sid: &str,
+        run_id: Option<String>,
+        backlog_changed: bool,
+    ) {
+        let run_id = run_id.or_else(|| {
+            if !backlog_changed {
+                return None;
+            }
+            self.agents
+                .locked()
+                .get(name)
+                .filter(|agent| agent.session == sid)
+                .map(|agent| agent.run.id.clone())
+        });
+        if let Some(run_id) = run_id {
+            self.agent_wait
+                .publish_target(&crate::agent_wait::WaitTarget {
+                    session: sid.to_owned(),
+                    run_id,
+                });
+        }
+    }
+
     /// Applies new lines from every agent's report file (bounded, validated).
     pub(crate) fn poll_reports(self: &Arc<Self>) {
         let names: Vec<String> = self.x_inner(|i| i.per.keys().cloned().collect());
@@ -422,9 +464,14 @@ impl Runtime {
         // The same channel arrives in-band as OSC 7501; the token still has to match.
         if let Ok(session) = self.get(&sid) {
             let mut correlated = false;
+            let mut run_id = None;
             session.for_each_status(|body| {
-                correlated |= self.apply_report(name, &sid, &token, body, None);
+                if let Some(applied) = self.apply_report(name, &sid, &token, body, None) {
+                    correlated |= applied.correlated;
+                    run_id = Some(applied.run_id);
+                }
             });
+            self.wake_after_report(name, &sid, run_id, false);
             if correlated {
                 let _ = self.agent_state(name, Some(&sid));
             }
@@ -449,8 +496,10 @@ impl Runtime {
                 "agent changed while polling its reports",
             ));
         };
+        let had_backlog = poll.had_backlog();
         if disabled {
             poll.finish(false);
+            self.wake_after_report(name, &sid, None, had_backlog);
             return Ok(());
         }
         let read_error = |error| {
@@ -484,6 +533,7 @@ impl Runtime {
                     }
                 });
                 poll.finish(false);
+                self.wake_after_report(name, &sid, None, had_backlog);
                 return Ok(());
             }
             Err(ReportOpen::Failed(error)) => return Err(read_error(error)),
@@ -508,6 +558,7 @@ impl Runtime {
         }
         if len == saved_offset {
             poll.finish(false);
+            self.wake_after_report(name, &sid, None, had_backlog);
             return Ok(());
         }
         // Read at most REPORT_READ bytes; a longer backlog is skipped to its tail.
@@ -535,17 +586,21 @@ impl Runtime {
             .unwrap_or(0);
         let mut position = start;
         let mut retry_sample = false;
+        let mut run_id = None;
         for line in buf[..end].split_inclusive(|b| *b == b'\n').take(64) {
             position += line.len() as u64;
-            if self.apply_report(
+            if let Some(applied) = self.apply_report(
                 name,
                 &sid,
                 &token,
                 &String::from_utf8_lossy(line),
                 Some((epoch, position)),
             ) {
-                // The reader lease can defer idle publication until this batch retires.
-                retry_sample = self.sample_agent_state(name, Some(&sid)).is_err();
+                run_id = Some(applied.run_id);
+                if applied.correlated {
+                    // The reader lease can defer idle publication until this batch retires.
+                    retry_sample = self.sample_agent_state(name, Some(&sid)).is_err();
+                }
             }
         }
         self.x_inner(|i| {
@@ -558,6 +613,7 @@ impl Runtime {
         });
         let complete_lines_remaining = position < start + end as u64;
         poll.finish(complete_lines_remaining);
+        self.wake_after_report(name, &sid, run_id, had_backlog != complete_lines_remaining);
         if complete_lines_remaining {
             return Err(err(
                 "report_changed",
@@ -578,7 +634,7 @@ impl Runtime {
         token: &str,
         line: &str,
         position: Option<(u64, u64)>,
-    ) -> bool {
+    ) -> Option<AppliedReport> {
         // Reject bad fields and mask the wait before changing the agent or its report sequence.
         let parsed = (|| {
             let v = serde_json::from_str::<Value>(line).ok()?;
@@ -596,12 +652,10 @@ impl Runtime {
                     p.reports_rejected += 1;
                 }
             });
-            return false;
+            return None;
         };
         let mut agents = self.agents.locked();
-        let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
-            return false;
-        };
+        let agent = agents.get_mut(name).filter(|a| a.session == sid)?;
         let ok_token = v["token"]
             .as_str()
             .is_some_and(|t| super::token_matches(token, t));
@@ -623,6 +677,7 @@ impl Runtime {
                 seq > p.report_seq
             };
             if !ok_token
+                || v.get("run_id").is_some_and(|id| id != &agent.run.id)
                 || state == State::Unknown
                 || !ordered
                 || (submission.is_some() && !correlated)
@@ -653,7 +708,13 @@ impl Runtime {
             true
         });
         if accepted {
-            let (screen_gen, work_screen) = self.report_screen(sid, state);
+            let run_id = agent.run.id.clone();
+            let approval = state == State::Blocked
+                && wait
+                    .as_ref()
+                    .is_some_and(|wait| wait.kind == crate::agent::WaitKind::Approval);
+            let (screen_gen, work_screen, approval_screen) =
+                self.report_screen(sid, state, approval);
             let msg = v["message"].as_str().map(|m| self.report_message(m));
             let reply = (correlated && matches!(state, State::Idle | State::Done | State::Failed))
                 .then(|| v["reply"].as_str())
@@ -676,7 +737,14 @@ impl Runtime {
                 reply,
                 via: "token",
             };
-            agent.record_report(report, correlated, submission.is_none(), work_screen);
+            agent.record_report(
+                report,
+                correlated,
+                submission.is_none(),
+                work_screen,
+                approval_screen,
+            );
+            self.run_report(agent, correlated);
             let completion = if correlated {
                 self.get(sid).ok().and_then(|session| {
                     self.reserve_report_completion(agent, &session, &session.snapshot())
@@ -696,9 +764,16 @@ impl Runtime {
             if let Some((dir, turn)) = checkpoint {
                 self.queue_checkpoint(name, state.to_string_lower(), dir, turn);
             }
+            Some(AppliedReport { run_id, correlated })
+        } else {
+            None
         }
-        accepted && correlated
     }
+}
+
+struct AppliedReport {
+    run_id: String,
+    correlated: bool,
 }
 
 /// The state named by a report line; anything unrecognised is `Unknown` (rejected).
@@ -733,6 +808,8 @@ enum ReportOpen {
 /// Opens an agent's report file without following a link or blocking on a FIFO, and only if it is
 /// this user's regular file with one link.
 fn open_report_file(path: &std::path::Path) -> Result<std::fs::File, ReportOpen> {
+    #[cfg(test)]
+    wait_admission_tests::record_report_probe(path);
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -748,4 +825,64 @@ fn open_report_file(path: &std::path::Path) -> Result<std::fs::File, ReportOpen>
         return Err(ReportOpen::Refused);
     }
     Ok(file)
+}
+
+#[cfg(test)]
+mod wait_admission_tests {
+    use super::*;
+    use std::{
+        cell::RefCell,
+        path::{Path, PathBuf},
+    };
+
+    thread_local! {
+        static REPORT_FILE_PROBES: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn record_report_probe(path: &Path) {
+        REPORT_FILE_PROBES.with_borrow_mut(|probes| {
+            if let Some(probes) = probes {
+                probes.push(path.to_owned());
+            }
+        });
+    }
+
+    #[test]
+    fn an_agent_wait_only_opens_reports_for_its_named_target() {
+        let runtime = Runtime::new();
+        for name in ["target", "unrelated-one", "unrelated-two"] {
+            runtime
+                .call(
+                    "agent.start",
+                    json!({"name":name,"kind":"generic",
+                "argv":["/bin/sh","-c","echo 'esc to interrupt'; exec sleep 30"]}),
+                )
+                .unwrap();
+        }
+        let expected = runtime.x_inner(|inner| inner.per["target"].report_path.clone().unwrap());
+        for name in ["target", "unrelated-one", "unrelated-two"] {
+            let until = Instant::now() + Duration::from_secs(3);
+            while !runtime
+                .call("agent.get", json!({"agent":name}))
+                .is_ok_and(|view| view["lifecycle_state"] == "working")
+            {
+                assert!(Instant::now() < until, "{name} did not become working");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        REPORT_FILE_PROBES.with_borrow_mut(|probes| *probes = Some(Vec::new()));
+        let outcome = runtime
+            .call(
+                "agent.wait",
+                json!({"agents":["target"], "until":["working"], "timeout_ms":1000}),
+            )
+            .unwrap();
+        let probes = REPORT_FILE_PROBES.with_borrow_mut(|probes| probes.take().unwrap());
+        let _ = runtime.shutdown(Duration::from_secs(5));
+        assert_eq!(outcome["satisfied"], true, "{outcome}");
+        assert!(
+            !probes.is_empty() && probes.iter().all(|path| path == &expected),
+            "one wait must read only its target's report file, got {probes:?}"
+        );
+    }
 }

@@ -11,6 +11,8 @@
 //! The table is bounded by *live* work: finished jobs and closed agents drop out, and a start that
 //! would exceed the bound is refused, never silently left untracked.
 
+pub(crate) mod handoff;
+
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -157,6 +159,12 @@ impl Runtime {
         }
     }
 
+    pub(crate) fn with_grant_effect<T>(&self, id: &str, effect: impl FnOnce() -> T) -> Option<T> {
+        let gate = self.tokens().effect_gate(id);
+        let _guard = gate.lock().unwrap_or_else(|p| p.into_inner());
+        self.grant_alive(id).then(effect)
+    }
+
     /// Runs `f` only while `grant` stands, and keeps it standing until `f` returns: a revocation
     /// (or turning the opt-in off) waits for `f`, or comes first and `f` does not run (`None`).
     /// `f` holds the token or settings lock, so it must not block or take a runtime lock.
@@ -185,11 +193,18 @@ impl Runtime {
                 Err(e) => e.code != "not_found" && e.code != "disabled",
             },
             "session" | "forward" | "host" => self.thing_alive(e),
-            _ => self
-                .agents
-                .locked()
-                .get(&e.1)
-                .is_some_and(|a| Some(&a.session) == e.2.as_ref()),
+            _ => {
+                let live_agent = self
+                    .agents
+                    .locked()
+                    .get(&e.1)
+                    .is_some_and(|a| Some(&a.session) == e.2.as_ref());
+                live_agent
+                    || e.0 == "agent"
+                        && e.2
+                            .as_deref()
+                            .is_some_and(|session| self.acp_session_tracked(&e.1, session))
+            }
         }
     }
 
@@ -327,6 +342,27 @@ impl Runtime {
         }
     }
 
+    /// Records work for a private capability whose exact stored token was carried through an
+    /// internal typed path. The ID comes from that permit, never from request JSON.
+    pub(crate) fn note_owned_for(
+        self: &Arc<Self>,
+        token: &str,
+        kind: &'static str,
+        id: &str,
+        session: Option<String>,
+    ) {
+        self.st
+            .tokens
+            .locked()
+            .owned
+            .entry(token.to_owned())
+            .or_default()
+            .push((kind, id.to_owned(), session));
+        if !self.grant_alive(token) {
+            self.stop_work_of(&[token.to_owned()]);
+        }
+    }
+
     /// Cancels the jobs and closes the agents started under any of `tokens`. Returns what was
     /// stopped and what is deliberately left.
     pub(crate) fn stop_work_of(self: &Arc<Self>, tokens: &[String]) -> Value {
@@ -363,6 +399,7 @@ impl Runtime {
         };
         let mut work = work;
         work.sort_by_key(|(_, e)| rank(e.0));
+        let mut failed = Vec::new();
         for (grant, e) in work {
             // The runtime stops work it was told to stop; the revoking caller's own scopes are not
             // what authorizes cancelling the revoked caller's job.
@@ -399,7 +436,16 @@ impl Runtime {
                             .call("host.disconnect", json!({"host_id": e.1}))
                             .is_ok()
                 }
-                _ => self.work_alive(&e) && self.call("agent.close", json!({"agent": e.1})).is_ok(),
+                _ => {
+                    if !self.work_alive(&e) {
+                        false
+                    } else if e.0 == "agent" {
+                        e.2.as_deref()
+                            .is_some_and(|session| self.close_owned_agent(&e.1, session).is_ok())
+                    } else {
+                        self.call("agent.close", json!({"agent": e.1})).is_ok()
+                    }
+                }
             });
             if stopped {
                 match e.0 {
@@ -410,6 +456,17 @@ impl Runtime {
                     _ => &mut agents,
                 }
                 .push(e.1);
+            } else {
+                failed.push((grant, e));
+            }
+        }
+        for (grant, entry) in failed {
+            if self.work_alive(&entry) {
+                let mut tokens = self.st.tokens.locked();
+                let owned = tokens.owned.entry(grant).or_default();
+                if !owned.contains(&entry) {
+                    owned.push(entry);
+                }
             }
         }
         // Only now: ending the grant's own connections would cut the notice short.
@@ -729,14 +786,17 @@ mod tests {
         rt.agents.locked().insert(
             name.to_string(),
             crate::agent::Agent {
+                run: crate::agents::runs::Identity::observed(),
                 name: name.into(),
                 kind: "x".into(),
                 pane: None,
                 session: session.into(),
+                discovered_pgid: None,
                 parent: None,
                 role: None,
                 lifetime: Default::default(),
                 report: None,
+                approval_guard: None,
                 submission_generation: 0,
                 report_generation: 0,
                 submission_report: None,
@@ -913,6 +973,51 @@ mod tests {
             Some(()),
             "no grant, no limit"
         );
+    }
+
+    #[test]
+    fn a_grant_effect_gate_serializes_the_final_effect_with_canonical_revocation() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        for by_subject in [false, true] {
+            let rt = Runtime::new();
+            let (_, id) = token_caller(&rt);
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let effect_rt = rt.clone();
+            let effect_id = id.clone();
+            let effect = std::thread::spawn(move || {
+                effect_rt.with_grant_effect(&effect_id, || {
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    "written"
+                })
+            });
+            entered_rx.recv().unwrap();
+
+            let finished = Arc::new(AtomicBool::new(false));
+            let revoke_rt = rt.clone();
+            let revoke_id = id.clone();
+            let revoke_finished = finished.clone();
+            let revoke = std::thread::spawn(move || {
+                if by_subject {
+                    revoke_rt
+                        .call("token.revoke_subject", json!({"subject":"bot"}))
+                        .unwrap();
+                } else {
+                    revoke(&revoke_rt, &revoke_id);
+                }
+                revoke_finished.store(true, SeqCst);
+            });
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(
+                !finished.load(SeqCst),
+                "revocation passed an active exact write (subject={by_subject})"
+            );
+            release_tx.send(()).unwrap();
+            assert_eq!(effect.join().unwrap(), Some("written"));
+            revoke.join().unwrap();
+            assert_eq!(rt.with_grant_effect(&id, || ()), None);
+        }
     }
 
     /// Off and on again is a new consent: nothing queued or started under the old one counts.

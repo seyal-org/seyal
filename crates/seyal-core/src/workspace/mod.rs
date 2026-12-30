@@ -6,4 +6,5 @@ pub(crate) mod keymap;
 pub(crate) mod keys;
 pub(crate) mod mux;
 pub(crate) mod row_menu;
+pub(crate) mod scopes;
 pub mod views;

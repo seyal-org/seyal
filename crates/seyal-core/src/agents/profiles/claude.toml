@@ -1,7 +1,7 @@
 # Built-in profile for the `claude` kind (ADR-0006). Edit a copy in <config>/agents/claude.toml to override it.
 
 id = "claude"
-version = "2026.12.23.1"
+version = "2026.12.29.1"
 engine = 1
 display = "Claude"
 
@@ -23,6 +23,10 @@ deny_keys = ["Escape"]
 id = "composer-idle"
 state = "idle"
 contains = ["❯", "────────"]
+
+[input.painted_suggestion]
+border = "─"
+plain_foreground = [95, 95, 95]
 
 [launch]
 command = ["claude"]
@@ -69,9 +73,18 @@ mechanism = "json-hooks"
 settings = [".claude", "settings.json"]
 transcript_field = "transcript_path"
 
+[integration.hooks.correlation]
+submit_event = "UserPromptSubmit"
+stop_event = "Stop"
+session_field = "session_id"
+submit_key_field = "prompt_id"
+prompt_field = "prompt"
+reply_field = "last_assistant_message"
+prompt_envelope = "pasted_content_v1"
+
 [[integration.hooks.events]]
 event = "UserPromptSubmit"
-report = "working"
+report = "hook"
 
 [[integration.hooks.events]]
 event = "Notification"
@@ -112,6 +125,10 @@ report = "subagent start"
 [[integration.hooks.events]]
 event = "SubagentStop"
 report = "subagent stop"
+
+[[integration.hooks.rules]]
+event = "UserPromptSubmit"
+out = { state = "working" }
 
 [[integration.hooks.rules]]
 event = "Notification"

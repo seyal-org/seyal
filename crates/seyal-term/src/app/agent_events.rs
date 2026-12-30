@@ -42,7 +42,7 @@ impl App {
         if self.alert_focus.as_ref() == Some(&(self.rt.link_generation(), looking.clone())) {
             return;
         }
-        let mut params = json!({"client": format!("term-{}", std::process::id())});
+        let mut params = json!({"client": service::alert_focus_client()});
         if let Some(tab) = &looking {
             params["tab"] = json!(tab);
         }
@@ -107,17 +107,22 @@ impl App {
             .cloned()
             .unwrap_or_default();
         let reported = agent["reported_message"].as_str().filter(|m| !m.is_empty());
-        let message = match news {
-            notices::News::Request => reported
-                .map(str::to_owned)
-                .or_else(|| agent_ui::Wait::parse(&agent["wait"]).map(|w| w.headline()))
-                .unwrap_or_else(|| "Waiting for you".to_owned()),
-            notices::News::Failed => {
-                reported.map_or_else(|| "Failed".to_owned(), |m| format!("Failed: {m}"))
-            }
-            notices::News::Finished if alert["kind"] == "turn" => "Finished its turn".to_owned(),
-            notices::News::Finished => "Finished".to_owned(),
-        };
+        let message = alert["reason"].as_str().map_or_else(
+            || match news {
+                notices::News::Request => reported
+                    .map(str::to_owned)
+                    .or_else(|| agent_ui::Wait::parse(&agent["wait"]).map(|w| w.headline()))
+                    .unwrap_or_else(|| "Waiting for you".to_owned()),
+                notices::News::Failed => {
+                    reported.map_or_else(|| "Failed".to_owned(), |m| format!("Failed: {m}"))
+                }
+                notices::News::Finished if alert["kind"] == "turn" => {
+                    "Finished its turn".to_owned()
+                }
+                notices::News::Finished => "Finished".to_owned(),
+            },
+            str::to_owned,
+        );
         self.notices.push_attention(
             notices::Who {
                 agent: name.to_owned(),
@@ -185,6 +190,8 @@ impl App {
         self.handovers = handovers;
         self.panels.act_agents = panels::act_agents(&agents);
         self.agents = agents;
+        let current_agents = self.agents.clone();
+        self.refresh_open_bell_mail(&current_agents);
         for agent in self.agents.as_array().into_iter().flatten() {
             if let Some(pane) = agent["pane"].as_str() {
                 self.panels.live.insert(

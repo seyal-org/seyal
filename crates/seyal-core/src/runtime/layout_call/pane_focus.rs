@@ -8,6 +8,14 @@ impl Runtime {
         method: &str,
         p: Value,
     ) -> Result<Flow, ErrorBody> {
+        if method.starts_with("pane.objective.")
+            && !crate::access::objective_allowed(method, p["pane"].as_str().unwrap_or_default())
+        {
+            return Err(err(
+                "denied",
+                "a private objective requires local access or an explicit grant for this pane and action",
+            ));
+        }
         let out = match method {
             "pane.cycle" => {
                 let a: PaneDirection = params(p)?;
@@ -112,6 +120,73 @@ impl Runtime {
                     .map_err(le)?;
                 Value::Null
             }
+            "pane.objective.get" => {
+                #[derive(Deserialize)]
+                struct A {
+                    pane: String,
+                }
+                let a: A = params(p)?;
+                let (pane_id, session, objective) = {
+                    let model = self.model.locked();
+                    let pane = model
+                        .panes
+                        .iter()
+                        .find(|pane| pane.id == a.pane)
+                        .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+                    (
+                        pane.id.clone(),
+                        pane.session.clone(),
+                        pane.objective.clone(),
+                    )
+                };
+                let historical = !self.sessions.locked().contains_key(&session)
+                    || self
+                        .st
+                        .meta
+                        .locked()
+                        .get(&session)
+                        .is_some_and(|meta| meta.origin == Some("restored"));
+                if objective.is_none()
+                    && let Some((task, label)) = self.pane_assignment(&pane_id, &session)
+                {
+                    return answer(
+                        json!({"pane":pane_id,"objective":label,"source":"assignment",
+                        "task":task,"historical":false}),
+                    );
+                }
+                let objective = objective.map(|text| self.scrub_text(&text));
+                return answer(json!({"pane": pane_id, "objective": objective,
+                    "source": objective.as_ref().map(|_| "manual"), "historical": historical}));
+            }
+            "pane.objective.set" => {
+                #[derive(Deserialize)]
+                struct A {
+                    pane: String,
+                    objective: String,
+                }
+                let a: A = params(p)?;
+                if a.objective.len() > crate::layout::MAX_OBJECTIVE {
+                    return Err(err("invalid_params", "objective is too long"));
+                }
+                let objective = self.scrub_text(&a.objective);
+                self.model
+                    .locked()
+                    .set_objective(&a.pane, Some(objective))
+                    .map_err(le)?;
+                Value::Null
+            }
+            "pane.objective.clear" => {
+                #[derive(Deserialize)]
+                struct A {
+                    pane: String,
+                }
+                let a: A = params(p)?;
+                self.model
+                    .locked()
+                    .set_objective(&a.pane, None)
+                    .map_err(le)?;
+                Value::Null
+            }
             "pane.multifocus" => {
                 let a: PaneSelection = params(p)?;
                 if a.selected {
@@ -163,9 +238,21 @@ impl Runtime {
                 let policy = self.setting_str("mux.zoom_focus");
                 let zoomed = {
                     let mut model = self.model.locked();
-                    if crate::pane_spawn::origin().is_none()
-                        && let Some(pane) = model.panes.iter().find(|p| p.id == a.pane)
+                    let pane = model
+                        .panes
+                        .iter()
+                        .find(|pane| pane.id == a.pane)
+                        .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+                    if a.expected_session
+                        .as_deref()
+                        .is_some_and(|expected| expected != pane.session)
                     {
+                        return Err(err(
+                            "conflict",
+                            "the pane session changed; reopen the request",
+                        ));
+                    }
+                    if crate::pane_spawn::origin().is_none() {
                         self.check_owned_pane(pane)?;
                     }
                     model.focus_with_zoom_policy(&a.pane, &policy).map_err(le)?

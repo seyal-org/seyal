@@ -38,6 +38,8 @@ use super::marks;
 use host::Host;
 use marks::{Event, Scanner, ShellPhase};
 
+pub(crate) mod history;
+
 /// Installs the PNG decoder. The engine takes it once per process and only before it is used for
 /// anything else, so everything here that calls the engine without a terminal comes through this
 /// first. The error repeats for every caller: without the decoder no terminal is made.
@@ -102,6 +104,7 @@ pub struct VtEngine {
     option_as_alt: bool,
     scanner: Scanner,
     guard: guard::Guard,
+    history_links: bool,
     /// xterm modifyOtherKeys level the program asked for.
     other_keys: super::keymodes::ModifyOtherKeys,
     prompts: Vec<Prompt>,
@@ -110,6 +113,7 @@ pub struct VtEngine {
     status: Vec<String>,
     last_exit: Option<i32>,
     commands_finished: u64,
+    prompt_starts: u64,
     shell_phase: ShellPhase,
     kube_front: Option<bool>,
     /// A report came after the last command started (OSC 133;C).
@@ -233,13 +237,17 @@ impl VtEngine {
         terminal.allow_kitty_image_from_file(false)?;
         terminal.allow_kitty_image_from_shared_mem(false)?;
         terminal.set_kitty_image_storage_limit(IMAGE_STORAGE)?;
+        let mut mouse = mouse::Encoder::new()?;
+        // Cell mouse reports have no new position until the pointer enters another cell.
+        // The encoder keeps SGR pixel motion and resets tracking after mode or size changes.
+        mouse.set_track_last_cell(true);
         Ok(Self {
             terminal,
             render: RenderState::new()?,
             row_iter: RowIterator::new()?,
             cell_iter: CellIterator::new()?,
             encoder: key::Encoder::new()?,
-            mouse: mouse::Encoder::new()?,
+            mouse,
             replies,
             anchor: None,
             option_as_alt: false,
@@ -251,12 +259,14 @@ impl VtEngine {
             clipboard,
             scanner: Scanner::default(),
             guard: Default::default(),
+            history_links: false,
             other_keys: Default::default(),
             prompts: Vec::new(),
             cwd: None,
             status: Vec::new(),
             last_exit: None,
             commands_finished: 0,
+            prompt_starts: 0,
             shell_phase: ShellPhase::Unknown,
             kube_front: None,
             kube_fresh: false,
@@ -278,6 +288,7 @@ impl VtEngine {
                 }
             }
             Event::PromptStart => {
+                self.prompt_starts = self.prompt_starts.wrapping_add(1);
                 if !matches!(self.shell_phase, ShellPhase::Completed(_)) {
                     self.shell_phase = ShellPhase::Prompt;
                 }
@@ -316,6 +327,10 @@ impl VtEngine {
 
     pub(crate) fn shell_phase(&self) -> ShellPhase {
         self.shell_phase
+    }
+
+    pub(crate) fn prompt_starts(&self) -> u64 {
+        self.prompt_starts
     }
 
     fn prompt_start(&mut self) {

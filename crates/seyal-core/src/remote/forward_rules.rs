@@ -14,6 +14,8 @@ use crate::runtime::{CallResult, Runtime, err, need};
 use crate::sync::LockExt;
 
 pub const MAX_RULES: usize = 16;
+/// The most rules `forward.rule_list` returns for every host at once: what fits its reply.
+const MAX_ALL_RULES: usize = 400;
 
 /// Why a rule or a host's rule list is not valid (shown to the caller as `invalid_params`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,8 +198,8 @@ fn routing_changed(old: &ForwardRule, new: &ForwardRule) -> bool {
         || old.expose != new.expose
 }
 
-/// The approve-scope gate for a rule (CONN-005): adding or retargeting a rule that binds beyond
-/// loopback (`expose`), and adding or retargeting an *auto-start* rule, both act with the person's own authority — a non-loopback
+/// The approve-scope gate for a rule (CONN-005): binding beyond loopback (`expose`), and adding or
+/// retargeting an *auto-start* rule, both act with the person's own authority — a non-loopback
 /// listener, and a rule that opens automatically on `host.connect` — so a grant without `approve`
 /// may not set them up. `old` is the rule before an edit (`None` for a fresh rule). A grant may
 /// still edit a benign field (label) of an existing auto-start rule, and turn a rule off.
@@ -208,10 +210,10 @@ fn need_approve_for(
     if crate::access::current().has("approve") {
         return Ok(());
     }
-    if new.expose && old.is_none_or(|o| !o.expose || routing_changed(o, new)) {
+    if new.expose && old.is_none_or(|o| !o.expose) {
         return Err(err(
             "denied",
-            "adding or retargeting a rule with expose:true, which binds beyond loopback, needs the approve scope",
+            "a rule with expose:true binds beyond loopback and needs the approve scope",
         ));
     }
     // An auto-start rule that is newly auto-start, or whose routing changed, is being planted or
@@ -229,11 +231,26 @@ impl Runtime {
     pub(crate) fn forward_rules_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
             "forward.rule_list" => {
-                let prof = self.host(need(&p, "host_id")?)?;
+                // Without a host, every host's: a caller limited to some hosts is refused at
+                // the gate unless it names one.
+                let hosts = match &p["host_id"] {
+                    Value::Null => self.rx().hosts.locked().profiles.clone(),
+                    Value::String(id) => vec![self.host(id)?],
+                    _ => return Err(err("invalid_params", "host_id must be text")),
+                };
+                let count: usize = hosts.iter().map(|h| h.forward_rules.len()).sum();
+                if count > MAX_ALL_RULES {
+                    return Err(err(
+                        "too_large",
+                        format!(
+                            "{count} rules are too many for one reply: ask one host_id at a time"
+                        ),
+                    ));
+                }
                 Ok(json!(
-                    prof.forward_rules
+                    hosts
                         .iter()
-                        .map(|r| self.rule_view(&prof.id, r))
+                        .flat_map(|h| h.forward_rules.iter().map(|r| self.rule_view(&h.id, r)))
                         .collect::<Vec<_>>()
                 ))
             }
@@ -390,9 +407,16 @@ impl Runtime {
     /// Opens the host's auto-start rules that are not open yet. Called only by an explicit
     /// `host.connect`; a rule that fails is reported (and kept as the rule's last error), and does
     /// not fail the connection.
-    pub(crate) fn auto_start_forwards(self: &Arc<Self>, prof: &Profile) -> Vec<Value> {
+    pub(crate) fn auto_start_forwards(
+        self: &Arc<Self>,
+        prof: &Profile,
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<Value> {
         let mut out = vec![];
         for rule in prof.forward_rules.iter().filter(|r| r.auto_start) {
+            if stop() {
+                break;
+            }
             let open = self
                 .rx()
                 .fwd

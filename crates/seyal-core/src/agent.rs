@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) mod turn;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
@@ -245,6 +247,21 @@ pub struct Report {
     pub via: &'static str,
 }
 
+/// Core's sticky safety fact that this occupant reported an approval. Unlike the visible
+/// lifecycle report, it is cleared only by evidence that the same occupant moved past it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ApprovalGuard {
+    pub report_id: u64,
+    pub at: Instant,
+    pub screen_gen: u64,
+    pub screen: Option<u64>,
+    pub generation: u64,
+    pub recognized: bool,
+    /// A scoped hook approval arrived after the discovered foreground changed, so its
+    /// evidence cannot be attributed to either process. Keep automation blocked until teardown.
+    pub ambiguous: bool,
+}
+
 /// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
 /// stays unique across restarts (a cleared outcome is stored under it), and only grows after.
 pub fn next_report_id() -> u64 {
@@ -279,23 +296,34 @@ pub struct Limits {
 }
 
 impl Report {
+    pub(crate) fn fresh_until(&self, lim: Limits) -> Option<Instant> {
+        if self.set_aside {
+            return None;
+        }
+        let extended = self.state == State::Failed
+            || (self.state == State::Blocked
+                && self
+                    .wait
+                    .as_ref()
+                    .is_some_and(|w| matches!(w.kind, WaitKind::Approval | WaitKind::Input)));
+        Some(
+            self.at
+                + if extended {
+                    lim.wait_max.max(lim.ttl)
+                } else {
+                    lim.ttl
+                },
+        )
+    }
+
     /// Whether this report still decides the state at `now`. A report expires after `lim.ttl`
     /// so an agent that crashed cannot show "working" for ever. A pending approval or question
     /// lasts longer, up to `lim.wait_max`: the agent may take minutes to answer it, but nothing
     /// tells us when it was answered or abandoned (an interrupt, a quit and an answered dialog
     /// each leave it unchanged unless a hook reports them), so the stickiness is always bounded.
     pub fn is_fresh(&self, now: Instant, lim: Limits) -> bool {
-        if self.set_aside {
-            return false;
-        }
-        let age = now.saturating_duration_since(self.at);
-        age <= lim.ttl
-            || (age <= lim.wait_max
-                && (self.state == State::Failed
-                    || (self.state == State::Blocked
-                        && self.wait.as_ref().is_some_and(|w| {
-                            matches!(w.kind, WaitKind::Approval | WaitKind::Input)
-                        }))))
+        self.fresh_until(lim)
+            .is_some_and(|deadline| now <= deadline)
     }
 }
 
@@ -388,8 +416,8 @@ pub fn resolve_at(
     if exited {
         return (State::Done, Source::Observed);
     }
-    if observed == State::Blocked {
-        return (State::Blocked, Source::Observed);
+    if matches!(observed, State::Blocked | State::Failed) {
+        return (observed, Source::Observed);
     }
     match report {
         Some(r) if r.is_fresh(now, lim) => (r.state, Source::Reported),
@@ -519,6 +547,10 @@ impl ReportedWork {
         }
     }
 
+    pub(crate) fn has_waited(self, duration: Duration) -> bool {
+        self.at.elapsed() >= duration
+    }
+
     pub(crate) fn after_pending_output(at: Instant) -> Self {
         Self {
             at,
@@ -637,6 +669,12 @@ enum Acceptance {
     Pending,
     /// A sample showed the accepted end with no work or question: the worker is settled.
     Settled,
+    /// A fresh, correlated end was also the deciding live sample. Its receipt survives
+    /// the report display TTL until real work, a block or another turn supersedes it.
+    Confirmed,
+    /// A recognized live idle prompt followed observed work. Its receipt survives later
+    /// viewport-only or unknown samples until real work, a block or another turn supersedes it.
+    Observed,
     /// Work or a question was recognised after the end counted (or, while it was pending, once
     /// its report was no longer fresh). Only a newer stamped end accepts the turn again.
     Revoked,
@@ -705,6 +743,17 @@ impl TurnRecord {
         })
     }
 
+    /// A live settled prompt proved the submitted echo ended. Keep the turn's completion
+    /// receipt, but stop treating later viewport-only copies as the old submission echo.
+    pub(crate) fn retire_echo(&mut self) {
+        self.echo = None;
+    }
+
+    /// A result received from the bound worker is evidence of work, never an end.
+    pub(crate) fn note_result_activity(&mut self) {
+        self.activity = true;
+    }
+
     pub(crate) fn activity(&self) -> bool {
         self.activity
     }
@@ -725,15 +774,25 @@ impl TurnRecord {
     /// `live` an unscrolled view, `report_fresh` whether the stamped end still decides it.
     pub(crate) fn observe_acceptance(&mut self, busy: bool, live: bool, report_fresh: bool) {
         self.acceptance = match self.acceptance {
-            Acceptance::Settled if busy => Acceptance::Revoked,
+            Acceptance::Settled | Acceptance::Confirmed | Acceptance::Observed if busy => {
+                Acceptance::Revoked
+            }
             Acceptance::Pending if busy && !report_fresh => Acceptance::Revoked,
+            Acceptance::Pending if !busy && live && report_fresh => Acceptance::Confirmed,
             Acceptance::Pending if !busy && live => Acceptance::Settled,
             other => other,
         };
     }
 
+    pub(crate) fn confirmed_end(&self) -> bool {
+        matches!(
+            self.acceptance,
+            Acceptance::Confirmed | Acceptance::Observed
+        )
+    }
+
     pub(crate) fn settled(&self) -> bool {
-        self.acceptance == Acceptance::Settled
+        self.acceptance == Acceptance::Settled || self.confirmed_end()
     }
 }
 
@@ -755,14 +814,19 @@ pub(crate) struct ContextUsage {
 }
 
 pub struct Agent {
+    pub(crate) run: crate::agents::runs::Identity,
     pub name: String,
     pub kind: String,
     pub pane: Option<String>,
     pub session: String,
+    /// Foreground group that discovery matched; explicit starts have no process-name binding.
+    pub(crate) discovered_pgid: Option<i32>,
     pub parent: Option<String>,
     pub role: Option<String>,
     pub lifetime: Lifetime,
     pub report: Option<Report>,
+    /// Pending approval safety survives report freshness and unrelated report replacement.
+    pub(crate) approval_guard: Option<ApprovalGuard>,
     pub(crate) submission_generation: u64,
     /// The submission generation `report` was recorded in: a report of the same state in a later
     /// turn is a new outcome.
@@ -814,7 +878,39 @@ pub(crate) fn next_submission_generation() -> Option<u64> {
         .map(|n| n + 1)
 }
 
+/// Raise this process's generation source past a live-handoff receipt. The generation on the
+/// restored agent remains unchanged so its current submission identity is still exact.
+pub(crate) fn observe_submission_generation(high_water: u64) -> Result<(), ()> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if high_water == u64::MAX {
+        return Err(());
+    }
+    SUBMISSION_GENERATION.fetch_max(high_water, Relaxed);
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn submission_generation_high_water() -> u64 {
+    use std::sync::atomic::Ordering::Relaxed;
+    SUBMISSION_GENERATION.load(Relaxed)
+}
+
 impl Agent {
+    pub(crate) fn retain_ambiguous_approval(&mut self) {
+        if self.approval_guard.is_some_and(|guard| guard.ambiguous) {
+            return;
+        }
+        self.approval_guard = Some(ApprovalGuard {
+            report_id: next_report_id(),
+            at: Instant::now(),
+            screen_gen: 0,
+            screen: None,
+            generation: self.submission_generation,
+            recognized: false,
+            ambiguous: true,
+        });
+    }
+
     /// Store an accepted report for lifecycle projection.
     pub(crate) fn record_report(
         &mut self,
@@ -822,6 +918,7 @@ impl Agent {
         correlated: bool,
         unstamped: bool,
         work: Option<ReportedWork>,
+        approval_screen: Option<u64>,
     ) {
         // The same state again, in the same turn (a hook that fires twice, or a report re-sent to
         // stay fresh), is not a new outcome: it keeps the id, so a cleared outcome stays cleared.
@@ -830,6 +927,23 @@ impl Agent {
         let prev = [self.report.as_ref(), self.submission_report.as_ref()][usize::from(correlated)];
         if let Some(prev) = prev.filter(|p| p.state == report.state && !new_turn) {
             report.id = prev.id;
+        }
+        if report.state == State::Blocked
+            && report
+                .wait
+                .as_ref()
+                .is_some_and(|wait| wait.kind == WaitKind::Approval)
+            && !self.approval_guard.is_some_and(|guard| guard.ambiguous)
+        {
+            self.approval_guard = Some(ApprovalGuard {
+                report_id: report.id,
+                at: report.at,
+                screen_gen: report.screen_gen,
+                screen: approval_screen,
+                generation: self.submission_generation,
+                recognized: false,
+                ambiguous: false,
+            });
         }
         if report.state == State::Working {
             self.reported_work = work;
@@ -867,6 +981,7 @@ impl Agent {
 
     pub(crate) fn starts_reported_turn(&self, state: State) -> bool {
         state == State::Working
+            && self.approval_guard.is_none()
             && self.submission_report.as_ref().is_some_and(|report| {
                 matches!(report.state, State::Idle | State::Done | State::Failed)
             })

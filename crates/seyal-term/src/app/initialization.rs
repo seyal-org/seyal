@@ -8,6 +8,7 @@ impl App {
     }
     pub(super) fn with_backend(proxy: Option<EventLoopProxy<UserEvent>>, rt: Backend) -> Self {
         let (palette_tx, palette_rx) = std::sync::mpsc::channel();
+        let (pane_search_tx, pane_search_rx) = std::sync::mpsc::channel();
         let (prep_tx, prep_rx) = std::sync::mpsc::channel();
         let keys = reread::answer_of("keys.list", rt.call("keys.list", json!({})));
         let keys_unanswered = keys.is_none();
@@ -26,6 +27,7 @@ impl App {
             input_dispatch,
             tab_dispatch: None,
             action_dispatch: None,
+            read_dispatch: None,
             resize_dispatch,
             resizes_pending: HashSet::new(),
             input_epoch: Default::default(),
@@ -68,6 +70,9 @@ impl App {
             toast_mode: notices::Mode::Important,
             notices: Default::default(),
             last_typed_at: None,
+            typed_before: None,
+            confirm_arrived: None,
+            lit_list: Default::default(),
             paste_summary: None,
             paste_focus: request_layout::Target::NotNow,
             event_seq: 0,
@@ -131,6 +136,8 @@ impl App {
             ui_font: "system".into(),
             tab_strip: tabstrip::StripScroll::default(),
             overflow_first: 0,
+            cx: Default::default(),
+            scopes: Default::default(),
             conn: connections::State::default(),
             overflow_wheel: 0.0,
             tab_swap: None,
@@ -211,6 +218,12 @@ impl App {
             palette_tx,
             palette_rx,
             palette_dispatch: None,
+            pane_search_seq: 0,
+            pane_search_latest: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            pane_search_pending: false,
+            pane_search_tx,
+            pane_search_rx,
+            pane_search_dispatch: None,
             palette_hook: None,
             palette_agents: Vec::new(),
             palette_presets: Vec::new(),
@@ -246,6 +259,7 @@ impl App {
             reduced_motion: false,
             signal_budget: std::cell::Cell::new(0),
             signal_animating: std::cell::Cell::new(false),
+            agent_icon_wake: None,
             clock_epoch: Instant::now(),
             last_signal_frame: Instant::now(),
             transition: None,

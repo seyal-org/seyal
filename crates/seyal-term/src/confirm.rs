@@ -52,6 +52,76 @@ pub(crate) struct Rich {
     pub rows: Vec<(String, String)>,
     pub note: Option<String>,
     pub typed: Option<Typed>,
+    pub review: Option<ReviewBody>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ReviewBody {
+    pub sections: Vec<(String, String)>,
+    pub scroll: usize,
+}
+
+impl ReviewBody {
+    pub(crate) fn lines(&self, width: f32) -> Vec<(bool, String)> {
+        let mut lines = Vec::new();
+        for (label, value) in &self.sections {
+            lines.extend(
+                wrap_review_text(label, width, 12.0)
+                    .into_iter()
+                    .map(|line| (true, line)),
+            );
+            for paragraph in value.split('\n') {
+                if paragraph.is_empty() {
+                    lines.push((false, String::new()));
+                    continue;
+                }
+                lines.extend(
+                    wrap_review_text(paragraph, width, 13.0)
+                        .into_iter()
+                        .map(|line| (false, line)),
+                );
+            }
+        }
+        lines
+    }
+
+    fn max_scroll(&self, width: f32, visible: usize) -> usize {
+        self.lines(width).len().saturating_sub(visible.max(1))
+    }
+}
+
+fn wrap_review_text(text: &str, width: f32, size: f32) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return vec![String::new()];
+    }
+    let width = width.max(1.0);
+    let mut lines = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        let mut end = start;
+        let mut used = 0.0;
+        let mut last_space = None;
+        while end < chars.len() {
+            let advance = crate::app::approval::char_px(chars[end], size);
+            if used + advance > width && end > start {
+                break;
+            }
+            used += advance;
+            if chars[end].is_whitespace() {
+                last_space = Some(end + 1);
+            }
+            end += 1;
+        }
+        if end < chars.len()
+            && let Some(space_end) = last_space.filter(|space_end| *space_end > start)
+        {
+            end = space_end;
+        }
+        lines.push(chars[start..end].iter().collect());
+        start = end;
+    }
+    lines
 }
 
 /// Typed confirmation: the exact word shown, and what has been typed so far.
@@ -110,6 +180,8 @@ pub(crate) struct Layout {
     pub checkbox: UiRect,
     /// The field the word is typed in (typed confirmation only).
     pub input: UiRect,
+    pub review_body: UiRect,
+    pub review_visible_lines: usize,
 }
 
 /// Widest the card of a registry-derived question gets.
@@ -129,6 +201,33 @@ impl Layout {
         match &card.rich {
             None => Self::new(width, height, &card.label),
             Some(rich) => {
+                if rich.review.is_some() {
+                    let w = (width - 2.0 * MARGIN).clamp(0.0, RICH_WIDTH);
+                    let h = (height - 2.0 * MARGIN).clamp(250.0, 520.0);
+                    let panel = [(width - w) * 0.5, (height - h) * 0.5, w, h];
+                    let row_y = panel[1] + panel[3] - PAD - BUTTON_HEIGHT;
+                    let accept_w =
+                        (card.label.chars().count() as f32 * 8.0 + 32.0).clamp(96.0, 220.0);
+                    let right = panel[0] + panel[2] - PAD;
+                    let accept = [right - accept_w, row_y, accept_w, BUTTON_HEIGHT];
+                    let cancel = [accept[0] - BUTTON_GAP - 96.0, row_y, 96.0, BUTTON_HEIGHT];
+                    let top = panel[1] + 18.0 + 34.0 + 30.0;
+                    let body = [
+                        panel[0] + 52.0,
+                        top,
+                        (panel[2] - 72.0).max(0.0),
+                        (row_y - top - 14.0).max(0.0),
+                    ];
+                    return Self {
+                        panel,
+                        cancel,
+                        accept,
+                        checkbox: [0.0; 4],
+                        input: [0.0; 4],
+                        review_body: body,
+                        review_visible_lines: (body[3] / 19.0).floor() as usize,
+                    };
+                }
                 let rows = rich.row_lines() as f32;
                 let note = rich.note.as_ref().map_or(0.0, |n| {
                     n.lines().count().min(MAX_NOTE_LINES) as f32 * 20.0 + 30.0
@@ -182,6 +281,8 @@ impl Layout {
             accept,
             checkbox,
             input,
+            review_body: [0.0; 4],
+            review_visible_lines: 0,
         }
     }
 
@@ -206,6 +307,15 @@ impl Layout {
 }
 
 impl Confirm {
+    /// What the button that does nothing is called.
+    pub(crate) fn cancel_label(&self) -> &'static str {
+        if self.action == "host.typed_remove" && self.params["all"] == true {
+            "Keep Them"
+        } else {
+            "Cancel"
+        }
+    }
+
     /// The action button works: always, except while a word must be typed and does not match yet.
     pub(crate) fn accept_enabled(&self) -> bool {
         self.rich
@@ -214,18 +324,18 @@ impl Confirm {
             .is_none_or(Typed::matches)
     }
 
-    /// Adds text to the typed word (typing or paste): one line, no control characters.
-    pub(crate) fn type_text(&mut self, text: &str) {
+    /// Adds text to the typed word (typing, composing or paste). The word is taken as it is or not at all, since a match runs the action; the error says
+    /// why nothing was added.
+    pub(crate) fn type_text(&mut self, text: &str) -> Result<(), &'static str> {
+        let line = super::form::field_line(text)?;
         if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
-            let room = 64usize.saturating_sub(t.input.chars().count());
-            t.input.extend(
-                super::confirm_generic::clean(text)
-                    .chars()
-                    .filter(|c| !c.is_whitespace() || *c == ' ')
-                    .take(room),
-            );
+            if t.input.chars().count() + line.chars().count() > 64 {
+                return Err(crate::app::cx::NOT_ADDED);
+            }
+            t.input.push_str(&line);
         }
         self.follow_typed();
+        Ok(())
     }
 
     /// The button is the default as soon as the word matches (Tab or Esc still reach Cancel);
@@ -237,11 +347,53 @@ impl Confirm {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn key(&mut self, key: &WinitKey, shift: bool) -> Outcome {
+        self.key_with_review_metrics(key, shift, RICH_WIDTH - 96.0, 12)
+    }
+
+    pub(crate) fn key_with_review_metrics(
+        &mut self,
+        key: &WinitKey,
+        shift: bool,
+        review_width: f32,
+        review_visible: usize,
+    ) -> Outcome {
+        if let Some(review) = self.rich.as_mut().and_then(|rich| rich.review.as_mut()) {
+            let max = review.max_scroll(review_width, review_visible);
+            match key {
+                WinitKey::Named(NamedKey::ArrowUp) => {
+                    review.scroll = review.scroll.saturating_sub(1);
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::ArrowDown) => {
+                    review.scroll = (review.scroll + 1).min(max);
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::PageUp) => {
+                    review.scroll = review.scroll.saturating_sub(12);
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::PageDown) => {
+                    review.scroll = (review.scroll + 12).min(max);
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::Home) => {
+                    review.scroll = 0;
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::End) => {
+                    review.scroll = max;
+                    return Outcome::Pending;
+                }
+                _ => {}
+            }
+        }
         if self.rich.as_ref().is_some_and(|r| r.typed.is_some()) {
             match key {
                 WinitKey::Character(s) => {
-                    self.type_text(s);
+                    // A key's own text; one that cannot be shown adds nothing.
+                    let _ = self.type_text(s);
                     return Outcome::Pending;
                 }
                 // Enter does nothing until the word matches (Esc and Tab still reach Cancel).
@@ -304,6 +456,75 @@ impl Confirm {
             params = json!({});
         }
         params
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    #[test]
+    fn review_body_wraps_unbroken_unicode_and_preserves_explicit_lines() {
+        let body = ReviewBody {
+            sections: vec![
+                ("Folder".into(), format!("/work/{}", "界".repeat(90))),
+                ("Brief".into(), "one\n  two".into()),
+            ],
+            scroll: 0,
+        };
+        let lines = body.lines(96.0);
+        assert!(lines.iter().filter(|(heading, _)| !heading).count() > 4);
+        assert!(lines.contains(&(false, "one".into())));
+        assert!(lines.contains(&(false, "  two".into())));
+        assert_eq!(lines[0], (true, "Folder".into()));
+    }
+
+    #[test]
+    fn review_scroll_keys_reach_the_bottom_and_return_to_the_top() {
+        let mut card = Confirm {
+            title: "Review hand-off".into(),
+            subject: String::new(),
+            detail: String::new(),
+            agents: None,
+            action: "agent.handover".into(),
+            params: json!({}),
+            label: "Hand Off".into(),
+            focus: 0,
+            remember: None,
+            dont_ask: false,
+            confirm_value: None,
+            rich: Some(Rich {
+                lead: "Review exact values".into(),
+                rows: vec![],
+                note: None,
+                typed: None,
+                review: Some(ReviewBody {
+                    sections: vec![("Brief".into(), "line ".repeat(500))],
+                    scroll: 0,
+                }),
+            }),
+        };
+        let layout = Layout::of(&card, 1280.0, 720.0);
+        assert!(
+            card.rich
+                .as_ref()
+                .unwrap()
+                .review
+                .as_ref()
+                .unwrap()
+                .lines(layout.review_body[2])
+                .len()
+                > layout.review_visible_lines
+        );
+        card.key(&WinitKey::Named(NamedKey::End), false);
+        assert!(card.rich.as_ref().unwrap().review.as_ref().unwrap().scroll > 0);
+        card.key(&WinitKey::Named(NamedKey::Home), false);
+        assert_eq!(
+            card.rich.as_ref().unwrap().review.as_ref().unwrap().scroll,
+            0
+        );
+        card.key(&WinitKey::Named(NamedKey::Tab), false);
+        assert_eq!(card.focus, 1);
     }
 }
 
@@ -604,6 +825,33 @@ fn collect_panes(node: &Value, out: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_wrapping_measures_wide_glyphs_and_keeps_every_space_and_byte() {
+        let value = format!("{0}  {0}   {0} {1}", "界😀", "x".repeat(240));
+        let review = ReviewBody {
+            sections: vec![("Destination details".into(), value.clone())],
+            scroll: 0,
+        };
+        let width = 92.0;
+        let lines = review.lines(width);
+        let body: Vec<&String> = lines
+            .iter()
+            .filter_map(|(heading, line)| (!heading).then_some(line))
+            .collect();
+        assert_eq!(
+            body.iter().map(|line| line.as_str()).collect::<String>(),
+            value
+        );
+        for line in &body {
+            let measured: f32 = line
+                .chars()
+                .map(|c| crate::app::approval::char_px(c, 13.0))
+                .sum();
+            assert!(measured <= width + 0.01, "line width {measured}: {line:?}");
+        }
+        assert!(body.iter().any(|line| line.contains("  ")));
+    }
 
     fn layout() -> Value {
         json!({"model": {

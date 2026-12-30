@@ -1,6 +1,7 @@
 //! Worktrees, change review and checkpoints on top of the git CLI (an established tool).
-//! Checkpoints never touch the real index or branches: they are commits under `refs/seyal/`.
+//! Checkpoints never touch the real index or branches: they are commits in the channel’s private Git refs.
 
+pub(crate) mod run_refs;
 pub mod worktree;
 
 use std::{
@@ -16,6 +17,10 @@ pub(crate) const MAX_DIFF: usize = 256 * 1024;
 /// Cap for the small `.git` pointer/`HEAD` files read directly: they are a line or two, and a
 /// repository a stranger controls must not be able to make this read hang or grow unbounded.
 const GIT_META_CAP: u64 = 4096;
+/// The production namespace stays at `refs/seyal/` for existing repository data.
+pub(crate) fn private_ref(name: impl std::fmt::Display) -> String {
+    format!("refs/{}/{name}", seyal_client::channel::DIR)
+}
 
 /// The repository a directory belongs to and its checked-out branch, read from `.git` directly:
 /// nothing the repository defines is run. A detached head shows its short commit.
@@ -151,7 +156,7 @@ pub struct Worktree {
     pub baseline: String,
 }
 
-/// Creates `<repo>/worktrees/<name>` on branch `seyal/<name>` and records the baseline commit.
+/// Creates a worktree in the channel’s default directory and branch and records the baseline.
 /// See `vcs::worktree::create` for explicit branch and path options.
 pub fn worktree_create(repo: &Path, name: &str, base: Option<&str>) -> R<Worktree> {
     let m = crate::vcs::worktree::create(
@@ -202,22 +207,10 @@ pub(crate) fn baseline_of(path: &Path, baseline: Option<&str>) -> R<String> {
     match baseline {
         Some(b) => resolve(path, b),
         None => {
-            // Prefer the baseline recorded for this EXACT path (path-authoritative). The
-            // `refs/seyal/base/<name>` ref is keyed by the worktree's creation name, so two
-            // worktrees whose paths share a folder basename but were created with different
-            // names would resolve to the same ref and diff against the wrong commit. Fall back
-            // to the basename-derived ref (older worktrees with no recorded baseline), then HEAD.
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            crate::vcs::worktree::recorded_baseline(path)
-                .ok_or_else(|| "no recorded baseline".to_string())
-                .or_else(|_| {
-                    git(
-                        path,
-                        &["rev-parse", &format!("refs/seyal/base/{name}")],
-                        None,
-                    )
-                })
-                .or_else(|_| git(path, &["rev-parse", "HEAD"], None))
+            if let Some(recorded) = worktree::recorded_baseline(path) {
+                return Ok(recorded);
+            }
+            git(path, &["rev-parse", "HEAD"], None)
         }
     }
 }
@@ -537,7 +530,7 @@ pub fn checkpoint_create_noted(path: &Path, label: &str, note: &str) -> R<String
     let id = format!("{label}-{stamp}");
     git(
         &root,
-        &["update-ref", &format!("refs/seyal/cp/{id}"), &commit],
+        &["update-ref", &private_ref(format_args!("cp/{id}")), &commit],
         None,
     )?;
     Ok(id)
@@ -549,7 +542,7 @@ pub fn checkpoint_list(path: &Path) -> R<Vec<String>> {
         &[
             "for-each-ref",
             "--format=%(refname:strip=3)",
-            "refs/seyal/cp/",
+            &private_ref("cp/"),
         ],
         None,
     )?;
@@ -670,8 +663,12 @@ pub fn checkpoint_restore_report(path: &Path, id: &str) -> std::io::Result<(Stri
         return Err(io_err("invalid id"));
     }
     let root = root_of(path)?;
-    let target = git(&root, &["rev-parse", &format!("refs/seyal/cp/{id}")], None)
-        .map_err(|_| io_err(format!("no checkpoint {id}")))?;
+    let target = git(
+        &root,
+        &["rev-parse", &private_ref(format_args!("cp/{id}"))],
+        None,
+    )
+    .map_err(|_| io_err(format!("no checkpoint {id}")))?;
     check_same_root(&root, &target)?;
     let safety = checkpoint_create(&root, "pre-restore").map_err(io_err)?;
     let after = |e: String| {
@@ -681,7 +678,7 @@ pub fn checkpoint_restore_report(path: &Path, id: &str) -> std::io::Result<(Stri
     };
     let current = git(
         &root,
-        &["rev-parse", &format!("refs/seyal/cp/{safety}")],
+        &["rev-parse", &private_ref(format_args!("cp/{safety}"))],
         None,
     )
     .map_err(after)?;
@@ -927,6 +924,31 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_keeps_dirty_tracked_and_staged_files_even_when_ignored() {
+        let r = repo();
+        fs::write(r.join("staged.txt"), "staged\n").unwrap();
+        git(&r, &["add", "staged.txt"], None).unwrap();
+        fs::write(r.join(".gitignore"), "*.txt\n").unwrap();
+        fs::write(r.join("a.txt"), "dirty tracked\n").unwrap();
+        fs::write(r.join("staged.txt"), "dirty staged\n").unwrap();
+        fs::write(r.join("private.txt"), "ignored\n").unwrap();
+        let original = fs::read(r.join(".git/index")).unwrap();
+        let tree = snapshot_tree(&r).unwrap();
+        assert_eq!(fs::read(r.join(".git/index")).unwrap(), original);
+        for (path, expected) in [("a.txt", "dirty tracked"), ("staged.txt", "dirty staged")] {
+            assert_eq!(
+                git(&r, &["show", &format!("{tree}:{path}")], None).unwrap(),
+                expected
+            );
+        }
+        assert!(git(&r, &["show", &format!("{tree}:private.txt")], None).is_err());
+        fs::remove_file(r.join("a.txt")).unwrap();
+        let deleted = snapshot_tree(&r).unwrap();
+        assert!(git(&r, &["show", &format!("{deleted}:a.txt")], None).is_err());
+        let _ = crate::test_support::remove_own(&r);
+    }
+
+    #[test]
     fn parallel_snapshots_each_produce_a_complete_tree() {
         let r = repo();
         for i in 0..300 {
@@ -980,7 +1002,7 @@ mod tests {
                 None,
             )
             .unwrap();
-            git(d, &["update-ref", "refs/seyal/cp/old-1", &c], None).unwrap();
+            git(d, &["update-ref", &private_ref("cp/old-1"), &c], None).unwrap();
         };
         legacy(&r);
         checkpoint_restore(&r, "old-1").unwrap();
@@ -1224,7 +1246,10 @@ mod tests {
         assert!(made.is_err(), "create must fail for an unusable path");
         let cr = fs::canonicalize(&r).unwrap();
         assert!(
-            !cr.join(".git/seyal/worktrees/halfmade.json").exists(),
+            !cr.join(".git")
+                .join(seyal_client::channel::DIR)
+                .join("worktrees/halfmade.json")
+                .exists(),
             "a failed create must not leave its intent record behind"
         );
         assert!(!bad.exists(), "no checkout directory should remain");

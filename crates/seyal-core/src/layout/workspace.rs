@@ -391,6 +391,7 @@ impl Model {
             session: session.into(),
             title: String::new(),
             title_override: None,
+            objective: None,
             note: None,
             icon: None,
             cwd: None,

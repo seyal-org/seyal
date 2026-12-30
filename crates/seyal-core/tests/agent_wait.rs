@@ -590,7 +590,7 @@ fn a_quick_answer_seen_on_the_screen_ends_the_wait_for_good_and_drops_the_alert_
     // (its output goes quiet and reads idle) without ever sending a hook.
     let script = format!(
         "while [ ! -e '{}' ]; do sleep 0.1; done; printf 'Working (esc to interrupt)\\n'; \
-         while [ ! -e '{}' ]; do sleep 0.1; done; seq 1 40; printf 'all done\\n> \\n'; sleep 60",
+         while [ ! -e '{}' ]; do sleep 0.1; done; seq 1 40; printf 'all done\\n> '; sleep 60",
         go.display(),
         idle.display()
     );
@@ -1131,10 +1131,27 @@ fn a_delegated_child_that_crashed_is_finished_without_a_result() {
         .unwrap();
     common::report_as(&rt, json!({"agent": "kid", "state": "working"})).unwrap();
     wait_exited(&rt, "kid");
+    let awaited = rt
+        .call(
+            "agent.await",
+            json!({"tasks": [d["task"]], "timeout_ms": 5000}),
+        )
+        .unwrap();
+    assert_eq!(awaited["done"][0]["status"], "orphaned", "{awaited}");
     let t = rt
         .call("agent.delegation", json!({"task": d["task"]}))
         .unwrap();
     assert_eq!(t["status"], "child_finished_without_result", "{t}");
+    rt.call("agent.close", json!({"agent": "kid", "confirm": true}))
+        .unwrap();
+    start_claude(&rt, "kid", "sleep 60");
+    let replaced = rt
+        .call("agent.delegation", json!({"task": d["task"]}))
+        .unwrap();
+    assert_ne!(
+        replaced["status"], "child_finished_without_result",
+        "replacement inherited task: {replaced}"
+    );
 }
 
 #[test]
@@ -1143,7 +1160,7 @@ fn a_failed_agent_that_is_still_running_is_ready_for_a_queued_reply() {
     start_claude(
         &rt,
         "api",
-        "printf '> \\n'; while read l; do echo GOT:$l; done",
+        "printf '> '; while read l; do echo GOT:$l; done",
     );
     common::report_as(&rt, json!({"agent": "api", "state": "failed", "wait": {"kind": "error", "detail": "rate limit"}}),
     )

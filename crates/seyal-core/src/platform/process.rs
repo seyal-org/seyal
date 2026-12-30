@@ -76,6 +76,41 @@ pub(crate) fn cwd(_pid: u32) -> Option<String> {
     None
 }
 
+/// OS start identity for comparing two observations of a live PID on this boot.
+/// A wall-clock age rounded to seconds cannot distinguish rapid PID reuse.
+#[cfg(target_os = "macos")]
+pub(crate) fn start_identity(pid: u32) -> Option<(u64, u64)> {
+    let info = process_info::<{ size_of::<libc::proc_bsdinfo>() }>(pid, libc::PROC_PIDTBSDINFO)?;
+    let word = |offset: usize| {
+        Some(u64::from_ne_bytes(
+            info.get(offset..offset + 8)?.try_into().ok()?,
+        ))
+    };
+    Some((
+        word(offset_of!(libc::proc_bsdinfo, pbi_start_tvsec))?,
+        word(offset_of!(libc::proc_bsdinfo, pbi_start_tvusec))?,
+    ))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn start_identity(pid: u32) -> Option<(u64, u64)> {
+    // The second field (comm) may itself contain spaces and closing parentheses.
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let rest = stat.rsplit(|b| *b == b')').next()?;
+    let ticks = std::str::from_utf8(rest)
+        .ok()?
+        .split_ascii_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()?;
+    Some((ticks, 0))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn start_identity(_pid: u32) -> Option<(u64, u64)> {
+    None
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn foreground_executable(pid: u32, group: u32) -> Option<String> {
     let info = process_info::<{ size_of::<libc::proc_bsdinfo>() }>(pid, libc::PROC_PIDTBSDINFO)?;
@@ -308,30 +343,6 @@ pub(crate) fn argv(_pid: u32) -> Option<Vec<String>> {
     None
 }
 
-/// When `pid` started, in the system's own units, to tell a process from a later one that was
-/// given the same id. `None` when it is gone or this system cannot say.
-#[cfg(target_os = "linux")]
-pub(crate) fn start_stamp(pid: u32) -> Option<u64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, fields) = stat.rsplit_once(") ")?;
-    // The 22nd field of the line; the first one after the command name is the 3rd.
-    fields.split_whitespace().nth(19)?.parse().ok()
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn start_stamp(pid: u32) -> Option<u64> {
-    let info = process_info::<{ size_of::<libc::proc_bsdinfo>() }>(pid, libc::PROC_PIDTBSDINFO)?;
-    let field = |at: usize| Some(u64::from_ne_bytes(info[at..at + 8].try_into().ok()?));
-    let secs = field(offset_of!(libc::proc_bsdinfo, pbi_start_tvsec))?;
-    let micros = field(offset_of!(libc::proc_bsdinfo, pbi_start_tvusec))?;
-    secs.checked_mul(1_000_000)?.checked_add(micros)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub(crate) fn start_stamp(_pid: u32) -> Option<u64> {
-    None
-}
-
 /// The terminal-session id of `pid`, from the system (no process started). `None` for a
 /// process that is gone or cannot be asked.
 pub(crate) fn session_of(pid: i32) -> Option<i32> {
@@ -393,7 +404,12 @@ pub(crate) fn pids() -> Option<Vec<i32>> {
 /// pane's `SEYAL_CLI`, which may belong to another install, so its own `seyalctl` comes first.
 pub(crate) fn cli_path() -> Option<String> {
     let given = std::env::var_os("SEYAL_CLI").map(PathBuf::from);
-    let sibling = std::env::current_exe().ok().and_then(|exe| {
+    let exe = std::env::current_exe().ok();
+    let bundled = exe.as_ref().is_some_and(|path| {
+        path.ends_with("Contents/MacOS/seyal-term")
+            || path.ends_with("Contents/MacOS/seyal-term-service")
+    });
+    let sibling = exe.and_then(|exe| {
         let dir = exe.parent()?;
         // Test and bench binaries live one level down (`deps/`).
         [Some(dir), dir.parent()]
@@ -405,7 +421,7 @@ pub(crate) fn cli_path() -> Option<String> {
     let from_pane = std::env::var_os("SEYAL_SESSION").is_some();
     // Another app's client talks to that app's service: never hand it to our panes.
     let given = given.filter(|_| !seyal_client::channel::in_foreign_pane());
-    choose_cli(given, sibling, from_pane)
+    choose_cli(given, sibling, from_pane || bundled)
 }
 
 fn choose_cli(given: Option<PathBuf>, sibling: Option<PathBuf>, from_pane: bool) -> Option<String> {
@@ -454,6 +470,16 @@ pub fn limit_allocator_arenas() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn process_start_identity_is_stable_and_not_an_elapsed_age() {
+        let pid = std::process::id();
+        let identity = start_identity(pid).unwrap();
+        assert!(identity.0 > 0);
+        assert_eq!(start_identity(pid), Some(identity));
+        assert!(start_identity(u32::MAX).is_none());
+    }
 
     #[test]
     fn a_daemon_started_from_a_pane_prefers_its_own_client() {

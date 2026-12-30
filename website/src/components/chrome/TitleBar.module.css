@@ -20,6 +20,7 @@
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   min-height: 44px;
 }
 

@@ -3,7 +3,7 @@
 //! One service per session name serves a per-user socket, supervises the shells and raises
 //! notifications; a window is a client of it. Socket names carry the service protocol version
 //! from version 2 on (`core.sock`, then `core-v2.sock`), so an old service keeps its shells
-//! while a new window talks to a new service; `--stop-all` ends every one.
+//! while a new window talks to a new service; `--stop-all` ends every service in the current channel.
 
 use std::path::{Path, PathBuf};
 #[cfg(feature = "embedded")]
@@ -14,7 +14,6 @@ use std::{
 };
 
 use serde_json::json;
-#[cfg(any(feature = "embedded", test))]
 use seyal_client::ClientError;
 use seyal_client::{Client, socket};
 #[cfg(feature = "embedded")]
@@ -24,6 +23,20 @@ use seyal_protocol::ErrorBody;
 
 #[cfg(feature = "embedded")]
 use super::{diagnostics, notify, windows};
+
+/// The alert client ID for this window's process, also used by its detach reporter.
+pub(crate) fn alert_focus_client() -> String {
+    format!("term-{}", std::process::id())
+}
+
+pub(crate) const ALERT_CLAIM_ACTION: &str = "window.alerts";
+
+/// Urgent in-app notifications have a desktop fallback on macOS when no window is attached.
+pub(crate) fn has_notification_fallback(alert: &serde_json::Value) -> bool {
+    cfg!(target_os = "macos")
+        && alert["channel"] == "in_app"
+        && matches!(alert["kind"].as_str(), Some("request" | "failed"))
+}
 
 #[cfg(all(target_os = "macos", feature = "embedded"))]
 const BUNDLED_SERVICE: &str = "Helpers/SeyalService.app/Contents/MacOS/seyal-term-service";
@@ -130,7 +143,7 @@ pub(crate) fn socket_for(name: Option<&str>, protocol: u32) -> PathBuf {
 
 #[cfg(feature = "embedded")]
 fn state_file_for(name: Option<&str>) -> PathBuf {
-    let default = Runtime::default_state_file();
+    let default = Runtime::default_state_path();
     match name {
         None => default,
         Some(name) => {
@@ -139,7 +152,6 @@ fn state_file_for(name: Option<&str>) -> PathBuf {
                 .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
                 .join("sessions")
                 .join(name);
-            let _ = std::fs::create_dir_all(&dir);
             dir.join("terminal-runtime.json")
         }
     }
@@ -147,7 +159,7 @@ fn state_file_for(name: Option<&str>) -> PathBuf {
 
 #[cfg(feature = "embedded")]
 fn log_file_for(name: Option<&str>) -> PathBuf {
-    let dir = Runtime::default_state_file()
+    let dir = Runtime::default_state_path()
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     dir.join(format!(
@@ -201,19 +213,36 @@ fn run_on_socket(
     socket: PathBuf,
     adopt: Option<PathBuf>,
 ) -> Result<(), ServiceError> {
+    if adopt.is_some() && seyal_protocol::release_policy::manual_service_restart_for_this_build() {
+        return Err("A service restart is required for stable macOS releases. Live handoff adoption is unavailable.".into());
+    }
     if let Some(name) = &name
         && !valid_name(name)
     {
         return Err("session names are 1-32 letters, digits, '-' or '_'".into());
     }
+    let adoption = adopt
+        .as_deref()
+        .map(seyal_core::daemon::preflight_adoption)
+        .transpose()
+        .map_err(|error| ServiceError(error.to_string()))?;
+    socket::check_channel_path(&socket).map_err(|error| ServiceError(error.to_string()))?;
     detach_from_terminal();
     eprintln!(
         "seyal service {} starting on {}",
         env!("CARGO_PKG_VERSION"),
         socket.display()
     );
+    // Claim the channel root before resolving named sessions beneath it.
+    Runtime::claim_default_state_channel().map_err(|error| ServiceError(error.to_string()))?;
     // One writer per state directory: a second service on the same state is refused.
-    let rt = Runtime::try_with_state(Some(state_file_for(name.as_deref()))).map_err(|e| {
+    let state_file = Some(state_file_for(name.as_deref()));
+    let runtime = if adoption.is_some() {
+        Runtime::try_with_state_for_adoption(state_file)
+    } else {
+        Runtime::try_with_state(state_file)
+    };
+    let rt = runtime.map_err(|e| {
         ServiceError(format!(
             "{}; or start this one with --service --session <name>",
             e.message
@@ -229,12 +258,12 @@ fn run_on_socket(
     }
     // The default session is the user's one daemon: another live one on a candidate socket (the
     // old in-window runtime, `seyald`) must be stopped first. Named sessions are separate.
-    let others = if name.is_none() && adopt.is_none() {
+    let others = if name.is_none() && adoption.is_none() {
         socket::candidates()
     } else {
         Vec::new()
     };
-    seyal_core::daemon::run(rt, socket, args, adopt, &others)
+    seyal_core::daemon::run(rt, socket, args, adoption, &others)
         .map_err(|e| ServiceError(format!("{e:#}")))
 }
 
@@ -251,7 +280,7 @@ fn detach_from_terminal() {
 }
 
 fn live(socket: &Path) -> bool {
-    Client::connect(socket).is_ok_and(|mut c| c.call("core.info", json!({})).is_ok())
+    Client::connect_local(socket).is_ok()
 }
 
 /// Whether the service's `workspace.create` requires `name`: `Some(true)` is the legacy contract,
@@ -328,7 +357,7 @@ fn upgrade_failure(error: &ClientError, exe: &Path, session: Option<&str>) -> St
             )
         }
         _ => {
-            "The old service was left running. Do not stop it unless you are willing to end its shells; resolve the reported problem and relaunch.".to_owned()
+            "Check whether the older service is still reachable. Do not stop it unless you are willing to end its shells; resolve the reported problem and relaunch.".to_owned()
         }
     };
     format!(
@@ -349,10 +378,20 @@ pub(crate) fn ensure(name: Option<&str>) -> Result<PathBuf, String> {
 
 fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, ServiceError> {
     crate::trace::mark("service_ensure_begin");
-    if live(&socket)
-        && let Ok(mut client) = Client::connect(&socket)
-        && client.call("core.info", json!({})).is_ok()
-    {
+    socket::check_channel_path(&socket).map_err(|error| ServiceError(error.to_string()))?;
+    let connected = match Client::connect_local(&socket) {
+        Ok(client) => Some(client),
+        Err(seyal_client::ClientError::Connect(error))
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            None
+        }
+        Err(error) => return Err(ServiceError(error.to_string())),
+    };
+    if let Some(mut client) = connected {
         // Only an explicit legacy answer starts an upgrade: an unrecognised or failed check keeps
         // the pre-check behaviour of using the live service.
         let required = name_required_by_service(&mut client);
@@ -365,6 +404,12 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
         }
 
         crate::trace::mark("service_legacy_workspace_schema");
+        #[cfg(feature = "embedded")]
+        if seyal_protocol::release_policy::manual_service_restart_for_this_build() {
+            let exe = current_role_exe();
+            let exe = exe.map_err(|e| ServiceError(e.to_string()))?;
+            return Err(ServiceError(manual_restart_guidance(&exe, name)));
+        }
         #[cfg(feature = "embedded")]
         {
             let exe = current_role_exe().map_err(|e| ServiceError(e.to_string()))?;
@@ -382,7 +427,7 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
             let deadline = Instant::now() + Duration::from_secs(15);
             let mut last_error = "the successor did not become ready".to_owned();
             while Instant::now() < deadline {
-                match Client::connect(&socket) {
+                match Client::connect_local(&socket) {
                     Ok(mut successor) => match successor.call("core.info", json!({})) {
                         Ok(_) => match name_required_by_service(&mut successor) {
                             Some(false) => {
@@ -419,6 +464,15 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
     Ok(started)
 }
 
+#[cfg(any(feature = "embedded", test))]
+fn manual_restart_guidance(exe: &Path, session: Option<&str>) -> String {
+    format!(
+        "This stable macOS release needs a service restart to open the workspace. Save or finish work in its terminals. Run the following command to stop only this service.\n\n{}{} --ctl core.stop '{{}}'\n\nStopping ends this service's shell processes and jobs. Relaunch Seyal to reopen the saved layout with fresh shells.",
+        shell_quote(exe),
+        session.map_or_else(String::new, |name| format!(" --session {name}"))
+    )
+}
+
 /// Without the embedded runtime this binary cannot host a service: only an already running one
 /// (`seyald`, or another build's `seyal-term --service`) can be used.
 #[cfg(not(feature = "embedded"))]
@@ -431,15 +485,19 @@ fn start_detached(_: Option<&str>, socket: &Path) -> Result<PathBuf, String> {
 
 #[cfg(feature = "embedded")]
 fn start_detached(name: Option<&str>, socket: &Path) -> Result<PathBuf, String> {
+    Runtime::claim_default_state_channel().map_err(|error| error.to_string())?;
     let log = log_file_for(name);
     // Keep the log bounded: start a fresh one when it has grown large.
-    if std::fs::metadata(&log).is_ok_and(|m| m.len() > 1 << 20) {
+    if std::fs::symlink_metadata(&log).is_ok_and(|m| m.is_file() && m.len() > 1 << 20) {
         let _ = std::fs::remove_file(&log);
     }
     let io = |e: std::io::Error| e.to_string();
+    use std::os::unix::fs::OpenOptionsExt;
     let out = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(&log)
         .map_err(io)?;
     let exe = service_executable(&current_role_exe().map_err(io)?);
@@ -490,24 +548,34 @@ fn service_sockets() -> Vec<PathBuf> {
     found
 }
 
-/// Ends every running service of this user, whatever its version; returns how many answered.
-pub(crate) fn stop_all() -> usize {
+/// Ends every running service in this channel, whatever its version; returns how many answered.
+pub(crate) fn stop_all() -> Result<usize, ServiceError> {
+    let base = socket::default_socket();
+    socket::check_channel_path(&base).map_err(|error| ServiceError(error.to_string()))?;
+    if std::env::var_os("SEYAL_SOCKET").is_some() {
+        match Client::connect_local(&base) {
+            Ok(_) => {}
+            Err(ClientError::Connect(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                ) => {}
+            Err(error) => return Err(ServiceError(error.to_string())),
+        }
+    }
     let mut stopped = 0;
     for socket in service_sockets() {
-        match Client::connect(&socket) {
+        match Client::connect_local(&socket) {
             Ok(mut c) => {
                 if c.call("core.stop", json!({})).is_ok() {
                     println!("stopped {}", socket.display());
                     stopped += 1;
                 }
             }
-            // A socket nobody listens on is a leftover of a crash.
-            Err(_) => {
-                let _ = std::fs::remove_file(&socket);
-            }
+            Err(error) => eprintln!("could not stop {}: {error}", socket.display()),
         }
     }
-    stopped
+    Ok(stopped)
 }
 
 /// Running services, then saved sessions that are not running.
@@ -552,22 +620,33 @@ pub(crate) fn list() -> Vec<(String, &'static str)> {
     // Saved sessions are the runtime's state files; a client-only build does not know them.
     #[cfg(feature = "embedded")]
     {
-        let sessions = Runtime::default_state_file()
-            .parent()
-            .map(|d| d.join("sessions"));
+        if let Err(error) = Runtime::check_default_state_channel() {
+            eprintln!("cannot read saved sessions: {error}");
+            return rows;
+        }
+        let default = Runtime::default_state_path();
+        let sessions = default.parent().map(|d| d.join("sessions")).filter(|dir| {
+            std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_dir())
+        });
         let saved = sessions
             .and_then(|d| std::fs::read_dir(d).ok())
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|e| e.path().join("terminal-runtime.json").is_file())
+            .filter(|e| e.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter(|e| {
+                std::fs::symlink_metadata(e.path().join("terminal-runtime.json"))
+                    .is_ok_and(|meta| meta.file_type().is_file())
+            })
             .map(|e| e.file_name().to_string_lossy().into_owned());
         for name in saved {
             if !rows.iter().any(|(n, _)| *n == name) {
                 rows.push((name, "saved"));
             }
         }
-        if !rows.iter().any(|(n, _)| n == "default") && Runtime::default_state_file().is_file() {
+        if !rows.iter().any(|(n, _)| n == "default")
+            && std::fs::symlink_metadata(default).is_ok_and(|meta| meta.file_type().is_file())
+        {
             rows.push(("default".into(), "saved"));
         }
     }
@@ -610,7 +689,9 @@ mod tests {
         let handoffs = Arc::new(AtomicUsize::new(0));
         let observed_handoffs = handoffs.clone();
         let server = thread::spawn(move || {
-            for _ in 0..3 {
+            // The initial connection checks ownership and requests handoff. The second
+            // connection checks the successor, or confirms the old service stayed up.
+            for _ in 0..2 {
                 let deadline = Instant::now() + Duration::from_secs(10);
                 let (mut stream, _) = loop {
                     match listener.accept() {
@@ -660,6 +741,10 @@ mod tests {
                                 seyal_protocol::Response::success(request.id, json!({}))
                             }
                         }
+                        "core.info" => seyal_protocol::Response::success(
+                            request.id,
+                            json!({"channel": seyal_client::channel::DIR}),
+                        ),
                         _ => seyal_protocol::Response::success(request.id, json!({})),
                     };
                     seyal_protocol::write_frame(&mut stream, &response).unwrap();
@@ -767,6 +852,11 @@ mod tests {
         let pool = upgrade_failure(&pool, exe, None);
         assert!(!pool.contains("running jobs"), "{pool}");
         assert!(
+            pool.contains("Check whether the older service is still reachable"),
+            "{pool}"
+        );
+        assert!(!pool.contains("was left running"), "{pool}");
+        assert!(
             pool.contains("Do not stop it unless you are willing to end its shells"),
             "{pool}"
         );
@@ -806,6 +896,30 @@ mod tests {
         server.join().unwrap();
         assert_eq!(handoffs.load(Ordering::SeqCst), 1);
         crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[test]
+    fn stable_restart_guidance_scopes_stop_and_explains_restore() {
+        let text = manual_restart_guidance(
+            Path::new("/Applications/Seyal.app/Contents/MacOS/seyal-term"),
+            Some("work"),
+        );
+        assert!(
+            text.contains("--session work --ctl core.stop '{}'"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n\n'/Applications/Seyal.app/Contents/MacOS/seyal-term' --session work --ctl core.stop '{}'\n\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Relaunch Seyal to reopen the saved layout with fresh shells."),
+            "{text}"
+        );
+        assert!(
+            text.contains("Stopping ends this service's shell processes and jobs."),
+            "{text}"
+        );
     }
 
     #[test]

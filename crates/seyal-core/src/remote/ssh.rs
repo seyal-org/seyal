@@ -92,6 +92,14 @@ pub fn base_args(p: &Profile, ctl: Option<&Path>, timeout_secs: u64) -> Vec<Stri
     base_args_for(p, ctl, timeout_secs, false)
 }
 
+/// `-O check` on a control path Seyal holds: no config is read, so nothing of it runs (a
+/// `Match exec` of it would, each time a list is opened).
+pub(super) fn argv_check(p: &Profile, ctl: &Path, timeout_secs: u64) -> Vec<String> {
+    let mut argv = argv(p, Some(ctl), timeout_secs, &["-O", "check"]);
+    argv.splice(..config_args(p).len(), ["-F".into(), "/dev/null".into()]);
+    argv
+}
+
 /// Like `base_args`; `forwarding` is true only for the one request that asks the master for a
 /// port or socket forward (or cancels one). Every other run clears every forwarding and X11 that
 /// the user's ssh config or command line might carry: Seyal enables none by itself, and agent

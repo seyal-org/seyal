@@ -3,6 +3,43 @@
 use super::task::is_terminal;
 use crate::sync::LockExt;
 
+/// A notification-finished task can still own an uncertain writer. Only explicit read intent,
+/// not-sent delivery, a verified settled result or a confirmed stop releases the reservation.
+pub(crate) fn writer_held(id: &str, t: &super::team::Task) -> bool {
+    let Some(ext) = t.ext.as_ref() else {
+        return true;
+    };
+    if ext.close_pending.is_some() {
+        return true;
+    }
+    // An in-process launcher owns cleanup until its exact child is either absent or stopped.
+    // This fence takes precedence over a cancellation receipt that already says not_sent.
+    if ext.launch_claimed && !ext.access_read {
+        return true;
+    }
+    if ext.access_read || t.delivery == "not_sent" || ext.writer_held == Some(false) {
+        return false;
+    }
+    if ext.cancel.as_ref().is_some_and(|cancel| {
+        cancel["confirmed"] == true
+            || cancel["order"].as_array().is_some_and(|order| {
+                order.iter().any(|item| {
+                    item["agent"] == t.child
+                        && item["confirmed"] == true
+                        && item["tasks"]
+                            .as_array()
+                            .is_some_and(|tasks| tasks.iter().any(|task| task == id))
+                })
+            })
+    }) {
+        return false;
+    }
+    if matches!(t.status.as_str(), "done" | "dependency_failed") {
+        return false;
+    }
+    true
+}
+
 /// The first cycle that `waiter` awaiting `tasks` would close: who waits on whom through the
 /// agents that run those tasks. An agent waits on the agent of each task it awaits, and an agent
 /// holding a task that is waiting on others (`after`) waits on the agents of those.
@@ -32,7 +69,7 @@ pub(crate) fn cycle_in(
         }
         let mut next: Vec<String> = vec![];
         for (_, who, awaited) in &i.orch.awaiting {
-            if *who == agent {
+            if who.as_deref() == Some(agent.as_str()) {
                 next.extend(awaited.iter().filter_map(|t| child_of(t)));
             }
         }
@@ -55,69 +92,120 @@ pub(crate) fn cycle_in(
 }
 
 /// Makes room: forgets the oldest ended tasks (whose closing steps are done) once the table is
-/// full. Live tasks are never dropped, nor a result its living parent has neither been told of
-/// nor read.
+/// full. Live tasks are never dropped.
+#[cfg(test)]
 pub(crate) fn evict_finished(i: &mut super::team::TeamState) {
-    evict_keeping(i, &[]);
+    evict_finished_protecting(i, &std::collections::HashSet::new());
 }
 
-/// `evict_finished`, also keeping `held`: tasks a call being placed is about to name.
-pub(super) fn evict_keeping(i: &mut super::team::TeamState, held: &[&String]) {
+pub(crate) fn eviction_plan(
+    i: &super::team::TeamState,
+    additionally_named: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    eviction_plan_to(i, additionally_named, super::orch::MAX_TASKS * 3 / 4)
+}
+
+fn eviction_plan_to(
+    i: &super::team::TeamState,
+    additionally_named: &std::collections::HashSet<String>,
+    minimum_remaining: usize,
+) -> Vec<String> {
     if i.tasks.len() < super::orch::MAX_TASKS {
-        return;
+        return Vec::new();
     }
     // What a live task still names (the tasks it waits on, carries results of, or follows up) stays.
-    let named: std::collections::HashSet<String> = i
-        .tasks
-        .values()
-        .filter(|t| {
-            !is_terminal(&t.status) && !matches!(t.status.as_str(), "closed" | "parent_closed")
-        })
-        .filter_map(|t| t.ext.as_ref())
-        .flat_map(|e| {
-            e.after
-                .iter()
-                .chain(e.results.iter())
-                .chain(e.thread.iter())
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        // And what a caller is awaiting right now: its short await calls loop on these ids.
-        .chain(
-            i.orch
-                .awaiting
-                .iter()
-                .flat_map(|(_, _, ids)| ids.iter().cloned()),
-        )
-        .collect();
+    let mut named: std::collections::HashSet<String> = additionally_named.clone();
+    named.extend(
+        i.tasks
+            .values()
+            .filter(|t| {
+                !is_terminal(&t.status) && !matches!(t.status.as_str(), "closed" | "parent_closed")
+            })
+            .filter_map(|t| t.ext.as_ref())
+            .flat_map(|e| {
+                e.after
+                    .iter()
+                    .chain(e.results.iter())
+                    .chain(e.thread.iter())
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            // And what a caller is awaiting right now: its short await calls loop on these ids.
+            .chain(
+                i.orch
+                    .awaiting
+                    .iter()
+                    .flat_map(|(_, _, ids)| ids.iter().cloned()),
+            )
+            .collect::<std::collections::HashSet<_>>(),
+    );
     let mut ended: Vec<(u64, String)> = i
         .tasks
         .iter()
         .filter(|(k, t)| {
             !named.contains(*k)
-                && !held.contains(k)
-                && !i.unread_results.contains(*k)
                 && (is_terminal(&t.status)
-                    || matches!(
-                        t.status.as_str(),
-                        "closed" | "parent_closed" | "result_ready"
-                    ))
+                    || matches!(t.status.as_str(), "closed" | "parent_closed"))
                 && t.ext.as_ref().is_none_or(|e| e.finished)
+                && !writer_held(k, t)
         })
         .map(|(k, t)| (t.created_ms, k.clone()))
         .collect();
     ended.sort();
-    let drop_n = (i.tasks.len() - super::orch::MAX_TASKS * 3 / 4).min(ended.len());
-    for (_, k) in ended.into_iter().take(drop_n) {
-        i.tasks.remove(&k);
+    let drop_n = i
+        .tasks
+        .len()
+        .saturating_sub(minimum_remaining)
+        .min(ended.len());
+    ended.into_iter().take(drop_n).map(|(_, id)| id).collect()
+}
+
+#[cfg(test)]
+pub(crate) fn evict_finished_protecting(
+    i: &mut super::team::TeamState,
+    additionally_named: &std::collections::HashSet<String>,
+) {
+    for id in eviction_plan(i, additionally_named) {
+        i.tasks.remove(&id);
+    }
+}
+
+pub(crate) fn finish_reservation_eviction(i: &mut super::team::TeamState) {
+    let mut incoming = std::collections::HashSet::new();
+    if let Some(id) = &i.task_eviction_syncing {
+        incoming.insert(id.clone());
+    }
+    for id in eviction_plan_to(i, &incoming, super::orch::MAX_TASKS * 3 / 4 + 1) {
+        i.tasks.remove(&id);
+    }
+}
+
+/// Reconcile the one over-capacity row that can remain when a task became pinned while its
+/// reservation was syncing. Call after a waiter releases its pin and after task-store restore.
+/// A live reservation owns the table until its own durable write completes.
+pub(crate) fn sweep_overfull(i: &mut super::team::TeamState) {
+    if i.task_eviction_syncing.is_some() || i.tasks.len() <= super::orch::MAX_TASKS {
+        return;
+    }
+    for id in eviction_plan_to(i, &std::collections::HashSet::new(), super::orch::MAX_TASKS) {
+        i.tasks.remove(&id);
     }
 }
 
 impl crate::runtime::Runtime {
     /// The agents below `root`, deepest first (bounded).
-    pub(super) fn descendants_deepest_first(&self, root: &str) -> Vec<String> {
+    pub(super) fn descendants_deepest_first(
+        &self,
+        root: &str,
+        root_session: &str,
+    ) -> Vec<(String, String, String, u64)> {
         let a = self.agents.locked();
-        let mut out: Vec<(usize, String)> = vec![];
+        if a.get(root)
+            .is_none_or(|agent| agent.session != root_session)
+        {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
         let mut stack = vec![(root.to_string(), 0usize)];
         while let Some((n, d)) = stack.pop() {
             for k in a
@@ -125,7 +213,15 @@ impl crate::runtime::Runtime {
                 .filter(|x| x.parent.as_deref() == Some(n.as_str()))
             {
                 if out.len() < 64 {
-                    out.push((d + 1, k.name.clone()));
+                    out.push((
+                        d + 1,
+                        (
+                            k.name.clone(),
+                            k.session.clone(),
+                            k.run.id.clone(),
+                            k.submission_generation,
+                        ),
+                    ));
                     stack.push((k.name.clone(), d + 1));
                 }
             }
@@ -187,80 +283,69 @@ mod tests {
         );
     }
 
-    /// A handover/delegation never runs `finish_task`; `tick_borrowed` marks it finished once it
-    /// reaches `result_ready`/closed, and then the full table must be able to reclaim it (otherwise
-    /// the 256 slots fill until restart). One not yet marked finished stays.
     #[test]
-    fn a_finished_result_ready_task_is_reclaimed_but_an_unfinished_one_stays() {
+    fn a_full_table_keeps_tasks_pinned_by_an_owner_await() {
         let mut i = super::super::team::TeamState::default();
         let max = super::super::orch::MAX_TASKS;
         for n in 0..max {
-            i.tasks
-                .insert(format!("h{n}"), task("result_ready", n as u64, true));
-        }
-        i.tasks
-            .insert("pending".into(), task("result_ready", 0, false));
-        evict_finished(&mut i);
-        assert!(i.tasks.len() < max, "room was made: {}", i.tasks.len());
-        assert!(
-            i.tasks.contains_key("pending"),
-            "a result_ready task whose closing step is pending stays"
-        );
-        assert!(
-            !i.tasks.contains_key("h1"),
-            "the oldest finished result_ready one was reclaimed"
-        );
-    }
-
-    /// A result whose notice did not reach the parent is kept until it is read, and the table
-    /// still takes new tasks: everything else makes the room.
-    #[test]
-    fn a_result_the_parent_has_not_had_is_kept_until_it_is_read() {
-        let mut i = super::super::team::TeamState::default();
-        let max = super::super::orch::MAX_TASKS;
-        for n in 0..max {
-            i.tasks
-                .insert(format!("h{n}"), task("result_ready", n as u64, true));
-        }
-        i.unread_results.insert("h0".into());
-        evict_finished(&mut i);
-        assert!(i.tasks.len() < max && i.tasks.contains_key("h0"));
-        assert!(!i.tasks.contains_key("h1"));
-        // Read: it is an ordinary ended task again, and the oldest.
-        i.unread_results.remove("h0");
-        for n in max..2 * max {
-            if i.tasks.len() < max {
-                i.tasks
-                    .insert(format!("h{n}"), task("result_ready", n as u64, true));
-            }
-        }
-        evict_finished(&mut i);
-        assert!(!i.tasks.contains_key("h0"));
-    }
-
-    #[test]
-    fn making_room_for_a_task_keeps_what_it_is_about_to_name() {
-        let mut i = super::super::team::TeamState::default();
-        for n in 0..super::super::orch::MAX_TASKS {
             i.tasks
                 .insert(format!("t{n}"), task("done", n as u64, true));
         }
-        evict_keeping(&mut i, &[&"t0".to_string()]);
-        assert!(i.tasks.contains_key("t0") && !i.tasks.contains_key("t1"));
+        i.orch.awaiting.push((1, None, vec!["t0".into()]));
+        evict_finished(&mut i);
+        assert!(
+            i.tasks.contains_key("t0"),
+            "the owner-wait target stays pinned"
+        );
+        assert!(!i.tasks.contains_key("t1"), "another ended task is evicted");
     }
 
     #[test]
-    fn a_cancel_by_the_agent_is_marked_and_closing_confirms_it() {
-        let mut i = super::super::team::TeamState::default();
-        let mut t = task("running", 0, false);
-        t.child_session = "s".into();
-        i.tasks.insert("t1".into(), t);
-        i.agent_cancelled("s", "t1", false);
-        let t = &i.tasks["t1"];
-        assert_eq!(t.status, "cancel_requested");
-        assert!(t.ext.as_ref().is_some_and(|e| e.cancel.is_some()));
-        i.agent_closed("c", "s");
-        assert_eq!(i.tasks["t1"].status, "cancelled");
+    fn an_incoming_dependency_is_protected_by_the_pure_eviction_plan() {
+        let mut table = super::super::team::TeamState::default();
+        let max = super::super::orch::MAX_TASKS;
+        for n in 0..max {
+            table
+                .tasks
+                .insert(format!("t{n}"), task("done", n as u64, true));
+        }
+        let protected = std::collections::HashSet::from(["t0".to_string()]);
+        let before = table.tasks.len();
+        let victims = eviction_plan(&table, &protected);
+        assert_eq!(
+            table.tasks.len(),
+            before,
+            "planning never mutates the table"
+        );
+        assert!(!victims.contains(&"t0".to_string()));
+        evict_finished_protecting(&mut table, &protected);
+        assert!(table.tasks.contains_key("t0"));
+        assert!(table.tasks.len() < max);
+    }
+
+    #[test]
+    fn overfull_sweep_waits_for_pins_then_restores_the_hard_bound() {
+        let mut table = super::super::team::TeamState::default();
+        let max = super::super::orch::MAX_TASKS;
+        for n in 0..=max {
+            table
+                .tasks
+                .insert(format!("t{n}"), task("done", n as u64, true));
+        }
+        table
+            .orch
+            .awaiting
+            .push((1, None, (0..=max).map(|n| format!("t{n}")).collect()));
+        sweep_overfull(&mut table);
+        assert_eq!(table.tasks.len(), max + 1, "pinned history is retained");
+
+        table.orch.awaiting.clear();
+        sweep_overfull(&mut table);
+        assert_eq!(
+            table.tasks.len(),
+            max,
+            "released pins permit bounded cleanup"
+        );
     }
 
     #[test]
@@ -286,5 +371,74 @@ mod tests {
         ] {
             assert!(!is_terminal(s), "{s}");
         }
+    }
+
+    #[test]
+    fn notification_completion_does_not_release_an_uncertain_writer() {
+        let mut task = task("cancelled", 1, true);
+        task.delivery = "delivered".into();
+        task.ext.as_mut().unwrap().writer_held = Some(true);
+        task.ext.as_mut().unwrap().cancel = Some(serde_json::json!({"confirmed":false}));
+        assert!(writer_held("t1", &task));
+
+        task.ext.as_mut().unwrap().cancel = Some(serde_json::json!({"confirmed":true}));
+        assert!(!writer_held("t1", &task));
+
+        task.status = "deadline".into();
+        task.delivery = "not_sent".into();
+        task.ext.as_mut().unwrap().cancel = None;
+        assert!(!writer_held("t1", &task));
+
+        task.delivery = "delivered".into();
+        task.ext.as_mut().unwrap().writer_held = Some(true);
+        task.ext.as_mut().unwrap().cancel = Some(serde_json::json!({
+            "order":[{"agent":"c","confirmed":true,"tasks":["t1"]}]
+        }));
+        assert!(
+            !writer_held("t1", &task),
+            "the exact task's stop was confirmed"
+        );
+        assert!(
+            writer_held("t2", &task),
+            "another task cannot borrow the stop receipt"
+        );
+    }
+
+    #[test]
+    fn a_terminal_but_held_writer_is_never_evicted() {
+        let mut table = super::super::team::TeamState::default();
+        let max = super::super::orch::MAX_TASKS;
+        for n in 0..max {
+            table
+                .tasks
+                .insert(format!("t{n}"), task("done", n as u64, true));
+        }
+        let mut held = task("cancelled", 0, true);
+        held.delivery = "delivered".into();
+        held.ext.as_mut().unwrap().writer_held = Some(true);
+        held.ext.as_mut().unwrap().cancel = Some(serde_json::json!({"confirmed":false}));
+        table.tasks.insert("held".into(), held);
+        evict_finished(&mut table);
+        assert!(table.tasks.contains_key("held"));
+    }
+
+    #[test]
+    fn legacy_undelivered_is_held_until_an_exact_stop_receipt_arrives() {
+        let mut task = task("undelivered", 1, true);
+        task.delivery = "undelivered".into();
+        task.child_session = "session-1".into();
+        task.ext.as_mut().unwrap().writer_held = None;
+        assert!(
+            writer_held("t1", &task),
+            "legacy delivery errors are ambiguous"
+        );
+
+        task.ext.as_mut().unwrap().cancel = Some(serde_json::json!({
+            "confirmed": true,
+            "session": "session-1",
+            "run_id": "run-1",
+            "submission": 9
+        }));
+        assert!(!writer_held("t1", &task), "later exact stop releases it");
     }
 }

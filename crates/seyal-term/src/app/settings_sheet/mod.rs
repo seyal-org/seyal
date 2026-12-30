@@ -468,11 +468,11 @@ pub(super) fn filtered_options(
     s: &Setting,
     filter: &str,
 ) -> Vec<(Value, String)> {
-    let q = filter.trim().to_lowercase();
+    let q = crate::app::form::fold(crate::app::form::trim_spaces(filter));
     sheet
         .select_options(s)
         .into_iter()
-        .filter(|(_, label)| q.is_empty() || label.to_lowercase().contains(&q))
+        .filter(|(_, label)| q.is_empty() || crate::app::form::fold(label).contains(&q))
         .collect()
 }
 
@@ -1182,24 +1182,6 @@ impl App {
     fn settings_edit_settled(&mut self) -> bool {
         self.settings_commit_edit() == Commit::Applied
     }
-}
-
-/// Characters that never belong in a setting value: everything `text_safe` removes, and also
-/// the joiners, variation selectors and tag characters that names may carry but a typed value
-/// has no use for (they would make a value look different from what is stored).
-fn hidden_char(c: char) -> bool {
-    super::text_safe::risky(c)
-        || matches!(c, '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{200c}' | '\u{200d}'
-            | '\u{fe00}'..='\u{fe0f}' | '\u{e0020}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}')
-}
-
-/// The longest prefix of `text` that fits in `room` bytes, cut on a character boundary.
-fn take_room(text: &str, room: usize) -> String {
-    let mut end = text.len().min(room);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
 }
 
 /// A plain-words problem with a program or path setting that Core cannot check: the file must

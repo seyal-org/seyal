@@ -16,6 +16,21 @@ use crate::{
 
 const MAX_ENV: usize = 32;
 
+fn template_host<'a>(
+    meta: Option<&'a crate::runtime::state::SessMeta>,
+    saved_host: Option<&'a str>,
+) -> &'a str {
+    let Some(meta) = meta.filter(|meta| !meta.endpoint_unknown) else {
+        return "unknown";
+    };
+    meta.pane_origin
+        .as_ref()
+        .map(|origin| origin.label.as_str())
+        .or(meta.host.as_deref())
+        .or(saved_host)
+        .unwrap_or("local")
+}
+
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "workspace.list",
@@ -81,7 +96,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         name: "pane.reveal",
         description: "Show and focus a pane exactly: its workspace and tab and unzoomed if another pane hides it",
         scope: "control",
-        params: "{pane}",
+        params: "{pane, expected_session?:string}",
     },
     ActionSpec {
         name: "pane.icon",
@@ -212,6 +227,7 @@ struct A {
     workspace: Option<String>,
     tab: Option<String>,
     pane: Option<String>,
+    expected_session: Option<String>,
     name: Option<String>,
     color: Option<String>,
     #[serde(default)]
@@ -339,11 +355,28 @@ impl Runtime {
                 .neighbors(&need(a.pane, "pane")?)
                 .map_err(le)?),
             "pane.reveal" => {
-                let out = self
-                    .model
-                    .locked()
-                    .reveal(&need(a.pane, "pane")?)
-                    .map_err(le)?;
+                let pane_id = need(a.pane, "pane")?;
+                let out = {
+                    let mut model = self.model.locked();
+                    let pane = model
+                        .panes
+                        .iter()
+                        .find(|pane| pane.id == pane_id)
+                        .ok_or_else(|| err("not_found", format!("no pane {pane_id}")))?;
+                    if a.expected_session
+                        .as_deref()
+                        .is_some_and(|expected| expected != pane.session)
+                    {
+                        return Err(err(
+                            "conflict",
+                            "the pane session changed; reopen the request",
+                        ));
+                    }
+                    if crate::pane_spawn::origin().is_none() {
+                        self.check_owned_pane(pane)?;
+                    }
+                    model.reveal(&pane_id).map_err(le)?
+                };
                 changed(out)
             }
             "pane.icon" => {
@@ -390,7 +423,7 @@ impl Runtime {
                     rows.push(json!({"kind": "workspace", "id": w["workspace"], "text": fill(name, "", tabs, "workspace", "local"),
                         "active": w["active"], "collapsed": w["collapsed"], "slot": w["slot"], "color": w["color"]}));
                 }
-                let agents: Vec<(String, String, String, Option<&'static str>)> = self
+                let agents: Vec<_> = self
                     .agents
                     .locked()
                     .values()
@@ -400,13 +433,21 @@ impl Runtime {
                             a.last_state.to_string_lower().to_string(),
                             a.kind.clone(),
                             a.last_wait.map(|w| w.as_str()),
+                            a.session.clone(),
                         )
                     })
                     .collect();
                 let mut agents = agents;
                 agents.sort();
-                for (name, state, kind, wait) in agents {
-                    rows.push(json!({"kind": "agent", "id": name, "text": fill(&name, &state, 0, &kind, "local"),
+                for (name, state, kind, wait, session) in agents {
+                    let text = fill(
+                        &name,
+                        &state,
+                        0,
+                        &kind,
+                        template_host(self.st.meta.locked().get(&session), None),
+                    );
+                    rows.push(json!({"kind": "agent", "id": name, "text": text,
                         "indicator": crate::activity::indicator_with_wait(self, &state, wait)}));
                 }
                 Ok(
@@ -671,22 +712,7 @@ impl Runtime {
             let cwd_base = cwd.rsplit('/').next().unwrap_or("").to_string();
             // An unknown location is never "local" (#431).
             let md = meta.get(&p.session);
-            let host = md
-                .and_then(|m| {
-                    m.pane_origin
-                        .as_ref()
-                        .map(|o| o.label.clone())
-                        .or_else(|| m.host.clone())
-                })
-                .or_else(|| p.saved_host.as_ref().map(|saved| saved.label.clone()))
-                .unwrap_or_else(|| {
-                    if md.is_none_or(|m| m.endpoint_unknown) {
-                        "unknown"
-                    } else {
-                        "local"
-                    }
-                    .into()
-                });
+            let host = template_host(md, p.saved_host.as_ref().map(|saved| saved.label.as_str()));
             let fill_title = |terminal_title: &str| {
                 let filled = template
                     .replace("{title}", terminal_title)
@@ -695,7 +721,7 @@ impl Runtime {
                     .replace("{session}", &p.session)
                     .replace("{workspace}", &ws)
                     .replace("{tab}", &tb)
-                    .replace("{host}", &host);
+                    .replace("{host}", host);
                 let bounded: String = filled
                     .chars()
                     .map(|c| if c.is_control() { ' ' } else { c })

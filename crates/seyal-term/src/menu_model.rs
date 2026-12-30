@@ -172,11 +172,12 @@ fn cmd(title: &str, command: Command, enabled: bool) -> Entry {
 /// The whole menu bar for the current state.
 pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
     use Entry::{Separator, System as Sys};
+    let app = seyal_client::channel::APP_NAME;
     let pane = state.has_pane;
     let several_tabs = state.tabs > 1;
     vec![
         Menu {
-            title: seyal_client::channel::APP_NAME,
+            title: app,
             role: Role::App,
             entries: vec![
                 Sys(System::About),
@@ -191,11 +192,11 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                 Separator,
                 Sys(System::Services),
                 Separator,
-                item("Hide Seyal", MenuAction::HideApp, true),
+                item(&format!("Hide {app}"), MenuAction::HideApp, true),
                 item("Hide Others", MenuAction::HideOthers, true),
                 Sys(System::ShowAll),
                 Separator,
-                item("Quit Seyal", MenuAction::Quit, true),
+                item(&format!("Quit {app}"), MenuAction::Quit, true),
             ],
         },
         Menu {
@@ -247,6 +248,9 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                 cmd("Show Changed Files", Command::ToggleChanges, pane),
                 cmd("Show Folder", Command::ToggleFiles, pane),
                 cmd("Background Activity", Command::Activity, true),
+                Separator,
+                cmd("Quick Connect", Command::ToggleConnections, true),
+                cmd("Connections", Command::OpenConnections, true),
                 Separator,
                 cmd("Next Tab", Command::NextTab, several_tabs),
                 cmd("Previous Tab", Command::PreviousTab, several_tabs),
@@ -497,14 +501,16 @@ pub(crate) fn status_menu(state: &StatusState) -> Vec<StatusEntry> {
         true,
     ));
     out.push(Separator);
-    out.push(plain("Open Seyal", MenuAction::RaiseWindow, true));
+    let app = seyal_client::channel::APP_NAME;
+    out.push(plain(&format!("Open {app}"), MenuAction::RaiseWindow, true));
     out.push(plain("Settings\u{2026}", MenuAction::OpenSettings, true));
-    out.push(plain("Quit Seyal", MenuAction::Quit, true));
+    out.push(plain(&format!("Quit {app}"), MenuAction::Quit, true));
     out
 }
 
-/// The icon: a rounded frame holding a prompt (a chevron and a cursor bar), drawn as a template
-/// image (black with alpha) so the menu bar tints it for light and dark. `size` is in pixels.
+/// The icon: a rounded frame holding the "prompt S" of the app icon (a top line, a prompt and a
+/// cursor bar), drawn in one colour as a template image (black with alpha) so the menu bar tints it
+/// for light and dark. `size` is in pixels.
 pub(crate) fn glyph(size: u32) -> Vec<u8> {
     let n = size as f32;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
@@ -529,18 +535,19 @@ pub(crate) fn glyph(size: u32) -> Vec<u8> {
             let cy = py.clamp(lo + radius, hi - radius);
             let frame = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt() - radius;
             let mut a = (stroke * 0.5 + 0.5 - frame.abs()).clamp(0.0, 1.0);
-            // The chevron and the cursor bar.
-            let chev = seg(px, py, n * 0.34, n * 0.36, n * 0.50, n * 0.50).min(seg(
-                px,
-                py,
-                n * 0.50,
-                n * 0.50,
-                n * 0.34,
-                n * 0.64,
-            ));
-            a = a.max((stroke * 0.5 + 0.5 - chev).clamp(0.0, 1.0));
-            let bar = seg(px, py, n * 0.56, n * 0.64, n * 0.68, n * 0.64);
-            a = a.max((stroke * 0.5 + 0.5 - bar).clamp(0.0, 1.0));
+            // The top line and prompt as one path, then the cursor bar. The points are those of
+            // scripts/make-icon.py, scaled down to sit inside the frame.
+            const MARK: [((f32, f32), (f32, f32)); 4] = [
+                ((0.57, 0.27), (0.35, 0.41)),
+                ((0.35, 0.41), (0.57, 0.56)),
+                ((0.57, 0.56), (0.35, 0.71)),
+                ((0.62, 0.71), (0.70, 0.71)),
+            ];
+            let mark = MARK
+                .iter()
+                .map(|&((ax, ay), (bx, by))| seg(px, py, n * ax, n * ay, n * bx, n * by))
+                .fold(f32::MAX, f32::min);
+            a = a.max((stroke * 0.5 + 0.5 - mark).clamp(0.0, 1.0));
             if a > 0.0 {
                 set(x, y, a);
             }
@@ -630,7 +637,13 @@ mod tests {
             ]
         );
         // The four that do carry one are Seyal items.
-        for title in ["Hide Seyal", "Hide Others", "Minimize", "Quit Seyal"] {
+        let app = seyal_client::channel::APP_NAME;
+        for title in [
+            format!("Hide {app}"),
+            "Hide Others".into(),
+            "Minimize".into(),
+            format!("Quit {app}"),
+        ] {
             assert!(
                 items(&MenuState::default())
                     .iter()

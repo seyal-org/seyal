@@ -69,7 +69,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "host.connect",
         NoCommand,
-        "ssh <base> -O check -- <dest>",
+        "ssh -F /dev/null <base> -O check -- <dest>",
         "managed profile: is the connection already up",
     ),
     row(
@@ -99,7 +99,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "host.status",
         NoCommand,
-        "ssh <base> -O check -- <dest>",
+        "ssh -F /dev/null <base> -O check -- <dest>",
         "managed profile marked connected; forward.list and forward.rule_list run the same check for each such host with an open forward",
     ),
     row(
@@ -131,6 +131,18 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         NoCommand,
         "ssh -F /dev/null <base> -O cancel -L|-R|-D <spec> -- <dest>",
         "also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket), and after a forward request that timed out",
+    ),
+    row(
+        "host.check",
+        NoCommand,
+        "ssh -F /dev/null <base> -O check -- <dest> (unmanaged: <user-base>)",
+        "first: is a shared connection already open, so that the run would check nothing anew",
+    ),
+    row(
+        "host.check",
+        NoCommand,
+        "ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",
+        "then: your local StrictHostKeyChecking for the host; connects to nothing",
     ),
     row("host.check", Command, CHECK_PROBE, ""),
     row(
@@ -236,6 +248,18 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "",
     ),
     row(
+        "remote.open_typed",
+        Session,
+        "ssh <your words>",
+        "the ssh command line the person typed or pasted, run in a pane; nothing is added, and only a leading `~/` of a `-F` or `-E` file is written out in full. With typed_id: `ssh [-p <port>] [-l <user>] [-i <identity>] [-F <file>] [-J <jump>] [-o HostName=<name>] -- <host>`, from the fields kept of a remembered typed host",
+    ),
+    row(
+        "remote.reopen_session",
+        Session,
+        "ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a|-A [-o ServerAliveInterval=<n>] -- <dest>",
+        "Reconnect: the saved host of the pane, again in that pane",
+    ),
+    row(
         "host.install_key",
         Session,
         "ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>",
@@ -252,6 +276,12 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         NoCommand,
         "ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",
         "once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run)",
+    ),
+    row(
+        "host.known_hosts_path",
+        NoCommand,
+        "ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",
+        "one local evaluation of your ssh config, to say which known_hosts file the host uses; connects to nothing (`Match exec` commands in your config still run)",
     ),
     row(
         "remote.session",
@@ -308,11 +338,18 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
     ),
     ("<alias>", "a `Host` name from your ssh config"),
     (
+        "<your words>",
+        "the words you typed or pasted after `ssh`, in order, with a leading `~/` of a `-F` or `-E` file written out in full",
+    ),
+    (
         "<file>",
-        "the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead)",
+        "the ssh config an imported host came from, when it is not your default one (the forward and control-check rows use `-F /dev/null` instead)",
     ),
     ("<host>", "the destination given to the action"),
-    ("<part>", "the partial upload, `<remote_path>.seyal-part`"),
+    (
+        "<part>",
+        "the channel-specific partial upload beside the remote path",
+    ),
     (
         "<direct>",
         "ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>",
@@ -416,7 +453,7 @@ pub fn markdown() -> Vec<String> {
     for (k, v) in PLACEHOLDERS {
         let words = matches!(
             *k,
-            "<dest>" | "<host>" | "<part>" | "<user-base>" | "<alias>" | "<file>"
+            "<dest>" | "<host>" | "<part>" | "<user-base>" | "<alias>" | "<file>" | "<your words>"
         );
         out.push(format!("| `{k}` | {} |", cell(v, !words)));
     }
@@ -454,7 +491,10 @@ mod tests {
                 .command,
             format!("head -c {} -- '<path>'", crate::remote::MAX_READ + 1)
         );
-        assert_eq!(crate::remote::copy::PART, ".seyal-part");
+        assert_eq!(
+            crate::remote::copy::PART,
+            seyal_client::channel::TRANSFER_PART_SUFFIX
+        );
         let listed = actions();
         for d in DELEGATES {
             for v in d.via.split(", ") {

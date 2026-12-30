@@ -3,7 +3,11 @@
 # dist/seyal-term-<ver>-<os>-<arch>.tar.gz (+ .sha256). Unsigned; signing/notarization is a release step.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
-# Packaged archives are what people install.
+# This target packages production. Beta uses the beta release workflow or a local beta bundle.
+if [ "${SEYAL_CHANNEL:-}" = beta ]; then
+  echo "For a local beta app, run make bundle CHANNEL=beta. The beta release workflow builds its ZIP." >&2
+  exit 2
+fi
 export SEYAL_CHANNEL=release
 os=$(uname -s | tr A-Z a-z); arch=$(uname -m); mkdir -p dist
 build() { # <package> <bins...>
@@ -14,6 +18,7 @@ build() { # <package> <bins...>
   for b in "$@"; do cp "target/release/$b" "$stage/"; done
   if [ "$pkg" = seyal-term ]; then
     cp docs/term-product-README.md "$stage/README.md"
+    cp crates/seyal-term/assets/process-marks/NOTICES.txt "$stage/PROCESS_MARK_NOTICES.txt"
   else
     cp README.md "$stage/README.md"
   fi

@@ -25,12 +25,13 @@ mod attention;
 mod identity;
 mod process;
 pub(crate) mod project;
-mod typed_ssh;
+mod typed_record;
+pub(crate) mod typed_ssh;
 
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "panel.state",
-        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), template (expanded from the title template) or none (no title was set; title is then the pane id). An agent on a row carries its kind. If a terminal title contains a recognised spinner or repeats the folder, agent_title carries the cleaned title for the agent row. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
+        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), template (expanded from the title template) or none (no title was set; title is then the pane id). An agent on a row carries its kind, stable run and lineage IDs, driver, and the current explicit managed task when available; task attention is included only when Core reports it. If a terminal title contains a recognised spinner or repeats the folder, agent_title carries the cleaned title for the agent row. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
         scope: "read",
         params: "{processes?}",
     },
@@ -107,7 +108,7 @@ pub(crate) fn file_section(diff: &str, file: &str) -> String {
 
 fn private_diff_file() -> Result<(PathBuf, std::fs::File), ErrorBody> {
     let uid = crate::platform::sys::euid();
-    let dir = std::env::temp_dir().join(format!("seyal-diff-{uid}"));
+    let dir = std::env::temp_dir().join(format!("{}-diff-{uid}", seyal_client::channel::DIR));
     let io = |e: std::io::Error| err("io", e.to_string());
     match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
         Ok(()) => {}
@@ -229,6 +230,7 @@ impl Runtime {
             .collect();
         let approvals = self.panes_awaiting_approval();
         let inspect = a.processes.unwrap_or(true);
+        let personal = crate::access::acts_for_person(&crate::access::current());
         let background = a
             .processes
             .unwrap_or_else(|| self.setting_str("ui.sidebar") != "hidden");
@@ -242,6 +244,7 @@ impl Runtime {
         let remote_programs = identity::parse_programs(&self.setting_str("ui.remote_programs"));
         let kube = self.kube_panel_view();
         let mut rows = Vec::with_capacity(pane_ids.len());
+        let mut fronts = Vec::new();
         for (pane, tab_id, tab_name, workspace) in pane_ids {
             let Some(t) = by_pane.get(pane.as_str()) else {
                 continue;
@@ -294,9 +297,17 @@ impl Runtime {
             {
                 self.note_agent_dir(a, sid, dir);
             }
+            if pane_agent.is_some()
+                && let Some(reported) = t["cwd"].as_str()
+                && Some(reported) != verified_dir.as_deref()
+            {
+                self.record_pane_reported_path(pane.as_str(), sid, "osc", reported);
+            }
             let agent = pane_agent.map(|a| {
                 json!({"agent": a["agent"], "kind": a["kind"], "state": a["state"], "source": a["source"],
-                    "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"]})
+                    "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"],
+                    "run_id": a["run_id"], "parent_run_id": a["parent_run_id"], "root_run_id": a["root_run_id"],
+                    "driver": a["driver"], "current_task": a["current_task"]})
             });
             let mut row = json!({"pane": pane, "session": t["session"], "workspace": workspace,
                 "tab": tab_id, "tab_name": tab_name,
@@ -314,8 +325,14 @@ impl Runtime {
                 // Where this pane runs: the ssh destination it was opened with.
                 row["host"] = json!(host);
             }
-            if let Some(name) = self.session_environment(sid) {
-                // CONN-004: the label the pane carries, with whether it protects the pane now.
+            // CONN-004: the label the pane carries, with whether it protects the pane now. In a
+            // pane that left its Kubernetes context the label may no longer be true, so it goes;
+            // one that protects stays, so that no switch and no forged report drops a lock.
+            let left = kube.left_context(sid, session.as_deref());
+            if let Some(name) = self
+                .session_environment(sid)
+                .filter(|name| !left || self.label_protected(name))
+            {
                 row["environment"] = self.label_view(&name);
             }
             if endpoint == "unknown" {
@@ -324,6 +341,16 @@ impl Runtime {
             }
             if !t["saved_host"].is_null() {
                 row["saved_host"] = t["saved_host"].clone();
+            }
+            if let Some(ended) = self.ended_of(sid) {
+                row["ended"] = ended;
+            }
+            // A pane on a host (saved, or opened by address): whether its ssh has exited, with
+            // any status. `ended` says why only when a saved host's ssh failed.
+            if row.get("host").is_some()
+                && let Some(session) = &session
+            {
+                row["exited"] = json!(session.exit_recorded());
             }
             let (mut inspected, mut at_prompt, mut exited) = (false, false, false);
             let mut typed = None;
@@ -335,6 +362,7 @@ impl Runtime {
                 (phase, exit_code, marks) = (Some(shell), exit.filter(|_| !remote), finished);
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 inspected = inspect && !remote && foreground.is_some();
+                fronts.extend(self.typed_front(sid, &session, table));
                 exited = !remote && exit.is_some();
                 if inspect
                     && let Some(name) = foreground
@@ -370,43 +398,46 @@ impl Runtime {
                         )
                         .and_then(|row| u32::try_from(row.pid).ok())
                         .and_then(crate::platform::process::argv)
-                        .and_then(|argv| typed_ssh::parse(&argv));
-                    }
-                    // Only a program that is not the shell can be a launcher.
-                    if foreground
-                        .zip(child)
-                        .is_some_and(|(g, c)| i64::from(g) != i64::from(c))
-                        && let (Some(group), Some(rows)) = (foreground, table)
-                    {
-                        let argv = process::foreground_argv(
-                            rows,
-                            group,
-                            members.get().and_then(|m| m.get(&group)).copied(),
-                        );
-                        if argv.len() > 1 {
-                            row["process_argv"] = json!(argv);
-                        }
+                        .and_then(|argv| Some((typed_ssh::parse(&argv)?, argv)));
                     }
                 }
-                // The shell holds the terminal: the login shell, or a pane's own command that is
-                // a shell (by its executable) not running a command (`sh -c`). Any other program
-                // started as the pane's command is the program, not a prompt.
+                // A directly launched tool can also be a launcher or take a subcommand.
+                // Initial arguments can carry private text. Only the person's own client needs
+                // them for a tool tile, and an identified agent already has its own tile.
+                let initial_foreground = foreground
+                    .zip(child)
+                    .is_some_and(|(group, pid)| i64::from(group) == i64::from(pid));
+                let initial_shell = initial_foreground
+                    && row["process"]
+                        .as_str()
+                        .is_some_and(crate::activity::is_shell);
                 let front = foreground
                     .zip(child)
                     .filter(|(g, c)| inspect && i64::from(*g) != i64::from(*c))
                     .and_then(|(g, _)| u32::try_from(g).ok());
+                if (front.is_some()
+                    || (personal && initial_foreground && !initial_shell && pane_agent.is_none()))
+                    && row["process"].is_string()
+                    && let (Some(group), Some(rows)) = (foreground, table)
+                {
+                    let argv = process::foreground_argv(
+                        rows,
+                        group,
+                        members.get().and_then(|m| m.get(&group)).copied(),
+                    );
+                    if argv.len() > 1 {
+                        row["process_argv"] = json!(argv);
+                    }
+                }
+                // A pane's initial process can hold the terminal without being a shell prompt.
                 kube.mark(&mut row, sid, front, Some(&session));
-                at_prompt = foreground
-                    .zip(child)
-                    .is_some_and(|(g, c)| i64::from(g) == i64::from(c))
+                at_prompt = initial_foreground
                     && (session.is_login_shell()
-                        || row["process"].as_str().is_some_and(|name| {
-                            crate::activity::is_shell(name)
-                                && !table.into_iter().flatten().any(|r| {
-                                    Some(r.pid as i64) == child.map(i64::from)
-                                        && crate::activity::shell_wrapper(&r.args)
-                                })
-                        }));
+                        || (initial_shell
+                            && !table.into_iter().flatten().any(|r| {
+                                Some(r.pid as i64) == child.map(i64::from)
+                                    && crate::activity::shell_wrapper(&r.args)
+                            })));
                 let approval = !approvals.is_empty() && approvals.contains(&(pane, sid.to_owned()));
                 if let Some((status, source)) = lifecycle_status(
                     (shell, exit),
@@ -457,12 +488,19 @@ impl Runtime {
             );
             // A typed `ssh` says where it was told to go. `identity` only: the pane's own
             // `environment` is what protects it, and a command line must not set that.
-            if let Some(to) = typed {
-                let to = self.typed_destination(&to);
+            if let Some((to, argv)) = typed {
+                let mut to = self.typed_destination(&to);
                 // What protects the pane is shown even if `ssh` is not a listed remote program.
                 if row["identity"]["connection_basis"] == "program_name"
                     || to["environment"]["protected"] == true
                 {
+                    let (typed_id, replay, plain) = self.typed_route_fields(&argv);
+                    if let Some(id) = typed_id {
+                        to["typed_id"] = json!(id);
+                    }
+                    to["replay"] = json!(replay);
+                    to["plain"] = json!(plain);
+                    self.typed_route_kept(&argv, &mut to);
                     row["identity"]["typed"] = to;
                 }
             }
@@ -496,6 +534,7 @@ impl Runtime {
             }
         }
         let activity = self.activity_view_with_table(&agents, background.then_some(table));
+        self.remember_typed_ssh(&fronts);
         Ok(json!({"tab": tab, "focused": focused, "rows": rows, "activity": activity}))
     }
 

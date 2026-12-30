@@ -18,12 +18,13 @@ impl App {
     }
 
     /// Runs an action on this thread (no event loop): a refusal is read, not dropped.
-    pub(super) fn call_in_place(&mut self, name: &str, params: Value) {
-        let reply = self
+    pub(super) fn call_in_place(&mut self, name: &str, params: Value, asked: &Value) {
+        let mut reply = self
             .rt
             .call(name, params)
             .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
-        if self.worktree_form_complete(name, &reply) {
+        cx::requests::attach(&mut reply, asked);
+        if self.cx_answered(name, &reply) || self.worktree_form_complete(name, &reply) {
             return;
         }
         if name == "worktree.remove" {
@@ -31,12 +32,8 @@ impl App {
         }
         self.settings_action_done(name, &reply);
         self.task_answered(name, &reply);
-        // Without an event loop the answer arrives here, not as `ActionComplete`.
-        if name == "remote.session" && reply.get("error").is_none() {
-            self.ssh_session_opened(&reply);
-        }
-        if name == "sshkey.list" {
-            self.keys_listed(&reply);
+        if matches!(name, "agent.start" | "agent.start_preset") && reply.get("error").is_none() {
+            self.after_action(name, &reply);
         }
     }
 
@@ -171,6 +168,7 @@ impl App {
                 rows,
                 note: Some("Broadcast stays on until you turn it off.".to_owned()),
                 typed: None,
+                review: None,
             }),
         });
         self.announce(format!(
@@ -184,6 +182,17 @@ impl App {
 
     /// The question for an action the registry says needs confirmation.
     pub(super) fn open_generic_confirm(&mut self, name: &str, params: Value) {
+        self.open_generic_confirm_as(name, params, None);
+    }
+
+    /// Opens a generic question, optionally submitting it through a different action. Only the
+    /// unreadable running-state quit fallbacks use the alternate completion action.
+    pub(super) fn open_generic_confirm_as(
+        &mut self,
+        name: &str,
+        params: Value,
+        accepted_action: Option<&str>,
+    ) {
         self.pending_action = None;
         self.param_fields.clear();
         self.param_values.clear();
@@ -193,6 +202,12 @@ impl App {
             return;
         }
         let mut card = confirm_generic::generic(name, &params, entry.as_ref());
+        // An unreadable running-state fallback uses the window action so its completion closes a
+        // remote window after stopping. Ordinary Core actions keep their own action and params.
+        if let Some(action) = accepted_action {
+            card.action = action.to_owned();
+            card.confirm_value = Some(json!(true));
+        }
         if let Some((action, words)) = self.row_item_words.take()
             && action == name
         {
@@ -222,6 +237,7 @@ impl App {
             rows: vec![],
             note: None,
             typed: None,
+            review: None,
         });
         // The pane is shown by the name its header has, never by its id.
         let cwd = self
@@ -279,14 +295,10 @@ impl App {
     /// running would be lost, with Stop focused because ending everything is what was asked for;
     /// with only idle shells it just ends them.
     pub(super) fn request_end_all(&mut self) {
-        // A busy or failed read is not "nothing is running": stopping everything on it would end
-        // running programs the person never saw a chance to keep. Say so and stop nothing.
         let Some(running) = self.read_running() else {
-            self.result = Some((
-                "Could not check what is running, so nothing was stopped".into(),
-                Instant::now(),
-            ));
-            self.force_dirty = true;
+            // The explicit request to stop all shells still needs a conscious confirmation when
+            // the service cannot report what will be lost. Never interpret a failed read as idle.
+            self.open_generic_confirm_as("core.stop", json!({}), Some("app.quit_all"));
             return;
         };
         if running["items"].as_array().is_none_or(Vec::is_empty) {
@@ -314,8 +326,10 @@ impl App {
         if let Ok(text) = crate::clipboard::RealClipboard.get_text()
             && let Some(card) = self.confirm.as_mut()
         {
-            // One bounded line: the first, cut before any control or bidi character reaches it.
-            card.type_text(text.lines().next().unwrap_or(""));
+            // One bounded line, taken as it is or not at all.
+            if let Err(why) = card.type_text(&text) {
+                self.failed("Not pasted", why);
+            }
             self.force_dirty = true;
         }
     }

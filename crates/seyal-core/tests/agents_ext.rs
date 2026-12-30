@@ -76,7 +76,7 @@ fn token(r: &Arc<Runtime>, name: &str) -> String {
             .map(str::to_string)
     })
 }
-const TOK: &str = "echo TOK=$SEYAL_AGENT_TOKEN; echo '> '; sleep 60";
+const TOK: &str = "echo TOK=$SEYAL_AGENT_TOKEN; printf '> '; sleep 60";
 
 #[test]
 fn every_action_is_registered_with_a_scope() {
@@ -670,24 +670,25 @@ fn delegation_limits_results_and_parent_independence() {
     let d = ok(
         &r,
         "agent.delegate",
-        json!({"parent": "boss", "name": "w1", "kind": "fake", "argv": ["sh", "-c", TOK], "prompt": "do it"}),
+        json!({"parent": "boss", "name": "w1", "kind": "fake", "access": "read", "argv": ["sh", "-c", TOK], "prompt": "do it"}),
     );
     let task = d["task"].as_str().unwrap().to_string();
     assert_eq!(d["depth"], 1);
     assert_eq!(d["prompt_submitted"], true);
+    // The fan-out fixtures only read. Their shared directory is deliberate.
     // depth limit: boss -> w1 -> w2 -> w3 is 3, a 4th level is refused.
     for (p, c) in [("w1", "w2"), ("w2", "w3")] {
         ok(
             &r,
             "agent.delegate",
-            json!({"parent": p, "name": c, "kind": "fake", "argv": ["sh", "-c", "sleep 60"]}),
+            json!({"parent": p, "name": c, "kind": "fake", "access": "read", "argv": ["sh", "-c", "sleep 60"]}),
         );
     }
     assert_eq!(
         code(
             &r,
             "agent.delegate",
-            json!({"parent": "w3", "name": "w4", "kind": "fake", "argv": ["sh", "-c", "sleep 60"]})
+            json!({"parent": "w3", "name": "w4", "kind": "fake", "access": "read", "argv": ["sh", "-c", "sleep 60"]})
         ),
         "limit_depth"
     );
@@ -696,7 +697,7 @@ fn delegation_limits_results_and_parent_independence() {
         ok(
             &r,
             "agent.delegate",
-            json!({"parent": "boss", "name": format!("c{i}"), "kind": "fake", "argv": ["sh", "-c", "sleep 60"]}),
+            json!({"parent": "boss", "name": format!("c{i}"), "kind": "fake", "access": "read", "argv": ["sh", "-c", "sleep 60"]}),
         );
     }
     // result return needs the child's own token
@@ -729,7 +730,7 @@ fn delegation_limits_results_and_parent_independence() {
     ok(
         &r,
         "agent.delegate",
-        json!({"parent": "boss", "name": "gone", "kind": "fake", "argv": ["sh", "-c", "exit 0"]}),
+        json!({"parent": "boss", "name": "gone", "kind": "fake", "access": "read", "argv": ["sh", "-c", "exit 0"]}),
     );
     until("child done", 10, || {
         (state(&r, "gone") == "done").then_some(())
@@ -742,13 +743,13 @@ fn delegation_limits_results_and_parent_independence() {
     ok(
         &r,
         "agent.delegate",
-        json!({"parent": "boss", "name": "last", "kind": "fake", "argv": ["sh", "-c", "sleep 60"]}),
+        json!({"parent": "boss", "name": "last", "kind": "fake", "access": "read", "argv": ["sh", "-c", "sleep 60"]}),
     );
     assert_eq!(
         code(
             &r,
             "agent.delegate",
-            json!({"parent": "boss", "name": "c9", "kind": "fake", "argv": ["sh", "-c", "sleep 60"]})
+            json!({"parent": "boss", "name": "c9", "kind": "fake", "access": "read", "argv": ["sh", "-c", "sleep 60"]})
         ),
         "limit_fanout"
     );
@@ -810,7 +811,7 @@ fn cancel_confirms_only_when_the_screen_stops_working() {
         &r,
         "c1",
         "fake",
-        r#"stty -icanon; printf 'thinking (esc to interrupt)\n'; dd bs=1 count=1 >/dev/null 2>&1; printf '\033[2J\033[H> \n'; sleep 60"#,
+        r#"stty -icanon; printf 'thinking (esc to interrupt)\n'; dd bs=1 count=1 >/dev/null 2>&1; printf '\033[2J\033[H> '; sleep 60"#,
     );
     until("working", 10, || {
         (state(&r, "c1") == "working").then_some(())
@@ -1005,7 +1006,7 @@ fn inbox_groups_settle_and_unread_are_separate_from_state() {
         &r,
         "w",
         "fake",
-        r#"read x; printf 'thinking (esc to interrupt)\n'; sleep 1; printf '\033[2J\033[H> \n'; sleep 60"#,
+        r#"read x; printf 'thinking (esc to interrupt)\n'; sleep 1; printf '\033[2J\033[H> '; sleep 60"#,
     );
     start(
         &r,
@@ -1086,7 +1087,7 @@ fn queued_replies_wait_for_idle_and_skip_blocked_busy_and_human_drafts() {
         &r,
         "agent.start",
         json!({"name": "qa", "kind": "claude", "argv": ["sh", "-c",
-        r#"printf 'thinking (esc to interrupt)\n'; sleep 2; printf '\033[2J\033[H> \n'; while read l; do echo GOT:$l; done"#]}),
+        r#"printf 'thinking (esc to interrupt)\n'; sleep 2; printf '\033[2J\033[H> '; while read l; do echo GOT:$l; done"#]}),
     );
     until("working", 10, || {
         (state(&r, "qa") == "working").then_some(())
@@ -1194,6 +1195,15 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         json!({"to": "mb", "body": "from a client"}),
     );
     assert_eq!(c["verified_sender"], false);
+    let inbox = ok(&r, "agent.inbox", json!({}));
+    let mail_meta = inbox["mail"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["agent"] == "mb")
+        .unwrap();
+    assert!(mail_meta["unread"].as_str().unwrap().contains("2 unread"));
+    assert!(!mail_meta.to_string().contains("hi"));
     let m = ok(
         &r,
         "agent.mail_read",
@@ -1226,9 +1236,10 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["kind"] == "agent.mail")
+        .find(|e| e["kind"] == "agent.mail" && e["data"]["id"] == c["id"])
         .unwrap();
-    assert!(!e.to_string().contains("there"));
+    assert!(!e["data"].to_string().contains("there"));
+    assert_eq!(e["data"]["wake"], c["wake"]);
     // bounded mailbox
     for i in 0..70 {
         let r2 = r.call(
@@ -1252,7 +1263,7 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         &r,
         "wk",
         "fake",
-        "echo '> '; while read l; do echo SAW:$l; done",
+        "printf '> '; while read l; do echo SAW:$l; done",
     );
     wait_text(&r, "wk", ">");
     // The prompt reads `unknown` until it has stood still for the settle window; a wake needs idle.
@@ -1295,74 +1306,114 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
 }
 
 #[test]
-fn legacy_work_and_approval_reports_are_ordered_within_one_second() {
+fn mail_full_evicts_only_the_first_acknowledged_message() {
     let r = rt();
-    let snippet = ok(&r, "integration.hook_snippet", json!({"kind":"claude"}));
-    let hooks = &snippet["content"]["hooks"];
-    let command = |name: &str| hooks[name][0]["hooks"][0]["command"].as_str().unwrap();
-    let script = format!(
-        "date() {{ printf '123\\n'; }}\n{}\nread proceed\n{}\nsleep 60",
-        command("UserPromptSubmit"),
-        command("PermissionRequest")
-    );
-    start(&r, "legacy-order", "fake", &script);
-    until("legacy work applied", 10, || {
-        let v = ok(&r, "agent.get", json!({"agent":"legacy-order"}));
-        (v["state"] == "working" && v["source"] == "reported").then_some(())
-    });
+    start(&r, "mailbox", "fake", "sleep 60");
+    let first = ok(&r, "agent.mail_send", json!({"to":"mailbox","body":"m0"}));
+    for n in 1..64 {
+        ok(
+            &r,
+            "agent.mail_send",
+            json!({"to":"mailbox","body":format!("m{n}")}),
+        );
+    }
+    let messages = ok(&r, "agent.mail_read", json!({"agent":"mailbox","limit":32}))["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let first_id = messages.iter().find(|m| m["body"] == "m0").unwrap()["id"].clone();
     ok(
         &r,
-        "agent.keys",
-        json!({"agent":"legacy-order","keys":["Enter"]}),
+        "agent.mail_ack",
+        json!({"agent":"mailbox","ids":[first_id]}),
     );
-    let v = until("legacy approval applied", 10, || {
-        let v = ok(&r, "agent.get", json!({"agent":"legacy-order"}));
-        (v["state"] == "blocked").then_some(v)
-    });
-    assert_eq!(v["wait"]["kind"], "approval");
+    ok(&r, "agent.mail_send", json!({"to":"mailbox","body":"m64"}));
+    let all = ok(&r, "agent.mail_read", json!({"agent":"mailbox","limit":32}));
+    let unread = all["messages"].as_array().unwrap();
+    assert_eq!(unread.len(), 32);
+    assert!(unread.iter().all(|m| m["body"] != "m0"));
+    let ids = unread.iter().map(|m| m["id"].clone()).collect::<Vec<_>>();
+    ok(&r, "agent.mail_ack", json!({"agent":"mailbox","ids":ids}));
+    let last = ok(
+        &r,
+        "agent.mail_read",
+        json!({"agent":"mailbox","limit":32,"unread_only":true}),
+    );
+    assert!(
+        last["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["body"] == "m64")
+    );
+    assert_eq!(first["id"], 1);
 }
 
 #[test]
-fn delegation_refuses_to_submit_over_a_human_draft() {
+fn unread_full_parent_mailbox_does_not_reject_an_accepted_result() {
     let r = rt();
-    start(&r, "boss", "fake", "sleep 60");
-    let worker = {
-        let r = r.clone();
-        thread::spawn(move || {
-            r.call("agent.delegate", json!({
-            "parent":"boss", "name":"child", "kind":"generic", "prompt":"automated prompt",
-            "argv":["/bin/sh","-c","printf 'esc to interrupt'; sleep 2; printf '\\033[2J\\033[H> '; while read line; do echo GOT:$line; done"]
-        }))
-            .map_err(common::code)
-        })
-    };
-    let session = until("child session", 10, || {
-        r.call("agent.get", json!({"agent":"child"})).ok()?["session"]
-            .as_str()
-            .map(str::to_owned)
+    start(&r, "full-boss", "fake", "sleep 60");
+    for n in 0..64 {
+        ok(
+            &r,
+            "agent.mail_send",
+            json!({"to":"full-boss","body":format!("unread-{n}")}),
+        );
+    }
+    let created = ok(
+        &r,
+        "agent.delegate",
+        json!({"parent":"full-boss","name":"full-child","kind":"fake","access":"read",
+            "argv":["sh","-c","echo TOK=$SEYAL_AGENT_TOKEN; printf '> '; while IFS= read -r line; do printf '> '; done"],
+            "prompt":"return a result"}),
+    );
+    let task = created["task"].as_str().unwrap().to_owned();
+    let token = until("full-child token", 30, || {
+        screen(&r, "full-child")
+            .split("TOK=")
+            .nth(1)
+            .and_then(|text| text.split_whitespace().next())
+            .map(String::from)
     });
-    until("child startup", 10, || {
-        screen(&r, "child")
-            .contains("esc to interrupt")
+    until("full-child task delivery", 30, || {
+        screen(&r, "full-child")
+            .contains("return a result")
             .then_some(())
     });
-    ok(
+    let receipt = ok(
         &r,
-        "session.type_text",
-        json!({"session":session, "text":"human draft"}),
+        "agent.delegation_result",
+        json!({"task":task,"token":token,"result":"accepted despite full mail"}),
     );
-    assert_eq!(worker.join().unwrap().unwrap_err(), "human_active");
-    ok(
+    assert_eq!(receipt["accepted"], true);
+    assert_eq!(receipt["notification"]["outcome"], "unavailable");
+    assert_eq!(receipt["notification"]["reason"], "mailbox_full");
+    let page = ok(
         &r,
-        "session.type_text",
-        json!({"session":session, "text":"\n"}),
+        "agent.mail_read",
+        json!({"agent":"full-boss","unread_only":true,"limit":32}),
     );
-    until("draft submitted intact", 10, || {
-        screen(&r, "child")
-            .contains("GOT:human draft")
-            .then_some(())
-    });
-    assert!(!screen(&r, "child").contains("automated prompt"));
+    let ids = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 32);
+    ok(&r, "agent.mail_ack", json!({"agent":"full-boss","ids":ids}));
+    let remaining = ok(
+        &r,
+        "agent.mail_read",
+        json!({"agent":"full-boss","unread_only":true,"limit":32}),
+    );
+    assert_eq!(remaining["messages"].as_array().unwrap().len(), 32);
+    assert!(
+        remaining["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|message| message["body"].as_str().unwrap().starts_with("unread-"))
+    );
 }
 
 #[test]
@@ -1401,3 +1452,6 @@ fn an_agent_report_directory_that_is_not_private_is_refused_before_anything_star
     let env = r.call("agent.get", json!({"agent": "c"})).unwrap();
     assert!(dir.is_dir(), "{env}");
 }
+
+#[path = "agents_ext/delegation.rs"]
+mod delegation;

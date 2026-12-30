@@ -11,6 +11,7 @@ pub(super) fn drawn_sidebar(state: &PanelsState, rect: Rect, pointer: Point) -> 
         colors,
         &super::super::super::appearance::Appearance::default(),
         None,
+        &mut super::super::agents::AgentIconMotion::default(),
     );
     scene
 }
@@ -582,6 +583,38 @@ fn only_approval_and_input_count_as_needing_you_in_the_agents_card() {
 }
 
 #[test]
+fn a_managed_task_attention_projects_to_the_existing_pane_status() {
+    let state = json!({"rows":[{"pane":"p1","process_status":"idle",
+        "process_status_source":"agent_report",
+        "agent":{"agent":"worker","state":"idle","wait":null,"run_id":"run-7","parent_run_id":"run-6","root_run_id":"run-1","driver":"custom",
+            "current_task":{"id":"task-7","status":"queued","parent":"worker-lead","thread":"task-6","needs_attention":{"kind":"approval","since_ms":1000}}}}]});
+    let row = pane_rows(&state).remove(0);
+    assert_eq!(row.agent_status(), Some(Status::Approval));
+    assert_eq!(
+        row.agent
+            .as_ref()
+            .and_then(|agent| agent.task_id.as_deref()),
+        Some("task-7")
+    );
+    assert!(
+        row.process_description(false, true)
+            .unwrap()
+            .contains("Task task-7 · queued · from worker-lead · follows task task-6")
+    );
+    assert!(
+        row.process_description(false, true)
+            .unwrap()
+            .contains("Run run-7 · parent run run-6 · root run run-1 · driver custom")
+    );
+
+    let activity = super::super::activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker","kind":"custom","state":"idle","pane":"p1","tab":"t1","workspace":"w1",
+        "current_task":{"id":"task-7","needs_attention":{"kind":"approval","since_ms":1000}},"subagents":[]}]}}));
+    assert_eq!(activity.agents[0].dot, super::super::Dot::Approval);
+    assert_eq!(activity.blocked, 1);
+}
+
+#[test]
 fn a_failed_agent_shows_a_failed_mark_that_is_not_a_need_for_you() {
     use super::super::super::agent_ui::Dot;
     assert_eq!(Dot::of("failed", false), Dot::Failed);
@@ -639,19 +672,20 @@ fn inbox_rows() -> Vec<Value> {
         json!({"type":"request","request_id":"r1","kind":"Approval","headline":"Run it?",
             "pane":"p1","aside":false,"age_secs":5}),
         json!({"type":"notice","notice_id":1,"error":true,"headline":"Broke","age_secs":1}),
-        json!({"agent":"bad","state":"failed","source":"observed","state_secs":9}),
+        json!({"agent":"bad","state":"failed","source":"observed","state_secs":9,
+            "attention_key":"p2:failed","reported_message":"Build broke"}),
         json!({"agent":"idle-one","state":"idle","source":"observed"}),
     ]
 }
 
 #[test]
-fn the_inbox_groups_needs_you_then_working_then_done_and_failed() {
+fn the_inbox_groups_needs_you_then_working_failed_and_done() {
     let names: std::collections::HashMap<String, String> =
         [("w1".to_owned(), "api".to_owned())].into();
     let entries = inbox_entries(&inbox_rows(), &names);
-    // The idle agent is none of the three groups.
+    // The idle agent gets no row.
     let sources: Vec<usize> = entries.iter().map(|e| e.source).collect();
-    assert_eq!(sources, [3, 4, 5, 1, 2, 0, 6]);
+    assert_eq!(sources, [3, 4, 5, 1, 2, 6, 0]);
     let groups: Vec<Group> = entries.iter().map(|e| e.group).collect();
     assert_eq!(
         groups,
@@ -661,7 +695,7 @@ fn the_inbox_groups_needs_you_then_working_then_done_and_failed() {
             Group::NeedsYou,
             Group::Working,
             Group::Working,
-            Group::Done,
+            Group::Failed,
             Group::Done
         ]
     );
@@ -673,12 +707,14 @@ fn the_inbox_groups_needs_you_then_working_then_done_and_failed() {
     assert_eq!(entries[2].acts, [Act::Clear]);
     assert_eq!(entries[3].state, "working");
     assert_eq!(entries[4].title, "cargo test", "background work is working");
-    assert_eq!(entries[6].state, "failed");
+    assert_eq!(entries[5].state, "failed");
+    assert_eq!(entries[5].detail, "Failed: Build broke");
+    assert_eq!(entries[5].acts, [Act::Show, Act::Snooze, Act::Clear]);
     assert!(
-        entries[5].acts.is_empty(),
+        entries[6].acts.is_empty(),
         "a finished agent is a link to its pane"
     );
-    assert_eq!(entries[5].primary, Act::Show);
+    assert_eq!(entries[6].primary, Act::Show);
 }
 
 #[test]
@@ -697,7 +733,15 @@ fn inbox_rows_and_buttons_sit_inside_the_popover_and_nothing_overflows_the_windo
     let entries = inbox_entries(&inbox_rows(), &Default::default());
     let layout = inbox_layout(1000.0, 900.0, &entries, 0);
     let frame = layout.frame;
-    assert_eq!(layout.heads.len(), 3);
+    let headings: Vec<_> = layout
+        .heads
+        .iter()
+        .map(|(_, group, count)| (group.title(), *count))
+        .collect();
+    assert_eq!(
+        headings,
+        [("Needs you", 3), ("Working", 2), ("Failed", 1), ("Done", 1)]
+    );
     assert_eq!(layout.rows.len(), entries.len());
     assert_eq!(
         (layout.first, layout.shown, layout.total),
@@ -943,10 +987,13 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
         .join("|");
     assert!(
         text.contains("uv \u{b7} work"),
-        "the subtitle is the process: {text}"
+        "the subtitle contains the resolved process"
     );
     for secret in ["hunter2", "--token", "pytest"] {
-        assert!(!text.contains(secret), "{secret} in {text}");
+        assert!(
+            !text.contains(secret),
+            "sensitive process metadata is redacted"
+        );
     }
     // The tile is the resolved program's (pytest: test), not the launcher's (uv: python).
     let fills = |tab: &navigator::TabRow| -> Vec<_> {
@@ -980,6 +1027,7 @@ fn the_sidebar_lens_is_asked_for_once_and_follows_the_rect_it_is_given() {
         colors,
         &appearance,
         Some(&mut glide),
+        &mut super::super::agents::AgentIconMotion::default(),
     );
     assert_eq!(asked.len(), 1, "one lens for the whole list");
     assert_eq!(

@@ -53,12 +53,28 @@ impl Bell {
 
 type Hook = Box<dyn Fn() + Send + Sync>;
 
+pub(crate) struct ConfigSource {
+    pub(crate) file: String,
+    pub(crate) line: usize,
+    pub(crate) active: bool,
+}
+
+impl ConfigSource {
+    pub(crate) fn applied(file: String, line: usize) -> Self {
+        Self {
+            file,
+            line,
+            active: true,
+        }
+    }
+}
+
 pub struct State {
     pub(crate) dir: Option<PathBuf>,
     pub(crate) buffers: Mutex<paste::Buffers>,
     pub(crate) modes: Mutex<HashMap<String, copymode::CopyMode>>,
-    /// setting key -> (file, line) for values the config file set.
-    pub(crate) config_keys: crate::lockrank::Ranked<BTreeMap<String, (String, usize)>>,
+    /// Applied file values, also used to find settings whose file entry was removed.
+    pub(crate) config_keys: crate::lockrank::Ranked<BTreeMap<String, ConfigSource>>,
     /// Name-based workspace swatches from the active TOML.
     pub(crate) workspace_colors: Mutex<BTreeMap<String, String>>,
     /// The `[environments.<name>]` tables of the active TOML (CONN-004).
@@ -444,6 +460,7 @@ pub(crate) fn start_watchers(rt: &Arc<Runtime>) {
         let mut state: HashMap<String, Bell> = HashMap::new();
         // Sessions whose pane close was already tried: a close that fails is not retried every tick.
         let mut close_tried: std::collections::HashSet<String> = Default::default();
+        let mut ended_seen = crate::remote::ended::Watch::default();
         loop {
             if !life.sleep(Duration::from_millis(150)) {
                 return;
@@ -475,6 +492,7 @@ pub(crate) fn start_watchers(rt: &Arc<Runtime>) {
             }
             close_tried.retain(|k| sessions.iter().any(|(s, _)| s == k));
             rt.close_exited_panes(&sessions, &mut close_tried);
+            rt.note_ended_host_panes(&sessions, &mut ended_seen);
             for (id, s) in sessions {
                 if !s.take_bell() || mode == "none" {
                     continue;

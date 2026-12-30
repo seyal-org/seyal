@@ -66,6 +66,12 @@ pub const WAITING_METHODS: &[&str] = &[
     "request.wait",
     "agent.wait",
     "agent.await",
+    "run.scan",
+    "run.resume",
+    "run.takeover",
+    // An adapter close can wait for a negotiated session close and bounded process shutdown.
+    "agent.close",
+    "run.changes",
     // Waits up to 5 s for a delivery that is writing its text before it stops the agent.
     "agent.task_cancel",
     "agent.prompt",
@@ -105,13 +111,26 @@ pub fn is_waiting(method: &str) -> bool {
 /// parameters ask for it. The service, its MCP adapter and clients all decide with this one
 /// function, so a request is never a wait on one side and a control request on the other.
 ///
-/// - `agent.start` waits for a settled first screen only with `wait_ready: true` (up to 60 s).
+/// - A structured launch negotiates with a child process. A PTY start waits for a settled
+///   first screen only with `wait_ready: true` (up to 60 s).
 /// - `agent.delegate` with a `prompt` waits for the child to be ready and the prompt submitted.
 /// - `agent.cancel` with `wait_ms: 0` sends the cancel and answers at once without waiting to see
 ///   the agent stop, so it stays a control request even when every wait slot is taken.
 pub fn request_waits(method: &str, params: &serde_json::Value) -> bool {
     match method {
-        "agent.start" => params.get("wait_ready") == Some(&serde_json::Value::Bool(true)),
+        "agent.start" => {
+            params.get("wait_ready") == Some(&serde_json::Value::Bool(true))
+                || matches!(params["driver"].as_str(), Some("acp" | "auto"))
+        }
+        "agent.task" => {
+            params["new"].is_object()
+                && matches!(
+                    params["driver"]
+                        .as_str()
+                        .or_else(|| params["new"]["driver"].as_str()),
+                    Some("acp" | "auto")
+                )
+        }
         "agent.delegate" => params
             .get("prompt")
             .is_some_and(serde_json::Value::is_string),
@@ -172,6 +191,13 @@ impl FrameClass {
 /// Methods whose reply is metadata (a listing, a layout, an event batch): bigger than a control
 /// reply, still bounded.
 const METADATA_METHODS: &[&str] = &[
+    "run.get",
+    "run.reply",
+    "run.timeline",
+    "run.scan",
+    "run.changes",
+    "run.export",
+    "run.prune",
     "events.poll",
     "actions.list",
     "api.schema",
@@ -186,6 +212,7 @@ const METADATA_METHODS: &[&str] = &[
     "notify.log",
     "task.board",
     "agent.rollup",
+    "agent.reply",
     "session.find",
     "pane.multi_search",
     "skill.get",
@@ -212,6 +239,10 @@ const METADATA_METHODS: &[&str] = &[
     "kube.contexts",
     "kube.pods",
     "connections.environments",
+    // A dry run lists a row per alias, and a confirm names every alias it refused: both pass a
+    // control frame on a large config, and a confirm may already have saved hosts. A very large
+    // config can pass this class too; `compact` pages it.
+    "host.import_ssh_config",
     "worktree.repositories",
 ];
 
@@ -389,7 +420,15 @@ mod tests {
         assert!(request_waits("events.poll", &none));
         assert!(!request_waits("agent.list", &none));
         assert!(!request_waits("plugin.x.do", &none));
+        assert!(request_waits("run.takeover", &none));
+        assert!(request_waits("agent.close", &none));
         assert!(!request_waits("agent.start", &none));
+        assert!(request_waits("agent.start", &json!({"driver":"acp"})));
+        assert!(request_waits(
+            "agent.task",
+            &json!({"new":{"kind":"fixture"},"driver":"acp"})
+        ));
+        assert!(!request_waits("agent.task", &json!({"to":"fixture"})));
         assert!(!request_waits("agent.start", &json!({"wait_ready": false})));
         assert!(request_waits("agent.start", &json!({"wait_ready": true})));
         assert!(!request_waits("agent.delegate", &json!({"parent": "a"})));

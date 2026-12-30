@@ -18,11 +18,27 @@ pub const ERROR_CODES: &[&str] = &[
     "not_ready",
     "would_deadlock",
     "unsupported_driver",
+    "adapter_error",
+    "adapter_timeout",
+    "checkout_changed",
+    "cross_workspace_disabled",
+    "dependency_failed",
+    "evidence_unavailable",
+    "invalid_profile",
+    "partial_effect",
+    "persistence_unavailable",
+    "request_capacity",
+    "request_conflict",
+    "shared_writer",
+    "stale_submission",
+    "target_changed",
+    "unsupported_capability",
     "orphaned",
     "protected_target",
     "report_changed",
     "hook_profile_changed",
     "screen_changed",
+    "foreground_changed",
     "turn_replaced",
     "duplicate_chunk",
     "incomplete",
@@ -48,6 +64,8 @@ pub const ERROR_CODES: &[&str] = &[
     "untrusted_ownership",
     "not_a_repository",
     "handoff_failed",
+    "pack_disabled",
+    "stale_preview",
     "unavailable",
     "persist_failed",
     "store_frozen",
@@ -55,6 +73,7 @@ pub const ERROR_CODES: &[&str] = &[
     "auth_failed",
     "bad_token",
     "busy",
+    "cancelled",
     "commit_failed",
     "confirm_required",
     "conflict",
@@ -68,6 +87,8 @@ pub const ERROR_CODES: &[&str] = &[
     "incompatible",
     "locked",
     "incompatible_protocol",
+    "foreign_channel",
+    "state_channel_mismatch",
     "missing_feature",
     "policy",
     "quota",
@@ -83,6 +104,8 @@ pub const ERROR_CODES: &[&str] = &[
     "invalid_index",
     "invalid_manifest",
     "invalid_params",
+    "invalid_config_path",
+    "invalid_reply",
     "invalid_state",
     "invalid_view",
     "io",
@@ -105,6 +128,7 @@ pub const ERROR_CODES: &[&str] = &[
     "secret_unavailable",
     "spawn_failed",
     "stale_plan",
+    "task_stopped",
     "too_large",
     "unknown_method",
     "unsupported",
@@ -115,6 +139,7 @@ pub const ERROR_CODES: &[&str] = &[
     "already_done",
     "ambiguous",
     "approval_required",
+    "approval_pending",
     "bad_nonce",
     "base_mismatch",
     "blocked",
@@ -245,6 +270,22 @@ pub fn parse_inputs(params: &str) -> Vec<Value> {
     out
 }
 
+fn descriptor_params(a: &ActionSpec) -> &str {
+    // These four method strings are frozen client descriptors. The registry keeps typed hints
+    // for validation and invocation; only this compatibility projection retains the old spelling.
+    match a.name {
+        "agent.handover" => {
+            "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, preview_id?, holder?, access?:read|write, worktree?:boolean, share?:boolean, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?}"
+        }
+        "agent.task" => {
+            "{to?, new?, thread?, task, request_id?, expected_target_identity?:[device,inode], access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}"
+        }
+        "agent.await" => "{tasks:[task], mode?, timeout_ms?, from?}",
+        "agent.task_cancel" => "{task, tree?}",
+        _ => a.params,
+    }
+}
+
 fn method(a: &ActionSpec) -> Value {
     let targets: Vec<Value> = access::target_params(a.name)
         .into_iter()
@@ -253,9 +294,10 @@ fn method(a: &ActionSpec) -> Value {
     let policy = crate::policy::of(a)
         .map(|p| crate::policy::describe(a.name, &p))
         .unwrap_or_else(|| json!({"effect": null, "denied": "no policy declared"}));
+    let params = descriptor_params(a);
     json!({
         "name": a.name, "scope": a.scope, "description": a.description, "policy": policy,
-        "params": a.params, "inputs": parse_inputs(a.params),
+        "params": params, "inputs": parse_inputs(params),
         "target": {"class": access::target_class(a.name), "params": targets},
         "mutating": a.scope != "read",
         // The contract, by decision (docs/security.md, #27): results are not typed per action.
@@ -315,4 +357,95 @@ pub(crate) fn action_name(tool: &str) -> Option<&'static str> {
     NAMES
         .get(tool.strip_prefix("seyal_").unwrap_or(tool))
         .copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ERROR_CODES, descriptor_params};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn cross_folder_preview_lock_and_staleness_are_in_the_wire_schema() {
+        assert!(ERROR_CODES.contains(&"pack_disabled"));
+        assert!(ERROR_CODES.contains(&"stale_preview"));
+    }
+
+    #[test]
+    fn orchestration_schema_uses_frozen_descriptors_without_changing_typed_specs() {
+        let schema = super::build(&crate::runtime::ACTIONS);
+        for action in [
+            "agent.task",
+            "agent.await",
+            "agent.task_cancel",
+            "agent.handover",
+        ] {
+            let spec = crate::runtime::ACTIONS
+                .iter()
+                .find(|spec| spec.name == action)
+                .unwrap();
+            let method = schema["methods"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|method| method["name"] == action)
+                .unwrap();
+            assert_eq!(method["params"], descriptor_params(spec));
+            assert_eq!(
+                method["inputs"],
+                json!(super::parse_inputs(descriptor_params(spec)))
+            );
+            let signature = |inputs: Vec<Value>| {
+                inputs
+                    .iter()
+                    .map(|input| {
+                        (
+                            input["name"].as_str().unwrap().to_owned(),
+                            input["required"].as_bool().unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                signature(super::parse_inputs(descriptor_params(spec))),
+                signature(super::parse_inputs(spec.params)),
+                "published and typed descriptors retain the same fields for {action}"
+            );
+            assert_ne!(
+                spec.params,
+                descriptor_params(spec),
+                "typed registry remains distinct for {action}"
+            );
+        }
+        assert!(
+            crate::runtime::ACTIONS
+                .iter()
+                .find(|s| s.name == "agent.task")
+                .unwrap()
+                .params
+                .contains("task:string")
+        );
+        assert!(
+            crate::runtime::ACTIONS
+                .iter()
+                .find(|s| s.name == "agent.await")
+                .unwrap()
+                .params
+                .contains("timeout_ms?:integer")
+        );
+        let task = crate::runtime::ACTIONS
+            .iter()
+            .find(|s| s.name == "agent.task")
+            .unwrap();
+        assert!(task.params.contains("request_id?:string"));
+        assert!(
+            task.params
+                .contains("expected_target_identity?:[integer,integer]")
+        );
+        let handover = crate::runtime::ACTIONS
+            .iter()
+            .find(|s| s.name == "agent.handover")
+            .unwrap();
+        assert!(handover.params.contains("preview_id?:string"));
+        assert!(handover.params.contains("holder?:string"));
+    }
 }

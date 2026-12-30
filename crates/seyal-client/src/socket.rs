@@ -77,13 +77,75 @@ pub fn candidates_in(env: &Env) -> Vec<PathBuf> {
 }
 
 pub fn candidates() -> Vec<PathBuf> {
+    system_candidates(&|k| std::env::var_os(k))
+}
+
+fn system_candidates(var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     candidates_in(&Env {
-        var: &|k| std::env::var_os(k),
+        var,
         uid: nix::unistd::getuid().as_raw(),
         macos: cfg!(target_os = "macos"),
         run_user_root: PathBuf::from("/run/user"),
         is_dir: &|p| p.is_dir(),
     })
+}
+
+/// The channel whose default service directory contains this socket, if it has a managed name.
+pub fn managed_channel(path: &Path) -> Option<&'static str> {
+    let resolved = fs::canonicalize(path).ok();
+    let path = resolved.as_deref().unwrap_or(path);
+    let stem = path.file_stem()?.to_str()?;
+    if path.extension().and_then(|ext| ext.to_str()) != Some("sock")
+        || !(stem == "core" || stem.starts_with("core-"))
+    {
+        return None;
+    }
+    match managed_directory_channels(path, false).ok()?.as_slice() {
+        [owner] => Some(*owner),
+        _ => None,
+    }
+}
+
+fn managed_directory_channels(path: &Path, descendants: bool) -> io::Result<Vec<&'static str>> {
+    let parent = channel::resolve_profile_path(path.parent().unwrap_or_else(|| Path::new(".")))?;
+    let defaults = system_candidates(&|key| {
+        (key != "SEYAL_SOCKET")
+            .then(|| std::env::var_os(key))
+            .flatten()
+    });
+    Ok(["seyal", "seyal-beta", "seyal-dev"]
+        .into_iter()
+        .filter(|dir| {
+            defaults
+                .iter()
+                .filter_map(|p| p.parent()?.parent())
+                .any(|base| {
+                    let root = base.join(dir);
+                    channel::profile_contains(&parent, &root)
+                        && (descendants
+                            || channel::resolve_profile_path(&root)
+                                .is_ok_and(|root| channel::profile_contains(&root, &parent)))
+                })
+        })
+        .collect())
+}
+
+/// Refuse to claim a socket reserved for another app, even when it is not listening.
+pub fn check_channel_path(path: &Path) -> io::Result<()> {
+    if let Some(owner) = managed_directory_channels(path, true)?
+        .into_iter()
+        .find(|owner| *owner != channel::DIR)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{} is reserved for {owner}; this build is {}",
+                path.display(),
+                channel::DIR
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Default socket path for a daemon to bind: the first candidate.
@@ -106,7 +168,15 @@ pub struct Discovery {
 
 /// Finds this user's daemon among `candidates`, ignoring any socket in an insecure directory.
 pub fn discover_in(cands: &[PathBuf]) -> Discovery {
+    discover_with_failure(cands).0
+}
+
+/// Also preserves a failed safety or transport check when no candidate was usable.
+pub(crate) fn discover_with_failure(
+    cands: &[PathBuf],
+) -> (Discovery, Option<(PathBuf, io::Error)>) {
     let mut foreign = None;
+    let mut failure = None;
     let live: Vec<PathBuf> = cands
         .iter()
         .filter(|p| match connect_verified(p) {
@@ -115,24 +185,38 @@ pub fn discover_in(cands: &[PathBuf]) -> Discovery {
                 if e.kind() == io::ErrorKind::PermissionDenied && foreign.is_none() {
                     foreign = Some((*p).clone());
                 }
+                if failure.is_none()
+                    && !matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                    )
+                {
+                    failure = Some(((*p).clone(), e));
+                }
                 false
             }
         })
         .cloned()
         .collect();
     match live.split_first() {
-        Some((first, rest)) => Discovery {
-            socket: first.clone(),
-            live: true,
-            also_live: rest.to_vec(),
-            foreign: None,
-        },
-        None => Discovery {
-            socket: cands.first().cloned().unwrap_or_else(default_socket),
-            live: false,
-            also_live: vec![],
-            foreign,
-        },
+        Some((first, rest)) => (
+            Discovery {
+                socket: first.clone(),
+                live: true,
+                also_live: rest.to_vec(),
+                foreign: None,
+            },
+            None,
+        ),
+        None => (
+            Discovery {
+                socket: cands.first().cloned().unwrap_or_else(default_socket),
+                live: false,
+                also_live: vec![],
+                foreign,
+            },
+            failure,
+        ),
     }
 }
 

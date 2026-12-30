@@ -8,6 +8,7 @@ use std::{
     ffi::OsStr,
     io::Read,
     process::{Command, Stdio},
+    sync::atomic::{AtomicU8, Ordering},
     time::{Duration, Instant},
 };
 
@@ -110,10 +111,20 @@ pub fn is_socket_var(name: &OsStr) -> bool {
         .is_some_and(|n| n.to_ascii_uppercase().starts_with("SEYAL_SOCK"))
 }
 
-fn inherited_socket_vars() -> Vec<std::ffi::OsString> {
+fn is_pane_route_var(name: &OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|n| n.eq_ignore_ascii_case(crate::pane_route::ENV))
+}
+
+fn is_managed_service_var(name: &OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|n| n.eq_ignore_ascii_case(crate::service::managed::ENV))
+}
+
+fn inherited_socket_and_manager_vars() -> Vec<std::ffi::OsString> {
     std::env::vars_os()
         .map(|(k, _)| k)
-        .filter(|k| is_socket_var(k))
+        .filter(|k| is_socket_var(k) || is_managed_service_var(k))
         .collect()
 }
 
@@ -141,17 +152,22 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 /// setting env. For jobs, plugin hooks and actions, gate and git runs: none holds any authority
 /// over the daemon by way of its environment.
 pub fn clean(c: &mut Command) -> &mut Command {
-    for k in inherited_socket_vars().into_iter().chain(
+    for k in inherited_socket_and_manager_vars().into_iter().chain(
         std::env::vars_os()
             .map(|(k, _)| k)
-            .filter(|k| is_credential_var(k)),
+            .filter(|k| is_credential_var(k) || is_pane_route_var(k)),
     ) {
         c.env_remove(k);
     }
     for k in c
         .get_envs()
         .map(|(k, _)| k.to_owned())
-        .filter(|k| is_socket_var(k) || is_credential_var(k))
+        .filter(|k| {
+            is_socket_var(k)
+                || is_credential_var(k)
+                || is_pane_route_var(k)
+                || is_managed_service_var(k)
+        })
         .collect::<Vec<_>>()
     {
         c.env_remove(k);
@@ -161,11 +177,11 @@ pub fn clean(c: &mut Command) -> &mut Command {
 
 /// The same for a PTY command.
 pub fn clean_pty(c: &mut CommandBuilder) {
-    let mut names = inherited_socket_vars();
+    let mut names = inherited_socket_and_manager_vars();
     names.extend(
         c.iter_full_env_as_str()
             .map(|(k, _)| std::ffi::OsString::from(k))
-            .filter(|k| is_socket_var(k)),
+            .filter(|k| is_socket_var(k) || is_managed_service_var(k)),
     );
     for k in names {
         c.env_remove(k);
@@ -183,6 +199,11 @@ pub struct Ran {
 /// they already read is returned and they are left to end on their own (a descendant that left
 /// the group may hold the pipe open for a long time).
 const READER_GRACE: Duration = Duration::from_millis(250);
+
+const PIPE_OPEN: u8 = 0;
+const PIPE_EOF: u8 = 1;
+const PIPE_ERROR: u8 = 2;
+const PIPE_OVERFLOW: u8 = 3;
 
 /// Starts `c` in its own process group, so a timeout can end the whole tree.
 pub fn own_group(c: &mut Command) -> &mut Command {
@@ -204,42 +225,58 @@ pub fn kill_group(child: &mut std::process::Child) {
 /// can take it at any time, so a pipe that never closes cannot hold the result back.
 pub struct Capture {
     buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-    thread: std::thread::JoinHandle<bool>,
+    pipe: std::sync::Arc<AtomicU8>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 impl Capture {
     pub fn spawn(r: Option<impl Read + Send + 'static>, cap: usize) -> Capture {
         let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let mine = buf.clone();
+        let pipe = std::sync::Arc::new(AtomicU8::new(PIPE_OPEN));
+        let status = pipe.clone();
         let thread = std::thread::spawn(move || {
             let Some(mut r) = r else {
-                return false;
+                status.store(PIPE_ERROR, Ordering::Release);
+                return;
             };
             let mut chunk = [0u8; 8192];
             loop {
                 let room = cap.saturating_sub(mine.lock().map_or(cap, |b| b.len()));
                 if room == 0 {
-                    return false;
+                    status.store(PIPE_OVERFLOW, Ordering::Release);
+                    return;
                 }
                 match r.read(&mut chunk[..room.min(8192)]) {
-                    Ok(0) => return true,
-                    Err(_) => return false,
+                    Ok(0) => {
+                        status.store(PIPE_EOF, Ordering::Release);
+                        return;
+                    }
+                    Err(_) => {
+                        status.store(PIPE_ERROR, Ordering::Release);
+                        return;
+                    }
                     Ok(n) => {
                         if let Ok(mut b) = mine.lock() {
                             b.extend_from_slice(&chunk[..n]);
                         } else {
-                            return false;
+                            status.store(PIPE_ERROR, Ordering::Release);
+                            return;
                         }
                     }
                 }
             }
         });
-        Capture { buf, thread }
+        Capture { buf, pipe, thread }
     }
 
     /// Whether the pipe has closed (or the cap was reached).
     pub fn is_finished(&self) -> bool {
         self.thread.is_finished()
+    }
+
+    fn pipe_finished(&self) -> bool {
+        self.pipe.load(Ordering::Acquire) != PIPE_OPEN
     }
 
     /// What was read so far, after waiting up to `wait` for the pipe to close. A reader still
@@ -259,17 +296,15 @@ impl Capture {
     /// `cap` is the accepted payload ceiling; the caller captures one extra byte to detect overflow.
     fn finish_complete(self, wait: Duration, cap: usize) -> (Vec<u8>, bool) {
         let end = Instant::now() + wait;
-        while !self.thread.is_finished() && Instant::now() < end {
+        while self.pipe.load(Ordering::Acquire) == PIPE_OPEN && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(2));
         }
-        let finished = self.thread.is_finished();
-        let reached_eof = if finished {
-            self.thread.join().unwrap_or(false)
-        } else {
-            false
-        };
+        let status = self.pipe.load(Ordering::Acquire);
+        if self.thread.is_finished() {
+            let _ = self.thread.join();
+        }
         let bytes = std::mem::take(&mut *self.buf.lock().unwrap_or_else(|e| e.into_inner()));
-        let complete = finished && reached_eof && bytes.len() <= cap;
+        let complete = status == PIPE_EOF && bytes.len() <= cap;
         let mut bytes = bytes;
         bytes.truncate(cap);
         (bytes, complete)
@@ -291,7 +326,7 @@ pub fn collect(o: Capture, e: Capture) -> (Vec<u8>, Vec<u8>) {
 
 fn collect_complete(o: Capture, e: Capture, cap: usize) -> (Vec<u8>, Vec<u8>, bool) {
     let end = Instant::now() + READER_GRACE;
-    while !(o.is_finished() && e.is_finished()) && Instant::now() < end {
+    while !(o.pipe_finished() && e.pipe_finished()) && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(2));
     }
     let (out, out_complete) = o.finish_complete(Duration::ZERO, cap);
@@ -379,11 +414,20 @@ impl Finished {
 /// waits longer than `timeout` plus a short grace. At the deadline it kills the process group;
 /// callers must check `complete` before treating output as a full result. An error means the
 /// process could not be started. Never call it with a ranked lock held.
-pub fn run_output(mut c: Command, timeout: Duration, cap: usize) -> std::io::Result<Finished> {
+pub fn run_output(c: Command, timeout: Duration, cap: usize) -> std::io::Result<Finished> {
+    run_output_from(c, Stdio::null(), timeout, cap)
+}
+
+/// As `run_output`, with an already prepared input file. Nothing writes to a potentially
+/// blocked child pipe on the caller's thread.
+pub(crate) fn run_output_from(
+    mut c: Command,
+    input: Stdio,
+    timeout: Duration,
+    cap: usize,
+) -> std::io::Result<Finished> {
     crate::lockrank::assert_none_held("a bounded subprocess run");
-    c.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    c.stdin(input).stdout(Stdio::piped()).stderr(Stdio::piped());
     own_group(&mut c);
     let mut child = c.spawn()?;
     // One extra byte distinguishes an exact-limit stream from a truncated one.
@@ -557,6 +601,51 @@ mod bound_tests {
         let (bytes, complete) = capture.finish_complete(Duration::from_secs(1), 8);
         assert!(bytes.is_empty());
         assert!(!complete);
+    }
+
+    #[test]
+    fn eof_completes_before_reader_thread_returns() {
+        use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+
+        struct PausedAfterEof {
+            dropped: SyncSender<()>,
+            release: Receiver<()>,
+        }
+        impl Read for PausedAfterEof {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Ok(0)
+            }
+        }
+        impl Drop for PausedAfterEof {
+            fn drop(&mut self) {
+                let _ = self.dropped.send(());
+                let _ = self.release.recv();
+            }
+        }
+
+        struct ReleaseOnDrop(SyncSender<()>);
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+
+        let (dropped_tx, dropped_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let release = ReleaseOnDrop(release_tx);
+        let capture = Capture::spawn(
+            Some(PausedAfterEof {
+                dropped: dropped_tx,
+                release: release_rx,
+            }),
+            8,
+        );
+        assert!(dropped_rx.recv_timeout(Duration::from_secs(1)).is_ok());
+        assert!(!capture.is_finished());
+        let (bytes, complete) = capture.finish_complete(Duration::ZERO, 8);
+        assert!(bytes.is_empty());
+        assert!(complete);
+        drop(release);
     }
 
     #[test]

@@ -41,6 +41,8 @@ mod confirm;
 mod confirm_flow;
 #[path = "confirm_generic.rs"]
 mod confirm_generic;
+#[path = "cx/mod.rs"]
+mod cx;
 #[path = "damage.rs"]
 mod damage;
 #[cfg(feature = "embedded")]
@@ -107,8 +109,6 @@ mod connections_forwards;
 mod connections_keys;
 #[path = "connections_kube.rs"]
 mod connections_kube;
-#[path = "connections_list.rs"]
-mod connections_list;
 #[path = "connections_pods.rs"]
 mod connections_pods;
 #[cfg(test)]
@@ -116,6 +116,12 @@ mod connections_pods;
 mod decision_keys_tests;
 #[path = "environment_tag.rs"]
 mod environment_tag;
+#[cfg(test)]
+#[path = "app/field_text_tests.rs"]
+mod field_text_tests;
+#[cfg(test)]
+#[path = "app/handoff_ui_tests.rs"]
+mod handoff_ui_tests;
 #[cfg(target_os = "macos")]
 #[path = "macos_status.rs"]
 mod macos_status;
@@ -130,6 +136,9 @@ mod menu_model;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "app/menu_tests.rs"]
 mod menu_tests;
+#[cfg(test)]
+#[path = "app/modal_wheel_tests.rs"]
+mod modal_wheel_tests;
 #[path = "motion.rs"]
 #[allow(
     dead_code,
@@ -234,6 +243,8 @@ mod row_actions_flow;
 #[cfg(test)]
 #[path = "app/row_actions_tests.rs"]
 mod row_actions_tests;
+#[path = "app/rules.rs"]
+mod rules;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
@@ -274,6 +285,9 @@ mod ui_tests;
 mod update;
 #[path = "wake.rs"]
 mod wake;
+#[cfg(all(test, feature = "embedded"))]
+#[path = "app/window_slow_tests.rs"]
+mod window_slow_tests;
 #[cfg(feature = "embedded")]
 #[path = "windows.rs"]
 mod windows;
@@ -314,8 +328,7 @@ use accesskit::{
 #[cfg(feature = "embedded")]
 use gpu::create_headless;
 use gpu::{
-    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, LensKind, Motion, POPOVER_TRAVEL, UiScene,
-    WindowGpu,
+    FrameAnimation, GpuPainter, ImageDraw, LensKind, Motion, POPOVER_TRAVEL, UiScene, WindowGpu,
 };
 use input::key_press;
 use serde_json::{Value, json};
@@ -418,8 +431,10 @@ enum Overlay {
     Settings,
     /// The title-bar workspace dropdown (`workspaces`).
     Workspaces,
-    /// The Connections popover from the sidebar footer (`connections`).
-    Connections,
+    /// Quick Connect (`cx`).
+    QuickConnect,
+    /// The Connections view, over the pane area (`cx`).
+    ConnectionsView,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
@@ -455,8 +470,12 @@ enum UserEvent {
     FilesReady(String, backend::CallResult),
     AgentsReady(Value, Value),
     /// The changes of a repository, read off the UI thread.
-    PanelChanges(String, Value),
+    PanelChanges(u64, String, Value),
     PanelState(Value),
+    /// Bounded run detail, timeline, and maintenance work returned by the service worker.
+    RunIo(panel_ctl::RunIoReply),
+    /// One stable-cursor page of run history, fetched from the service worker.
+    ActivityRuns(panel_ctl::ActivityRunsReply),
     /// A folder's project marker was looked up off the UI thread (`None`: no marker).
     TileContext(String, Option<String>),
     Health(Option<Value>),
@@ -501,6 +520,8 @@ struct App {
     input_dispatch: Option<Dispatch>,
     tab_dispatch: Option<Dispatch>,
     action_dispatch: Option<Dispatch>,
+    /// The window's own reads, apart from the actions a person starts.
+    read_dispatch: Option<Dispatch>,
     resize_dispatch: Option<Dispatch>,
     resizes_pending: HashSet<String>,
     input_epoch: Arc<std::sync::atomic::AtomicU64>,
@@ -548,6 +569,12 @@ struct App {
     notices: notices::Notices,
     /// The last key that went to a terminal: a card never takes keyboard focus while typing.
     last_typed_at: Option<Instant>,
+    /// `last_typed_at` as it was before the key now being handled.
+    typed_before: Option<Instant>,
+    /// When the question now up appeared, if it did so by itself.
+    confirm_arrived: Option<Instant>,
+    /// The lit row of Sessions or the inbox (`rules`).
+    lit_list: rules::Watched,
     /// What the paste prompt shows about `pending_paste`.
     paste_summary: Option<paste_card::Summary>,
     paste_focus: request_layout::Target,
@@ -562,8 +589,8 @@ struct App {
     last_row_click: Option<(Instant, String)>,
     /// The pane drag started from the pane's content (modifier drag), not its header.
     content_drag: bool,
-    /// A link under the press that opens when the press turns out to be a click.
-    pending_link: Option<String>,
+    /// A link under the press handled when the press turns out to be a click.
+    pending_link: Option<links::Click>,
     find: Option<FindState>,
     hover_link: Option<HoverLink>,
     link_probe: Option<(String, u16, u16)>,
@@ -643,6 +670,10 @@ struct App {
     overflow_first: usize,
     /// Saved hosts, what is connecting, and the Connections list position.
     conn: connections::State,
+    /// Quick Connect, the Connections view and the pane hooks.
+    cx: cx::State,
+    /// The scope pills of the palette and Quick Connect.
+    scopes: cx::scopes::Active,
     /// Wheel travel over the overflow list not yet worth a whole row.
     overflow_wheel: f32,
     /// When the last tab switch started its rise-into-place (see `pane_transform`).
@@ -757,6 +788,14 @@ struct App {
     palette_tx: std::sync::mpsc::Sender<(u64, usize, Value)>,
     palette_rx: std::sync::mpsc::Receiver<(u64, usize, Value)>,
     palette_dispatch: Option<dispatch::Dispatch>,
+    /// Search Panes uses the same bounded Core projection on a worker so typing never blocks
+    /// terminal input. Sequence and overlay checks discard replies for an older query or view.
+    pane_search_seq: u64,
+    pane_search_latest: Arc<std::sync::atomic::AtomicU64>,
+    pane_search_pending: bool,
+    pane_search_tx: std::sync::mpsc::Sender<(u64, String, Value)>,
+    pane_search_rx: std::sync::mpsc::Receiver<(u64, String, Value)>,
+    pane_search_dispatch: Option<dispatch::Dispatch>,
     /// Tests stand in for the service with this.
     palette_hook: Option<PaletteHook>,
     /// Live agents as of the last search, for the forms that pick one.
@@ -815,6 +854,8 @@ struct App {
     signal_budget: std::cell::Cell<u8>,
     /// Whether the composed frame holds any motion, so the loop wakes only while it does.
     signal_animating: std::cell::Cell<bool>,
+    /// Next settling frame for an animated agent icon in the expanded sidebar.
+    agent_icon_wake: Option<Instant>,
     clock_epoch: Instant,
     last_signal_frame: Instant,
     transition: Option<(Instant, HashMap<String, [f32; 4]>)>,
@@ -890,8 +931,10 @@ impl Drop for App {
             &mut self.input_dispatch,
             &mut self.tab_dispatch,
             &mut self.action_dispatch,
+            &mut self.read_dispatch,
             &mut self.resize_dispatch,
             &mut self.palette_dispatch,
+            &mut self.pane_search_dispatch,
         ]);
     }
 }

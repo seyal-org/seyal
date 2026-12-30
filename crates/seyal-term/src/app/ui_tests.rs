@@ -35,10 +35,35 @@ fn click_selection_supports_word_line_and_shift_extend() {
 #[test]
 fn pane_search_keeps_only_panes() {
     let results = pane_search_results(
-        json!({"results":[{"kind":"pane","title":"build","pane":"p1","tab_name":"dev","workspace_name":"repo"},{"kind":"agent","agent":"builder"}]}),
+        json!({"results":[{"kind":"pane","title":"build","pane":"p1","tab_name":"dev","workspace_name":"repo",
+            "objective_match":"Review the parser contract.","objective_historical":true},{"kind":"agent","agent":"builder"}]}),
     );
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["title"], "build");
+    assert_eq!(results[0]["objective_match"], "Review the parser contract.");
+    assert_eq!(results[0]["objective_historical"], true);
+}
+
+#[test]
+fn search_panes_worker_returns_the_newest_metadata_match() {
+    let (mut app, tabs) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.animations = false;
+    let pane = pane_of_tab(&app, &tabs[0]).expect("tab pane");
+    app.call(
+        "pane.objective.set",
+        json!({"pane":pane,"objective":"plum parser objective marker"}),
+    );
+    app.open_pane_search();
+    app.query = "plum parser objective marker".into();
+    app.refresh_search_results();
+    app.settle_palette();
+    assert_eq!(app.search_results.len(), 1);
+    assert_eq!(app.search_results[0]["pane"], pane);
+    assert_eq!(
+        app.search_results[0]["objective_match"],
+        "plum parser objective marker"
+    );
 }
 
 #[test]
@@ -659,6 +684,24 @@ fn the_title_bar_is_54_points_and_the_grid_starts_right_under_it() {
 }
 
 #[test]
+fn a_title_bar_hairline_marks_the_edge_of_the_workspace_in_both_appearances() {
+    let mut app = app_with_tabs(2);
+    let width = 1200.0;
+    let toolbar = Toolbar::new(&app, width);
+    for dark in [false, true] {
+        app.os_dark = dark;
+        let colors = app.chrome_colors();
+        assert_eq!(colors.dark, dark);
+        let mut ui = UiScene::default();
+        toolbar.draw(&mut ui, &app, width, colors);
+        assert!(ui.shapes().iter().any(|shape| {
+            shape.rect == [0.0, scene::TITLE_HEIGHT - 1.0, width, 1.0]
+                && shape.fill == super::tokens::line(dark)
+        }));
+    }
+}
+
+#[test]
 fn the_active_tab_has_a_close_button_and_inactive_ones_only_on_hover() {
     let app = app_with_tabs(3);
     let toolbar = Toolbar::new(&app, 1200.0);
@@ -679,6 +722,38 @@ fn the_active_tab_has_a_close_button_and_inactive_ones_only_on_hover() {
         toolbar.hit([last[0] + last[2] + 16.0, last[1] + last[3] / 2.0]),
         Some(Tool::NewTab)
     ));
+}
+
+#[test]
+fn titlebar_tabs_grow_with_room_and_leave_the_new_tab_button_reachable() {
+    let app = app_with_tabs(3);
+    let widths = |bar: &Toolbar| {
+        bar.tab_slots()
+            .iter()
+            .map(|(rect, _)| rect[2])
+            .collect::<Vec<_>>()
+    };
+    let compact = Toolbar::new(&app, 780.0);
+    let wide = Toolbar::new(&app, 1440.0);
+    assert_eq!(compact.tab_slots().len(), 3);
+    assert_eq!(wide.tab_slots().len(), 3);
+    for (compact_width, wide_width) in widths(&compact).into_iter().zip(widths(&wide)) {
+        assert!(wide_width > compact_width);
+    }
+
+    for pixels in (813..=1800).step_by(7) {
+        let width = pixels as f32 / 1.25;
+        let bar = Toolbar::new(&app, width);
+        let add = bar.control_rect(&Tool::NewTab).expect("new tab fits");
+        assert!(matches!(
+            bar.hit([add[0] + add[2] / 2.0, add[1] + add[3] / 2.0]),
+            Some(Tool::NewTab)
+        ));
+        let with_jump = Toolbar::build(&app, width, true);
+        if with_jump.has_jump() && with_jump.strip().is_some_and(|strip| !strip.scrolls) {
+            assert!(bar.has_jump(), "search and tabs fit at {width} pt");
+        }
+    }
 }
 
 #[test]
@@ -1145,7 +1220,13 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
     assert!(app.overlay == Overlay::WorkspaceMenu);
     assert_eq!(
         app.panels.workspace_menu.as_ref().unwrap().actions,
-        [panels::SidebarMenuAction::RenamePane]
+        [
+            panels::SidebarMenuAction::RenamePane,
+            panels::SidebarMenuAction::MovePaneToTab,
+            panels::SidebarMenuAction::SetObjective,
+            panels::SidebarMenuAction::ViewObjective,
+            panels::SidebarMenuAction::ClearObjective,
+        ]
     );
     // A menu opened with the pointer shows no lens: the first key shows it, the next acts.
     assert!(!app.menu_lens);
@@ -1366,122 +1447,5 @@ fn header_controls_are_drawn_only_on_the_focused_and_the_hovered_pane() {
     }
 }
 
-fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
-    panels::PaneRow {
-        pane: "p1".into(),
-        tab: "t1".into(),
-        workspace: "w1".into(),
-        title: "t".into(),
-        titled: true,
-        agent_title: None,
-        folder: "f".into(),
-        cwd: Some(cwd.into()),
-        repo: None,
-        project: None,
-        branch: None,
-        focused: true,
-        agent: None,
-        process: Some(process.into()),
-        argv: panels::Argv(argv.split_whitespace().map(str::to_owned).collect()),
-        tile: None,
-        status: None,
-        status_source: None,
-        wait: None,
-        host: None,
-        saved_host: None,
-        endpoint_unknown: false,
-        environment: None,
-        kube: None,
-        kube_tool: false,
-        identity: Default::default(),
-        attention: Default::default(),
-    }
-}
-
-#[test]
-fn a_shell_takes_its_tile_from_the_folder_and_a_launcher_from_what_it_runs() {
-    let dir = crate::test_support::unique_dir("retile");
-    std::fs::create_dir_all(dir.join(".git")).unwrap();
-    std::fs::write(dir.join("Cargo.toml"), "").unwrap();
-    let cwd = dir.to_str().unwrap();
-    let mut app = App::with_runtime(None, Runtime::new());
-    app.appearance.process_icons_context = true;
-    let mut rows = vec![
-        tile_row("-zsh", cwd, ""),
-        tile_row("ssh", cwd, "ssh host"),
-        tile_row("uv", cwd, "uv run --token *** pytest"),
-        tile_row("zsh", "relative/path", ""),
-        tile_row("htop", cwd, "htop"),
-    ];
-    assert!(app.retile(&mut rows));
-    let tiles: Vec<_> = rows.iter().map(|row| row.tile.as_deref()).collect();
-    assert_eq!(
-        tiles,
-        [
-            Some(":monogram-rs"),
-            Some("ssh"),
-            Some("pytest"),
-            Some("zsh"),
-            Some("htop")
-        ],
-        "only a shell at its prompt follows its folder"
-    );
-    assert!(!app.retile(&mut rows), "a second pass changes nothing");
-    // The setting turns it off; the subtitle's process is Core's word either way.
-    app.appearance.process_icons_context = false;
-    app.retile(&mut rows);
-    assert_eq!(rows[0].tile.as_deref(), Some("zsh"));
-    assert_eq!(rows[0].process.as_deref(), Some("-zsh"));
-    crate::test_support::remove_own(&dir).unwrap();
-}
-
-#[test]
-fn an_agents_pane_takes_its_kinds_tile_whatever_program_it_runs() {
-    use crate::app::panels::{AgentChip, PaneRow};
-    let mut app = App::with_runtime(None, Runtime::new());
-    let chip = |kind: Option<&str>| AgentChip {
-        name: "a".into(),
-        kind: kind.map(str::to_owned),
-        state: "idle".into(),
-        source: "observed".into(),
-        message: None,
-    };
-    let mut rows: Vec<PaneRow> = ["node", "node", "node", "zsh"]
-        .iter()
-        .map(|p| tile_row(p, "/nonexistent-seyal-dir", ""))
-        .collect();
-    rows[0].agent = Some(chip(Some("claude")));
-    rows[1].agent = Some(chip(Some("a-custom-kind")));
-    rows[2].agent = Some(chip(None));
-    for (i, row) in rows.iter_mut().enumerate() {
-        row.tab = format!("t{i}");
-    }
-    app.retile(&mut rows);
-    let tiles: Vec<_> = rows.iter().map(|r| r.tile.as_deref()).collect();
-    // With no kind reported, a program the list knows keeps its own tile (the older rule).
-    assert_eq!(
-        tiles,
-        [Some("claude"), Some(":agent"), Some("node"), Some("zsh")]
-    );
-    // Tabs, pane headers and toasts read the pane's tile, so they follow.
-    let tab = rows[0].tab.clone();
-    app.panels.replace_pane_rows(rows);
-    assert_eq!(app.panels.tab_tile(&tab), Some("claude"));
-}
-
-#[test]
-fn a_command_line_stays_out_of_debug_prints() {
-    let mut app = App::with_runtime(None, Runtime::new());
-    let mut rows = vec![tile_row(
-        "uv",
-        "/nonexistent-seyal-dir",
-        "uv run --token *** secret-tool --password=***",
-    )];
-    app.retile(&mut rows);
-    assert_eq!(rows[0].tile.as_deref(), Some("secret-tool"));
-    let debug = format!("{:?}", rows[0]);
-    assert!(
-        !debug.contains("--token") && !debug.contains("--password"),
-        "{debug}"
-    );
-}
+#[path = "ui_tests/tiles.rs"]
+mod tiles;

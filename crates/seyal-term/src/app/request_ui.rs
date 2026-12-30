@@ -75,9 +75,27 @@ impl App {
 
     /// The button focus a fresh card starts on: Don't allow for an approval, Send for a question.
     pub(super) fn default_card_focus(request: &Value) -> Target {
-        match Card::from_request(request).kind {
+        let card = Card::from_request(request);
+        match &card.kind {
+            Kind::AgentPrompt(_) if card.pane().is_some() => Target::OpenPane,
+            Kind::AgentPrompt(_) => Target::NotNow,
+            Kind::Unknown(kind) if kind == "agent_prompt" => Target::NotNow,
             Kind::Approve(_) | Kind::Unknown(_) => Target::Deny,
             _ => Target::Send,
+        }
+    }
+
+    /// Text for the answer box of an agent's question: added as it is, or refused whole.
+    pub(super) fn answer_text(&mut self, text: &str) {
+        match super::form::field_line(text) {
+            Ok(line) => {
+                self.attention_query.push_str(&line);
+                self.card_error = None;
+            }
+            Err(why) => {
+                self.card_error = Some(why.to_owned());
+                self.announce(why.to_owned());
+            }
         }
     }
 
@@ -137,6 +155,24 @@ impl App {
         self.announce(said);
     }
 
+    /// Opens the exact pending request selected from a run's pane-scoped approval projection.
+    pub(super) fn open_exact_request(&mut self, request: Value) -> bool {
+        if request["status"] != "pending" || request["id"].as_str().is_none() {
+            return false;
+        }
+        let id = request["id"].as_str().unwrap_or_default().to_owned();
+        self.replace_pending(|app| {
+            app.dismissed_approvals.remove(&id);
+            app.pending_requests.retain(|existing| existing["id"] != id);
+            app.pending_requests.insert(0, request);
+            app.pending_total = app.pending_total.max(app.pending_requests.len());
+        });
+        self.attention_shown_at = Some(Instant::now());
+        self.open_attention(true);
+        self.force_dirty = true;
+        true
+    }
+
     /// Sets the request aside without answering. It stays pending: the notification centre and
     /// the needs-you mark still reach it, and it is not shown again by itself.
     pub(super) fn set_aside(&mut self, id: &str) {
@@ -193,15 +229,23 @@ impl App {
                     self.answer_with(&id, &method, params);
                 }
             }
-            Target::Deny if shown => {
+            Target::Deny if shown && card.deny_offered() => {
                 let (method, params) = card.deny_call();
                 self.answer_with(&id, &method, params);
             }
             Target::OpenPane => {
                 if let Some(pane) = card.pane() {
-                    self.set_aside(&id);
-                    self.action("pane.focus", json!({"pane": pane}));
-                    self.sync();
+                    let focused = match &card.kind {
+                        Kind::AgentPrompt(prompt) => self.action_checked(
+                            "agent.focus",
+                            json!({"agent": prompt.agent, "session": prompt.session, "pane": pane}),
+                        ),
+                        _ => self.action_checked("pane.focus", json!({"pane": pane})),
+                    };
+                    if focused {
+                        self.set_aside(&id);
+                        self.sync();
+                    }
                 }
             }
             Target::NotNow => self.set_aside(&id),
@@ -273,10 +317,14 @@ impl App {
             WinitKey::Named(NamedKey::ArrowRight) if !typing => step(self, true),
             WinitKey::Named(NamedKey::PageDown) => self.scroll_card(laid.panel[3] * 0.6),
             WinitKey::Named(NamedKey::PageUp) => self.scroll_card(-laid.panel[3] * 0.6),
-            WinitKey::Named(NamedKey::ArrowDown) if matches!(card.kind, Kind::Approve(_)) => {
+            WinitKey::Named(NamedKey::ArrowDown)
+                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt(_)) =>
+            {
                 self.scroll_card(40.0);
             }
-            WinitKey::Named(NamedKey::ArrowUp) if matches!(card.kind, Kind::Approve(_)) => {
+            WinitKey::Named(NamedKey::ArrowUp)
+                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt(_)) =>
+            {
                 self.scroll_card(-40.0);
             }
             WinitKey::Named(NamedKey::ArrowDown) if !typing => {
@@ -298,6 +346,8 @@ impl App {
             WinitKey::Named(NamedKey::Enter) => {
                 let target = if order.contains(&self.card_focus) {
                     self.card_focus
+                } else if matches!(card.kind, Kind::AgentPrompt(_)) {
+                    card.pane().map_or(Target::NotNow, |_| Target::OpenPane)
                 } else {
                     Target::Deny
                 };
@@ -308,8 +358,7 @@ impl App {
                 self.card_error = None;
             }
             WinitKey::Character(text) if typing && !leader => {
-                self.attention_query.push_str(text);
-                self.card_error = None;
+                self.answer_text(text);
             }
             WinitKey::Character(text) if matches!(card.kind, Kind::Approve(_)) => {
                 // Y and N answer only a card that was drawn whole for the half second.
@@ -476,6 +525,8 @@ impl App {
             let id = popup.id;
             if jump && popup.jump.is_some() {
                 self.jump_from_toast(id);
+            } else if jump && popup.agent_settings.is_some() {
+                self.open_agent_settings_from_notice(id);
             } else {
                 self.notices.dismiss_popup(id);
             }
@@ -483,6 +534,12 @@ impl App {
             self.sync();
         }
         true
+    }
+
+    pub(super) fn open_agent_settings_from_notice(&mut self, id: u64) {
+        self.notices.dismiss_popup(id);
+        self.set_overlay(Overlay::None);
+        self.open_settings_page("agents");
     }
 
     /// A press on a pop-up: dismiss it or open its details. True when the press landed on one.
@@ -495,6 +552,7 @@ impl App {
         match notices::popup_hit(&popups, point) {
             Some(notices::PopupHit::Dismiss(id)) => self.notices.dismiss_popup(id),
             Some(notices::PopupHit::Details(id)) => self.notices.toggle_details(id),
+            Some(notices::PopupHit::AgentSettings(id)) => self.open_agent_settings_from_notice(id),
             Some(notices::PopupHit::Jump(id)) => {
                 // Jump goes to the agent this toast is about.
                 self.jump_from_toast(id);
@@ -517,7 +575,8 @@ impl App {
                 json!({
                     "type": "request",
                     "request_id": card.id,
-                    "kind": match card.kind { Kind::Approve(_) => "Approval", Kind::Unknown(_) => "Request", _ => "Question" },
+                    "kind": match card.kind { Kind::Approve(_) => "Approval", Kind::AgentPrompt(_) => "Agent permission prompt", Kind::Unknown(_) => "Request", _ => "Question" },
+                    "can_reject": matches!(&card.kind, Kind::AgentPrompt(prompt) if prompt.can_deny),
                     "headline": card.headline(),
                     "pane": card.pane(),
                     "aside": self.dismissed_approvals.contains(&card.id),
@@ -530,6 +589,7 @@ impl App {
                 "type": "notice",
                 "notice_id": n.id,
                 "error": n.level == notices::Level::Error,
+                "agent_settings": n.agent_settings,
                 "headline": n.text,
                 "age_secs": n.at.elapsed().as_secs(),
             })

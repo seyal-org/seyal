@@ -5,9 +5,10 @@
 //! - `agent.close` ends the agent record *and* its pane's process (children are detached, not
 //!   killed; delegations are reported as orphaned). A working or blocked agent needs `confirm`.
 //! - `agent.close {detach:true}` ends only the record: the pane and its process stay as a plain
-//!   pane (the program keeps running; nothing tracks it as an agent).
+//!   pane (the program keeps running; nothing tracks it as an agent), except while approval is
+//!   unresolved: detaching would remove the safety guard while leaving the PTY writable.
 //! - `pane.terminate`, `pane.close`, `tab.close` and `workspace.close` end sessions; the agent
-//!   record on each ends with its session (`finish_agent`), so no record outlives its process.
+//!   record on each ends with its session through `agent_session_ended`.
 
 use crate::sync::LockExt;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::launch::{Origin, Resolved};
 use crate::{
     agent::{Agent, valid_name},
     proto::ErrorBody,
@@ -121,9 +123,16 @@ impl Runtime {
     pub(crate) fn place_agent(
         self: &Arc<Self>,
         name: &str,
-        argv: &[String],
+        launch: &Resolved,
         pl: &Place,
     ) -> Result<Placed, ErrorBody> {
+        let argv = &launch.argv;
+        // The admitted agent.start also places a manifest command. Caller-provided argv
+        // still needs the direct layout action. Both paths keep the original caller's gate.
+        let place = |method, params| match launch.origin {
+            Origin::Kind | Origin::Resume => self.call_implied(method, params),
+            Origin::Explicit => self.call(method, params),
+        };
         if let Some(c) = &pl.cwd
             && !(std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir())
         {
@@ -193,7 +202,7 @@ impl Runtime {
             if mode == "split" {
                 // `dir` was validated to be right or down on entry.
                 let dir = pl.dir.as_deref().unwrap_or("right");
-                self.call(
+                place(
                     "pane.split",
                     json!({"pane": pane, "dir": dir, "argv": argv, "cwd": pl.cwd}),
                 )?
@@ -207,7 +216,7 @@ impl Runtime {
                 } else {
                     self.largest_pane(&pane).unwrap_or(pane)
                 };
-                self.call(
+                place(
                     "pane.split_auto",
                     json!({"pane": target, "argv": argv, "cwd": pl.cwd, "scheme": scheme}),
                 )?
@@ -237,7 +246,7 @@ impl Runtime {
                     Ok,
                 )?,
             };
-            self.call(
+            place(
                 "tab.create",
                 json!({"workspace": workspace, "name": name, "argv": argv, "cwd": pl.cwd}),
             )?
@@ -288,6 +297,12 @@ impl Runtime {
     /// Fills in what `agent.start` leaves out: a unique name, the parent and anchor from whoever
     /// asked, the placement, a worktree's directory. Never overrides what the caller gave.
     pub(crate) fn start_defaults(self: &Arc<Self>, p: &mut Value) -> Result<(), ErrorBody> {
+        if p.get("worktree_created").is_some() {
+            return Err(err(
+                "invalid_params",
+                "worktree_created is reserved for Core",
+            ));
+        }
         // Refuse a bad `dir` or `cwd` before anything is created (a worktree, below).
         if let Some(d) = p["dir"].as_str()
             && !matches!(d, "right" | "down")
@@ -306,7 +321,27 @@ impl Runtime {
                 "cwd must be an existing absolute directory",
             ));
         }
+        // From here on the name used for placement, reporting and publication must agree.
+        let alias = p
+            .as_object_mut()
+            .and_then(|object| object.remove("agent_name"));
+        if p["name"].is_null()
+            && let Some(alias) = alias
+        {
+            p["name"] = alias;
+        }
         let from_caller = self.caller_agent();
+        let caller_name = from_caller.as_ref().map(|caller| caller.name.as_str());
+        // A plain pane's occupant may only be registered when its first child is published.
+        // Its name is already reserved for the parent of that launch.
+        if let Some(name) = caller_name
+            && p["name"].as_str() == Some(name)
+        {
+            return Err(err(
+                "conflict",
+                format!("agent {name} is the calling pane's agent"),
+            ));
+        }
         let by_agent = from_caller.is_some();
         let anchor_agent = from_caller
             .as_ref()
@@ -342,9 +377,6 @@ impl Runtime {
             let base = prog.rsplit('/').next().unwrap_or("agent").to_lowercase();
             p["kind"] = json!(base);
         }
-        if p["name"].is_null() && !p["agent_name"].is_null() {
-            p["name"] = p["agent_name"].clone();
-        }
         if p["name"].as_str().is_none_or(str::is_empty) {
             // Named after the worktree it asks for, when it names one, else after its kind.
             let wanted = match &p["worktree"] {
@@ -373,7 +405,7 @@ impl Runtime {
             } else {
                 "agent".to_string()
             };
-            let taken = |n: &str| self.agents.locked().contains_key(n);
+            let taken = |n: &str| caller_name == Some(n) || self.agents.locked().contains_key(n);
             let mut name = stem.clone();
             let mut i = 2;
             while taken(&name) {
@@ -449,6 +481,35 @@ impl Runtime {
         expected: &str,
         reason: &str,
     ) -> Result<(Agent, Value), ErrorBody> {
+        self.finish_agent_inner(name, expected, reason, true)?
+            .ok_or_else(|| {
+                err(
+                    "approval_pending",
+                    format!(
+                        "agent {name} has an unresolved approval. Use an authorized pane or session termination to end it."
+                    ),
+                )
+            })
+    }
+
+    /// Ends an observed record only while it has no unresolved approval guard. The check and
+    /// removal share the Agent lock, so a report cannot install a guard between them.
+    pub(crate) fn finish_observed_agent(
+        &self,
+        name: &str,
+        expected: &str,
+    ) -> Result<bool, ErrorBody> {
+        self.finish_agent_inner(name, expected, "process_ended", true)
+            .map(|finished| finished.is_some())
+    }
+
+    fn finish_agent_inner(
+        &self,
+        name: &str,
+        expected: &str,
+        reason: &str,
+        protect_approval: bool,
+    ) -> Result<Option<(Agent, Value)>, ErrorBody> {
         let mut agents = self.agents.locked();
         let ag = agents
             .get(name)
@@ -458,6 +519,9 @@ impl Runtime {
                 "agent_replaced",
                 format!("agent {name} changed sessions"),
             ));
+        }
+        if protect_approval && ag.approval_guard.is_some() {
+            return Ok(None);
         }
         let ag = agents
             .remove(name)
@@ -472,13 +536,23 @@ impl Runtime {
             .collect();
         detached.sort();
         let ended = self.packs.on_agent_closed(self, name, expected);
-        self.x_forget(name, expected);
         self.x_inner(|i| i.pane_parent.retain(|_, v| ag.pane.as_ref() != Some(v)));
         drop(agents);
-        let report = json!({"agent": name, "reason": reason, "detached_children": detached,
-            "orphaned_tasks": {"child_closed": ended.as_child, "parent_closed": ended.as_parent}});
+        // x_forget rechecks the exact occupant under the agent -> extension lock order. Drop the
+        // removal guard first so it can distinguish a replacement published after this removal.
+        self.x_forget(name, expected);
+        let persistence_debt = ended
+            .persist_tasks
+            .iter()
+            .filter(|task_id| !self.finalize_agent_closed_task(task_id, expected))
+            .cloned()
+            .collect::<Vec<_>>();
+        let report = json!({"agent": name, "session":expected, "run_id":ag.run.id, "reason": reason, "detached_children": detached,
+            "orphaned_tasks": {"child_closed": ended.as_child, "parent_closed": ended.as_parent},
+            "persistence_debt": persistence_debt});
+        self.run_closed(&ag, reason);
         self.emit("agent.closed", report.clone());
-        Ok((ag, report))
+        Ok(Some((ag, report)))
     }
 
     /// Called as a session ends: the agent that ran in it ends with it.
@@ -490,8 +564,11 @@ impl Runtime {
             .find(|a| a.session == session)
             .map(|a| a.name.clone());
         if let Some(n) = name {
-            let _ = self.finish_agent(&n, session, "session_ended");
+            let _ = self.finish_agent_inner(&n, session, "session_ended", false);
         }
+        // Pane-spawn ancestry also tracks headless ACP sessions, whose adapter process does not
+        // have a PTY/session close path to retire this record.
+        self.pane_tree.locked().end(session);
     }
 
     /// Panes that closing `pane`, `tab` or `workspace` would take along, and the agents on them.
@@ -541,7 +618,9 @@ impl Runtime {
         let mut running = false;
         for n in &names {
             let Ok(v) = self.x_view(n) else { continue };
-            let busy = matches!(v["state"].as_str(), Some("working" | "blocked"));
+            let busy = matches!(v["state"].as_str(), Some("working" | "blocked"))
+                || v["approval_pending"] == true
+                || (v["text_withheld"] == "foreground_changed" && v["process"]["exited"] == false);
             running |= busy;
             let kids: Vec<String> = self
                 .agents
@@ -564,6 +643,13 @@ impl Runtime {
 
     pub(crate) fn agent_lifecycle_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
+            "agent.close_impact" if p["agent"].as_str().is_some_and(|n| self.is_acp(n)) => self
+                .structured_view(p["agent"].as_str().unwrap_or_default(), None, false)
+                .map(|v| {
+                    let running =
+                        matches!(v["state"].as_str(), Some("working" | "blocked" | "unknown"));
+                    json!({"running":running,"agents":[v],"panes":[]})
+                }),
             "agent.close_impact" => self.impact(p),
             "agent.close" => self.x_close(p, None),
             _ => return None,
@@ -574,6 +660,30 @@ impl Runtime {
         let name = p["agent"].as_str().unwrap_or("").to_string();
         let sid = self.x_session(&name)?;
         self.check_agent_session(&name, &sid, expected)?;
+        if self.is_acp(&name) {
+            if p["detach"] == true {
+                return Err(err(
+                    "unsupported_driver",
+                    "a headless session cannot be detached as a terminal",
+                ));
+            }
+            self.discard_screen_reply(&sid, None);
+            let closed = self.close_acp(p, Some(&sid))?;
+            let persistence_debt = self.confirm_closed_agent_tasks_stopped(&sid);
+            if !persistence_debt.is_empty() {
+                return Err(err(
+                    "persistence_unavailable",
+                    format!(
+                        "closed agent, but stop receipts remain unsettled: {}",
+                        persistence_debt.join(", ")
+                    ),
+                ));
+            }
+            if let Some(id) = closed["run_id"].as_str() {
+                self.finish_run_git(id);
+            }
+            return Ok(closed);
+        }
         let impact = self.impact(&json!({"agent": name}))?;
         let detach = p["detach"] == true;
         if impact["running"] == true && p["confirm"] != true && !detach {
@@ -585,8 +695,16 @@ impl Runtime {
                 ),
             ));
         }
+        self.discard_screen_reply(&sid, None);
         let (ag, report) =
             self.finish_agent(&name, &sid, if detach { "detached" } else { "closed" })?;
+        let persistence_debt = report["persistence_debt"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         if !detach {
             match &ag.pane {
                 Some(p) => {
@@ -595,9 +713,34 @@ impl Runtime {
                 None => self.end_session(&ag.session),
             }
         }
+        self.finish_run_git(&ag.run.id);
+        if !persistence_debt.is_empty() {
+            return Err(err(
+                "persistence_unavailable",
+                format!(
+                    "closed agent, but task receipts remain unsettled: {}",
+                    persistence_debt.join(", ")
+                ),
+            ));
+        }
         let mut out = report;
         out["mode"] = json!(if detach { "detach" } else { "close" });
         out["pane"] = json!(ag.pane);
         Ok(out)
+    }
+
+    /// Revocation cleanup uses the recorded session so a reused name can never be closed.
+    pub(crate) fn close_owned_agent(
+        self: &Arc<Self>,
+        name: &str,
+        expected_session: &str,
+    ) -> CallResult {
+        if self.acp_session_tracked(name, expected_session) {
+            return self.revoke_acp_agent(name, expected_session);
+        }
+        self.x_close(
+            &json!({"agent":name,"confirm":true}),
+            Some(expected_session),
+        )
     }
 }

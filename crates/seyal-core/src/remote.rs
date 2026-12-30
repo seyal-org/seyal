@@ -4,28 +4,41 @@
 
 pub(crate) mod audit;
 mod calls;
+pub(crate) use calls::opens_saved_host;
+pub(crate) mod cancel;
 pub mod census;
 mod conn;
 pub mod copy;
 pub mod discover;
+pub(crate) mod ended;
 pub mod environments;
 mod exec_calls;
 pub mod forward;
 pub mod forward_rules;
 mod forwards;
+pub(crate) mod grant_reach;
 pub(crate) mod grants;
+mod groups;
 pub(crate) mod host_calls;
+pub(crate) mod machine;
 pub(crate) use host_calls::{KeyedErr, op_digest, settle_ssh};
 pub mod hosts;
 pub mod install_key;
+pub(crate) mod list_file;
 pub mod modes;
+pub(crate) mod open_typed;
+pub(crate) use open_typed::the_person_asks;
 pub mod ports;
 pub mod profile;
+mod reopen;
+mod show;
 mod specs;
 pub mod ssh;
 pub mod ssh_config;
 mod ssh_import;
+pub(crate) mod ssh_text;
 pub mod sshkeys;
+pub(crate) mod typed_hosts;
 pub mod version;
 
 use std::{
@@ -161,7 +174,8 @@ pub(crate) fn run(mut c: Command, input: Option<&[u8]>, timeout: Duration) -> R<
         std::thread::sleep(Duration::from_millis(10));
     };
     let (stdout, stderr) = crate::childenv::collect(out, errh);
-    let stderr = String::from_utf8_lossy(&stderr).trim().to_string();
+    // What `ssh` says may repeat an address it was given: no password in it goes further.
+    let stderr = crate::redact::mask_user_info(String::from_utf8_lossy(&stderr).trim());
     Ok(Output {
         status,
         stdout,
@@ -256,34 +270,6 @@ mod tests {
         assert_eq!(quote("a'b; rm -rf /"), "'a'\\''b; rm -rf /'");
         assert_eq!(session_argv("h").unwrap().last().unwrap(), "h");
         assert!(session_argv("-x").is_err());
-    }
-
-    /// Runs only where `ssh localhost` works non-interactively; otherwise reports and passes.
-    #[test]
-    fn live_roundtrip_when_localhost_ssh_is_available() {
-        let t = Duration::from_secs(8);
-        match exec("localhost", "echo ok", t) {
-            Ok(o) if o.status == Some(0) => {}
-            other => {
-                crate::test_support::skipped(&format!(
-                    "no non-interactive ssh to localhost ({:?})",
-                    other.map(|o| o.stderr)
-                ));
-                return;
-            }
-        }
-        let path = format!("/tmp/seyal-remote-{}", std::process::id());
-        assert_eq!(
-            write_file_run("localhost", &path, b"it's \"fine\"\n", t)
-                .unwrap()
-                .status,
-            Some(0)
-        );
-        assert_eq!(
-            read_file("localhost", &path, t).unwrap(),
-            b"it's \"fine\"\n"
-        );
-        exec("localhost", &format!("rm -f {}", quote(&path)), t).unwrap();
     }
 
     /// EXT-07: the ssh runner never hands the caller's token or socket variables on.

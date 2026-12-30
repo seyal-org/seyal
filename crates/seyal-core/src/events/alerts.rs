@@ -488,9 +488,32 @@ fn raise(rt: &Runtime, ev: &Event) {
     })
     .and_then(|v| v.as_str().map(String::from))
     .unwrap_or_default();
+    let wait = &ev.data["wait"];
+    let reason = if wait["source"] == "observed"
+        && request.is_none()
+        && matches!(kind, "request" | "failed")
+    {
+        wait["detail"].as_str().map(|detail| {
+            clip(
+                &rt.redact_text(&detail.replace(|c: char| c.is_control(), " ")),
+                200,
+            )
+        })
+    } else {
+        None
+    };
+    let line = if let Some(reason) = &reason {
+        format!("{line} · {reason}")
+    } else {
+        line
+    };
+    let line = clip(
+        &rt.redact_text(&line.replace(|c: char| c.is_control(), " ")),
+        160,
+    );
     let alert = json!({"id": format!("n{}", st.next), "kind": kind, "agent": agent,
         "title": match kind { "done" | "turn" => "An agent finished", "failed" => "An agent failed", _ => "Needs your decision" },
-        "line": clip(&rt.redact_text(&line.replace(|c: char| c.is_control(), " ")), 160),
+        "line": line, "reason": reason,
         "request": request, "channel": channel, "sound": sound,
         "delay_ms": setting("notify.delay_ms"), "position": setting("notify.position"),
         "target": {"agent": agent, "pane": pane, "tab": tab, "session": session},
@@ -608,6 +631,35 @@ mod tests {
         focus("c8");
         forget_connection(&rt, "c7");
         assert!(in_view(FOCUS_GRACE * 2));
+    }
+
+    #[test]
+    fn observed_attention_keeps_a_safe_bounded_line_and_a_longer_reason() {
+        let rt = Runtime::new();
+        let suffix = " try again at 9:30 PM.";
+        let detail = format!(
+            "Usage limit\nsyt_fixture_private {}{suffix}",
+            "more request credits ".repeat(6)
+        );
+        on_event(
+            &rt,
+            &Event {
+                seq: 1,
+                kind: "agent.state".into(),
+                data: json!({"agent": "fixture\n", "state": "failed",
+                "wait": {"source": "observed", "kind": "error", "detail": detail}}),
+            },
+        );
+        let st = rt.alerts.locked();
+        let alert = &st.list[0];
+        let line = alert["line"].as_str().unwrap();
+        let reason = alert["reason"].as_str().unwrap();
+        assert_eq!(line.len(), 160);
+        assert!(reason.len() <= 200 && reason.ends_with(suffix));
+        for text in [line, reason] {
+            assert!(!text.chars().any(char::is_control));
+            assert!(!text.contains("fixture_private"), "{text}");
+        }
     }
 
     fn alert_kinds(rt: &Runtime) -> Vec<String> {

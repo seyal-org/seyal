@@ -16,6 +16,22 @@ fn text(s: &Screen) -> String {
         .join("\n")
 }
 
+fn cursor_line(s: &Screen) -> String {
+    let Some(cursor) = s.cursor else {
+        return String::new();
+    };
+    s.rows
+        .get(usize::from(cursor.y))
+        .map(|row| {
+            row.iter()
+                .map(|c| if c.text.is_empty() { " " } else { &c.text })
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .unwrap_or_default()
+}
+
 #[test]
 fn rejected_cleanup_waits_for_blocked_writer_and_reclaims_its_own_slot() {
     let cleaner = IsolatedRejectedCleaner::new();
@@ -63,6 +79,31 @@ fn rejected_cleanup_waits_for_blocked_writer_and_reclaims_its_own_slot() {
     }
 }
 
+/// A session still held at its start is disposed of like any other: the reader is let go.
+#[test]
+fn a_held_session_gives_its_slot_back_when_rejected_or_dropped() {
+    let held = || {
+        let argv = ["/bin/sh", "-c", "sleep 30"].map(str::to_owned);
+        let start = Start {
+            hold: true,
+            ..Default::default()
+        };
+        Session::spawn_themed(&argv, 80, 24, None, &[], start, || {}).unwrap()
+    };
+    let cleaner = IsolatedRejectedCleaner::new();
+    cleaner.reserve().unwrap().dispose(held());
+    let until = Instant::now() + Duration::from_secs(10);
+    while cleaner.reserved() != 0 {
+        assert!(Instant::now() < until, "the held session kept its slot");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Dropped unreleased: the reader is joined, not left behind.
+    let session = held();
+    let began = Instant::now();
+    drop(session);
+    assert!(began.elapsed() < TEARDOWN_JOIN, "{:?}", began.elapsed());
+}
+
 #[test]
 fn rejected_cleanup_reservation_is_fixed_capacity_and_recovers() {
     let cleaner = IsolatedRejectedCleaner::new();
@@ -96,6 +137,41 @@ fn wait_for(s: &Session, needle: &str) -> bool {
 }
 
 #[test]
+fn a_failed_handoff_pause_keeps_output_buffered_until_the_predecessor_resumes() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "printf 'before-fence\\n'; sleep 1; printf 'after-fence\\n'; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "before-fence"));
+    session
+        .prepare_handoff(Instant::now() + Duration::from_secs(5))
+        .expect("reader and writer fence acknowledged");
+    thread::sleep(Duration::from_millis(1100));
+    assert!(
+        !text(&session.snapshot().screen).contains("after-fence"),
+        "the paused predecessor reader consumed output"
+    );
+    session.resume_handoff();
+    assert!(wait_for(&session, "after-fence"));
+}
+
+#[test]
+fn ordinary_key_input_retires_its_screen_update_and_keeps_readiness_live() {
+    let session =
+        Session::spawn(&["/bin/sh".into(), "-c".into(), "cat".into()], 40, 5, || {}).unwrap();
+    let before = session.generation();
+    session.key(crate::engine::api::KeyPress {
+        key: crate::engine::api::Key::Enter,
+        mods: Default::default(),
+        text: Some("\r".into()),
+    });
+    assert!(session.wait_change(before, Duration::from_secs(3)) > before);
+    assert!(!session.matches_screen(before, false));
+}
+
+#[test]
 fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
     let argv = [
         "/bin/sh".into(),
@@ -125,6 +201,37 @@ fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
     session.type_text("draft".into());
     let drafted = session.try_submit_raw(b"automatic\r".to_vec(), screen_generation);
     assert_eq!(drafted.unwrap_err().code, "human_active");
+}
+
+#[test]
+fn screen_reply_observer_does_not_replace_capture_tap() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; echo ready; read trigger; echo response".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    let (capture_tx, capture_rx) = mpsc::channel();
+    let (reply_tx, reply_rx) = mpsc::channel();
+    session.set_tap(Some(Box::new(move |bytes| {
+        if bytes.windows(8).any(|w| w == b"response") {
+            let _ = capture_tx.send(());
+        }
+        true
+    })));
+    session.set_screen_reply_tap(Some(Box::new(move |bytes| {
+        if bytes.windows(8).any(|w| w == b"response") {
+            let _ = reply_tx.send(());
+        }
+        true
+    })));
+    session.write_raw(b"go\n".to_vec());
+    capture_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    reply_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    session.set_screen_reply_tap(None);
+    session.set_tap(None);
+    session.terminate();
 }
 
 #[test]
@@ -911,4 +1018,103 @@ fn a_panic_in_the_engine_loop_ends_the_session_and_records_why() {
     assert!(session.has_exited(), "a dead engine must not look live");
     let why = session.engine_fault().expect("the fault is recorded");
     assert!(why.contains("engine fault for the test"), "{why}");
+}
+
+/// The program has printed before anything of it is read, and the reader is held until the text
+/// is given, so it shows up above what the program printed.
+#[test]
+fn text_already_on_the_screen_comes_before_output_that_was_waiting() {
+    let d = crate::test_support::unique_dir("replay-first");
+    let file = d.join("printed");
+    std::fs::write(&file, "printed\n").unwrap();
+    // It stays after printing: macOS can drop the last output of a program that has ended.
+    let argv = ["cat", file.to_str().unwrap(), "-"].map(str::to_owned);
+    for _ in 0..3 {
+        let spawned = pty::spawn(&argv, 80, 24, None, &[]).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let start = Start {
+            hold: true,
+            ..Start::default()
+        };
+        let session =
+            Session::from_spawned(spawned, false, (80, 24), &[], start, || {}, None).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!text(&session.snapshot().screen).contains("printed"));
+        session.release(b"already here\r\n".to_vec());
+        let until = Instant::now() + Duration::from_secs(20);
+        let shown = loop {
+            let snap = session.snapshot();
+            let shown = text(&snap.screen);
+            if shown.contains("printed") {
+                break shown;
+            }
+            assert!(Instant::now() < until, "nothing printed: {shown}");
+            session.wait_change(snap.generation, Duration::from_millis(200));
+        };
+        let at = |word: &str| shown.find(word).unwrap_or(usize::MAX);
+        assert!(at("already here") < at("printed"), "{shown}");
+    }
+}
+
+#[path = "tests/ssh_recovery.rs"]
+mod ssh_recovery;
+
+#[test]
+fn live_handoff_refuses_a_running_terminal_without_a_master_before_launch() {
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+
+    use serde_json::json;
+
+    let dir = crate::test_support::unique_dir("missing-master");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let public = dir.join("core.sock");
+    let _listener = UnixListener::bind(&public).unwrap();
+    crate::persistence::live::set_socket(&public);
+    let rt = crate::runtime::Runtime::try_with_state(Some(dir.join("layout.json"))).unwrap();
+    rt.set_shutdown_hook(|| {});
+
+    let create = || {
+        let reply = rt
+            .call(
+                "session.create",
+                json!({"argv": ["/bin/sh", "-c", "echo ready; while read line; do echo got:$line; done"]}),
+            )
+            .unwrap();
+        let id = reply["session"].as_str().unwrap().to_owned();
+        let session = rt.session(&id).unwrap();
+        assert!(wait_for(&session, "ready"));
+        (id, session)
+    };
+    let (unavailable, session) = create();
+    let (healthy, other) = create();
+    // Keep the real terminal's reader and writer connected while its controller loses the
+    // master handle needed to inspect the PTY. A live-looking session must not be dropped.
+    session.pty.locked().close_master();
+    assert!(!session.snapshot().exited);
+    assert!(session.live_handoff_parts().is_none());
+
+    let launcher = dir.join("successor.sh");
+    std::fs::write(&launcher, "#!/bin/sh\n: > \"$3.launched\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let result = rt.call("handoff.live", json!({"exe": launcher}));
+    let launched = dir.join("core.sock.launched").exists();
+    let state = rt.state_lock_status();
+
+    rt.call(
+        "session.send_text",
+        json!({"session": healthy, "text": "after-failure\n"}),
+    )
+    .unwrap();
+    assert!(wait_for(&other, "got:after-failure"));
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+
+    let error = result.unwrap_err();
+    assert_eq!(error.code, "handoff_failed");
+    assert!(
+        error.message.contains(&unavailable) && error.message.contains("transfer"),
+        "{error:?}; successor launched = {launched}"
+    );
+    assert!(!launched);
+    assert_eq!(state, "held");
 }

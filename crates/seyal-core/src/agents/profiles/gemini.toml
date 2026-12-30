@@ -8,7 +8,52 @@ display = "Gemini"
 order = 3
 
 [detect]
+process_names = ["gemini", "gemini-cli"]
+identify = ["gemini cli v"]
+drop_rules = ["*"]
+
+[[detect.rules]]
+id = "folder-trust"
+state = "blocked"
+tail = 11
+contains = ["do you trust the files in this folder?", "don't trust"]
+
+[[detect.rules]]
+id = "shell-allow-once"
+state = "blocked"
+tail = 7
+contains = ["allow execution of [shell]?", "│ ● 1. allow once", "│   2. allow for this session", "│   3. no, suggest changes (esc)"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "execution-confirmation"
+state = "blocked"
+tail = 12
+contains = ["allow execution of", "allow once"]
+
+[[detect.rules]]
+id = "working"
+state = "working"
+tail = 12
+contains = ["(esc to cancel,"]
+
+[[detect.rules]]
+id = "composer"
+state = "idle"
+tail = 7
+contains = ["type your message or @path/to/file", "workspace (/directory)", "sandbox", "/model"]
+
+[input]
+paste_submit_delay_ms = 75
+marks = [">"]
+placeholders = ["Type your message or @path/to/file"]
+
+[input.rendered_cursor]
+column = 3
+footer = "workspace (/directory)"
+footer_rows = 2
+separators = ["─", "▄", "▀"]
 
 [launch]
 command = ["gemini"]
-hide_presets = true

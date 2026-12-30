@@ -128,9 +128,9 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
             .filter(|(_, r)| *r)
             .map(|(k, _)| *k)
             .collect::<Vec<_>>(),
-        ["claude", "codex"]
+        ["claude", "codex", "bob"]
     );
-    // Launch-only kinds do not become preset kinds.
+    // Every installed or unavailable launch profile appears in the shared preset catalogue.
     let presets = ok(&r, "agent.presets", json!({"verify": false}));
     let names: Vec<&str> = presets
         .as_array()
@@ -138,7 +138,12 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
         .iter()
         .map(|k| k["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["claude", "codex"]);
+    assert_eq!(
+        names,
+        [
+            "amp", "bob", "claude", "codex", "copilot", "droid", "gemini", "opencode", "pi"
+        ]
+    );
 }
 
 #[test]
@@ -162,6 +167,75 @@ fn a_user_kind_with_a_command_is_listed_and_offered_as_a_preset() {
             .iter()
             .any(|k| k["kind"] == "zeta")
     );
+}
+
+#[test]
+fn installed_launch_only_profiles_start_with_their_own_defaults() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let r = rt();
+    let dir = common::unique_dir("launch-only-programs");
+    let kinds = ["amp", "bob", "copilot", "droid", "gemini", "opencode", "pi"];
+    for kind in kinds {
+        let program = dir.join(kind);
+        std::fs::write(&program, "#!/bin/sh\nexec /bin/cat\n").unwrap();
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agents.command_path", "value": dir}),
+    );
+    let presets = ok(&r, "agent.presets", json!({}));
+    for kind in kinds {
+        let preset = presets
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["kind"] == kind)
+            .unwrap_or_else(|| panic!("{kind} was absent from the launch catalogue"));
+        assert_eq!(preset["installed"], true, "{kind}");
+        assert_eq!(preset["permissions"], json!([]), "{kind}");
+        assert!(preset["default_permission"].is_null(), "{kind}");
+        let started = ok(
+            &r,
+            "agent.start",
+            json!({"kind": kind, "name": kind, "prompt": "first task"}),
+        );
+        assert_eq!(started["prompt"], "queued", "{kind}");
+        assert_eq!(started["initial_prompt"]["status"], "waiting", "{kind}");
+        ok(&r, "agent.close", json!({"agent": kind}));
+    }
+}
+
+#[test]
+fn a_missing_program_is_unavailable_and_a_hidden_profile_is_omitted() {
+    let r = rt();
+    load_zeta(&r);
+    let launch = json!({
+        "version": 1,
+        "kinds": {"hidden": {"command": ["/bin/cat"], "hide_presets": true}}
+    });
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": launch.to_string()}),
+    );
+    let presets = ok(&r, "agent.presets", json!({}));
+    let rows = presets.as_array().unwrap();
+    let missing = rows.iter().find(|row| row["kind"] == "zeta").unwrap();
+    assert_eq!(missing["installed"], false);
+    assert!(!rows.iter().any(|row| row["kind"] == "hidden"));
+    assert_eq!(
+        code(&r, "agent.start_preset", json!({"kind": "hidden"})),
+        "invalid_params"
+    );
+    ok(
+        &r,
+        "agent.start",
+        json!({"kind": "hidden", "name": "hidden"}),
+    );
+    ok(&r, "agent.close", json!({"agent": "hidden"}));
 }
 
 #[test]

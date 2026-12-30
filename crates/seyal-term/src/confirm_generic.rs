@@ -226,6 +226,7 @@ pub(crate) fn generic(action: &str, params: &Value, entry: Option<&Value>) -> Co
             rows: rows(params),
             note: None,
             typed: None,
+            review: None,
         }),
     }
 }
@@ -272,6 +273,7 @@ fn delete_data(params: &Value, value: Value, entry: Option<&Value>) -> Confirm {
             rows: what.into_iter().map(|w| (w, String::new())).collect(),
             note: Some("This can\u{2019}t be undone and no copy is kept.".to_owned()),
             typed: Some(Typed::new(&word, format!("Type {word} to confirm"))),
+            review: None,
         }),
     }
 }
@@ -312,6 +314,7 @@ pub(crate) fn remove_worktree(params: &Value, changes: &str) -> Confirm {
                 &name,
                 format!("Type the worktree name {name} to confirm"),
             )),
+            review: None,
         }),
     }
 }

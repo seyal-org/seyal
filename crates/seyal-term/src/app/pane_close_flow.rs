@@ -112,7 +112,7 @@ impl App {
             closes_workspace: only_pane_in_tab && tabs == 1 && !other_workspaces.is_empty(),
             other_workspaces,
             cwd: this["cwd"].as_str().map(display_cwd),
-            reopen_key: reopen_chord(),
+            reopen_key: self.reopen_chord().unwrap_or_default(),
             ..Facts::default()
         };
         facts.undo_secs = self.call("settings.get", json!({"key":"mux.undo_close_secs"}))["value"]
@@ -121,7 +121,10 @@ impl App {
         // Ask about this one pane only: the answer is exact however many panes are busy.
         let running = self
             .rt
-            .call("session.running", json!({"pane": pane}))
+            .call(
+                "session.running",
+                json!({"pane": pane, "include_ignored": true}),
+            )
             .ok()?;
         for item in running["items"].as_array().into_iter().flatten() {
             if item["pane"] != pane {
@@ -232,12 +235,46 @@ impl App {
         self.sync();
     }
 
+    /// Prefer a working custom sequence. When the default was claimed by another action,
+    /// there is no default hint to display.
+    pub(super) fn reopen_chord(&self) -> Option<String> {
+        use keyboard::{KeySequenceStep, key_sequence_step};
+        if let Some(chord) = self
+            .user_bindings
+            .iter()
+            .filter(|binding| binding["default"] == false && binding["action"] == "pane.reopen")
+            .filter_map(|binding| binding["chord"].as_str())
+            .find(|chord| {
+                matches!(
+                    key_sequence_step(&self.user_bindings, chord, self.copy_mode),
+                    KeySequenceStep::Exact(binding)
+                        if binding["action"] == "pane.reopen" && binding["params"].is_object()
+                ) && chord.match_indices(' ').all(|(end, _)| {
+                    matches!(
+                        key_sequence_step(&self.user_bindings, &chord[..end], self.copy_mode),
+                        KeySequenceStep::Prefix(_)
+                    )
+                })
+            })
+        {
+            return Some(kit::format_chord(chord, kit::MAC));
+        }
+        let (mods, key) = keys::default_chord(kit::MAC, "pane.reopen", None)?;
+        let chord = palette_rows::chord_string(mods, key);
+        matches!(
+            key_sequence_step(&self.user_bindings, &chord, self.copy_mode),
+            KeySequenceStep::None
+        )
+        .then(|| kit::format_chord(&chord, kit::MAC))
+    }
+
     pub(super) fn toast_layout(&self) -> Option<pane_close::ToastLayout> {
         let toast = self.undo_toast.as_ref()?;
         Some(pane_close::ToastLayout::new(
             self.geometry().workspace,
             toast.toast.can_undo,
             &toast.toast.body,
+            self.reopen_chord().as_deref(),
         ))
     }
 
@@ -309,18 +346,6 @@ impl App {
         let fade_start = at.checked_sub(pane_close::FADE).filter(|s| *s > now);
         Some(fade_start.unwrap_or(at))
     }
-}
-
-/// The platform's reopen chord for the dialog's hint, from the default key table.
-fn reopen_chord() -> String {
-    crate::app::keys::default_chord(kit::MAC, "pane.reopen", None)
-        .map(|(mods, key)| {
-            kit::join_labels(
-                &crate::app::keys::chord_labels(kit::MAC, mods, key),
-                kit::MAC,
-            )
-        })
-        .unwrap_or_default()
 }
 
 fn collect_pane_ids(node: &Value, out: &mut Vec<String>) {

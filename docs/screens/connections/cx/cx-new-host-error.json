@@ -1,0 +1,22 @@
+[
+  {"action": "host.add", "params": {"label": "orders-db", "host": "10.0.4.21", "user": "ops", "group": "Production", "environment": "prod", "tags": ["postgres"]}},
+  {"action": "host.add", "params": {"label": "orders-api-1", "host": "10.0.4.31", "user": "ops", "group": "Production", "environment": "prod", "tags": ["api"]}},
+  {"action": "host.add", "params": {"label": "orders-api-2", "host": "10.0.4.32", "user": "ops", "group": "Production", "environment": "prod", "tags": ["api"]}},
+  {"action": "host.add", "params": {"label": "orders-api-3", "host": "10.0.4.33", "user": "ops", "group": "Production", "environment": "prod", "tags": ["api"]}},
+  {"action": "host.add", "params": {"label": "staging-web", "host": "web.staging.example.com", "user": "deploy", "group": "Staging", "environment": "staging"}},
+  {"action": "host.add", "params": {"label": "bastion-eu", "host": "bastion.example.com", "user": "me", "tags": ["jump"]}},
+  {"action": "host.edit", "params": {"host_id": "h4", "proxy_jump": "me@bastion.example.com", "identity_file": "@HOME@/.ssh/id_ed25519"}},
+  {"key": "Cmd+Alt+Shift+K"},
+  {"wait_ms": 300},
+  {"action": "connections.show", "params": {"view": "manage", "new_host": true}},
+  {"wait_ms": 200},
+  {"type": "text", "text": "10.0.4.33"},
+  {"key": "Tab"},
+  {"key": "Tab"},
+  {"key": "Space"},
+  {"key": "Tab"},
+  {"key": "Tab"},
+  {"type": "text", "text": "70000"},
+  {"wait_ms": 300},
+  {"snapshot": "docs/screens/connections/cx/cx-new-host-error.png"}
+]

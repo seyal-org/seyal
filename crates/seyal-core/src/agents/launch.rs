@@ -9,6 +9,7 @@
 use super::manifest::Loaded;
 use crate::proto::ErrorBody;
 use crate::runtime::err;
+use std::cell::RefCell;
 
 const MAX_ARGS: usize = 64;
 const MAX_ARG_BYTES: usize = 4096;
@@ -30,6 +31,104 @@ pub struct Resolved {
     pub origin: Origin,
 }
 
+thread_local! {
+    static START_OVERRIDE: RefCell<Option<BoundOverride>> = const { RefCell::new(None) };
+}
+
+struct BoundOverride {
+    runtime: usize,
+    name: Option<String>,
+    kind: String,
+    explicit_argv: Option<Vec<String>>,
+    profile_sha256: Option<String>,
+    launch: Resolved,
+}
+
+/// Carry an already checked, typed launch through a synchronous composed `agent.start` call.
+pub(crate) fn with_resolved<T>(
+    runtime: &std::sync::Arc<crate::runtime::Runtime>,
+    name: Option<&str>,
+    kind: &str,
+    explicit_argv: Option<&[String]>,
+    profile_sha256: Option<String>,
+    launch: Resolved,
+    f: impl FnOnce() -> T,
+) -> T {
+    struct Reset(Option<BoundOverride>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            START_OVERRIDE.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = START_OVERRIDE.with(|slot| {
+        slot.replace(Some(BoundOverride {
+            runtime: std::sync::Arc::as_ptr(runtime) as usize,
+            name: name.map(str::to_owned),
+            kind: kind.to_owned(),
+            explicit_argv: explicit_argv.map(<[String]>::to_vec),
+            profile_sha256,
+            launch,
+        }))
+    });
+    let _reset = Reset(previous);
+    f()
+}
+
+pub(crate) fn take_resolved(
+    runtime: &std::sync::Arc<crate::runtime::Runtime>,
+    name: &str,
+    kind: &str,
+    explicit_argv: Option<&[String]>,
+    profile_sha256: &str,
+) -> Result<Option<Resolved>, ErrorBody> {
+    let Some(bound) = START_OVERRIDE.with(|slot| slot.borrow_mut().take()) else {
+        return Ok(None);
+    };
+    if bound.runtime != std::sync::Arc::as_ptr(runtime) as usize
+        || bound.name.as_deref() != Some(name)
+        || bound.kind != kind
+        || bound.explicit_argv.as_deref() != explicit_argv
+    {
+        return Err(err(
+            "stale",
+            "the composed launch no longer matches its admitted agent, kind or argv",
+        ));
+    }
+    if bound
+        .profile_sha256
+        .as_deref()
+        .is_some_and(|expected| expected != profile_sha256)
+    {
+        return Err(err("stale", "the launch profile changed after admission"));
+    }
+    Ok(Some(bound.launch))
+}
+
+pub(crate) fn bind_name(
+    runtime: &std::sync::Arc<crate::runtime::Runtime>,
+    name: &str,
+) -> Result<(), ErrorBody> {
+    START_OVERRIDE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(bound) = slot.as_mut() else {
+            return Ok(());
+        };
+        if bound.runtime != std::sync::Arc::as_ptr(runtime) as usize
+            || bound
+                .name
+                .as_deref()
+                .is_some_and(|expected| expected != name)
+        {
+            return Err(err(
+                "stale",
+                "the composed launch name changed after admission",
+            ));
+        }
+        bound.name = Some(name.to_owned());
+        Ok(())
+    })
+}
+
 /// A conversation id is passed as one argument and must never read as an option.
 pub(crate) fn resume_id_ok(id: &str) -> bool {
     !id.is_empty()
@@ -38,6 +137,18 @@ pub(crate) fn resume_id_ok(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Parse the whole explicit command. Dropping a malformed argument would silently execute
+/// a different command, and treating malformed input as absent could launch the profile default.
+pub(crate) fn explicit_argv(value: &serde_json::Value) -> Result<Option<Vec<String>>, ErrorBody> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let args: Vec<String> = serde_json::from_value(value.clone())
+        .map_err(|_| err("invalid_params", "argv must be an array of strings"))?;
+    check_argv(&args)?;
+    Ok(Some(args))
 }
 
 /// Argv bounds shared by every launch path.
@@ -85,7 +196,7 @@ impl Loaded {
         resume: Option<&str>,
     ) -> Result<Resolved, ErrorBody> {
         let explicit = argv.filter(|v| !v.is_empty());
-        let resolved = match (resume, explicit) {
+        let mut resolved = match (resume, explicit) {
             (Some(_), Some(_)) => {
                 return Err(err(
                     "invalid_params",
@@ -112,6 +223,23 @@ impl Loaded {
                 origin: Origin::Kind,
             },
         };
+        if resolved.origin != Origin::Explicit
+            && let Some(program) = resolved.argv.first_mut()
+            && program.contains('/')
+            && !std::path::Path::new(program).is_absolute()
+        {
+            let service_path = std::env::current_dir()
+                .ok()
+                .and_then(|cwd| cwd.join(&*program).canonicalize().ok())
+                .filter(|path| path.is_file())
+                .ok_or_else(|| {
+                    err(
+                        "not_installed",
+                        "the configured profile program path does not exist from the service directory",
+                    )
+                })?;
+            *program = service_path.to_string_lossy().into_owned();
+        }
         check_argv(&resolved.argv)?;
         Ok(resolved)
     }
@@ -169,13 +297,21 @@ mod tests {
     }
 
     #[test]
-    fn every_built_in_launch_command_is_its_own_name() {
+    fn built_in_launches_use_the_profiled_interactive_command() {
         let l = loaded();
         for k in [
-            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot", "bob",
+            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot",
         ] {
             assert_eq!(l.launch_command(k).unwrap(), s(&[k]).as_slice(), "{k}");
         }
+        assert_eq!(
+            l.launch_command("bob").unwrap(),
+            s(&["bob", "chat"]).as_slice()
+        );
+        assert_eq!(
+            l.resume_argv("bob", "session-id").unwrap(),
+            s(&["bob", "chat", "--resume", "session-id"])
+        );
         assert!(l.launch_command("generic").is_none());
         assert!(l.launch_command("nope").is_none());
     }
@@ -223,5 +359,40 @@ mod tests {
         assert!(l.resolve_launch("zeta", Some(&nul), None).is_err());
         let many: Vec<String> = (0..65).map(|i| i.to_string()).collect();
         assert!(l.resolve_launch("zeta", Some(&many), None).is_err());
+    }
+
+    #[test]
+    fn composed_launch_override_is_bound_to_identity_and_profile_revision() {
+        let rt = std::sync::Arc::new(crate::runtime::Runtime::new());
+        let argv = s(&["/bin/sh", "-c", "true"]);
+        let mismatch = with_resolved(
+            &rt,
+            Some("expected"),
+            "fixture",
+            Some(&argv),
+            Some("profile-a".into()),
+            Resolved {
+                argv: argv.clone(),
+                origin: Origin::Kind,
+            },
+            || take_resolved(&rt, "other", "fixture", Some(&argv), "profile-a"),
+        )
+        .unwrap_err();
+        assert_eq!(mismatch.code, "stale");
+
+        let drift = with_resolved(
+            &rt,
+            Some("expected"),
+            "fixture",
+            Some(&argv),
+            Some("profile-a".into()),
+            Resolved {
+                argv: argv.clone(),
+                origin: Origin::Kind,
+            },
+            || take_resolved(&rt, "expected", "fixture", Some(&argv), "profile-b"),
+        )
+        .unwrap_err();
+        assert_eq!(drift.code, "stale");
     }
 }

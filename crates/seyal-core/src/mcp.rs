@@ -486,7 +486,7 @@ fn profile(call: &mut dyn FnMut(&str, Value) -> Result<Value, String>) -> Profil
 }
 
 /// Whether the grant (`core.info.caller`; absent: unknown, so no filtering) lets `action` be called.
-fn action_permitted(grant: &Value, action: &str, scope: &str) -> bool {
+fn action_permitted(grant: &Value, pane_spawn: bool, action: &str, scope: &str) -> bool {
     if !grant.is_object() {
         return true;
     }
@@ -494,7 +494,13 @@ fn action_permitted(grant: &Value, action: &str, scope: &str) -> bool {
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    let scope_ok = scopes.contains(&scope) || (scope == "task" && scopes.contains(&"control"));
+    // The runtime authorizes these calls against the pane's own tree. Listing a tool
+    // does not validate a target or a specific call.
+    let scope_ok = scopes.contains(&scope)
+        || (scope == "task" && scopes.contains(&"control"))
+        || (pane_spawn
+            && !matches!(scope, "read" | "input")
+            && crate::agents::spawn::decided_by_spawn(action));
     let listed = match grant["actions"].as_array() {
         Some(l) => l.iter().any(|a| a == action),
         None => true,
@@ -504,7 +510,7 @@ fn action_permitted(grant: &Value, action: &str, scope: &str) -> bool {
 
 /// Whether the tool named `tool` can be used under `grant`. A tool that is not a registry
 /// action (a plugin or application action) is judged by its listed scope, and stays when unknown.
-fn tool_permitted(grant: &Value, tool: &str) -> bool {
+fn tool_permitted(grant: &Value, pane_spawn: bool, tool: &str) -> bool {
     let curated = crate::mcp_tools::used_actions(tool);
     let actions: Vec<&'static str> = if curated.is_empty() {
         action_name(tool).into_iter().collect()
@@ -515,7 +521,7 @@ fn tool_permitted(grant: &Value, tool: &str) -> bool {
         ACTIONS
             .iter()
             .find(|s| s.name == *a)
-            .is_none_or(|s| action_permitted(grant, a, s.scope))
+            .is_none_or(|s| action_permitted(grant, pane_spawn, a, s.scope))
     })
 }
 
@@ -555,7 +561,12 @@ pub fn handle(
         "ping" => reply(json!({})),
         "tools/list" => {
             let profile = profile(call);
-            let mut tools = crate::mcp_tools::curated_list();
+            let mut tools = crate::mcp_tools::curated_list(profile.full);
+            let hide_presets = crate::access::ambient().is_some_and(|caller| caller.restricted())
+                && call("agent.presets", json!({})).is_err();
+            if hide_presets {
+                tools.retain(|tool| tool["name"] != "seyal_agent_presets");
+            }
             if profile.full {
                 // Every other action, under its generated name; curated definitions win.
                 let curated: std::collections::HashSet<String> = tools
@@ -565,7 +576,10 @@ pub fn handle(
                 tools.extend(
                     ACTIONS
                         .iter()
-                        .filter(|a| !curated.contains(&tool_name(a.name)))
+                        .filter(|a| {
+                            !curated.contains(&tool_name(a.name))
+                                && !(hide_presets && a.name == "agent.presets")
+                        })
                         .map(|a| {
                             json!({
                                 "name": tool_name(a.name),
@@ -611,7 +625,11 @@ pub fn handle(
             // every call; this keeps the list honest.
             if let Ok(info) = call("core.info", json!({})) {
                 let grant = &info["caller"];
-                tools.retain(|t| tool_permitted(grant, t["name"].as_str().unwrap_or_default()));
+                let pane_spawn = serde_json::from_value::<crate::access::Caller>(grant.clone())
+                    .is_ok_and(|caller| crate::access::spawn_source(&caller).is_some());
+                tools.retain(|t| {
+                    tool_permitted(grant, pane_spawn, t["name"].as_str().unwrap_or_default())
+                });
             } else {
                 tools.retain(|t| t["name"] != "seyal_remote_open_session");
             }
@@ -733,6 +751,13 @@ mod tests {
             // every action, plus the curated-only tools (`seyal_run_command`, `seyal_call`)
             ACTIONS.len() + 2
         );
+        assert!(
+            l["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "seyal_agent_handover_preview")
+        );
         let r = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"agent_list","arguments":{}}}), &mut call).unwrap();
         assert_eq!(r["result"]["isError"], false);
         let r = handle(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_close","arguments":{"session":"x"}}}), &mut call).unwrap();
@@ -753,6 +778,60 @@ mod tests {
         // `tools/list` also asks `packs.list` (to hide a switched-off pack's tools); the two
         // calls under test are the others.
         assert_eq!(seen.iter().filter(|(a, _)| a != "packs.list").count(), 2);
+    }
+}
+
+#[cfg(test)]
+mod former_row_tests {
+    use super::*;
+
+    /// The palette's standalone host rows are gone; their typed actions stay for MCP (by name
+    /// with the full profile, through `seyal_call` otherwise) and for the CLI, which runs what
+    /// `actions.list` holds.
+    #[test]
+    fn the_typed_actions_behind_the_former_palette_rows_stay_listed() {
+        const FORMER: [(&str, &str); 7] = [
+            ("host.add", "host"),
+            ("host.connect", "host_id"),
+            ("host.disconnect", "host_id"),
+            ("host.edit", "host_id"),
+            ("host.remove", "host_id"),
+            ("forward.open", "host_id"),
+            ("forward.close", "forward_id"),
+        ];
+        let mut call = |a: &str, _p: Value| -> Result<Value, String> {
+            match a {
+                "settings.get" => Ok(json!({"value": "full"})),
+                "actions.list" => Ok(json!([])),
+                _ => Ok(json!({})),
+            }
+        };
+        let listed = handle(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            &mut call,
+        )
+        .unwrap();
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        assert!(tools.iter().any(|t| t["name"] == "seyal_call"));
+        let runtime = crate::runtime::Runtime::new();
+        let cli = runtime.call("actions.list", json!({})).unwrap();
+        let cli = cli.as_array().unwrap();
+        for (action, takes) in FORMER {
+            let tool = tools
+                .iter()
+                .find(|t| t["name"] == tool_name(action))
+                .unwrap_or_else(|| panic!("MCP does not list {action}"));
+            assert!(
+                tool["inputSchema"]["properties"].get(takes).is_some(),
+                "{action}: {tool}"
+            );
+            let row = cli.iter().find(|r| r["name"] == action);
+            let row = row.unwrap_or_else(|| panic!("the CLI does not list {action}"));
+            assert!(
+                row["params"].as_str().is_some_and(|p| p.contains(takes)),
+                "{action}: {row}"
+            );
+        }
     }
 }
 
@@ -807,11 +886,57 @@ mod plugin_tests {
 }
 
 #[cfg(test)]
+mod worker_guide_tests {
+    use super::*;
+
+    #[test]
+    fn pane_token_sees_guide_schema_but_not_denied_presets_in_curated_or_full_lists() {
+        for profile in ["curated", "full"] {
+            let caller = crate::access::Caller {
+                sessions: Some(vec!["s1".into()]),
+                panes: Some(vec!["p1".into()]),
+                ..crate::access::Caller::full()
+            };
+            let mut call = |action: &str, _params: Value| -> Result<Value, String> {
+                match action {
+                    "settings.get" => Ok(json!({"value": profile})),
+                    "actions.list" | "packs.list" => Ok(json!([])),
+                    "agent.presets" => Err("denied: owner-only".into()),
+                    _ => Ok(json!({})),
+                }
+            };
+            let response = crate::access::with_caller(Some(caller), || {
+                handle(
+                    &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+                    &mut call,
+                )
+                .unwrap()
+            });
+            let tools = response["result"]["tools"].as_array().unwrap();
+            let guide = tools
+                .iter()
+                .find(|tool| tool["name"] == "seyal_agent_guide");
+            assert!(guide.is_some(), "{profile} list hid agent.guide");
+            assert!(
+                !tools
+                    .iter()
+                    .any(|tool| tool["name"] == "seyal_agent_presets"),
+                "{profile} list exposed denied agent.presets"
+            );
+            assert_eq!(
+                guide.unwrap()["inputSchema"]["properties"]["workers"]["type"],
+                "boolean"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod instructions_tests {
     use super::*;
 
     #[test]
-    fn initialize_tells_the_agent_to_use_seyal_not_other_multiplexers() {
+    fn initialize_guides_agents_to_the_local_cli_with_scoped_mcp_fallback() {
         let mut call = |_: &str, _: Value| -> Result<Value, String> { Ok(json!({})) };
         let r = handle(
             &json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
@@ -820,9 +945,15 @@ mod instructions_tests {
         .unwrap();
         let i = r["result"]["instructions"].as_str().unwrap();
         assert!(
-            i.contains("seyal_pane_new")
-                && i.contains("any other terminal")
-                && i.contains("seyal_agent_start with the agent's kind and placement=split"),
+            i.contains("Use the Seyal CLI or Seyal MCP tools")
+                && i.contains("even when another terminal multiplexer is available")
+                && i.contains("prefer the local shell and the CLI supplied by the pane")
+                && i.contains("error.mcp_fallback: true")
+                && i.contains("Keep that refusal in effect across routes")
+                && i.contains(
+                    "use seyal_agent_start to launch a registered agent with placement=split"
+                )
+                && i.contains("seyal_pane_new"),
             "{i}"
         );
     }

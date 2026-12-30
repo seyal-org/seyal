@@ -8,8 +8,24 @@ impl App {
         if next == self.overlay {
             return;
         }
+        if self.overlay == Overlay::Search && next != Overlay::Search {
+            self.pane_search_seq = self.pane_search_seq.wrapping_add(1);
+            self.pane_search_latest
+                .store(self.pane_search_seq, std::sync::atomic::Ordering::Release);
+            self.pane_search_pending = false;
+        }
+        // Whatever opens over a chip's menu closes it for good, by whichever route.
+        if next != Overlay::None {
+            self.cancel_recovery_key_picker();
+            self.chip_menu_close();
+        }
         if self.overlay == Overlay::Palette {
             self.palette_closed();
+        }
+        let next = self.cx_leaving(next);
+        self.lit_list = Default::default();
+        if next != Overlay::Confirm {
+            self.confirm_arrived = None;
         }
         // Another overlay replacing the paste prompt is a Cancel: a later Y must not paste.
         if self.overlay == Overlay::Paste && next != Overlay::Paste {
@@ -23,7 +39,10 @@ impl App {
             self.attention_query.clear();
             self.attention_shown_at = None;
             if self.motion_allowed()
-                && !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu)
+                && !matches!(
+                    self.overlay,
+                    Overlay::None | Overlay::WorkspaceMenu | Overlay::ConnectionsView
+                )
             {
                 self.popover_transition = Some((Instant::now(), false));
             } else {
@@ -37,7 +56,8 @@ impl App {
             }
             self.popover_transition = (self.motion_allowed()
                 && !matches!(next, Overlay::WorkspaceMenu))
-            .then_some((Instant::now(), true));
+            .then_some((Instant::now(), true))
+            .filter(|_| next != Overlay::ConnectionsView);
         }
         self.force_dirty = true;
     }
@@ -50,6 +70,16 @@ impl App {
             self.failed("Couldn\u{2019}t open the link", outcome.text);
         }
         self.force_dirty = true;
+    }
+
+    pub(super) fn activate_link_click(&mut self, link: super::links::Click) {
+        match link {
+            super::links::Click::Target(url) => self.activate_link(&url),
+            super::links::Click::Unavailable(reason) => {
+                self.failed("Couldn\u{2019}t open the link", reason);
+                self.force_dirty = true;
+            }
+        }
     }
     /// Creates and focuses a workspace with a name Core generates.
     pub(super) fn new_workspace(&mut self) {
@@ -183,7 +213,13 @@ impl App {
             .unwrap_or("")
             .to_owned()
     }
-    fn ask_sidebar_name(&mut self, action: &str, field: &str, preset: Value, initial: String) {
+    pub(super) fn ask_sidebar_name(
+        &mut self,
+        action: &str,
+        field: &str,
+        preset: Value,
+        initial: String,
+    ) {
         self.set_overlay(Overlay::Palette);
         self.param_fields = parse_param_fields(&format!("{{{field}:string}}"));
         self.param_index = 0;
@@ -489,31 +525,30 @@ impl App {
         if self.selected != 0 {
             return;
         }
+        let Some(text) = self.field_text(text) else {
+            return;
+        };
+        // These byte bounds mirror Core's workspace name and pane title limits.
+        let limit: usize = match self.pending_action.as_deref() {
+            Some("pane.title") => 256,
+            Some("pane.objective.set") => 1024,
+            _ => 128,
+        };
+        // A selected name is replaced. Return saves it: the whole text goes in, or none.
+        let held = if self.workspace_name_selected {
+            0
+        } else {
+            self.query.len()
+        };
+        if held + text.len() > limit {
+            return self.failed("Not added", crate::app::cx::NOT_ADDED);
+        }
         if std::mem::take(&mut self.workspace_name_selected) {
             self.query.clear();
             self.workspace_name_caret = 0;
         }
-        // These byte bounds mirror Core's workspace name and pane title limits.
-        let limit: usize = if self.pending_action.as_deref() == Some("pane.title") {
-            256
-        } else {
-            128
-        };
-        let mut remaining = limit.saturating_sub(self.query.len());
-        let insertion: String = text
-            .chars()
-            .filter(|c| !c.is_control())
-            .take_while(|c| {
-                if let Some(next) = remaining.checked_sub(c.len_utf8()) {
-                    remaining = next;
-                    true
-                } else {
-                    false
-                }
-            })
-            .collect();
-        self.query.insert_str(self.workspace_name_caret, &insertion);
-        self.workspace_name_caret += insertion.len();
+        self.query.insert_str(self.workspace_name_caret, &text);
+        self.workspace_name_caret += text.len();
     }
 
     pub(super) fn confirm_action(&mut self, name: &str, target_key: &str, target: &str) {
@@ -607,8 +642,26 @@ impl App {
         if chord && matches!(key, WinitKey::Character(_)) {
             return;
         }
+        if self.confirm_arrived.is_some()
+            && matches!(key, WinitKey::Named(NamedKey::Enter | NamedKey::Space))
+            && !rules::seen_long_enough(self.confirm_arrived, self.typed_before, Instant::now())
+        {
+            return;
+        }
+        let layout = self.confirm_layout();
+        let (review_width, review_visible) = layout.as_ref().map_or((560.0 - 96.0, 12), |layout| {
+            (
+                (layout.review_body[2] - 24.0).max(0.0),
+                layout.review_visible_lines,
+            )
+        });
         let outcome = self.confirm.as_mut().map_or(confirm::Outcome::Cancel, |c| {
-            c.key(key, self.modifiers.shift_key())
+            c.key_with_review_metrics(
+                key,
+                self.modifiers.shift_key(),
+                review_width,
+                review_visible,
+            )
         });
         match outcome {
             confirm::Outcome::Pending => self.force_dirty = true,
@@ -759,18 +812,53 @@ impl App {
     }
     pub(super) fn refresh_search_results(&mut self) {
         // Nothing typed lists every pane, so the overlay is a way to jump before it is a search.
-        if self.query.trim().is_empty() {
+        if super::form::trim_spaces(&self.query).is_empty() {
+            self.pane_search_seq = self.pane_search_seq.wrapping_add(1);
+            self.pane_search_latest
+                .store(self.pane_search_seq, std::sync::atomic::Ordering::Release);
+            self.pane_search_pending = false;
             self.search_results = super::overlay_rows::all_pane_results(&self.last_layout);
             self.selected = self
                 .selected
                 .min(self.search_results.len().saturating_sub(1));
             return;
         }
-        let response = self.call("session.search", json!({"query":self.query,"limit":100}));
-        self.search_results = pane_search_results(response);
-        self.selected = self
-            .selected
-            .min(self.search_results.len().saturating_sub(1));
+        let query = super::palette_input::bounded_pane_query(super::form::trim_spaces(&self.query));
+        if query.is_empty() {
+            return;
+        }
+        self.pane_search_seq = self.pane_search_seq.wrapping_add(1);
+        let seq = self.pane_search_seq;
+        self.pane_search_latest
+            .store(seq, std::sync::atomic::Ordering::Release);
+        self.pane_search_pending = true;
+        if self.pane_search_dispatch.is_none() {
+            self.pane_search_dispatch = Dispatch::start(self.rt.clone(), "pane-search");
+        }
+        let latest = self.pane_search_latest.clone();
+        let tx = self.pane_search_tx.clone();
+        let proxy = self.proxy.clone();
+        let submitted = self.pane_search_dispatch.as_ref().is_some_and(|queue| {
+            queue.submit(move |worker| {
+                if latest.load(std::sync::atomic::Ordering::Acquire) != seq {
+                    return;
+                }
+                let response = worker
+                    .call(
+                        "session.search",
+                        json!({"query":query,"limit":32,"metadata_only":true}),
+                    )
+                    .unwrap_or(Value::Null);
+                let _ = tx.send((seq, query, response));
+                if let Some(proxy) = proxy {
+                    let _ = proxy.send_event(UserEvent::PaletteReady);
+                }
+            })
+        });
+        if !submitted {
+            self.pane_search_pending = false;
+        }
+        self.force_dirty = true;
     }
     pub(super) fn refresh_hint_results(&mut self) {
         let mut results = Vec::new();
@@ -891,7 +979,7 @@ pub(super) fn split_param_fields(body: &str) -> Vec<&str> {
     fields
 }
 pub(super) fn parse_param_value(input: &str, hint: Option<&str>) -> Value {
-    let text = input.trim();
+    let text = super::form::trim_spaces(input);
     if let Some(hint) = hint {
         let hint = hint.trim();
         if hint == "string" {

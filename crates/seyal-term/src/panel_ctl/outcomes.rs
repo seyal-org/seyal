@@ -125,13 +125,26 @@ impl App {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|a| {
-                matches!(
-                    a["state"].as_str(),
+            .filter_map(|agent| {
+                if matches!(
+                    agent["state"].as_str(),
                     Some("blocked" | "working" | "done" | "failed")
-                )
+                ) {
+                    return Some(agent.clone());
+                }
+                let mail = crate::app::panels::mail_summary(&agent["mail"])?;
+                let name = agent["agent"].as_str()?;
+                let session = agent["session"].as_str().filter(|s| !s.is_empty())?;
+                let run_id = agent["run_id"].as_str().filter(|s| !s.is_empty())?;
+                let pane = agent["pane"].as_str().filter(|s| !s.is_empty())?;
+                Some(json!({
+                    "type":"mail", "agent":name, "pane":pane,
+                    "session":session, "run_id":run_id,
+                    "kind":agent["kind"], "workspace":agent["workspace"],
+                    "mail":agent["mail"], "source":"mail",
+                    "state":if mail.unwoken > 0 { "blocked" } else { "working" }
+                }))
             })
-            .cloned()
             .collect();
         items.sort_by_key(|a| match a["state"].as_str() {
             Some("blocked") => 0,

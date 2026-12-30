@@ -11,4 +11,3 @@ order = 6
 
 [launch]
 command = ["pi"]
-hide_presets = true

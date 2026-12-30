@@ -85,13 +85,13 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "config.path",
-        "Where the config file is ($SEYAL_CONFIG, else $XDG_CONFIG_HOME or ~/.config + seyal/config.toml, seyal-dev in a development build) and whether it exists",
+        "Where the config file is ($SEYAL_CONFIG, else $XDG_CONFIG_HOME or ~/.config + the channel directory and config.toml) and whether it exists",
         "read",
         "{path?}",
     ),
     spec(
         "config.issues",
-        "Problems found by the latest config reload, for a client to show",
+        "Problems and held changes from the latest config reload. A held change includes a request ID in request only while the request is open",
         "read",
         "{}",
     ),

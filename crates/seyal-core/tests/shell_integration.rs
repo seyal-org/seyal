@@ -153,6 +153,67 @@ fn use_shell(shell: &str, home: &Path) {
     }
 }
 
+#[test]
+fn restart_reports_a_shell_with_a_missing_interpreter_and_keeps_the_pane() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = tmp("missing-shell-interpreter");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let broken_shell = root.join("broken-shell");
+    std::fs::write(&broken_shell, "#!/seyal-test-missing-interpreter\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&broken_shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    use_shell("/bin/sh", &home);
+    let state = root.join("state/runtime.json");
+    let (pane_id, session_id) = {
+        let rt = Runtime::with_state(Some(state.clone()));
+        let ws = ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        ok(
+            &rt,
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 120"]}),
+        );
+        let pane = ok(&rt, "layout.get", json!({}))["model"]["panes"][0].clone();
+        let _ = rt.shutdown(Duration::from_secs(5));
+        (
+            pane["id"].as_str().unwrap().to_owned(),
+            pane["session"].as_str().unwrap().to_owned(),
+        )
+    };
+
+    use_shell(broken_shell.to_str().unwrap(), &home);
+    assert_eq!(
+        seyal_core::pty::login_shell(),
+        broken_shell.to_string_lossy()
+    );
+    let rt = Runtime::with_state(Some(state.clone()));
+    let restored = rt.cold_restore();
+    assert_eq!(restored["restored"], json!([]), "{restored}");
+    assert_eq!(restored["failed"][0]["session"], session_id, "{restored}");
+    let layout = ok(&rt, "layout.get", json!({}));
+    assert_eq!(layout["model"]["panes"].as_array().unwrap().len(), 1);
+    assert_eq!(layout["model"]["panes"][0]["id"], pane_id);
+    assert_eq!(layout["model"]["panes"][0]["session"], session_id);
+    assert_eq!(ok(&rt, "restore.summary", json!({}))["failed_panes"], 1);
+    assert_eq!(ok(&rt, "core.health", json!({}))["restore_failed_panes"], 1);
+
+    // A shell that launches and then exits normally is a successful restore, not a launch error.
+    use_shell("/bin/sh", &home);
+    std::fs::write(home.join(".profile"), "exit 0\n").unwrap();
+    let restored = rt.cold_restore();
+    assert_eq!(restored["failed"], json!([]), "{restored}");
+    assert_eq!(restored["restored"], json!([session_id]), "{restored}");
+    assert_eq!(ok(&rt, "restore.summary", json!({}))["failed_panes"], 0);
+    assert_eq!(ok(&rt, "core.health", json!({}))["restore_failed_panes"], 0);
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
+
 fn shells() -> Vec<&'static str> {
     [
         "/bin/zsh",

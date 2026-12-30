@@ -256,7 +256,11 @@ fn changes_view_pages_the_diff_and_moves_the_selection() {
 fn a_reading_of_changes_for_another_pane_or_a_stale_listing_is_ignored() {
     let mut app = panel_app(0);
     let before = app.panels.changes.clone();
-    app.apply_changes(
+    let pane = app.panels.focused_row().unwrap().pane.clone();
+    app.panels.changes_request_id = 1;
+    app.panels.changes_request_pane = Some(pane);
+    app.apply_changes_response(
+        1,
         "/not/the/focused/repo".into(),
         json!({"files":[{"path":"z","status":"M"}]}),
     );
@@ -293,6 +297,34 @@ fn a_reading_of_changes_for_another_pane_or_a_stale_listing_is_ignored() {
 }
 
 #[test]
+fn an_async_changes_response_from_another_pane_is_discarded_even_for_the_same_path() {
+    let mut app = panel_app(1);
+    let first = app.panels.focused_row().unwrap().pane.clone();
+    let second = app
+        .panels
+        .rows
+        .iter()
+        .find(|row| row.pane != first)
+        .unwrap()
+        .pane
+        .clone();
+    app.panels.changes_request_id = 9;
+    app.panels.changes_request_pane = Some(first);
+    app.panels.loading = Some("/same/worktree".into());
+
+    app.action("pane.focus", json!({"pane":second}));
+    app.refresh_panels();
+    let before = app.panels.changes.clone();
+    app.apply_changes_response(
+        9,
+        "/same/worktree".into(),
+        json!({"files":[{"path":"stale.rs","status":"M"}]}),
+    );
+    assert_eq!(app.panels.changes, before);
+    assert!(app.panels.changes_request_id > 9);
+}
+
+#[test]
 fn panel_refresh_waits_for_a_focused_window() {
     let app = panel_app(0);
     assert!(
@@ -326,7 +358,8 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
         .unwrap();
     assert_eq!(tab["run"]["action"], "tab.activate");
     assert_eq!(tab["run"]["params"]["tab"], tabs[1].as_str());
-    // A query lists them next to Core's rows.
+    // A query lists them next to Core's rows while the palette is open.
+    app.set_overlay(Overlay::Palette);
     app.query = "go to tab".into();
     app.refilter_now();
     assert!(
@@ -412,6 +445,181 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     app.open_bell();
     app.bell_key(&WinitKey::Named(NamedKey::Escape));
     assert!(closed_or_closing(&app));
+}
+
+#[test]
+fn an_open_bell_refreshes_mail_metadata_by_recipient_from_agent_list_events() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.overlay = Overlay::Bell;
+    app.agents = json!([
+        {"agent":"worker","state":"working","pane":"p1","session":"s1","run_id":"r1","mail":{
+            "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
+        }}
+    ]);
+    assert_eq!(app.attention_count(), 1);
+    app.panels.bell =
+        vec![json!({"agent":"worker","state":"working","pane":"p1","session":"s1","run_id":"r1"})];
+    app.refresh_open_bell_mail(&json!([
+        {"agent":"worker","state":"working","pane":"p1","session":"s1","run_id":"r1","mail":{
+            "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
+        }},
+        {"agent":"idle-recipient","state":"idle","pane":"p2","session":"s2","run_id":"r2","mail":{
+            "unread_count":1,"unwoken_count":1,"last_unwoken_reason":"off"
+        }}
+    ]));
+    assert_eq!(app.panels.bell[0]["mail"]["unread_count"], 2);
+    let idle = app
+        .panels
+        .bell
+        .iter()
+        .find(|row| row["agent"] == "idle-recipient")
+        .expect("idle recipients with unread mail get a visible row");
+    assert_eq!(idle["type"], "mail");
+    assert_eq!(idle["pane"], "p2");
+    assert_eq!(idle["mail"]["last_unwoken_reason"], "off");
+    app.selected = app
+        .inbox_entries()
+        .iter()
+        .position(|entry| {
+            app.panels
+                .bell
+                .get(entry.source)
+                .is_some_and(|row| row["agent"] == "idle-recipient")
+        })
+        .expect("the new mail row can be selected");
+    app.refresh_open_bell_mail(&json!([
+        {"agent":"worker","state":"working","pane":"p1","session":"s1","run_id":"r1","mail":{
+            "unread_count":2,"unwoken_count":1,"last_unwoken_reason":"hook_event_only"
+        }},
+        {"agent":"idle-recipient","state":"idle","pane":"p2","session":"s2","run_id":"r2","mail":{
+            "unread_count":0,"unwoken_count":0,"last_unwoken_reason":null
+        }}
+    ]));
+    assert_eq!(
+        app.selected,
+        app.inbox_entries().len(),
+        "acknowledgement removes the mail row without selecting another action"
+    );
+}
+
+#[test]
+fn bell_mail_refresh_uses_new_same_name_occupancy_as_a_distinct_row() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.overlay = Overlay::Bell;
+    app.panels.bell = vec![
+        json!({"type":"mail","agent":"worker","session":"s1","run_id":"r1","mail":{"unread_count":1,"unwoken_count":1}}),
+    ];
+    app.refresh_open_bell_mail(&json!([
+        {"agent":"worker","state":"idle","pane":"p9","session":"s9","run_id":"r9","mail":{"unread_count":2,"unwoken_count":2,"last_unwoken_reason":"off"}}
+    ]));
+    let current = app
+        .panels
+        .bell
+        .iter()
+        .find(|row| row["type"] == "mail")
+        .unwrap();
+    assert_eq!(current["session"], "s9");
+    assert_eq!(current["run_id"], "r9");
+    assert_eq!(current["mail"]["unread_count"], 2);
+}
+
+#[test]
+fn unread_mail_updates_the_bell_badge_focuses_its_pane_and_clears_after_ack() {
+    use super::panels::Act;
+    let (mut app, _) = app_with_real_tabs(1);
+    let started = app.call(
+        "agent.start",
+        json!({"name":"mailer","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split","focus":false}),
+    );
+    let pane = started["pane"].as_str().unwrap().to_owned();
+    assert_ne!(
+        app.call("panel.state", json!({"processes":false}))["focused"]["pane"],
+        pane,
+        "the worker is not focused before Show"
+    );
+    let sent = app.call(
+        "agent.mail_send",
+        json!({"to":"mailer","body":"private test body"}),
+    );
+    app.refresh_agent_status();
+    assert_eq!(
+        app.attention_count(),
+        1,
+        "unread mail contributes to the bell badge"
+    );
+
+    app.open_bell();
+    let (index, entry) = entry_for(&app, "mailer").expect("unread mail is visible");
+    assert_eq!(entry.primary, Act::Show);
+    assert_ne!(app.focused, pane);
+    app.inbox_act(index, Act::Show);
+    assert_eq!(
+        app.focused, pane,
+        "the mail row focuses its exact agent pane"
+    );
+    assert_eq!(
+        app.call("panel.state", json!({"processes":false}))["focused"]["pane"],
+        pane,
+        "Core confirms the same exact pane is focused"
+    );
+
+    app.open_bell();
+    app.call(
+        "agent.mail_ack",
+        json!({"agent":"mailer","ids":[sent["id"]]}),
+    );
+    app.refresh_agent_status();
+    assert_eq!(
+        app.attention_count(),
+        0,
+        "acknowledged mail leaves the badge"
+    );
+    assert!(
+        !app.panels
+            .bell
+            .iter()
+            .any(|row| row["type"] == "mail" && row["agent"] == "mailer"),
+        "acknowledgement removes the mail-only row"
+    );
+    if let Some(lifecycle) = app.panels.bell.iter().find(|row| row["agent"] == "mailer") {
+        assert_eq!(lifecycle["mail"]["unread_count"], 0);
+    }
+}
+
+#[test]
+fn showing_an_agent_without_exact_pane_identity_keeps_the_inbox_open() {
+    use super::panels::Act;
+    let (mut app, _) = app_with_real_tabs(1);
+    let focused = app.focused.clone();
+    app.overlay = Overlay::Bell;
+    app.panels.bell = vec![json!({"agent":"worker","state":"working","pane":"old-pane"})];
+    app.inbox_act(0, Act::Show);
+    assert_eq!(app.overlay, Overlay::Bell);
+    assert_eq!(app.focused, focused);
+    assert_eq!(app.notices.open_errors(), 1);
+}
+
+#[test]
+fn bell_refresh_clears_mail_from_a_same_name_row_when_its_pane_changed() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.overlay = Overlay::Bell;
+    app.panels.bell = vec![json!({
+        "agent":"worker", "pane":"old-pane", "session":"s1", "run_id":"r1",
+        "mail":{"unread_count":1,"unwoken_count":1}
+    })];
+    app.refresh_open_bell_mail(&json!([{
+        "agent":"worker", "state":"working", "pane":"new-pane", "session":"s1", "run_id":"r1",
+        "mail":{"unread_count":2,"unwoken_count":1,"last_unwoken_reason":"off"}
+    }]));
+    assert!(app.panels.bell[0]["mail"].is_null());
+    let current = app
+        .panels
+        .bell
+        .iter()
+        .find(|row| row["type"] == "mail")
+        .expect("the current pane gets a distinct mail row");
+    assert_eq!(current["pane"], "new-pane");
+    assert_eq!(current["mail"]["unread_count"], 2);
 }
 
 #[test]

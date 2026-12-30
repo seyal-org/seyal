@@ -1,15 +1,45 @@
 //! The engine thread's loop: one owner of the terminal engine per session.
 
 use super::*;
+use crate::engine::api::{MouseAction, MouseButton};
+
+fn recover_local_shell_modes(
+    engine: &mut VtEngine,
+    login_shell: &std::sync::atomic::AtomicBool,
+    shell_pid: Option<u32>,
+    pty: &Mutex<Pty>,
+) -> bool {
+    if login_shell.load(std::sync::atomic::Ordering::Acquire)
+        && engine.shell_modes_may_need_recovery()
+        && shell_pid.is_some_and(|pid| {
+            i32::try_from(pid)
+                .ok()
+                .is_some_and(|pid| pty.locked().foreground() == Some(pid))
+        })
+    {
+        return engine.recover_shell_modes();
+    }
+    false
+}
 
 pub(super) fn run(
     engine: &mut VtEngine,
     rx: &Receiver<Msg>,
-    writer: &mut Box<dyn Write + Send>,
+    writer: &mut crate::pty_input::InputQueue,
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
-    (stop, interest, pty): (&std::sync::atomic::AtomicBool, &Interest, &Mutex<Pty>),
-    (cols, rows): (u16, u16),
+    (stop, interest, pty, input_control): (
+        &std::sync::atomic::AtomicBool,
+        &Interest,
+        &Mutex<Pty>,
+        &crate::pty_input::InputControl,
+    ),
+    (cols, rows, login_shell, shell_pid): (
+        u16,
+        u16,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        Option<u32>,
+    ),
 ) {
     let mut done = false;
     let mut carried = false;
@@ -21,6 +51,7 @@ pub(super) fn run(
     let mut published_view = (cols, usize::from(rows), 0);
     let mut processed_screen_updates = 0;
     let mut carried_status = std::collections::VecDeque::new();
+    let mut login_shell_seen = login_shell.load(std::sync::atomic::Ordering::Acquire);
     // Since when the program has been mid synchronized update.
     let mut repaint_since: Option<std::time::Instant> = None;
     while !done {
@@ -45,6 +76,8 @@ pub(super) fn run(
         let mut dirty = false;
         let mut input_echo = false;
         let mut eof = false;
+        let mut force_publish = false;
+        let mut handoff_reply = None;
         let mut msg = Some(first);
         let mut batch = 0;
         // Bound the batch so continuous output still publishes scrolling updates.
@@ -53,15 +86,29 @@ pub(super) fn run(
             processed_screen_updates += usize::from(m.needs_screen_update());
             viewport_changed |= m.may_move_viewport();
             match m {
-                Msg::Output(bytes, received_at) => {
+                Msg::Output(bytes, received_at, owned) => {
                     output_at = Some(received_at);
                     input_echo |= std::mem::take(&mut awaiting_input_echo);
-                    engine.feed(&bytes);
+                    let prompt_starts = engine.prompt_starts();
+                    if owned {
+                        engine.feed_history(&bytes);
+                    } else {
+                        engine.feed(&bytes);
+                    }
+                    if engine.prompt_starts() != prompt_starts {
+                        recover_local_shell_modes(engine, &login_shell, shell_pid, pty);
+                    }
                     let reply = engine.take_replies();
                     if !reply.is_empty() {
                         let _ = writer.write_all(&reply);
                     }
                     dirty = true;
+                }
+                Msg::LoginShell => {
+                    if recover_local_shell_modes(engine, &login_shell, shell_pid, pty) {
+                        viewport_changed = true;
+                        dirty = true;
+                    }
                 }
                 Msg::Eof => {
                     shared.0.locked().eof = true;
@@ -92,24 +139,31 @@ pub(super) fn run(
                         let _ = writer.write_all(&b);
                     }
                 }
-                Msg::PasteAndSubmit(t) => {
-                    // Paste and Enter leave as one chunk, so a full queue never keeps one without
-                    // the other.
-                    let mut chunk = engine.encode_paste(&t).unwrap_or_default();
-                    if let Ok(b) = engine.encode_key(&KeyPress {
+                Msg::PasteAndSubmit(t, delay) => {
+                    let enter = KeyPress {
                         key: crate::engine::api::Key::Enter,
                         mods: Default::default(),
                         text: Some("\r".into()),
-                    }) {
-                        chunk.extend_from_slice(&b);
+                    };
+                    if let (Ok(paste), Ok(enter)) =
+                        (engine.encode_paste(&t), engine.encode_key(&enter))
+                    {
+                        let _ = writer.submit(paste, enter, delay);
                     }
-                    let _ = writer.write_all(&chunk);
                     engine.scroll(Scroll::Bottom);
                     dirty = true;
                 }
                 Msg::Mouse(e) => {
-                    if let Ok(b) = engine.encode_mouse(&e) {
-                        let _ = writer.write_all(&b);
+                    if let Ok(b) = engine.encode_mouse(&e)
+                        && writer.write_all(&b).is_ok()
+                        && !b.is_empty()
+                        && e.action == MouseAction::Press
+                        && e.button == Some(MouseButton::Left)
+                        && !e.mods.shift
+                    {
+                        // A new press now belongs to the program. Drop the previous local selection.
+                        let _ = engine.select(Select::Clear);
+                        dirty = true;
                     }
                 }
                 Msg::Wheel(n) => {
@@ -216,12 +270,40 @@ pub(super) fn run(
                 Msg::History(back, count, styled, unwrap, reply) => {
                     let _ = reply.send(engine.history_text(back, count, styled, unwrap).ok());
                 }
+                Msg::HandoffBarrier(reply) => {
+                    input_echo = true;
+                    force_publish = true;
+                    let barrier = input_control
+                        .barrier(std::time::Instant::now() + std::time::Duration::from_secs(5))
+                        .map_err(|e| e.to_string());
+                    handoff_reply = Some((reply, barrier));
+                }
+                Msg::Shown(reply) => {
+                    let captured = (|| {
+                        let owned = engine.owned_history().ok()?;
+                        let (text, _) = engine.history_text(0, usize::MAX, false, true).ok()?;
+                        Some(Shown { text, owned })
+                    })();
+                    let _ = reply.send(captured);
+                }
+                Msg::HistoryReplay(reply) => {
+                    let _ = reply.send(engine.history_replay().map_err(|_| EngineTimeout));
+                }
                 Msg::Stop => done = true,
             }
             if !done && !eof && batch < OUTPUT_QUEUE {
                 msg = rx.try_recv().ok();
             }
         }
+        let login_shell_now = login_shell.load(std::sync::atomic::Ordering::Acquire);
+        if login_shell_now
+            && !login_shell_seen
+            && recover_local_shell_modes(engine, &login_shell, shell_pid, pty)
+        {
+            viewport_changed = true;
+            dirty = true;
+        }
+        login_shell_seen = login_shell_now;
         let _ = writer.flush();
         for body in engine.take_status() {
             if carried_status.len() >= 64 {
@@ -253,7 +335,8 @@ pub(super) fn run(
         } else if repaint_since.is_none() {
             repaint_since = Some(std::time::Instant::now());
         }
-        let forced = repainting && repaint_since.is_some_and(|t| t.elapsed() >= SYNC_MAX);
+        let forced =
+            repainting && (force_publish || repaint_since.is_some_and(|t| t.elapsed() >= SYNC_MAX));
         if dirty && repainting && !forced {
             carried = true;
         }
@@ -281,7 +364,7 @@ pub(super) fn run(
             s.shell_phase = engine.shell_phase();
             s.kube_front = engine.kube_front();
             s.kube_fresh = engine.kube_fresh();
-            s.generation += 1;
+            s.generation = s.generation.saturating_add(1);
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;
             // A status and the screen that accompanies it become visible together.
@@ -308,6 +391,7 @@ pub(super) fn run(
             s.exited = s.eof && s.exit.is_some();
             drop(s);
             shared.1.notify_all();
+            wake();
         } else if !dirty && processed_screen_updates != 0 {
             // A no-op request may finish without a frame. Retire it without
             // replacing the viewport baseline.
@@ -316,6 +400,9 @@ pub(super) fn run(
                 .0
                 .locked()
                 .retire_screen_updates(std::mem::take(&mut processed_screen_updates));
+        }
+        if let Some((reply, result)) = handoff_reply {
+            let _ = reply.send(result);
         }
     }
 }

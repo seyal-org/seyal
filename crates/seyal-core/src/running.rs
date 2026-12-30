@@ -13,9 +13,9 @@ use crate::runtime::{ActionSpec, CallResult, Runtime, err, params};
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "session.running",
-        description: "Everything that would end with a stop, in one call: agents (with their state: working, blocked when it needs a person, idle, done or failed), programs in front of a shell, work the shell left running behind its prompt (a command ending in &), a pane's own command, and managed jobs, each with its session, pane, tab and workspace where it has one; plus how many idle shells there are and how many agent requests are waiting. Optional pane limits it to one pane. It reads the shared process table, so it cannot see inside another login session, a terminal multiplexer or a container (they show as the tool itself). Program names are printable and bounded; at most one item per session plus 64 jobs",
+        description: "Everything that would end with a stop, in one call: agents (with their state: working, blocked when it needs a person, idle, done or failed), programs in front of a shell, work the shell left running behind its prompt (a command ending in &), a pane's own command, and managed jobs, each with its session, pane, tab and workspace where it has one; plus how many idle shells there are and how many agent requests are waiting. Optional pane limits it to one pane. include_ignored includes background programs hidden by activity.ignore, for close-confirmation decisions; the default keeps the activity filter. It reads the shared process table, so it cannot see inside another login session, a terminal multiplexer or a container (they show as the tool itself). Program names are printable and bounded; at most one item per session plus 64 jobs",
         scope: "read",
-        params: "{pane?}",
+        params: "{pane?, include_ignored?:boolean}",
     },
     ActionSpec {
         name: "notice.claim",
@@ -38,6 +38,8 @@ const MAX_NOTICES: usize = 32;
 #[serde(deny_unknown_fields)]
 struct Running {
     pane: Option<String>,
+    #[serde(default)]
+    include_ignored: bool,
 }
 
 #[derive(Deserialize)]
@@ -59,7 +61,7 @@ impl Runtime {
         match m {
             "session.running" => {
                 let a: Running = params(p)?;
-                self.running_items(a.pane.as_deref())
+                self.running_items(a.pane.as_deref(), a.include_ignored)
             }
             "notice.claim" => {
                 let a: Notice = params(p)?;
@@ -114,7 +116,11 @@ impl Runtime {
         }
     }
 
-    fn running_items(self: &Arc<Self>, only_pane: Option<&str>) -> CallResult {
+    fn running_items(
+        self: &Arc<Self>,
+        only_pane: Option<&str>,
+        include_ignored: bool,
+    ) -> CallResult {
         // Where each pane is: (session, pane, tab, workspace).
         let places: Vec<(String, String, String, String)> = {
             let m = self.model.locked();
@@ -182,7 +188,11 @@ impl Runtime {
         }
         // One read of the shared process table for every pane (at most one `ps` a second).
         let table = crate::activity::process_snapshot();
-        let ignore = crate::activity::list_setting(self, "activity.ignore");
+        let ignore = if include_ignored {
+            std::collections::HashSet::new()
+        } else {
+            crate::activity::list_setting(self, "activity.ignore")
+        };
         let tree = table
             .as_ref()
             .map(|t| crate::activity::Tree::new(t.as_slice()));

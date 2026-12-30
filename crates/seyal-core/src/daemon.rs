@@ -1,5 +1,7 @@
 //! Running a runtime as a service: the lifecycle `seyald` and `seyal-term --service` share.
 
+pub use crate::persistence::live::preflight as preflight_adoption;
+
 use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
@@ -15,7 +17,7 @@ pub fn run(
     rt: Arc<Runtime>,
     socket: PathBuf,
     restart_args: Vec<String>,
-    adopt: Option<PathBuf>,
+    adopt: Option<crate::persistence::live::PendingAdoption>,
     others: &[PathBuf],
 ) -> Result<()> {
     // Panes and their helpers hold many descriptors: ask for more than the 256 a service starts with.
@@ -41,10 +43,18 @@ pub fn run(
                 if let Some(rt) = weak.upgrade() {
                     rt.release_state_lock();
                 }
-                let _ = crate::childenv::command(exe)
+                let replacement = crate::childenv::command(exe)
                     .args(&args)
                     .stdin(std::process::Stdio::null())
                     .spawn();
+                if crate::service::managed::enabled()
+                    && let Err(error) = replacement.and_then(|mut child| {
+                        crate::service::managed::wait_for_restart(&mut child, &sock)
+                    })
+                {
+                    eprintln!("managed service restart failed: {error}");
+                    std::process::exit(1);
+                }
             }
             std::process::exit(0);
         });
@@ -68,8 +78,9 @@ pub fn run(
             }
         }
     });
-    if let Some(hs) = adopt {
-        let mut conn = match crate::persistence::live::adopt(&rt, &hs) {
+    if let Some(pending) = adopt {
+        let rollback_marker = pending.rollback_marker(&socket)?;
+        let mut conn = match crate::persistence::live::adopt_pending(&rt, pending) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("handoff failed: {e}");
@@ -79,18 +90,28 @@ pub fn run(
         };
         eprintln!("handoff adopted");
         let shown = socket.clone();
-        let adopted = rt.clone();
+        let routed = socket.clone();
         // Said once the socket is ours; the restore then runs while clients wait in the queue, so
         // a slow restore cannot outlast the predecessor's wait after the swap.
-        let served = server::serve_takeover(
+        let served = server::serve_takeover_marked(
             rt.clone(),
             &socket,
+            rollback_marker.as_deref(),
             || {
                 eprintln!("seyald listening on {}", shown.display());
-                crate::persistence::live::serving(&mut conn);
-                adopted.claim_pane_copies();
+                if crate::persistence::live::serving(&mut conn) {
+                    Ok(())
+                } else {
+                    anyhow::bail!("predecessor did not release PTY ownership")
+                }
             },
-            |rt| {
+            move |rt| {
+                crate::pane_route::publish(rt, &routed);
+                // The socket is already ours: keep serving if cleanup panics, and leave the
+                // adoption supervisor gate closed because the method clears it only at the end.
+                crate::runtime::state::contain(rt, "handoff cleanup", || {
+                    rt.finish_adoption_startup();
+                });
                 // A panic is recorded (core.health) and the service keeps serving: this process
                 // now owns the handed-over terminals, so it must not die here.
                 crate::runtime::state::contain(rt, "cold restore", || {
@@ -109,6 +130,7 @@ pub fn run(
     // Bind first: restoring starts shells, which must not happen in a second, losing service.
     let shown = socket.clone();
     server::serve_after_bind(rt, &socket, others, move |rt| {
+        crate::pane_route::publish(rt, &shown);
         eprintln!("seyald listening on {}", shown.display());
         let restored = rt.cold_restore();
         eprintln!("restore: {restored}");

@@ -61,13 +61,22 @@ fn until(rt: &std::sync::Arc<Runtime>, ready: impl Fn(&Value) -> bool) -> Value 
 
 #[test]
 fn a_headless_reader_sees_the_home_and_the_repositories_entered_once_each() {
-    let (home, away) = (repo("home"), repo("away"));
+    let (home, away, spoof) = (repo("home"), repo("away"), repo("spoof"));
     // The agent starts through a link to its folder; the folder and the link are one place.
     let link = std::env::temp_dir().join(format!("seyal-places-link-{}", std::process::id()));
     let _ = std::fs::remove_file(&link);
     std::os::unix::fs::symlink(&home, &link).unwrap();
     let rt = Runtime::new();
-    let script = format!("sleep 1; cd '{}'; sleep 320", away.display());
+    rt.call(
+        "settings.set",
+        json!({"key":"runs.git_evidence","value":false,"confirm":true}),
+    )
+    .unwrap();
+    let script = format!(
+        "echo CWD='{}'; sleep 1; cd '{}'; sleep 320",
+        spoof.display(),
+        away.display()
+    );
     start(&rt, &link, &script);
     let away_text = canon(&away);
     let view = until(&rt, |v| {
@@ -78,6 +87,25 @@ fn a_headless_reader_sees_the_home_and_the_repositories_entered_once_each() {
     assert_eq!(view["home"]["path"], canon(&home), "{view}");
     assert_eq!(view["home"]["repo"], canon(&home), "{view}");
     assert_eq!(view["repos"], json!([canon(&home), away_text]), "{view}");
+    assert!(
+        !view["repos"].to_string().contains(&canon(&spoof)),
+        "screen text is not a place: {view}"
+    );
+    let listed = rt.call("agent.list", json!({})).unwrap();
+    let listed = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["agent"] == "mover")
+        .unwrap();
+    assert_eq!(listed["repos"], json!([canon(&home), canon(&away)]));
+    let refs = Command::new("git")
+        .current_dir(&home)
+        .args(["for-each-ref", &common::channel_ref("runs")])
+        .output()
+        .unwrap();
+    assert!(refs.status.success());
+    assert!(refs.stdout.is_empty(), "no run refs are needed for places");
     // A count reaches the activity view; the full list stays in the agent's own view.
     let activity = rt
         .call("activity.state", json!({"processes": false}))
@@ -108,6 +136,7 @@ fn a_headless_reader_sees_the_home_and_the_repositories_entered_once_each() {
     let _ = std::fs::remove_file(&link);
     let _ = common::remove_own(&home);
     let _ = common::remove_own(&away);
+    let _ = common::remove_own(&spoof);
 }
 
 #[test]

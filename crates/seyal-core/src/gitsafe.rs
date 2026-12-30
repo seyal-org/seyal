@@ -26,6 +26,10 @@ use std::io::Read;
 
 use sha2::{Digest, Sha256};
 
+mod runner;
+#[cfg(test)]
+use runner::SCAN_DEADLINE;
+use runner::{Run, before_deadline, run_bounded_out};
 mod scan;
 use scan::{MODULE_CONFIGS, config_scannable, module_configs, submodule_gitdirs};
 
@@ -217,6 +221,13 @@ struct Layout {
 /// layouts, `.git` files). `Ok(None)`: not inside a repository. `Err`: git did not answer in
 /// time: the caller refuses.
 fn discover(dir: &Path) -> Result<Option<Layout>, ()> {
+    discover_until(dir, None)
+}
+
+fn discover_until(dir: &Path, deadline: Option<std::time::Instant>) -> Result<Option<Layout>, ()> {
+    if !before_deadline(deadline) {
+        return Err(());
+    }
     let mut c = plain(dir);
     c.args([
         "rev-parse",
@@ -224,7 +235,7 @@ fn discover(dir: &Path) -> Result<Option<Layout>, ()> {
         "--git-dir",
         "--git-common-dir",
     ]);
-    let (gd, common) = match run_bounded_out(c) {
+    let (gd, common) = match runner::run_bounded_out_until(c, deadline) {
         Run::TimedOut => return Err(()),
         Run::Failed => return Ok(None),
         Run::Ok(b) => {
@@ -236,9 +247,12 @@ fn discover(dir: &Path) -> Result<Option<Layout>, ()> {
             }
         }
     };
+    if !before_deadline(deadline) {
+        return Err(());
+    }
     let mut c = plain(dir);
     c.args(["rev-parse", "--path-format=absolute", "--show-toplevel"]);
-    let top = match run_bounded_out(c) {
+    let top = match runner::run_bounded_out_until(c, deadline) {
         Run::TimedOut => return Err(()),
         Run::Failed => None,
         Run::Ok(b) => {
@@ -272,111 +286,10 @@ struct LocalConfig {
     bases: Vec<PathBuf>,
 }
 
-/// How long reading the config may take. An include that points at a FIFO or a hung mount
-/// would otherwise block every read.
-const SCAN_DEADLINE: Duration = Duration::from_secs(5);
-
-/// How a bounded read of git's output ended.
-enum Run {
-    Ok(Vec<u8>),
-    /// git exited non-zero.
-    Failed,
-    /// It did not finish in time, could not be started, or produced more than was kept.
-    TimedOut,
-}
-
-/// Most output kept from a read that is not filtered.
-const OUT_CAP: usize = 8 << 20;
-
-/// Runs a prepared read with a deadline. The whole output is always drained (a reader that
-/// stops early makes git die of SIGPIPE, which would look like a failure); `keep` (NUL-separated
-/// records) keeps only the records it accepts, so a huge listing is seen in full; without it more
-/// than [`OUT_CAP`] bytes is treated as a failed read.
-fn run_bounded_out(c: Command) -> Run {
-    run_bounded_filtered(c, None)
-}
-
-fn run_bounded_filtered(mut c: Command, keep: Option<fn(&[u8]) -> bool>) -> Run {
-    use std::process::Stdio;
-    // Its own process group: a timeout ends the whole tree, not only the direct child.
-    crate::childenv::own_group(&mut c);
-    let Ok(mut child) = c
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return Run::TimedOut;
-    };
-    let Some(mut out) = child.stdout.take() else {
-        return Run::TimedOut;
-    };
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let (mut buf, mut rec, mut chunk) = (Vec::new(), Vec::new(), [0u8; 65536]);
-        let (mut over, mut cut) = (false, false);
-        while let Ok(n) = out.read(&mut chunk) {
-            if n == 0 {
-                break;
-            }
-            match keep {
-                Some(f) => {
-                    for &b in &chunk[..n] {
-                        if b == 0 {
-                            if f(&rec) {
-                                // Cut short, or past the cap: not the listing git has.
-                                over |= cut || buf.len() + rec.len() > OUT_CAP;
-                                if !over {
-                                    buf.extend_from_slice(&rec);
-                                    buf.push(0);
-                                }
-                            }
-                            rec.clear();
-                            cut = false;
-                        } else if rec.len() < 8192 {
-                            rec.push(b);
-                        } else {
-                            cut = true;
-                        }
-                    }
-                }
-                None if buf.len() + n <= OUT_CAP => buf.extend_from_slice(&chunk[..n]),
-                None => over = true,
-            }
-        }
-        let _ = tx.send((buf, over));
-    });
-    let end = std::time::Instant::now() + SCAN_DEADLINE;
-    // The output ends when every holder of the pipe let go. A leftover process that keeps it
-    // open must not hold the scan past its deadline: the wait is bounded, the group killed.
-    let Ok((buf, over)) = rx.recv_timeout(end.saturating_duration_since(std::time::Instant::now()))
-    else {
-        crate::childenv::kill_group(&mut child);
-        return Run::TimedOut;
-    };
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st.success(),
-            Ok(None) if std::time::Instant::now() < end => {
-                std::thread::sleep(Duration::from_millis(5))
-            }
-            _ => {
-                crate::childenv::kill_group(&mut child);
-                return Run::TimedOut;
-            }
-        }
-    };
-    match (ok, over) {
-        (_, true) => Run::TimedOut,
-        (true, false) => Run::Ok(buf),
-        (false, false) => Run::Failed,
-    }
-}
-
 /// A config read: `None` on a failure or a timeout. A failing read (a broken config, an old git
 /// without `--show-scope`) is not "nothing to neutralize": the read is refused.
-fn run_config(c: Command) -> Option<Vec<u8>> {
-    match run_bounded_out(c) {
+fn run_config(c: Command, deadline: Option<std::time::Instant>) -> Option<Vec<u8>> {
+    match runner::run_bounded_out_until(c, deadline) {
         Run::Ok(b) => Some(b),
         _ => None,
     }
@@ -393,12 +306,18 @@ pub fn admin_dirs_asked_of_git() -> u64 {
 
 /// The linked worktrees' admin directories (`<common>/worktrees/*`, links followed), listed only:
 /// no process is started. `None` beyond the limit.
-fn worktree_admins(common: &Path) -> Option<Vec<PathBuf>> {
+fn worktree_admins(common: &Path, deadline: Option<std::time::Instant>) -> Option<Vec<PathBuf>> {
+    if !before_deadline(deadline) {
+        return None;
+    }
     let Ok(rd) = std::fs::read_dir(common.join("worktrees")) else {
         return Some(vec![]);
     };
     let mut out = vec![];
     for e in rd.flatten() {
+        if !before_deadline(deadline) {
+            return None;
+        }
         let admin = e.path();
         if !std::fs::metadata(&admin).is_ok_and(|m| m.is_dir()) {
             continue;
@@ -418,10 +337,16 @@ fn worktree_admins(common: &Path) -> Option<Vec<PathBuf>> {
 /// repository's common directory is a config this scan did not read, so the read is refused.
 /// This starts one git per worktree, so it runs only when the cached scan is stale (see
 /// `neutralizers`, which stamps every admin directory's `commondir`, `HEAD` and the listing).
-fn worktree_configs(common: &Path) -> Option<Vec<PathBuf>> {
+fn worktree_configs(common: &Path, deadline: Option<std::time::Instant>) -> Option<Vec<PathBuf>> {
+    if !before_deadline(deadline) {
+        return None;
+    }
     let canon_common = std::fs::canonicalize(common).ok()?;
     let mut out = vec![];
-    for admin in worktree_admins(common)? {
+    for admin in worktree_admins(common, deadline)? {
+        if !before_deadline(deadline) {
+            return None;
+        }
         ASKED_GIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut c = plain(common);
         c.arg("--git-dir").arg(&admin).args([
@@ -429,9 +354,12 @@ fn worktree_configs(common: &Path) -> Option<Vec<PathBuf>> {
             "--path-format=absolute",
             "--git-common-dir",
         ]);
-        let Run::Ok(b) = run_bounded_out(c) else {
+        let Run::Ok(b) = runner::run_bounded_out_until(c, deadline) else {
             return None;
         };
+        if !before_deadline(deadline) {
+            return None;
+        }
         let theirs = PathBuf::from(String::from_utf8_lossy(&b).trim_end_matches('\n'));
         if std::fs::canonicalize(&theirs).ok().as_ref() != Some(&canon_common) {
             return None;
@@ -444,7 +372,12 @@ fn worktree_configs(common: &Path) -> Option<Vec<PathBuf>> {
 
 /// The common directory git itself uses for `gitdir` (it reads the config of THAT one): the
 /// directory when it has no `commondir` file, else what git answers. `commondir` is watched.
-fn git_common_of(dir: &Path, gitdir: &Path, watch: &mut Vec<PathBuf>) -> Option<PathBuf> {
+fn git_common_of(
+    dir: &Path,
+    gitdir: &Path,
+    watch: &mut Vec<PathBuf>,
+    deadline: Option<std::time::Instant>,
+) -> Option<PathBuf> {
     let cd = gitdir.join("commondir");
     watch.push(cd.clone());
     if !cd.exists() {
@@ -456,7 +389,7 @@ fn git_common_of(dir: &Path, gitdir: &Path, watch: &mut Vec<PathBuf>) -> Option<
         "--path-format=absolute",
         "--git-common-dir",
     ]);
-    let Run::Ok(b) = run_bounded_out(c) else {
+    let Run::Ok(b) = runner::run_bounded_out_until(c, deadline) else {
         return None;
     };
     Some(PathBuf::from(
@@ -464,10 +397,19 @@ fn git_common_of(dir: &Path, gitdir: &Path, watch: &mut Vec<PathBuf>) -> Option<
     ))
 }
 
-fn parse_config(text: &str, with_scope: bool, dir: &Path, out: &mut LocalConfig) {
+fn parse_config(
+    text: &str,
+    with_scope: bool,
+    dir: &Path,
+    out: &mut LocalConfig,
+    deadline: Option<std::time::Instant>,
+) -> bool {
     // Records are `[scope NUL] origin NUL key NL value NUL`.
     let mut parts = text.split('\0');
     loop {
+        if !before_deadline(deadline) {
+            return false;
+        }
         let scope = if with_scope {
             parts.next()
         } else {
@@ -528,6 +470,7 @@ fn parse_config(text: &str, with_scope: bool, dir: &Path, out: &mut LocalConfig)
         }
         out.entries.push((k.to_string(), v.to_string()));
     }
+    true
 }
 
 /// Most files followed when every include is scanned whatever its condition says.
@@ -538,10 +481,18 @@ const MAX_INCLUDE_FILES: usize = 128;
 /// `worktree add` creates, `gitdir:` for a submodule), adding their entries to `out`. A file that
 /// is missing or not a regular file is skipped (git skips a missing include too). `None` on a
 /// failed read or more files than the limit.
-fn include_closure(dir: &Path, seeds: Vec<PathBuf>, out: &mut LocalConfig) -> Option<()> {
+fn include_closure(
+    dir: &Path,
+    seeds: Vec<PathBuf>,
+    out: &mut LocalConfig,
+    deadline: Option<std::time::Instant>,
+) -> Option<()> {
     let mut queue = seeds;
     let mut seen: Vec<PathBuf> = vec![];
     while let Some(f) = queue.pop() {
+        if !before_deadline(deadline) {
+            return None;
+        }
         if seen.contains(&f) {
             continue;
         }
@@ -562,7 +513,7 @@ fn include_closure(dir: &Path, seeds: Vec<PathBuf>, out: &mut LocalConfig) -> Op
             "--file",
         ])
         .arg(&f);
-        let bytes = run_config(c)?;
+        let bytes = run_config(c, deadline)?;
         if !config_scannable(&bytes, false) {
             // Something in an included file cannot be judged: fail closed.
             out.unresolvable = true;
@@ -577,7 +528,15 @@ fn include_closure(dir: &Path, seeds: Vec<PathBuf>, out: &mut LocalConfig) -> Op
             main_len: 0,
             bases: out.bases.clone(),
         };
-        parse_config(&String::from_utf8_lossy(&bytes), false, dir, &mut part);
+        if !parse_config(
+            &String::from_utf8_lossy(&bytes),
+            false,
+            dir,
+            &mut part,
+            deadline,
+        ) {
+            return None;
+        }
         if part.unresolvable {
             out.unresolvable = true;
         }
@@ -595,6 +554,17 @@ fn include_closure(dir: &Path, seeds: Vec<PathBuf>, out: &mut LocalConfig) -> Op
 /// The repository's config, and its submodules', or `None` when it could not be read in time or
 /// there are too many submodules to scan.
 fn local_config(dir: &Path, layout: &Option<Layout>) -> Option<LocalConfig> {
+    local_config_until(dir, layout, None)
+}
+
+fn local_config_until(
+    dir: &Path,
+    layout: &Option<Layout>,
+    deadline: Option<std::time::Instant>,
+) -> Option<LocalConfig> {
+    if !before_deadline(deadline) {
+        return None;
+    }
     let mut out = LocalConfig {
         entries: vec![],
         files: vec![],
@@ -617,26 +587,34 @@ fn local_config(dir: &Path, layout: &Option<Layout>) -> Option<LocalConfig> {
     if let Some(top) = layout.as_ref().and_then(|l| l.top.clone()) {
         out.bases.push(top);
     }
-    let bytes = run_config(c)?;
+    let bytes = run_config(c, deadline)?;
     if !config_scannable(&bytes, true) {
         // An entry that cannot be judged or neutralised safely: refuse the read.
         return None;
     }
-    parse_config(&String::from_utf8_lossy(&bytes), true, dir, &mut out);
+    if !parse_config(
+        &String::from_utf8_lossy(&bytes),
+        true,
+        dir,
+        &mut out,
+        deadline,
+    ) {
+        return None;
+    }
     // Every include, followed here or not.
-    include_closure(dir, out.include_targets.clone(), &mut out)?;
+    include_closure(dir, out.include_targets.clone(), &mut out, deadline)?;
     out.main_len = out.entries.len();
     if out.unresolvable {
         return None;
     }
     if let Some(l) = layout {
-        let mut cfgs = module_configs(&l.common)?;
+        let mut cfgs = module_configs(&l.common, deadline)?;
         if l.gd != l.common {
-            cfgs.extend(module_configs(&l.gd)?);
+            cfgs.extend(module_configs(&l.gd, deadline)?);
         }
         if let Some(top) = &l.top {
             let (mut dirs, mut watch) = (vec![], vec![]);
-            submodule_gitdirs(top, 0, &mut dirs, &mut watch)?;
+            submodule_gitdirs(top, 0, &mut dirs, &mut watch, deadline)?;
             let mut gitdirs: Vec<PathBuf> = dirs;
             gitdirs.extend(
                 cfgs.iter()
@@ -648,7 +626,7 @@ fn local_config(dir: &Path, layout: &Option<Layout>) -> Option<LocalConfig> {
                 cfgs.push(g.join("config"));
                 cfgs.push(g.join("config.worktree"));
                 // A submodule git directory with its own `commondir` reads another config.
-                let c = git_common_of(dir, &g, &mut watch)?;
+                let c = git_common_of(dir, &g, &mut watch, deadline)?;
                 if c != g {
                     cfgs.push(c.join("config"));
                     cfgs.push(c.join("config.worktree"));
@@ -656,7 +634,7 @@ fn local_config(dir: &Path, layout: &Option<Layout>) -> Option<LocalConfig> {
             }
             out.files.extend(watch);
         }
-        cfgs.extend(worktree_configs(&l.common)?);
+        cfgs.extend(worktree_configs(&l.common, deadline)?);
         cfgs.sort();
         cfgs.dedup();
         for m in cfgs {
@@ -670,7 +648,7 @@ fn local_config(dir: &Path, layout: &Option<Layout>) -> Option<LocalConfig> {
             // The submodule's own config and everything it includes, unconditionally (its
             // `includeIf gitdir:` is judged in its own context, not the superproject's).
             let before = out.entries.len();
-            include_closure(dir, vec![m], &mut out)?;
+            include_closure(dir, vec![m], &mut out, deadline)?;
             if out.entries[before..].iter().any(|(k, _)| is_partial_key(k)) {
                 out.submodule_partial = true;
             }
@@ -951,43 +929,12 @@ pub fn inspect(dir: &Path) -> Findings {
     f
 }
 
-/// The installed git's (major, minor); (0, 0) when it cannot be told.
-fn git_version() -> (u32, u32) {
-    static V: LazyLock<(u32, u32)> = LazyLock::new(|| {
-        let mut c = crate::childenv::command(git_bin());
-        c.arg("--version");
-        let Run::Ok(out) = run_bounded_out(c) else {
-            return (0, 0);
-        };
-        let text = String::from_utf8_lossy(&out);
-        let ver = text
-            .split_whitespace()
-            .find(|w| w.starts_with(|c: char| c.is_ascii_digit()))
-            .unwrap_or("");
-        let mut n = ver.split('.').map(|x| {
-            x.chars()
-                .take_while(char::is_ascii_digit)
-                .collect::<String>()
-                .parse::<u32>()
-                .unwrap_or(0)
-        });
-        (n.next().unwrap_or(0), n.next().unwrap_or(0))
-    });
-    *V
-}
-
 /// Why a read must be refused for this git version, if it must. The overrides travel in
 /// `GIT_CONFIG_COUNT/KEY/VALUE` (2.31+, which keeps a key and its value apart: a driver named with
 /// `=` cannot be set through `-c`), and the scan needs `--show-scope` (2.26+). On anything older
 /// nothing could be neutralized, so nothing is run.
 fn read_refusal(v: (u32, u32)) -> Option<&'static str> {
     (v < (2, 31)).then_some("git 2.31 or newer is needed to read a repository safely")
-}
-
-/// `GIT_NO_LAZY_FETCH` (2.45+) stops a partial clone from fetching a missing object, which would
-/// run the repository's `remote.<name>.uploadpack`.
-fn lazy_fetch_switch_supported() -> bool {
-    git_version() >= (2, 45)
 }
 
 /// A command that only fails, saying why: what a read becomes when it cannot be made safe.
@@ -1031,20 +978,25 @@ fn content_stamp(p: &Path) -> [u8; 32] {
         // git's parsing is not repeated here: only the plainest content (one line without CR or
         // NUL, an optional final newline) is followed. Anything else, or a path that does not
         // resolve, is never cached: git is asked again on every read.
-        // Read the pointer bounded and never through a FIFO or device (a `commondir` that is a
-        // link to `/dev/zero`, or a FIFO, would otherwise hang or exhaust memory here). A genuinely
-        // absent file means "no pointer"; anything present but unreadable this way is treated as
-        // volatile (git is asked again) rather than cached.
-        let named = match crate::private::read_regular(p, 4096) {
-            Some(b) => {
+        let named = match std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(p)
+        {
+            Ok(file) if file.metadata().is_ok_and(|m| m.is_file()) => {
+                let mut b = Vec::new();
+                if file.take(8193).read_to_end(&mut b).is_err() || b.len() > 8192 {
+                    return volatile_stamp();
+                }
                 let line = b.strip_suffix(b"\n").unwrap_or(&b);
                 if line.is_empty() || line.iter().any(|c| matches!(c, b'\r' | b'\n' | 0)) {
                     return volatile_stamp();
                 }
                 Some(admin.join(std::ffi::OsStr::from_bytes(line)))
             }
-            None if p.symlink_metadata().is_err() => None,
-            None => return volatile_stamp(),
+            Ok(_) => return volatile_stamp(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return volatile_stamp(),
         };
         for q in [Some(admin.to_path_buf()), named] {
             match q.map(std::fs::canonicalize) {
@@ -1107,17 +1059,24 @@ enum Partial {
 /// (key, value) overrides for every risky repository-local setting, cached while every config
 /// file that contributed (the repository's, the worktree's and everything they include) has the
 /// same content.
-fn neutralizers(dir: &Path) -> Option<Overrides> {
+fn neutralizers_until(dir: &Path, deadline: Option<std::time::Instant>) -> Option<Overrides> {
+    if !before_deadline(deadline) {
+        return None;
+    }
     type Stamps = Vec<(PathBuf, [u8; 32])>;
     type Cache = Mutex<HashMap<PathBuf, (Stamps, Overrides)>>;
     static CACHE: LazyLock<Cache> = LazyLock::new(Default::default);
     // git's own answer about where the repository is; a timeout refuses the read.
-    let layout = discover(dir).ok()?;
-    let stamps = |files: &[PathBuf]| -> Stamps {
-        files
-            .iter()
-            .map(|f| (f.clone(), content_stamp(f)))
-            .collect()
+    let layout = discover_until(dir, deadline).ok()?;
+    let stamps = |files: &[PathBuf]| -> Option<Stamps> {
+        let mut out = Vec::with_capacity(files.len());
+        for file in files {
+            if !before_deadline(deadline) {
+                return None;
+            }
+            out.push((file.clone(), content_stamp(file)));
+        }
+        Some(out)
     };
     let mut base: Vec<PathBuf> = vec![];
     if let Some(l) = &layout {
@@ -1128,11 +1087,11 @@ fn neutralizers(dir: &Path) -> Option<Overrides> {
             l.gd.join("index"),
         ]);
         // More submodules than the scan allows: refuse (the refusal is remembered for 5 s).
-        base.extend(module_configs(&l.common)?);
+        base.extend(module_configs(&l.common, deadline)?);
         // Stamped, not asked: the answer is cached with the scan and only asked again when an
         // admin directory's `commondir`, `HEAD`, `config.worktree` or the listing changes.
         base.push(l.common.join("worktrees"));
-        for admin in worktree_admins(&l.common)? {
+        for admin in worktree_admins(&l.common, deadline)? {
             base.extend([
                 admin.join("commondir"),
                 admin.join("HEAD"),
@@ -1140,14 +1099,14 @@ fn neutralizers(dir: &Path) -> Option<Overrides> {
             ]);
         }
         if l.gd != l.common {
-            base.extend(module_configs(&l.gd)?);
+            base.extend(module_configs(&l.gd, deadline)?);
         }
     }
     // A refusal is remembered for a few seconds (the same stamps): a repository the scan cannot
     // take (too many submodules) would otherwise cost the whole scan on every poll.
     type Refusals = Mutex<HashMap<PathBuf, (Stamps, std::time::Instant)>>;
     static REFUSED: LazyLock<Refusals> = LazyLock::new(Default::default);
-    if layout.is_some() {
+    if layout.is_some() && deadline.is_none() {
         let known = REFUSED
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1155,7 +1114,7 @@ fn neutralizers(dir: &Path) -> Option<Overrides> {
             .cloned();
         if let Some((old, at)) = known {
             let files: Vec<PathBuf> = old.iter().map(|(f, _)| f.clone()).collect();
-            if at.elapsed() < Duration::from_secs(5) && old == stamps(&files) {
+            if at.elapsed() < Duration::from_secs(5) && stamps(&files).as_ref() == Some(&old) {
                 return None;
             }
         }
@@ -1176,7 +1135,11 @@ fn neutralizers(dir: &Path) -> Option<Overrides> {
         .unwrap_or_default();
     if let Some((old, v)) = cached {
         let files: Vec<PathBuf> = old.iter().map(|(f, _)| f.clone()).collect();
-        if base.iter().all(|b| files.contains(b)) && old == stamps(&files) {
+        if before_deadline(deadline)
+            && base.iter().all(|b| files.contains(b))
+            && stamps(&files).as_ref() == Some(&old)
+            && before_deadline(deadline)
+        {
             return Some(v);
         }
     }
@@ -1186,22 +1149,28 @@ fn neutralizers(dir: &Path) -> Option<Overrides> {
     // refused rather than answered from a possibly stale scan.
     let known_files: Vec<PathBuf> = cached_files;
     for _attempt in 0..2 {
+        if !before_deadline(deadline) {
+            return None;
+        }
         let mut watch = base.clone();
         for f in &known_files {
             if !watch.contains(f) {
                 watch.push(f.clone());
             }
         }
-        let before = stamps(&watch);
-        let Some(cfg) = local_config(dir, &layout) else {
-            if layout.is_some() {
+        let before = stamps(&watch)?;
+        if !before_deadline(deadline) {
+            return None;
+        }
+        let Some(cfg) = local_config_until(dir, &layout, deadline) else {
+            if layout.is_some() && deadline.is_none() {
                 let mut r = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
                 if r.len() >= 64 {
                     r.clear();
                 }
                 r.insert(
                     dir.to_path_buf(),
-                    (stamps(&base), std::time::Instant::now()),
+                    (stamps(&base).unwrap_or_default(), std::time::Instant::now()),
                 );
             }
             return None;
@@ -1250,13 +1219,14 @@ fn neutralizers(dir: &Path) -> Option<Overrides> {
                 files.push(b.clone());
             }
         }
-        let after = stamps(&files);
+        let after = stamps(&files)?;
         // Stamps that cannot be compared (see `volatile_stamp`) never settle nor cache.
         // Files of an earlier scan that this one no longer lists (a removed worktree) do not count.
         let settled = before
             .iter()
-            .all(|b| is_volatile(&b.1) || !files.contains(&b.0) || after.contains(b));
-        if settled {
+            .all(|b| !files.contains(&b.0) || (!is_volatile(&b.1) && after.contains(b)))
+            && after.iter().all(|(_, stamp)| !is_volatile(stamp));
+        if settled && before_deadline(deadline) {
             let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
             if c.len() >= 64 {
                 c.clear();
@@ -1270,6 +1240,25 @@ fn neutralizers(dir: &Path) -> Option<Overrides> {
 
 /// A git command for `dir` under `profile`. The caller adds the subcommand and arguments.
 pub fn command(dir: &Path, profile: Profile) -> Command {
+    command_with_deadline(dir, profile, None).unwrap_or_else(|| {
+        refusal(
+            dir,
+            "the repository's config could not be read safely (timeout, error or too many submodules)",
+        )
+    })
+}
+
+/// Build a read command whose entire safety preflight shares the caller's absolute deadline.
+/// `None` means the command could not be proven safe in the remaining time.
+pub fn read_command_until(dir: &Path, deadline: std::time::Instant) -> Option<Command> {
+    command_with_deadline(dir, Profile::Read, Some(deadline))
+}
+
+fn command_with_deadline(
+    dir: &Path,
+    profile: Profile,
+    deadline: Option<std::time::Instant>,
+) -> Option<Command> {
     let mut c = crate::childenv::command(git_bin());
     c.current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -1296,8 +1285,9 @@ pub fn command(dir: &Path, profile: Profile) -> Command {
         "push.recurseSubmodules=no",
     ]);
     if profile == Profile::Read {
-        if let Some(why) = read_refusal(git_version()) {
-            return refusal(dir, why);
+        let version = runner::git_version_until(git_bin(), deadline)?;
+        if let Some(why) = read_refusal(version) {
+            return Some(refusal(dir, why));
         }
         // `diff.submodule=diff` makes git run `git diff` inside a submodule, a child that reads the
         // submodule's own config and gets none of our `--no-ext-diff`/`--no-textconv`: a
@@ -1320,23 +1310,18 @@ pub fn command(dir: &Path, profile: Profile) -> Command {
         // and that setting takes its first value (the repository's), so it cannot be overridden:
         // lazy fetching is switched off instead.
         c.env("GIT_NO_LAZY_FETCH", "1");
-        let Some((ov, partial)) = neutralizers(dir) else {
-            return refusal(
-                dir,
-                "the repository's config could not be read safely (timeout, error or too many submodules)",
-            );
-        };
+        let (ov, partial) = neutralizers_until(dir, deadline)?;
         if partial == Partial::Submodule {
-            return refusal(
+            return Some(refusal(
                 dir,
                 "a submodule that is a partial clone cannot be read safely",
-            );
+            ));
         }
-        if partial == Partial::Here && !lazy_fetch_switch_supported() {
-            return refusal(
+        if partial == Partial::Here && version < (2, 45) {
+            return Some(refusal(
                 dir,
                 "a partial clone needs git 2.45 or newer to be read safely",
-            );
+            ));
         }
         c.env("GIT_CONFIG_COUNT", ov.len().to_string());
         for (i, (k, v)) in ov.iter().enumerate() {
@@ -1345,7 +1330,7 @@ pub fn command(dir: &Path, profile: Profile) -> Command {
         }
     }
     crate::childenv::clean(&mut c);
-    c
+    Some(c)
 }
 
 /// Arguments for a read, so that no program runs even if one slipped past the config scan:

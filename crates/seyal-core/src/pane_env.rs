@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::runtime::{CallResult, Runtime, err, params};
 
 /// Prefix of the subject of every pane token.
-pub(crate) const SUBJECT: &str = "pane-session:";
+pub(crate) const SUBJECT: &str = crate::security::token::PANE_SUBJECT_PREFIX;
 /// Variable that turns shell integration off for one spawn (`0`), e.g. in `pane.split {env}`.
 pub(crate) const INTEGRATION_VAR: &str = "SEYAL_SHELL_INTEGRATION";
 const TOKEN_TTL_SECS: u64 = 30 * 24 * 3600;
@@ -88,7 +88,8 @@ pub(crate) fn pane_agent(
 }
 
 /// The name of the agent on `session`, which gets a record when it has none.
-pub(crate) fn add_pane_agent(
+fn add_pane_agent(
+    rt: &Runtime,
     agents: &mut std::collections::HashMap<String, crate::agent::Agent>,
     pane: &str,
     session: &str,
@@ -101,14 +102,17 @@ pub(crate) fn add_pane_agent(
     agents.insert(
         name.clone(),
         crate::agent::Agent {
+            run: rt.provisional_run(session),
             name: name.clone(),
             kind: "reported".into(),
             pane: Some(pane.to_string()),
             session: session.to_string(),
+            discovered_pgid: None,
             parent: None,
             role: None,
             lifetime: crate::agent::Lifetime::Persistent,
             report: None,
+            approval_guard: None,
             submission_generation: 0,
             report_generation: 0,
             submission_report: None,
@@ -140,13 +144,52 @@ pub(crate) type PaneReportOccupant<'a> = (
 );
 
 impl Runtime {
+    /// The pane's own approval arrived after a record retired. Protect exactly that
+    /// still-live pane/session without assigning the report to its replacement.
+    pub(crate) fn hold_changed_pane_approval(
+        &self,
+        agents: &mut std::collections::HashMap<String, crate::agent::Agent>,
+        pane: &str,
+        session: &str,
+    ) -> Option<String> {
+        let live = self.get(session).ok()?;
+        if live.has_exited() {
+            return None;
+        }
+        let model = self.model.locked();
+        if !model
+            .panes
+            .iter()
+            .any(|p| p.id == pane && p.session == session)
+        {
+            return None;
+        }
+        let name = add_pane_agent(self, agents, pane, session);
+        agents.get_mut(&name)?.retain_ambiguous_approval();
+        Some(name)
+    }
+
     /// The agent on this pane, or the name its record would get. Creates nothing.
     pub(crate) fn pane_agent_name(&self, pane: &str, session: &str) -> String {
         pane_agent(&self.agents.locked(), pane, session).0
     }
 
     pub(crate) fn register_pane_agent(&self, pane: &str, session: &str) -> String {
-        add_pane_agent(&mut self.agents.locked(), pane, session)
+        self.register_pane_agent_locked(&mut self.agents.locked(), pane, session)
+    }
+
+    /// Publish a pane-reported occupant and its identity under the same registry lock.
+    pub(crate) fn register_pane_agent_locked(
+        &self,
+        agents: &mut std::collections::HashMap<String, crate::agent::Agent>,
+        pane: &str,
+        session: &str,
+    ) -> String {
+        let name = add_pane_agent(self, agents, pane, session);
+        if let Some(agent) = agents.get(&name) {
+            self.register_run(agent, "reported");
+        }
+        name
     }
 
     /// Environment for a session's child that says where it is, and the login-shell
@@ -239,6 +282,7 @@ impl Runtime {
                         | "SEYAL_SESSION"
                         | "SEYAL_CLI"
                         | "SEYAL_PANE_CHANNEL"
+                        | crate::pane_route::ENV
                 )
             });
         }
@@ -281,6 +325,12 @@ impl Runtime {
         if (pane_id.is_some() && !uncredentialed) || scoped_spawn {
             let token = self.issue_terminal_token(session, pane_id.as_deref())?;
             env.push(("SEYAL_PANE_TOKEN".into(), token));
+        }
+        if has_session_context && let Some(route) = self.st.pane_route.get() {
+            env.push((
+                crate::pane_route::ENV.into(),
+                crate::pane_route::env_value(route),
+            ));
         }
         if has_session_context || (pane_id.is_some() && !uncredentialed) || scoped_spawn {
             env.push((
@@ -394,7 +444,68 @@ impl Runtime {
             self.pane_tree.locked().end(session);
             self.model.locked().release_pane(session);
         }
-        self.tokens().remove_pane_sessions(sessions);
+        if self.retire_pane_tokens(sessions) > 0 {
+            self.tokens().save_current();
+        }
+    }
+
+    pub(crate) fn retire_pane_tokens(&self, sessions: &[String]) -> usize {
+        self.with_pane_token_effect_gates(sessions, |tokens| {
+            tokens.remove_pane_sessions_in_memory(sessions)
+        })
+    }
+
+    pub(crate) fn pane_token_ids(&self, sessions: &[String]) -> Vec<String> {
+        let mut ids = self
+            .tokens()
+            .items
+            .iter()
+            .filter(|grant| {
+                matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if sessions.contains(owner))
+            })
+            .map(|grant| grant.id.clone())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids
+    }
+
+    fn with_pane_token_effect_gates<T>(
+        &self,
+        sessions: &[String],
+        mut update: impl FnMut(&mut crate::security::token::Tokens) -> T,
+    ) -> T {
+        loop {
+            let mut ids = self
+                .tokens()
+                .items
+                .iter()
+                .filter(|grant| {
+                    matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if sessions.contains(owner))
+                })
+                .map(|grant| grant.id.clone())
+                .collect::<Vec<_>>();
+            ids.sort();
+            let gates = ids
+                .iter()
+                .map(|id| self.tokens().effect_gate(id))
+                .collect::<Vec<_>>();
+            let guards = gates
+                .iter()
+                .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
+                .collect::<Vec<_>>();
+            let mut tokens = self.tokens();
+            let gated = ids.iter().collect::<std::collections::HashSet<_>>();
+            let changed = tokens.items.iter().any(|grant| {
+                matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if sessions.contains(owner))
+                    && !gated.contains(&grant.id)
+            });
+            if changed {
+                drop(tokens);
+                drop(guards);
+                continue;
+            }
+            return update(&mut tokens);
+        }
     }
 
     /// Cleans up setup for a session that failed before publication, preserving any earlier
@@ -405,7 +516,9 @@ impl Runtime {
             self.pane_tree.locked().end(session);
         }
         if let Some(secret) = pane_token {
-            self.tokens().remove_pane_credential(session, secret);
+            self.with_pane_token_effect_gates(&[session.to_owned()], |tokens| {
+                tokens.remove_pane_credential(session, secret)
+            });
         }
         if !incumbent {
             self.model.locked().release_pane(session);
@@ -416,7 +529,46 @@ impl Runtime {
     pub(crate) fn drop_stale_pane_tokens(&self) {
         let live: std::collections::HashSet<String> =
             self.sessions.locked().keys().cloned().collect();
-        self.tokens().remove_stale_pane_sessions(&live);
+        let stale = self
+            .tokens()
+            .items
+            .iter()
+            .filter_map(|grant| match &grant.origin {
+                Some(crate::security::token::Origin::Pane(owner)) if !live.contains(owner) => {
+                    Some(owner.clone())
+                }
+                _ => None,
+            })
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        self.with_pane_token_effect_gates(&stale, |tokens| {
+            tokens.remove_stale_pane_sessions(&live)
+        });
+    }
+
+    /// Finish after the successor has accepted the incumbent's exact pane and agent receipts.
+    pub(crate) fn finish_adoption_startup(&self) {
+        let sessions: Vec<(String, Arc<crate::session::Session>)> = self
+            .sessions
+            .locked()
+            .iter()
+            .map(|(id, session)| (id.clone(), session.clone()))
+            .collect();
+        let adopted: Vec<String> = sessions.iter().map(|(id, _)| id.clone()).collect();
+        // The receipt validation preserved current pane grants; only sessions that did not
+        // survive adoption are stale. Agent report files are pruned selectively after their
+        // validated paths have been restored.
+        self.drop_stale_pane_tokens();
+        for (_, session) in sessions {
+            session.activate_after_handoff();
+        }
+        self.claim_pane_copies();
+        crate::agents::live_adoption::sweep_unadopted_report_files(self, &adopted);
+        self.recover_committed_pending_runs();
+        self.adoption_pending
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.reconcile_restored_runs();
     }
 
     /// `pane.report`: the program in a pane says what it is doing. It becomes the report of the
@@ -451,6 +603,13 @@ impl Runtime {
         let mut a: Rep = params(p)?;
         let supplied_wait = a.details.wait.take();
         let mut mapped_wait = None;
+        let mut hook_correlation: Option<(
+            String,
+            String,
+            crate::agents::manifest::HookCorrelation,
+            Value,
+            String,
+        )> = None;
         // The transcript path this report names: only the field the kind's hook profile names
         // (`hooks.transcript_field`) in the hook payload, through this pane-authenticated call.
         let mut transcript: Option<(String, String)> = None;
@@ -499,6 +658,33 @@ impl Runtime {
                 &h.fields,
                 &crate::hooks::fields_read(&profile, &h.event),
             ));
+            if let Some(correlation) = profile.correlation.clone()
+                && (h.event == correlation.submit_event || h.event == correlation.stop_event)
+            {
+                hook_correlation = Some((
+                    h.kind.clone(),
+                    h.event.clone(),
+                    correlation,
+                    fields.clone(),
+                    crate::hooks::profile_revision(&profile),
+                ));
+            }
+            // Metadata receipts require a declared event and an existing pane occupant. They
+            // are inert evidence and are retained even when the event has no state mapping.
+            if profile
+                .events
+                .iter()
+                .any(|declared| declared.event == h.event)
+            {
+                let mut receipt_fields = h.fields.clone();
+                if let Some(c) = &profile.correlation
+                    && let Some(fields) = receipt_fields.as_object_mut()
+                {
+                    fields.remove(&c.prompt_field);
+                    fields.remove(&c.reply_field);
+                }
+                self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &receipt_fields);
+            }
             if let Some(path) = crate::hooks::transcript_field_value(&profile, &fields) {
                 transcript = Some((h.kind.clone(), path));
             }
@@ -508,7 +694,15 @@ impl Runtime {
             };
             a.state = json!(m.state);
             mapped_wait = Some(m.wait.map(params).transpose()?);
-            a.reply = m.reply;
+            a.reply = if profile
+                .correlation
+                .as_ref()
+                .is_some_and(|c| c.stop_event == h.event)
+            {
+                None
+            } else {
+                m.reply
+            };
         }
         let state: crate::agent::State = params(a.state)?;
         state.validate_reply(a.reply.is_some())?;
@@ -529,23 +723,47 @@ impl Runtime {
         {
             return Err(err("denied", "pane session changed"));
         }
-        let name = if a.details.submission.is_some() {
+        let (name, created) = if a.details.submission.is_some() {
             let agents = self.agents.locked();
             let Some(agent) = agents.values().find(|a| a.session == session) else {
                 return Ok(json!({"applied": false, "reason": "stale submission"}));
             };
-            agent.name.clone()
+            (agent.name.clone(), agent.created)
         } else {
-            self.register_pane_agent(&a.pane, &session)
+            let mut agents = self.agents.locked();
+            let name = self.register_pane_agent_locked(&mut agents, &a.pane, &session);
+            let created = agents
+                .get(&name)
+                .filter(|agent| agent.session == session)
+                .map(|agent| agent.created)
+                .ok_or_else(|| err("not_found", "pane occupant changed"))?;
+            (name, created)
         };
-        let created = self
-            .agents
-            .locked()
-            .get(&name)
-            .filter(|agent| agent.session == session)
-            .map(|agent| agent.created)
-            .ok_or_else(|| err("not_found", "pane occupant changed"))?;
+        #[cfg(test)]
+        if let Some(checkpoint) = self.pane_report_after_identity.locked().clone() {
+            checkpoint();
+        }
         let transcript = transcript.map(|(kind, path)| crate::agent::TranscriptRef { kind, path });
+        if let Some((kind, event, c, fields, revision)) = hook_correlation {
+            let provider_session = fields[&c.session_field].as_str().unwrap_or("");
+            let key = fields[&c.submit_key_field].as_str().unwrap_or("");
+            let event_binding = crate::agents::hook_join::HookJoinEvent {
+                name: &name,
+                pane: &a.pane,
+                session: &session,
+                kind: &kind,
+                provider_session,
+                provider_key: key,
+                profile_revision: &revision,
+            };
+            if event == c.submit_event {
+                let digest = fields[&c.prompt_field].as_str().unwrap_or("");
+                self.accept_hook_join_submit(event_binding, digest);
+            } else {
+                let reply = fields[&c.reply_field].as_str().unwrap_or("");
+                self.accept_hook_join_stop(event_binding, reply);
+            }
+        }
         let mut report = json!({"agent": name, "state": state, "message": a.message, "seq": a.seq, "reply": a.reply});
         if let Some(wait) = mapped_wait.unwrap_or(supplied_wait) {
             report["wait"] = json!(wait);
@@ -555,7 +773,9 @@ impl Runtime {
         }
         self.apply_agent_report(report, Some((&a.pane, &session, created, transcript)))
             .map(|mut r| {
-                r["agent"] = json!(name);
+                if r.get("agent").is_none() {
+                    r["agent"] = json!(name);
+                }
                 r
             })
     }
@@ -577,5 +797,201 @@ mod refused_names_tests {
         assert_eq!(names(&[]), ["A_OK", "FOO_KEY", "myco_tok", "KEEP"]);
         let extra = vec!["FOO_KEY".to_owned(), "MYCO_*".to_owned()];
         assert_eq!(names(&extra), ["A_OK", "KEEP"]);
+    }
+}
+
+#[cfg(test)]
+mod report_race_tests {
+    use super::*;
+
+    #[test]
+    fn an_approval_still_protects_its_pane_if_the_old_record_retires() {
+        let rt = Runtime::new();
+        let pane = rt
+            .call("pane.new", json!({"argv":["/bin/sh","-c","sleep 60"]}))
+            .unwrap();
+        let registered = rt
+            .call(
+                "pane.report",
+                json!({"pane":pane["pane"],"state":"working"}),
+            )
+            .unwrap();
+        let old_name = registered["agent"].as_str().unwrap().to_owned();
+        let old_created = rt.agents.locked()[&old_name].created;
+        let weak_rt = Arc::downgrade(&rt);
+        *rt.pane_report_after_identity.locked() = Some(Arc::new(move || {
+            weak_rt
+                .upgrade()
+                .unwrap()
+                .agents
+                .locked()
+                .remove(&old_name)
+                .unwrap();
+        }));
+
+        let report = rt.call(
+            "pane.report",
+            json!({"pane":pane["pane"],"state":"blocked","wait":{"kind":"approval"},"message":"unattributed report"}),
+        ).unwrap();
+        assert_eq!(report["applied"], false);
+        let current = report["agent"].as_str().unwrap();
+        let agents = rt.agents.locked();
+        let occupant = &agents[current];
+        assert_ne!(occupant.created, old_created);
+        assert_eq!(json!(occupant.session), pane["session"]);
+        assert!(occupant.approval_guard.unwrap().ambiguous);
+        assert!(occupant.report.is_none());
+        drop(agents);
+
+        let view = rt.call("agent.get", json!({"agent":current})).unwrap();
+        assert_eq!(view["lifecycle_state"], "blocked");
+        assert_eq!(view["approval_pending"], true);
+    }
+}
+
+#[cfg(test)]
+mod pane_retirement_gate_tests {
+    use super::*;
+
+    #[test]
+    fn pane_retirement_waits_for_the_exact_grant_effect() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let runtime = Arc::new(Runtime::new());
+        let (token_id, _) = runtime
+            .tokens()
+            .issue_pane(
+                "pane",
+                "pane-session:retirement",
+                vec!["read".into(), "input".into()],
+                (Some(vec!["retirement-session".into()]), None, None),
+                600,
+                "retirement-session",
+            )
+            .unwrap();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let effect_runtime = runtime.clone();
+        let effect_token = token_id.clone();
+        let effect = std::thread::spawn(move || {
+            effect_runtime.with_grant_effect(&effect_token, || {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            })
+        });
+        entered_rx.recv().unwrap();
+        let retired = Arc::new(AtomicBool::new(false));
+        let retirement_runtime = runtime.clone();
+        let retired_flag = retired.clone();
+        let retirement = std::thread::spawn(move || {
+            assert_eq!(
+                retirement_runtime.retire_pane_tokens(&["retirement-session".into()]),
+                1
+            );
+            retired_flag.store(true, Ordering::Release);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!retired.load(Ordering::Acquire));
+        release_tx.send(()).unwrap();
+        assert_eq!(effect.join().unwrap(), Some(()));
+        retirement.join().unwrap();
+        assert!(!runtime.grant_alive(&token_id));
+    }
+
+    #[test]
+    fn ending_a_pane_session_waits_for_and_retires_its_live_grant() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let runtime = Arc::new(Runtime::new());
+        let session = "retirement-session";
+        runtime
+            .spawn_session_for_with_meta_checked(
+                session,
+                &["/bin/sh".into(), "-c".into(), "exec sleep 60".into()],
+                None,
+                None,
+                None,
+                &[],
+                PaneRef::Uncredentialed,
+                crate::runtime::state::SessMeta::default(),
+                None,
+            )
+            .unwrap();
+        let (token_id, _) = runtime
+            .tokens()
+            .issue_pane(
+                "pane",
+                "pane-session:retirement",
+                vec!["read".into(), "input".into()],
+                (Some(vec![session.into()]), None, None),
+                600,
+                session,
+            )
+            .unwrap();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let effect_runtime = Arc::clone(&runtime);
+        let effect_token = token_id.clone();
+        let effect = std::thread::spawn(move || {
+            effect_runtime.with_grant_effect(&effect_token, || {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            })
+        });
+        entered_rx.recv().unwrap();
+        let ended = Arc::new(AtomicBool::new(false));
+        let ending_runtime = Arc::clone(&runtime);
+        let ended_flag = Arc::clone(&ended);
+        let ending = std::thread::spawn(move || {
+            ending_runtime.end_session(session);
+            ended_flag.store(true, Ordering::Release);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!ended.load(Ordering::Acquire));
+        release_tx.send(()).unwrap();
+        assert_eq!(effect.join().unwrap(), Some(()));
+        ending.join().unwrap();
+        assert!(!runtime.grant_alive(&token_id));
+        assert!(runtime.session(session).is_none());
+        let _ = runtime.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn overlapping_old_and_new_pane_retirements_do_not_deadlock() {
+        let runtime = std::sync::Arc::new(crate::runtime::Runtime::new());
+        for session in ["old-session", "new-session"] {
+            runtime
+                .tokens()
+                .issue_pane(
+                    "retirement",
+                    "test",
+                    vec!["read".into()],
+                    (None, None, None),
+                    600,
+                    session,
+                )
+                .unwrap();
+        }
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let mut workers = Vec::new();
+        for sessions in [
+            vec!["old-session".to_owned(), "new-session".to_owned()],
+            vec!["new-session".to_owned(), "old-session".to_owned()],
+        ] {
+            let runtime = std::sync::Arc::clone(&runtime);
+            let barrier = std::sync::Arc::clone(&barrier);
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                runtime.retire_pane_tokens(&sessions)
+            }));
+        }
+        barrier.wait();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        assert!(runtime.tokens().items.iter().all(|grant| {
+            !matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == "old-session" || owner == "new-session")
+        }));
+        let _ = runtime.shutdown(std::time::Duration::from_secs(1));
     }
 }

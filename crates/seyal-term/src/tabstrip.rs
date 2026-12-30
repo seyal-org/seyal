@@ -1,4 +1,4 @@
-//! Tab strip labels and fixed strip dimensions.
+//! Tab strip labels, sizing and scrolling.
 
 use serde_json::Value;
 
@@ -7,7 +7,7 @@ pub(crate) const TAB_GAP: f32 = 2.0;
 /// that the strip scrolls. The active capsule also keeps room for its close button.
 pub(crate) const TAB_MIN_WIDTH: f32 = 108.0;
 pub(crate) const TAB_MIN_ACTIVE: f32 = 132.0;
-pub(crate) const TAB_MAX_WIDTH: f32 = 200.0;
+const TAB_MAX_WIDTH: f32 = 240.0;
 pub(crate) const CLOSE_SIZE: f32 = 18.0;
 
 pub(super) fn is_generic(name: &str) -> bool {
@@ -70,10 +70,9 @@ pub(crate) fn tab_title_in(tab: &Value, index: usize, directory: Option<&str>) -
     }
 }
 
-/// How wide each capsule is when `natural` widths have `room` between them (gaps included):
-/// the natural widths when they fit, otherwise every capsule narrower than the cap `c` is left
-/// alone and the wider ones share what is left, none below its minimum. When even the minimums
-/// do not fit they are what is returned, and the strip scrolls.
+/// Fit capsule widths in `room`, including gaps. With spare room, grow the narrowest capsules
+/// first, up to the maximum width. When space is tight, shrink the widest ones first, down to
+/// each capsule's minimum. When even the minimums do not fit, the strip scrolls.
 pub(crate) fn fit_widths(natural: &[f32], mins: &[f32], room: f32) -> Vec<f32> {
     let gaps = TAB_GAP * natural.len().saturating_sub(1) as f32;
     let want: Vec<f32> = natural
@@ -81,30 +80,33 @@ pub(crate) fn fit_widths(natural: &[f32], mins: &[f32], room: f32) -> Vec<f32> {
         .zip(mins)
         .map(|(n, m)| n.clamp(*m, TAB_MAX_WIDTH.max(*m)))
         .collect();
-    let width = |cap: f32| -> Vec<f32> {
-        want.iter()
-            .zip(mins)
-            .map(|(w, m)| w.min(cap).max(*m))
-            .collect()
+    let grow = want.iter().sum::<f32>() + gaps <= room;
+    let widths_at = |limit: f32| {
+        want.iter().zip(mins).map(move |(&preferred, &minimum)| {
+            if grow {
+                preferred.max(limit)
+            } else {
+                preferred.min(limit).max(minimum)
+            }
+        })
     };
-    let total = |widths: &[f32]| widths.iter().sum::<f32>() + gaps;
-    if total(&want) <= room {
-        return want;
-    }
-    let least = width(0.0);
-    if total(&least) >= room {
-        return least;
-    }
+    let total_at = |limit| widths_at(limit).sum::<f32>() + gaps;
     let (mut lo, mut hi) = (0.0_f32, TAB_MAX_WIDTH);
+    if total_at(hi) <= room {
+        return widths_at(hi).collect();
+    }
+    if total_at(lo) >= room {
+        return widths_at(lo).collect();
+    }
     for _ in 0..24 {
         let mid = 0.5 * (lo + hi);
-        if total(&width(mid)) <= room {
+        if total_at(mid) <= room {
             lo = mid;
         } else {
             hi = mid;
         }
     }
-    width(lo)
+    widths_at(lo).collect()
 }
 
 /// The scroll of the title-bar strip: an offset in points that glides to its target. A new
@@ -267,11 +269,11 @@ mod tests {
                     .zip(mins(count, 0))
                     .all(|(w, m)| *w >= m - 0.01)
             );
-            if count <= 3 {
+            if count == 2 {
                 assert_eq!(
                     widths,
-                    vec![150.0; count],
-                    "{count} fit at their natural width"
+                    vec![TAB_MAX_WIDTH; count],
+                    "with plenty of room tabs grow to the maximum"
                 );
             } else if mins(count, 0).iter().sum::<f32>() + TAB_GAP * (count - 1) as f32 <= room {
                 assert!(
@@ -284,6 +286,14 @@ mod tests {
             }
         }
         assert_eq!(last, TAB_MIN_WIDTH, "twelve tabs are at the minimum");
+    }
+
+    #[test]
+    fn spare_room_grows_short_capsules_first() {
+        assert_eq!(
+            fit_widths(&[110.0, 108.0, 200.0], &mins(3, 0), 504.0),
+            [150.0, 150.0, 200.0],
+        );
     }
 
     #[test]

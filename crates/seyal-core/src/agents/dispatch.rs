@@ -178,18 +178,25 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             {
                 let mut g = rt.teamwork_file().edit()?;
                 let pol = &mut g.dispatch.policy;
-                // Every check that can fail runs BEFORE any field is written: a refused call must
-                // not leave a half-applied change — above all `mode = auto` — live in memory (which
-                // `auto_tick` would then act on) just because the edit was never committed.
-                let new_mode = match p["mode"].as_str() {
-                    Some(m) if !matches!(m, "manual" | "pull" | "auto") => {
+                if let Some(mode) = p["mode"].as_str() {
+                    if !matches!(mode, "manual" | "pull" | "auto") {
                         return Err(err("invalid_params", "mode is manual|pull|auto"));
                     }
-                    other => other,
-                };
-                let new_preset: Option<Value> = if p["preset"].is_null() {
-                    None
-                } else {
+                    if mode == "auto" && p["confirm"] != true {
+                        return Err(err(
+                            "confirm_required",
+                            "automatic dispatch starts agents unattended; repeat with confirm:true",
+                        ));
+                    }
+                    if mode == "auto" && pol.preset.is_none() && p["preset"].is_null() {
+                        return Err(err(
+                            "invalid_params",
+                            "auto mode needs an approved preset {kind, argv?}",
+                        ));
+                    }
+                    pol.mode = mode.into();
+                }
+                if !p["preset"].is_null() {
                     let kind = p["preset"]["kind"].as_str().unwrap_or("");
                     if !crate::agent::valid_name(kind) {
                         return Err(err(
@@ -197,30 +204,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                             "preset.kind must be a short lowercase name",
                         ));
                     }
-                    Some(json!({"kind": kind, "argv": p["preset"]["argv"]}))
-                };
-                // The mode and preset this call would leave in effect.
-                let eff_mode = new_mode.unwrap_or(pol.mode.as_str());
-                let eff_preset = new_preset.as_ref().or(pol.preset.as_ref());
-                if new_mode == Some("auto") && p["confirm"] != true {
-                    return Err(err(
-                        "confirm_required",
-                        "automatic dispatch starts agents unattended; repeat with confirm:true",
-                    ));
-                }
-                if eff_mode == "auto" && eff_preset.is_none() {
-                    return Err(err(
-                        "invalid_params",
-                        "auto mode needs an approved preset {kind, argv?}",
-                    ));
+                    pol.preset = Some(json!({"kind": kind, "argv": p["preset"]["argv"]}));
                 }
                 // Unattended launches are bound to the exact preset confirmed here, by a caller
                 // who could start that agent themselves; any other preset needs confirming again.
-                let mut new_auto_approved: Option<String> = None;
-                if eff_mode == "auto"
-                    && let Some(preset) = eff_preset
+                if pol.mode == "auto"
+                    && let Some(preset) = pol.preset.clone()
                 {
-                    let d = crate::runtime::families::digest("agent.start", preset);
+                    let d = crate::runtime::families::digest("agent.start", &preset);
                     if pol.auto_approved.as_deref() != Some(&d) {
                         if p["confirm"] != true {
                             return Err(err(
@@ -234,35 +225,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                                 "approving automatic dispatch needs scope control",
                             ));
                         }
-                        new_auto_approved = Some(d);
+                        pol.auto_approved = Some(d);
                     }
-                }
-                let new_quiet = if let Some(q) = p["quiet_hours"].as_object() {
-                    let (a, b) = (
-                        q.get("start_hour").and_then(Value::as_u64),
-                        q.get("end_hour").and_then(Value::as_u64),
-                    );
-                    match (a, b) {
-                        (Some(a), Some(b)) if a < 24 && b < 24 => Some(Some((a, b))),
-                        _ => {
-                            return Err(err(
-                                "invalid_params",
-                                "quiet_hours: start_hour and end_hour in 0-23",
-                            ));
-                        }
-                    }
-                } else {
-                    None
-                };
-                // Everything validated: apply.
-                if let Some(mode) = new_mode {
-                    pol.mode = mode.into();
-                }
-                if let Some(preset) = new_preset {
-                    pol.preset = Some(preset);
-                }
-                if let Some(d) = new_auto_approved {
-                    pol.auto_approved = Some(d);
                 }
                 for (k, f) in [
                     ("max_total", &mut pol.max_total),
@@ -273,8 +237,20 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                         *f = n.clamp(1, 16);
                     }
                 }
-                if let Some(q) = new_quiet {
-                    pol.quiet = q;
+                if let Some(q) = p["quiet_hours"].as_object() {
+                    let (a, b) = (
+                        q.get("start_hour").and_then(Value::as_u64),
+                        q.get("end_hour").and_then(Value::as_u64),
+                    );
+                    pol.quiet = match (a, b) {
+                        (Some(a), Some(b)) if a < 24 && b < 24 => Some((a, b)),
+                        _ => {
+                            return Err(err(
+                                "invalid_params",
+                                "quiet_hours: start_hour and end_hour in 0-23",
+                            ));
+                        }
+                    };
                 }
                 if let Some(a) = p["ask_first"].as_array() {
                     pol.ask_first = a

@@ -16,16 +16,20 @@ use crate::{agent_path, agents::manifest::Manifest, server};
 
 /// Instructions a client adds to the agent's context when it connects (MCP `instructions`), so
 /// "open a seyal pane" means these tools, not another multiplexer the agent happens to run in.
-pub const INSTRUCTIONS: &str = "Seyal is the user's terminal workspace. When the user says seyal \
-(a seyal pane, tab, terminal, window or session), use these seyal_* tools; do not use any other terminal \
-multiplexer or pane tool you may be running inside for that request. For a new Seyal pane running an \
-installed coding agent, use seyal_agent_start with the agent's kind and placement=split. \
-Open a shell pane or tab: seyal_pane_new \
-(can run a program, or type a command with text + submit=true, never put \\n in text). Run a command and get its output and exit code: seyal_run_command. \
-Look at a pane: seyal_session_read; wait for text or exit: seyal_session_wait. Agents: seyal_agent_start, \
-seyal_agent_prompt, seyal_agent_wait, seyal_agent_task (then seyal_agent_await), seyal_agent_handover. Anything else: find it with \
-seyal_actions_search and run it with seyal_call. Results mark what was observed versus what an agent claimed. If a tool answers \"the mcp profile is off\", \
-the shared MCP profile is off: ask the user whether they want to turn it on (Settings > Agents > Integrate with installed agents, or `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`; no restart needed); do not change it for them.";
+pub const INSTRUCTIONS: &str = concat!(
+    "Seyal is the user's terminal workspace. Use the Seyal CLI or Seyal MCP tools for its panes, \
+    tabs, workspaces and sessions, even when another terminal multiplexer is available.\n\n",
+    include_str!("orch_route.md"),
+    "\nOn the MCP route, use seyal_agent_start to launch a registered agent with placement=split. \
+    Use seyal_pane_new for shells or tabs, and seyal_run_command for a command and its exit code. \
+    Do not put a newline in seyal_pane_new text. Use seyal_session_read to inspect a pane and \
+    seyal_session_wait to wait for output or exit. Use seyal_agent_prompt, seyal_agent_wait, \
+    seyal_agent_task and seyal_agent_await for assignments. For workers, use seyal_agent_guide; \
+    use seyal_agent_reply only for an exact task result. Discover other actions through \
+    seyal_actions_search and call them with seyal_call. Results distinguish observations from agent claims. \
+    If an action explains that the current grant does not allow it, explain that limit to the user; do not try \
+    another route or change the grant.",
+);
 
 /// The tool server program next to this one, if there is one.
 pub(crate) fn mcp_program() -> Option<PathBuf> {
@@ -205,12 +209,85 @@ pub fn ensure_registered(dry_run: bool, launch: Option<Vec<String>>) -> Vec<(Str
     ensure_registered_in(&Manifest::builtin(), dry_run, launch)
 }
 
-/// Desktop registration using the runtime's configured agent command path.
-pub fn ensure_registered_on_path(
+/// Decode the registration recipes returned by the active runtime.
+pub(crate) fn registration_manifest(mut reply: serde_json::Value) -> anyhow::Result<Manifest> {
+    let projection = reply
+        .get_mut("registration")
+        .map_or(serde_json::Value::Null, serde_json::Value::take);
+    checked_registration_manifest(&projection)
+}
+
+fn checked_registration_manifest(projection: &serde_json::Value) -> anyhow::Result<Manifest> {
+    if !projection
+        .get("version")
+        .is_some_and(serde_json::Value::is_number)
+        || !projection
+            .get("kinds")
+            .is_some_and(serde_json::Value::is_object)
+    {
+        anyhow::bail!("active agent registration manifest is unavailable or invalid");
+    }
+    let manifest: Manifest = serde_json::from_value(projection.clone()).map_err(|error| {
+        anyhow::anyhow!("active agent registration manifest is invalid: {error}")
+    })?;
+    manifest.validate().map_err(|error| {
+        anyhow::anyhow!("active agent registration manifest is invalid: {error}")
+    })?;
+    Ok(manifest)
+}
+
+/// Automatic desktop registration reads its gate, recipes and path through the window's client.
+/// A disabled or unreadable gate skips registration. A runtime that cannot return the recipes
+/// never falls back to the bundled manifest.
+pub fn auto_register(
+    launch: Vec<String>,
+    call: impl Fn(&str, serde_json::Value) -> crate::runtime::CallResult,
+) -> Result<Option<Vec<(String, Outcome)>>, crate::proto::ErrorBody> {
+    use serde_json::json;
+
+    for key in ["integrations.auto_register", "mcp.grant"] {
+        if !call("settings.get", json!({"key": key})).is_ok_and(|reply| reply["value"] == true) {
+            return Ok(None);
+        }
+    }
+    let manifest = registration_manifest(call("agent.manifest", json!({"registration": true}))?)
+        .map_err(|error| crate::runtime::err("invalid_reply", error.to_string()))?;
+    let path = call("settings.get", json!({"key": "agents.command_path"}))?;
+    let command_path = path["value"].as_str().ok_or_else(|| {
+        crate::runtime::err("invalid_reply", "agents.command_path is not a string")
+    })?;
+    Ok(Some(ensure_registered_with(
+        &manifest,
+        false,
+        Some(launch),
+        command_path,
+    )))
+}
+
+/// Registers the kinds from the `agent.manifest {registration:true}` projection returned by the
+/// active runtime. Desktop clients use this instead of consulting their bundled manifest, so a
+/// custom kind or approved override follows the same registry as `seyalctl setup`.
+pub fn ensure_registered_from_projection(
+    projection: &serde_json::Value,
     launch: Vec<String>,
     command_path: &str,
-) -> Vec<(String, Outcome)> {
-    ensure_registered_with(&Manifest::builtin(), false, Some(launch), command_path)
+) -> anyhow::Result<Vec<(String, Outcome)>> {
+    if !projection
+        .get("version")
+        .is_some_and(serde_json::Value::is_number)
+        || !projection
+            .get("kinds")
+            .is_some_and(serde_json::Value::is_object)
+    {
+        anyhow::bail!("active agent registration manifest is unavailable or invalid");
+    }
+    let manifest = checked_registration_manifest(projection)?;
+    Ok(ensure_registered_with(
+        &manifest,
+        false,
+        Some(launch),
+        command_path,
+    ))
 }
 
 /// [`ensure_registered`] against a given manifest. Silent about a registration that names
@@ -264,8 +341,14 @@ pub fn ensure_running(
         .map_err(|e| e.to_string())?;
     let dir = dir.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let app = app
-        .or_else(|| std::env::var_os("SEYAL_APP").map(PathBuf::from))
-        .or_else(|| Some(dir.join("seyal-term")).filter(|p| p.exists()));
+        .or_else(|| Some(dir.join("seyal-term")).filter(|p| p.is_file()))
+        .or_else(|| {
+            // An inherited app override may name a different install. Preview tools
+            // autostart only the app bundled with them or their build's sibling binary.
+            seyal_client::channel::RELEASE
+                .then(|| std::env::var_os("SEYAL_APP").map(PathBuf::from))
+                .flatten()
+        });
     let mut started = None;
     if let Some(app) = app
         && crate::childenv::command(&app)
@@ -309,7 +392,7 @@ pub fn ensure_running(
 fn env_token() -> Option<String> {
     std::env::var("SEYAL_TOKEN")
         .ok()
-        .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
+        .or_else(crate::client::pane_token)
 }
 
 /// What the MCP client narrowed itself to with `core.restrict`, and the token it bound itself to
@@ -413,7 +496,7 @@ impl Narrowing {
 /// Connecting is serialized across connections, so two requests arriving together while nothing
 /// is listening start Seyal once.
 fn adapter_call(
-    socket: std::path::PathBuf,
+    socket: crate::client::ToolEndpoint,
     app: Option<std::path::PathBuf>,
     cancellation: Option<std::sync::Arc<crate::mcp::WaitCancellation>>,
     narrowed: std::sync::Arc<std::sync::Mutex<Narrowing>>,
@@ -436,14 +519,14 @@ fn adapter_call(
             if client.is_none() {
                 let _one_at_a_time = CONNECT.lock().unwrap_or_else(|e| e.into_inner());
                 // Nothing listening: start Seyal (the app if installed) so "open a pane" just works.
-                if std::env::var_os("SEYAL_SOCKET").is_none()
+                if socket.can_start_default()
                     && let Err(e) = ensure_running(std::time::Duration::from_secs(15), app.clone())
                 {
                     return Err(e);
                 }
                 // `core.hello` is the first request on every connection; a service that does not
                 // agree is refused with a typed message naming which side to upgrade.
-                let conn = crate::client::connect_negotiated(&socket).map_err(|e| {
+                let conn = socket.connect_negotiated().map_err(|e| {
                     crate::client::incompatible_message("seyal-mcp", &e).unwrap_or_else(|| {
                         format!("cannot reach seyald at {}: {e}", socket.display())
                     })
@@ -472,6 +555,9 @@ fn adapter_call(
                     }
                     (n.applied.clone(), n.auth.clone())
                 };
+                // A handshake can stop a mutation before it reaches the service. Tell the
+                // service which action needs attention, while keeping inventory and reads quiet.
+                let notice_for = crate::access_notice::actionable(action).then_some(action);
                 // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
                 let mut authenticated = None;
                 let mut token = env_token();
@@ -517,6 +603,9 @@ fn adapter_call(
                 } else {
                     serde_json::json!({"profile": "mcp"})
                 };
+                if let Some(action) = notice_for {
+                    restrict["notice_for"] = serde_json::json!(action);
+                }
                 if in_band.is_some() {
                     // The original profile was restricted before a token named any hosts. Keep
                     // that action ceiling when presenting the token first on a fresh socket.
@@ -617,10 +706,8 @@ fn adapter_call(
 /// Requests run concurrently, each on its own daemon connection (see
 /// [`mcp::serve_concurrent`]), so one long wait does not delay the calls behind it.
 pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
-    use crate::{mcp, server};
-    let socket: std::path::PathBuf = std::env::var_os("SEYAL_SOCKET")
-        .map(Into::into)
-        .unwrap_or_else(|| server::discover().socket);
+    use crate::{client::ToolEndpoint, mcp};
+    let socket = ToolEndpoint::discover();
     let narrowed = std::sync::Arc::new(std::sync::Mutex::new(Narrowing::default()));
     // Bounded lines: nothing past `mcp::MAX_LINE_BYTES` is buffered, however the peer behaves.
     Ok(mcp::serve_concurrent(

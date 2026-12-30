@@ -36,7 +36,13 @@ pub struct Def {
 /// anything off or shrinking the age erases records); and every `packs.<id>` key, because a pack
 /// is a group of actions only a person may switch (on or off). A caller without `approve` cannot
 /// set or reset them.
-pub(crate) const CONSENT_KEYS: [&str; 17] = [
+pub(crate) const CONSENT_KEYS: [&str; 23] = [
+    "runs.enabled",
+    "runs.save_text",
+    "runs.git_evidence",
+    "runs.max_age_days",
+    "runs.max_records",
+    "runs.max_bytes",
     "mcp.grant",
     "agents.approval_rules",
     "update.auto_check",
@@ -561,7 +567,12 @@ impl Runtime {
         stored.iter().try_for_each(|k| require_consent(k))
     }
 
-    pub(crate) fn settings_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+    pub(crate) fn settings_call(
+        self: &Arc<Self>,
+        method: &str,
+        p: Value,
+        file_origin: Option<crate::runtime::scripting::ConfigSource>,
+    ) -> CallResult {
         match method {
             "settings.list" => {
                 let q: Query = params(p)?;
@@ -742,6 +753,14 @@ impl Runtime {
                         }
                         None => {
                             let old = s.values.insert(a.key.clone(), a.value.clone());
+                            if !a.config {
+                                let mut sources = self.sx.config_keys.locked();
+                                if let Some(origin) = file_origin {
+                                    sources.insert(a.key.clone(), origin);
+                                } else if let Some(entry) = sources.get_mut(&a.key) {
+                                    entry.active = false;
+                                }
+                            }
                             // A person's own change is the new approved value.
                             s.consent.approve(d.key, &a.value);
                             s.renew_opt_in();
@@ -752,6 +771,7 @@ impl Runtime {
                 // The reply follows a write that covers this change (see `store_writer`).
                 self.acknowledge_settings(seq)?;
                 if changed {
+                    self.agent_wait.publish_all();
                     self.emit(
                         "settings.changed",
                         json!({"key": a.key, "value": a.value, "scope": scope_of(&a.key), "client": a.client}),
@@ -849,6 +869,9 @@ impl Runtime {
                 let seq = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;
+                    let mcp_grant_before = keys
+                        .contains(&"mcp.grant")
+                        .then(|| s.get_for("mcp.grant", None).map(|(value, _)| value));
                     for k in &keys {
                         match &a.client {
                             Some(c) => {
@@ -859,6 +882,9 @@ impl Runtime {
                                 }
                             }
                             None => {
+                                if let Some(entry) = self.sx.config_keys.locked().get_mut(*k) {
+                                    entry.active = false;
+                                }
                                 if s.values.remove(*k).is_some() {
                                     changed.push(*k);
                                 }
@@ -868,11 +894,18 @@ impl Runtime {
                             }
                         }
                     }
+                    if let Some(before) = mcp_grant_before
+                        && before != s.get_for("mcp.grant", None).map(|(value, _)| value)
+                        && !changed.contains(&"mcp.grant")
+                    {
+                        changed.push("mcp.grant");
+                    }
                     s.renew_opt_in();
                     if a.client.is_none() { s.save() } else { 0 }
                 };
                 self.acknowledge_settings(seq)?;
                 for k in &changed {
+                    self.agent_wait.publish_all();
                     self.emit(
                         "settings.changed",
                         json!({"key": k, "reset": true, "client": a.client}),

@@ -393,10 +393,7 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
             } else if p.extension().is_some_and(|x| x == "rs") {
                 let t = std::fs::read_to_string(&p).unwrap();
                 let rel = p.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
-                if t.contains("as_embedding(")
-                    || t.contains("with_context_step(")
-                    || t.contains("with_caller(None")
-                {
+                if t.contains("as_embedding(") || t.contains("with_caller(None") {
                     widen.push(rel.clone());
                 }
                 if t.contains("Trust::Embedded") || t.contains("Caller::embedded") {
@@ -413,14 +410,12 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
             "access.rs",
             "agents/lifecycle.rs",
             "agents/ops.rs",
-            // AGT-060: a task's own verify, close and cancel steps run as the runtime.
+            // AGT-060: task verification and exact session-bound close/cancel steps run as runtime.
             "agents/task.rs",
+            "agents/task_close.rs",
             // F09: cancelling the work of a revoked grant is the runtime acting for itself.
             "events/sched.rs",
             "grant_work.rs",
-            // CONN-012: the pane/tab/workspace creation and focus of a kube pane action are the
-            // action's own steps: a context-limited caller's pane list is not applied to them.
-            "kube/mod.rs",
             "pane_new.rs"
         ],
         "new ambient widening needs review"
@@ -945,7 +940,10 @@ fn composed_paths_run_as_the_initiating_caller_flow_script_subscription_bridge_a
     )
     .unwrap_err();
     assert_eq!(e.code, "denied", "{e:?}");
-    assert!(e.message.contains("limited to sessions"), "{}", e.message);
+    assert_eq!(
+        e.message,
+        "This connection can't use session.close outside its permitted targets"
+    );
     // a privileged action cannot be bridged at all: the bridgeable check refuses it first
     let e = as_caller(
         "host.api",

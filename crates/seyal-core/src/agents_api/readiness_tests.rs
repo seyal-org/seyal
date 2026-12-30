@@ -1,4 +1,185 @@
 use super::*;
+use crate::agent::{ApprovalGuard, WAIT_GRACE};
+
+#[test]
+fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
+    let now = Instant::now();
+    let guard = ApprovalGuard {
+        report_id: 1,
+        at: now - WAIT_GRACE - Duration::from_secs(1),
+        screen_gen: 10,
+        screen: Some(7),
+        generation: 2,
+        recognized: true,
+        ambiguous: false,
+    };
+    let evidence =
+        |observed, generation, output_at, screen, confirmed_idle| ApprovalAnswerEvidence {
+            shell_back: false,
+            observed,
+            submission_generation: guard.generation,
+            screen_generation: generation,
+            output_at,
+            screen,
+            changed_after_baseline: screen != Some(7),
+            confirmed_idle,
+            now,
+        };
+    assert!(!approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Working,
+            11,
+            Some(guard.at - Duration::from_millis(1)),
+            Some(8),
+            false
+        )
+    ));
+    assert!(!approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Working,
+            10,
+            Some(guard.at + Duration::from_millis(1)),
+            Some(8),
+            false
+        )
+    ));
+    assert!(!approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Working,
+            11,
+            Some(guard.at + Duration::from_millis(1)),
+            Some(7),
+            false
+        )
+    ));
+    assert!(approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Working,
+            11,
+            Some(guard.at + Duration::from_millis(1)),
+            Some(8),
+            false
+        )
+    ));
+    assert!(!approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Idle,
+            11,
+            Some(guard.at + Duration::from_millis(1)),
+            Some(8),
+            false
+        )
+    ));
+    assert!(approval_answered_on_screen(
+        guard,
+        evidence(
+            State::Idle,
+            11,
+            Some(guard.at + Duration::from_millis(1)),
+            Some(8),
+            true
+        )
+    ));
+    let later_work = evidence(
+        State::Working,
+        11,
+        Some(guard.at + Duration::from_millis(1)),
+        Some(8),
+        false,
+    );
+    assert!(!approval_answered_on_screen(
+        guard,
+        ApprovalAnswerEvidence {
+            submission_generation: guard.generation + 1,
+            ..later_work
+        },
+    ));
+}
+
+#[test]
+fn direct_idle_clear_requires_a_correlated_terminal_in_the_guarded_generation() {
+    let now = Instant::now();
+    let guard = ApprovalGuard {
+        report_id: 1,
+        at: now - WAIT_GRACE - Duration::from_secs(1),
+        screen_gen: 10,
+        screen: Some(7),
+        generation: 2,
+        recognized: true,
+        ambiguous: false,
+    };
+    let terminal = Report {
+        state: State::Idle,
+        message: None,
+        seq: 2,
+        id: 2,
+        at: now,
+        wait: None,
+        screen_gen: 11,
+        set_aside: false,
+        reply: None,
+        via: "token",
+    };
+    assert!(approval_terminal_matches_guard(
+        guard,
+        2,
+        Some(&terminal),
+        now,
+        Limits {
+            ttl: Duration::from_secs(60),
+            wait_max: Duration::from_secs(90)
+        }
+    ));
+    assert!(!approval_terminal_matches_guard(
+        guard,
+        3,
+        Some(&terminal),
+        now,
+        Limits {
+            ttl: Duration::from_secs(60),
+            wait_max: Duration::from_secs(90)
+        }
+    ));
+    assert!(!approval_terminal_matches_guard(
+        guard,
+        2,
+        None,
+        now,
+        Limits {
+            ttl: Duration::from_secs(60),
+            wait_max: Duration::from_secs(90)
+        }
+    ));
+    let mut stale = terminal.clone();
+    stale.set_aside = true;
+    assert!(!approval_terminal_matches_guard(
+        guard,
+        2,
+        Some(&stale),
+        now,
+        Limits {
+            ttl: Duration::from_secs(60),
+            wait_max: Duration::from_secs(90)
+        }
+    ));
+    let mut expired = terminal;
+    expired.at = now - Duration::from_secs(91);
+    assert!(!approval_terminal_matches_guard(
+        guard,
+        2,
+        Some(&expired),
+        now,
+        Limits {
+            ttl: Duration::from_secs(60),
+            wait_max: Duration::from_secs(90)
+        }
+    ));
+}
 
 #[test]
 fn a_same_turn_approval_revokes_a_sample_before_input_or_checkpointing() {
@@ -46,11 +227,81 @@ fn a_same_turn_approval_revokes_a_sample_before_input_or_checkpointing() {
 }
 
 #[test]
+fn active_approval_guard_blocks_a_fresh_input_submission_before_send() {
+    use std::cell::Cell;
+
+    let rt = Runtime::new();
+    rt.call(
+        "agent.start",
+        json!({"name":"review","kind":"generic","argv":["/bin/sh","-c","sleep 60"]}),
+    )
+    .unwrap();
+    let sent = rt
+        .call("agent.prompt", json!({"agent":"review","text":"work"}))
+        .unwrap();
+    rt.call(
+        "agent.report",
+        json!({"agent":"review","state":"blocked","submission":sent["submission"],"seq":1,
+               "wait":{"kind":"approval"}}),
+    )
+    .unwrap();
+
+    let (_, session, evidence) = rt.x_state_with_evidence("review", None).unwrap();
+    let called = Cell::new(false);
+    let denied = rt
+        .submit_agent_input("review", &session, evidence, None, true, || {
+            called.set(true);
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(denied.code, "blocked");
+    assert!(!called.get(), "blocked input reached its send closure");
+}
+
+#[test]
+fn ambiguous_approval_veto_is_not_replaced_by_a_later_approval_report() {
+    let rt = Runtime::new();
+    rt.call(
+        "agent.start",
+        json!({"name":"sticky","kind":"generic","argv":["/bin/sh","-c","sleep 60"]}),
+    )
+    .unwrap();
+    let at = Instant::now();
+    rt.agents.locked().get_mut("sticky").unwrap().approval_guard = Some(ApprovalGuard {
+        report_id: 11,
+        at,
+        screen_gen: 10,
+        screen: None,
+        generation: 0,
+        recognized: false,
+        ambiguous: true,
+    });
+    rt.call(
+        "agent.report",
+        json!({"agent":"sticky","state":"blocked","wait":{"kind":"approval"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        rt.agents.locked()["sticky"].approval_guard,
+        Some(ApprovalGuard {
+            report_id: 11,
+            at,
+            screen_gen: 10,
+            screen: None,
+            generation: 0,
+            recognized: false,
+            ambiguous: true,
+        })
+    );
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
 fn direct_sampling_retries_and_applies_the_queued_in_band_approval() {
     use std::{cell::Cell, sync::mpsc};
 
     let rt = Runtime::new();
-    let script = r#"stty -echo; echo '>'; read trigger
+    let script = r#"stty -echo; printf '> '; read trigger
 printf '\033]7501;{"token":"%s","seq":1,"state":"blocked","wait":{"kind":"approval"}}\007' "$SEYAL_AGENT_TOKEN"
 sleep 60"#;
     let agent = rt
@@ -153,7 +404,7 @@ fn one_osc_batch_preserves_completion_before_the_next_turn_starts() {
 fn an_approval_after_the_first_file_batch_is_still_applied() {
     let rt = Runtime::new();
     rt.call("agent.start", json!({
-        "name":"file-batch", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; echo '>'; sleep 60"],
+        "name":"file-batch", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"],
     })).unwrap();
     let (path, token) = rt.x_inner(|inner| {
         let per = &inner.per["file-batch"];
@@ -215,7 +466,7 @@ fn a_completion_uses_the_snapshot_captured_before_an_intervening_publication() {
         reply: None,
         via: "control",
     };
-    agent.record_report(report, true, false, None);
+    agent.record_report(report, true, false, None, None);
     let event = rt
         .reserve_report_completion(agent, &session, &intake)
         .unwrap();
@@ -269,6 +520,26 @@ fn a_correlated_failure_report_after_eof_reserves_a_failed_event() {
 
 #[test]
 fn a_prompt_wait_keeps_its_submission_while_report_batches_drain() {
+    let (result, stamp) = prompt_wait_report_batch(false);
+    assert_eq!(result["outcome"], "settled_after_activity");
+    assert_eq!(result["submission"], stamp);
+    assert_eq!(result["reply"]["text"], "complete");
+}
+
+#[test]
+fn a_prompt_wait_does_not_settle_while_an_approval_guard_remains() {
+    let (result, stamp) = prompt_wait_report_batch(true);
+    assert_eq!(
+        result["outcome"], "blocked",
+        "a later terminal report cannot settle a turn while its approval guard remains: {result}"
+    );
+    assert_eq!(result["state"], "blocked");
+    assert_eq!(result["timed_out"], false);
+    assert_eq!(result["submission"], stamp);
+    assert!(result.get("reply").is_none());
+}
+
+fn prompt_wait_report_batch(approval_first: bool) -> (Value, Value) {
     let rt = Runtime::new();
     let script = "stty -echo; while IFS= read -r input; do echo \"received:$input\"; done";
     let started = rt
@@ -314,13 +585,15 @@ fn a_prompt_wait_keeps_its_submission_while_report_batches_drain() {
     });
     let stamp = json!({"session":sid,"generation":generation});
     let mut batch = "bad report\n".repeat(63);
-    batch.push_str(
-        &json!({
+    let first_report = if approval_first {
+        json!({
             "token":token, "seq":1, "state":"blocked", "submission":stamp,
             "wait":{"kind":"approval"},
         })
-        .to_string(),
-    );
+    } else {
+        json!({"token":token, "seq":1, "state":"working", "submission":stamp})
+    };
+    batch.push_str(&first_report.to_string());
     batch.push('\n');
     batch.push_str(
         &json!({
@@ -331,22 +604,32 @@ fn a_prompt_wait_keeps_its_submission_while_report_batches_drain() {
     batch.push('\n');
     std::fs::write(path, batch).unwrap();
     let result = caller.join().unwrap().unwrap();
-    assert_eq!(result["outcome"], "settled_after_activity");
-    assert_eq!(result["submission"], stamp);
-    assert_eq!(result["reply"]["text"], "complete");
+    if approval_first {
+        let view = rt.call("agent.get", json!({"agent":"wait-batch"})).unwrap();
+        assert_eq!(view["lifecycle_state"], result["state"]);
+        assert_eq!(view["submission_settled"], false);
+        assert!(
+            rt.call(
+                "agent.prompt",
+                json!({"agent":"wait-batch", "text":"forbidden"})
+            )
+            .is_err()
+        );
+    }
     assert_eq!(
         screen_text(&session.snapshot().screen)
             .matches("received:one")
             .count(),
         1
     );
+    (result, stamp)
 }
 
 #[test]
 fn unreadable_report_file_preserves_a_known_backlog_until_recovery() {
     let rt = Runtime::new();
     let started = rt.call("agent.start", json!({
-        "name":"report-recovery", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; echo '>'; sleep 60"],
+        "name":"report-recovery", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"],
     })).unwrap();
     let sid = started["session"].as_str().unwrap();
     let session = rt.get(sid).unwrap();
@@ -393,6 +676,62 @@ fn unreadable_report_file_preserves_a_known_backlog_until_recovery() {
         )
         .unwrap();
     assert_eq!(result["satisfied"], true);
+}
+
+#[test]
+fn concurrent_waiters_observe_a_report_appended_mid_wait_without_pty_output() {
+    use std::io::Write;
+
+    let rt = Runtime::new();
+    let started = rt
+        .call(
+            "agent.start",
+            json!({
+                "name":"wait-report-live", "kind":"generic",
+                "argv":["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"],
+            }),
+        )
+        .unwrap();
+    let sid = started["session"].as_str().unwrap();
+    let (path, token) = rt.x_inner(|inner| {
+        let per = &inner.per["wait-report-live"];
+        (per.report_path.clone().unwrap(), per.token.clone())
+    });
+
+    let waiters = (0..3)
+        .map(|_| {
+            let rt = rt.clone();
+            std::thread::spawn(move || {
+                rt.call(
+                    "agent.wait",
+                    json!({
+                        "agents":["wait-report-live"], "until":["blocked"],
+                        "timeout_ms":4000,
+                    }),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    std::thread::sleep(Duration::from_millis(350));
+    let mut report = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    writeln!(
+        report,
+        "{}",
+        json!({"token":token,"seq":1,"state":"blocked","wait":{"kind":"approval"}})
+    )
+    .unwrap();
+
+    for waiter in waiters {
+        let result = waiter.join().unwrap().unwrap();
+        assert_eq!(result["satisfied"], true, "{result}");
+        assert_eq!(result["agents"][0]["state"], "blocked", "{result}");
+        assert_eq!(result["agents"][0]["source"], "reported", "{result}");
+    }
+    assert_eq!(rt.x_session("wait-report-live").unwrap(), sid);
 }
 
 #[test]
@@ -547,7 +886,7 @@ fn something_other_than_a_private_file_in_the_report_files_place_never_holds_the
     ] {
         let rt = Runtime::new();
         let started = rt.call("agent.start", json!({
-            "name": name, "kind": "generic", "argv": ["/bin/sh", "-c", "stty -echo; echo '>'; sleep 60"],
+            "name": name, "kind": "generic", "argv": ["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"],
         })).unwrap();
         let sid = started["session"].as_str().unwrap().to_owned();
         let path = rt.x_inner(|i| i.per[name].report_path.clone().unwrap());

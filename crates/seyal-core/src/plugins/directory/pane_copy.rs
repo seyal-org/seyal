@@ -3,7 +3,7 @@
 use std::sync::atomic::AtomicBool;
 
 use super::*;
-use crate::platform::process::start_stamp;
+use crate::platform::process::start_identity;
 
 /// A `plugin.pane` program ready to run: its private copy, or `None` for an inline plugin that
 /// runs its approved argv with no copy, and the argv to start.
@@ -33,7 +33,7 @@ impl PaneCopy {
     /// Gives the copy to `session`, noting its program for a service that starts later.
     pub(crate) fn hand_to(self, session: &crate::session::Session) {
         if let Some(pid) = session.leader_pid().and_then(|p| u32::try_from(p).ok()) {
-            let stamp = start_stamp(pid).map_or(String::new(), |s| format!(" {s}"));
+            let stamp = start_identity(pid).map_or(String::new(), |(a, b)| format!(" {a} {b}"));
             let _ = std::fs::write(self.root.join(COPY_CHILD), format!("{pid}{stamp}"));
         }
         session.hold(Box::new(self));
@@ -62,10 +62,9 @@ fn running_child(root: &Path) -> Option<u32> {
     if !crate::platform::sys::exists(i32::try_from(pid).ok()?) {
         return None;
     }
-    match (
-        words.next().and_then(|w| w.parse::<u64>().ok()),
-        start_stamp(pid),
-    ) {
+    let mut number = || words.next()?.parse::<u64>().ok();
+    let noted = number().zip(number());
+    match (noted, start_identity(pid)) {
         (Some(noted), Some(now)) if noted != now => None,
         _ => Some(pid),
     }

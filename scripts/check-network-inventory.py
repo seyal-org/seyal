@@ -34,7 +34,7 @@ REQUIRED = ["id", "kind", "where", "finds", "purpose", "trigger", "default", "da
 
 SOCKET = re.compile(r"\b(TcpListener|TcpStream|UdpSocket|UnixListener|UnixStream)::(bind|connect\w*)\b")
 HTTP = re.compile(r"\b(ureq|reqwest|hyper|isahc|attohttpc|surf|curl)::")
-SPAWN = re.compile(r"\b(?:Command::new|\bC::new|childenv::command|CommandBuilder::new|gitsafe::command)\s*\(")
+SPAWN = re.compile(r"\b(?:Command::new|\bC::new|childenv::command|CommandBuilder::new|gitsafe::command|gitsafe::read_command_until)\s*\(")
 GITNET = re.compile(r'"(ls-remote|fetch|pull|push|clone)"')
 PROG = re.compile(r'"(?:/[a-z/]+/)?(curl|wget|scp|sftp|docker|podman|kubectl|osascript|xdg-open|caffeinate|rsync|rundll32)"|Ok\("(open)"\)')
 URL = re.compile(r"\b(https?)://(\[[0-9a-fA-F:]+\]|[A-Za-z0-9][A-Za-z0-9.-]*)")
@@ -90,7 +90,9 @@ def scan_text(text):
         out.add(f"http:{m[1]}")
     for m in SPAWN.finditer(text):
         arg = balanced(text, m.end())
-        if m[0].startswith("gitsafe"):
+        if m[0].startswith("gitsafe::read_command_until"):
+            out.add("spawn:git-Read")
+        elif m[0].startswith("gitsafe::command"):
             out.add("spawn:git-" + ("Publish" if "Publish" in arg else "Read"))
         else:
             out.add("spawn:" + norm(arg))
@@ -223,6 +225,7 @@ def self_test():
         "socket:UnixListener::bind", 'spawn:"a"'}
     assert scan_text('childenv::command(ssh::program()).x(); gitsafe::command(d, Profile::Publish); "fetch"') == {
         "spawn:ssh::program()", "spawn:git-Publish", "git-net:fetch"}
+    assert scan_text('gitsafe::read_command_until(dir, deadline_with_Publish);') == {"spawn:git-Read"}
     assert scan_text('// https://a.b\n"https://"') == set()
     assert test_only("crates/x/src/a/tests.rs") and test_only("crates/x/src/b_tests.rs")
     assert not test_only("crates/x/src/b.rs")

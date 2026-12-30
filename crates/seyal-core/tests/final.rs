@@ -298,6 +298,62 @@ fn marketplace_verifies_hashes_and_install_needs_approval() {
 }
 
 #[test]
+fn marketplace_selects_an_explicit_string_version() {
+    let (rt, d) = rt();
+    let entries: Vec<_> = ["2.0.0", "1.0.0"]
+        .into_iter()
+        .map(|version| {
+            let manifest = json!({
+                "name": "mp",
+                "version": version,
+                "hooks": [{"event": "job.finished", "argv": ["/usr/bin/true"]}]
+            });
+            let bytes = serde_json::to_vec(&manifest).unwrap();
+            let file = format!("{version}.json");
+            std::fs::write(d.join(&file), &bytes).unwrap();
+            json!({"name":"mp","version":version,"file":file,"sha256":sha(&bytes)})
+        })
+        .collect();
+    let bytes = serde_json::to_vec(&json!({"entries": entries})).unwrap();
+    let index = d.join("index.json");
+    std::fs::write(&index, &bytes).unwrap();
+    rt.call("market.index", json!({"path":index,"sha256":sha(&bytes)}))
+        .unwrap();
+
+    let staged = rt
+        .call("market.install", json!({"name":"mp","version":"1.0.0"}))
+        .unwrap();
+    assert_eq!(staged["version"], "1.0.0");
+    assert_eq!(staged["active"], false);
+    rt.call("plugin.remove", json!({"name":"mp"})).unwrap();
+
+    let missing = rt
+        .call("market.install", json!({"name":"mp","version":"0.0.1"}))
+        .unwrap_err();
+    assert_eq!(missing.code, "not_found");
+    assert!(missing.message.contains("0.0.1"));
+    assert_eq!(
+        code(rt.call("market.install", json!({"name":"mp","version":1}))),
+        "invalid_params"
+    );
+
+    let staged = rt.call("market.install", json!({"name":"mp"})).unwrap();
+    assert_eq!(staged["version"], "2.0.0");
+
+    let schema = rt
+        .call("api.schema", json!({"action":"market.install"}))
+        .unwrap();
+    let version = schema["methods"][0]["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["name"] == "version")
+        .unwrap();
+    assert_eq!(version["type"], "string");
+    assert_eq!(version["required"], false);
+}
+
+#[test]
 fn marketplace_refuses_manifest_paths_that_escape_the_index_directory() {
     let (rt, d) = rt();
     let m = br#"{"name":"mp","version":"1","hooks":[{"event":"x","argv":["/usr/bin/true"]}]}"#;

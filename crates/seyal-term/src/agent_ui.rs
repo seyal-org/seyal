@@ -179,6 +179,13 @@ pub(super) fn state_text(state: &str) -> &'static str {
 pub(super) struct Card {
     pub title: String,
     pub detail: String,
+    attention: Option<String>,
+}
+
+impl Card {
+    fn visible_detail(&self) -> &str {
+        self.attention.as_deref().unwrap_or(&self.detail)
+    }
 }
 
 fn status_text(status: &str, delivery: &str) -> &'static str {
@@ -193,6 +200,39 @@ fn status_text(status: &str, delivery: &str) -> &'static str {
     }
 }
 
+fn handover_detail(handover: &Value) -> &'static str {
+    let status = handover["status"].as_str().unwrap_or("");
+    if status == "child_finished_without_result" {
+        if handover["inferred"]["source"]
+            .as_str()
+            .is_some_and(|source| source != "unavailable")
+        {
+            "turn ended · reply inferred"
+        } else {
+            "turn ended · no report"
+        }
+    } else if status == "running" && handover["needs_attention"]["kind"] == "input_pending" {
+        "prompt still in the agent's input"
+    } else {
+        status_text(status, handover["delivery"].as_str().unwrap_or(""))
+    }
+}
+
+fn handover_attention(handover: &Value) -> Option<String> {
+    let status = handover["status"].as_str().unwrap_or("");
+    let attention = &handover["needs_attention"];
+    if matches!(status, "queued" | "running")
+        && matches!(
+            attention["kind"].as_str(),
+            Some("approval" | "rate_limited")
+        )
+        && let Some(reason) = attention["reason"].as_str()
+    {
+        return Some(format!("needs attention · {reason}"));
+    }
+    None
+}
+
 /// Cards for handovers still in flight, and for finished ones for a short while.
 pub(super) fn cards(handovers: &Value) -> Vec<Card> {
     let mut out: Vec<Card> = handovers
@@ -201,21 +241,24 @@ pub(super) fn cards(handovers: &Value) -> Vec<Card> {
         .flatten()
         .filter(|h| match h["status"].as_str() {
             Some("queued" | "running") => true,
-            Some(_) => h["age_ms"].as_u64().unwrap_or(u64::MAX) < 30_000,
+            Some(_) => {
+                h["outcome_age_ms"]
+                    .as_u64()
+                    .or_else(|| h["age_ms"].as_u64())
+                    .unwrap_or(u64::MAX)
+                    < 30_000
+            }
             None => false,
         })
         .map(|h| Card {
+            attention: handover_attention(h),
             title: format!(
                 "{} → {}  ·  {}",
                 h["from"].as_str().unwrap_or("?"),
                 h["to"].as_str().unwrap_or("?"),
                 h["summary"].as_str().unwrap_or("")
             ),
-            detail: status_text(
-                h["status"].as_str().unwrap_or(""),
-                h["delivery"].as_str().unwrap_or(""),
-            )
-            .to_owned(),
+            detail: handover_detail(h).to_owned(),
         })
         .collect();
     out.truncate(3);
@@ -251,7 +294,7 @@ pub(super) fn draw_cards(
         label(
             scene,
             [x + 12.0, y + 21.0, w - 24.0, 15.0],
-            &card.detail,
+            card.visible_detail(),
             11.0,
             super::tokens::text_secondary(colors.dark),
             false,
@@ -263,6 +306,25 @@ pub(super) fn draw_cards(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handover_cards_show_the_reason_a_person_is_needed() {
+        let handovers = json!([
+            {"status": "queued", "needs_attention": {"kind": "approval", "reason": "Trust this folder?"}},
+            {"status": "running", "delivery": "delivered", "needs_attention": {
+                "kind": "rate_limited", "reason": "You’ve hit your usage limit. Try again at 9:30 PM."
+            }},
+        ]);
+        let cards = cards(&handovers);
+        assert_eq!(
+            cards[0].visible_detail(),
+            "needs attention · Trust this folder?"
+        );
+        assert_eq!(
+            cards[1].visible_detail(),
+            "needs attention · You’ve hit your usage limit. Try again at 9:30 PM."
+        );
+    }
 
     #[test]
     fn a_handover_is_sent_by_the_agent_in_front() {
@@ -286,6 +348,35 @@ mod tests {
         assert_eq!(c[0].title, "a → b  ·  review");
         assert_eq!(c[0].detail, "delivered · working");
         assert_eq!(c[1].detail, "result received");
+    }
+
+    #[test]
+    fn a_recent_handover_outcome_names_the_reply_without_using_its_task_age() {
+        let handovers = json!([
+            {"status":"child_finished_without_result", "age_ms":65_000, "outcome_age_ms":500,
+                "inferred":{"source":"hook"}},
+            {"status":"child_finished_without_result", "age_ms":66_000, "outcome_age_ms":600,
+                "inferred":{"source":"unavailable"}},
+            {"status":"child_finished_without_result", "age_ms":70_000, "outcome_age_ms":31_000},
+            {"status":"running", "age_ms":70_000, "delivery":"delivered"},
+        ]);
+        let cards = cards(&handovers);
+        assert_eq!(cards.len(), 3);
+        assert_eq!(cards[0].detail, "turn ended · reply inferred");
+        assert_eq!(cards[1].detail, "turn ended · no report");
+        assert_eq!(cards[2].detail, "delivered · working");
+    }
+
+    #[test]
+    fn a_delivered_prompt_left_in_the_input_is_not_shown_as_working() {
+        let handovers = json!([{
+            "from": "lead", "to": "worker", "status": "running", "delivery": "delivered",
+            "needs_attention": {"kind": "input_pending"}
+        }]);
+        assert_eq!(
+            cards(&handovers)[0].detail,
+            "prompt still in the agent's input"
+        );
     }
 
     #[test]

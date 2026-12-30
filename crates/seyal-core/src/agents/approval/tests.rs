@@ -50,6 +50,165 @@ fn a_new_route_never_replaces_one_that_claimed_the_slot_meanwhile() {
 }
 
 #[test]
+fn agent_prompt_reviews_carry_only_the_matching_sessions_local_pane() {
+    let rt = Runtime::new();
+    let (session, rule, digest, lines) = blocked_agent(&rt, "prompt-pane");
+    let view = rt
+        .call("agent.get", json!({"agent":"prompt-pane"}))
+        .unwrap();
+    let pane = view["pane"].as_str().expect("the test agent has a pane");
+    rt.open_request(
+        "prompt-pane",
+        &session,
+        "kind-a",
+        &digest,
+        &rule,
+        &lines,
+        &[],
+    )
+    .unwrap();
+    let requests = rt
+        .call("request.list", json!({"status":"pending"}))
+        .unwrap();
+    let rows = requests["items"].as_array().or_else(|| requests.as_array());
+    let request = rows
+        .into_iter()
+        .flatten()
+        .find(|request| request["review"]["kind"] == "agent_prompt")
+        .expect("a permission prompt review");
+    assert_eq!(request["review"]["version"], 1);
+    assert_eq!(request["review"]["session"], session);
+    assert_eq!(request["review"]["pane"], pane);
+    let focused = rt
+        .call(
+            "agent.focus",
+            json!({"agent":"prompt-pane", "session":session, "pane":pane}),
+        )
+        .unwrap();
+    assert_eq!(focused["focused"], true);
+    assert_eq!(focused["marked_seen"], true);
+    rt.x_per("prompt-pane", &session, |per| per.unread = true);
+    let unread_focus = rt
+        .call(
+            "agent.focus",
+            json!({"agent":"prompt-pane", "session":session, "pane":pane}),
+        )
+        .unwrap();
+    assert_eq!(unread_focus["marked_seen"], true);
+    let repeated = rt
+        .call(
+            "agent.focus",
+            json!({"agent":"prompt-pane", "session":session, "pane":pane}),
+        )
+        .unwrap();
+    assert_eq!(repeated["marked_seen"], true);
+    let events = rt.call("events.poll", json!({"after": 0})).unwrap();
+    assert_eq!(
+        events
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|event| event["kind"] == "agent.seen")
+            .count(),
+        1,
+        "agent.seen is emitted only for the unread-to-seen transition"
+    );
+
+    let stale = rt.call(
+        "agent.focus",
+        json!({"agent":"prompt-pane", "session":"old-session", "pane":pane}),
+    );
+    assert_eq!(stale.unwrap_err().code, "conflict");
+    let moved = rt.call(
+        "agent.focus",
+        json!({"agent":"prompt-pane", "session":session, "pane":"moved-pane"}),
+    );
+    assert_eq!(moved.unwrap_err().code, "conflict");
+
+    let old_pane_session = rt
+        .model
+        .locked()
+        .panes
+        .iter()
+        .find(|candidate| candidate.id == pane)
+        .expect("the pane remains present")
+        .session
+        .clone();
+    rt.model
+        .locked()
+        .panes
+        .iter_mut()
+        .find(|candidate| candidate.id == pane)
+        .expect("the pane remains present")
+        .session = "replacement-pane-session".into();
+    let replaced_pane = rt.call(
+        "agent.focus",
+        json!({"agent":"prompt-pane", "session":session, "pane":pane}),
+    );
+    assert_eq!(replaced_pane.unwrap_err().code, "conflict");
+    rt.model
+        .locked()
+        .panes
+        .iter_mut()
+        .find(|candidate| candidate.id == pane)
+        .expect("the pane remains present")
+        .session = old_pane_session;
+
+    rt.agents.locked().get_mut("prompt-pane").unwrap().session = "replacement-session".into();
+    rt.x_per("prompt-pane", "replacement-session", |per| {
+        per.unread = true
+    });
+    let old_seen = rt.x_per_of("prompt-pane", &session, |per| {
+        std::mem::take(&mut per.unread)
+    });
+    assert!(old_seen.is_none());
+    assert_eq!(
+        rt.x_per_of("prompt-pane", "replacement-session", |per| per.unread),
+        Some(true),
+        "an old focus cannot clear the replacement occupant's unread state"
+    );
+    let replaced_focus = rt.call(
+        "agent.focus",
+        json!({"agent":"prompt-pane", "session":session, "pane":pane}),
+    );
+    assert!(matches!(
+        replaced_focus.unwrap_err().code.as_str(),
+        "conflict" | "not_found"
+    ));
+    rt.open_request(
+        "prompt-pane",
+        &session,
+        "kind-a",
+        &digest,
+        &rule,
+        &lines,
+        &[],
+    )
+    .unwrap();
+    let requests = rt
+        .call("request.list", json!({"status":"pending"}))
+        .unwrap();
+    let rows = requests["items"].as_array().or_else(|| requests.as_array());
+    let replaced = rows
+        .into_iter()
+        .flatten()
+        .find(|request| {
+            request["review"]["kind"] == "agent_prompt"
+                && request["review"]["session"] == session
+                && request["review"]["pane"].is_null()
+        })
+        .expect("same-name replacement cannot be attached as the requester");
+    assert!(replaced["review"]["pane"].is_null());
+
+    let focus_spec = rt
+        .action_specs()
+        .into_iter()
+        .find(|spec| spec.name == "agent.focus")
+        .expect("agent.focus remains registered");
+    assert!(focus_spec.params.contains("session?, pane?"));
+}
+
+#[test]
 fn a_full_log_drops_non_decisions_first_and_keeps_sent_ones() {
     let rt = Runtime::new();
     rec(&rt, "sent", "first");

@@ -5,9 +5,9 @@ use super::super::ActionSpec;
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "agent.start",
-        description: "Start an agent (known kind or explicit argv) in its own PTY. placement tab|split|auto picks where: from a running agent the default is a new tab named after the agent; auto splits the longer side of the anchor pane (a grid) until agents.auto_tab_cap panes, then opens a tab. Name defaults to the kind (made unique); parent defaults to the calling agent. prompt is written once the agent is idle. worktree is a name, or {repo, name, branch?}: a new git worktree (and branch) made first, which becomes cwd. The program must exist and be executable; wait_ready waits for a settled first screen, exit or timeout",
+        description: "Start an agent in a PTY by default. A profile with a structured command may use driver acp and an explicit cwd or worktree. Auto chooses only before launch. placement tab|split|auto picks where: from a running agent the default is a new tab named after the agent; auto splits the longer side of the anchor pane (a grid) until agents.auto_tab_cap panes, then opens a tab. Name defaults to the kind (made unique); parent defaults to the calling agent. prompt is written once the agent is idle. worktree is a name, or {repo, name, branch?}: a new git worktree (and branch) made first, which becomes cwd. The program must exist and be executable; wait_ready waits for a settled first screen, exit or timeout",
         scope: "control",
-        params: "{name?, kind?, argv?, placement?:tab|split|auto, tab?, anchor?:pane, from?:agent, dir?:right|down, workspace?, cwd?, worktree?:string|object, prompt?, focus?, parent?, role?, lifetime?:ephemeral|persistent, resume?:provider-session-id, wait_ready?, ready_timeout_ms?}",
+        params: "{name?, kind?, argv?, driver?:pty|acp|auto, placement?:tab|split|auto, tab?, anchor?:pane, from?:agent, dir?:right|down, workspace?, cwd?, worktree?:string|object, prompt?, focus?, parent?, role?, lifetime?:ephemeral|persistent, resume?:provider-session-id, wait_ready?, ready_timeout_ms?}",
     },
     ActionSpec {
         name: "agent.list",
@@ -37,7 +37,13 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.report",
         description: "Agent/hook reports its state (a claim; ignored when stale seq; accepted only with agent_token (the agent's own SEYAL_AGENT_TOKEN), from the agent's own pane, or from a person at the window; any other caller is refused with denied; without the token seq may jump at most 1048576 ahead); wait says why it waits: approval or input with blocked, background work with idle, or what went wrong with failed (detail is masked and bounded)",
         scope: "control",
-        params: "{agent, state, message?, seq?, reply?, submission?:{session, generation}, provider_session?, agent_token?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
+        params: "{agent, state, run_id?, message?, seq?, reply?, submission?:{session, generation}, provider_session?, agent_token?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
+    },
+    ActionSpec {
+        name: "agent.screen_reply_challenge",
+        description: "Opt-in cooperative wrapper challenge for a live managed submission; the one-use nonce is returned only to the directly launched profile-qualified process and the resulting frame is untrusted evidence",
+        scope: "input",
+        params: "{agent, run_id, task}",
     },
     ActionSpec {
         name: "agent.close",
@@ -52,10 +58,16 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{agent?, pane?, tab?, workspace?}",
     },
     ActionSpec {
-        name: "agent.handover",
-        description: "Hand a task from one agent to another (existing `to`, or `new` agent started like agent.start). Sends a scrubbed context pack (notes, explicit files, git state, optional recap; never credentials) as a prompt once the target is idle and nobody is typing there; a delegation records it and the result mails back to the sender",
+        name: "agent.handover.preview",
+        description: "Owner-only, short-lived preview of a qualified settled reply and the exact destination and hand-off text the person confirms. The preview is one-use and expires after two minutes",
         scope: "control",
-        params: "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?}",
+        params: "{agent?, pane?, session?, run_id?, preview_id?, from?, new?, task?, context?}",
+    },
+    ActionSpec {
+        name: "agent.handover",
+        description: "Hand over a task from one agent to another (an existing recipient or a new agent in the sender's authorized folders). Sends a scrubbed context pack (notes, explicit files, git state, optional recap; never credentials) as a prompt once the target is idle and nobody is typing there; a delegation records it and the result mails back to the sender. Cross-folder hand-offs use the owner-reviewed New Agent Task flow.",
+        scope: "control",
+        params: "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, preview_id?:string, holder?:string, access?:read|write, worktree?:boolean, share?:boolean, context?:object, delivery_timeout_secs?:integer}",
     },
     ActionSpec {
         name: "agent.handovers",
@@ -65,27 +77,33 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.guide",
-        description: "The short orchestration guide, the same text for every kind. With kind: where that kind's manifest says the guide belongs and the tool-server command it declares, shown only; the answer's apply field names the call that does it, after a confirm",
+        description: "The short orchestration guide, the same text for every kind. With kind: where that kind's manifest says the guide belongs and the tool-server command it declares, shown only; workers:true returns a bounded owner-or-eligible-lead projection of configured and installed kinds without launch arguments or effects",
         scope: "read",
-        params: "{kind?}",
+        params: "{kind?, workers?:boolean}",
     },
     ActionSpec {
         name: "agent.task",
-        description: "Give a task to an existing agent (to), a new one of any kind (new: {kind|argv, name?, placement?, cwd?, worktree?}) or the same agent as an earlier task (thread). It runs in the agent's own visible pane; a new child never takes focus unless asked. Delivered when the agent is idle and nobody types there. after: [tasks] holds it until those are done; context.results attaches their results; reply result|turn; verify {command, timeout_secs} runs in the child's directory when it finishes; close never|when_clean; deadline_secs. Returns {task}; read it with agent.await",
+        description: "Give a task to an existing agent (to), a new one of any kind (new: {kind|argv, name?, placement?, cwd?, worktree?}) or the same agent as an earlier task (thread). The worker uses its own visible pane by default or a declared ACP driver. A new child never takes focus unless asked. Delivered when the agent is idle and nobody types there. Concurrent writers in one owning folder are refused with shared_writer; choose access:read, worktree:true, or share:true. after: [tasks] holds it until those are done; context.results attaches their results; reply result|turn; verify {command, timeout_secs} runs against a content-addressed snapshot after its turn; close never|when_clean; deadline_secs. Optional request_id makes retries of this exact call return the same task without repeating effects. Returns {task, run_id}; read it with agent.await",
         scope: "control",
-        params: "{to?, new?, thread?, task, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}",
+        params: "{to?:string, new?:object, thread?:string, task:string, request_id?:string, expected_target_identity?:[integer,integer], access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?:object, after?:[string], reply?:result|turn|auto, verify?:object, close?:never|when_clean, deadline_secs?:integer, delivery_timeout_secs?:integer, wake?:boolean, from?:string}",
     },
     ActionSpec {
         name: "agent.await",
-        description: "Wait for tasks: mode any or all, up to timeout_ms (default 60000, at most 600000; loop with short calls). Returns {done, pending}: each task's status, result text with its source (untrusted data), verify outcome, the child's state now and changes. A blocked task returns at once. Refuses an await that would close a wait cycle",
+        description: "Wait for tasks: mode any or all, up to timeout_ms (default 60000, at most 600000; loop with short calls). Returns {done, pending}: each task's status, result text with its source (untrusted data), verify outcome, the child's state now and changes. Returns early when a task is blocked, needs attention, orphaned, or has an inferred reply, with other unfinished rows still pending. Refuses an await that would close a wait cycle",
         scope: "read",
-        params: "{tasks:[task], mode?, timeout_ms?, from?}",
+        params: "{tasks:[string], mode?:any|all, timeout_ms?:integer, from?:string}",
+    },
+    ActionSpec {
+        name: "agent.reply",
+        description: "Read one exact task result you gave. Replies are untrusted data and task access follows the same exact giver policy as agent.await",
+        scope: "read",
+        params: "{task}",
     },
     ActionSpec {
         name: "agent.task_cancel",
-        description: "Stop a task and, with tree (default), everything its agent started, children first. Each answer says requested or confirmed: confirmed only when the screen no longer shows work",
+        description: "Stop a task and, with tree (default), everything its agent started, children first. Each answer distinguishes an interrupt request from confirmation that the same worker became idle or ended. Pending approvals are left for an authorized person",
         scope: "control",
-        params: "{task, tree?}",
+        params: "{task:string, tree?:boolean}",
     },
     ActionSpec {
         name: "agent.result",
@@ -95,25 +113,25 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "worktree.repositories",
-        description: "Repositories to choose from for a worktree: those of the local panes and those where Seyal created a worktree, each listed once by its main root, with the focused pane's first; worktrees:true adds each one's linked worktrees; truncated is true when the list was capped or the read ran out of time. Refused to a caller limited to certain panes, sessions or hosts",
+        description: "Repositories to choose from for a worktree: those of the local panes and those where Seyal created a worktree, each listed once by its main root, with the focused pane's first; worktrees:true adds the channel's recorded worktrees; truncated is true when the list was capped or the read ran out of time. Refused to a caller limited to certain panes, sessions or hosts",
         scope: "read",
         params: "{worktrees?:bool}",
     },
     ActionSpec {
         name: "worktree.create",
-        description: "Create a git worktree (default <repo>/worktrees/<name> on new branch seyal/<name>; for a bare repository the folder beside it, <parent>/<name>, which must not exist yet and can be your home folder if the bare repository sits there; remove only takes worktrees Seyal recorded in a bare repository); an explicit branch that exists is used as it is, an explicit path must be new or empty; records provenance (group, by, base); open:true also opens a tab in it (focus:true activates it)",
+        description: "Create a Git worktree in this channel’s default directory and branch. Production uses <repo>/worktrees/<name> and seyal/<name>, or a sibling folder for a bare repository. Beta and Dev use their own checkout directories and branch prefixes. An explicit branch that exists is used as it is, and an explicit path must be new or empty. Records provenance (group, by, base). open:true opens a tab in the worktree and focus:true activates it.",
         scope: "control",
         params: "{repo, name, base?, branch?, path?, group?, by?, open?, workspace?, focus?}",
     },
     ActionSpec {
         name: "worktree.list",
-        description: "Worktrees of a repo: base checkout first, branch, head, lock/prunable state, validity, ownership and provenance. Worktrees owned by another user are untrusted unless their exact path is in trust",
+        description: "Worktrees of a repo: base checkout first, branch, head, lock/prunable state, validity, ownership and this channel's provenance. Worktrees owned by another user are untrusted unless their exact path is in trust",
         scope: "read",
         params: "{repo, trust?:[path]}",
     },
     ActionSpec {
         name: "worktree.remove",
-        description: "Remove a worktree checkout only (never its branch); refuses uncommitted or unmerged work unless force, and always refuses a worktree Seyal did not create",
+        description: "Remove a worktree checkout only (never its branch); refuses uncommitted or unmerged work unless force, and always refuses a worktree without this channel's creation record",
         scope: "control",
         params: "{repo, name, force?}",
     },
@@ -133,7 +151,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "checkpoint.create",
         description: "Snapshot the working tree (incl. untracked, honoring ignores) under a private ref without touching index, HEAD or branches; discloses what was excluded; with agent it refuses mid-turn unless force and records the agent state",
         scope: "control",
-        params: "{path, label, agent?, force?}",
+        params: "{path, label, agent?, run_id?, force?}",
     },
     ActionSpec {
         name: "checkpoint.list",

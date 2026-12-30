@@ -4,8 +4,9 @@
 > `stop`), the list of what would be lost comes from `session.running`, and the one-time notice
 > is recorded by `notice.claim` in the state directory (no `app.on_close`, `app.quit_impact` or
 > `app.background_notice_secs`). Cmd+Q and the window close button use that setting. The running
-> list skips background commands matched by `activity.ignore`. An empty list makes Cmd+Q stop the
-> service under `ask`. Use `keep` to leave work running when quitting. The palette’s
+> confirmation checks include background commands matched by `activity.ignore`. An empty list
+> makes Cmd+Q leave the service running quietly under `ask`. If the running state cannot be read,
+> the window asks for explicit stop confirmation. Use `keep` to leave work running when quitting. The palette’s
 > **Quit Seyal and End All Shells** runs `core.stop` after confirmation even when the running list is empty.
 > (**Not in release 2026.12.16**) Stopping the service withdraws every waiting agent request
 > (`requests_withdrawn` in the `core.stop` answer).

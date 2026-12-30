@@ -266,25 +266,9 @@ fn record_first_screens_of_installed_harnesses() {
 
 // ---------------------------------------------------------------- AGT-015 recorded screens
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/screens")
-        .join(name)
-}
-
-fn show_file(r: &Arc<Runtime>, agent: &str, kind: &str, file: &Path, wrap: bool) {
-    let script = if wrap {
-        // a launcher in front: banner lines and a gutter on every line, as a container or VM
-        // wrapper would draw them
-        format!(
-            "echo '[wrapper] starting sandbox...'; sed 's/^/| /' '{}'; sleep 60",
-            file.display()
-        )
-    } else {
-        format!("cat '{}'; sleep 60", file.display())
-    };
-    start(r, agent, kind, &script);
-}
+#[path = "agents_finish/screen_fixtures.rs"]
+mod screen_fixtures;
+use screen_fixtures::{fixture, show_file};
 
 #[test]
 fn recorded_harness_screens_are_classified_without_guessing() {
@@ -1246,7 +1230,7 @@ fn start_validates_the_program_and_can_wait_for_a_settled_screen() {
         &r,
         "agent.start",
         json!({"name": "slow", "kind": "x", "wait_ready": true, "ready_timeout_ms": 10000,
-        "argv": ["sh", "-c", "sleep 0.5; echo BANNER; echo ' >'; sleep 60"]}),
+        "argv": ["sh", "-c", "sleep 0.5; echo BANNER; printf ' >'; sleep 60"]}),
     );
     assert_eq!(v["ready"]["ready"], true, "{v}");
     assert_eq!(v["ready"]["reason"], "settled");
@@ -1283,7 +1267,7 @@ fn prompt_wait_reports_observed_outcomes_and_wait_matches_immediately() {
         &r,
         "pw",
         "x",
-        "echo ready; while read l; do clear; echo 'working (esc to interrupt)'; sleep 1.2; clear; echo done-with:$l; echo ' >'; done",
+        "echo ready; while read l; do clear; echo 'working (esc to interrupt)'; sleep 1.2; clear; echo done-with:$l; printf ' >'; done",
     );
     wait_text(&r, "pw", "ready");
     let v = ok(
@@ -1372,7 +1356,11 @@ fn worktree_list_reports_validity_ownership_and_provenance() {
             one["valid"].clone(),
             one["owner_trusted"].clone()
         ),
-        (json!("seyal/one"), json!(true), json!(true))
+        (
+            json!(format!("{}/one", seyal_client::channel::DIR)),
+            json!(true),
+            json!(true)
+        )
     );
     assert_eq!(one["provenance"]["group"], "batch-1");
     assert_eq!(one["provenance"]["by"], "alice");
@@ -1527,8 +1515,9 @@ fn worktree_remove_takes_only_the_checkout_and_needs_force_for_work() {
     );
     assert_eq!(rm["branch_kept"], true);
     assert!(!p.exists());
+    let branch = format!("{}/rm1", seyal_client::channel::DIR);
     assert!(
-        git(&d, &["branch", "--list", "seyal/rm1"]).contains("seyal/rm1"),
+        git(&d, &["branch", "--list", &branch]).contains(&branch),
         "branch never deleted automatically"
     );
     assert_eq!(
@@ -1543,11 +1532,11 @@ fn worktree_remove_takes_only_the_checkout_and_needs_force_for_work() {
 fn worktree_remove_refuses_a_worktree_seyal_did_not_create() {
     let r = rt();
     let d = repo("wmine", &[("a.txt", "1\n")]);
+    let p = common::channel_worktree(&d, "mine");
     git(
         &d,
-        &["worktree", "add", "-q", "-b", "mine", "worktrees/mine"],
+        &["worktree", "add", "-q", "-b", "mine", p.to_str().unwrap()],
     );
-    let p = d.join("worktrees/mine");
     for force in [false, true] {
         let asked = json!({"repo": d, "name": "mine", "force": force});
         assert_eq!(code(&r, "worktree.remove", asked), "not_made_by_seyal");
@@ -1719,7 +1708,7 @@ fn checkpoints_disclose_exclusions_and_leave_head_and_index_alone() {
             "ls-tree",
             "-r",
             "--name-only",
-            &format!("refs/seyal/cp/{id}"),
+            &common::channel_ref(format_args!("cp/{id}")),
         ],
     );
     assert!(
@@ -1743,7 +1732,7 @@ fn checkpoint_turn_boundary_and_automatic_checkpoints() {
         "tb",
         "x",
         &format!(
-            "cd '{}' && echo 'esc to interrupt'; echo w > made.txt; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\\033[2J\\033[Hfinished\\n> \n'; sleep 60",
+            "cd '{}' && echo 'esc to interrupt'; echo w > made.txt; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\\033[2J\\033[Hfinished\\n> '; sleep 60",
             d.display(),
             go.display()
         ),
@@ -1777,7 +1766,12 @@ fn checkpoint_turn_boundary_and_automatic_checkpoints() {
     });
     let msg = git(
         &d,
-        &["log", "-1", "--format=%B", &format!("refs/seyal/cp/{id}")],
+        &[
+            "log",
+            "-1",
+            "--format=%B",
+            &common::channel_ref(format_args!("cp/{id}")),
+        ],
     );
     assert!(
         msg.contains("\"agent\":\"tb\"") && msg.contains("observed"),
@@ -1789,7 +1783,7 @@ fn checkpoint_turn_boundary_and_automatic_checkpoints() {
             "ls-tree",
             "-r",
             "--name-only",
-            &format!("refs/seyal/cp/{id}"),
+            &common::channel_ref(format_args!("cp/{id}")),
         ],
     );
     assert!(tree.contains("made.txt"));
@@ -1999,3 +1993,8 @@ fn fan_holds_a_live_slot_after_an_uncorrelated_done() {
     );
     assert_eq!(status(), "started");
 }
+
+#[path = "agents_finish/resolver.rs"]
+mod resolver;
+#[path = "agents_finish/run_identity.rs"]
+mod run_identity;

@@ -1,0 +1,6 @@
+# Sourced by the ssh stand-in: what this scene's pane prints.
+printf '%s\r\n' "deploy@web:~$ tail -f /var/log/web/access.log" \
+  "10.0.8.4 GET /health 200" \
+  "10.0.8.4 GET /health 200" \
+  "client_loop: send disconnect: Broken pipe"
+exit 255
