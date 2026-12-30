@@ -415,17 +415,20 @@ impl App {
         // An unfocused pane's cursor: a hollow cell, as the focused pane's would be if it lost
         // the focus. Drawn over the text in the chrome layer, so it costs no cell instance.
         let mut hollow_cursors: Vec<([f32; 4], [f32; 4], bool)> = Vec::new();
+        let mut unthemed = Vec::new();
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
             };
-            if !self.themed_sessions.contains(&view.session)
-                && self.set_session_theme(
+            if !self.themed_sessions.contains(&view.session) {
+                if self.set_session_theme(
                     &view.session,
                     (!self.shell_palette).then(|| self.current_theme.clone()),
-                )
-            {
-                self.themed_sessions.insert(view.session.clone());
+                ) {
+                    self.themed_sessions.insert(view.session.clone());
+                } else {
+                    unthemed.push(view.session.clone());
+                }
             }
             let snap = ScreenSnap { screen, generation };
             gs.push((view.session.clone(), snap.generation));
@@ -659,6 +662,9 @@ impl App {
                     view.floating,
                 ));
             }
+        }
+        for session in unthemed {
+            self.session_theme_failed(&session);
         }
         self.draw_focus_ring(&mut underlay, focused_card, colors);
         if let Some(cursor) = s.cursor.filter(|_| self.overlay == Overlay::None) {
