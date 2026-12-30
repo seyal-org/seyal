@@ -65,6 +65,34 @@ As the code changes, each comment says where its lines are now:
 
 A comment can also be **Resolved** (**Resolved by an agent** when an agent did it) and shows the agent it was **Sent to**. Comments are kept across restarts.
 
+### Add a note to the comments
+
+**Not in release 2026.12.16.** The send form has an optional **Message** box. What you type there goes to the agent once, ahead of the comments. It is limited to 2,000 characters; if the note leaves no room for any comment in one prompt, the form stays open and says so under the box.
+
+### Let the agent mark what it fixed
+
+**Not in release 2026.12.16.** The message also asks the agent to run one Seyal command when it has fixed a comment. An agent can only mark comments that were sent to its own run, and not ones you have edited since; you can always resolve, reopen or edit them yourself. A marked comment reads **Resolved by an agent**. Agents reached over the structured agent protocol, and agents in panes on another machine or in a cluster, are not asked. An agent that cannot run the command says so and carries on, so check the list rather than rely on it.
+
+A comment on removed lines whose diff base has since moved (you committed, or switched between **All** and **Since sent**) has no line to sit on. It stays in the list, labelled **Made on an earlier version**, and you can still edit and send it.
+
+### See only what changed since you sent
+
+**Not in release 2026.12.16.** After you send comments, the Changes header offers **All** and **Since sent**. **Since sent** shows only what changed after that send, which is mostly the agent's turn, including edits made by anyone else in the checkout. You can comment and undo in this view too. It is kept across restarts, one starting point per checkout, replaced by your next send. When nothing has changed it says **Nothing changed since you sent**.
+
+### Review in the wide view
+
+**Not in release 2026.12.16.** Press **Wide** above the diff, press **W** in the line cursor, or choose **Review Changes** in the command palette. The view opens over the terminal panes and the right panel. Your panes keep running and keep their sizes, and while the view is open nothing you type, paste or compose goes to a terminal. Press **Esc** or the close button to leave.
+
+It lists the changed files (and files that only have comments) and shows each comment in full under its lines. **Unified** shows one column; **Split** shows the old lines beside the new ones and needs a wide window. **Send…** works as in the panel. In a narrow window the file list gives way to **‹** and **›** buttons.
+
+With the keyboard: **Up** and **Down** move the line cursor (**Shift** extends), **Left** and **Right** pick a side in Split, **Return** comments, **E** edits, **Space** resolves or reopens, **Delete** twice deletes, **L** goes to the next comment, **[** and **]** change file, **S** sends, **U** switches Unified and Split, **V** switches All and Since sent, **R** undoes the change under the cursor.
+
+### Undo one change
+
+**Not in release 2026.12.16.** Point at a `@@` line and click **Undo**, or press **R** in the line cursor or wide view. Seyal asks first, with **Cancel** focused, and names the file and lines. Only the working file changes: the commit history, the staged changes and branches stay as they are. A safety checkpoint is taken first, and the footer offers **Undo** to put the change back. If an agent is working in the checkout, Seyal asks a second time and names it.
+
+Undo is offered only for a modified file. It is refused, and nothing changes, when the file has changed since the diff was read, for binary files and symbolic links, for files git converts when storing them (line-ending settings or filter attributes), and for similar cases where the change cannot be reversed exactly. Added, deleted, renamed and mode-changed files cannot be undone this way; use git or a checkpoint. Scripts use `changes.revert_hunk`, which a person with full access can call; the default agent (MCP) profile cannot.
+
 You cannot comment on a diff cut short beyond the lines shown, in the view of one agent's repositories, or on the recorded changes of a retained run. With agent features off (`agents.mode`), comments are off and the panel says so when you try. With the Review pack off, Changes is unavailable.
 
 ## Checkpoint work in progress
