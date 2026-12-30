@@ -398,7 +398,14 @@ impl Runtime {
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
         let input_echo = turn.is_echo(&text);
-        let (mut raw_observed, mut rule, screen_wait, mut detail, composer) = if input_echo {
+        let wait::ScreenObservation {
+            state: mut raw_observed,
+            mut rule,
+            wait: screen_wait,
+            mut detail,
+            composer,
+            own_idle,
+        } = if input_echo {
             let composer = self.x_inner(|inner| {
                 inner
                     .manifest
@@ -410,7 +417,14 @@ impl Runtime {
                         block: None,
                     })
             });
-            (State::Unknown, None, None, None, composer)
+            wait::ScreenObservation {
+                state: State::Unknown,
+                rule: None,
+                wait: None,
+                detail: None,
+                composer,
+                own_idle: None,
+            }
         } else {
             self.observe_agent_live_screen_cached(
                 name,
@@ -654,6 +668,7 @@ impl Runtime {
             screen: &snap.screen,
             generation: snap.generation,
             output_at: snap.output_at,
+            observed: live_observed,
         };
         let native_cancel = !snap.output_ended
             && approval_guard.is_some_and(|guard| {
@@ -664,16 +679,14 @@ impl Runtime {
                     guard,
                     &approval_screen,
                     generation,
-                    live_observed,
                 )
             });
-        let native_background = screen_wait == Some(crate::agent::WaitKind::Background)
-            && report
-                .as_ref()
-                .is_some_and(|report| report.state == State::Idle);
-        let pane_terminal = live_observed == State::Idle
+        let pane_terminal = matches!(live_observed, State::Idle | State::Failed)
             && !snap.output_ended
             && approval_guard.is_some_and(|guard| {
+                let own_idle = own_idle.as_ref().is_some_and(|marker| {
+                    self.x_inner(|inner| &inner.manifest.active_marker == marker)
+                });
                 approval_release::pane_approval_finished(
                     guard,
                     report.as_ref(),
@@ -681,7 +694,7 @@ impl Runtime {
                     generation,
                     now,
                     lim,
-                    native_background,
+                    own_idle,
                 )
             });
         let approval_answered = explicit_terminal
@@ -732,21 +745,24 @@ impl Runtime {
                 (action_state, action_source) = (st, src);
                 wait = None;
             }
-            if native_cancel || pane_terminal {
-                ag.reported_work = None;
-                ag.awaiting_reported_idle = false;
-                if pane_terminal && (background_report || native_background) {
-                    (action_state, action_source) = (State::Idle, Source::Reported);
+            let native_turn_ended = (explicit_terminal || pane_terminal) && !turn.submitted_by_core;
+            if native_cancel || pane_terminal || native_turn_ended {
+                // Keep the work baseline that proves a live failure belongs to this turn.
+                if live_observed != State::Failed {
+                    ag.reported_work = None;
                 }
-            }
-            if (explicit_terminal || pane_terminal)
-                && !turn.submitted_by_core
-                && let Some(report) = &report
-            {
-                ag.reported_work = None;
                 ag.awaiting_reported_idle = false;
-                action_state = report.state;
-                action_source = Source::Reported;
+            }
+            if pane_terminal
+                && (background_report || screen_wait == Some(crate::agent::WaitKind::Background))
+                && report
+                    .as_ref()
+                    .is_some_and(|report| report.state == State::Idle)
+            {
+                (action_state, action_source) = (State::Idle, Source::Reported);
+            }
+            if native_turn_ended && let Some(report) = &report {
+                (action_state, action_source) = (report.state, Source::Reported);
             }
         }
         if ag.approval_guard.is_some() && !snap.exited {
