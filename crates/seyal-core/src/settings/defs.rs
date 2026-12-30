@@ -5,8 +5,7 @@ use super::{Def, Kind};
 /// What `activity.ignore` hides until the person sets it: standalone language-server binaries, which an
 /// editor or an agent starts behind the scenes and nobody launched on purpose. Data, not logic:
 /// the setting replaces it. Quit and pane-close checks still count these programs.
-const DEFAULT_ACTIVITY_IGNORE: &str =
-    "rust-analyzer,gopls,clangd,lua-language-server";
+const DEFAULT_ACTIVITY_IGNORE: &str = "rust-analyzer,gopls,clangd,lua-language-server";
 
 pub const DEFS: &[Def] = &[
     Def {
