@@ -434,9 +434,12 @@ pub struct KindManifest {
     #[serde(default)]
     pub mcp_add: Vec<String>,
     /// Arguments (after the program) that unregister an MCP server; `{name}`, the whole of exactly
-    /// one argument, is the server name. Empty means Seyal cannot remove its registration.
+    /// one argument, is the server name.
     #[serde(default)]
     pub mcp_remove: Vec<String>,
+    /// File-based removal when the CLI has no removal command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_remove_config: Option<McpRemoveConfig>,
     /// Human instructions for removing the entry when the CLI has no removal form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_manual_remove: Option<String>,
@@ -487,6 +490,18 @@ pub struct KindManifest {
     /// `None` for an entry written as JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<super::profile::ProfileMeta>,
+}
+
+/// A registration written as a local command in a JSON or JSONC user configuration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpRemoveConfig {
+    /// Directory components relative to the user's XDG configuration root.
+    pub directory: Vec<String>,
+    /// Candidate filenames in the same order the provider's registration command uses.
+    pub files: Vec<String>,
+    /// Object keys leading to the server table.
+    pub servers: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -646,6 +661,31 @@ impl Manifest {
                     return Err(format!(
                         "{k}: mcp_remove needs exactly one {{name}} argument"
                     ));
+                }
+            }
+            if let Some(config) = &m.mcp_remove_config {
+                let component = |part: &String| {
+                    !part.is_empty()
+                        && part.len() <= 64
+                        && part != "."
+                        && part != ".."
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                };
+                if m.mcp_add.is_empty()
+                    || !m.mcp_remove.is_empty()
+                    || [&config.directory, &config.files, &config.servers]
+                        .iter()
+                        .any(|parts| {
+                            parts.is_empty() || parts.len() > 4 || !parts.iter().all(component)
+                        })
+                    || config
+                        .files
+                        .iter()
+                        .any(|name| !name.ends_with(".json") && !name.ends_with(".jsonc"))
+                {
+                    return Err(format!("{k}: invalid MCP configuration removal recipe"));
                 }
             }
             if m.resume.iter().any(|a| a.contains("{}")) {
@@ -935,6 +975,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.mcp_list != b.mcp_list
         || a.mcp_add != b.mcp_add
         || a.mcp_remove != b.mcp_remove
+        || a.mcp_remove_config != b.mcp_remove_config
         || a.pane_env != b.pane_env
         || a.default_permission != b.default_permission
         || perms(a) != perms(b)
@@ -1095,7 +1136,7 @@ impl Store {
                     "pane_env" => n.pane_env,
                     "mcp_list" | "mcp_add" | "mcp_manual_remove" => n.mcp,
                     // Tracked apart: an `[mcp]` table written before `remove` keeps it.
-                    "mcp_remove" => n.mcp_remove,
+                    "mcp_remove" | "mcp_remove_config" => n.mcp_remove,
                     "hooks" => n.hooks,
                     "legacy_hooks" => n.legacy_hooks,
                     "transcript" => n.transcript,
@@ -1143,8 +1184,13 @@ impl Store {
                     kind.mcp_manual_remove = active.mcp_manual_remove.clone();
                 }
                 // An entry that emptied its listing opted out; a remove form needs the listing.
-                if !named(mcp_remove) && !kind.mcp_list.is_empty() {
+                if !named(mcp_remove) && !named("mcp_remove_config") && !kind.mcp_list.is_empty() {
                     kind.mcp_remove = active.mcp_remove.clone();
+                    if kind.command.first() == active.command.first()
+                        && kind.mcp_add == active.mcp_add
+                    {
+                        kind.mcp_remove_config = active.mcp_remove_config.clone();
+                    }
                 }
             }
             if !named(hooks) {

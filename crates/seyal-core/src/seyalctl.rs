@@ -623,8 +623,10 @@ fn remove_registrations(
             None => {
                 let (removal, command) =
                     crate::integrations::unregister_in(manifest, kind, any_install, true);
-                let why = (removal == crate::integrations::Removal::NotRemovable)
-                    .then(|| crate::integrations::manual_removal(manifest, kind));
+                let why = removal.detail().map(str::to_owned).or_else(|| {
+                    (removal == crate::integrations::Removal::NotRemovable)
+                        .then(|| crate::integrations::manual_removal(manifest, kind))
+                });
                 (removal.name().to_string(), command, why)
             }
         };

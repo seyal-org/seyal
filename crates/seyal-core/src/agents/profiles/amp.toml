@@ -1,7 +1,7 @@
 # Built-in profile for the `amp` kind (ADR-0006). Edit a copy in <config>/agents/amp.toml to override it.
 
 id = "amp"
-version = "2026.12.31.1"
+version = "2026.12.31.2"
 engine = 1
 display = "Amp"
 
@@ -80,6 +80,118 @@ resume = ["amp", "threads", "continue", "{session}"]
 register = ["amp", "mcp", "add", "{name}", "--", "{launch...}"]
 list = ["amp", "mcp", "list"]
 remove = ["amp", "mcp", "remove", "{name}"]
+
+[integration]
+mechanism = "plugin-file"
+
+[integration.plugin]
+path = [".config", "amp", "plugins", "seyal.ts"]
+text = '''
+import { spawn } from "node:child_process"
+
+export default function (amp) {
+  const cli = process.env.SEYAL_CLI
+  if (!cli) return
+  let reportedThread
+  const turns = new Map()
+  let sent = Promise.resolve()
+
+  function threadId(event) {
+    const id = event.thread?.id
+    return typeof id === "string" && id.startsWith("T-") ? id : undefined
+  }
+
+  function focused(thread) {
+    return thread !== undefined && amp.activeThread?.current?.id === thread
+  }
+
+  // Deliver notifications in order, without making Amp wait for the receiver.
+  function report(event, thread, fields = {}) {
+    const payload = JSON.stringify({ session_id: thread, ...fields })
+    sent = sent.then(() => new Promise(resolve => {
+      try {
+        if (!focused(thread)) {
+          resolve()
+          return
+        }
+        const child = spawn(cli, ["agent", "hook", "amp", event], {
+          stdio: ["pipe", "ignore", "ignore"],
+          timeout: 1000,
+        })
+        child.once("error", resolve)
+        child.once("close", resolve)
+        child.stdin.on("error", () => {})
+        child.stdin.end(payload)
+        child.unref()
+      } catch {
+        resolve()
+      }
+    }))
+  }
+
+  // Secondary threads can emit the same events. Follow only the focused thread.
+  amp.on("session.start", event => {
+    const thread = threadId(event)
+    if (!focused(thread) || thread === reportedThread) return
+    reportedThread = thread
+    report("session.start", thread, { running: turns.has(thread) })
+  })
+  amp.on("agent.start", event => {
+    const thread = threadId(event)
+    if (thread === undefined || event.id == null) return
+    turns.set(thread, event.id)
+    if (!focused(thread)) return
+    reportedThread = thread
+    report("agent.start", thread)
+  })
+  amp.on("agent.end", event => {
+    const thread = threadId(event)
+    if (thread === undefined || !turns.has(thread) || event.id !== turns.get(thread)) return
+    turns.delete(thread)
+    if (!focused(thread) || !["done", "error", "cancelled"].includes(event.status)) return
+    reportedThread = thread
+    report("agent.end", thread, { status: event.status })
+  })
+}
+'''
+
+[integration.hooks]
+session_field = "session_id"
+
+[[integration.hooks.events]]
+event = "session.start"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "agent.start"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "agent.end"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "session.start"
+when = { field = "running", values = [true] }
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "session.start"
+out = { state = "idle" }
+
+[[integration.hooks.rules]]
+event = "agent.start"
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "agent.end"
+when = { field = "status", values = ["done"] }
+out = { state = "idle" }
+
+[[integration.hooks.rules]]
+event = "agent.end"
+when = { field = "status", values = ["error", "cancelled"] }
+out = { state = "failed", fields = ["status"] }
 
 [transcript]
 command = ["amp", "threads", "export", "{session}"]

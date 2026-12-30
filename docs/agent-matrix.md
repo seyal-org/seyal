@@ -12,7 +12,7 @@
 | codex | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
 | gemini | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
-| amp | ✔ | ✔ | ✔ | ◐ | ✖ | ✖ | ✔ | ✔ |
+| amp | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ |
 | pi | ✔ | ✖ | ✔ | ✔ | ◐ | ✖ | ✔ | ✔ |
 | droid | ✔ | ✔ | ✔ | ◐ | ◐ | ◐ | ✔ | ✔ |
 | copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
@@ -26,8 +26,8 @@
 | claude | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | codex | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ | ✔ | ✔ |
 | gemini | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ | ✔ |
-| amp | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✖ | ✖ | ✔ | ✔ | ✔ | ✔ |
+| opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| amp | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | pi | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | droid | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
@@ -51,9 +51,7 @@
 
 - **codex, background** ◐: The CLI prints a background-terminal count on screen. The Stop hook has no background-task data and this engine reads that screen as idle.
 - **opencode, background** ◐: The recorded composer footer reports continuing work with no inferred count. The detached-shell plugin event is not a validated task-count report.
-- **amp, failed** ◐: The captured connection failure (amp-off-failed.txt) appeared outside an active turn. No live failed-turn case is qualified.
-- **amp, done** ✖: A completed reply is visible in the account replay. There is no recorded end-of-turn plugin payload.
-- **amp, background** ✖: No Amp-side signal confirms that background work is active.
+- **amp, background** ✖: The focused-thread lifecycle events carry no background-task report for that thread.
 - **pi, approval** ✖: Pi 1.12.0 completed edit, write, bash, an outside-workspace read, a loopback fetch via bash, and a configured MCP call without a tool confirmation at 80 and 48 columns. Pi extensions can add confirmation UI. See 832-no-approval.json and the v1.12.0 security documentation.
 - **pi, done** ◐: The installed extension emits agent_settled after either a successful turn or an API error. The event alone cannot establish a successful result.
 - **pi, background** ✖: No stock background-task report was available from the installed CLI or its settled event.
@@ -70,10 +68,7 @@
 - **bob, idle** ✖: Bob Shell requires IBM sign-in before opening a task.
 - **bob, unknown** ✖: Startup moved from an empty PTY to recorded input screens. No distinct indeterminate screen was captured before sign-in.
 - **codex, hooks** ◐: Installed hooks reported the correct pane with --no-daemon. With the shared server, a turn in the second pane reported for the first pane while both were open.
-- **opencode, mcp** ◐: Global registration and idempotent listing are tested. The CLI has no remove subcommand and Seyal prints manual removal instructions.
-- **amp, transcript** ✖: The CLI exports a thread through the signed-in Amp service. Verification requires the session ID from the lifecycle plugin and a signed-in thread owner.
 - **amp, acp** ✖: The installed CLI rejects amp acp as an unknown command.
-- **amp, hooks** ✖: No lifecycle plugin payload was available in the signed-in archive. The isolated pre-sign-in plugin probe produced no session payload.
 - **pi, answer** ✖: The stock tools and configured MCP call completed without a permission prompt. Project trust is a separate startup decision. See 832-no-approval.json.
 - **pi, acp** ✖: The installed CLI exposes its own RPC mode. No ACP command was available.
 - **bob, resume** ✖: Bob sign-in prevented generating a task to resume.
