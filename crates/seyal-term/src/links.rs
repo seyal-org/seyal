@@ -518,13 +518,12 @@ mod tests {
             file_path("file:///tmp/a.txt#L12").unwrap(),
             PathBuf::from("/tmp/a.txt")
         );
-        let dir = std::env::temp_dir().join(format!("seyal-fl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::unique_dir("file-link");
         let f = dir.join("a.rs");
         std::fs::write(&f, "x").unwrap();
         let url = format!("file://{}:12:3", f.display());
         assert_eq!(file_path(&url).unwrap(), f);
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::test_support::remove_own(&dir).unwrap();
     }
 
     #[test]

@@ -8,6 +8,39 @@ use crate::{
     platform::process,
 };
 
+use crate::{runtime::Runtime, sync::LockExt};
+use serde_json::{Value, json};
+
+/// Only fixed ancestry reasons are counted. No commands, paths, or payloads are retained.
+#[derive(Default)]
+pub(crate) struct IgnoredHookReports(std::collections::BTreeMap<&'static str, u64>);
+
+impl IgnoredHookReports {
+    pub(crate) fn diagnostics(&self) -> Option<Value> {
+        (!self.0.is_empty()).then(|| json!({"ignored_reports": self.0}))
+    }
+}
+
+impl Runtime {
+    pub(crate) fn note_ignored_hook(&self, pane: &str, session: &str, reason: &'static str) {
+        let agents = self.agents.locked();
+        if let Some(agent) = agents
+            .values()
+            .find(|agent| agent.session == session && agent.pane.as_deref() == Some(pane))
+        {
+            self.x_per(&agent.name, session, |per| {
+                let count = per
+                    .slots
+                    .get_mut::<IgnoredHookReports>()
+                    .0
+                    .entry(reason)
+                    .or_default();
+                *count = count.saturating_add(1);
+            });
+        }
+    }
+}
+
 pub(crate) fn suppress(kind: &str, installed: Option<&str>) -> bool {
     let installed = match installed
         .map(serde_json::from_str::<SharedServer>)

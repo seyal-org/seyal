@@ -168,7 +168,10 @@ impl InputProfile {
                 .clone()
                 .or_else(|| base.rendered_cursor.clone()),
             failure: self.failure.clone().or_else(|| base.failure.clone()),
-            working_frame: self.working_frame.clone().or_else(|| base.working_frame.clone()),
+            working_frame: self
+                .working_frame
+                .clone()
+                .or_else(|| base.working_frame.clone()),
             painted_suggestion: self
                 .painted_suggestion
                 .clone()
@@ -269,7 +272,10 @@ impl InputProfile {
             return Err("bad rendered cursor input profile");
         }
         if self.failure.as_ref().is_some_and(|layout| {
-            layout.plain_before.as_ref().is_some_and(|row| !valid_screen_text(row, 64))
+            layout
+                .plain_before
+                .as_ref()
+                .is_some_and(|row| !valid_screen_text(row, 64))
                 || layout.chrome.len() > 6
                 || layout.optional_chrome.len() > 8
                 || layout
@@ -541,16 +547,19 @@ fn boxed_composer(
             && edge(&cells[right - 1], horizontal)
             && (boxed.rail_labels || cells[1..right].iter().all(|c| edge(c, horizontal)))
     };
-    let horizontal = spec.separators.iter().find(|glyph| rail(upper, &nw, &ne, glyph))?;
+    let horizontal = spec
+        .separators
+        .iter()
+        .find(|glyph| rail(upper, &nw, &ne, glyph))?;
     let lower_cells = &screen.rows[lower];
     if !edge(&lower_cells[0], &sw) || !edge(&lower_cells[right], &se) {
         return None;
     }
     let fill = usize::from(boxed.resting_rail_fill);
     let working = fill != 0
-        && !lower_cells.get(1..=fill).is_some_and(|cells| {
-            cells.iter().all(|cell| edge(cell, horizontal))
-        });
+        && !lower_cells
+            .get(1..=fill)
+            .is_some_and(|cells| cells.iter().all(|cell| edge(cell, horizontal)));
     if !working && !rail(lower, &sw, &se, horizontal) {
         return None;
     }
@@ -578,10 +587,15 @@ fn boxed_composer(
     let faint_hint = boxed.faint_hint
         && inverted_style(&first[x], &first[x + 1])
         && tail.iter().any(|cell| !cell.text.trim().is_empty())
-        && tail.iter().filter(|cell| !cell.text.trim().is_empty()).all(|cell| {
-            cell.flags == FAINT && cell.fg == first[x + 1].fg && cell.bg == first[x + 1].bg
-        })
-        && continuation.iter().all(|row| row[1..right].iter().all(|cell| cell.text.trim().is_empty()));
+        && tail
+            .iter()
+            .filter(|cell| !cell.text.trim().is_empty())
+            .all(|cell| {
+                cell.flags == FAINT && cell.fg == first[x + 1].fg && cell.bg == first[x + 1].bg
+            })
+        && continuation
+            .iter()
+            .all(|row| row[1..right].iter().all(|cell| cell.text.trim().is_empty()));
     let body = std::iter::once(&first[x..right]).chain(continuation.iter().map(|r| &r[1..right]));
     let text = editor_text(body);
     let draft = if faint_hint {
@@ -653,7 +667,7 @@ fn marked_composer(
     {
         return Some(RenderedComposer {
             upper_separator: upper,
-        working: false,
+            working: false,
             draft: (Draft::Absent, text),
         });
     }

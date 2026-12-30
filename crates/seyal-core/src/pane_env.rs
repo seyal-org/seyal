@@ -4,7 +4,7 @@
 //! subtree spawning. A scoped detached child gets read and input for its session.
 //! Core revokes these credentials when a session closes or the daemon restarts.
 
-use crate::sync::LockExt;
+use crate::{agents::transcript::outcome::PaneHookIdentity, sync::LockExt};
 use std::{
     ffi::{OsStr, OsString},
     sync::Arc,
@@ -123,52 +123,7 @@ fn add_pane_agent(
     name
 }
 
-/// Only fixed ancestry reasons are counted. No commands, paths, or payloads are retained.
-#[derive(Default)]
-pub(crate) struct IgnoredHookReports(std::collections::BTreeMap<&'static str, u64>);
-
-impl IgnoredHookReports {
-    pub(crate) fn diagnostics(&self) -> Option<Value> {
-        (!self.0.is_empty()).then(|| json!({"ignored_reports": self.0}))
-    }
-}
-
-pub(crate) type PaneReportOccupant<'a> = (
-    &'a str,
-    &'a str,
-    std::time::Instant,
-    Option<PaneHookIdentity>,
-);
-
-pub(crate) struct PaneHookIdentity {
-    pub kind: String,
-    pub session: Option<String>,
-    pub malformed_session: bool,
-    pub transcript: Option<crate::agent::TranscriptRef>,
-    /// For a file profile that binds by header, whether the file was ready at hook time.
-    pub header_bound: Option<bool>,
-    pub outcome_guard: Option<crate::agents::transcript::outcome::OutcomeGuard>,
-}
-
 impl Runtime {
-    fn note_ignored_hook(&self, pane: &str, session: &str, reason: &'static str) {
-        let agents = self.agents.locked();
-        if let Some(agent) = agents
-            .values()
-            .find(|agent| agent.session == session && agent.pane.as_deref() == Some(pane))
-        {
-            self.x_per(&agent.name, session, |per| {
-                let count = per
-                    .slots
-                    .get_mut::<IgnoredHookReports>()
-                    .0
-                    .entry(reason)
-                    .or_default();
-                *count = count.saturating_add(1);
-            });
-        }
-    }
-
     /// The pane's own approval arrived after a record retired. Protect exactly that
     /// still-live pane/session without assigning the report to its replacement.
     pub(crate) fn hold_changed_pane_approval(

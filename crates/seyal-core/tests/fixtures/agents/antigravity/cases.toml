@@ -323,3 +323,9 @@ state = "idle"
 file = "spinner-ended.cells.json"
 origin = "account"
 styled = true
+
+[[case]]
+state = "idle"
+file = "1.6.6-scene-idle-80.cells.json"
+origin = "account"
+styled = true

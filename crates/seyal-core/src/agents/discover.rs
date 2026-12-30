@@ -311,8 +311,17 @@ impl Runtime {
         use std::os::unix::fs::MetadataExt;
         let key_for = || {
             let m = std::fs::metadata(executable).ok()?;
-            Some(format!("launch:{}:{}:{}:{}:{}:{}:{}:{}", executable.display(), m.dev(),
-                m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()))
+            Some(format!(
+                "launch:{}:{}:{}:{}:{}:{}:{}:{}",
+                executable.display(),
+                m.dev(),
+                m.ino(),
+                m.len(),
+                m.mtime(),
+                m.mtime_nsec(),
+                m.ctime(),
+                m.ctime_nsec()
+            ))
         };
         let key = key_for()?;
         if let Some(help) = self.x_inner(|i| i.probes.get(&key).cloned().flatten()) {
@@ -325,8 +334,11 @@ impl Runtime {
                 let mut command = agent_path::command(executable, path.as_deref());
                 command.arg(arg);
                 let result = crate::childenv::run_output(
-                    command, std::time::Duration::from_secs(3), 256 * 1024,
-                ).ok()?;
+                    command,
+                    std::time::Duration::from_secs(3),
+                    256 * 1024,
+                )
+                .ok()?;
                 (result.complete && result.success())
                     .then(|| result.stdout_text() + &result.stderr_text())
                     .filter(|s| !s.trim().is_empty())
@@ -338,12 +350,15 @@ impl Runtime {
     }
 
     pub(super) fn add_private_server_flag(
-        &self, kind: Option<&super::manifest::KindManifest>, launch: &mut super::launch::Resolved,
+        &self,
+        kind: Option<&super::manifest::KindManifest>,
+        launch: &mut super::launch::Resolved,
     ) {
         if launch.origin != super::launch::Origin::Explicit
             && let Some(flag) = kind.and_then(|kind| kind.private_server_flag.as_ref())
             && !launch.argv[1..].contains(flag)
-            && self.launch_help(std::path::Path::new(&launch.argv[0]))
+            && self
+                .launch_help(std::path::Path::new(&launch.argv[0]))
                 .is_some_and(|help| documents_option(&help, std::slice::from_ref(flag)))
         {
             launch.argv.insert(1, flag.clone());
@@ -479,9 +494,17 @@ impl Runtime {
             } else {
                 let exe = self.resolve_program(&argv[0], super::launch::Origin::Kind)?;
                 let help = self.launch_help(std::path::Path::new(&exe));
-                let args = help.as_deref().and_then(|help| permission_form(pm, help))
-                    .ok_or_else(|| err("unsupported_option",
-                        format!("the installed {kind} does not advertise a compatible {pn} mode")))?;
+                let args = help
+                    .as_deref()
+                    .and_then(|help| permission_form(pm, help))
+                    .ok_or_else(|| {
+                        err(
+                            "unsupported_option",
+                            format!(
+                                "the installed {kind} does not advertise a compatible {pn} mode"
+                            ),
+                        )
+                    })?;
                 argv.extend(args.iter().cloned());
                 // Bind the option check and the execution to the same resolved program.
                 argv[0] = exe;
@@ -528,7 +551,8 @@ impl Runtime {
         };
         self.add_private_server_flag(active_profile.kind(kind), &mut resolved);
         let argv = std::iter::once(argv[0].clone())
-            .chain(resolved.argv[1..].iter().cloned()).collect::<Vec<_>>();
+            .chain(resolved.argv[1..].iter().cloned())
+            .collect::<Vec<_>>();
         let profile_sha256 = active_profile.sha256.clone();
         let name = sp["name"].as_str().map(str::to_owned);
         let mut r = super::launch::with_resolved(
@@ -547,9 +571,15 @@ impl Runtime {
 
 /// Match a flag on its help option line, and values within that option's block.
 fn documents_option(help: &str, args: &[String]) -> bool {
-    let Some((flag, values)) = args.split_first() else { return false; };
-    let tokens = |line: &str| line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-        .filter(|s| !s.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    let Some((flag, values)) = args.split_first() else {
+        return false;
+    };
+    let tokens = |line: &str| {
+        line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     let mut section = false;
     let mut seen = Vec::new();
     for raw in help.lines() {
@@ -564,8 +594,12 @@ fn documents_option(help: &str, args: &[String]) -> bool {
         if section {
             seen.extend(tokens(line));
             if values.is_empty()
-                || seen.iter().position(|word| word == "choices")
-                    .is_some_and(|start| values.iter().all(|value| seen[start + 1..].contains(value)))
+                || seen
+                    .iter()
+                    .position(|word| word == "choices")
+                    .is_some_and(|start| {
+                        values.iter().all(|value| seen[start + 1..].contains(value))
+                    })
             {
                 return true;
             }
@@ -575,7 +609,8 @@ fn documents_option(help: &str, args: &[String]) -> bool {
 }
 
 fn permission_form<'a>(perm: &'a super::manifest::Perm, help: &str) -> Option<&'a [String]> {
-    std::iter::once(&perm.args).chain(&perm.verified_fallbacks)
+    std::iter::once(&perm.args)
+        .chain(&perm.verified_fallbacks)
         .find(|args| documents_option(help, args))
         .map(Vec::as_slice)
 }

@@ -173,13 +173,21 @@ fn link_answer(url: &str, kind: &str, spans: &[Value]) -> Value {
 /// path. Only used when the whole text is not itself an existing file.
 fn strip_location(text: &str) -> &str {
     let text = match text.rsplit_once('#') {
-        Some((head, frag)) if frag.starts_with('L') || frag.starts_with(|c: char| c.is_ascii_digit()) => head,
+        Some((head, frag))
+            if frag.starts_with('L') || frag.starts_with(|c: char| c.is_ascii_digit()) =>
+        {
+            head
+        }
         _ => text,
     };
     let mut out = text;
     for _ in 0..2 {
         match out.rsplit_once(':') {
-            Some((head, n)) if !head.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => out = head,
+            Some((head, n))
+                if !head.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                out = head
+            }
             _ => break,
         }
     }
@@ -382,15 +390,13 @@ impl Runtime {
                             if hint["source"] == "bare" && resolved.is_err() {
                                 continue;
                             }
-                            return Ok(
-                                match resolved {
-                                    Ok(path) => link_answer(&file_url(&path), kind, &spans),
-                                    Err(reason) => {
-                                        json!({"url": null, "kind": kind, "valid": false,
+                            return Ok(match resolved {
+                                Ok(path) => link_answer(&file_url(&path), kind, &spans),
+                                Err(reason) => {
+                                    json!({"url": null, "kind": kind, "valid": false,
                                     "scheme": "file", "reason": reason, "spans": spans})
-                                    }
-                                },
-                            );
+                                }
+                            });
                         }
                         _ => {}
                     }
@@ -497,8 +503,7 @@ mod tests {
 
     #[test]
     fn a_path_with_an_editor_location_names_the_file() {
-        let dir = std::env::temp_dir().join(format!("seyal-loc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::unique_dir("editor-location");
         let file = dir.join("a.rs");
         std::fs::write(&file, "x").unwrap();
         let base = file.display().to_string();
@@ -507,7 +512,7 @@ mod tests {
             assert_eq!(got, file, "{suffix}");
         }
         assert!(local_path(&format!("{base}x:12"), true, || None).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::test_support::remove_own(&dir).unwrap();
     }
 
     #[test]

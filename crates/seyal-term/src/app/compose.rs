@@ -1388,15 +1388,6 @@ impl App {
             },
         )
     }
-    /// A frame whose approval text the renderer had to cut did not show the request in full:
-    /// forget it, so it cannot be answered from that frame (the refusal text explains where to
-    /// read it).
-    pub(super) fn note_frame_clipped(&self, clipped: bool) {
-        if clipped {
-            *self.drawn_approval.borrow_mut() = None;
-        }
-    }
-
     pub(super) fn draw(&mut self) {
         self.profiler.frame_begin(perf::WakeReason::Other);
         let now = Instant::now();

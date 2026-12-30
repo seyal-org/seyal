@@ -16,7 +16,6 @@ use crate::{
         launch::resume_id_ok,
         manifest::{ActiveMarker, HookProfile, TranscriptOutcomeProfile},
     },
-    pane_env::{PaneHookIdentity, PaneReportOccupant},
     runtime::{CallResult, Runtime},
     sync::LockExt,
 };
@@ -58,6 +57,23 @@ impl OutcomeGuard {
             && agent.transcript_session().is_none_or(|id| id == session)
             && rt.x_inner(|inner| inner.manifest.active_marker == self.marker)
     }
+}
+
+pub(crate) type PaneReportOccupant<'a> = (
+    &'a str,
+    &'a str,
+    std::time::Instant,
+    Option<PaneHookIdentity>,
+);
+
+pub(crate) struct PaneHookIdentity {
+    pub kind: String,
+    pub session: Option<String>,
+    pub malformed_session: bool,
+    pub transcript: Option<TranscriptRef>,
+    /// For a file profile that binds by header, whether the file was ready at hook time.
+    pub header_bound: Option<bool>,
+    pub outcome_guard: Option<OutcomeGuard>,
 }
 
 fn read_outcome(
@@ -164,7 +180,7 @@ impl Runtime {
             }
             Some((profile.clone(), inner.manifest.active_marker.clone()))
         })?;
-        let outcome = profile.outcome.as_ref().unwrap();
+        let outcome = profile.outcome.clone()?;
         let receipt = || {
             let provider_session = fields.get(hooks.session_field.as_ref()?)?.as_str()?;
             let anchor = raw_fields.get(&outcome.anchor_field)?.as_str()?;
@@ -308,7 +324,9 @@ fn drain(
 impl PendingOutcome {
     fn retry(mut self, weak: &Weak<Runtime>, life: &Arc<crate::runtime::lifecycle::Lifecycle>) {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let recipe = self.profile.outcome.as_ref().unwrap();
+        let Some(recipe) = self.profile.outcome.as_ref() else {
+            return;
+        };
         let token = self.caller.as_ref().and_then(|caller| caller.token.clone());
         let mut outcome = None;
         for _ in 0..ATTEMPTS {

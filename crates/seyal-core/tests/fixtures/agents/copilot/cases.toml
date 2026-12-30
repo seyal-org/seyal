@@ -360,3 +360,9 @@ state = "background"
 file = "copilot-background-80.cells.json"
 origin = "stub-model"
 styled = true
+
+[[case]]
+state = "idle"
+file = "1.0.129-scene-idle-80.cells.json"
+origin = "no-account"
+styled = true

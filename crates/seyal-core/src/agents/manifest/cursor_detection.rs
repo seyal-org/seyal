@@ -190,7 +190,11 @@ impl Loaded {
             return unknown();
         }
         let profile = self.manifest.input_for(kind);
-        let working = || Detection { state: "working", scope: "composer", ..unknown() };
+        let working = || Detection {
+            state: "working",
+            scope: "composer",
+            ..unknown()
+        };
         if working_frame(screen, &profile, last_content) {
             return working();
         }
@@ -399,13 +403,23 @@ impl Loaded {
             let marker = layout?.plain_before.as_ref()?;
             let hook = (above.saturating_sub(8)..above)
                 .rfind(|&row| row_text(&screen.rows[row]).trim() == marker)?;
-            let end = (hook.saturating_sub(3)..hook)
-                .rfind(|&row| row_has_content(&screen.rows[row]))?;
+            let end =
+                (hook.saturating_sub(3)..hook).rfind(|&row| row_has_content(&screen.rows[row]))?;
             let first = (end.saturating_sub(2)..=end).rfind(|&row| {
-                screen.rows[row].iter().find(|cell| !cell.text.trim().is_empty())
-                    .is_some_and(|cell| cell.text == "●" && cell.flags == seyal_protocol::screen::BOLD)
+                screen.rows[row]
+                    .iter()
+                    .find(|cell| !cell.text.trim().is_empty())
+                    .is_some_and(|cell| {
+                        cell.text == "●" && cell.flags == seyal_protocol::screen::BOLD
+                    })
             })?;
-            Some(screen.rows[first..=end].iter().map(row_text).collect::<Vec<_>>().join("\n"))
+            Some(
+                screen.rows[first..=end]
+                    .iter()
+                    .map(row_text)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
         })?;
         let failure = self.detect_states(kind, &banner, &["failed"]);
         failure.rule.as_ref()?;
@@ -417,16 +431,26 @@ impl Loaded {
 }
 
 fn working_frame(screen: &Screen, profile: &super::InputProfile, footer: usize) -> bool {
-    let Some(frame) = &profile.working_frame else { return false };
-    let Some(upper) = footer.checked_sub(3) else { return false };
-    row_text(&screen.rows[footer]).trim_start().starts_with(&frame.footer)
+    let Some(frame) = &profile.working_frame else {
+        return false;
+    };
+    let Some(upper) = footer.checked_sub(3) else {
+        return false;
+    };
+    row_text(&screen.rows[footer])
+        .trim_start()
+        .starts_with(&frame.footer)
         && super::input::full_separator(screen, upper, &frame.separator)
         && super::input::full_separator(screen, footer - 1, &frame.separator)
         && profile.marks.iter().any(|mark| {
-            row_text(&screen.rows[footer - 2]).trim_start().starts_with(mark)
+            row_text(&screen.rows[footer - 2])
+                .trim_start()
+                .starts_with(mark)
         })
         && (upper.saturating_sub(2)..upper).any(|row| {
-            row_text(&screen.rows[row]).trim_start().starts_with(|ch| matches!(ch, '\u{2801}'..='\u{28ff}'))
+            row_text(&screen.rows[row])
+                .trim_start()
+                .starts_with(|ch| matches!(ch, '\u{2801}'..='\u{28ff}'))
         })
 }
 

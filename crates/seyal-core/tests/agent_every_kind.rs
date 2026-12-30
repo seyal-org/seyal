@@ -412,5 +412,4 @@ fn journey(kind: &str) {
 
 #[path = "agent_every_kind/approval.rs"]
 mod approval;
-#[path = "common/recorded_cells.rs"]
-mod recorded_cells;
+use common::recorded_cells;

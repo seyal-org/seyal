@@ -223,6 +223,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["run.changes"],
     ),
     (
+        "reads a bound provider session through a fixed owner-configured exporter in a verified local checkout, with a cleaned environment and bounded output and runtime. The provider command can connect using its own sign-in",
+        &["thread.transcript"],
+    ),
+    (
         "panel and activity views read the current state of agents, background jobs and their runs",
         &["panel.state", "activity.state"],
     ),

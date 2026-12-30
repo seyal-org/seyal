@@ -8,12 +8,7 @@ mod approval_replay;
 mod common;
 #[path = "agent_matrix/live.rs"]
 mod live;
-#[allow(
-    dead_code,
-    reason = "the live approval replay uses the same cells with ANSI styles"
-)]
-#[path = "common/recorded_cells.rs"]
-mod recorded_cells;
+use common::recorded_cells;
 #[path = "agent_matrix/replay_acp.rs"]
 mod replay_acp;
 #[path = "agent_matrix/replay_actions.rs"]

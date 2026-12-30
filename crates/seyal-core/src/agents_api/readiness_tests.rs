@@ -989,56 +989,135 @@ fn an_explicit_answer_needs_new_pane_output_and_a_new_terminal_report() {
         recognized: true,
         ambiguous: false,
         answer: Some(crate::agent::ApprovalAnswer {
-            at: answered, screen_generation: 4, foreground: 11,
+            at: answered,
+            screen_generation: 4,
+            foreground: 11,
         }),
     };
     let terminal = Report {
         state: State::Idle,
-        message: None, seq: 2, id: 2,
-        at: now, wait: None, screen_gen: 5,
-        set_aside: false, reply: None, via: "pane",
+        message: None,
+        seq: 2,
+        id: 2,
+        at: now,
+        wait: None,
+        screen_gen: 5,
+        set_aside: false,
+        reply: None,
+        via: "pane",
     };
     let finished = |guard, report: &Report, foreground, generation, output| {
-        explicit_approval_finished(guard, Some(report), foreground, generation, output, now,
-            Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) })
+        explicit_approval_finished(
+            guard,
+            Some(report),
+            foreground,
+            generation,
+            output,
+            now,
+            Limits {
+                ttl: Duration::from_secs(60),
+                wait_max: Duration::from_secs(90),
+            },
+        )
     };
     assert!(finished(guard, &terminal, Some(11), 5, Some(now)));
-    assert!(!finished(guard, &Report { at: answered, ..terminal.clone() }, Some(11), 5, Some(now)));
-    assert!(!finished(guard, &Report { via: "control", ..terminal.clone() }, Some(11), 5, Some(now)));
+    assert!(!finished(
+        guard,
+        &Report {
+            at: answered,
+            ..terminal.clone()
+        },
+        Some(11),
+        5,
+        Some(now)
+    ));
+    assert!(!finished(
+        guard,
+        &Report {
+            via: "control",
+            ..terminal.clone()
+        },
+        Some(11),
+        5,
+        Some(now)
+    ));
     assert!(!finished(guard, &terminal, Some(12), 5, Some(now)));
     assert!(!finished(guard, &terminal, Some(11), 4, Some(now)));
     assert!(!finished(guard, &terminal, Some(11), 5, Some(answered)));
-    assert!(!finished(ApprovalGuard { answer: None, ..guard }, &terminal, Some(11), 5, Some(now)));
-    assert!(!finished(ApprovalGuard { ambiguous: true, ..guard }, &terminal, Some(11), 5, Some(now)));
+    assert!(!finished(
+        ApprovalGuard {
+            answer: None,
+            ..guard
+        },
+        &terminal,
+        Some(11),
+        5,
+        Some(now)
+    ));
+    assert!(!finished(
+        ApprovalGuard {
+            ambiguous: true,
+            ..guard
+        },
+        &terminal,
+        Some(11),
+        5,
+        Some(now)
+    ));
 }
 
 #[test]
 fn approval_acknowledgement_does_not_follow_a_new_guard_or_occupant() {
     let rt = Runtime::new();
     let start = || {
-        rt.call("agent.start", json!({
-            "name":"sticky-owner","kind":"generic","argv":["/bin/sh","-c","sleep 60"]
-        })).unwrap()
+        rt.call(
+            "agent.start",
+            json!({
+                "name":"sticky-owner","kind":"generic","argv":["/bin/sh","-c","sleep 60"]
+            }),
+        )
+        .unwrap()
     };
     let first = start();
     let approve = || {
-        rt.call("agent.report", json!({
-            "agent":"sticky-owner","state":"blocked","wait":{"kind":"approval"}
-        })).unwrap();
+        rt.call(
+            "agent.report",
+            json!({
+                "agent":"sticky-owner","state":"blocked","wait":{"kind":"approval"}
+            }),
+        )
+        .unwrap();
     };
     let acknowledge = || {
         let at = Instant::now();
-        rt.agents.locked().get_mut("sticky-owner").unwrap().approval_guard.as_mut().unwrap().answer =
-            Some(crate::agent::ApprovalAnswer { at, screen_generation: 1, foreground: 11 });
+        rt.agents
+            .locked()
+            .get_mut("sticky-owner")
+            .unwrap()
+            .approval_guard
+            .as_mut()
+            .unwrap()
+            .answer = Some(crate::agent::ApprovalAnswer {
+            at,
+            screen_generation: 1,
+            foreground: 11,
+        });
     };
     approve();
     acknowledge();
     approve();
-    assert!(rt.agents.locked()["sticky-owner"].approval_guard.unwrap().answer.is_none());
+    assert!(
+        rt.agents.locked()["sticky-owner"]
+            .approval_guard
+            .unwrap()
+            .answer
+            .is_none()
+    );
 
     acknowledge();
     let (_, _, old) = rt.x_state_with_evidence("sticky-owner", None).unwrap();
-    rt.call("session.close", json!({"session":first["session"]})).unwrap();
+    rt.call("session.close", json!({"session":first["session"]}))
+        .unwrap();
     let replacement = start();
     assert_ne!(first["session"], replacement["session"]);
     approve();

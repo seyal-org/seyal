@@ -1377,7 +1377,8 @@
      "deny_keys": [],
      "id": "trust-folder",
      "last_line": [
-      "enter to confirm · esc to cancel"
+      "enter to confirm · esc to cancel",
+      "|  enter to confirm · esc to cancel"
      ],
      "state": "blocked",
      "tail": 14,

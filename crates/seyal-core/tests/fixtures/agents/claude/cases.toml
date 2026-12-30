@@ -410,3 +410,21 @@ state = "background"
 file = "review-background-shell.cells.json"
 origin = "stub-model"
 styled = true
+
+[[case]]
+state = "idle"
+file = "2.1.352-idle-auto-80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "failed"
+file = "2.1.352-failed-auto-80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "working"
+file = "2.1.352-hook-UserPromptSubmit.json"
+event = "UserPromptSubmit"
+origin = "stub-model"

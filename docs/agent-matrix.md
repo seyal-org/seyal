@@ -9,13 +9,13 @@
 | Kind | working | approval | input | failed | done | background | idle | unknown |
 |---|---|---|---|---|---|---|---|---|
 | claude | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M |
-| codex | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✔ M | ✔ A/M | ✔ N |
+| codex | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✔ M | ✔ A/M/N | ✔ N |
 | gemini | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M/N |
 | opencode | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M | ✔ N |
 | amp | ✔ A | ✔ A | ✔ A/N | ◐ | ✔ A | ✖ | ✔ A | ✔ A |
 | pi | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✖ | ✔ M | ✔ M/N |
 | droid | ✔ A/M | ✔ A | ✔ A/N | ✔ A/M | ✔ M | ✔ A | ✔ A | ✔ A/M |
-| copilot | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M/N |
+| copilot | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✔ M | ✔ M/N | ✔ M/N |
 | bob | ✖ | ✖ | ◐ | ✖ | ✖ | ✖ | ✖ | ✖ |
 | antigravity | ✔ A/M | ✔ A/M | ✔ A/M/N | ✔ A/M | ✔ M | ✔ A/M | ✔ A/M | ✔ A/N |
 

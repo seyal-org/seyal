@@ -140,7 +140,8 @@ impl Msg {
     fn writes_pty(&self) -> bool {
         matches!(
             self,
-            Self::Key(_) | Self::ApprovalKeys(..)
+            Self::Key(_)
+                | Self::ApprovalKeys(..)
                 | Self::Paste(_)
                 | Self::PasteAndSubmit(..)
                 | Self::Raw(_)
@@ -154,7 +155,8 @@ impl Msg {
     fn may_move_viewport(&self) -> bool {
         matches!(
             self,
-            Self::Key(_) | Self::ApprovalKeys(..)
+            Self::Key(_)
+                | Self::ApprovalKeys(..)
                 | Self::PasteAndSubmit(..)
                 | Self::Wheel(_)
                 | Self::Scroll(_)
@@ -1145,7 +1147,10 @@ impl Session {
         if let Msg::ApprovalKeys(_, expected) = &msg
             && self.pty.locked().foreground() != Some(*expected)
         {
-            return Err(crate::runtime::err("foreground_changed", "terminal foreground changed"));
+            return Err(crate::runtime::err(
+                "foreground_changed",
+                "terminal foreground changed",
+            ));
         }
         if !self.input_gauge.has_room(1) {
             return Err(crate::runtime::err("busy", "terminal input queue is full"));
@@ -1395,42 +1400,6 @@ impl Session {
         self.shared.0.locked().generation
     }
 
-    pub(crate) fn matches_screen(&self, generation: u64, exited: bool) -> bool {
-        self.matches_screen_where(exited, |current, _, _| exact_screen(current, generation))
-    }
-
-    pub(crate) fn matches_screen_where(
-        &self,
-        exited: bool,
-        screen_check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
-    ) -> bool {
-        self.watch();
-        let mut shared = self.shared.0.locked();
-        shared.exited == exited
-            && shared.screen_ready_for_input()
-            && shared.check_screen(screen_check)
-    }
-
-    /// Authorize a bounded control-channel append against a live terminal publication.
-    pub(crate) fn with_current_screen<T>(
-        &self,
-        expected: u64,
-        send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
-    ) -> Result<T, crate::proto::ErrorBody> {
-        let shared = self.shared.0.locked();
-        if shared.generation != expected
-            || shared.exited
-            || !shared.screen_ready_for_input()
-            || shared.screen.scroll.offset != 0
-        {
-            return Err(crate::runtime::err(
-                "screen_changed",
-                "terminal changed before cancellation",
-            ));
-        }
-        send()
-    }
-
     pub(crate) fn begin_file_report_poll(&self) -> Option<FileReportPoll<'_>> {
         FileReportPoll::begin(&self.shared.0)
     }
@@ -1521,6 +1490,7 @@ mod interest;
 mod reap;
 mod rejected;
 mod report_poll;
+mod screen_check;
 mod termination;
 #[cfg(test)]
 mod tests;
