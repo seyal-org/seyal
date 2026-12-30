@@ -289,6 +289,74 @@ fn metadata_tracks_real_detach_close_and_undo_lifecycle_actions() {
     let _ = rt.shutdown(Duration::from_secs(1));
 }
 
+/// #390: what the service keeps about a terminal goes when the terminal does, whichever action
+/// closed it. More cycles than the recording table holds, so a kept entry also shows as `busy`.
+#[test]
+fn closing_panes_retains_nothing_per_session() {
+    const CYCLES: usize = 20;
+    let dir = crate::test_support::unique_dir("close-retains-nothing");
+    let rt = Runtime::with_state(Some(dir.join("layout.json")));
+    rt.call(
+        "settings.set",
+        json!({"key": "mux.undo_close_secs", "value": 0}),
+    )
+    .unwrap();
+    for close in ["pane.close", "pane.terminate", "session.close"] {
+        for n in 0..CYCLES {
+            let made = rt
+                .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+                .unwrap();
+            let session = made["session"].as_str().unwrap();
+            let path = dir.join(format!("{close}-{n}.log"));
+            for action in ["copymode.enter", "tape.record_start", "capture.start"] {
+                let mut params = json!({"session": session});
+                if action == "capture.start" {
+                    params["path"] = json!(path);
+                }
+                rt.call(action, params)
+                    .unwrap_or_else(|e| panic!("{close} cycle {n}: {action}: {e:?}"));
+            }
+            let pane = json!({"pane": made["pane"], "confirm": true});
+            if close == "session.close" {
+                rt.call(close, json!({"session": session})).unwrap();
+                rt.call("pane.terminate", pane).unwrap();
+            } else {
+                rt.call(close, pane).unwrap();
+            }
+        }
+        assert_eq!(rt.sessions.locked().len(), 0, "{close}: sessions");
+        assert_eq!(rt.st.meta.locked().len(), 0, "{close}: metadata");
+        assert_eq!(rt.sx.modes.locked().len(), 0, "{close}: copy cursors");
+        assert_eq!(
+            rt.session_records().captures.locked().len(),
+            0,
+            "{close}: captures"
+        );
+        assert!(rt.model.locked().session_names.is_empty(), "{close}: names");
+        assert!(rt.undo_closed.locked().is_empty(), "{close}: undo entries");
+    }
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn a_closed_pane_keeps_its_copy_cursor_only_while_it_can_be_reopened() {
+    let rt = Runtime::new();
+    let made = rt
+        .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+        .unwrap();
+    rt.call("copymode.enter", json!({"session": made["session"]}))
+        .unwrap();
+    rt.call("pane.close", json!({"pane": made["pane"], "confirm": true}))
+        .unwrap();
+    assert_eq!(rt.sx.modes.locked().len(), 1);
+    for closed in rt.undo_closed.locked().iter_mut() {
+        closed.expires = Instant::now();
+    }
+    rt.expire_closed();
+    assert!(rt.sx.modes.locked().is_empty());
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
 #[test]
 fn closing_a_workspace_with_kept_closed_sessions_prunes_the_last_metadata_reference() {
     let rt = Runtime::new();
