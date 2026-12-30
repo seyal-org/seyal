@@ -802,11 +802,8 @@ fn a_closed_tab_ends_when_the_undo_window_is_off() {
         )
         .unwrap();
     let session = tab["session"].as_str().unwrap().to_string();
-    rt.call(
-        "tab.close",
-        json!({"tab": tab["tab"], "confirm": true}),
-    )
-    .unwrap();
+    rt.call("tab.close", json!({"tab": tab["tab"], "confirm": true}))
+        .unwrap();
     assert!(rt.undo_closed.locked().is_empty());
     assert!(rt.call("pane.reopen", json!({})).is_err());
     assert!(!rt.sessions.locked().contains_key(&session));
@@ -824,11 +821,8 @@ fn closing_the_only_pane_of_a_tab_and_the_emptied_tab_can_be_reopened() {
             json!({"workspace": "w1", "name": "solo", "argv": ["/bin/sh", "-c", "sleep 30"]}),
         )
         .unwrap();
-    rt.call(
-        "pane.close",
-        json!({"pane": tab["pane"], "confirm": true}),
-    )
-    .unwrap();
+    rt.call("pane.close", json!({"pane": tab["pane"], "confirm": true}))
+        .unwrap();
     // The window removes a tab that closing left empty.
     rt.call("tab.close", json!({"tab": tab["tab"], "confirm": true}))
         .unwrap();

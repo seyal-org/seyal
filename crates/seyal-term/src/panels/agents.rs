@@ -519,12 +519,26 @@ impl PanelsState {
             .and_then(Self::agent_status)
     }
 
-    /// Whether `agent` runs in the pane that has focus.
+    /// Whether `agent` is the one in the pane that has focus. When the focused pane names its
+    /// agent and that agent is listed there, only it counts; otherwise the pane decides.
     pub(in crate::app) fn agent_is_in_focused_pane(&self, agent: &AgentNode) -> bool {
         let Some(place) = agent.place.as_ref() else {
             return false;
         };
-        self.focused_row().is_some_and(|row| row.pane == place.pane)
+        let Some(row) = self.focused_row().filter(|row| row.pane == place.pane) else {
+            return false;
+        };
+        let named = row.agent.as_ref().map(|chip| chip.name.as_str());
+        match named {
+            Some(name)
+                if self.activity.agents.iter().any(|a| {
+                    a.name == name && a.place.as_ref().is_some_and(|p| p.pane == row.pane)
+                }) =>
+            {
+                agent.name == name
+            }
+            _ => true,
+        }
     }
 
     /// What the agent says its state is: the chip's word and status.

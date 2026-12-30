@@ -274,8 +274,25 @@ impl Model {
         kept_empty: Option<&Tab>,
         panes: Vec<Pane>,
     ) -> R<()> {
-        if panes.iter().any(|p| self.panes.iter().any(|q| q.id == p.id)) {
+        if panes
+            .iter()
+            .any(|p| self.panes.iter().any(|q| q.id == p.id))
+        {
             return Err(LayoutError::Invalid("pane ID is already in use".into()));
+        }
+        // Every pane the layout names comes back, and no other: a layout that points at a pane the
+        // model does not have would break the tab.
+        let mut named = Vec::new();
+        if let Some(root) = &tab.root {
+            root.panes(&mut named);
+        }
+        let mut given: Vec<&String> = panes.iter().map(|p| &p.id).collect();
+        named.sort();
+        given.sort();
+        if named.iter().ne(given.iter().copied()) {
+            return Err(LayoutError::Invalid(
+                "the closed tab's panes do not match its layout".into(),
+            ));
         }
         let wi = self
             .workspaces

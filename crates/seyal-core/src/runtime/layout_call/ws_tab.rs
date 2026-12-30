@@ -257,7 +257,7 @@ impl Runtime {
                         tabs,
                     )
                 };
-                self.forget_undo_in_tabs(&tabs);
+                self.forget_undo_in_tabs(&tabs, Some(&a.workspace));
                 if !a.keep_sessions {
                     for s in &sessions {
                         self.end_session(s);
@@ -436,7 +436,10 @@ impl Runtime {
                         workspace,
                         index: ti,
                         kept_empty: after.clone(),
+                        group: crate::runtime::closed_tabs::next_group(),
                     };
+                    // One expiry for the whole group, so it is never expired in part.
+                    let expires = Instant::now() + Duration::from_secs(retention);
                     let place = info.clone();
                     let entries = ids
                         .iter()
@@ -446,7 +449,7 @@ impl Runtime {
                             tab: a.tab.clone(),
                             before: before.clone(),
                             after: after.clone().unwrap_or_else(|| before.clone()),
-                            expires: Instant::now() + Duration::from_secs(retention),
+                            expires,
                             tab_info: Some(info.clone()),
                         })
                         .collect::<Vec<_>>();
@@ -459,7 +462,7 @@ impl Runtime {
                 }
                 if !kept_empty {
                     // The tab is gone: undo entries that point at it could never be restored.
-                    self.forget_undo_in_tabs(std::slice::from_ref(&a.tab));
+                    self.forget_undo_in_tabs(std::slice::from_ref(&a.tab), None);
                 }
                 if retention == 0 || undo.is_empty() {
                     for id in &sessions {

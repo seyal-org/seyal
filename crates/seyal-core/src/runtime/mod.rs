@@ -26,6 +26,7 @@ mod call;
 #[cfg(test)]
 mod call_path_tests;
 pub mod capability;
+mod closed_tabs;
 mod discovery;
 pub(crate) mod embedder;
 #[cfg(test)]
@@ -297,6 +298,8 @@ struct ClosedTab {
     index: usize,
     /// `Some` when the tab stayed behind empty (`mux.last_tab_behavior`): reopening fills it again.
     kept_empty: Option<Tab>,
+    /// One id per close, shared by the group's entries: two closes of one tab stay two groups.
+    group: u64,
 }
 const MAX_UNDO_CLOSED: usize = 16;
 

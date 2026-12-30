@@ -529,19 +529,12 @@ impl Runtime {
                 };
                 if closed_workspace.is_some() {
                     // Earlier undo entries from this workspace point at tabs that are gone.
-                    self.forget_undo_in_tabs(&workspace_tabs);
+                    self.forget_undo_in_tabs(&workspace_tabs, closed_workspace.as_deref());
                 }
                 if retention == 0 || closed_workspace.is_some() {
                     self.end_session(&sid);
                 } else if let Some(closed) = closed {
-                    let evicted = {
-                        let mut q = self.undo_closed.locked();
-                        q.push_back(closed);
-                        (q.len() > MAX_UNDO_CLOSED).then(|| q.pop_front()).flatten()
-                    };
-                    if let Some(old) = evicted {
-                        self.end_session(&old.pane.session);
-                    }
+                    self.keep_closed_pane(closed);
                 }
                 let retained = if closed_workspace.is_some() {
                     0
@@ -585,21 +578,23 @@ impl Runtime {
                     let Some(entry) = self.undo_closed.locked().pop_back() else {
                         return Err(err("not_found", "no closed pane is available to reopen"));
                     };
-                    let tab_exists = entry.tab_info.is_some()
-                        || self
-                            .model
-                            .locked()
-                            .workspaces
-                            .iter()
-                            .any(|w| w.tabs.iter().any(|t| t.id == entry.tab));
+                    if entry.tab_info.is_some() {
+                        match self.reopen_tab(entry)? {
+                            Some(back) => return Ok(Flow::Settled(back)),
+                            None => continue,
+                        }
+                    }
+                    let tab_exists = self
+                        .model
+                        .locked()
+                        .workspaces
+                        .iter()
+                        .any(|w| w.tabs.iter().any(|t| t.id == entry.tab));
                     if tab_exists {
                         break entry;
                     }
                     self.end_session(&entry.pane.session);
                 };
-                if closed.tab_info.is_some() {
-                    return self.reopen_tab(closed).map(Flow::Settled);
-                }
                 let sessions = self.sessions.locked();
                 if !sessions.contains_key(&closed.pane.session) {
                     drop(sessions);

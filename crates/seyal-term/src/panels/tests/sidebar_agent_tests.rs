@@ -734,3 +734,56 @@ fn the_agent_in_the_focused_pane_is_the_one_marked_in_the_list() {
     state.replace_pane_rows(rows);
     assert_eq!(marked(&state), ["claude-2222"], "focus moves the mark");
 }
+
+#[test]
+fn two_agents_in_one_focused_pane_mark_only_the_one_the_pane_names() {
+    let mut state = agents_across_tabs();
+    let agent = |name: &str| {
+        json!({"agent": name, "kind": "claude", "state": "working", "pane": "p1", "tab": "t1",
+            "workspace": "w1", "parent": Value::Null, "subagents": []})
+    };
+    state.activity = parse_activity(&json!({"activity":{
+        "agents":[agent("lead"), agent("helper")], "background":[],
+        "active":{"workspace":"w1","tab":"t1"}}}));
+    let marked = |state: &PanelsState| -> Vec<String> {
+        state
+            .activity
+            .agents
+            .iter()
+            .filter(|a| state.agent_is_in_focused_pane(a))
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    let mut rows = state.rows.clone();
+    rows[0].focused = true;
+    state.replace_pane_rows(rows.clone());
+    assert_eq!(
+        marked(&state),
+        ["lead", "helper"],
+        "an unnamed pane marks the pane's agents"
+    );
+    rows[0].agent = Some(AgentChip {
+        name: "helper".into(),
+        kind: None,
+        state: "working".into(),
+        source: "claimed".into(),
+        message: None,
+        run_id: None,
+        parent_run_id: None,
+        root_run_id: None,
+        driver: None,
+        task_id: None,
+        task_status: None,
+        task_parent: None,
+        task_thread: None,
+    });
+    state.replace_pane_rows(rows.clone());
+    assert_eq!(marked(&state), ["helper"]);
+    rows[0].agent.as_mut().unwrap().name = "not-listed".into();
+    state.replace_pane_rows(rows);
+    assert_eq!(
+        marked(&state),
+        ["lead", "helper"],
+        "an unlisted name falls back to the pane"
+    );
+}
