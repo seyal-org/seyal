@@ -1,0 +1,145 @@
+recorded_with = "copilot 1.0.129"
+
+[[case]]
+state = "working"
+file = "1.0.129-working-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "working"
+file = "1.0.129-user-prompt.json"
+origin = "stub-model"
+event = "userPromptSubmitted"
+
+[[case]]
+state = "approval"
+file = "1.0.129-approval-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "1.0.129-approval-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "1.0.129-persistent-choice-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "1.0.129-reject-selected-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "1.0.129-permission-request.json"
+origin = "stub-model"
+event = "PermissionRequest"
+
+[[case]]
+state = "input"
+file = "1.0.129-trust-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "1.0.129-sign-in-80.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "1.0.129-question-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "1.0.129-session-in-use.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "1.0.129-idle-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "1.0.129-idle-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "1.0.129-version.txt"
+origin = "no-account"
+
+[[case]]
+state = "done"
+file = "1.0.129-agent-stop.json"
+origin = "stub-model"
+event = "agentStop"
+
+[[case]]
+state = "failed"
+file = "1.0.129-error-occurred.json"
+origin = "stub-model"
+event = "ErrorOccurred"
+
+[limits.background]
+status = "partial"
+reason = "The CLI reported a running asynchronous shell on screen, but agentStop has no task list and screen rules cannot report background work."
+
+[actions.access]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.acp]
+status = "tested"
+evidence = "acp/acp-initialize.jsonl"
+
+[actions.answer]
+status = "tested"
+evidence = "1.0.129-approval-80.txt"
+
+[actions.handover]
+status = "tested"
+evidence = "1.0.129-idle-80.txt"
+
+[actions.hooks]
+status = "partial"
+reason = "Native flat hooks delivered recorded payloads. Installing their format through Seyal needs the flat hook installer."
+
+[actions.mail]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.mcp]
+status = "tested"
+evidence = "1.0.129-mcp.txt"
+
+[actions.reply]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.result]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.resume]
+status = "tested"
+evidence = "1.0.129-resume.txt"
+
+[actions.start]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.transcript]
+status = "partial"
+reason = "The CLI recorded assistant.message JSONL and reported its path. The Seyal installer and transcript attachment need the flat hook installer."
+
+[actions.wait]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"

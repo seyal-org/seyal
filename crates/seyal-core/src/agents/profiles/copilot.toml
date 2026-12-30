@@ -1,7 +1,7 @@
 # Built-in profile for the `copilot` kind (ADR-0006). Edit a copy in <config>/agents/copilot.toml to override it.
 
 id = "copilot"
-version = "2026.12.23.1"
+version = "2026.12.30.1"
 engine = 1
 display = "Copilot"
 
@@ -15,14 +15,36 @@ drop_rules = ["*"]
 [[detect.rules]]
 id = "folder-trust"
 state = "blocked"
-tail = 9
-contains = ["do you trust the files in this folder?", "yes, and remember this folder for future sessions"]
+wait = "input"
+tail = 11
+contains = ["do you trust the files in this folder?", "enter to select · esc to cancel"]
 
-# Only the highlighted one-time choice is safe to answer with Enter.
+[[detect.rules]]
+id = "sign-in"
+state = "blocked"
+wait = "input"
+tail = 6
+contains = ["please use /login to sign in to use copilot", "manual approval · / commands"]
+
+[[detect.rules]]
+id = "session-in-use"
+state = "blocked"
+wait = "input"
+tail = 13
+contains = ["│ session in use", "1. resume anyway", "2. go back (esc)"]
+
+[[detect.rules]]
+id = "question"
+state = "blocked"
+wait = "input"
+tail = 11
+contains = ["copilot needs information.", "other (type your answer)", "enter accept · ctrl+d decline · esc cancel"]
+
 [[detect.rules]]
 id = "command-allow-once"
 state = "blocked"
-tail = 8
+wait = "approval"
+tail = 9
 contains = ["do you want to run this command?", "│ ❯ 1. yes", "│   2. yes, and don't ask again", "│   3. no, and tell copilot"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
@@ -30,14 +52,22 @@ deny_keys = ["Escape"]
 [[detect.rules]]
 id = "command-confirmation"
 state = "blocked"
-tail = 8
-contains = ["do you want to run this command?", "no, and tell copilot"]
+wait = "approval"
+tail = 9
+contains = ["do you want to run this command?", "│ ❯ 2. yes, and don't ask again", "│   3. no, and tell copilot"]
+
+[[detect.rules]]
+id = "command-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["do you want to run this command?", "│ ❯ 3. no, and tell copilot"]
 
 [[detect.rules]]
 id = "working"
 state = "working"
 tail = 4
-contains = ["working ctrl+c interrupt"]
+contains = ["working ctrl+c interrupt", "╹▀"]
 
 [[detect.rules]]
 id = "composer"
@@ -57,3 +87,66 @@ borders = ["│"]
 
 [launch]
 command = ["copilot"]
+resume = ["copilot", "--resume", "{session}"]
+
+[drivers.acp]
+command = ["copilot", "--acp"]
+
+[mcp]
+register = ["copilot", "mcp", "add", "{name}", "--", "{launch...}"]
+list = ["copilot", "mcp", "list"]
+remove = ["copilot", "mcp", "remove", "{name}"]
+
+[integration]
+mechanism = "json-hooks"
+
+[integration.hooks]
+settings = [".copilot", "hooks", "seyal.json"]
+shape = "flat"
+transcript_field = "transcriptPath"
+
+[[integration.hooks.events]]
+event = "userPromptSubmitted"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PermissionRequest"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "agentStop"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "ErrorOccurred"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "userPromptSubmitted"
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "PermissionRequest"
+out = { state = "blocked", wait = "approval", detail = "toolName" }
+
+[[integration.hooks.rules]]
+event = "agentStop"
+when = { field = "stopReason", values = ["end_turn"] }
+out = { state = "idle" }
+
+[[integration.hooks.rules]]
+event = "ErrorOccurred"
+when = { field = "error_context", values = ["model_call"] }
+out = { state = "failed", fields = ["error"] }
+
+[transcript]
+roots = ["~/.copilot/session-state"]
+
+[transcript.select]
+path = ["type"]
+equals = "assistant.message"
+
+[transcript.text]
+path = ["data", "content"]
+item_types = ["text"]
+field = "content"

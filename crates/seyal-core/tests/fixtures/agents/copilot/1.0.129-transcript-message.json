@@ -1,0 +1,17 @@
+{
+  "type": "assistant.message",
+  "data": {
+    "messageId": "<id>",
+    "originatingMessageId": "<id>",
+    "model": "gpt-4.1",
+    "content": "Recorded local reply.",
+    "toolRequests": [],
+    "interactionId": "<id>",
+    "turnId": "<id>",
+    "rte": false,
+    "apiCallId": "<id>"
+  },
+  "id": "<id>",
+  "timestamp": "2026-12-30T17:36:19.467Z",
+  "parentId": "<id>"
+}
