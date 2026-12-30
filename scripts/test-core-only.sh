@@ -52,7 +52,7 @@ POLICY
     # The mount on /etc keeps the copy; the staging directory itself is not needed any more.
     umount -l "$stage" && rmdir "$stage"
     # sudo may have set a lower limit than the caller's, which the largest tests run into.
-    { ulimit -Hn "$hard" && ulimit -Sn "$soft"; } || die "cannot allow $soft to $hard open files, as the caller may have"
+    { ulimit -n "$hard" && ulimit -Sn "$soft"; } || die "cannot allow $soft to $hard open files, as the caller may have"
     if [ "$uid" = 0 ]; then exec "$@"; fi
     # sudo made these root's; a test that signs in to its own sshd uses them.
     name=$(id -un "$uid")

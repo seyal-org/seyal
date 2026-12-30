@@ -285,7 +285,28 @@ pub trait Transport {
 }
 
 pub struct SshTransport {
-    pub args: Vec<String>,
+    args: Vec<String>,
+    link_failed: AtomicBool,
+}
+
+impl SshTransport {
+    pub fn new(args: Vec<String>) -> Self {
+        Self {
+            args,
+            link_failed: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether ssh itself failed the last time (exit 255). Only then does an error speak of the
+    /// connection: a command there may say "Permission denied" about a file.
+    pub fn link_failed(&self) -> bool {
+        self.link_failed.load(Ordering::SeqCst)
+    }
+
+    fn note(&self, status: Option<i32>) {
+        self.link_failed
+            .store(status == Some(255), Ordering::SeqCst);
+    }
 }
 
 impl Transport for SshTransport {
@@ -293,7 +314,9 @@ impl Transport for SshTransport {
         // census: helper (SshTransport: its callers carry the action)
         let mut c = crate::childenv::command(program());
         c.args(&self.args).arg(command);
-        run(c, input, timeout)
+        let res = run(c, input, timeout);
+        self.note(res.as_ref().ok().and_then(|o| o.status));
+        res
     }
 }
 
@@ -306,35 +329,6 @@ impl Transport for LocalTransport {
         let mut c = crate::childenv::command("sh");
         c.arg("-c").arg(command);
         run(c, input, timeout)
-    }
-}
-
-/// Runs through `inner` and remembers whether ssh itself failed the last time. Only then does an
-/// error speak of the connection: a command there may say "Permission denied" about a file.
-pub struct LinkWatch<T> {
-    inner: T,
-    link_failed: AtomicBool,
-}
-
-impl<T> LinkWatch<T> {
-    pub fn new(inner: T) -> Self {
-        Self {
-            inner,
-            link_failed: AtomicBool::new(false),
-        }
-    }
-
-    pub fn link_failed(&self) -> bool {
-        self.link_failed.load(Ordering::SeqCst)
-    }
-}
-
-impl<T: Transport> Transport for LinkWatch<T> {
-    fn run(&self, command: &str, input: Option<&[u8]>, timeout: Duration) -> R<Output> {
-        let res = self.inner.run(command, input, timeout);
-        let failed = matches!(&res, Ok(o) if o.status == Some(255));
-        self.link_failed.store(failed, Ordering::SeqCst);
-        res
     }
 }
 
@@ -381,15 +375,14 @@ pub(crate) mod tests {
 
     #[test]
     fn only_a_failure_of_ssh_itself_speaks_of_the_link() {
-        let t = LinkWatch::new(LocalTransport);
-        let run = |exit: u8| {
-            let cmd = format!("echo 'x: Permission denied' >&2; exit {exit}");
-            t.run(&cmd, None, Duration::from_secs(20)).unwrap();
+        let t = SshTransport::new(vec![]);
+        let after = |status| {
+            t.note(status);
             t.link_failed()
         };
-        assert!(!run(1), "a command there could not write its file");
-        assert!(run(255), "ssh could not sign in");
-        assert!(!run(0), "the last run counts");
+        assert!(!after(Some(1)), "a command there could not write its file");
+        assert!(after(Some(255)), "ssh could not sign in");
+        assert!(!after(None), "it was stopped: the last run counts");
     }
 
     #[test]

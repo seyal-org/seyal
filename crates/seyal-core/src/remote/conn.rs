@@ -184,9 +184,7 @@ impl Runtime {
 
     pub(crate) fn transport(&self, p: &Profile, secs: u64) -> Result<SshTransport, ErrorBody> {
         let ctl = self.rx().ctl_path(p).map_err(|e| err("internal", e))?;
-        Ok(SshTransport {
-            args: ssh::argv(p, ctl.as_deref(), secs, &[]),
-        })
+        Ok(SshTransport::new(ssh::argv(p, ctl.as_deref(), secs, &[])))
     }
 
     /// One command over the host's connection, with failures classified and recorded.
