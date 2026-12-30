@@ -40,6 +40,29 @@ impl Loaded {
     /// outranks idle, and within a state the kind's rules come first. Returns the matching rule so
     /// it can be explained.
     pub fn detect(&self, kind: &str, text: &str) -> Detection {
+        let detected = self.detect_screen_rules(kind, text);
+        if matches!(detected.state, "blocked" | "working") {
+            return detected;
+        }
+        let profile = self.manifest.input_for(kind);
+        if profile.boxed_activity.is_some() {
+            let tail: Vec<_> = text.lines().rev().take(MAX_TAIL).collect();
+            let rows: Vec<_> = tail.into_iter().rev().collect();
+            if super::boxed_activity::frame(&rows, &profile).is_some() {
+                return Detection {
+                    state: "working",
+                    rule: None,
+                    scope: "composer",
+                    evidence: vec![],
+                    fingerprint: String::new(),
+                    composer: None,
+                };
+            }
+        }
+        detected
+    }
+
+    fn detect_screen_rules(&self, kind: &str, text: &str) -> Detection {
         self.detect_states(kind, text, &["blocked", "working", "idle"])
     }
 
@@ -232,7 +255,7 @@ impl Loaded {
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n");
-        let detected = self.detect(kind, &window);
+        let detected = self.detect_screen_rules(kind, &window);
         if matches!(detected.state, "blocked" | "working") {
             return detected;
         }
@@ -241,13 +264,16 @@ impl Loaded {
             (y < screen.rows.len() && y != last_content).then(|| {
                 let cursor_start = y.saturating_sub(199);
                 if cursor_start >= start && y <= last_content {
-                    self.detect(kind, &physical[cursor_start - start..=y - start].join("\n"))
+                    self.detect_screen_rules(
+                        kind,
+                        &physical[cursor_start - start..=y - start].join("\n"),
+                    )
                 } else {
                     let rows = screen.rows[cursor_start..=y]
                         .iter()
                         .map(row_text)
                         .collect::<Vec<_>>();
-                    self.detect(kind, &rows.join("\n"))
+                    self.detect_screen_rules(kind, &rows.join("\n"))
                 }
             })
         });
@@ -285,7 +311,18 @@ impl Loaded {
             background_row(screen, composer, last_content, spec)
         };
         if let Some(editor) = super::input::rendered_composer(screen, &profile) {
-            if editor.working {
+            if editor.working
+                || (profile.boxed_activity.is_some()
+                    && super::boxed_activity::frame(
+                        &physical.iter().map(String::as_str).collect::<Vec<_>>(),
+                        &profile,
+                    )
+                    .is_some_and(|(spinner, upper)| {
+                        super::boxed_activity::is_painted(
+                            screen, start, spinner, upper, &profile, &editor,
+                        )
+                    }))
+            {
                 return working();
             }
             let mut detected = idle_at(detected, Some(editor.upper_separator + 1));
@@ -374,7 +411,7 @@ impl Loaded {
             if cursor_start == y && start == y && y == last_content && logical_line == window {
                 detected.clone()
             } else {
-                self.detect(kind, &logical_line)
+                self.detect_screen_rules(kind, &logical_line)
             };
         let cursor_detection = idle_at(cursor_detection, Some(cursor_start));
         let detected = idle_at(detected, Some(cursor_start));
@@ -469,61 +506,105 @@ impl Loaded {
         {
             return None;
         }
-        let banner = error_banner(screen, above, layout, lookback, background)
-            .or_else(|| plain_failure_banner(screen, above, layout?))?;
-        let failure = self.detect_states(kind, &banner, &["failed"]);
-        failure.rule.as_ref()?;
-        Some(Detection {
-            evidence: vec![super::redact(&super::collapse(&banner)).0],
-            ..failure
-        })
+        let observe = |banner: String, bound: Option<&str>| {
+            let failure = self.detect_states_where(kind, &banner, &["failed"], |rule| {
+                bound.map_or_else(
+                    || {
+                        layout.is_none_or(|layout| {
+                            layout
+                                .plain_notice
+                                .iter()
+                                .chain(&layout.plain_notices)
+                                .all(|notice| notice.rule.as_deref() != Some(rule.id.as_str()))
+                        })
+                    },
+                    |id| rule.id == id,
+                )
+            });
+            failure.rule.as_ref()?;
+            Some(Detection {
+                evidence: vec![super::redact(&super::collapse(&banner)).0],
+                ..failure
+            })
+        };
+        error_banner(screen, above, layout, lookback, background)
+            .and_then(|banner| observe(banner, None))
+            .or_else(|| {
+                let (banner, bound) = plain_failure_banner(screen, above, layout?)?;
+                observe(banner, bound)
+            })
     }
 }
 
-fn plain_failure_banner(
+fn plain_failure_banner<'a>(
     screen: &Screen,
     above: usize,
-    layout: &super::input::FailureLayout,
-) -> Option<String> {
-    let (end, height) = layout
-        .plain_notice
-        .as_ref()
-        .and_then(|notice| {
-            // 'above' includes the upper separator of the already verified box. Its mode
-            // row must be directly above that separator and follow the notice without output
-            // from a newer turn in between.
-            let mode = above.checked_sub(2)?;
-            if !row_text(&screen.rows[mode])
-                .trim_start()
-                .starts_with(&notice.mode_prefix)
-            {
-                return None;
+    layout: &'a super::input::FailureLayout,
+) -> Option<(String, Option<&'a str>)> {
+    for notice in layout.plain_notice.iter().chain(&layout.plain_notices) {
+        // 'above' includes the upper separator of an already verified, empty box.
+        let mode = above.checked_sub(2)?;
+        if !row_text(&screen.rows[mode])
+            .trim_start()
+            .starts_with(&notice.mode_prefix)
+        {
+            continue;
+        }
+        let Some(end) =
+            (mode.saturating_sub(6)..mode).rfind(|&row| row_has_content(&screen.rows[row]))
+        else {
+            continue;
+        };
+        if row_text(&screen.rows[end]).trim() != notice.last_line {
+            continue;
+        }
+        let height = usize::from(notice.lookback.unwrap_or(6));
+        if let Some(first) = (end.saturating_sub(height)..=end).rfind(|&row| {
+            if !native_failure_bullet(&screen.rows[row], notice.header_prefix.is_some()) {
+                return false;
             }
-            let end =
-                (mode.saturating_sub(6)..mode).rfind(|&row| row_has_content(&screen.rows[row]))?;
-            (row_text(&screen.rows[end]).trim() == notice.last_line).then_some((end, 6))
-        })
-        .or_else(|| {
-            let marker = layout.plain_before.as_ref()?;
-            let hook = (above.saturating_sub(8)..above)
-                .rfind(|&row| row_text(&screen.rows[row]).trim() == marker)?;
-            (hook.saturating_sub(3)..hook)
-                .rfind(|&row| row_has_content(&screen.rows[row]))
-                .map(|row| (row, 2))
-        })?;
-    let first = (end.saturating_sub(height)..=end).rfind(|&row| {
-        screen.rows[row]
-            .iter()
-            .find(|cell| !cell.text.trim().is_empty())
-            .is_some_and(|cell| cell.text == "●" && cell.flags == seyal_protocol::screen::BOLD)
-    })?;
-    Some(
-        screen.rows[first..=end]
-            .iter()
-            .map(row_text)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
+            notice.header_prefix.as_ref().is_none_or(|prefix| {
+                row_text(&screen.rows[row])
+                    .trim_start()
+                    .strip_prefix('●')
+                    .is_some_and(|text| text.trim_start().starts_with(prefix))
+            })
+        }) && notice.section_heading.as_ref().is_none_or(|heading| {
+            screen.rows[first..=end]
+                .iter()
+                .any(|row| row_text(row).trim() == heading)
+        }) {
+            return Some((
+                plain_notice_text(screen, first, end),
+                notice.rule.as_deref(),
+            ));
+        }
+    }
+
+    let marker = layout.plain_before.as_ref()?;
+    let hook = (above.saturating_sub(8)..above)
+        .rfind(|&row| row_text(&screen.rows[row]).trim() == marker)?;
+    let end = (hook.saturating_sub(3)..hook).rfind(|&row| row_has_content(&screen.rows[row]))?;
+    let first = (end.saturating_sub(2)..=end)
+        .rfind(|&row| native_failure_bullet(&screen.rows[row], false))?;
+    Some((plain_notice_text(screen, first, end), None))
+}
+
+fn native_failure_bullet(row: &seyal_protocol::screen::Row, left_edge: bool) -> bool {
+    let glyph = if left_edge {
+        row.first()
+    } else {
+        row.iter().find(|cell| !cell.text.trim().is_empty())
+    };
+    glyph.is_some_and(|cell| cell.text == "●" && cell.flags == seyal_protocol::screen::BOLD)
+}
+
+fn plain_notice_text(screen: &Screen, first: usize, end: usize) -> String {
+    screen.rows[first..=end]
+        .iter()
+        .map(row_text)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn working_frame(screen: &Screen, profile: &super::InputProfile, footer: usize) -> bool {
@@ -740,7 +821,7 @@ fn background_row(
         })
 }
 
-fn row_text(row: &seyal_protocol::screen::Row) -> String {
+pub(super) fn row_text(row: &seyal_protocol::screen::Row) -> String {
     let mut text = String::new();
     let mut skip_spacer = false;
     for cell in row {

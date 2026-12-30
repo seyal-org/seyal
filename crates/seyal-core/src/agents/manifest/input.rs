@@ -48,6 +48,9 @@ pub struct InputProfile {
     /// A spinning turn above a ruled editor with an interrupt footer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_frame: Option<WorkingFrame>,
+    /// Mode, spinner, and steering hint of an active boxed editor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boxed_activity: Option<super::boxed_activity::BoxedActivity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,12 +142,26 @@ pub struct FailureLayout {
     /// A native uncolored notice ending immediately above the boxed composer's mode row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plain_notice: Option<PlainFailureNotice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plain_notices: Vec<PlainFailureNotice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlainFailureNotice {
     pub last_line: String,
     pub mode_prefix: String,
+    /// Also require a left-edge native bullet followed by this prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_prefix: Option<String>,
+    /// A heading inside the notice, without its surrounding blank rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_heading: Option<String>,
+    /// Search this many rows upward from the tail (six if absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lookback: Option<u8>,
+    /// Restrict this detector rule to evidence from this particular notice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +212,10 @@ impl InputProfile {
                 .working_frame
                 .clone()
                 .or_else(|| base.working_frame.clone()),
+            boxed_activity: self
+                .boxed_activity
+                .clone()
+                .or_else(|| base.boxed_activity.clone()),
             painted_suggestion: self
                 .painted_suggestion
                 .clone()
@@ -220,6 +241,16 @@ impl InputProfile {
                 || spec.right_border.is_whitespace()
         }) {
             return Err("bad approval cancellation layout");
+        }
+        if self.boxed_activity.as_ref().is_some_and(|frame| {
+            self.rendered_cursor
+                .as_ref()
+                .is_none_or(|spec| spec.boxed.is_none())
+                || [&frame.mode_prefix, &frame.interrupt_suffix, &frame.hint]
+                    .into_iter()
+                    .any(|text| !valid_screen_text(text, 128))
+        }) {
+            return Err("bad boxed activity frame");
         }
         if self.working_frame.as_ref().is_some_and(|frame| {
             !valid_screen_text(&frame.footer, 64)
@@ -307,10 +338,30 @@ impl InputProfile {
                 .plain_before
                 .as_ref()
                 .is_some_and(|row| !valid_screen_text(row, 64))
-                || layout.plain_notice.as_ref().is_some_and(|notice| {
-                    !valid_screen_text(&notice.last_line, 128)
-                        || !valid_screen_text(&notice.mode_prefix, 64)
-                })
+                || layout.plain_notices.len() > 4
+                || layout
+                    .plain_notice
+                    .iter()
+                    .chain(&layout.plain_notices)
+                    .any(|notice| {
+                        !valid_screen_text(&notice.last_line, 128)
+                            || !valid_screen_text(&notice.mode_prefix, 64)
+                            || notice
+                                .header_prefix
+                                .as_ref()
+                                .is_some_and(|s| !valid_screen_text(s, 64))
+                            || notice
+                                .section_heading
+                                .as_ref()
+                                .is_some_and(|s| !valid_screen_text(s, 128))
+                            || notice
+                                .lookback
+                                .is_some_and(|rows| !(1..=24).contains(&rows))
+                            || notice
+                                .rule
+                                .as_ref()
+                                .is_some_and(|id| !valid_screen_text(id, 64))
+                    })
                 || layout.chrome.len() > 6
                 || layout.optional_chrome.len() > 8
                 || layout

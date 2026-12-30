@@ -95,6 +95,15 @@ enum N {
 }
 use N::{A, Free, Leaf, T};
 
+const PLAIN_FAILURE_NOTICE: &[(&str, N)] = &[
+    ("last_line", Leaf),
+    ("mode_prefix", Leaf),
+    ("header_prefix", Leaf),
+    ("section_heading", Leaf),
+    ("lookback", Leaf),
+    ("rule", Leaf),
+];
+
 const RULE: &[(&str, N)] = &[
     ("id", Leaf),
     ("state", Leaf),
@@ -126,7 +135,14 @@ const RULE: &[(&str, N)] = &[
     ("approve_keys", Leaf),
     ("deny_keys", Leaf),
     ("selected", Leaf),
-    ("selected_rows", T(&[("options", Leaf), ("style", Leaf)])),
+    (
+        "selected_rows",
+        T(&[
+            ("options", Leaf),
+            ("style", Leaf),
+            ("escape_on_other_selection", Leaf),
+        ]),
+    ),
     ("auto", Leaf),
     ("wait", Leaf),
     ("detail", Leaf),
@@ -280,6 +296,14 @@ const TOP: &[(&str, N)] = &[
             ),
             ("working_frame", T(&[("footer", Leaf), ("separator", Leaf)])),
             (
+                "boxed_activity",
+                T(&[
+                    ("mode_prefix", Leaf),
+                    ("interrupt_suffix", Leaf),
+                    ("hint", Leaf),
+                ]),
+            ),
+            (
                 "painted_suggestion",
                 T(&[("border", Leaf), ("plain_foreground", Leaf)]),
             ),
@@ -318,10 +342,8 @@ const TOP: &[(&str, N)] = &[
                     ("notice", Leaf),
                     ("notice_id_prefix", Leaf),
                     ("plain_before", Leaf),
-                    (
-                        "plain_notice",
-                        T(&[("last_line", Leaf), ("mode_prefix", Leaf)]),
-                    ),
+                    ("plain_notice", T(PLAIN_FAILURE_NOTICE)),
+                    ("plain_notices", A(PLAIN_FAILURE_NOTICE)),
                 ]),
             ),
             (

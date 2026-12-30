@@ -6,6 +6,8 @@
 #[path = "common/approval_replay.rs"]
 mod approval_replay;
 mod common;
+#[path = "agent_matrix/droid_byok.rs"]
+mod droid_byok;
 #[path = "agent_matrix/live.rs"]
 mod live;
 use common::recorded_cells;
@@ -77,6 +79,7 @@ const ACTIONS: [&str; 14] = [
 struct Cases {
     /// `<program> <version>` the files were recorded from.
     recorded_with: String,
+    evidence_note: Option<String>,
     #[serde(default, rename = "case")]
     cases: Vec<Case>,
     #[serde(default)]
@@ -1125,7 +1128,11 @@ fn matrix() -> String {
     out += &format!("\nShell stand-in actions use `{STAND_IN_TEST}`.\n");
     out += "\n## Recorded with\n\n";
     for (kind, c) in &all {
-        out += &format!("- {kind}: {}\n", c.recorded_with);
+        out += &format!("- {kind}: {}", c.recorded_with);
+        if let Some(note) = &c.evidence_note {
+            out += &format!(". {note}");
+        }
+        out.push('\n');
     }
     let details = all
         .iter()
@@ -1278,14 +1285,34 @@ fn native_turn_failures_supersede_old_reports_and_clear_on_next_work() {
             .call(method, params)
             .unwrap_or_else(|e| panic!("{method}: {e:?}"))
     };
-    for (kind, old_report, working) in [
-        ("codex", Some("working"), "0.180.0-working.txt"),
-        ("gemini", Some("idle"), "working80.txt"),
-        ("gemini", None, "working80.txt"),
+    for (kind, old_report, failure_file, working) in [
+        (
+            "codex",
+            Some("working"),
+            "http-400-background-80.cells.json",
+            "0.180.0-working.txt",
+        ),
+        (
+            "gemini",
+            Some("idle"),
+            "http-400-background-80.cells.json",
+            "working80.txt",
+        ),
+        (
+            "gemini",
+            None,
+            "http-400-background-80.cells.json",
+            "working80.txt",
+        ),
+        (
+            "droid",
+            None,
+            "byok-error-80.cells.json",
+            "byok-streaming-0-80.cells.json",
+        ),
     ] {
         let files = common::unique_dir("native-turn-failure");
-        let recorded =
-            std::fs::read_to_string(dir(kind).join("http-400-background-80.cells.json")).unwrap();
+        let recorded = std::fs::read_to_string(dir(kind).join(failure_file)).unwrap();
         let cells: recorded_cells::RecordedCells = serde_json::from_str(&recorded).unwrap();
         let screen = styled_screen(&recorded);
         let mut failure = cells.ansi();
@@ -1293,7 +1320,15 @@ fn native_turn_failures_supersede_old_reports_and_clear_on_next_work() {
             failure.push_str(&format!("\x1b[{};{}H\x1b[?25h", cursor.y + 1, cursor.x + 1));
         }
         std::fs::write(files.join("failure"), failure).unwrap();
-        std::fs::copy(dir(kind).join(working), files.join("working")).unwrap();
+        let mut work = std::fs::read_to_string(dir(kind).join(working)).unwrap();
+        let mut height = screen.rows.len();
+        if working.ends_with(".cells.json") {
+            height = height.max(styled_screen(&work).rows.len());
+            work = serde_json::from_str::<recorded_cells::RecordedCells>(&work)
+                .unwrap()
+                .ansi();
+        }
+        std::fs::write(files.join("working"), work).unwrap();
         let script = r#"
 stty -echo
 export SEYAL_SOCKET="$2"
@@ -1313,7 +1348,7 @@ exec sleep 20
         let session = &started["session"];
         call(
             "session.resize",
-            json!({"session":session,"cols":cells.cols,"rows":screen.rows.len()}),
+            json!({"session":session,"cols":cells.cols,"rows":height}),
         );
         let wait = |label: &str, check: &dyn Fn(&Value) -> bool| {
             let deadline = Instant::now() + Duration::from_secs(6);

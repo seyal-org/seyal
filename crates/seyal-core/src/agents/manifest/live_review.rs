@@ -139,6 +139,7 @@ pub(super) fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<Stri
             if (new_hint && !old_hint)
                 || new_fill < old_fill
                 || (was.working_frame.is_some() && was.working_frame != now.working_frame)
+                || (was.boxed_activity.is_some() && was.boxed_activity != now.boxed_activity)
                 || was.marks.iter().any(|m| !now.marks.contains(m))
                 || was.borders.iter().any(|b| !now.borders.contains(b))
                 || (now.styled.is_some() && now.styled != was.styled)

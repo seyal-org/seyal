@@ -44,7 +44,7 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - opencode: opencode 2.5.1
 - amp: amp 0.0.1798646444-g22e454
 - pi: pi 1.12.0
-- droid: droid 1.42.0
+- droid: droid 1.42.0. The BYOK streaming, settlement, high-impact command approval, and request-error cases were captured signed in with a custom model on loopback.
 - copilot: copilot 1.0.129
 - bob: bob 2.2.0
 - antigravity: agy 1.6.6

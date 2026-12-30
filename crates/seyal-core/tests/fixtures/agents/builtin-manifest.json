@@ -3101,12 +3101,27 @@
     "borders": [
      "│"
     ],
+    "boxed_activity": {
+     "hint": "Enter to steer · Ctrl+Enter to queue",
+     "interrupt_suffix": "(Press ESC to stop)",
+     "mode_prefix": "Auto ("
+    },
     "failure": {
      "plain_before": "Hooks Stop",
      "plain_notice": {
       "last_line": "• Or subscribe: /billing",
       "mode_prefix": "Auto ("
-     }
+     },
+     "plain_notices": [
+      {
+       "header_prefix": "BYOK Error:",
+       "last_line": "3. Check that the model name matches what your endpoint expects",
+       "lookback": 16,
+       "mode_prefix": "Auto (",
+       "rule": "custom-model-request-error",
+       "section_heading": "Troubleshooting tips for custom models:"
+      }
+     ]
     },
     "marks": [
      ">"
@@ -3242,6 +3257,41 @@
      "wait": "approval"
     },
     {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "│  yes, allow",
+      "yes, allow",
+      "yes, and always allow high impact commands (all commands)",
+      "no, cancel",
+      "↑↓ navigate",
+      "enter select",
+      "esc cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "high-impact-command-approval",
+     "last_line_contains": [
+      "↑↓ navigate   Enter select   Esc cancel"
+     ],
+     "selected": "yes, allow",
+     "selected_rows": {
+      "escape_on_other_selection": true,
+      "options": [
+       "yes, allow",
+       "yes, and always allow high impact commands (all commands)",
+       "no, cancel"
+      ],
+      "style": "bold"
+     },
+     "state": "blocked",
+     "tail": 8,
+     "wait": "approval"
+    },
+    {
      "approve_keys": [],
      "confidence": "high",
      "contains": [
@@ -3285,19 +3335,6 @@
      "state": "blocked",
      "tail": 7,
      "wait": "approval"
-    },
-    {
-     "approve_keys": [],
-     "confidence": "medium",
-     "contains": [
-      "Invoking tools...  (Press ESC to stop)",
-      "Enter to steer · Ctrl+Enter to queue",
-      "? for help"
-     ],
-     "deny_keys": [],
-     "id": "invoking-tools",
-     "state": "working",
-     "tail": 8
     },
     {
      "approve_keys": [],
@@ -3356,6 +3393,18 @@
      "id": "subscription-required",
      "state": "failed",
      "tail": 7
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "BYOK Error:",
+      "Troubleshooting tips for custom models:"
+     ],
+     "deny_keys": [],
+     "id": "custom-model-request-error",
+     "state": "failed",
+     "tail": 17
     }
    ],
    "transcript": {

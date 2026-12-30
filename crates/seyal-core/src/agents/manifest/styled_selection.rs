@@ -2,10 +2,19 @@
 
 use seyal_protocol::screen::{BOLD, Cell, Rgb, Row, SELECTED, Screen};
 
-use super::{Detection, Loaded, Rule, SelectedRows, SelectionAxis, sha_hex};
+use super::{Detection, InputProfile, Loaded, Rule, SelectedRows, SelectionAxis, sha_hex};
+
+impl SelectedRows {
+    pub(super) fn valid_escape_binding(&self, rule: &Rule) -> bool {
+        !self.escape_on_other_selection
+            || (self.style == SelectionAxis::Bold
+                && rule.deny_keys == ["Escape"]
+                && (!rule.last_line.is_empty() || !rule.last_line_contains.is_empty()))
+    }
+}
 
 impl Loaded {
-    /// Add keys only when the plain approval rule still matches the same, unambiguous styled row.
+    /// Add keys only when the plain approval rule still matches an unambiguous styled menu.
     pub(in crate::agents) fn with_selection(
         &self,
         kind: &str,
@@ -25,11 +34,23 @@ impl Loaded {
         let mut keyless = rule.clone();
         keyless.approve_keys.clear();
         keyless.deny_keys.clear();
-        if &keyless != found || !selection_matches(rule, screen) {
+        if &keyless != found {
             return false;
         }
+        let framed = rule
+            .selected_rows
+            .as_ref()
+            .is_some_and(|rows| rows.escape_on_other_selection)
+            .then(|| self.manifest.input_for(kind));
+        let Some(one_time) = selected_choice(rule, screen, framed.as_ref()) else {
+            return false;
+        };
+        let mut rule = rule.clone();
+        if !one_time {
+            rule.approve_keys.clear();
+        }
         detection.fingerprint = sha_hex(&[&detection.fingerprint, &rule.digest()])[..16].to_owned();
-        detection.rule = Some(rule.clone());
+        detection.rule = Some(rule);
         true
     }
 }
@@ -51,32 +72,32 @@ fn labels(marker: &str) -> impl Iterator<Item = &str> {
         .filter(|label| !label.is_empty())
 }
 
-fn selection_matches(rule: &Rule, screen: &Screen) -> bool {
-    let Some(selected) = rule.selected.as_deref() else {
-        return false;
-    };
+// Some(true) allows the one-time choice. Some(false) allows only the menu's Escape.
+fn selected_choice(rule: &Rule, screen: &Screen, framed: Option<&InputProfile>) -> Option<bool> {
+    let selected = rule.selected.as_deref()?;
     if screen.scroll.offset != 0 {
-        return false;
+        return None;
     }
-    let Some(end) = screen
+    let end = screen
         .rows
         .iter()
-        .rposition(|r| r.iter().any(|cell| !cell.text.trim().is_empty()))
-    else {
-        return false;
-    };
+        .rposition(|r| r.iter().any(|cell| !cell.text.trim().is_empty()))?;
     let start = (end + 1).saturating_sub(rule.tail);
     if let Some(rows) = &rule.selected_rows {
-        return selected_row(screen, start..=end, rows, selected);
+        return selected_row(
+            screen,
+            start..=end,
+            rows,
+            selected,
+            framed.map(|profile| (profile, rule)),
+        );
     }
-    let Some(group) = option_group(&rule.contains, selected) else {
-        return false;
-    };
+    let group = option_group(&rule.contains, selected)?;
     let mut matching_rows = (start..=end).filter_map(|row| {
         option_backgrounds(&screen.rows[row], selected, group)
             .map(|matched| matched && !wrapped(screen, row))
     });
-    matching_rows.next() == Some(true) && matching_rows.next().is_none()
+    (matching_rows.next() == Some(true) && matching_rows.next().is_none()).then_some(true)
 }
 
 fn wrapped(screen: &Screen, row: usize) -> bool {
@@ -110,7 +131,8 @@ fn selected_row(
     window: std::ops::RangeInclusive<usize>,
     spec: &SelectedRows,
     selected: &str,
-) -> bool {
+    framed: Option<(&InputProfile, &Rule)>,
+) -> Option<bool> {
     let mut found = vec![];
     let border = |c: char| c.is_whitespace() || matches!(c, '│' | '┃' | '║');
     for label in &spec.options {
@@ -149,7 +171,7 @@ fn selected_row(
             })
             .collect::<Vec<_>>();
         let [(row, start, true, Some(style))] = candidates.as_slice() else {
-            return false;
+            return None;
         };
         found.push((*row, *start, label.as_str(), *style));
     }
@@ -161,21 +183,96 @@ fn selected_row(
             .zip(found.first())
             .is_none_or(|(last, first)| last.0 - first.0 > spec.options.len() + 1)
     {
-        return false;
+        return None;
     }
-    let Some((_, _, _, picked)) = found.iter().find(|entry| entry.2 == selected) else {
+    if let Some((profile, rule)) = framed {
+        let first = found.first()?.0;
+        let last = found.last()?.0;
+        if last - first + 1 != found.len()
+            || *window.end() != last + 2
+            || !native_option_box(screen, first, last, profile, rule)
+        {
+            return None;
+        }
+    }
+    let highlighted = |label: &str, picked: Appearance| {
+        if picked == Appearance::Bold(false) {
+            return false;
+        }
+        let mut peers = found
+            .iter()
+            .filter(|entry| entry.2 != label)
+            .map(|entry| entry.3);
+        peers
+            .next()
+            .is_some_and(|base| base != picked && peers.all(|peer| peer == base))
+    };
+    let (_, _, _, picked) = found.iter().find(|entry| entry.2 == selected)?;
+    if highlighted(selected, *picked) {
+        Some(true)
+    } else if spec.escape_on_other_selection
+        && found
+            .iter()
+            .any(|entry| entry.2 != selected && highlighted(entry.2, entry.3))
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn native_option_box(
+    screen: &Screen,
+    first: usize,
+    last: usize,
+    profile: &InputProfile,
+    rule: &Rule,
+) -> bool {
+    let Some(rendered) = &profile.rendered_cursor else {
         return false;
     };
-    if *picked == Appearance::Bold(false) {
+    let (Some(boxed), Some(top)) = (rendered.boxed.as_ref(), first.checked_sub(1)) else {
+        return false;
+    };
+    let upper = &screen.rows[top];
+    let lower = &screen.rows[last + 1];
+    let footer = super::cursor_detection::row_text(&screen.rows[last + 2])
+        .trim()
+        .to_lowercase();
+    if !rule
+        .last_line
+        .iter()
+        .any(|line| footer == line.to_lowercase())
+        && !rule
+            .last_line_contains
+            .iter()
+            .any(|prefix| footer.starts_with(&prefix.to_lowercase()))
+    {
         return false;
     }
-    let mut peers = found
+    let Some(base) = upper.first() else {
+        return false;
+    };
+    let edge = |cell: &Cell, glyph: &str| {
+        cell.text == glyph && cell.fg == base.fg && cell.bg == base.bg && cell.flags == 0
+    };
+    let width = usize::from(screen.cols);
+    let [nw, ne, sw, se] = boxed.corners.map(|glyph| glyph.to_string());
+    let rail = |row: &Row, left: &str, right: &str, separator: &str| {
+        row.len() == width
+            && width >= 3
+            && edge(&row[0], left)
+            && edge(&row[width - 1], right)
+            && row[1..width - 1].iter().all(|cell| edge(cell, separator))
+    };
+    let side = boxed.side.to_string();
+    rendered
+        .separators
         .iter()
-        .filter(|entry| entry.2 != selected)
-        .map(|entry| entry.3);
-    peers
-        .next()
-        .is_some_and(|base| base != *picked && peers.all(|peer| peer == base))
+        .any(|separator| rail(upper, &nw, &ne, separator) && rail(lower, &sw, &se, separator))
+        && screen.rows[first..=last]
+            .iter()
+            .all(|row| row.len() == width && edge(&row[0], &side) && edge(&row[width - 1], &side))
 }
 
 fn option_backgrounds(row: &Row, selected: &str, group: &str) -> Option<bool> {

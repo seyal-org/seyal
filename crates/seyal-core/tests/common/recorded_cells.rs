@@ -36,10 +36,15 @@ impl RecordedCells {
                     continue;
                 }
                 wide = flags & 16 != 0;
-                let style = (fr, fg, fb, br, bg, bb, flags & 1);
+                let style = (fr, fg, fb, br, bg, bb, flags & 129);
                 if previous != Some(style) {
                     let bold = if flags & 1 != 0 { ";1" } else { "" };
-                    write!(out, "\x1b[0{bold};38;2;{fr};{fg};{fb};48;2;{br};{bg};{bb}m").unwrap();
+                    let faint = if flags & 128 != 0 { ";2" } else { "" };
+                    write!(
+                        out,
+                        "\x1b[0{bold}{faint};38;2;{fr};{fg};{fb};48;2;{br};{bg};{bb}m"
+                    )
+                    .unwrap();
                     previous = Some(style);
                 }
                 out.push_str(if text.is_empty() { " " } else { text });

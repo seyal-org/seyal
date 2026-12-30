@@ -41,6 +41,19 @@ selected_rows = { options = ["yes, allow", "yes, and always allow medium impact 
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
 
+# The high-risk menu uses the full label below. Escape cancels any known selection.
+[[detect.rules]]
+id = "high-impact-command-approval"
+state = "blocked"
+wait = "approval"
+tail = 8
+contains = ["│  yes, allow", "yes, allow", "yes, and always allow high impact commands (all commands)", "no, cancel", "↑↓ navigate", "enter select", "esc cancel"]
+last_line_contains = ["↑↓ navigate   Enter select   Esc cancel"]
+selected = "yes, allow"
+selected_rows = { options = ["yes, allow", "yes, and always allow high impact commands (all commands)", "no, cancel"], style = "bold", escape_on_other_selection = true }
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
 [[detect.rules]]
 id = "folder-trust"
 state = "blocked"
@@ -65,12 +78,6 @@ tail = 7
 contains = ["│  Yes, allow", "│  Yes, and always allow", "│  No, cancel", "↑↓ navigate   Enter select   Esc cancel"]
 
 [[detect.rules]]
-id = "invoking-tools"
-state = "working"
-tail = 8
-contains = ["Invoking tools...  (Press ESC to stop)", "Enter to steer · Ctrl+Enter to queue", "? for help"]
-
-[[detect.rules]]
 id = "background-process"
 state = "idle"
 wait = "background"
@@ -88,6 +95,11 @@ contains = ["│ >", "╰──────", "? for help"]
 marks = [">"]
 borders = ["│"]
 placeholders = ["Enter to steer · Ctrl+Enter to queue"]
+
+[input.boxed_activity]
+mode_prefix = "Auto ("
+interrupt_suffix = "(Press ESC to stop)"
+hint = "Enter to steer · Ctrl+Enter to queue"
 
 [input.rendered_cursor]
 column = 4
@@ -114,12 +126,26 @@ state = "failed"
 tail = 7
 contains = ["No active subscription found.", "To keep going:", "Or subscribe: /billing"]
 
+[[detect.rules]]
+id = "custom-model-request-error"
+state = "failed"
+tail = 17
+contains = ["BYOK Error:", "Troubleshooting tips for custom models:"]
+
 [input.failure]
 plain_before = "Hooks Stop"
 
 [input.failure.plain_notice]
 last_line = "• Or subscribe: /billing"
 mode_prefix = "Auto ("
+
+[[input.failure.plain_notices]]
+rule = "custom-model-request-error"
+mode_prefix = "Auto ("
+header_prefix = "BYOK Error:"
+section_heading = "Troubleshooting tips for custom models:"
+last_line = "3. Check that the model name matches what your endpoint expects"
+lookback = 16
 
 [launch]
 command = ["droid"]

@@ -33,7 +33,7 @@ The live checks were local trials on development builds before this release. The
 - **Scale:** large numbers of workers were tested with stand-in programs. Real provider sessions at that scale are not qualified.
 - **Accessibility:** the run panel has not been tested with a screen reader.
 
-Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. On profiles that use colour to identify a choice, Seyal offers answer keys only while the recorded one-time option is highlighted on the live screen. Seyal rechecks the foreground process and prompt before it queues approval keys. If the prompt or process changes, read the current prompt before answering again. (**Not in release 0.0.1-beta.6**)
+Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. When a profile uses terminal styling to identify a choice, Seyal offers an approval key only while the one-time option is highlighted. On Droid’s high-impact command menu, Escape can cancel any recognized selection. Seyal rechecks the foreground process and prompt before it queues approval keys. If the prompt or process changes, read the current prompt before answering again. (**Not in release 0.0.1-beta.6**)
 
 **Not in release 0.0.1-beta.6.** A verified idle composer can still show a background wait while the provider lists running work in its status row. Screen-inferred background waits have no task count. A narrow pane can shorten the footer or show a running-task row in its place. Codex remains idle at its empty composer when its keyboard hint changes with the pane width.
 

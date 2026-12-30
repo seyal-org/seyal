@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::{now_ms, sha_hex};
 
 mod active_marker;
+mod boxed_activity;
 mod cursor_detection;
 pub(crate) use active_marker::ActiveMarker;
 pub(crate) use cursor_detection::ComposerBlock;
@@ -158,6 +159,9 @@ impl Rule {
 pub struct SelectedRows {
     pub options: Vec<String>,
     pub style: SelectionAxis,
+    /// Escape closes this menu even when the one-time choice is not highlighted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub escape_on_other_selection: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -928,6 +932,12 @@ impl Manifest {
                     }
                 }
                 if let Some(rows) = &rule.selected_rows {
+                    if !rows.valid_escape_binding(rule) {
+                        return Err(format!(
+                            "{k}/{}: alternate Escape needs bold options, an anchored footer and only Escape to deny",
+                            rule.id
+                        ));
+                    }
                     let mut labels = std::collections::HashSet::new();
                     if !(2..=8).contains(&rows.options.len())
                         || rows.options.iter().any(|option| {

@@ -1,4 +1,5 @@
 recorded_with = "droid 1.42.0"
+evidence_note = "The BYOK streaming, settlement, high-impact command approval, and request-error cases were captured signed in with a custom model on loopback."
 
 [[case]]
 state = "input"
@@ -279,5 +280,62 @@ styled = true
 [[case]]
 state = "failed"
 file = "account-no-subscription.cells.json"
+origin = "account"
+styled = true
+
+# Signed-in Droid with its own custom model on loopback.
+[[case]]
+state = "approval"
+file = "command-approval-first-80.cells.json"
+origin = "account"
+styled = true
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+file = "command-approval-second-80.cells.json"
+origin = "account"
+styled = true
+answer = { approve = [], deny = ["Escape"] }
+
+[[case]]
+state = "working"
+file = "byok-streaming-0-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "working"
+file = "byok-streaming-1-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "working"
+file = "byok-streaming-2-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "working"
+file = "byok-streaming-3-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "working"
+file = "byok-streaming-4-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "idle"
+file = "byok-settled-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "failed"
+file = "byok-error-80.cells.json"
 origin = "account"
 styled = true
