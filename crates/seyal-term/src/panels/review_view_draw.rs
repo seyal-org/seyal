@@ -536,9 +536,26 @@ fn diff(
         pointer,
         colors,
     };
-    let first = first_row(view.first, all.len(), layout.visible());
-    for (n, row) in all.iter().skip(first).take(layout.visible()).enumerate() {
-        let r = layout.row(n);
+    let strip = strip(state, &all, layout);
+    let first = strip.first(view.first, layout.height());
+    let shown = strip.visible(first, layout.height());
+    let hovered = shown
+        .clone()
+        .find(|&i| contains(layout.place(&strip, first, i), pointer))
+        .and_then(|i| all[i].comment());
+    let look = super::super::card::Look {
+        state,
+        inset: COMMENT_INSET,
+        pointer,
+        hovered,
+        colors,
+    };
+    for n in shown.clone() {
+        let row = &all[n];
+        let r = layout.place(&strip, first, n);
+        if super::super::card::draw(scene, &look, row, r) {
+            continue;
+        }
         match row {
             Row::Note(words) => say(
                 scene,
@@ -548,8 +565,7 @@ fn diff(
                 tokens::text_tertiary(colors.dark),
                 REGULAR,
             ),
-            Row::Head(id) => comment_head(scene, &frame, r, *id),
-            Row::Body(id, words) => comment_body(scene, &frame, r, *id, words),
+            Row::Head(_) | Row::Body(..) | Row::Foot(_) | Row::Compose => {}
             Row::Hunk(i) => hunk(scene, &frame, r, *i),
             Row::Line { left, right } if split => {
                 let half = r[2] * 0.5;
@@ -583,7 +599,7 @@ fn diff(
         scene,
         layout.diff,
         first,
-        all.len().saturating_sub(first).min(layout.visible()),
+        shown.len(),
         all.len(),
         colors.surface,
         colors,
@@ -744,91 +760,4 @@ fn hunk(scene: &mut UiScene, f: &Frame, r: Rect, i: usize) {
     if undo {
         hunk_undo_draw(scene, hunk_undo_button(r), f.pointer, f.colors);
     }
-}
-
-fn comment_rect(r: Rect) -> Rect {
-    [r[0] + COMMENT_INSET, r[1], r[2] - COMMENT_INSET - 6.0, r[3]]
-}
-
-fn comment_under(scene: &mut UiScene, f: &Frame, r: Rect, id: u64) -> Rect {
-    let at = comment_rect(r);
-    fill(scene, at, tokens::tray(f.colors.dark), 0.0);
-    fill(scene, [at[0], at[1], 2.0, at[3]], f.colors.accent, 0.0);
-    if f.state.review.view.comment == Some(id) {
-        fill(scene, at, tokens::hover(f.colors.dark), 0.0);
-    }
-    at
-}
-
-fn comment_head(scene: &mut UiScene, f: &Frame, r: Rect, id: u64) {
-    let Some(c) = f.state.review.comments.iter().find(|c| c.id == id) else {
-        return;
-    };
-    let at = comment_under(scene, f, r, id);
-    let view = &f.state.review.view;
-    let buttons = head_buttons(r, c.resolved.is_some(), view.armed == Some(id));
-    let mut x = buttons[0].0[0] - 8.0;
-    for (word, tone) in c.chips() {
-        x -= chip(scene, x, r[1] + r[3] * 0.5, &word, tone, f.colors) + 8.0;
-    }
-    let location = c.location();
-    let w = (kit::text_width(&location, 11.5) + 10.0).min((x - at[0] - 10.0).max(0.0));
-    say(
-        scene,
-        [at[0] + 10.0, r[1], w, r[3]],
-        &location,
-        11.5,
-        tokens::text_secondary(f.colors.dark),
-        Style {
-            medium: true,
-            start: true,
-            ..REGULAR
-        },
-    );
-    let from = at[0] + 16.0 + w;
-    say(
-        scene,
-        [from, r[1], (x - from).max(0.0), r[3]],
-        &c.meta(),
-        11.0,
-        tokens::text_tertiary(f.colors.dark),
-        REGULAR,
-    );
-    for (i, (rect, label)) in buttons.into_iter().enumerate() {
-        let danger = i == 2 && view.armed == Some(id);
-        button(
-            scene,
-            rect,
-            label,
-            if danger {
-                kit::ButtonKind::Destructive
-            } else {
-                kit::ButtonKind::Plain
-            },
-            f.pointer,
-            f.colors,
-        );
-    }
-}
-
-fn comment_body(scene: &mut UiScene, f: &Frame, r: Rect, id: u64, words: &str) {
-    let at = comment_under(scene, f, r, id);
-    let resolved = f
-        .state
-        .review
-        .comments
-        .iter()
-        .any(|c| c.id == id && c.resolved.is_some());
-    say(
-        scene,
-        [at[0] + 10.0, r[1], (at[2] - 14.0).max(0.0), r[3]],
-        words,
-        12.5,
-        if resolved {
-            tokens::text_tertiary(f.colors.dark)
-        } else {
-            f.colors.text
-        },
-        REGULAR,
-    );
 }

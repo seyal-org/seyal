@@ -1036,10 +1036,8 @@ impl App {
         let f = &mut p.files;
         f.selected = f.selected.min(f.row_count().saturating_sub(1));
         f.first = keep_visible(f.first, f.selected, rows, f.row_count());
-        let lines = p.selected_file().map_or(0, |file| {
-            super::panels::diff_lines(&p.changes.diff, &file.path).len()
-        });
-        p.diff_first = p.diff_first.min(lines.saturating_sub(layout.diff_rows()));
+        let (area, _, strip) = p.panel_rows(&layout);
+        p.diff_first = strip.first(p.diff_first, area[3]);
     }
 
     /// When the panels should look again, if they should.

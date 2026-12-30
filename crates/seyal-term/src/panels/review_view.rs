@@ -6,9 +6,15 @@
 //! Rows name lines by their index in the same [`PanelsState::review_rows`] the panel uses, so a
 //! selection means the same thing here as in the panel.
 
+use super::card::CardHit;
+use super::rows::orphan;
+use super::strip::Strip;
 use super::*;
-use crate::app::confirm::wrap_review_text;
 use crate::app::kit;
+
+#[cfg(test)]
+pub(in crate::app) use super::rows::HOLDS;
+pub(in crate::app) use super::rows::{ROW, Row, row_index};
 
 #[path = "review_view_draw.rs"]
 mod draw;
@@ -16,8 +22,6 @@ mod draw;
 pub(in crate::app) use draw::empty_words;
 pub(in crate::app) use draw::{draw, hunk_undo_draw};
 
-/// A row of the diff column.
-pub(in crate::app) const ROW: f32 = 18.0;
 const HEAD: f32 = 40.0;
 const FOOTER: f32 = 30.0;
 const FILE_HEAD: f32 = 28.0;
@@ -92,12 +96,18 @@ impl ViewLayout {
         ((self.diff[3] - 8.0) / ROW).floor().max(0.0) as usize
     }
 
-    pub(in crate::app) fn row(&self, n: usize) -> Rect {
+    /// The height the diff's rows have.
+    pub(in crate::app) fn height(&self) -> f32 {
+        (self.diff[3] - 8.0).max(0.0)
+    }
+
+    /// Where row `i` sits when the diff is scrolled to `first`.
+    pub(in crate::app) fn place(&self, strip: &Strip, first: usize, i: usize) -> Rect {
         [
             self.diff[0],
-            self.diff[1] + 4.0 + n as f32 * ROW,
+            self.diff[1] + 4.0 + strip.offset(first, i),
             self.diff[2],
-            ROW,
+            strip.height(i),
         ]
     }
 
@@ -228,66 +238,14 @@ pub(in crate::app) fn current_file(state: &PanelsState, files: &[FileItem]) -> O
     Some(wanted.unwrap_or(chosen))
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(in crate::app) enum Row {
-    Note(&'static str),
-    /// A comment's first row: where it is, how it stands, and its buttons.
-    Head(u64),
-    /// One wrapped line of a comment's text.
-    Body(u64, String),
-    /// The `@@` header, by diff line index.
-    Hunk(usize),
-    /// Diff line indices: unified rows hold the same index twice.
-    Line {
-        left: Option<usize>,
-        right: Option<usize>,
-    },
-}
-
-impl Row {
-    /// The diff line the cursor stands on when it is on this row.
-    pub(in crate::app) fn line(&self, right_side: bool) -> Option<usize> {
-        match self {
-            Self::Hunk(i) => Some(*i),
-            Self::Line { left, right } => {
-                if right_side {
-                    right.or(*left)
-                } else {
-                    left.or(*right)
-                }
-            }
-            _ => None,
-        }
-    }
-
-    pub(in crate::app) fn holds(&self, line: usize) -> bool {
-        #[cfg(test)]
-        HOLDS.with(|n| n.set(n.get() + 1));
-        match self {
-            Self::Hunk(i) => *i == line,
-            Self::Line { left, right } => *left == Some(line) || *right == Some(line),
-            _ => false,
-        }
-    }
-}
-
-/// The file that has comments but no changes, while it is the one chosen and still so.
-fn orphan(state: &PanelsState) -> Option<&String> {
-    state.review.view.orphan.as_ref().filter(|path| {
-        state.review.comments.iter().any(|c| c.file == **path)
-            && !state.changes.files.iter().any(|f| f.path == **path)
-    })
+/// Where the rows of the wide view sit.
+pub(in crate::app) fn strip(state: &PanelsState, rows: &[Row], layout: &ViewLayout) -> Strip {
+    super::rows::strip(state, rows, layout.diff[2], COMMENT_INSET)
 }
 
 /// The first row shown: the scroll, kept inside what there is.
 pub(in crate::app) fn first_row(first: usize, rows: usize, visible: usize) -> usize {
     first.min(rows.saturating_sub(visible))
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How often a row was asked whether it holds a line.
-    pub(in crate::app) static HOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The half the cursor ring is drawn on in a side-by-side row: the one holding the cursor's
@@ -323,148 +281,11 @@ pub(in crate::app) fn shown_path(state: &PanelsState) -> Option<String> {
         .or_else(|| files(state).into_iter().next().map(|f| f.path))
 }
 
-fn diff_part(lines: &[(DiffKind, String)], split: bool) -> Vec<Row> {
-    let note = |i: usize| lines[i].0 == DiffKind::Context && lines[i].1.starts_with('\\');
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        match lines[i].0 {
-            DiffKind::Hunk => out.push(Row::Hunk(i)),
-            DiffKind::Del | DiffKind::Add if split => {
-                // A removed run and the added run after it sit side by side, by position.
-                let (mut old, mut new, mut notes) = (Vec::new(), Vec::new(), Vec::new());
-                while i < lines.len() && (lines[i].0 == DiffKind::Del || note(i)) {
-                    if note(i) {
-                        notes.push(i);
-                    } else {
-                        old.push(i);
-                    }
-                    i += 1;
-                }
-                while i < lines.len() && (lines[i].0 == DiffKind::Add || note(i)) {
-                    if note(i) {
-                        notes.push(i);
-                    } else {
-                        new.push(i);
-                    }
-                    i += 1;
-                }
-                out.extend((0..old.len().max(new.len())).map(|k| Row::Line {
-                    left: old.get(k).copied(),
-                    right: new.get(k).copied(),
-                }));
-                out.extend(notes.into_iter().map(|n| Row::Line {
-                    left: Some(n),
-                    right: Some(n),
-                }));
-                continue;
-            }
-            _ => out.push(Row::Line {
-                left: Some(i),
-                right: Some(i),
-            }),
-        }
-        i += 1;
-    }
-    out
-}
-
-fn comment_rows(out: &mut Vec<Row>, c: &Comment, width: f32) {
-    out.push(Row::Head(c.id));
-    let width = (width - COMMENT_INSET - 24.0).max(40.0);
-    for paragraph in c.text.split('\n') {
-        out.extend(
-            wrap_review_text(paragraph, width, 12.5)
-                .into_iter()
-                .map(|line| Row::Body(c.id, line)),
-        );
-    }
-}
-
-/// The rows of the shown file: comments that name no line of this diff first, then the diff with
-/// each comment under the last row of its range.
+/// The rows of the shown file.
 pub(in crate::app) fn rows(state: &PanelsState, split: bool, width: f32) -> Vec<Row> {
-    let Some(path) = shown_path(state) else {
-        return Vec::new();
-    };
-    let (lines, nos) = lines(state);
-    let mut under: Vec<(usize, &Comment)> = Vec::new();
-    let mut loose = Vec::new();
-    for c in state.review.comments.iter().filter(|c| c.file == path) {
-        match (0..lines.len()).rfind(|&i| marks(c, &path, lines[i].0, nos[i])) {
-            Some(i) => under.push((i, c)),
-            None => loose.push(c),
-        }
-    }
-    let mut out = Vec::new();
-    if state.changes.files.is_empty() && state.review.show_since {
-        out.push(Row::Note("Nothing changed since you sent"));
-    }
-    if !loose.is_empty() {
-        out.push(Row::Note("Not on a line of this diff"));
-        for c in loose {
-            comment_rows(&mut out, c, width);
-        }
-    }
-    let body = diff_part(&lines, split);
-    // The first row holding each diff line, found once: not once per row and comment.
-    let mut row_of: Vec<Option<usize>> = vec![None; lines.len()];
-    for (n, row) in body.iter().enumerate() {
-        let indices = match row {
-            Row::Hunk(i) => [Some(*i), None],
-            Row::Line { left, right } => [*left, *right],
-            _ => [None, None],
-        };
-        for i in indices.into_iter().flatten() {
-            row_of[i].get_or_insert(n);
-        }
-    }
-    let mut after: Vec<(usize, &Comment)> = under
-        .into_iter()
-        .filter_map(|(at, c)| Some((row_of[at]?, c)))
-        .collect();
-    // Stable: comments under one row keep their order.
-    after.sort_by_key(|(n, _)| *n);
-    let mut after = after.into_iter().peekable();
-    for (n, row) in body.into_iter().enumerate() {
-        out.push(row);
-        while let Some((_, c)) = after.next_if(|(at, _)| *at == n) {
-            comment_rows(&mut out, c, width);
-        }
-    }
-    if out.is_empty() {
-        out.push(Row::Note("No text diff for this file"));
-    }
-    out
-}
-
-/// The row holding diff line `line`.
-pub(in crate::app) fn row_index(rows: &[Row], line: usize) -> Option<usize> {
-    rows.iter().position(|r| r.holds(line))
-}
-
-pub(in crate::app) const HEAD_LABELS: [&str; 3] = ["Edit", "Resolve", "Delete"];
-
-/// Edit, Resolve or Reopen and Delete at the right of a comment's first row.
-pub(in crate::app) fn head_buttons(
-    row: Rect,
-    resolved: bool,
-    armed: bool,
-) -> [(Rect, &'static str); 3] {
-    let labels = [
-        HEAD_LABELS[0],
-        if resolved { "Reopen" } else { HEAD_LABELS[1] },
-        if armed { "Delete?" } else { HEAD_LABELS[2] },
-    ];
-    let mut right = row[0] + row[2] - 6.0;
-    let mut out = [([0.0; 4], ""); 3];
-    for i in (0..3).rev() {
-        let w = kit::text_width(labels[i], 11.0) + 16.0;
-        right -= w;
-        out[i] = ([right, row[1], w, ROW], labels[i]);
-        right -= 4.0;
-    }
-    out
+    shown_path(state).map_or_else(Vec::new, |path| {
+        super::rows::rows(state, &path, split, width, COMMENT_INSET)
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -481,6 +302,8 @@ pub(in crate::app) enum ViewHit {
     File(usize),
     /// A diff line: its index, and the half it is in side by side.
     Line(usize, bool),
+    /// The box a comment is written in, and its buttons.
+    Box(CardHit),
     /// The comment mark of a line: comments on it.
     Gutter(usize, bool),
     /// A line number.
@@ -543,31 +366,26 @@ pub(in crate::app) fn view_hit(
     if !contains(layout.diff, point) {
         return None;
     }
-    let n = ((point[1] - layout.diff[1] - 4.0) / ROW).floor();
-    if n < 0.0 || n as usize >= layout.visible() {
-        return None;
-    }
     let split = state.review.view.split && layout.split_allowed;
     let all = rows(state, split, layout.diff[2]);
-    let first = first_row(state.review.view.first, all.len(), layout.visible());
-    let row = all.get(first + n as usize)?;
-    let rect = layout.row(n as usize);
+    let strip = strip(state, &all, layout);
+    let first = strip.first(state.review.view.first, layout.height());
+    let n = strip.at(first, layout.height(), point[1] - layout.diff[1] - 4.0)?;
+    let row = all.get(n)?;
+    let rect = layout.place(&strip, first, n);
     match row {
         Row::Note(_) => None,
-        Row::Head(id) => {
-            let c = state.review.comments.iter().find(|c| c.id == *id)?;
-            let armed = state.review.view.armed == Some(*id);
-            let buttons = head_buttons(rect, c.resolved.is_some(), armed);
+        Row::Head(_) | Row::Body(..) | Row::Foot(_) | Row::Compose => {
             Some(
-                match buttons.iter().position(|(r, _)| contains(*r, point)) {
-                    Some(0) => ViewHit::Edit(*id),
-                    Some(1) => ViewHit::Resolve(*id),
-                    Some(_) => ViewHit::Delete(*id),
-                    None => ViewHit::Comment(*id),
+                match super::card::hit(state, row, rect, COMMENT_INSET, point)? {
+                    CardHit::Edit(id) => ViewHit::Edit(id),
+                    CardHit::Resolve(id) => ViewHit::Resolve(id),
+                    CardHit::Delete(id) => ViewHit::Delete(id),
+                    CardHit::Comment(id) => ViewHit::Comment(id),
+                    hit => ViewHit::Box(hit),
                 },
             )
         }
-        Row::Body(id, _) => Some(ViewHit::Comment(*id)),
         Row::Hunk(i) => {
             let (diff, _) = lines(state);
             Some(
@@ -694,8 +512,9 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
     let (diff, nos) = lines(state);
     let path = shown_path(state).unwrap_or_default();
     let all = rows(state, split, layout.diff[2]);
-    let first = first_row(view.first, all.len(), layout.visible());
-    for row in all.iter().skip(first).take(layout.visible()) {
+    let strip = strip(state, &all, layout);
+    let first = strip.first(view.first, layout.height());
+    for row in &all[strip.visible(first, layout.height())] {
         let halves: &[bool] = match row {
             Row::Line { left, right } if split && left != right => &[false, true],
             Row::Line { .. } | Row::Hunk(_) => &[true],
@@ -749,8 +568,9 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
             };
             out.push((base + k as u64, words, view.comment == Some(c.id)));
         }
-        let buttons = head_buttons(
+        let buttons = super::card::buttons(
             [0.0, 0.0, 400.0, ROW],
+            0.0,
             c.resolved.is_some(),
             view.armed == Some(c.id),
         );

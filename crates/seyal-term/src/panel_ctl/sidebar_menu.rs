@@ -639,10 +639,7 @@ impl App {
         {
             let layout = panel_layout(rect, &self.panels);
             if contains(layout.body, point) {
-                let lines = self.panels.selected_file().map_or(0, |f| {
-                    super::panels::diff_lines(&self.panels.changes.diff, &f.path).len()
-                });
-                self.panels.diff_first = step(self.panels.diff_first, lines, layout.diff_rows());
+                self.panel_scroll(lines as isize);
             } else if self.panels.run_evidence.is_some()
                 && self.panels.content_mode() == RightMode::Activity
             {

@@ -17,6 +17,8 @@ pub(in crate::app) const LIST_HEAD: f32 = 26.0;
 pub(in crate::app) const COMMENT_ROW: f32 = 66.0;
 /// Left of the diff text: the comment dot and the `+`.
 pub(in crate::app) const GUTTER: f32 = 10.0;
+/// A card in the side panel starts this far in.
+pub(in crate::app) const PANEL_INSET: f32 = 8.0;
 /// Core keeps at most 256 comments; more than this is not listed.
 const MAX_COMMENTS: usize = 512;
 /// What the person can write in one comment.
@@ -468,6 +470,10 @@ pub(in crate::app) struct ReviewState {
     pub select: Option<(usize, usize)>,
     /// A press on a diff line that is held down.
     pub drag: Option<Drag>,
+    /// The box a comment is written in; closed with text, the draft kept.
+    pub composer: Option<composer::Composer>,
+    /// An input method's unfinished text, shown in the box while it has the keys.
+    pub preedit: String,
     /// Identifies the list request, agent reading and form call whose answer is wanted.
     pub ticket: u64,
     pub list_ticket: u64,
@@ -627,11 +633,36 @@ impl PanelsState {
 
     /// The diff rows of the selected file, with their numbers.
     pub(in crate::app) fn review_rows(&self) -> (Vec<(DiffKind, String)>, Vec<LineNo>) {
-        let lines = self
-            .selected_file()
-            .map_or_else(Vec::new, |f| diff_lines(&self.changes.diff, &f.path));
+        self.selected_file()
+            .map_or_else(Default::default, |f| self.review_rows_of(&f.path))
+    }
+
+    /// The same for the file `path`.
+    pub(in crate::app) fn review_rows_of(
+        &self,
+        path: &str,
+    ) -> (Vec<(DiffKind, String)>, Vec<LineNo>) {
+        let lines = diff_lines(&self.changes.diff, path);
         let nos = line_numbers(&lines);
         (lines, nos)
+    }
+}
+
+impl PanelsState {
+    /// Where the side panel's diff rows go, the rows themselves and where each sits.
+    pub(in crate::app) fn panel_rows(&self, layout: &RightLayout) -> (Rect, Vec<rows::Row>, Strip) {
+        let body = layout.body;
+        let area = [
+            body[0],
+            body[1] + layout.head,
+            body[2],
+            (body[3] - layout.head - 8.0).max(0.0),
+        ];
+        let rows = self.selected_file().map_or_else(Vec::new, |f| {
+            rows::rows(self, &f.path, false, area[2], PANEL_INSET)
+        });
+        let strip = rows::strip(self, &rows, area[2], PANEL_INSET);
+        (area, rows, strip)
     }
 }
 
@@ -846,6 +877,8 @@ pub(in crate::app) fn hunk_label(header: &str) -> String {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum ReviewHit {
+    /// A comment's card or the box a comment is written in.
+    Card(card::CardHit),
     /// The comment mark of a diff row (the dot or the `+`).
     Gutter(usize),
     /// The line number of a diff row.
@@ -948,21 +981,26 @@ pub(in crate::app) fn review_hit(
     {
         return Some(ReviewHit::Expand);
     }
-    let n = ((point[1] - body[1] - layout.head) / DIFF_LINE).floor();
-    if n < 0.0 || n as usize >= layout.diff_rows() {
-        return None;
-    }
-    let index = state.diff_first + n as usize;
+    let (area, all, strip) = state.panel_rows(layout);
+    let first = strip.first(state.diff_first, area[3]);
+    let n = strip.at(first, area[3], point[1] - area[1])?;
+    let row = [
+        area[0],
+        area[1] + strip.offset(first, n),
+        area[2],
+        strip.height(n),
+    ];
+    let index = match &all[n] {
+        rows::Row::Line { left, right } => left.or(*right)?,
+        rows::Row::Hunk(i) => *i,
+        other => {
+            return card::hit(state, other, row, PANEL_INSET, point).map(ReviewHit::Card);
+        }
+    };
     let lines = state.review_rows().0;
     if index >= lines.len() {
         return None;
     }
-    let row = [
-        body[0],
-        body[1] + layout.head + n * DIFF_LINE,
-        body[2],
-        DIFF_LINE,
-    ];
     if contains(hunk_undo_button(row), point) && hunk_undoable(state, &lines, index) {
         return Some(ReviewHit::UndoHunk(index));
     }
@@ -1092,6 +1130,13 @@ pub(in crate::app) fn accessible_review(state: &PanelsState) -> Vec<AccessiblePa
         rows,
     }]
 }
+
+#[path = "review_card.rs"]
+pub(in crate::app) mod card;
+#[path = "review_composer.rs"]
+pub(in crate::app) mod composer;
+#[path = "review_rows.rs"]
+pub(in crate::app) mod rows;
 
 #[path = "review_drag.rs"]
 mod drag;

@@ -3,7 +3,7 @@
 //! asks for a comment on the lines covered. Nothing here reaches a terminal, and nothing is
 //! scheduled unless a press is held past an edge.
 
-use super::super::super::panels::DIFF_LINE;
+use super::super::super::panels::Strip;
 use super::super::super::panels::review_view::{self as view, Row};
 use super::super::super::panels::{
     DiffKind, ReviewDrag, ReviewDragBefore, ReviewDragContext, ReviewDragOrigin, ReviewMode,
@@ -15,6 +15,17 @@ use std::time::Instant;
 /// Every this many points past the edge scrolls one more row a step, up to [`SCROLL_MOST`].
 const SCROLL_REACH: f32 = 24.0;
 const SCROLL_MOST: i32 = 4;
+
+/// The shown row `y` below the first one is on, the first or last shown past the ends.
+fn row_under(strip: &Strip, shown: std::ops::Range<usize>, first: usize, y: f32) -> Option<usize> {
+    let last = shown.clone().next_back()?;
+    Some(
+        shown
+            .into_iter()
+            .find(|&i| y < strip.offset(first, i) + strip.height(i))
+            .unwrap_or(last),
+    )
+}
 
 impl App {
     fn review_drag_context(&self, in_view: bool) -> Option<ReviewDragContext> {
@@ -129,29 +140,28 @@ impl App {
         };
         let (top, bottom, can_up, can_down) = if drag.view {
             let layout = self.review_view_layout();
-            let visible = layout.visible();
-            let len = self.view_rows().len();
-            let first = view::first_row(self.panels.review.view.first, len, visible);
-            let top = layout.row(0)[1];
+            let rows = self.view_rows();
+            let strip = view::strip(&self.panels, &rows, &layout);
+            let first = strip.first(self.panels.review.view.first, layout.height());
+            let top = layout.diff[1] + 4.0;
             (
                 top,
-                top + visible as f32 * view::ROW,
+                top + layout.height(),
                 first > 0,
-                first + visible < len,
+                first < strip.most(layout.height()),
             )
         } else {
             let Some(rect) = self.geometry().right_panel else {
                 return 0;
             };
             let layout = panel_layout(rect, &self.panels);
-            let rows = layout.diff_rows();
-            let top = layout.body[1] + layout.head;
-            let first = self.panels.diff_first;
+            let (area, _, strip) = self.panels.panel_rows(&layout);
+            let first = strip.first(self.panels.diff_first, area[3]);
             (
-                top,
-                top + rows as f32 * DIFF_LINE,
+                area[1],
+                area[1] + area[3],
                 first > 0,
-                first + rows < drag.context.lines.len(),
+                first < strip.most(area[3]),
             )
         };
         let y = self.logical_pointer()[1];
@@ -172,43 +182,38 @@ impl App {
         let lines = &drag.context.lines;
         let nos = line_numbers(lines);
         let y = self.logical_pointer()[1];
-        let at = if drag.view {
+        // The rows under the pointer, and the one the drag started on.
+        let (rows, under, split, right) = if drag.view {
             let layout = self.review_view_layout();
             let rows = self.view_rows();
-            let visible = layout.visible();
-            if rows.is_empty() || visible == 0 {
-                return None;
-            }
-            let first = view::first_row(self.panels.review.view.first, rows.len(), visible);
-            let n = ((y - layout.row(0)[1]) / view::ROW).floor().max(0.0) as usize;
-            let under = (first + n.min(visible - 1)).min(rows.len() - 1);
-            let start = view::row_index(&rows, drag.from)?;
-            let line = |row: &Row| match row {
-                Row::Line { left, right } if drag.context.split => {
-                    if drag.right_side {
-                        *right
-                    } else {
-                        *left
-                    }
-                }
-                Row::Line { left, right } => left.or(*right),
-                _ => None,
-            };
-            if under >= start {
-                rows[start..=under].iter().rev().find_map(line)?
-            } else {
-                rows[under..=start].iter().find_map(line)?
-            }
+            let strip = view::strip(&self.panels, &rows, &layout);
+            let first = strip.first(self.panels.review.view.first, layout.height());
+            let shown = strip.visible(first, layout.height());
+            let under = row_under(&strip, shown, first, y - layout.diff[1] - 4.0)?;
+            (rows, under, drag.context.split, drag.right_side)
         } else {
             let layout = panel_layout(self.geometry().right_panel?, &self.panels);
-            let rows = layout.diff_rows();
-            if rows == 0 || lines.is_empty() {
-                return None;
+            let (area, rows, strip) = self.panels.panel_rows(&layout);
+            let first = strip.first(self.panels.diff_first, area[3]);
+            let shown = strip.visible(first, area[3]);
+            let under = row_under(&strip, shown, first, y - area[1])?;
+            (rows, under, false, false)
+        };
+        let start = view::row_index(&rows, drag.from)?;
+        let line = |row: &Row| match row {
+            Row::Line { left, right: r } if split => {
+                if right {
+                    *r
+                } else {
+                    *left
+                }
             }
-            let n = ((y - layout.body[1] - layout.head) / DIFF_LINE)
-                .floor()
-                .max(0.0) as usize;
-            (self.panels.diff_first + n.min(rows - 1)).min(lines.len() - 1)
+            _ => row.line(right),
+        };
+        let at = if under >= start {
+            rows[start..=under].iter().rev().find_map(line)?
+        } else {
+            rows[under..=start].iter().find_map(line)?
         };
         let mut at = within_hunk(&nos, drag.from, at);
         // The `@@` row and `\ No newline` take no comment: stop at the line beside them.
@@ -271,14 +276,8 @@ impl App {
         }
         if drag.view {
             self.view_scroll(edge as isize);
-        } else if let Some(rect) = self.geometry().right_panel {
-            let rows = panel_layout(rect, &self.panels).diff_rows();
-            let most = self.panels.review_rows().0.len().saturating_sub(rows);
-            self.panels.diff_first = self
-                .panels
-                .diff_first
-                .saturating_add_signed(edge as isize)
-                .min(most);
+        } else {
+            self.panel_scroll(edge as isize);
         }
         self.force_dirty = true;
         let next = (self.review_drag_edge() != 0).then(|| now + SCROLL_EVERY);

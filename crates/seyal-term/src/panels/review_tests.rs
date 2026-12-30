@@ -233,9 +233,20 @@ fn middle(r: Rect) -> Point {
 fn presses_find_rows_gutter_footer_and_list_buttons() {
     let mut state = state();
     state.review.comments = parse_comments(&answer());
+    // A card tall enough to matter, with every line still on screen.
     let layout = panel_layout(CARD, &state);
+    let state_rows = {
+        let mut copy = self::state();
+        copy.review.comments = state.review.comments.clone();
+        copy
+    };
     let body = layout.body;
-    let row = |n: usize| body[1] + layout.head + (n as f32 + 0.5) * 18.0;
+    // Cards sit between the lines, so a line's row is looked up.
+    let row = |line: usize| {
+        let (area, rows, strip) = state_rows.panel_rows(&layout);
+        let at = view::row_index(&rows, line).expect("the row");
+        area[1] + strip.offset(0, at) + 9.0
+    };
     let hit = |state: &PanelsState, p| review_hit(&layout, state, p);
     assert_eq!(
         hit(&state, [body[0] + 4.0, row(3)]),

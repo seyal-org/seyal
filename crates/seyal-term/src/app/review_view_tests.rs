@@ -119,7 +119,8 @@ fn row_rect(app: &App, line: usize, right: bool) -> [f32; 4] {
     let layout = app.review_view_layout();
     let rows = view_rows(app);
     let at = view::row_index(&rows, line).expect("the row");
-    let mut r = layout.row(at - app.panels.review.view.first);
+    let strip = view::strip(&app.panels, &rows, &layout);
+    let mut r = layout.place(&strip, app.panels.review.view.first, at);
     if app.panels.review.view.split && layout.split_allowed {
         r[2] *= 0.5;
         if right {
@@ -306,7 +307,7 @@ fn presses_find_the_controls_of_the_view() {
     assert!(app.overlay == Overlay::ReviewView);
     // The `@@` row's Undo asks before anything changes, Cancel focused.
     let undo =
-        super::super::panels::review_view::head_buttons(row_rect(&app, 0, true), false, false);
+        super::super::panels::review_card::buttons(row_rect(&app, 0, true), 0.0, false, false);
     assert!(undo[0].0[0] < undo[2].0[0]);
     let button = super::super::panels::hunk_undo_button(row_rect(&app, 0, true));
     click(&mut app, button);

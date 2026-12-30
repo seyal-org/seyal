@@ -1063,12 +1063,14 @@ fn draw_diff(
         return;
     };
     let lines = diff_lines(&state.changes.diff, &file.path);
-    // The tray fits its content: the path row, the lines it shows and a little padding below,
+    // The tray fits its content: the path row, the rows it shows and a little padding below,
     // never taller than the room under the list.
-    let rows = layout.diff_rows();
-    let shown = lines.len().saturating_sub(state.diff_first).min(rows);
-    let cut = state.changes.truncated && state.diff_first + rows >= lines.len();
-    let wanted = layout.head + (shown.max(1) + usize::from(cut)) as f32 * DIFF_LINE + 8.0;
+    let (area, rows, strip) = state.panel_rows(layout);
+    let first = strip.first(state.diff_first, area[3]);
+    let shown = strip.visible(first, area[3]);
+    let used: f32 = shown.clone().map(|i| strip.height(i)).sum();
+    let cut = state.changes.truncated && shown.end == rows.len();
+    let wanted = layout.head + used.max(DIFF_LINE) + if cut { DIFF_LINE } else { 0.0 } + 8.0;
     let tray = [body[0], body[1], body[2], wanted.min(body[3])];
     if !split {
         diff_head(scene, layout, state, file, tray, pointer, colors);
@@ -1076,29 +1078,48 @@ fn draw_diff(
     if lines.is_empty() {
         text(
             scene,
-            [
-                body[0] + 10.0,
-                body[1] + layout.head,
-                body[2] - 20.0,
-                DIFF_LINE,
-            ],
+            [body[0] + 10.0, area[1], body[2] - 20.0, DIFF_LINE],
             "No text diff for this file",
             11.5,
             t3(colors),
             TextStyle::default(),
         );
-        return;
     }
     review_draw::hint(scene, layout, state, tray, colors);
     let marks = review_draw::Rows::new(state, &lines);
     let left = marks.as_ref().map_or(10.0, review_draw::Rows::text_left);
-    for (i, (kind, line)) in lines.iter().skip(state.diff_first).take(rows).enumerate() {
-        let r = [
-            body[0],
-            body[1] + layout.head + i as f32 * DIFF_LINE,
-            body[2],
-            DIFF_LINE,
-        ];
+    let place = |i: usize| {
+        [
+            area[0],
+            area[1] + strip.offset(first, i),
+            area[2],
+            strip.height(i),
+        ]
+    };
+    let look = super::review::card::Look {
+        state,
+        inset: super::review::PANEL_INSET,
+        pointer,
+        hovered: shown
+            .clone()
+            .find(|&i| contains(place(i), pointer))
+            .and_then(|i| rows[i].comment()),
+        colors,
+    };
+    for i in shown.clone() {
+        let row = &rows[i];
+        let r = place(i);
+        if super::review::card::draw(scene, &look, row, r) {
+            continue;
+        }
+        let at = match row {
+            super::review::rows::Row::Line { left, right } => left.or(*right),
+            super::review::rows::Row::Hunk(at) => Some(*at),
+            _ => None,
+        };
+        let Some((at, (kind, line))) = at.and_then(|at| Some((at, lines.get(at)?))) else {
+            continue;
+        };
         let fill = diff_fill(*kind);
         if fill[3] > 0 {
             scene.shape(UiShape {
@@ -1108,14 +1129,12 @@ fn draw_diff(
                 ..UiShape::default()
             });
         }
-        let left = if *kind == DiffKind::Hunk { 10.0 } else { left };
         let taken = marks.as_ref().map_or(0.0, |marks| {
-            let at = state.diff_first + i;
             marks.row(scene, state, at, *kind, r, pointer, colors)
         });
-        let words = match kind {
-            DiffKind::Hunk => Cow::Owned(super::review::hunk_label(line)),
-            _ => Cow::Borrowed(line.as_str()),
+        let (left, words) = match kind {
+            DiffKind::Hunk => (10.0, Cow::Owned(super::review::hunk_label(line))),
+            _ => (left, Cow::Borrowed(line.as_str())),
         };
         text(
             scene,
@@ -1133,12 +1152,7 @@ fn draw_diff(
     if cut {
         text(
             scene,
-            [
-                body[0] + 10.0,
-                tray[1] + layout.head + shown as f32 * DIFF_LINE + 1.0,
-                body[2] - 20.0,
-                16.0,
-            ],
+            [body[0] + 10.0, area[1] + used + 1.0, body[2] - 20.0, 16.0],
             "Diff cut short",
             11.0,
             t3(colors),

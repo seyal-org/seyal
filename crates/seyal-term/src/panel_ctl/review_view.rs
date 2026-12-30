@@ -1,6 +1,7 @@
 //! The wide review view's keys, presses, wheel and screen reader. The view takes the keyboard
 //! whole: nothing here ever reaches a terminal, and the pane sizes never change.
 
+use super::super::super::panels::Strip;
 use super::super::super::panels::review_view::{self as view, Row, ViewHit, ViewLayout};
 use super::super::super::panels::{
     DiffKind, ReviewDragBefore, ReviewDragOrigin, review_hunk_rows, review_marks, review_target,
@@ -75,24 +76,25 @@ impl App {
         self.sync();
     }
 
-    /// Scrolls so that row `at` of `len` shows.
-    fn view_show_row(&mut self, len: usize, at: usize) {
-        let visible = self.review_view_layout().visible();
-        let mut first = view::first_row(self.panels.review.view.first, len, visible);
-        if at < first {
-            first = at;
-        } else if visible > 0 && at >= first + visible {
-            first = at + 1 - visible;
-        }
-        self.panels.review.view.first = first;
+    fn view_strip(&self, rows: &[Row]) -> (ViewLayout, Strip) {
+        let layout = self.review_view_layout();
+        let strip = view::strip(&self.panels, rows, &layout);
+        (layout, strip)
+    }
+
+    /// Scrolls so that row `at` of `rows` shows.
+    pub(super) fn view_show_row(&mut self, rows: &[Row], at: usize) {
+        let (layout, strip) = self.view_strip(rows);
+        let first = strip.first(self.panels.review.view.first, layout.height());
+        self.panels.review.view.first = strip.show(first, at, layout.height());
     }
 
     pub(super) fn view_scroll(&mut self, by: isize) {
-        let visible = self.review_view_layout().visible();
-        let len = self.view_rows().len();
-        let first = view::first_row(self.panels.review.view.first, len, visible);
+        let rows = self.view_rows();
+        let (layout, strip) = self.view_strip(&rows);
+        let first = strip.first(self.panels.review.view.first, layout.height());
         self.panels.review.view.first =
-            view::first_row(first.saturating_add_signed(by), len, visible);
+            strip.first(first.saturating_add_signed(by), layout.height());
     }
 
     fn view_announce_cursor(&mut self) {
@@ -195,7 +197,7 @@ impl App {
         review.cursor = to;
         review.comment = None;
         if let Some(row) = view::row_index(&rows, to) {
-            self.view_show_row(rows.len(), row);
+            self.view_show_row(&rows, row);
         }
         self.view_announce_cursor();
     }
@@ -261,8 +263,8 @@ impl App {
         }
         // The line above the comment and the comment's first rows.
         let end = (head + 3).min(rows.len().saturating_sub(1));
-        self.view_show_row(rows.len(), end);
-        self.view_show_row(rows.len(), head.saturating_sub(2));
+        self.view_show_row(&rows, end);
+        self.view_show_row(&rows, head.saturating_sub(2));
         if let Some(c) = self.panels.review.comments.iter().find(|c| c.id == id) {
             let words = format!("{}. {}", c.spoken(), c.first_line());
             self.announce(words);
@@ -273,11 +275,11 @@ impl App {
     /// is done with it: a key never acts on a line the person cannot see.
     fn view_cursor_seen(&mut self) -> bool {
         let rows = self.view_rows();
-        let visible = self.review_view_layout().visible();
-        let first = view::first_row(self.panels.review.view.first, rows.len(), visible);
+        let (layout, strip) = self.view_strip(&rows);
+        let first = strip.first(self.panels.review.view.first, layout.height());
         match view::row_index(&rows, self.panels.review.view.cursor) {
-            Some(row) if row >= first && row < first + visible => return true,
-            Some(row) => self.view_show_row(rows.len(), row),
+            Some(row) if strip.visible(first, layout.height()).contains(&row) => return true,
+            Some(row) => self.view_show_row(&rows, row),
             None => {
                 // The reading changed under the cursor: it starts again at the first line.
                 let right = self.panels.review.view.right_side;
@@ -285,7 +287,7 @@ impl App {
                 self.panels.review.view.cursor = line.unwrap_or(0);
                 self.panels.review.view.anchor = None;
                 if let Some(row) = line.and_then(|line| view::row_index(&rows, line)) {
-                    self.view_show_row(rows.len(), row);
+                    self.view_show_row(&rows, row);
                 }
             }
         }
@@ -311,7 +313,7 @@ impl App {
     }
 
     /// The first press asks, the second deletes.
-    fn view_delete(&mut self, index: usize) {
+    pub(super) fn view_delete(&mut self, index: usize) {
         let Some(comment) = self.panels.review.comments.get(index).cloned() else {
             return;
         };
@@ -414,7 +416,7 @@ impl App {
         }
         let rows = self.view_rows();
         if let Some(row) = view::row_index(&rows, cursor) {
-            self.view_show_row(rows.len(), row);
+            self.view_show_row(&rows, row);
         }
         self.announce(if split { "Side by side" } else { "Unified" }.to_owned());
     }
@@ -478,6 +480,7 @@ impl App {
                 }
                 self.view_comment_form();
             }
+            ViewHit::Box(hit) => self.review_card(hit),
             ViewHit::UndoHunk(at) => self.review_ask_undo(at),
             ViewHit::Comment(id) => self.panels.review.view.comment = Some(id),
             ViewHit::Edit(id) => {

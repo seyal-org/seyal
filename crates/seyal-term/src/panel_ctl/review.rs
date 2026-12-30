@@ -4,9 +4,9 @@
 //! only when something shown changed.
 
 use super::super::panels::{
-    Comment, ReviewDragBefore, ReviewDragOrigin, ReviewHit, ReviewMode, line_numbers, review_hit,
-    review_hunk_rows, review_list_area, review_list_rows, review_marks, review_node, review_row_of,
-    review_target, row_words, within_hunk,
+    CardHit, Comment, ReviewDragBefore, ReviewDragOrigin, ReviewHit, ReviewMode, line_numbers,
+    review_hit, review_hunk_rows, review_list_area, review_list_rows, review_marks, review_model,
+    review_node, review_row_of, review_target, row_words, within_hunk,
 };
 use super::super::review_flow::{OFF_NOTE, Reply};
 use super::*;
@@ -233,7 +233,7 @@ impl App {
             .panels
             .review
             .select
-            .map_or(self.panels.diff_first, |(anchor, _)| anchor)
+            .map_or_else(|| self.panel_top_line(), |(anchor, _)| anchor)
             .min(lines.len() - 1);
         self.panels.review.status = None;
         self.panels.review.select = None;
@@ -241,19 +241,44 @@ impl App {
         true
     }
 
-    /// Puts the line cursor on row `at` and scrolls it into view.
+    /// The first diff line on screen.
+    fn panel_top_line(&self) -> usize {
+        let Some(rect) = self.geometry().right_panel else {
+            return 0;
+        };
+        let (area, rows, strip) = self.panels.panel_rows(&panel_layout(rect, &self.panels));
+        rows.iter()
+            .skip(strip.first(self.panels.diff_first, area[3]))
+            .find_map(|r| r.line(true))
+            .unwrap_or(0)
+    }
+
+    /// Scrolls the side panel's diff by `by` rows.
+    pub(in crate::app) fn panel_scroll(&mut self, by: isize) {
+        let Some(rect) = self.geometry().right_panel else {
+            return;
+        };
+        let (area, _, strip) = self.panels.panel_rows(&panel_layout(rect, &self.panels));
+        let first = strip.first(self.panels.diff_first, area[3]);
+        self.panels.diff_first = strip.first(first.saturating_add_signed(by), area[3]);
+    }
+
+    /// Scrolls the side panel so that diff line `line` shows.
+    pub(in crate::app) fn panel_show_line(&mut self, line: usize) {
+        let Some(rect) = self.geometry().right_panel else {
+            return;
+        };
+        let (area, rows, strip) = self.panels.panel_rows(&panel_layout(rect, &self.panels));
+        if let Some(row) = review_model::row_index(&rows, line) {
+            let first = strip.first(self.panels.diff_first, area[3]);
+            self.panels.diff_first = strip.show(first, row, area[3]);
+        }
+    }
+
+    /// Puts the line cursor on line `at` and scrolls it into view.
     fn review_cursor_to(&mut self, at: usize, anchor: Option<usize>) {
         self.panels.review.mode = ReviewMode::Cursor { at, anchor };
-        let rows = self
-            .geometry()
-            .right_panel
-            .map_or(0, |rect| panel_layout(rect, &self.panels).diff_rows());
-        let first = &mut self.panels.diff_first;
-        if at < *first {
-            *first = at;
-        } else if rows > 0 && at >= *first + rows {
-            *first = at + 1 - rows;
-        }
+        self.panel_show_line(at);
         let (lines, nos) = self.panels.review_rows();
         let file = self
             .panels
@@ -504,8 +529,7 @@ impl App {
         let row = review_row_of(&comment, &nos)
             .filter(|_| comment.anchor != super::super::panels::ReviewAnchor::Outdated);
         self.panels.review.select = row.map(|row| (row, row));
-        self.panels.diff_first = row.unwrap_or(0);
-        self.clamp_panel_scroll();
+        self.panel_show_line(row.unwrap_or(0));
     }
 
     // ------------------------------------------------------------ mouse
@@ -604,6 +628,7 @@ impl App {
                 ReviewMode::List { sel, .. } if sel == index => self.review_jump(index),
                 _ => self.review_keep_row(index),
             },
+            ReviewHit::Card(hit) => self.review_card(hit),
             ReviewHit::Edit(index) => {
                 self.review_keep_row(index);
                 self.review_edit(index);
@@ -616,6 +641,31 @@ impl App {
                 self.review_keep_row(index);
                 self.review_delete(index);
             }
+        }
+    }
+
+    /// A press on a comment's card or the box.
+    pub(in crate::app) fn review_card(&mut self, hit: CardHit) {
+        let index =
+            |app: &Self, id: u64| app.panels.review.comments.iter().position(|c| c.id == id);
+        match hit {
+            CardHit::Comment(id) => self.panels.review.view.comment = Some(id),
+            CardHit::Edit(id) | CardHit::Resolve(id) | CardHit::Delete(id) => {
+                let armed = self.panels.review.view.armed.take();
+                self.panels.review.view.comment = Some(id);
+                let Some(i) = index(self, id) else {
+                    return;
+                };
+                match hit {
+                    CardHit::Edit(_) => self.review_edit(i),
+                    CardHit::Resolve(_) => self.review_resolve(i),
+                    _ => {
+                        self.panels.review.view.armed = armed;
+                        self.view_delete(i);
+                    }
+                }
+            }
+            CardHit::Text | CardHit::Cancel | CardHit::Add | CardHit::Box => {}
         }
     }
 

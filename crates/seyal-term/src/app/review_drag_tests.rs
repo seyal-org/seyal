@@ -72,14 +72,20 @@ enum At {
 /// Where line `i` of the side panel's diff is, in the zone given.
 fn panel_point(app: &App, i: usize, zone: At) -> [f32; 2] {
     let layout = panel_layout(app.geometry().right_panel.expect("panel"), &app.panels);
-    let body = layout.body;
-    let row = i as f32 - app.panels.diff_first as f32;
+    let (area, rows, strip) = app.panels.panel_rows(&layout);
+    let at = view::row_index(&rows, i).expect("the row");
+    let first = strip.first(app.panels.diff_first, area[3]);
+    let y = if at < first {
+        area[1] - 9.0
+    } else {
+        area[1] + strip.offset(first, at) + 9.0
+    };
     let x = match zone {
         At::Mark => 4.0,
         At::Number => 18.0,
         At::Code => 120.0,
     };
-    [body[0] + x, body[1] + layout.head + row * 18.0 + 9.0]
+    [area[0] + x, y]
 }
 
 fn view_rows(app: &App) -> Vec<Row> {
@@ -93,7 +99,8 @@ fn view_point(app: &App, i: usize, zone: At, right: bool) -> [f32; 2] {
     let layout = app.review_view_layout();
     let rows = view_rows(app);
     let at = view::row_index(&rows, i).expect("the row");
-    let r = layout.row(at - app.panels.review.view.first);
+    let strip = view::strip(&app.panels, &rows, &layout);
+    let r = layout.place(&strip, app.panels.review.view.first, at);
     let split = app.panels.review.view.split && layout.split_allowed;
     let start = if split && right {
         r[0] + r[2] * 0.5
@@ -351,7 +358,8 @@ fn past_an_edge_the_diff_scrolls_while_held_and_nothing_is_scheduled_otherwise()
     down(&mut app, from);
     assert_eq!(app.review_drag_tick(now), None, "held inside");
     let layout = panel_layout(app.geometry().right_panel.unwrap(), &app.panels);
-    let below = layout.body[1] + layout.head + layout.diff_rows() as f32 * 18.0 + 4.0;
+    let area = app.panels.panel_rows(&layout).0;
+    let below = area[1] + area[3] + 4.0;
     move_to(&mut app, [from[0], below]);
     let mut at = Instant::now() + SCROLL_EVERY * 2;
     for _ in 0..3 {

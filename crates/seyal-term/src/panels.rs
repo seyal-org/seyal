@@ -1482,11 +1482,15 @@ pub(super) use changes_split::{
     ChangesHit, accessible_hit as changes_node, changes_hit, items as changes_items,
     keep_file as changes_keep_file, order as changes_order, strip as changes_strip,
 };
+pub(super) use strip::Strip;
 
 #[path = "panels/review.rs"]
 mod review;
+pub(super) use review::card::{self as review_card, CardHit};
+pub(super) use review::composer::{self as review_composer};
 #[cfg(test)]
 pub(super) use review::hunk_undo_button;
+pub(super) use review::rows as review_model;
 pub(super) use review::{
     Anchor as ReviewAnchor, Comment, Drag as ReviewDrag, DragBefore as ReviewDragBefore,
     DragContext as ReviewDragContext, DragOrigin as ReviewDragOrigin, MAX_COMMENT_BYTES,
