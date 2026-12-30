@@ -1393,11 +1393,12 @@ fn relative_markdown_links_from_a_managed_remote_do_not_use_the_local_client_dir
         json!({"host": "me@route-links.example"}),
     )["session"]
         .clone();
-    ok(
+    let ready = ok(
         &r,
         "session.wait",
-        json!({"session":s,"contains":"[Web]","timeout_ms":10000}),
+        json!({"session":s,"contains":"Route links ready","timeout_ms":10000}),
     );
+    assert_eq!(ready["matched"], true, "{ready}");
     let at = |y| ok(&r, "session.link_at", json!({"session":s,"x":2,"y":y}));
     let relative = at(0);
     assert_eq!(relative["valid"], false, "{relative}");
@@ -1407,10 +1408,10 @@ fn relative_markdown_links_from_a_managed_remote_do_not_use_the_local_client_dir
         relative["reason"],
         "relative links need a pane with a known local working directory"
     );
-    let explicit = at(1);
+    assert_eq!(at(1)["url"], "https://example.test");
+    let explicit = at(2);
     assert_eq!(explicit["valid"], true, "{explicit}");
     assert_eq!(explicit["url"], format!("file://{}", local_file.display()));
-    assert_eq!(at(2)["url"], "https://example.test");
 }
 
 #[path = "remote_ext/saved_host_panes.rs"]

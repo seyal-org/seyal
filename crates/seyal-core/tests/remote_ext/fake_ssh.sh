@@ -32,7 +32,9 @@ if [ "$interactive" = 1 ] && [ $# -eq 0 ]; then
   printf 'ENV host=%s token_present=%s pane_present=%s session_present=%s cli_present=%s\n' "$host" "${SEYAL_TOKEN+x}" "${SEYAL_PANE_TOKEN+x}" "${SEYAL_SESSION+x}" "${SEYAL_CLI+x}" >> "$D/env-log"
   if [ "$host" = route-links.example ]; then
     cd "$D" || exit 1
-    printf '%s\n' '[Remote reference](./route-link.txt)' "[Explicit local](file://$D/route-link.txt)" '[Web](https://example.test)'
+    # Put the path-dependent link after the fixed rows, since it can wrap.
+    printf '%s\n' '[Remote reference](./route-link.txt)' '[Web](https://example.test)' \
+      "[Explicit local](file://$D/route-link.txt)" 'Route links ready'
   fi
   exec cat
 fi
