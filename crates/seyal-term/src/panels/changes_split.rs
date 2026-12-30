@@ -9,6 +9,42 @@ use super::*;
 use crate::app::kit;
 use std::collections::{HashMap, HashSet};
 
+/// The lines of the diff that concern `file`, each classified. Text is made printable and
+/// bounded, so a hostile file cannot reach the screen as anything but text.
+pub(in crate::app) fn diff_lines(diff: &str, file: &str) -> Vec<(DiffKind, String)> {
+    let mut out = Vec::new();
+    let mut keep = false;
+    let mut in_hunk = false;
+    let wanted = format!(" b/{file}");
+    for line in diff.lines() {
+        if line.starts_with("diff --git ") {
+            keep = line.ends_with(&wanted);
+            in_hunk = false;
+        }
+        if !keep {
+            continue;
+        }
+        if out.len() >= MAX_DIFF_LINES {
+            break;
+        }
+        let kind = if line.starts_with("@@") {
+            in_hunk = true;
+            DiffKind::Hunk
+        } else if !in_hunk {
+            // The `diff --git`, `index`, `---` and `+++` lines say nothing the header does not.
+            continue;
+        } else if line.starts_with('+') {
+            DiffKind::Add
+        } else if line.starts_with('-') {
+            DiffKind::Del
+        } else {
+            DiffKind::Context
+        };
+        out.push((kind, plain(line, MAX_LINE_CHARS)));
+    }
+    out
+}
+
 /// A folder heading's height.
 pub(in crate::app) const GROUP_ROW: f32 = 24.0;
 /// The head of an open file: back and steps, name, folder.

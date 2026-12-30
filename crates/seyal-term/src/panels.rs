@@ -684,42 +684,6 @@ pub(super) enum DiffKind {
     Context,
 }
 
-/// The lines of the diff that concern `file`, each classified. Text is made printable and
-/// bounded, so a hostile file cannot reach the screen as anything but text.
-pub(super) fn diff_lines(diff: &str, file: &str) -> Vec<(DiffKind, String)> {
-    let mut out = Vec::new();
-    let mut keep = false;
-    let mut in_hunk = false;
-    let wanted = format!(" b/{file}");
-    for line in diff.lines() {
-        if line.starts_with("diff --git ") {
-            keep = line.ends_with(&wanted);
-            in_hunk = false;
-        }
-        if !keep {
-            continue;
-        }
-        if out.len() >= MAX_DIFF_LINES {
-            break;
-        }
-        let kind = if line.starts_with("@@") {
-            in_hunk = true;
-            DiffKind::Hunk
-        } else if !in_hunk {
-            // The `diff --git`, `index`, `---` and `+++` lines say nothing the header does not.
-            continue;
-        } else if line.starts_with('+') {
-            DiffKind::Add
-        } else if line.starts_with('-') {
-            DiffKind::Del
-        } else {
-            DiffKind::Context
-        };
-        out.push((kind, plain(line, MAX_LINE_CHARS)));
-    }
-    out
-}
-
 // ------------------------------------------------------------------ files
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1479,7 +1443,7 @@ mod changes_split;
 #[path = "panels/strip.rs"]
 mod strip;
 pub(super) use changes_split::{
-    ChangesHit, accessible_hit as changes_node, changes_hit, items as changes_items,
+    ChangesHit, accessible_hit as changes_node, changes_hit, diff_lines, items as changes_items,
     keep_file as changes_keep_file, order as changes_order, strip as changes_strip,
 };
 pub(super) use strip::Strip;

@@ -4,6 +4,7 @@
 use super::super::changes_split::{self as split, Item};
 use super::*;
 use crate::app::icon_metrics;
+use std::borrow::Cow;
 
 fn button(scene: &mut UiScene, rect: Rect, mark: &str, pointer: Point, colors: ChromeColors) {
     if rect[2] <= 0.0 {
@@ -320,4 +321,167 @@ pub(super) fn head(
         border_width: Some(0.0),
         ..UiShape::default()
     });
+}
+
+pub(super) fn diff(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    state: &PanelsState,
+    pointer: Point,
+    colors: ChromeColors,
+) {
+    let body = layout.body;
+    let split = state.split_changes();
+    if body[3] < layout.head + DIFF_LINE {
+        return;
+    }
+    let Some(file) = state.selected_file() else {
+        return;
+    };
+    let lines = diff_lines(&state.changes.diff, &file.path);
+    // The tray fits its content: the path row, the rows it shows and a little padding below,
+    // never taller than the room under the list.
+    let (area, rows, strip) = state.panel_rows(layout);
+    let first = strip.first(state.diff_first, area[3]);
+    let shown = strip.visible(first, area[3]);
+    let used: f32 = shown.clone().map(|i| strip.height(i)).sum();
+    let cut = state.changes.truncated && shown.end == rows.len();
+    let wanted = layout.head + used.max(DIFF_LINE) + if cut { DIFF_LINE } else { 0.0 } + 8.0;
+    let tray = [body[0], body[1], body[2], wanted.min(body[3])];
+    if !split {
+        diff_head(scene, layout, state, file, tray, pointer, colors);
+    }
+    if lines.is_empty() {
+        text(
+            scene,
+            [body[0] + 10.0, area[1], body[2] - 20.0, DIFF_LINE],
+            "No text diff for this file",
+            11.5,
+            t3(colors),
+            TextStyle::default(),
+        );
+    }
+    review_draw::hint(scene, layout, state, tray, colors);
+    let marks = review_draw::Rows::new(state, &lines);
+    let left = marks.as_ref().map_or(10.0, review_draw::Rows::text_left);
+    let place = |i: usize| {
+        [
+            area[0],
+            area[1] + strip.offset(first, i),
+            area[2],
+            strip.height(i),
+        ]
+    };
+    let look = super::review::card::Look {
+        state,
+        inset: super::review::PANEL_INSET,
+        pointer,
+        hovered: shown
+            .clone()
+            .find(|&i| contains(place(i), pointer))
+            .and_then(|i| rows[i].comment()),
+        colors,
+    };
+    for i in shown.clone() {
+        let row = &rows[i];
+        let r = place(i);
+        if super::review::card::draw(scene, &look, row, r) {
+            continue;
+        }
+        let at = match row {
+            super::review::rows::Row::Line { left, right } => left.or(*right),
+            super::review::rows::Row::Hunk(at) => Some(*at),
+            _ => None,
+        };
+        let Some((at, (kind, line))) = at.and_then(|at| Some((at, lines.get(at)?))) else {
+            continue;
+        };
+        let fill = diff_fill(*kind);
+        if fill[3] > 0 {
+            scene.shape(UiShape {
+                rect: r,
+                fill,
+                border_width: Some(0.0),
+                ..UiShape::default()
+            });
+        }
+        let taken = marks.as_ref().map_or(0.0, |marks| {
+            marks.row(scene, state, at, *kind, r, pointer, colors)
+        });
+        let (left, words) = match kind {
+            DiffKind::Hunk => (10.0, Cow::Owned(super::review::hunk_label(line))),
+            _ => (left, Cow::Borrowed(line.as_str())),
+        };
+        text(
+            scene,
+            [r[0] + left, r[1], r[2] - left - 10.0 - taken, r[3]],
+            &words,
+            11.5,
+            diff_text(*kind, colors),
+            TextStyle {
+                mono: *kind != DiffKind::Hunk,
+                medium: *kind == DiffKind::Hunk,
+                ..TextStyle::default()
+            },
+        );
+    }
+    if cut {
+        text(
+            scene,
+            [body[0] + 10.0, area[1] + used + 1.0, body[2] - 20.0, 16.0],
+            "Diff cut short",
+            11.0,
+            t3(colors),
+            TextStyle::default(),
+        );
+    }
+}
+
+/// The tray and path row of a diff under its list.
+fn diff_head(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    state: &PanelsState,
+    file: &ChangedFile,
+    tray: Rect,
+    pointer: Point,
+    colors: ChromeColors,
+) {
+    let body = layout.body;
+    scene.shape(UiShape {
+        rect: tray,
+        fill: tokens::tray(colors.dark),
+        border_width: Some(0.0),
+        radii: [DIFF_RADIUS; 4],
+        ..UiShape::default()
+    });
+    // The path on the left, the Enter cap on the right.
+    let cap = super::review::OPEN_CAP;
+    let cap_w = kit::keycap_width(cap);
+    let head_w = review_draw::head(scene, layout, state, pointer, colors);
+    kit::keycap(
+        scene,
+        body[0] + body[2] - 8.0 - cap_w,
+        body[1] + DIFF_HEAD * 0.5 + 2.0,
+        cap,
+        kit::CapSurface::Plain,
+        colors,
+    );
+    text(
+        scene,
+        [
+            body[0] + 10.0,
+            body[1] + 4.0,
+            (body[2] - 28.0 - cap_w - head_w).max(0.0),
+            DIFF_HEAD - 4.0,
+        ],
+        &file.path,
+        11.5,
+        t2(colors),
+        TextStyle {
+            medium: true,
+            start: true,
+            ..TextStyle::default()
+        },
+    );
 }
