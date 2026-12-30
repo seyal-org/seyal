@@ -156,7 +156,7 @@ fn cp_ok(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn file_ok(f: &str) -> bool {
+pub(crate) fn file_ok(f: &str) -> bool {
     !f.is_empty()
         && f.len() <= 512
         && !f.starts_with('/')
@@ -697,6 +697,11 @@ impl Runtime {
             .values()
             .find(|a| a.session == session)
             .map(|a| a.run.id.clone());
+        // Read before the records: a send records its mark before it stops being under way.
+        let under_way = run
+            .as_deref()
+            .map(|run| self.x_being_sent(run))
+            .unwrap_or_default();
         let file = self.review_file();
         let (mut resolved, mut mine, mut changed) = (vec![], false, false);
         {
@@ -707,14 +712,20 @@ impl Runtime {
                 .filter_map(Stored::known_mut)
                 .filter(|r| ids.contains(&r.id))
             {
-                let Some(sent) = r.sent.as_ref().filter(|s| Some(&s.run_id) == run.as_ref()) else {
+                let recorded = r
+                    .sent
+                    .as_ref()
+                    .filter(|s| Some(&s.run_id) == run.as_ref())
+                    .map(|s| s.at_ms);
+                let being_sent = under_way.iter().filter(|(id, _)| *id == r.id);
+                let Some(sent_at) = being_sent.map(|(_, at)| *at).chain(recorded).max() else {
                     continue;
                 };
                 mine = true;
                 // A person's mark stays theirs.
                 if r.resolved.is_some() {
                     resolved.push(r.id);
-                } else if r.edited_ms.is_none_or(|edited| edited <= sent.at_ms) {
+                } else if r.edited_ms.is_none_or(|edited| edited <= sent_at) {
                     r.resolved = Some(Resolved {
                         at_ms: now_ms(),
                         by: "agent".into(),

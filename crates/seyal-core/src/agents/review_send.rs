@@ -185,7 +185,50 @@ fn envelope_with(
     }
 }
 
+/// A send under way. The agent may act on the prompt before its mark is recorded, so
+/// `review.fixed` reads these too.
+pub(super) struct Sending {
+    key: u64,
+    run_id: String,
+    at_ms: u64,
+    ids: Vec<u64>,
+}
+
+/// Forgets a send when it is over, however it ended.
+struct UnderWay<'a>(&'a Runtime, u64);
+
+impl Drop for UnderWay<'_> {
+    fn drop(&mut self) {
+        self.0.x_drafts(|d| d.sending.retain(|s| s.key != self.1));
+    }
+}
+
 impl Runtime {
+    fn x_send_under_way(&self, run_id: &str, at_ms: u64, ids: &[u64]) -> UnderWay<'_> {
+        let key = self.x_drafts(|d| {
+            d.next_plan += 1;
+            d.sending.push(Sending {
+                key: d.next_plan,
+                run_id: run_id.into(),
+                at_ms,
+                ids: ids.to_vec(),
+            });
+            d.next_plan
+        });
+        UnderWay(self, key)
+    }
+
+    /// `(comment id, send time)` of what is being typed to `run_id` right now.
+    pub(super) fn x_being_sent(&self, run_id: &str) -> Vec<(u64, u64)> {
+        self.x_drafts(|d| {
+            d.sending
+                .iter()
+                .filter(|s| s.run_id == run_id)
+                .flat_map(|s| s.ids.iter().map(|id| (*id, s.at_ms)))
+                .collect()
+        })
+    }
+
     /// The session and run behind `agent` now, read under one lock.
     fn x_occupant(&self, agent: &str) -> Result<(String, String), ErrorBody> {
         self.agents
@@ -305,6 +348,8 @@ impl Runtime {
         if self.x_occupant(agent)? != (session.clone(), run_id.clone()) {
             return Err(replaced());
         }
+        // Known before the agent can see a word of it.
+        let _under_way = self.x_send_under_way(&run_id, at_ms, &out.sent);
         // The session is checked again where the text is queued. What remains: a new run under
         // the same name in the same session between the check above and that point.
         let prompt = self.ext_prompt(

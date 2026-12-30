@@ -28,6 +28,8 @@ pub(crate) struct Plan {
 pub(crate) struct Drafts {
     pub plans: HashMap<String, Plan>,
     pub next_plan: u64,
+    /// Review comments being typed to an agent, until their sent mark is recorded.
+    pub(super) sending: Vec<super::review_send::Sending>,
 }
 
 /// What the Review pack keeps about one agent (see `packs::slots`).
