@@ -136,6 +136,19 @@ fn enter_on_the_hunk_header_comments_on_the_hunk_and_on_a_commented_line_opens_t
 }
 
 #[test]
+fn m_opens_the_list_when_the_changes_were_reverted_and_nothing_without_comments() {
+    let mut app = review_app();
+    app.panels.changes.files.clear();
+    app.panels.changes.diff.clear();
+    assert!(!letter(&mut app, "m"), "no diff and no comment: not taken");
+    with_comments(&mut app);
+    assert!(letter(&mut app, "m"));
+    assert_eq!(selected(&app), Some((0, None)));
+    assert!(named(&mut app, NamedKey::Escape));
+    assert_eq!(selected(&app), None);
+}
+
+#[test]
 fn list_keys_edit_arm_delete_and_leave() {
     let mut app = review_app();
     with_comments(&mut app);

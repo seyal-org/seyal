@@ -151,7 +151,7 @@ impl App {
 
     /// A key with the right panel focused, before its own handlers. True when a comment mode
     /// took it. Outside the modes only `M` is taken, and only while the keyboard is in the
-    /// panel and a diff shows.
+    /// panel and there is a diff or a comment to show.
     pub(super) fn review_key(&mut self, key: &WinitKey) -> bool {
         if !self.panels.review_here() {
             return false;
@@ -190,7 +190,9 @@ impl App {
             .map_or(0, |rect| panel_layout(rect, &self.panels).diff_rows());
         let (lines, _) = self.panels.review_rows();
         if lines.is_empty() || rows == 0 {
-            return false;
+            // No diff to walk (the changes were reverted, say): the comments stay reachable.
+            self.review_show_list(0);
+            return self.panels.review.listed();
         }
         if self.review_off() {
             return true;
