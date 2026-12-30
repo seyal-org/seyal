@@ -377,3 +377,94 @@ sleep 10
         thread::sleep(std::time::Duration::from_millis(15));
     }
 }
+
+#[test]
+fn copilot_denial_clears_a_stale_approval_when_the_native_cancellation_is_visible() {
+    let (r, sock) = start();
+    let files = common::unique_dir("copilot-denial-frames");
+    for (name, contents) in [
+        (
+            "approval",
+            include_str!("../fixtures/agents/copilot/1.0.129-deny-live-approval.txt"),
+        ),
+        (
+            "cancelled",
+            include_str!("../fixtures/agents/copilot/1.0.129-deny-live-cancelled.txt"),
+        ),
+        (
+            "permission",
+            include_str!("../fixtures/agents/copilot/1.0.129-deny-live-permission.json"),
+        ),
+    ] {
+        std::fs::write(files.join(name), contents).unwrap();
+    }
+    // The real denial repainted a cancelled tool and an empty composer, with no new hook.
+    let fixture = r#"
+export SEYAL_SOCKET="$2"
+stty -icanon -echo
+while [ ! -f "$3/ready" ]; do sleep 0.05; done
+printf '\033[2J\033[H%s' "$(cat "$3/approval")"
+"$1" agent hook copilot PermissionRequest < "$3/permission"
+key=$(dd bs=1 count=1 2>/dev/null)
+[ "$key" = "$(printf '\033')" ] || exit 1
+printf '\033[2J\033[H%s\033[22;2H' "$(cat "$3/cancelled")"
+sleep 15
+"#;
+    let agent = "copilot-denial-fixture";
+    let start = ok(
+        &r,
+        "agent.start",
+        json!({
+            "name":agent,"kind":"copilot","placement":"tab",
+            "argv":["/bin/sh","-c",fixture,"_",env!("CARGO_BIN_EXE_seyalctl"),sock,files]
+        }),
+    );
+    ok(
+        &r,
+        "session.resize",
+        json!({"session":start["session"],"cols":80,"rows":24}),
+    );
+    std::fs::write(files.join("ready"), b"").unwrap();
+    let read = || ok(&r, "agent.get", json!({"agent":agent}));
+    let wait = |label: &str, condition: &dyn Fn(&Value) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        loop {
+            let current = read();
+            if condition(&current) {
+                return current;
+            }
+            assert!(std::time::Instant::now() < deadline, "{label}: {current}");
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    wait("pane-owned approval hook", &|v| {
+        v["approval_pending"] == true && v["report"]["via"] == "pane"
+    });
+    let menu = ok(&r, "agent.blocked", json!({"agent":agent}));
+    assert_eq!(menu["can_deny"], true, "{menu}");
+    let denied = ok(
+        &r,
+        "agent.answer",
+        json!({"agent":agent,"choice":"deny","fingerprint":menu["fingerprint"]}),
+    );
+    assert_eq!(denied["keys"], json!(["Escape"]));
+    let cancelled = wait("native cancelled screen", &|v| {
+        v["text"].as_str().is_some_and(|text| {
+            text.contains("Operation cancelled by user")
+                && text.contains("Manual Approval")
+                && !text.contains("Do you want to run this command?")
+        })
+    });
+    assert!(cancelled["process"]["exited"] != true);
+    wait("denial releases the stale approval guard", &|v| {
+        v["approval_pending"] == false && v["lifecycle_state"] == "idle"
+    });
+    let prompt = ok(
+        &r,
+        "agent.prompt",
+        json!({"agent":agent,"text":"an independent prompt after denial"}),
+    );
+    assert_eq!(prompt["sent"], true, "{prompt}");
+    let close = ok(&r, "agent.close", json!({"agent":agent,"confirm":true}));
+    assert_eq!(close["mode"], "close", "{close}");
+}

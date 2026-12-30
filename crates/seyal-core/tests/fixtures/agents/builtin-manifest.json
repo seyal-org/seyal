@@ -1582,6 +1582,70 @@
      "wait": "approval"
     },
     {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "do you want to proceed?",
+      "❯ 1. yes 2. yes, and always allow access to",
+      "from this project",
+      "3. no"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-path-access-once",
+     "last_line": [
+      "tab to amend · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 9,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "a variable in this command can't be checked before it runs",
+      "do you want to proceed?",
+      "❯ 1. yes 2. no"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-command-variable-once",
+     "last_line": [
+      "tab to amend · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 9,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "do you want to proceed?",
+      "❯ 1. yes 2. yes, and don’t ask again for:",
+      "3. no"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-command-remember-once",
+     "last_line": [
+      "tab to amend · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 9,
+     "wait": "approval"
+    },
+    {
      "approve_keys": [],
      "confidence": "high",
      "contains": [
@@ -2232,6 +2296,18 @@
     },
     {
      "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "■ {\"error\":",
+      "\"invalid_request_error\""
+     ],
+     "deny_keys": [],
+     "id": "invalid-request",
+     "state": "failed",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
      "background_row": {
       "after": " background terminal running · /ps to view · /stop to close",
       "alternate_after": [
@@ -2564,6 +2640,44 @@
      "id": "command-two-choice-reject-selected",
      "state": "blocked",
      "tail": 10,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "│ allow path access",
+      "do you want to allow this?",
+      "3. no (esc)",
+      "enter to select · esc to cancel",
+      "╰────",
+      "│ ❯ 1. yes │ │ 2. yes, and remember this path for this session"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "path-access-allow-once",
+     "state": "blocked",
+     "tail": 22,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ allow path access",
+      "do you want to allow this?",
+      "3. no (esc)",
+      "enter to select · esc to cancel",
+      "╰────",
+      "yes, and remember this path for this session"
+     ],
+     "deny_keys": [],
+     "id": "path-access-review",
+     "state": "blocked",
+     "tail": 22,
      "wait": "approval"
     },
     {
@@ -3497,6 +3611,61 @@
      "id": "shell-reject-selected",
      "state": "blocked",
      "tail": 6,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "│ allow execution of [shell]?",
+      "│ redirection detected.",
+      "│ ● 1. allow once",
+      "│   2. allow for this session",
+      "│   3. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "shell-redirection-allow-once",
+     "state": "blocked",
+     "tail": 8,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ allow execution of [shell]?",
+      "│ redirection detected.",
+      "│   1. allow once",
+      "│ ● 2. allow for this session",
+      "│   3. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "shell-redirection-confirmation",
+     "state": "blocked",
+     "tail": 8,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "│ allow execution of [shell]?",
+      "│ redirection detected.",
+      "│   1. allow once",
+      "│   2. allow for this session",
+      "│ ● 3. no, suggest changes (esc)",
+      "╰────"
+     ],
+     "deny_keys": [],
+     "id": "shell-redirection-reject-selected",
+     "state": "blocked",
+     "tail": 8,
      "wait": "approval"
     },
     {
@@ -4454,8 +4623,9 @@
     "placeholders": [],
     "styled": {
      "footer_caption": "commands",
+     "footer_from_rule": true,
      "footer_key": "ctrl+p",
-     "footer_right": 17,
+     "footer_right": 15,
      "gap": 2,
      "mark": "┃",
      "mode_label": "Build",

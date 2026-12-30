@@ -132,6 +132,30 @@ state = "approval"
 file = "2.1.352-approval-persistent-highlight.txt"
 origin = "stub-model"
 
+[[case]]
+state = "approval"
+file = "2.1.352-live-path-access-once-80.txt"
+origin = "stub-model"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+file = "2.1.352-live-bash-variable-once-80.txt"
+origin = "stub-model"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+file = "2.1.352-live-background-command-once-80.txt"
+origin = "stub-model"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+file = "2.1.352-live-path-access-persistent-80.txt"
+origin = "stub-model"
+answer = { approve = [], deny = [] }
+
 [actions.start]
 status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"

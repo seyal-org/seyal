@@ -261,3 +261,21 @@ styled = true
 state = "working"
 file = "2.5.1-working-clipped-48.txt"
 origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.5.1-cold-80x24.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "idle"
+file = "2.5.1-cold-120x36.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "idle"
+file = "2.5.1-cold-120x72.cells.json"
+origin = "stub-model"
+styled = true

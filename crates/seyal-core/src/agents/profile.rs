@@ -312,6 +312,7 @@ const TOP: &[(&str, N)] = &[
                     ("footer_key", Leaf),
                     ("footer_caption", Leaf),
                     ("footer_right", Leaf),
+                    ("footer_from_rule", Leaf),
                 ]),
             ),
         ]),

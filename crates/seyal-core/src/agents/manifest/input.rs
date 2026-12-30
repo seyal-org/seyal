@@ -142,6 +142,9 @@ pub struct StyledPlaceholder {
     pub footer_key: String,
     pub footer_caption: String,
     pub footer_right: u8,
+    /// Use the composer rule's right edge as the footer origin.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub footer_from_rule: bool,
 }
 
 impl InputProfile {
@@ -645,7 +648,7 @@ fn marked_composer(
         && painted == upper + 1
         // A red banner requires the exact retry placeholder, even for a dimmed line.
         && profile.failure.as_ref().is_none_or(|layout| {
-            super::cursor_detection::error_banner(screen, upper + 1, Some(layout), 40).is_none()
+            super::cursor_detection::error_banner(screen, upper + 1, Some(layout), 40, None).is_none()
         })
     {
         return Some(RenderedComposer {
@@ -762,7 +765,7 @@ pub(super) fn full_separator(screen: &Screen, row: usize, glyph: &str) -> bool {
             .is_some_and(|first| first.text == glyph && cells.iter().all(|cell| cell == first))
 }
 
-fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> {
+pub(super) fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> {
     let cursor = screen.cursor?;
     if screen.scroll.offset != 0 || cursor.y as usize >= screen.rows.len() {
         return None;
@@ -880,7 +883,12 @@ fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> 
     if screen.wrapped.get(row + 4).copied().unwrap_or(false) {
         return None;
     }
-    let footer_start = (screen.cols as usize).checked_sub(p.footer_right as usize)?;
+    let footer_origin = if p.footer_from_rule {
+        rule_end
+    } else {
+        screen.cols as usize
+    };
+    let footer_start = footer_origin.checked_sub(usize::from(p.footer_right))?;
     let key_end = footer_start + p.footer_key.chars().count();
     let caption_start = key_end + 1;
     let caption_end = caption_start + p.footer_caption.chars().count();
@@ -1127,6 +1135,7 @@ mod tests {
                 footer_key: "ctrl+p".into(),
                 footer_caption: "commands".into(),
                 footer_right: 17,
+                footer_from_rule: false,
             }),
             ..Default::default()
         }

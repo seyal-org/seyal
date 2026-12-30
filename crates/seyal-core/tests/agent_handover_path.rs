@@ -127,6 +127,45 @@ fn generic(name: &str) -> Value {
 }
 
 #[test]
+fn a_handover_explains_how_to_report_from_a_sandbox() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", generic("boss"));
+    let dir = common::unique_dir("handover-result-instructions");
+    let received = dir.join("received.txt");
+    let script =
+        r#"printf '> '; while IFS= read -r l; do printf '%s\n' "$l" >> "$1"; printf '> '; done"#;
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"worker","kind":"generic","placement":"tab",
+               "argv":["/bin/sh","-c",script,"_",received]}),
+    );
+    let handover = ok(
+        &r,
+        "agent.handover",
+        json!({"from":"boss","to":"worker","access":"read","task":"Report the outcome"}),
+    );
+    let text = until("the complete handover prompt", || {
+        let text = std::fs::read_to_string(&received).ok()?;
+        text.contains("agent result --task").then_some(text)
+    });
+    let task = handover["task"].as_str().unwrap();
+    assert!(text.contains("seyal_call"), "{text}");
+    assert!(text.contains(r#""action":"agent.result""#), "{text}");
+    assert!(text.contains(&format!(r#""task":"{task}""#)), "{text}");
+    assert!(
+        text.contains(&format!("agent result --task {task}")),
+        "{text}"
+    );
+    let text = until("the sandbox instructions", || {
+        let text = std::fs::read_to_string(&received).ok()?;
+        text.contains("one-time approval").then_some(text)
+    });
+    assert!(text.contains("receives this pane's identity"), "{text}");
+    assert!(text.contains("Keep the sandbox enabled"), "{text}");
+}
+
+#[test]
 fn a_recorded_boxed_composer_protects_drafts_then_takes_a_handover() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agents");
     for kind in ["amp", "droid"] {
@@ -648,7 +687,15 @@ fn a_turn_that_settles_without_a_report_returns_an_inferred_result() {
 /// The worker reports a result with its own agent token (printed by the stand-in).
 fn report_result(r: &Arc<Runtime>, agent: &str, task: &Value, text: &str) -> Value {
     let token = until("the token", || {
-        screen(r, agent)
+        // The handover can scroll the startup token above the visible rows.
+        let text = r
+            .call(
+                "agent.read",
+                json!({"agent": agent, "scope": "history", "unwrap": true, "redact": false}),
+            )
+            .ok()?;
+        text["text"]
+            .as_str()?
             .split("TOK=")
             .nth(1)
             .and_then(|x| x.split_whitespace().next())

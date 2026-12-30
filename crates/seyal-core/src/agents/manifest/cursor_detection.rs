@@ -197,7 +197,7 @@ impl Loaded {
         let idle_at = |detected: Detection, row: Option<usize>| {
             let allowed = |rule: &Rule| {
                 rule.background_row.as_ref().is_none_or(|spec| {
-                    row.is_some_and(|row| background_row(screen, row, last_content, spec))
+                    row.is_some_and(|row| background_row(screen, row, last_content, spec).is_some())
                 })
             };
             if detected.rule.as_ref().is_some_and(|rule| !allowed(rule)) {
@@ -205,6 +205,10 @@ impl Loaded {
             } else {
                 detected
             }
+        };
+        let observed_background = |detected: &Detection, composer: usize| {
+            let spec = detected.rule.as_ref()?.background_row.as_ref()?;
+            background_row(screen, composer, last_content, spec)
         };
         if let Some(editor) = super::input::rendered_composer(screen, &profile) {
             if editor.working {
@@ -220,6 +224,7 @@ impl Loaded {
                 editor.upper_separator + usize::from(profile.failure.is_some()),
                 profile.failure.as_ref(),
                 40,
+                observed_background(&detected, editor.upper_separator + 1).as_ref(),
             ) {
                 return failure;
             }
@@ -299,6 +304,21 @@ impl Loaded {
             };
         let cursor_detection = idle_at(cursor_detection, Some(cursor_start));
         let detected = idle_at(detected, Some(cursor_start));
+        let detected = if detected.state == "unknown"
+            && let Some(style) = &profile.styled
+            && super::input::styled_placeholder(screen, style).is_some()
+        {
+            // Some frames are centered vertically, away from the screen's final version line.
+            // A verified placeholder gives us the exact local bounds for the idle rule.
+            let frame = screen.rows[y - 1..=y + 4]
+                .iter()
+                .map(row_text)
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.detect_states_where(kind, &frame, &["idle"], |rule| rule.wait.is_none())
+        } else {
+            detected
+        };
         let generic_anchor = !rows_below
             && !after_cursor
             && y == last_content
@@ -324,6 +344,7 @@ impl Loaded {
                         cursor_start,
                         profile.failure.as_ref(),
                         if profile.failure.is_some() { 40 } else { 12 },
+                        observed_background(&cursor_detection, cursor_start).as_ref(),
                     )
                     .unwrap_or(cursor_detection);
             }
@@ -351,6 +372,7 @@ impl Loaded {
                     cursor_start,
                     profile.failure.as_ref(),
                     if profile.failure.is_some() { 40 } else { 12 },
+                    observed_background(&detected, cursor_start).as_ref(),
                 )
                 .unwrap_or(detected);
         }
@@ -364,6 +386,7 @@ impl Loaded {
         above: usize,
         layout: Option<&super::input::FailureLayout>,
         lookback: usize,
+        background: Option<&VerifiedBackgroundRow>,
     ) -> Option<Detection> {
         if !self
             .manifest
@@ -372,7 +395,7 @@ impl Loaded {
         {
             return None;
         }
-        let banner = error_banner(screen, above, layout, lookback).or_else(|| {
+        let banner = error_banner(screen, above, layout, lookback, background).or_else(|| {
             let marker = layout?.plain_before.as_ref()?;
             let hook = (above.saturating_sub(8)..above)
                 .rfind(|&row| row_text(&screen.rows[row]).trim() == marker)?;
@@ -431,6 +454,7 @@ pub(super) fn error_banner(
     above: usize,
     layout: Option<&super::input::FailureLayout>,
     lookback: usize,
+    background: Option<&VerifiedBackgroundRow>,
 ) -> Option<String> {
     let mut rows = (0..above).rev().take(lookback).peekable();
     let mut notice_color = None;
@@ -441,6 +465,9 @@ pub(super) fn error_banner(
                 super::input::full_separator(screen, i, expected)
             } else {
                 row_text(&screen.rows[i]).trim() == expected
+                    || background.is_some_and(|status| {
+                        status.row == i && status.prefix.eq_ignore_ascii_case(expected)
+                    })
             };
             if !matches {
                 return None;
@@ -514,8 +541,11 @@ pub(super) fn error_banner(
         }
     }
     let mut banner = rows
+        .skip_while(|&i| {
+            !row_has_content(&screen.rows[i])
+                || background.is_some_and(|status| status.row == i && status.prefix.is_empty())
+        })
         .map(|i| &screen.rows[i])
-        .skip_while(|row| !row_has_content(row))
         .take_while(|row| {
             row_has_content(row)
                 && row
@@ -544,44 +574,50 @@ fn numbered_uuid(id: &str) -> bool {
     }) && parts.next().is_none()
 }
 
+pub(super) struct VerifiedBackgroundRow {
+    row: usize,
+    prefix: String,
+}
+
 fn background_row(
     screen: &Screen,
     composer: usize,
     last_content: usize,
     spec: &super::BackgroundRow,
-) -> bool {
+) -> Option<VerifiedBackgroundRow> {
     let row = if spec.offset == 0 {
-        Some(last_content)
+        last_content
     } else {
-        composer.checked_add_signed(isize::from(spec.offset))
+        composer.checked_add_signed(isize::from(spec.offset))?
     };
-    row.and_then(|row| screen.rows.get(row)).is_some_and(|row| {
-        let line = row_text(row).to_lowercase();
-        let prefix = spec.before.to_lowercase();
-        std::iter::once(&spec.after)
-            .chain(&spec.alternate_after)
-            .any(|suffix| {
-                let Some(head) = line.trim_end().strip_suffix(&suffix.to_lowercase()) else {
-                    return false;
-                };
-                if spec.text {
-                    return head
-                        .trim_start()
-                        .strip_prefix(&prefix)
-                        .is_some_and(|label| !label.trim().is_empty());
-                }
-                let digits = head.trim_end_matches(|c: char| c.is_ascii_digit());
-                let boundary = if prefix.is_empty() {
-                    digits.is_empty() || digits.ends_with(char::is_whitespace)
-                } else {
-                    digits.ends_with(&prefix)
-                };
-                boundary
-                    && head[digits.len()..]
-                        .parse::<u32>()
-                        .is_ok_and(|count| count > 0)
+    let line = row_text(screen.rows.get(row)?).to_lowercase();
+    let prefix = spec.before.to_lowercase();
+    std::iter::once(&spec.after)
+        .chain(&spec.alternate_after)
+        .find_map(|suffix| {
+            let head = line.trim_end().strip_suffix(&suffix.to_lowercase())?;
+            if spec.text {
+                let label = head.trim_start().strip_prefix(&prefix)?;
+                return (!label.trim().is_empty()).then(|| VerifiedBackgroundRow {
+                    row,
+                    prefix: line.trim().to_owned(),
+                });
+            }
+            let digits = head.trim_end_matches(|c: char| c.is_ascii_digit());
+            let preceding = if prefix.is_empty() {
+                (digits.is_empty() || digits.ends_with(char::is_whitespace)).then_some(digits)?
+            } else {
+                digits.strip_suffix(&prefix)?
+            };
+            head[digits.len()..]
+                .parse::<u32>()
+                .ok()
+                .filter(|&n| n > 0)?;
+            Some(VerifiedBackgroundRow {
+                row,
+                prefix: preceding.trim().to_owned(),
             })
-    })
+        })
 }
 
 fn row_text(row: &seyal_protocol::screen::Row) -> String {

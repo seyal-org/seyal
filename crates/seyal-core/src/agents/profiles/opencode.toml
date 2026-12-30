@@ -76,7 +76,8 @@ rule_fill = "▀"
 rule_fill_cells = 74
 footer_key = "ctrl+p"
 footer_caption = "commands"
-footer_right = 17
+footer_right = 15
+footer_from_rule = true
 
 [drivers.acp]
 command = ["opencode", "acp"]
