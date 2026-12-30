@@ -737,13 +737,14 @@ fn connect(socket: &ToolEndpoint) -> Client {
 
 /// Connects. `negotiate` sends `core.hello` first (once; it is the first request on the
 /// connection). An incompatible service exits with [`INCOMPATIBLE`] and a plain message.
-/// `reply` is a fixed reply timeout for the first call (`None`: the client's default).
+/// `reply` bounds all the calls made here together (`None`: the client's default for each).
 fn connect_with(
     socket: &ToolEndpoint,
     reply: Option<std::time::Duration>,
     negotiate: bool,
     json: bool,
 ) -> Client {
+    let begun = std::time::Instant::now();
     let opened = if negotiate {
         socket.connect_negotiated()
     } else {
@@ -769,8 +770,9 @@ fn connect_with(
         );
         exit_action_error(json, &message, 3, "not_dispatched", fallback);
     });
-    if reply.is_some() {
-        let _ = c.set_reply_timeout(reply);
+    if let Some(reply) = reply {
+        let left = reply.saturating_sub(begun.elapsed());
+        let _ = c.set_reply_timeout(Some(left.max(std::time::Duration::from_millis(1))));
     }
     // Inside a pane: the pane's own token limits this connection to that pane and session.
     if let Some(token) = crate::client::pane_token()
