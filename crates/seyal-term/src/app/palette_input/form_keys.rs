@@ -2,6 +2,7 @@ use super::super::*;
 use super::SEARCH_QUERY_CHARS;
 use super::form::{Control, FormKey, Outcome};
 use super::palette_rows;
+use crate::app::text_edit::{Platform, alt_shortcut};
 
 impl App {
     /// Whether Cmd (macOS) or Ctrl (elsewhere) is held: a shortcut, never text.
@@ -46,6 +47,7 @@ impl App {
                 _ => return,
             }
         } else {
+            let types = !alt_shortcut(self.modifiers, Platform::current());
             match key {
                 WinitKey::Named(NamedKey::Escape) => FormKey::Escape,
                 WinitKey::Named(NamedKey::Enter) if self.modifiers.alt_key() => FormKey::AltEnter,
@@ -59,8 +61,8 @@ impl App {
                 WinitKey::Named(NamedKey::ArrowUp) => FormKey::Up,
                 WinitKey::Named(NamedKey::ArrowDown) => FormKey::Down,
                 WinitKey::Named(NamedKey::Backspace) => FormKey::Backspace,
-                WinitKey::Named(NamedKey::Space) => FormKey::Space,
-                WinitKey::Character(text) => FormKey::Text(text.to_string()),
+                WinitKey::Named(NamedKey::Space) if types => FormKey::Space,
+                WinitKey::Character(text) if types => FormKey::Text(text.to_string()),
                 _ => return,
             }
         };

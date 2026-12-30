@@ -47,6 +47,10 @@ fn open(app: &mut App) {
     app.open_comment_form(target);
 }
 
+fn boxed(app: &App) -> &crate::app::panels::review_composer::Composer {
+    app.panels.review.composer.as_ref().expect("the box")
+}
+
 fn named(k: NamedKey) -> WinitKey {
     WinitKey::Named(k)
 }
@@ -573,4 +577,83 @@ fn the_sheet_has_the_keys_and_the_pointer_while_it_is_up() {
         assert!(app.panels.review.sheet.is_none());
         assert_eq!(outside(&app), before);
     }
+}
+
+#[test]
+fn a_held_key_types_breaks_undoes_and_deletes_in_the_box_and_submits_nothing() {
+    let primary = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    let none = ModifiersState::empty();
+    for view in [false, true] {
+        let mut app = app_with(view);
+        let held = |app: &mut App, key: WinitKey, mods, text: Option<&str>| {
+            send(app, key, mods, text, true);
+        };
+        let text = |app: &App| boxed(app).editor.text().to_owned();
+        held(&mut app, letter("a"), none, Some("a"));
+        held(&mut app, named(NamedKey::Space), none, Some(" "));
+        held(&mut app, letter("b"), none, Some("b"));
+        held(&mut app, named(NamedKey::Enter), none, None);
+        held(&mut app, named(NamedKey::Enter), none, None);
+        assert_eq!(text(&app), "a b\n\n", "view={view}");
+        held(&mut app, named(NamedKey::Backspace), none, None);
+        assert_eq!(text(&app), "a b\n");
+        held(&mut app, letter("z"), primary, None);
+        assert_eq!(text(&app), "a b\n\n");
+        held(&mut app, letter("z"), primary | ModifiersState::SHIFT, None);
+        assert_eq!(text(&app), "a b\n");
+        held(&mut app, named(NamedKey::ArrowLeft), none, None);
+        assert_eq!(boxed(&app).editor.caret(), 3);
+        // Submit and the buttons take one press at a time.
+        held(&mut app, named(NamedKey::Enter), primary, None);
+        assert!(!boxed(&app).busy && boxed(&app).error.is_none());
+        send(&mut app, named(NamedKey::Tab), none, None, false);
+        for key in [NamedKey::Enter, NamedKey::Space] {
+            held(&mut app, named(key), none, None);
+        }
+        assert_eq!(text(&app), "a b\n", "Cancel was not pressed again");
+    }
+}
+
+#[test]
+fn a_held_key_edits_the_sheets_message_and_sends_nothing() {
+    let none = ModifiersState::empty();
+    let mut app = app_with(false);
+    app.composer_text("a comment");
+    app.panels.review.comments = crate::app::panels::parse_comments(&json!({"comments":[
+        {"id":7,"file":"a.rs","line":2,"text":"t","state":"current"}]}));
+    app.open_send_sheet(&json!([{"agent":"fixer","run_id":"r1","cwd":REPO}]));
+    send(&mut app, letter("a"), none, Some("a"), true);
+    send(&mut app, named(NamedKey::Enter), none, None, true);
+    send(&mut app, named(NamedKey::Space), none, Some(" "), true);
+    let message = |app: &App| app.panels.review.sheet.as_ref().map(|s| s.message.text().to_owned());
+    assert_eq!(message(&app).as_deref(), Some("a\n "));
+    // Tab to Cancel: held Return does not press it.
+    send(&mut app, named(NamedKey::Tab), none, None, false);
+    send(&mut app, named(NamedKey::Enter), none, None, true);
+    assert!(app.panels.review.sheet.is_some());
+}
+
+#[test]
+fn alt_types_nothing_on_linux_and_option_and_altgr_still_do() {
+    let take = |mac, mods, c: &str| composer_takes(mac, mods, &letter(c), None, Some(c), true);
+    let alt = ModifiersState::ALT;
+    let none = ModifiersState::empty();
+    assert_eq!(take(false, alt, "x"), Take::Swallow);
+    assert_eq!(take(false, alt | ModifiersState::SHIFT, "X"), Take::Swallow);
+    let space = named(NamedKey::Space);
+    assert_eq!(
+        composer_takes(false, alt, &space, None, Some(" "), true),
+        Take::Swallow
+    );
+    // Option makes characters; AltGr comes without Alt on Linux, or as Control with Alt.
+    assert_eq!(take(true, alt, "å"), Take::Type("å".into()));
+    assert_eq!(take(false, none, "@"), Take::Type("@".into()));
+    assert_eq!(
+        take(false, alt | ModifiersState::CONTROL, "@"),
+        Take::Type("@".into())
+    );
 }

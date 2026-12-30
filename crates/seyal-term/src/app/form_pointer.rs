@@ -48,7 +48,7 @@ pub(crate) fn click_unit(last: &mut Option<(Instant, Point, u8)>, pointer: Point
 }
 
 /// Whether the focused control of `form` is a text field that keys edit.
-fn editing(form: &Form) -> bool {
+pub(super) fn editing(form: &Form) -> bool {
     !form.busy
         && !form.on_choose
         && form
