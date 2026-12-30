@@ -163,3 +163,37 @@ fn config_path(source: &McpOwnership) -> Option<PathBuf> {
         .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(home_directory)))?;
     directory.is_absolute().then(|| directory.join(file))
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// A person's entry that only changes the command's defaults still removes what Seyal
+    /// registered; one that registers differently does not inherit evidence about another form.
+    #[test]
+    fn an_override_keeps_ownership_evidence_only_with_the_same_registration() {
+        let stock = crate::agents::manifest::Manifest::builtin();
+        let mut checked = 0;
+        for (kind, profile) in stock.kinds.iter().filter(|(_, k)| k.mcp_ownership.is_some()) {
+            let load = |entry: serde_json::Value| {
+                let mut store = crate::agents::manifest::Store::default();
+                let overlay = json!({"version": 1, "kinds": {(kind): entry}});
+                store.load(&overlay.to_string(), "test", None).unwrap();
+                store.active.manifest.kinds[kind].mcp_ownership.clone()
+            };
+            assert_eq!(
+                load(json!({"command": profile.command})),
+                profile.mcp_ownership,
+                "{kind}"
+            );
+            let other = json!(["other", "add", "{name}", "{launch...}"]);
+            assert_eq!(
+                load(json!({"command": profile.command, "mcp_add": other})),
+                None,
+                "{kind}"
+            );
+            checked += 1;
+        }
+        assert!(checked > 0);
+    }
+}

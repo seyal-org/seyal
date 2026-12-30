@@ -170,10 +170,11 @@ pub(super) fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<Stri
 
 /// The capability fields added after the first manifest release. An entry that omits one keeps
 /// what the kind already has; an entry that names it (an empty list, `null`) replaces it.
-const CAPABILITY_FIELDS: [&str; 9] = [
+const CAPABILITY_FIELDS: [&str; 10] = [
     "resume",
     "pane_env",
     "mcp_list",
+    "mcp_ownership",
     "mcp_add",
     "mcp_remove",
     "hooks",
@@ -212,7 +213,7 @@ impl Store {
                 Box::new(move |_, field| match field {
                     "resume" => n.resume,
                     "pane_env" => n.pane_env,
-                    "mcp_list" | "mcp_add" | "mcp_manual_remove" => n.mcp,
+                    "mcp_list" | "mcp_add" | "mcp_manual_remove" | "mcp_ownership" => n.mcp,
                     // Tracked apart: an `[mcp]` table written before `remove` keeps it.
                     "mcp_remove" | "mcp_remove_config" => n.mcp_remove,
                     "hooks" => n.hooks,
@@ -238,6 +239,7 @@ impl Store {
                 resume,
                 pane_env,
                 mcp_list,
+                mcp_ownership,
                 mcp_add,
                 mcp_remove,
                 hooks,
@@ -269,6 +271,14 @@ impl Store {
                     {
                         kind.mcp_remove_config = active.mcp_remove_config.clone();
                     }
+                }
+                if !named(mcp_ownership)
+                    && kind.command.first() == active.command.first()
+                    && kind.mcp_add == active.mcp_add
+                    && kind.mcp_list == active.mcp_list
+                    && kind.mcp_remove == active.mcp_remove
+                {
+                    kind.mcp_ownership = active.mcp_ownership.clone();
                 }
             }
             if !named(hooks) {
