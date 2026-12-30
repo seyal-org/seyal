@@ -510,7 +510,11 @@ impl Runtime {
             (None, None) => return Err(err("invalid_params", "give checkpoint or tree")),
         }
         let id = self.x_review_add(record.clone())?;
-        let t = track_one(&record, working(&scope.root, &record.file).as_deref());
+        let t = track_one(
+            &record,
+            working(&scope.root, &record.file).as_deref(),
+            &OnceCell::new(),
+        );
         Ok(
             json!({"id": id, "checkpoint": checkpoint, "revision": record.revision, "file": file,
             "line": line, "end_line": end, "side": side, "state": t.state.as_str()}),
