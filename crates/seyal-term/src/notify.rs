@@ -280,6 +280,7 @@ mod tests {
 
         let rt = Runtime::new();
         let windows = super::super::windows::install(&rt).unwrap();
+        let test_windows = windows.clone();
         let (tx, rx) = mpsc::channel();
         start(
             rt.clone(),
@@ -333,16 +334,23 @@ mod tests {
         report("failed", json!({"kind":"error"}));
         assert_eq!(note().1, "closed-window failed");
 
-        let socket = crate::test_support::unique_socket("notify-window");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        call(
-            "window.report",
-            json!({"id":"test-window","socket":socket,"focused":true,"session":session}),
+        // This test covers alert routing. The production window.report action separately checks
+        // the socket's channel handshake, so set the state directly instead of using a listener
+        // that cannot answer that handshake.
+        test_windows.report(
+            "test-window",
+            std::path::PathBuf::from("/unused"),
+            true,
+            Some(session.to_owned()),
+            None,
         );
         request("Approval while focused");
-        call(
-            "window.report",
-            json!({"id":"test-window","socket":socket,"focused":false,"session":session}),
+        test_windows.report(
+            "test-window",
+            std::path::PathBuf::from("/unused"),
+            false,
+            Some(session.to_owned()),
+            None,
         );
         request("Approval with background window");
         // A subsequent explicit system alert proves that the notifier drained the earlier alerts.
