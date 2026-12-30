@@ -117,7 +117,8 @@ def static_checks(release: str, docs: Path, sha256: str | None) -> None:
             if not (public / ref.lstrip("/")).exists():
                 missing.append(f"{path.relative_to(docs)} -> {ref}")
     check("docs: every referenced image exists", not missing, "; ".join(missing))
-    stale_images = sorted(p for p in (public / "images").rglob("*.png") if release.replace(".", "-") not in str(p))
+    stale_images = sorted(p for p in (public / "images").rglob("*.png") if release.replace(".", "-") not in str(p)
+                          and "blog" not in p.relative_to(public).parts)  # posts keep their own pictures
     check(
         "docs: images live under this release's folder",
         not stale_images,

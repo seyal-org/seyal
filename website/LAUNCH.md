@@ -36,10 +36,11 @@ fix from a new release tag.
 | `BASE_PATH` | `''` on a custom domain, `/seyal` on the GitHub Pages project URL. Cloudflare deployments build at the root. |
 | `HOST_TARGET` | `generic` (default), `github-pages`, `cloudflare`, `netlify`, `vercel`, `nginx`. Chooses the emitted header and redirect files. |
 | `ANALYTICS_PROVIDER` | `none` (default, no analytics code in any bundle), `console`, `plausible`. Also `ANALYTICS_DOMAIN`, `ANALYTICS_ENDPOINT`, `ANALYTICS_WEB_VITALS_SAMPLE`. |
-| `BLOG_ENABLED` | Default on: the blog (routes, feeds, nav, sitemap, llms.txt) is part of the public site. `0` builds without it; `make site-no-blog-check` tests that build. A post is published by the release that carries it, so set its date to the release day. |
 | `GOOGLE_SITE_VERIFICATION`, `BING_SITE_VERIFICATION` | Optional search engine tokens (see Search engines). |
 | `ALLOW_UNREVIEWED_LANGS` | `1` overrides the language launch gate below. Leave it unset for public builds. |
 | `SECURITY_TXT_URL` | Repository variable for the weekly freshness job in `ci-extended.yml`; unset skips it. Set it to `https://seyal.sh/.well-known/security.txt` after launch. |
+
+Blog posts are published by the release that carries them, so date a post for the release day.
 
 ## Host files
 
