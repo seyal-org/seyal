@@ -581,6 +581,7 @@ impl App {
     /// Ends what the pointer and the keyboard were doing in the panes before an overlay covers
     /// them. A program that was told of a press is told of its release.
     pub(super) fn cx_let_go(&mut self) {
+        self.review_drag_cancel();
         if let Some((session, button)) = self.mouse_drag.take()
             && let Some((x, y)) = self.pointer_cell_for_session(&session)
         {

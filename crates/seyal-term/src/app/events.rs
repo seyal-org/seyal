@@ -659,7 +659,8 @@ impl ApplicationHandler<UserEvent> for App {
                     && self.resize_drag.is_none()
                     && self.float_drag.is_none()
                     && self.sidebar_drag.is_none()
-                    && self.right_drag.is_none() =>
+                    && self.right_drag.is_none()
+                    && self.panels.review.drag.is_none() =>
             {
                 self.move_pointer((-1.0, -1.0));
             }
@@ -693,29 +694,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
                 self.sync();
             }
-            WindowEvent::Focused(focused) => {
-                self.window_focused = focused;
-                self.force_dirty |= !self.panels.activity.agents.is_empty();
-                self.hints_modifiers_changed();
-                if focused {
-                    // X11 leaves the urgency hint set until the client clears it.
-                    if let Some(window) = &self.window {
-                        window.request_user_attention(None);
-                    }
-                    self.panels.seen_pane = None;
-                    self.mark_focused_seen();
-                    self.take_over_sizing();
-                } else {
-                    self.end_sidebar_drag(false);
-                    self.end_right_drag(false);
-                }
-                self.publish_window_state();
-                self.cursor_visible = true;
-                self.last_cursor_blink = Instant::now();
-                if let Some(w) = &self.window {
-                    w.request_redraw();
-                }
-            }
+            WindowEvent::Focused(focused) => self.window_focus_changed(focused),
             _ => {}
         }
     }
@@ -810,6 +789,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.toast_tick(Instant::now());
         let hints_due = self.hints_tick(Instant::now());
         self.settings_poll();
+        let drag_due = self.review_drag_tick(Instant::now());
         let active = self.active_transition();
         let settings_frame = self.settings_frame_due();
         if settings_frame {
@@ -930,6 +910,7 @@ impl ApplicationHandler<UserEvent> for App {
                 .needs_pulse_tick(now)
                 .map_or(next, |wake| next.min(wake));
             let next = self.agent_icon_wake.map_or(next, |wake| next.min(wake));
+            let next = drag_due.map_or(next, |due| next.min(due));
             let next = self
                 .pending_key_sequence
                 .as_ref()
@@ -957,6 +938,34 @@ impl ApplicationHandler<UserEvent> for App {
                 .os_appearance_poll_due()
                 .map_or(next, |due| next.min(due.max(now)));
             el.set_control_flow(ControlFlow::WaitUntil(next))
+        }
+    }
+}
+
+impl App {
+    /// The window gained or lost the keyboard.
+    pub(super) fn window_focus_changed(&mut self, focused: bool) {
+        self.window_focused = focused;
+        self.force_dirty |= !self.panels.activity.agents.is_empty();
+        self.hints_modifiers_changed();
+        if focused {
+            // X11 leaves the urgency hint set until the client clears it.
+            if let Some(window) = &self.window {
+                window.request_user_attention(None);
+            }
+            self.panels.seen_pane = None;
+            self.mark_focused_seen();
+            self.take_over_sizing();
+        } else {
+            self.end_sidebar_drag(false);
+            self.end_right_drag(false);
+            self.review_drag_cancel();
+        }
+        self.publish_window_state();
+        self.cursor_visible = true;
+        self.last_cursor_blink = Instant::now();
+        if let Some(w) = &self.window {
+            w.request_redraw();
         }
     }
 }

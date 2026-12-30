@@ -2,7 +2,9 @@
 //! whole: nothing here ever reaches a terminal, and the pane sizes never change.
 
 use super::super::super::panels::review_view::{self as view, Row, ViewHit, ViewLayout};
-use super::super::super::panels::{DiffKind, review_hunk_rows, review_marks, review_target};
+use super::super::super::panels::{
+    DiffKind, ReviewDragBefore, ReviewDragOrigin, review_hunk_rows, review_marks, review_target,
+};
 use super::super::super::{Rect, TITLE_HEIGHT, UiScene};
 use super::*;
 use winit::event::MouseScrollDelta;
@@ -60,7 +62,7 @@ impl App {
         self.panels.review.view.split && self.review_view_layout().split_allowed
     }
 
-    fn view_rows(&self) -> Vec<Row> {
+    pub(super) fn view_rows(&self) -> Vec<Row> {
         view::rows(
             &self.panels,
             self.view_split(),
@@ -85,7 +87,7 @@ impl App {
         self.panels.review.view.first = first;
     }
 
-    fn view_scroll(&mut self, by: isize) {
+    pub(super) fn view_scroll(&mut self, by: isize) {
         let visible = self.review_view_layout().visible();
         let len = self.view_rows().len();
         let first = view::first_row(self.panels.review.view.first, len, visible);
@@ -107,7 +109,7 @@ impl App {
     }
 
     /// The comment the keys act on: the chosen one, else one on the cursor's line.
-    fn view_comment(&self) -> Option<usize> {
+    pub(super) fn view_comment(&self) -> Option<usize> {
         let review = &self.panels.review;
         if let Some(id) = review.view.comment {
             return review.comments.iter().position(|c| c.id == id);
@@ -245,7 +247,7 @@ impl App {
         self.view_show_comment(id);
     }
 
-    fn view_show_comment(&mut self, id: u64) {
+    pub(super) fn view_show_comment(&mut self, id: u64) {
         let rows = self.view_rows();
         let Some(head) = rows.iter().position(|r| *r == Row::Head(id)) else {
             return;
@@ -417,7 +419,7 @@ impl App {
         self.announce(if split { "Split" } else { "Unified" }.to_owned());
     }
 
-    fn view_line_press(&mut self, at: usize, right: bool, extend: bool) {
+    pub(super) fn view_line_press(&mut self, at: usize, right: bool, extend: bool) {
         let (lines, nos) = view::lines(&self.panels);
         if at >= lines.len() {
             return;
@@ -459,7 +461,9 @@ impl App {
             ViewHit::Prev => self.view_step_file(false),
             ViewHit::Next => self.view_step_file(true),
             ViewHit::File(i) => self.view_select_file(i),
-            ViewHit::Line(at, right) => self.view_line_press(at, right, extend),
+            ViewHit::Line(at, right) | ViewHit::Number(at, right) => {
+                self.view_line_press(at, right, extend);
+            }
             ViewHit::Gutter(at, right) => {
                 let covering = self.panels.review.view.anchor.is_some_and(|a| {
                     let c = self.panels.review.view.cursor;
@@ -497,10 +501,45 @@ impl App {
         }
     }
 
+    /// A press of the button: on a diff line it may become a drag, anything else acts at once.
+    fn view_mouse_press(&mut self, hit: ViewHit, extend: bool) {
+        let (at, right, origin) = match hit {
+            ViewHit::Gutter(at, right) => (at, right, ReviewDragOrigin::Mark),
+            ViewHit::Number(at, right) => (at, right, ReviewDragOrigin::Number),
+            ViewHit::Line(at, right) => (at, right, ReviewDragOrigin::Code),
+            _ => return self.view_press(hit, extend),
+        };
+        // A `@@` row is a click: it stands for its hunk.
+        let on_header = view::lines(&self.panels)
+            .0
+            .get(at)
+            .is_none_or(|l| l.0 == DiffKind::Hunk);
+        if on_header {
+            return self.view_press(hit, extend);
+        }
+        let review = &self.panels.review.view;
+        let before = ReviewDragBefore::View {
+            anchor: review.anchor,
+            cursor: review.cursor,
+        };
+        self.panels.review.view.armed = None;
+        self.panels.review.status = None;
+        // A press in the code selects its line at once, as a click does.
+        if origin == ReviewDragOrigin::Code {
+            self.view_press(hit.clone(), extend);
+        } else {
+            self.panels.review.view.right_side = right;
+        }
+        let dragging = self.review_drag_begin(true, at, right, origin, extend, before);
+        if !dragging && origin != ReviewDragOrigin::Code {
+            self.view_press(hit, extend);
+        }
+    }
+
     pub(in crate::app) fn review_view_click(&mut self) {
         let layout = self.review_view_layout();
         if let Some(hit) = view::view_hit(&layout, &self.panels, self.logical_pointer()) {
-            self.view_press(hit, self.modifiers.shift_key());
+            self.view_mouse_press(hit, self.modifiers.shift_key());
             self.force_dirty = true;
         }
     }

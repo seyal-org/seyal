@@ -102,6 +102,7 @@ fn point_at(app: &mut App, rect: [f32; 4]) {
 fn click(app: &mut App, rect: [f32; 4]) {
     point_at(app, rect);
     assert!(app.cx_press(), "the view takes the press");
+    app.left_release();
 }
 
 fn view_rows(app: &App) -> Vec<Row> {

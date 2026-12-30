@@ -11,8 +11,9 @@ pub(super) struct Rows {
     file: String,
     /// The `@@` rows that can be undone.
     undoable: Vec<usize>,
-    /// The rows lit by a selection or the line cursor's range.
+    /// The rows lit by a drag, a selection or the line cursor's range.
     lit: Option<(usize, usize)>,
+    number_width: f32,
     cursor: Option<usize>,
 }
 
@@ -23,14 +24,18 @@ impl Rows {
         }
         let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
         let span = |a: usize, b: usize| (a.min(b), a.max(b));
+        let dragged = state.review.drag.as_ref().filter(|d| !d.view);
         let (lit, cursor) = match state.review.mode {
+            _ if dragged.is_some() => (dragged.map(|d| d.span()), None),
             Mode::Cursor { at, anchor } if keyed => {
                 (Some(span(anchor.unwrap_or(at), at)), Some(at))
             }
             _ => (state.review.select.map(|(a, b)| span(a, b)), None),
         };
+        let nos = review::line_numbers(lines);
         Some(Self {
-            nos: review::line_numbers(lines),
+            number_width: review::number_width(&nos),
+            nos,
             file: state.selected_file()?.path.clone(),
             undoable: (0..lines.len())
                 .filter(|&i| review::hunk_undoable(state, lines, i))
@@ -38,6 +43,11 @@ impl Rows {
             lit,
             cursor,
         })
+    }
+
+    /// Where the text of a row starts: after the mark and the number.
+    pub(super) fn text_left(&self) -> f32 {
+        review::GUTTER + 2.0 + self.number_width + 4.0
     }
 
     /// One diff row's marks: drawn before its text, so a wash never covers it. Returns how much
@@ -59,12 +69,12 @@ impl Rows {
         if self.lit.is_some_and(|(a, b)| index >= a && index <= b) {
             scene.shape(UiShape {
                 rect: r,
-                fill: tokens::hover(colors.dark),
+                fill: tokens::line_select(colors.accent, colors.dark),
                 border_width: Some(0.0),
                 ..UiShape::default()
             });
             scene.shape(UiShape {
-                rect: [r[0], r[1], 2.0, r[3]],
+                rect: [r[0], r[1], 3.0, r[3]],
                 fill: colors.accent,
                 border_width: Some(0.0),
                 ..UiShape::default()
@@ -79,6 +89,20 @@ impl Rows {
             .comments
             .iter()
             .any(|c| review::marks(c, &self.file, kind, no));
+        if let Some(n) = no.new.or(no.old) {
+            text(
+                scene,
+                [r[0] + review::GUTTER + 2.0, r[1], self.number_width, r[3]],
+                &n.to_string(),
+                10.5,
+                t3(colors),
+                TextStyle {
+                    mono: true,
+                    right: true,
+                    ..TextStyle::default()
+                },
+            );
+        }
         let can_add = (!state.review.tree.is_empty() || state.review.off)
             && (review::commentable(no) || kind == DiffKind::Hunk);
         if commented {
@@ -341,7 +365,7 @@ pub(super) fn hint(
     text(
         scene,
         [tray[0] + 10.0, under + 4.0, tray[2] - 20.0, 16.0],
-        "Point at a line and click + to comment",
+        "Drag over lines to comment",
         11.0,
         t3(colors),
         TextStyle::default(),

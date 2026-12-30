@@ -290,6 +290,18 @@ pub(in crate::app) fn target(
     anchor: usize,
     at: usize,
 ) -> Option<Target> {
+    target_side(lines, nos, anchor, at, None)
+}
+
+/// [`target`] for a drag side by side: only the lines of the half it was made on (`right` is
+/// the new file's) count.
+pub(in crate::app) fn target_side(
+    lines: &[(DiffKind, String)],
+    nos: &[LineNo],
+    anchor: usize,
+    at: usize,
+    right: Option<bool>,
+) -> Option<Target> {
     if anchor >= lines.len() {
         return None;
     }
@@ -300,11 +312,16 @@ pub(in crate::app) fn target(
     } else {
         (anchor.min(at), anchor.max(at))
     };
-    let new_side = (lo..=hi).any(|i| nos[i].new.is_some());
+    let other = right.map(|right| if right { DiffKind::Del } else { DiffKind::Add });
+    let kept = || (lo..=hi).filter(|&i| Some(lines[i].0) != other);
+    let new_side = kept().any(|i| nos[i].new.is_some());
     let number = |i: usize| if new_side { nos[i].new } else { nos[i].old };
-    let line = (lo..=hi).filter_map(number).min()?;
-    let end_line = (lo..=hi).filter_map(number).max()?;
-    let whole = hunk_rows(lines, nos, nos[lo].hunk) == Some((lo, hi)) && hi > lo;
+    let line = kept().filter_map(number).min()?;
+    let end_line = kept().filter_map(number).max()?;
+    let whole = hunk_rows(lines, nos, nos[lo].hunk) == Some((lo, hi))
+        && hi > lo
+        && kept().count() == hi - lo + 1;
+    let first = kept().next()?;
     let hunk = whole
         .then(|| {
             (0..lo)
@@ -318,7 +335,7 @@ pub(in crate::app) fn target(
         line,
         end_line,
         hunk,
-        quote: plain(&lines[lo].1, 120),
+        quote: plain(&lines[first].1, 120),
     })
 }
 
@@ -407,6 +424,8 @@ pub(in crate::app) struct ReviewState {
     pub mode: Mode,
     /// A mouse selection: (anchor row, other end) in the selected file's diff.
     pub select: Option<(usize, usize)>,
+    /// A press on a diff line that is held down.
+    pub drag: Option<Drag>,
     /// Identifies the list request, agent reading and form call whose answer is wanted.
     pub ticket: u64,
     pub list_ticket: u64,
@@ -460,6 +479,7 @@ impl ReviewState {
     /// Another file's diff shows: rows chosen in the last one mean nothing here.
     pub(in crate::app) fn file_changed(&mut self) {
         self.select = None;
+        self.drag = None;
         self.view.file_changed();
         if matches!(self.mode, Mode::Cursor { .. }) {
             self.mode = Mode::Normal;
@@ -750,8 +770,10 @@ pub(in crate::app) fn hunk_range(header: &str) -> String {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum ReviewHit {
-    /// The gutter of a diff row.
+    /// The comment mark of a diff row (the dot or the `+`).
     Gutter(usize),
+    /// The line number of a diff row.
+    Number(usize),
     /// A diff row.
     Line(usize),
     Comments,
@@ -865,8 +887,13 @@ pub(in crate::app) fn review_hit(
     if contains(hunk_undo_button(row), point) && hunk_undoable(state, &lines, index) {
         return Some(ReviewHit::UndoHunk(index));
     }
-    Some(if point[0] < body[0] + GUTTER + 2.0 {
+    let mark = body[0] + GUTTER + 2.0;
+    Some(if point[0] < mark {
         ReviewHit::Gutter(index)
+    } else if lines[index].0 != DiffKind::Hunk
+        && point[0] < mark + number_width(&line_numbers(&lines))
+    {
+        ReviewHit::Number(index)
     } else {
         ReviewHit::Line(index)
     })
@@ -992,6 +1019,13 @@ pub(in crate::app) fn accessible_review(state: &PanelsState) -> Vec<AccessiblePa
         rows,
     }]
 }
+
+#[path = "review_drag.rs"]
+mod drag;
+pub(in crate::app) use drag::{
+    Before as DragBefore, Context as DragContext, Drag, Origin as DragOrigin, SCROLL_EVERY,
+    number_width,
+};
 
 #[path = "review_view.rs"]
 pub(in crate::app) mod view;

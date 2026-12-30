@@ -300,6 +300,7 @@ fn the_pointer_comments_from_the_gutter_and_extends_with_shift() {
             f64::from(y * app.scale),
         );
         assert!(app.panel_click_at_pointer());
+        app.left_release();
     };
     press(&mut app, 80.0, 1.0);
     app.modifiers = winit::keyboard::ModifiersState::SHIFT;

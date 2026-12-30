@@ -4,13 +4,15 @@
 //! only when something shown changed.
 
 use super::super::panels::{
-    Comment, ReviewHit, ReviewMode, line_numbers, review_hit, review_hunk_rows, review_list_area,
-    review_list_rows, review_marks, review_node, review_row_of, review_target, row_words,
-    within_hunk,
+    Comment, ReviewDragBefore, ReviewDragOrigin, ReviewHit, ReviewMode, line_numbers, review_hit,
+    review_hunk_rows, review_list_area, review_list_rows, review_marks, review_node, review_row_of,
+    review_target, row_words, within_hunk,
 };
 use super::super::review_flow::{OFF_NOTE, Reply};
 use super::*;
 
+#[path = "review_drag.rs"]
+mod drag;
 #[path = "review_view.rs"]
 mod view;
 
@@ -523,16 +525,36 @@ impl App {
         let Some(hit) = hit else {
             return false;
         };
-        self.review_press(hit, self.modifiers.shift_key());
+        self.review_mouse_press(hit, self.modifiers.shift_key());
         self.force_dirty = true;
         self.sync();
         true
     }
 
+    /// A press of the button: on a diff line it may become a drag, anything else acts at once.
+    fn review_mouse_press(&mut self, hit: ReviewHit, extend: bool) {
+        let (at, origin) = match hit {
+            ReviewHit::Gutter(at) => (at, ReviewDragOrigin::Mark),
+            ReviewHit::Number(at) => (at, ReviewDragOrigin::Number),
+            ReviewHit::Line(at) => (at, ReviewDragOrigin::Code),
+            _ => return self.review_press(hit, extend),
+        };
+        let before = self.panels.review.select;
+        // A press in the code selects its line at once, as a click does.
+        if origin == ReviewDragOrigin::Code {
+            self.review_press(hit, extend);
+        }
+        let before = ReviewDragBefore::Panel(before);
+        let dragging = self.review_drag_begin(false, at, false, origin, extend, before);
+        if !dragging && origin != ReviewDragOrigin::Code {
+            self.review_press(hit, extend);
+        }
+    }
+
     fn review_press(&mut self, hit: ReviewHit, extend: bool) {
         let (lines, nos) = self.panels.review_rows();
         match hit {
-            ReviewHit::Line(at) => {
+            ReviewHit::Line(at) | ReviewHit::Number(at) => {
                 if at >= lines.len() {
                     return;
                 }
@@ -545,22 +567,16 @@ impl App {
                     _ => Some((at, at)),
                 };
             }
+            // Lines that take a comment are pressed as drags; here are the `@@` row and the rest.
             ReviewHit::Gutter(at) => {
                 if at >= lines.len() {
                     return;
                 }
-                let covering = self
-                    .panels
-                    .review
-                    .select
-                    .filter(|&(a, b)| at >= a.min(b) && at <= a.max(b) && a != b);
-                if covering.is_none()
-                    && let Some(index) = self.review_comment_at(at)
-                {
+                if let Some(index) = self.review_comment_at(at) {
                     self.review_show_list(index);
                     return;
                 }
-                let (from, to) = covering.unwrap_or((at, at));
+                let (from, to) = (at, at);
                 if let Some(target) = review_target(&lines, &nos, from, to)
                     && !self.review_off()
                     && !self.panels.review.tree.is_empty()

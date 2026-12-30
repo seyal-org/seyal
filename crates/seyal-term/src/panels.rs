@@ -20,8 +20,8 @@ mod navigator;
 mod right;
 pub(super) use right::agent_changes::{AgentChanges, ChangedFile, Changes, parse_changes};
 pub(super) use right::{
-    ACT_ROW, ActItem, ActRow, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_agents, act_hit,
-    act_keep_visible, panel_layout, right_hit, right_layout,
+    ACT_ROW, ActItem, ActRow, DIFF_HEAD, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_agents,
+    act_hit, act_keep_visible, panel_layout, right_hit, right_layout,
 };
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
@@ -1474,12 +1474,14 @@ impl PanelsState {
 #[path = "panels/review.rs"]
 mod review;
 pub(super) use review::{
-    Anchor as ReviewAnchor, Comment, MAX_COMMENT_BYTES, Mode as ReviewMode,
-    OFF_NOTE as REVIEW_OFF_NOTE, ReviewHit, ReviewState, Target as ReviewTarget,
-    accessible_hit as review_node, accessible_review, hunk_range, hunk_rows as review_hunk_rows,
-    hunk_undoable, line_numbers, list_area as review_list_area, list_rows as review_list_rows,
-    marks as review_marks, parse_comments, parse_since, review_hit, row_of as review_row_of,
-    row_words, target as review_target, view as review_view, within_hunk,
+    Anchor as ReviewAnchor, Comment, Drag as ReviewDrag, DragBefore as ReviewDragBefore,
+    DragContext as ReviewDragContext, DragOrigin as ReviewDragOrigin, MAX_COMMENT_BYTES,
+    Mode as ReviewMode, OFF_NOTE as REVIEW_OFF_NOTE, ReviewHit, ReviewState, SCROLL_EVERY,
+    Target as ReviewTarget, accessible_hit as review_node, accessible_review, commentable,
+    hunk_range, hunk_rows as review_hunk_rows, hunk_undoable, line_numbers,
+    list_area as review_list_area, list_rows as review_list_rows, marks as review_marks,
+    parse_comments, parse_since, review_hit, row_of as review_row_of, row_words,
+    target as review_target, target_side as review_target_side, view as review_view, within_hunk,
 };
 #[cfg(test)]
 pub(super) use review::{hunk_undo_button, since_rect};

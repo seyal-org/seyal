@@ -36,7 +36,7 @@ const SEG_PAD: f32 = 2.0;
 const CARD_RADIUS: f32 = 14.0;
 const DIFF_RADIUS: f32 = 10.0;
 /// The diff box's path row.
-pub(super) const DIFF_HEAD: f32 = 28.0;
+pub(crate) const DIFF_HEAD: f32 = 28.0;
 const FILE_TILE: f32 = crate::app::icon_metrics::TILE_FILE;
 const ACT_TILE: f32 = crate::app::icon_metrics::TILE_COMPACT;
 /// Rows of one Activity group the panel keeps; the rest are not listed.
@@ -1095,6 +1095,7 @@ fn draw_diff(
     }
     review_draw::hint(scene, layout, state, tray, colors);
     let marks = review_draw::Rows::new(state, &lines);
+    let left = marks.as_ref().map_or(10.0, review_draw::Rows::text_left);
     for (i, (kind, line)) in lines.iter().skip(state.diff_first).take(rows).enumerate() {
         let r = [
             body[0],
@@ -1111,13 +1112,14 @@ fn draw_diff(
                 ..UiShape::default()
             });
         }
+        let left = if *kind == DiffKind::Hunk { 10.0 } else { left };
         let taken = marks.as_ref().map_or(0.0, |marks| {
             let at = state.diff_first + i;
             marks.row(scene, state, at, *kind, r, pointer, colors)
         });
         text(
             scene,
-            [r[0] + 10.0, r[1], r[2] - 20.0 - taken, r[3]],
+            [r[0] + left, r[1], r[2] - left - 10.0 - taken, r[3]],
             line,
             11.5,
             diff_text(*kind, colors),

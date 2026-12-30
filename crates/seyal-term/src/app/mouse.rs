@@ -705,6 +705,8 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
+        // A release that never came: that drag is over.
+        self.review_drag_cancel();
         if self.cx_press() {
             return;
         }
@@ -842,6 +844,10 @@ impl App {
     pub(super) fn cursor_moved(&mut self, position: winit::dpi::PhysicalPosition<f64>) {
         self.move_pointer((position.x, position.y));
         self.hover_selects_row();
+        // A drag over diff lines has the pointer until the button comes up.
+        if self.panels.review.drag.is_some() {
+            return self.review_drag_moved();
+        }
         if self.cx_open() {
             return self.cx_hover();
         }
@@ -1081,6 +1087,12 @@ impl App {
     }
 
     pub(super) fn wheel_phased(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        self.wheel_scroll(delta, phase);
+        // Lines scrolled under a held drag: the range follows the pointer.
+        self.review_drag_moved();
+    }
+
+    fn wheel_scroll(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         if self.form_wheel(delta) {
             self.wheel_remainder = WheelRemainder::default();
             return;
@@ -1314,6 +1326,9 @@ impl App {
     pub(super) fn left_release(&mut self) {
         if self.settings_open() {
             self.settings_release();
+            return;
+        }
+        if self.review_drag_release() {
             return;
         }
         if self.panels.agents_drag.is_some() {

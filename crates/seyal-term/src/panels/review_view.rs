@@ -483,6 +483,8 @@ pub(in crate::app) enum ViewHit {
     Line(usize, bool),
     /// The comment mark of a line: comments on it.
     Gutter(usize, bool),
+    /// A line number.
+    Number(usize, bool),
     UndoHunk(usize),
     Edit(u64),
     Resolve(u64),
@@ -591,8 +593,11 @@ pub(in crate::app) fn view_hit(
             } else {
                 rect[0]
             };
+            let numbers = if split { SPLIT_GUTTER } else { UNIFIED_GUTTER };
             Some(if point[0] < start + 16.0 {
                 ViewHit::Gutter(line, right_side)
+            } else if point[0] < start + numbers {
+                ViewHit::Number(line, right_side)
             } else {
                 ViewHit::Line(line, right_side)
             })

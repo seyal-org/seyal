@@ -542,7 +542,8 @@ fn diff(
         path: shown_path(state).unwrap_or_default(),
         range: view
             .anchor
-            .map(|a| (a.min(view.cursor), a.max(view.cursor))),
+            .map(|a| (a.min(view.cursor), a.max(view.cursor)))
+            .filter(|_| state.review.drag.is_none()),
         pointer,
         colors,
     };
@@ -601,8 +602,11 @@ fn diff(
 }
 
 impl Frame<'_> {
-    fn selected(&self, i: usize) -> bool {
-        self.range.is_some_and(|(a, b)| i >= a && i <= b)
+    fn selected(&self, i: usize, right: bool) -> bool {
+        match self.state.review.drag.as_ref().filter(|d| d.view) {
+            Some(drag) => drag.covers(i, right),
+            None => self.range.is_some_and(|(a, b)| i >= a && i <= b),
+        }
     }
 
     fn commented(&self, i: usize) -> bool {
@@ -618,14 +622,15 @@ impl Frame<'_> {
     }
 
     /// The wash, the selection and the cursor under one line.
-    fn under(&self, scene: &mut UiScene, r: Rect, i: usize, on_cursor: bool) {
+    fn under(&self, scene: &mut UiScene, r: Rect, i: usize, right: bool, on_cursor: bool) {
         let wash = diff_fill(self.lines[i].0);
         if wash[3] > 0 {
             fill(scene, r, wash, 0.0);
         }
-        if self.selected(i) {
-            fill(scene, r, tokens::hover(self.colors.dark), 0.0);
-            fill(scene, [r[0], r[1], 2.0, r[3]], self.colors.accent, 0.0);
+        if self.selected(i, right) {
+            let wash = tokens::line_select(self.colors.accent, self.colors.dark);
+            fill(scene, r, wash, 0.0);
+            fill(scene, [r[0], r[1], 3.0, r[3]], self.colors.accent, 0.0);
         }
         if on_cursor {
             kit::row_focus_ring(scene, r, self.colors);
@@ -679,7 +684,8 @@ impl Frame<'_> {
 }
 
 fn unified_line(scene: &mut UiScene, f: &Frame, r: Rect, i: usize) {
-    f.under(scene, r, i, f.state.review.view.cursor == i);
+    let on_cursor = f.state.review.drag.is_none() && f.state.review.view.cursor == i;
+    f.under(scene, r, i, true, on_cursor);
     f.mark(scene, r, i);
     let no = f.nos[i];
     f.number(scene, [r[0] + 14.0, r[1], 38.0, r[3]], no.old);
@@ -709,7 +715,7 @@ fn half_line(
         fill(scene, r, tokens::tray(f.colors.dark), 0.0);
         return;
     };
-    f.under(scene, r, i, ring);
+    f.under(scene, r, i, right, ring && f.state.review.drag.is_none());
     f.mark(scene, r, i);
     let no = f.nos[i];
     f.number(
@@ -726,7 +732,7 @@ fn half_line(
 
 fn hunk(scene: &mut UiScene, f: &Frame, r: Rect, i: usize) {
     let view = &f.state.review.view;
-    f.under(scene, r, i, view.cursor == i);
+    f.under(scene, r, i, view.right_side, view.cursor == i);
     let undo = hunk_undoable(f.state, &f.lines, i) && (contains(r, f.pointer) || view.cursor == i);
     let cut = if undo { UNDO_WIDTH + 12.0 } else { 0.0 };
     f.code(scene, [r[0] + 10.0, r[1], r[2] - 20.0 - cut, r[3]], i);

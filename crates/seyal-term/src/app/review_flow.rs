@@ -452,6 +452,9 @@ impl App {
 mod actions;
 
 #[cfg(test)]
+#[path = "review_drag_tests.rs"]
+mod drag_tests;
+#[cfg(test)]
 #[path = "review_full_journey_tests.rs"]
 mod full_journey;
 #[cfg(test)]

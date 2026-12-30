@@ -562,6 +562,9 @@ impl App {
             self.request_quit(quit::Verb::Quit);
             return;
         }
+        if key == WinitKey::Named(NamedKey::Escape) && self.review_drag_cancel() {
+            return self.sync();
+        }
         if self.cx_open() {
             return self.cx_input(input, base);
         }
