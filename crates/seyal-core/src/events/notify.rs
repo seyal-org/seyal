@@ -260,6 +260,7 @@ fn classify(rt: &Runtime, ev: &Event) -> Option<(&'static str, String, String, S
             let (t, title) = match ev.data["state"].as_str()? {
                 "blocked" => ("agent_blocked", "An agent is blocked"),
                 "done" => ("agent_done", "An agent finished"),
+                "idle" if ev.data["turn_finished"] == true => ("agent_done", "An agent finished"),
                 "failed" => ("agent_failed", "An agent failed"),
                 _ => return None,
             };
@@ -455,6 +456,7 @@ mod tests {
         let mut data = json!({"agent": "w", "state": state});
         if let Some(g) = generation {
             data["submission"] = json!({"session": "s1", "generation": g});
+            data["turn_finished"] = json!(true);
         }
         Event {
             seq,
@@ -507,6 +509,35 @@ mod tests {
                 .iter()
                 .any(|k| k.ends_with("#2")),
         );
+    }
+
+    #[test]
+    fn successive_idle_turn_completions_each_dispatch_one_notice() {
+        let rt = watching(&["agent_done"]);
+        on_event(&rt, &state(1, "idle", None));
+        assert!(rt.more.core.d.locked().notify.seen.is_empty());
+        for generation in 1..=2 {
+            let ev = state(generation + 1, "idle", Some(generation));
+            on_event(&rt, &ev);
+            on_event(&rt, &ev);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let log = rt.call("notify.log", json!({})).unwrap();
+                let entries = log.as_array().unwrap();
+                if entries.len() >= generation as usize {
+                    assert_eq!(entries.len(), generation as usize, "{log}");
+                    assert!(
+                        entries.iter().all(|entry| entry["type"] == "agent_done"),
+                        "{log}"
+                    );
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline, "{log}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        rt.shutdown(std::time::Duration::from_secs(10));
+        assert_eq!(rt.more.core.d.locked().notify.log.len(), 2);
     }
 
     /// What is saved must not silence a later run that reuses an id.
