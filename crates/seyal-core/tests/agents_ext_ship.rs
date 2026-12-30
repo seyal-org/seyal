@@ -166,7 +166,7 @@ fn fan_out_runs_in_separate_worktrees_with_observed_comparison() {
 fn failed_fan_preflight_keeps_references_to_worktrees_created_before_the_error() {
     let r = rt();
     let d = repo("fan-preflight", &[("base.txt", "base\n")]);
-    let occupied = d.join("worktrees").join("preflight-1");
+    let occupied = common::channel_worktree(&d, "preflight-1");
     std::fs::create_dir_all(&occupied).unwrap();
     std::fs::write(occupied.join("keep.txt"), "keep").unwrap();
     let error = r
