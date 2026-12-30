@@ -29,7 +29,7 @@ Beta:
 brew install --cask seyal-org/tap/seyal@beta
 ```
 
-If Homebrew cannot find the stable cask, no stable release has been published yet. Use the beta.
+If Homebrew cannot find the stable cask, or installs an older version than the releases page shows, run `brew update` and try again. If the stable cask is still missing, no stable release has been published yet. Use the beta.
 
 ## Install from a ZIP
 

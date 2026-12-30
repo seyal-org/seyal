@@ -779,3 +779,36 @@ fn focus_is_visible_in_greyscale() {
         failures.join("\n")
     );
 }
+
+/// The halo reaches past the pane grid, where the title bar above and the margin below are
+/// painted over the cards' layer. It must carry on onto them, not stop along the grid's edge
+/// (#529). The samples sit 6.5 pt from the card, beyond the 5 pt the grid keeps clear, inside
+/// the halo's middle band. Runs on any adapter.
+#[test]
+fn the_focus_halo_is_not_cut_off_at_the_edge_of_the_pane_grid() {
+    const PAST_GRID: f64 = 6.5;
+    let Some(pairs) = pairs_or_skip("focus halo") else {
+        return;
+    };
+    for pair in pairs {
+        for (shot, other) in [(0, 1), (1, 0)] {
+            let [x, y, w, h] = pair.card(shot, true);
+            let column = ((x + w * 0.5) * pair.scale) as u32;
+            for (side, at) in [("above", y - PAST_GRID), ("below", y + h + PAST_GRID)] {
+                let row = (at * pair.scale) as u32;
+                let (on, off) = (pair.px(shot, column, row), pair.px(other, column, row));
+                let moved = on
+                    .iter()
+                    .zip(off)
+                    .map(|(a, b)| (i32::from(*a) - i32::from(b)).abs())
+                    .max()
+                    .unwrap_or_default();
+                assert!(
+                    moved >= 3,
+                    "{}: no halo {side} the focused card past the pane grid ({on:?} and {off:?})",
+                    pair.tag
+                );
+            }
+        }
+    }
+}

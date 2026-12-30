@@ -88,6 +88,18 @@ fn a_waiter_is_not_released_by_a_changing_screen_and_is_by_a_settled_one() {
 }
 
 #[test]
+fn a_wait_with_an_unknown_mode_is_refused_and_not_read_as_any() {
+    let r = Runtime::new();
+    for mode in ["All", "al", ""] {
+        let e = r
+            .call("agent.wait", json!({"agents": ["nobody"], "mode": mode}))
+            .expect_err("an unknown mode must be refused");
+        assert_eq!(e.code, "invalid_params", "{mode:?}: {}", e.message);
+        assert!(e.message.contains("any or all"), "{}", e.message);
+    }
+}
+
+#[test]
 fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
     let r = Runtime::new();
     let script = "

@@ -35,6 +35,7 @@ const LISTS: &[&[&str]] = &[
     &["connections", "recent"],
     &["connections", "live"],
     &["resources", "sessions"],
+    &["terminals"],
     &["hosts"],
     &["config_sources"],
     &["settings"],
@@ -52,6 +53,7 @@ const SUMMARY: &[&str] = &[
     "state_dir_set",
     "sessions",
     "settings_summary",
+    "theme",
 ];
 
 pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value, resources: Option<Value>) -> CallResult {
@@ -132,7 +134,7 @@ fn collect(rt: &Arc<Runtime>, resources: Option<Value>, full: bool) -> Value {
         .filter_map(|n| rt.call("agent.explain", json!({"agent": n})).ok())
         .collect();
     json!({"schema": "seyal.diagnostics/1", "connections": rt.st.conns.view(), "detections": detections, "config_sources": config, "at_ms": now_ms(), "version": env!("CARGO_PKG_VERSION"), "protocol": crate::proto::VERSION, "platform": std::env::consts::OS, "arch": std::env::consts::ARCH,
-        "state_dir_set": rt.st.dir.is_some(), "health": health, "settings": settings, "settings_summary": summary, "hosts": hosts, "agents": agents, "sessions": rt.sessions.locked().len(),
+        "state_dir_set": rt.st.dir.is_some(), "health": health, "settings": settings, "settings_summary": summary, "hosts": hosts, "agents": agents, "theme": rt.theme_diagnostics(), "terminals": rt.terminal_diagnostics(), "sessions": rt.sessions.locked().len(),
         "agent_detection": "per-agent state shows its source (observed or reported); see agent.explain for the reasoning",
         "resources": resources, "redaction": "likely credentials and the configured patterns are removed; home directory paths are shortened"})
 }
@@ -144,6 +146,7 @@ fn fit_inline(doc: &mut Value) {
         (&["detections"][..], INLINE_LIST, false),
         (&["agents"], INLINE_LIST, false),
         (&["resources", "sessions"], INLINE_LIST, false),
+        (&["terminals"], INLINE_LIST, false),
         (&["connections", "live"], INLINE_CONNECTIONS, true),
         (&["connections", "recent"], INLINE_CONNECTIONS, true),
     ] {

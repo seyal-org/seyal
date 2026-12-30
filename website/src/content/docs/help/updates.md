@@ -24,14 +24,18 @@ The check never downloads or installs anything.
 Stable:
 
 ```sh
+brew update
 brew upgrade --cask seyal-org/tap/seyal
 ```
 
 Beta:
 
 ```sh
+brew update
 brew upgrade --cask seyal-org/tap/seyal@beta
 ```
+
+`brew update` matters: Homebrew refreshes its release list only about once a day, so without it you can get the previous version.
 
 ## Direct download
 
@@ -45,7 +49,7 @@ After you update a stable release on macOS, restart the service yourself to use 
 
 In beta and development builds, the window requests an automatic compatibility handoff only if its startup check finds that the running service still requires a name in `workspace.create`. Both services must support version 5 of the live handoff protocol and belong to the same channel. A version or channel mismatch leaves the current service running. Plan a cold restart when upgrading from version 4 or earlier.
 
-On a compatible handoff, eligible local terminals keep their process IDs, visible screens and bracketed-paste mode. Seyal preserves history clearances so cleared text stays cleared. Eligible idle agents keep their Seyal identity and pane credentials. Revoking a grant still stops a local terminal that the grant started. Full scrollback, mouse mode and adopted child exit status do not transfer. Output can be lost during the transfer.
+On a compatible handoff, eligible local terminals keep their process IDs and visible screens, the way the program asked for keys, pastes and the mouse, and the text and background colours it set. Panes without colours of their own use the terminal theme in force. Seyal preserves history clearances so cleared text stays cleared. Eligible idle agents keep their Seyal identity and pane credentials. Revoking a grant still stops a local terminal that the grant started. Full scrollback and adopted child exit status do not transfer. Output can be lost during the transfer.
 
 When both builds support verification, the successful `handoff.live` reply includes `verification` for the successor's check of process IDs and output generations. Use `handoff.verify` with a previous snapshot to compare the visible screens as well.
 

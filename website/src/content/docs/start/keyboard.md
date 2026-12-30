@@ -34,7 +34,7 @@ Hold **Cmd** on macOS or **Ctrl+Shift** elsewhere for about half a second. Badge
 
 Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a terminal program captures the mouse, hold **Shift** while selecting. **Cmd+F** searches scrollback. Use **Enter** or **Shift+Enter** to move between matches and **Esc** to close search.
 
-Click once in the text area to clear a Seyal drag selection, including when you click where the drag began. When the terminal program handles the mouse, a plain left click clears Seyal’s highlight in that pane and still reaches the program.
+Click once in the text area to clear a Seyal drag selection, including when you click where the drag began. When the terminal program handles the mouse, a plain left click clears Seyal’s highlight in that pane and still reaches the program. Holding **Shift** while dragging also works when no program has the mouse: it extends the last selection, or starts one if there is nothing to extend.
 
 ## Use the command palette
 

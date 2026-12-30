@@ -27,6 +27,7 @@ brew install --cask seyal-org/tap/seyal@beta
 To upgrade:
 
 ```sh
+brew update
 brew upgrade --cask seyal-org/tap/seyal@beta
 ```
 
@@ -46,7 +47,7 @@ Stable releases and bug fixes are public GitHub releases and update only the `se
 
 ```sh
 brew install --cask seyal-org/tap/seyal
-brew upgrade --cask seyal-org/tap/seyal
+brew update && brew upgrade --cask seyal-org/tap/seyal
 ```
 
 Stable tags use SemVer without a prerelease suffix, such as `v0.1.0`. Dispatch from `main` with `channel=stable`.
