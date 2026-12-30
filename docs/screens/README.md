@@ -96,7 +96,7 @@ These are offscreen captures from the real renderer on Apple M5 Pro Metal. Full 
 
 ## Code review comments
 
-[`review/capture.sh`](review/capture.sh) scripts the commented diff, the comment list and the send form in dark and light on a synthetic repository and a synthetic agent, through the window's own keys and Core's `review.*` actions. No image is committed; set `SEYAL_SHOT_OUT` to write them elsewhere. (**Not in release 2026.12.16**)
+[`review/capture.sh`](review/capture.sh) scripts the commented diff, the comment list and the send form in dark and light on a synthetic repository and a synthetic agent, through the window's own keys and Core's `review.*` actions. The committed images are at scale 2 (`SEYAL_SHOT_SCALE=2`), software-rendered on Linux: commented diff ([dark](review/diff-comments-dark.png), [light](review/diff-comments-light.png)), comment list ([dark](review/comment-list-dark.png), [light](review/comment-list-light.png)), send form ([dark](review/send-form-dark.png), [light](review/send-form-light.png)). Set `SEYAL_SHOT_OUT` to write them elsewhere. (**Not in release 2026.12.16**)
 
 ## Panels (captures in `panels/`, made by `panels/capture.sh`; behaviour in [../panels.md](../panels.md))
 
