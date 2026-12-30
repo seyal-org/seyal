@@ -483,11 +483,14 @@ fn plain_failure_banner(
             // row must be directly above that separator and follow the notice without output
             // from a newer turn in between.
             let mode = above.checked_sub(2)?;
-            if !row_text(&screen.rows[mode]).trim_start().starts_with(&notice.mode_prefix) {
+            if !row_text(&screen.rows[mode])
+                .trim_start()
+                .starts_with(&notice.mode_prefix)
+            {
                 return None;
             }
-            let end = (mode.saturating_sub(6)..mode)
-                .rfind(|&row| row_has_content(&screen.rows[row]))?;
+            let end =
+                (mode.saturating_sub(6)..mode).rfind(|&row| row_has_content(&screen.rows[row]))?;
             (row_text(&screen.rows[end]).trim() == notice.last_line).then_some((end, 6))
         })
         .or_else(|| {
@@ -504,7 +507,13 @@ fn plain_failure_banner(
             .find(|cell| !cell.text.trim().is_empty())
             .is_some_and(|cell| cell.text == "●" && cell.flags == seyal_protocol::screen::BOLD)
     })?;
-    Some(screen.rows[first..=end].iter().map(row_text).collect::<Vec<_>>().join("\n"))
+    Some(
+        screen.rows[first..=end]
+            .iter()
+            .map(row_text)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 fn working_frame(screen: &Screen, profile: &super::InputProfile, footer: usize) -> bool {

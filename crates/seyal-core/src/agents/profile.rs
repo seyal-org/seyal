@@ -101,7 +101,15 @@ const RULE: &[(&str, N)] = &[
     ("contains", Leaf),
     ("last_line", Leaf),
     ("last_line_contains", Leaf),
-    ("footer_count", T(&[("offset", Leaf), ("menu_footer", Leaf), ("prefix", Leaf), ("suffix", Leaf)])),
+    (
+        "footer_count",
+        T(&[
+            ("offset", Leaf),
+            ("menu_footer", Leaf),
+            ("prefix", Leaf),
+            ("suffix", Leaf),
+        ]),
+    ),
     (
         "background_row",
         T(&[
@@ -309,7 +317,10 @@ const TOP: &[(&str, N)] = &[
                     ("notice", Leaf),
                     ("notice_id_prefix", Leaf),
                     ("plain_before", Leaf),
-                    ("plain_notice", T(&[("last_line", Leaf), ("mode_prefix", Leaf)])),
+                    (
+                        "plain_notice",
+                        T(&[("last_line", Leaf), ("mode_prefix", Leaf)]),
+                    ),
                 ]),
             ),
             (

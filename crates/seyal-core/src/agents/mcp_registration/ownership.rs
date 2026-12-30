@@ -174,7 +174,11 @@ mod tests {
     fn an_override_keeps_ownership_evidence_only_with_the_same_registration() {
         let stock = crate::agents::manifest::Manifest::builtin();
         let mut checked = 0;
-        for (kind, profile) in stock.kinds.iter().filter(|(_, k)| k.mcp_ownership.is_some()) {
+        for (kind, profile) in stock
+            .kinds
+            .iter()
+            .filter(|(_, k)| k.mcp_ownership.is_some())
+        {
             let load = |entry: serde_json::Value| {
                 let mut store = crate::agents::manifest::Store::default();
                 let overlay = json!({"version": 1, "kinds": {(kind): entry}});
