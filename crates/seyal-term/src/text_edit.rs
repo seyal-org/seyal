@@ -81,6 +81,15 @@ impl Platform {
     }
 }
 
+/// Whether what `modifiers` hold makes a key a shortcut through Alt, which types nothing:
+/// Alt on Linux without Control. macOS Option makes characters, and so does AltGr, which Linux
+/// does not report as Alt.
+pub(crate) fn alt_shortcut(modifiers: ModifiersState, platform: Platform) -> bool {
+    platform == Platform::Linux
+        && modifiers.alt_key()
+        && !(modifiers.control_key() || modifiers.super_key())
+}
+
 /// The editing command `key` with `modifiers` stands for, or `None` when the key is not one
 /// (typing, Enter, Tab, Escape, and in a single-line field Up, Down and the page keys, which the
 /// form around it owns).
@@ -127,6 +136,14 @@ pub(crate) fn edit_command(
         WinitKey::Named(NamedKey::End) => go(if ctrl || cmd { M::DocEnd } else { M::LineEnd }),
         WinitKey::Named(NamedKey::PageUp) if multiline => go(M::PageUp),
         WinitKey::Named(NamedKey::PageDown) if multiline => go(M::PageDown),
+        // The older clipboard chords of Linux desktops.
+        WinitKey::Named(NamedKey::Insert) if !mac && shift && !(ctrl || alt || cmd) => {
+            Some(C::Paste)
+        }
+        WinitKey::Named(NamedKey::Insert) if !mac && ctrl && !(shift || alt || cmd) => {
+            Some(C::Copy)
+        }
+        WinitKey::Named(NamedKey::Delete) if !mac && shift && !(ctrl || alt || cmd) => Some(C::Cut),
         WinitKey::Named(NamedKey::Backspace) => Some(C::Delete(if line {
             M::LineStart
         } else if word {
@@ -239,6 +256,16 @@ fn floor(text: &str, at: usize) -> usize {
         boundary = i;
     }
     boundary
+}
+
+/// The grapheme boundary at or after `at`.
+fn ceil(text: &str, at: usize) -> usize {
+    let before = floor(text, at);
+    if before >= at {
+        before
+    } else {
+        following(text, before)
+    }
 }
 
 fn previous(text: &str, at: usize) -> usize {
@@ -446,14 +473,22 @@ impl TextEdit {
         let at = floor(&self.text, at);
         match unit {
             Unit::Char => at..at,
-            Unit::Word => word_range(&self.text, at),
-            Unit::Line => line_range(&self.text, at),
+            Unit::Word => {
+                let r = word_range(&self.text, at);
+                floor(&self.text, r.start)..ceil(&self.text, r.end)
+            }
+            // The end stays before a break, also one of two characters.
+            Unit::Line => {
+                let r = line_range(&self.text, at);
+                floor(&self.text, r.start)..floor(&self.text, r.end)
+            }
         }
     }
 
+    /// The caret goes to `at`, or past the character that a change of the text made there.
     fn place(&mut self, at: usize) {
-        self.caret = at;
-        self.anchor = at;
+        self.caret = ceil(&self.text, at);
+        self.anchor = self.caret;
         self.history.goal = None;
         self.history.upstream = false;
     }
@@ -510,8 +545,17 @@ impl TextEdit {
         true
     }
 
-    /// Where `motion` takes the caret, and the goal and line-end side it leaves.
+    /// Where `motion` takes the caret, between two characters, and the goal and line-end side
+    /// it leaves.
     fn target(&self, motion: Motion, layout: Option<&EditLayout>) -> (usize, Option<u32>, bool) {
+        use Motion as M;
+        let (to, goal, upstream) = self.raw_target(motion, layout);
+        let forward = matches!(motion, M::CharRight | M::WordRight | M::DocEnd);
+        let snap = if forward { ceil } else { floor };
+        (snap(&self.text, to), goal, upstream)
+    }
+
+    fn raw_target(&self, motion: Motion, layout: Option<&EditLayout>) -> (usize, Option<u32>, bool) {
         let at = self.caret;
         let text = self.text.as_str();
         let plain = |to: usize| (to, None, false);
@@ -617,6 +661,7 @@ impl TextEdit {
             C::SelectAll => {
                 self.anchor = 0;
                 self.caret = self.text.len();
+                self.history.goal = None;
                 self.history.upstream = false;
                 self.history.run = None;
             }
