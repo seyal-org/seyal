@@ -494,7 +494,7 @@ impl App {
             let layout = panel_layout(rect, &self.panels);
             self.panels.focus = Some(PanelFocus::Right);
             self.panels.keyboard_focus = false;
-            if self.review_click(&layout, point) {
+            if self.changes_click(&layout, point) || self.review_click(&layout, point) {
                 return true;
             }
             match right_hit(&layout, point, self.panels.run_evidence.is_some()) {
@@ -612,6 +612,9 @@ impl App {
             return true;
         }
         let point = self.logical_pointer();
+        if self.changes_wheel(lines, point) {
+            return true;
+        }
         let geometry = self.geometry();
         let step = |first: usize, len: usize, visible: usize| {
             (first as i64 + i64::from(lines)).clamp(0, len.saturating_sub(visible) as i64) as usize
@@ -686,6 +689,8 @@ impl App {
             (Some(PanelFocus::Right), _, Some(rect)) => {
                 let layout = panel_layout(rect, &self.panels);
                 match self.panels.mode {
+                    // The split list keeps its own selection (`changes_wheel`).
+                    RightMode::Changes if self.panels.split_changes() => {}
                     RightMode::Changes => {
                         let lit =
                             within(self.panels.selected, self.panels.first, layout.list_rows());
@@ -741,7 +746,7 @@ impl App {
         if self.overlay != Overlay::None {
             return false;
         }
-        if focus == PanelFocus::Right && self.review_key(key) {
+        if focus == PanelFocus::Right && (self.review_key(key) || self.changes_key(key)) {
             return true;
         }
         if focus == PanelFocus::Right

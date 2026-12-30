@@ -108,11 +108,12 @@ fn panels_shrink_the_grid_show_changes_and_browse_without_running_anything() {
     app.toggle_panel("right");
     assert!(app.geometry().right_panel.is_none(), "the command hides it");
 
-    // Enter on a changed file opens its diff in a new pane.
+    // The only changed file fills the panel; O opens its diff in a new pane.
     let panes = |app: &App| app.last_layout["model"]["panes"].as_array().unwrap().len();
     let before = panes(&app);
     app.set_panel("changes", true, true);
-    app.panel_key(&WinitKey::Named(NamedKey::Enter));
+    app.panels.keyboard_focus = true;
+    app.panel_key(&WinitKey::Character("o".into()));
     assert_eq!(panes(&app), before + 1, "the diff pane");
 
     // The explorer lists the folder; Enter on a file types its name and does not run it.

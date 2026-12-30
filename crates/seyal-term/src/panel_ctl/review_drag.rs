@@ -3,8 +3,8 @@
 //! asks for a comment on the lines covered. Nothing here reaches a terminal, and nothing is
 //! scheduled unless a press is held past an edge.
 
+use super::super::super::panels::DIFF_LINE;
 use super::super::super::panels::review_view::{self as view, Row};
-use super::super::super::panels::{DIFF_HEAD, DIFF_LINE};
 use super::super::super::panels::{
     DiffKind, ReviewDrag, ReviewDragBefore, ReviewDragContext, ReviewDragOrigin, ReviewMode,
     SCROLL_EVERY, commentable, line_numbers, panel_layout, review_target_side, within_hunk,
@@ -29,6 +29,7 @@ impl App {
             if self.overlay != Overlay::None
                 || self.geometry().right_panel.is_none()
                 || !self.panels.review_here()
+                || (self.panels.split_changes() && self.panels.shown_file().is_none())
                 || self.panels.review.mode != ReviewMode::Normal
             {
                 return None;
@@ -144,7 +145,7 @@ impl App {
             };
             let layout = panel_layout(rect, &self.panels);
             let rows = layout.diff_rows();
-            let top = layout.body[1] + DIFF_HEAD;
+            let top = layout.body[1] + layout.head;
             let first = self.panels.diff_first;
             (
                 top,
@@ -204,7 +205,7 @@ impl App {
             if rows == 0 || lines.is_empty() {
                 return None;
             }
-            let n = ((y - layout.body[1] - DIFF_HEAD) / DIFF_LINE)
+            let n = ((y - layout.body[1] - layout.head) / DIFF_LINE)
                 .floor()
                 .max(0.0) as usize;
             (self.panels.diff_first + n.min(rows - 1)).min(lines.len() - 1)

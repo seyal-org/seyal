@@ -437,7 +437,7 @@ fn since_is_offered_after_a_send_and_falls_back_to_all_when_it_goes() {
     assert_eq!(app.changes_params(REPO), json!({"path":REPO}));
     let rect = app.geometry().right_panel.expect("the panel");
     let layout = panel_layout(rect, &app.panels);
-    let [x, y, w, h] = super::super::panels::since_rect(layout.title);
+    let [x, y, w, h] = layout.since;
     point_at(&mut app, [x + w * 0.5, y, w * 0.5, h]);
     let point = app.logical_pointer();
     assert!(app.review_click(&layout, point));

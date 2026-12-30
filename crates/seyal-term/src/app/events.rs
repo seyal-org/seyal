@@ -292,8 +292,10 @@ impl ApplicationHandler<UserEvent> for App {
                         .navigation_target(request.target_node)
                     {
                         self.activate_accessible_navigation(target);
-                    } else if self.review_accessible_click(request.target_node.0) {
-                        // Review rows and actions, by their own id range.
+                    } else if self.changes_accessible_click(request.target_node.0)
+                        || self.review_accessible_click(request.target_node.0)
+                    {
+                        // Changed files and review actions, by their own id ranges.
                     } else if self.activate_accessible_activity(request.target_node) {
                         // Activity rows own their stable targets independently of the sidebar.
                     } else if let Some(id) = self

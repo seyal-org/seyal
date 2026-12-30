@@ -41,6 +41,7 @@ fn app_with(diff: &str) -> App {
     app.panels.review.reset(REPO);
     app.panels.review.tree = "ab".repeat(20);
     app.panels.review.base = "cd".repeat(20);
+    app.open_changed_file(0);
     app
 }
 
@@ -78,7 +79,7 @@ fn panel_point(app: &App, i: usize, zone: At) -> [f32; 2] {
         At::Number => 18.0,
         At::Code => 120.0,
     };
-    [body[0] + x, body[1] + 28.0 + row * 18.0 + 9.0]
+    [body[0] + x, body[1] + layout.head + row * 18.0 + 9.0]
 }
 
 fn view_rows(app: &App) -> Vec<Row> {
@@ -350,7 +351,7 @@ fn past_an_edge_the_diff_scrolls_while_held_and_nothing_is_scheduled_otherwise()
     down(&mut app, from);
     assert_eq!(app.review_drag_tick(now), None, "held inside");
     let layout = panel_layout(app.geometry().right_panel.unwrap(), &app.panels);
-    let below = layout.body[1] + 28.0 + layout.diff_rows() as f32 * 18.0 + 4.0;
+    let below = layout.body[1] + layout.head + layout.diff_rows() as f32 * 18.0 + 4.0;
     move_to(&mut app, [from[0], below]);
     let mut at = Instant::now() + SCROLL_EVERY * 2;
     for _ in 0..3 {
@@ -366,7 +367,7 @@ fn past_an_edge_the_diff_scrolls_while_held_and_nothing_is_scheduled_otherwise()
     assert_eq!(app.review_drag_tick(at + SCROLL_EVERY), None);
     assert_eq!(app.panels.diff_first, 3);
     // Past the top edge it comes back, and stops at the first row with nothing left to wake for.
-    let top = layout.body[1] + 20.0;
+    let top = layout.body[1] + layout.head - 8.0;
     move_to(&mut app, [from[0], top]);
     for _ in 0..6 {
         at += SCROLL_EVERY * 2;

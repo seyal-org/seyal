@@ -17,7 +17,7 @@ pub(in crate::app) struct AccessiblePanel {
     pub rows: Vec<(u64, String, bool)>,
 }
 
-fn status_word(status: char) -> &'static str {
+pub(super) fn status_word(status: char) -> &'static str {
     match status {
         'A' => "Added",
         'M' => "Modified",
@@ -232,6 +232,15 @@ pub(in crate::app) fn accessible_panels(
                 ),
                 RunView::Changes => return out,
             };
+            out.push(AccessiblePanel {
+                id: A11Y_RIGHT,
+                label,
+                rows,
+            });
+            return out;
+        }
+        if state.split_changes() {
+            let (label, rows) = super::changes_split::accessible_rows(state);
             out.push(AccessiblePanel {
                 id: A11Y_RIGHT,
                 label,

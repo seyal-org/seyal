@@ -235,7 +235,7 @@ fn presses_find_rows_gutter_footer_and_list_buttons() {
     state.review.comments = parse_comments(&answer());
     let layout = panel_layout(CARD, &state);
     let body = layout.body;
-    let row = |n: usize| body[1] + 28.0 + (n as f32 + 0.5) * 18.0;
+    let row = |n: usize| body[1] + layout.head + (n as f32 + 0.5) * 18.0;
     let hit = |state: &PanelsState, p| review_hit(&layout, state, p);
     assert_eq!(
         hit(&state, [body[0] + 4.0, row(3)]),

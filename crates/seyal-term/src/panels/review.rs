@@ -652,7 +652,7 @@ pub(in crate::app) fn reserve(layout: &mut RightLayout, card: Rect, state: &Pane
 
 /// Where the comment list goes: the diff's place, or the file list's when nothing changed.
 pub(in crate::app) fn list_area(layout: &RightLayout, state: &PanelsState) -> Rect {
-    if state.changes.files.is_empty() {
+    if state.changes.files.is_empty() || layout.body[3] <= 0.0 {
         layout.list
     } else {
         layout.body
@@ -878,7 +878,7 @@ pub(in crate::app) fn review_hit(
 ) -> Option<ReviewHit> {
     // The segments stay reachable when the since reading failed.
     if state.since_shown() {
-        let rect = since_rect(layout.title);
+        let rect = layout.since;
         if contains(rect, point) {
             return Some(if since_picks_sent(rect, point) {
                 ReviewHit::Since
@@ -939,13 +939,16 @@ pub(in crate::app) fn review_hit(
         return Some(ReviewHit::Row(index));
     }
     let body = layout.body;
-    if !contains(body, point) || body[3] < DIFF_HEAD + DIFF_LINE {
+    if !contains(body, point) || body[3] < layout.head + DIFF_LINE {
         return None;
     }
-    if state.selected_file().is_some() && contains(expand_button(body), point) {
+    if !state.split_changes()
+        && state.selected_file().is_some()
+        && contains(expand_button(body), point)
+    {
         return Some(ReviewHit::Expand);
     }
-    let n = ((point[1] - body[1] - DIFF_HEAD) / DIFF_LINE).floor();
+    let n = ((point[1] - body[1] - layout.head) / DIFF_LINE).floor();
     if n < 0.0 || n as usize >= layout.diff_rows() {
         return None;
     }
@@ -956,7 +959,7 @@ pub(in crate::app) fn review_hit(
     }
     let row = [
         body[0],
-        body[1] + DIFF_HEAD + n * DIFF_LINE,
+        body[1] + layout.head + n * DIFF_LINE,
         body[2],
         DIFF_LINE,
     ];

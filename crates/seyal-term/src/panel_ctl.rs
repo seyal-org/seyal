@@ -71,6 +71,8 @@ mod run_tasks;
 #[path = "panel_ctl/run_updates.rs"]
 mod run_updates;
 pub(super) use run_io::{RunIoOperation, RunIoReply, RunIoTicket};
+#[path = "panel_ctl/changes_split.rs"]
+mod changes_split;
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
 #[path = "panel_ctl/review.rs"]
@@ -903,15 +905,21 @@ impl App {
             return;
         }
         self.review_reading(&repo, &value);
+        self.take_changes(parse_changes(&repo, &value));
+    }
+
+    /// Shows a new reading, keeping the selected and the open file by path.
+    pub(in crate::app) fn take_changes(&mut self, changes: super::panels::Changes) {
         let before = self.panel_plan();
         let kept = self.panels.selected_file().map(|f| f.path.clone());
-        let changes = parse_changes(&repo, &value);
         if changes == self.panels.changes {
             return;
         }
-        self.panels.selected = kept
-            .and_then(|path| changes.files.iter().position(|f| f.path == path))
-            .unwrap_or(0);
+        let same = self.panels.changes.repo == changes.repo;
+        let found = kept.and_then(|path| changes.files.iter().position(|f| f.path == path));
+        // The open file went away: back to the list.
+        self.panels.file_open &= same && found.is_some();
+        self.panels.selected = found.unwrap_or(0);
         if self.panels.changes.diff != changes.diff {
             self.force_dirty = true;
         }
@@ -1013,7 +1021,13 @@ impl App {
         let rows = layout.list_rows();
         let p = &mut self.panels;
         p.selected = p.selected.min(p.changes_rows().saturating_sub(1));
-        p.first = keep_visible(p.first, p.selected, rows, p.changes_rows());
+        if !p.split_changes() {
+            p.first = keep_visible(p.first, p.selected, rows, p.changes_rows());
+        } else if p.shown_file().is_none() {
+            // An open file leaves the list where it was.
+            let items = panels::changes_items(&p.changes.files);
+            p.first = panels::changes_keep_file(&items, p.first, p.selected, layout.list[3]);
+        }
         p.act_sel = p
             .act_sel
             .min((p.act_agents.len() + p.activity.background.len()).saturating_sub(1));
@@ -1270,7 +1284,7 @@ impl App {
     }
 
     /// Opens the selected changed file's diff in a new pane that pages it.
-    fn open_selected_diff(&mut self) {
+    pub(super) fn open_selected_diff(&mut self) {
         if self
             .panels
             .run_evidence

@@ -247,7 +247,10 @@ fn a_clicked_panel_leaves_m_and_other_letters_to_the_terminal() {
     app.sync();
     let rect = app.geometry().right_panel.unwrap();
     let layout = panel_layout(rect, &app.panels);
-    let point = [layout.body[0] + 80.0, layout.body[1] + 28.0 + 18.0 * 2.5];
+    let point = [
+        layout.body[0] + 80.0,
+        layout.body[1] + layout.head + 18.0 * 2.5,
+    ];
     assert!(contains(layout.body, point));
     app.pointer = (
         f64::from(point[0] * app.scale),
@@ -293,8 +296,9 @@ fn the_pointer_comments_from_the_gutter_and_extends_with_shift() {
     let mut app = review_app();
     let press = |app: &mut App, x: f32, row: f32| {
         let rect = app.geometry().right_panel.unwrap();
-        let body = panel_layout(rect, &app.panels).body;
-        let y = body[1] + 28.0 + 18.0 * (row + 0.5);
+        let layout = panel_layout(rect, &app.panels);
+        let body = layout.body;
+        let y = body[1] + layout.head + 18.0 * (row + 0.5);
         app.pointer = (
             f64::from((body[0] + x) * app.scale),
             f64::from(y * app.scale),

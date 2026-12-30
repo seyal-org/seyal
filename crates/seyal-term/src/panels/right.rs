@@ -17,6 +17,8 @@ use std::borrow::Cow;
 #[path = "agent_changes.rs"]
 pub(super) mod agent_changes;
 use agent_changes::draw_agent_changes;
+#[path = "right/changes_draw.rs"]
+mod changes_draw;
 #[path = "right/review_draw.rs"]
 mod review_draw;
 #[path = "right/run_evidence.rs"]
@@ -69,6 +71,12 @@ pub(in crate::app) struct RightLayout {
     pub body: Rect,
     /// The review footer strip; empty unless there are comments.
     pub footer: Rect,
+    /// All changes | New since I sent; empty until something was sent.
+    pub since: Rect,
+    /// The part of `body` above its rows.
+    pub head: f32,
+    /// Where the card's content ends.
+    pub list_bottom: f32,
 }
 
 impl RightLayout {
@@ -77,7 +85,7 @@ impl RightLayout {
     }
 
     pub(crate) fn diff_rows(&self) -> usize {
-        ((self.body[3] - DIFF_HEAD - 8.0) / DIFF_LINE)
+        ((self.body[3] - self.head - 8.0) / DIFF_LINE)
             .floor()
             .max(0.0) as usize
     }
@@ -121,6 +129,9 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
             list: [x + PAD, top + PAD, inner, (bottom - top - PAD).max(0.0)],
             body: empty(bottom),
             footer: empty(bottom),
+            since: [0.0; 4],
+            head: DIFF_HEAD,
+            list_bottom: bottom,
         };
     }
     let title = [x + PAD, top + 4.0, inner, kit::GROUP_HEIGHT];
@@ -153,6 +164,9 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
         list: [x + PAD, area_top, inner, list_h],
         body,
         footer: empty(bottom),
+        since: [0.0; 4],
+        head: DIFF_HEAD,
+        list_bottom: bottom,
     }
 }
 
@@ -176,6 +190,7 @@ pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayo
         layout.list[1] += reserve;
         layout.list[3] = (layout.list[3] - reserve).max(0.0);
     }
+    super::changes_split::arrange(&mut layout, state);
     super::review::reserve(&mut layout, rect, state);
     layout
 }
@@ -648,6 +663,7 @@ fn text(scene: &mut UiScene, rect: Rect, text: &str, size: f32, color: UiColor, 
             medium: style.medium,
             weight: style.semibold,
             align_right: style.right,
+            align_center: style.center,
             ellipsize_middle: style.middle,
             ellipsize_start: style.start,
             mono: style.mono,
@@ -665,6 +681,7 @@ struct TextStyle {
     start: bool,
     /// The terminal's font (code and diff lines).
     mono: bool,
+    center: bool,
 }
 
 fn t2(colors: ChromeColors) -> UiColor {
@@ -894,6 +911,16 @@ fn draw_changes(
         );
         return;
     }
+    if state.split_changes() {
+        if state.shown_file().is_none() {
+            changes_draw::list(scene, layout, state, pointer, colors);
+            review_draw::list(scene, layout, state, pointer, colors);
+        } else if !review_draw::list(scene, layout, state, pointer, colors) {
+            changes_draw::head(scene, layout, state, pointer, colors);
+            draw_diff(scene, layout, state, pointer, colors);
+        }
+        return;
+    }
     let run_note = state.run_evidence.as_ref().map(|run| {
         let stale = if run.stale && run.git_loaded {
             " · stale snapshot"
@@ -1028,7 +1055,8 @@ fn draw_diff(
     colors: ChromeColors,
 ) {
     let body = layout.body;
-    if body[3] < DIFF_HEAD + DIFF_LINE {
+    let split = state.split_changes();
+    if body[3] < layout.head + DIFF_LINE {
         return;
     }
     let Some(file) = state.selected_file() else {
@@ -1040,50 +1068,17 @@ fn draw_diff(
     let rows = layout.diff_rows();
     let shown = lines.len().saturating_sub(state.diff_first).min(rows);
     let cut = state.changes.truncated && state.diff_first + rows >= lines.len();
-    let wanted = DIFF_HEAD + (shown.max(1) + usize::from(cut)) as f32 * DIFF_LINE + 8.0;
+    let wanted = layout.head + (shown.max(1) + usize::from(cut)) as f32 * DIFF_LINE + 8.0;
     let tray = [body[0], body[1], body[2], wanted.min(body[3])];
-    scene.shape(UiShape {
-        rect: tray,
-        fill: tokens::tray(colors.dark),
-        border_width: Some(0.0),
-        radii: [DIFF_RADIUS; 4],
-        ..UiShape::default()
-    });
-    // The path on the left, the Enter cap on the right.
-    let cap = super::review::OPEN_CAP;
-    let cap_w = kit::keycap_width(cap);
-    let head_w = review_draw::head(scene, layout, state, pointer, colors);
-    kit::keycap(
-        scene,
-        body[0] + body[2] - 8.0 - cap_w,
-        body[1] + DIFF_HEAD * 0.5 + 2.0,
-        cap,
-        kit::CapSurface::Plain,
-        colors,
-    );
-    text(
-        scene,
-        [
-            body[0] + 10.0,
-            body[1] + 4.0,
-            (body[2] - 28.0 - cap_w - head_w).max(0.0),
-            DIFF_HEAD - 4.0,
-        ],
-        &file.path,
-        11.5,
-        t2(colors),
-        TextStyle {
-            medium: true,
-            start: true,
-            ..TextStyle::default()
-        },
-    );
+    if !split {
+        diff_head(scene, layout, state, file, tray, pointer, colors);
+    }
     if lines.is_empty() {
         text(
             scene,
             [
                 body[0] + 10.0,
-                body[1] + DIFF_HEAD,
+                body[1] + layout.head,
                 body[2] - 20.0,
                 DIFF_LINE,
             ],
@@ -1100,7 +1095,7 @@ fn draw_diff(
     for (i, (kind, line)) in lines.iter().skip(state.diff_first).take(rows).enumerate() {
         let r = [
             body[0],
-            body[1] + DIFF_HEAD + i as f32 * DIFF_LINE,
+            body[1] + layout.head + i as f32 * DIFF_LINE,
             body[2],
             DIFF_LINE,
         ];
@@ -1140,7 +1135,7 @@ fn draw_diff(
             scene,
             [
                 body[0] + 10.0,
-                tray[1] + DIFF_HEAD + shown as f32 * DIFF_LINE + 1.0,
+                tray[1] + layout.head + shown as f32 * DIFF_LINE + 1.0,
                 body[2] - 20.0,
                 16.0,
             ],
@@ -1150,6 +1145,55 @@ fn draw_diff(
             TextStyle::default(),
         );
     }
+}
+
+/// The tray and path row of a diff under its list.
+fn diff_head(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    state: &PanelsState,
+    file: &ChangedFile,
+    tray: Rect,
+    pointer: Point,
+    colors: ChromeColors,
+) {
+    let body = layout.body;
+    scene.shape(UiShape {
+        rect: tray,
+        fill: tokens::tray(colors.dark),
+        border_width: Some(0.0),
+        radii: [DIFF_RADIUS; 4],
+        ..UiShape::default()
+    });
+    // The path on the left, the Enter cap on the right.
+    let cap = super::review::OPEN_CAP;
+    let cap_w = kit::keycap_width(cap);
+    let head_w = review_draw::head(scene, layout, state, pointer, colors);
+    kit::keycap(
+        scene,
+        body[0] + body[2] - 8.0 - cap_w,
+        body[1] + DIFF_HEAD * 0.5 + 2.0,
+        cap,
+        kit::CapSurface::Plain,
+        colors,
+    );
+    text(
+        scene,
+        [
+            body[0] + 10.0,
+            body[1] + 4.0,
+            (body[2] - 28.0 - cap_w - head_w).max(0.0),
+            DIFF_HEAD - 4.0,
+        ],
+        &file.path,
+        11.5,
+        t2(colors),
+        TextStyle {
+            medium: true,
+            start: true,
+            ..TextStyle::default()
+        },
+    );
 }
 
 /// The wash behind an added or removed line: the success colour at 14%, the failure colour at 12%.

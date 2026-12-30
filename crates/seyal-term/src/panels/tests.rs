@@ -598,21 +598,36 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
         let mut scene = UiScene::default();
         draw_right(&mut scene, rect, &changes_state(), [0.0, 0.0], colors(dark));
         let texts = texts_of(&scene);
+        // Two files: the list, under their folders, with their line counts.
         for want in [
+            "2 changed files",
             "M",
             "A",
+            "src",
+            "/app",
+            "pane_header.rs",
+            "tokens.rs",
+            "+1",
+        ] {
+            assert!(has(&texts, want), "{want} missing from {texts:?}");
+        }
+        let mut open = changes_state();
+        open.file_open = true;
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, &open, [0.0, 0.0], colors(dark));
+        let texts = texts_of(&scene);
+        for want in [
+            "\u{2039} All files",
+            "1 of 2",
             "pane_header.rs",
             "src/app",
             "Lines 1\u{2013}2",
             "-old",
             "+new",
+            "O open in pane",
         ] {
             assert!(has(&texts, want), "{want} missing from {texts:?}");
         }
-        assert!(
-            has(&texts, "\u{23ce} open in pane"),
-            "the open hint is a key cap"
-        );
         for banned in ["diff --git", "index ", "---", "+++"] {
             assert!(
                 !texts.iter().any(|t| t.starts_with(banned)),

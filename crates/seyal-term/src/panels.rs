@@ -20,8 +20,8 @@ mod navigator;
 mod right;
 pub(super) use right::agent_changes::{AgentChanges, ChangedFile, Changes, parse_changes};
 pub(super) use right::{
-    ACT_ROW, ActItem, ActRow, DIFF_HEAD, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_agents,
-    act_hit, act_keep_visible, panel_layout, right_hit, right_layout,
+    ACT_ROW, ActItem, ActRow, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_agents, act_hit,
+    act_keep_visible, panel_layout, right_hit, right_layout,
 };
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
@@ -1143,6 +1143,8 @@ pub(super) struct PanelsState {
     pub selected: usize,
     pub first: usize,
     pub diff_first: usize,
+    /// The selected changed file fills the panel (the list shows otherwise).
+    pub file_open: bool,
     pub files: FilesView,
     pub focus: Option<PanelFocus>,
     /// The keyboard has moved the selection since the panel took focus: only then is a focus
@@ -1219,6 +1221,7 @@ impl PanelsState {
             selected: 0,
             first: 0,
             diff_first: 0,
+            file_open: false,
             files: FilesView::default(),
             focus: None,
             keyboard_focus: false,
@@ -1471,8 +1474,19 @@ impl PanelsState {
     }
 }
 
+#[path = "panels/changes_split.rs"]
+mod changes_split;
+#[path = "panels/strip.rs"]
+mod strip;
+pub(super) use changes_split::{
+    ChangesHit, accessible_hit as changes_node, changes_hit, items as changes_items,
+    keep_file as changes_keep_file, order as changes_order, strip as changes_strip,
+};
+
 #[path = "panels/review.rs"]
 mod review;
+#[cfg(test)]
+pub(super) use review::hunk_undo_button;
 pub(super) use review::{
     Anchor as ReviewAnchor, Comment, Drag as ReviewDrag, DragBefore as ReviewDragBefore,
     DragContext as ReviewDragContext, DragOrigin as ReviewDragOrigin, MAX_COMMENT_BYTES,
@@ -1483,8 +1497,6 @@ pub(super) use review::{
     parse_comments, parse_since, review_hit, row_of as review_row_of, row_words,
     target as review_target, target_side as review_target_side, view as review_view, within_hunk,
 };
-#[cfg(test)]
-pub(super) use review::{hunk_undo_button, since_rect};
 #[path = "panels/accessibility.rs"]
 mod accessible;
 pub(super) use accessible::{AccessiblePanel, accessible_panels, goto_actions, needs_you_count};

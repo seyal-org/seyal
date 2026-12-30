@@ -209,6 +209,10 @@ impl App {
     }
 
     fn review_cursor_start(&mut self) -> bool {
+        // The line cursor walks a file: from the list, the selected one opens.
+        if self.panels.split_changes() && self.panels.shown_file().is_none() {
+            self.open_changed_file(self.panels.selected);
+        }
         let rows = self
             .geometry()
             .right_panel
@@ -494,6 +498,7 @@ impl App {
         };
         self.panels.review.mode = ReviewMode::Normal;
         self.panels.selected = file;
+        self.panels.file_open = true;
         self.panels.diff_first = 0;
         let (_, nos) = self.panels.review_rows();
         let row = review_row_of(&comment, &nos)

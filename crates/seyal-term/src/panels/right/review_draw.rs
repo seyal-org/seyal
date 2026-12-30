@@ -304,7 +304,7 @@ pub(super) fn since(
     if !state.since_shown() {
         return 0.0;
     }
-    let rect = review::since_rect(layout.title);
+    let rect = layout.since;
     kit::segmented_sized(
         scene,
         rect,
