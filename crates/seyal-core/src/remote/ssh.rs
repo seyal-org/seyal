@@ -1,7 +1,11 @@
 //! ssh argument building, failure classification and the transport used by copy and bridge.
 //! Nothing here interpolates into a shell except `remote::quote`d values.
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use crate::remote::{Output, run};
 
@@ -305,6 +309,35 @@ impl Transport for LocalTransport {
     }
 }
 
+/// Runs through `inner` and remembers whether ssh itself failed the last time. Only then does an
+/// error speak of the connection: a command there may say "Permission denied" about a file.
+pub struct LinkWatch<T> {
+    inner: T,
+    link_failed: AtomicBool,
+}
+
+impl<T> LinkWatch<T> {
+    pub fn new(inner: T) -> Self {
+        Self {
+            inner,
+            link_failed: AtomicBool::new(false),
+        }
+    }
+
+    pub fn link_failed(&self) -> bool {
+        self.link_failed.load(Ordering::SeqCst)
+    }
+}
+
+impl<T: Transport> Transport for LinkWatch<T> {
+    fn run(&self, command: &str, input: Option<&[u8]>, timeout: Duration) -> R<Output> {
+        let res = self.inner.run(command, input, timeout);
+        let failed = matches!(&res, Ok(o) if o.status == Some(255));
+        self.link_failed.store(failed, Ordering::SeqCst);
+        res
+    }
+}
+
 /// Ok only if the command exited 0; otherwise the remote's own message.
 pub fn ok(o: Output, what: &str) -> R<Output> {
     if o.status == Some(0) {
@@ -344,6 +377,19 @@ pub(crate) mod tests {
             source: None,
             ..Profile::default()
         }
+    }
+
+    #[test]
+    fn only_a_failure_of_ssh_itself_speaks_of_the_link() {
+        let t = LinkWatch::new(LocalTransport);
+        let run = |exit: u8| {
+            let cmd = format!("echo 'x: Permission denied' >&2; exit {exit}");
+            t.run(&cmd, None, Duration::from_secs(20)).unwrap();
+            t.link_failed()
+        };
+        assert!(!run(1), "a command there could not write its file");
+        assert!(run(255), "ssh could not sign in");
+        assert!(!run(0), "the last run counts");
     }
 
     #[test]

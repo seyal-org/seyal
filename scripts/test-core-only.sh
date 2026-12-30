@@ -25,10 +25,10 @@ die() {
 case "${1:-}" in
 --in-namespace)
     # Root, inside the new namespace: $2 is the namespace we came from, $3 the uid to go back to,
-    # $4 how many files the caller may have open.
+    # $4 and $5 how many files the caller may have open: now, and at most.
     shift
-    outer=$1 uid=$2 files=$3
-    shift 3
+    outer=$1 uid=$2 soft=$3 hard=$4
+    shift 4
     [ "$(id -u)" = 0 ] || die "the namespace step needs root"
     now=$(readlink /proc/self/ns/mnt) || die "cannot read the mount namespace"
     { [ -n "$outer" ] && [ "$now" != "$outer" ]; } || die "not in a mount namespace of our own; nothing was changed"
@@ -52,7 +52,7 @@ POLICY
     # The mount on /etc keeps the copy; the staging directory itself is not needed any more.
     umount -l "$stage" && rmdir "$stage"
     # sudo may have set a lower limit than the caller's, which the largest tests run into.
-    ulimit -n "$files" || die "cannot allow $files open files, as the caller may have"
+    { ulimit -Hn "$hard" && ulimit -Sn "$soft"; } || die "cannot allow $soft to $hard open files, as the caller may have"
     if [ "$uid" = 0 ]; then exec "$@"; fi
     # sudo made these root's; a test that signs in to its own sshd uses them.
     name=$(id -un "$uid")
@@ -112,7 +112,7 @@ locked() {
         ${SEYAL_BROWSER:+"SEYAL_BROWSER=$SEYAL_BROWSER"} \
         ${SEYAL_CORE_ONLY_USER:+"SEYAL_CORE_ONLY_USER=$SEYAL_CORE_ONLY_USER"} \
         unshare -m --propagation private \
-        sh "$PWD/scripts/test-core-only.sh" --in-namespace "$(readlink /proc/self/ns/mnt)" "$uid" "$(ulimit -n)" "$@"
+        sh "$PWD/scripts/test-core-only.sh" --in-namespace "$(readlink /proc/self/ns/mnt)" "$uid" "$(ulimit -Sn)" "$(ulimit -Hn)" "$@"
 }
 
 echo "== build"

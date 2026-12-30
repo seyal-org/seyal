@@ -365,7 +365,7 @@ impl Runtime {
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let to = dur(&p, 120_000);
                 // census: host.copy_to, host.copy_from
-                let t = self.transport(&prof, 20)?;
+                let t = ssh::LinkWatch::new(self.transport(&prof, 20)?);
                 if m == "host.copy_from" && p["local_path"].is_null() && p["folder"].is_null() {
                     return Err(err("invalid_params", "give local_path or folder"));
                 }
@@ -526,7 +526,7 @@ impl Runtime {
                         return err("too_large", e.trim_start_matches("too_large: "));
                     }
                     let f = ssh::classify(&e);
-                    if matches!(f, Fail::Auth | Fail::HostKey) {
+                    if t.link_failed() && matches!(f, Fail::Auth | Fail::HostKey) {
                         self.note_fail(&prof.id, f, &e);
                         fail_err(f, &e)
                     } else {
