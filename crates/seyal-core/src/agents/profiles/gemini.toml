@@ -149,9 +149,9 @@ contains = ["(esc to cancel,", "? for shortcuts", "type your message or @path/to
 id = "composer-background-process"
 state = "idle"
 wait = "background"
-background_row = { offset = -2, before = "", after = " background process" }
+background_row = { offset = -2, before = "", after = " background process", alternate_after = [" background processes"] }
 tail = 7
-contains = [" background process", "shift+tab to accept edits", "type your message or @path/to/file", "workspace (/directory)", "sandbox", "/model"]
+contains = [" background process", "type your message or @path/to/file", "workspace (/directory)"]
 
 [[detect.rules]]
 id = "api-error"
@@ -163,11 +163,11 @@ contains = ["✕ [api error:"]
 id = "composer"
 state = "idle"
 tail = 7
-contains = ["type your message or @path/to/file", "workspace (/directory)", "sandbox", "/model"]
+contains = ["type your message or @path/to/file", "workspace (/directory)"]
 
 [input]
 paste_submit_delay_ms = 75
-marks = [">"]
+marks = [">", "*"]
 placeholders = ["Type your message or @path/to/file"]
 
 [input.rendered_cursor]

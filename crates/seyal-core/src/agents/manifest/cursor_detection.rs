@@ -488,21 +488,30 @@ fn background_row(
     };
     row.and_then(|row| screen.rows.get(row)).is_some_and(|row| {
         let line = row_text(row).to_lowercase();
-        let suffix = spec.after.to_lowercase();
         let prefix = spec.before.to_lowercase();
-        let Some(head) = line.trim_end().strip_suffix(&suffix) else {
-            return false;
-        };
-        let digits = head.trim_end_matches(|c: char| c.is_ascii_digit());
-        let boundary = if prefix.is_empty() {
-            digits.is_empty() || digits.ends_with(char::is_whitespace)
-        } else {
-            digits.ends_with(&prefix)
-        };
-        boundary
-            && head[digits.len()..]
-                .parse::<u32>()
-                .is_ok_and(|count| count > 0)
+        std::iter::once(&spec.after)
+            .chain(&spec.alternate_after)
+            .any(|suffix| {
+                let Some(head) = line.trim_end().strip_suffix(&suffix.to_lowercase()) else {
+                    return false;
+                };
+                if spec.text {
+                    return head
+                        .trim_start()
+                        .strip_prefix(&prefix)
+                        .is_some_and(|label| !label.trim().is_empty());
+                }
+                let digits = head.trim_end_matches(|c: char| c.is_ascii_digit());
+                let boundary = if prefix.is_empty() {
+                    digits.is_empty() || digits.ends_with(char::is_whitespace)
+                } else {
+                    digits.ends_with(&prefix)
+                };
+                boundary
+                    && head[digits.len()..]
+                        .parse::<u32>()
+                        .is_ok_and(|count| count > 0)
+            })
     })
 }
 

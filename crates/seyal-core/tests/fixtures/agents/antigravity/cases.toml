@@ -275,3 +275,15 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 [actions.worktree]
 status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[[case]]
+state = "background"
+file = "1.6.6-background-two-80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "background"
+file = "1.6.6-background-two-48.cells.json"
+origin = "stub-model"
+styled = true

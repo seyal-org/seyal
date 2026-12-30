@@ -101,7 +101,13 @@ const RULE: &[(&str, N)] = &[
     ("last_line", Leaf),
     (
         "background_row",
-        T(&[("offset", Leaf), ("before", Leaf), ("after", Leaf)]),
+        T(&[
+            ("offset", Leaf),
+            ("before", Leaf),
+            ("after", Leaf),
+            ("alternate_after", Leaf),
+            ("text", Leaf),
+        ]),
     ),
     ("tail", Leaf),
     ("confidence", Leaf),

@@ -311,3 +311,27 @@ state = "idle"
 file = "0.180.0-narrow-idle.txt"
 origin = "account"
 cursor = [7, 3]
+
+[[case]]
+state = "background"
+file = "0.180.0-background-48-1.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "background"
+file = "0.180.0-background-48-2.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "background"
+file = "0.180.0-background-80-1.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "background"
+file = "0.180.0-background-80-2.cells.json"
+origin = "stub-model"
+styled = true

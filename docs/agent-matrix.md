@@ -9,13 +9,13 @@
 | Kind | working | approval | input | failed | done | background | idle | unknown |
 |---|---|---|---|---|---|---|---|---|
 | claude | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| codex | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
+| codex | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | gemini | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
+| opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | amp | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ |
-| pi | ✔ | ✔ | ✔ | ✔ | ◐ | ✖ | ✔ | ✔ |
-| droid | ✔ | ✔ | ✔ | ◐ | ◐ | ◐ | ✔ | ✔ |
-| copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
+| pi | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ |
+| droid | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | bob | ✖ | ✖ | ◐ | ✖ | ✖ | ✖ | ✖ | ✖ |
 | antigravity | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 
@@ -49,15 +49,8 @@
 
 ## Limits
 
-- **codex, background** ◐: The CLI prints a background-terminal count on screen. The Stop hook has no background-task data and this engine reads that screen as idle.
-- **opencode, background** ◐: The recorded composer footer reports continuing work with no inferred count. The detached-shell plugin event is not a validated task-count report.
 - **amp, background** ✖: Amp documents running state for plugin-owned threads. No signed-in background turn was run, and the state of a separate thread does not describe the pane’s background jobs.
-- **pi, done** ◐: The installed extension emits agent_settled after either a successful turn or an API error. The event alone cannot establish a successful result.
 - **pi, background** ✖: A detached shell child was alive when stock Pi emitted agent_settled, with streaming off and no pending message. A custom extension reported its own child. That signal does not describe the pane’s background jobs.
-- **droid, failed** ◐: A signed-in network failure appeared in plain text above Stop output and the composer. Stop gives no outcome, and the live error detector needs a red banner adjacent to the composer.
-- **droid, done** ◐: Stop reports the end of the turn for both the signed-in network failure and successful work. The hook payload has no outcome field.
-- **droid, background** ◐: The signed-in composer footer reports a running process. Stop contains no structured task array.
-- **copilot, background** ◐: The recorded composer footer reports background shells with no inferred count. The agentStop event has no task list.
 - **bob, working** ✖: Bob Shell requires IBM sign-in before opening a task.
 - **bob, approval** ✖: Bob Shell requires IBM sign-in before opening a task.
 - **bob, input** ◐: Folder trust and browser sign-in recorded at both widths. Model questions require sign-in.

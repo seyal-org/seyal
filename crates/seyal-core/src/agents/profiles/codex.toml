@@ -168,9 +168,9 @@ contains = ["■ we’re currently experiencing high demand"]
 id = "background-terminal"
 state = "idle"
 wait = "background"
-background_row = { offset = -3, before = "", after = " background terminal running · /ps to view · /stop to close" }
+background_row = { offset = -3, before = "", after = " background terminal running · /ps to view · /stop to close", alternate_after = [" background terminals running · /ps to view · /stop to close", " background terminal running · /ps to view ·", " background terminals running · /ps to view ·"] }
 tail = 8
-contains = [" background terminal running · /ps to view · /stop to close", "› ask ", " to do anything"]
+contains = [" background terminal", "› ask ", " to do anything"]
 
 [[detect.rules]]
 id = "composer-idle"

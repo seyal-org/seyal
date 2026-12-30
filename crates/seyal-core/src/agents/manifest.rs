@@ -93,6 +93,12 @@ pub struct BackgroundRow {
     pub offset: i8,
     pub before: String,
     pub after: String,
+    /// Other full suffixes observed on the same status row, such as plural or clipped text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternate_after: Vec<String>,
+    /// Match a status label between a literal row prefix and suffix instead of a positive count.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text: bool,
 }
 
 impl Rule {
@@ -747,10 +753,16 @@ impl Manifest {
                 }
                 if let Some(row) = &rule.background_row {
                     s(&row.before, "background row prefix")?;
-                    s(&row.after, "background row suffix")?;
                     if rule.wait != Some(HookWait::Background)
                         || row.offset.unsigned_abs() > 8
-                        || row.after.trim().is_empty()
+                        || row.alternate_after.len() > 7
+                        || (row.text && row.before.trim().is_empty())
+                        || std::iter::once(&row.after)
+                            .chain(&row.alternate_after)
+                            .any(|suffix| {
+                                suffix.trim().is_empty()
+                                    || s(suffix, "background row suffix").is_err()
+                            })
                     {
                         return Err(format!("{k}/{}: bad background row", rule.id));
                     }

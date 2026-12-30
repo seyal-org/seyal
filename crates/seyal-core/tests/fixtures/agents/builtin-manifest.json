@@ -735,6 +735,28 @@
     },
     {
      "approve_keys": [],
+     "background_row": {
+      "after": " running",
+      "before": "● [",
+      "offset": 2,
+      "text": true
+     },
+     "confidence": "medium",
+     "contains": [
+      "● [",
+      " running",
+      "? for shortcuts",
+      "────────",
+      ">"
+     ],
+     "deny_keys": [],
+     "id": "background-task-row",
+     "state": "idle",
+     "tail": 9,
+     "wait": "background"
+    },
+    {
+     "approve_keys": [],
      "confidence": "medium",
      "contains": [
       "? for shortcuts",
@@ -2062,12 +2084,17 @@
      "approve_keys": [],
      "background_row": {
       "after": " background terminal running · /ps to view · /stop to close",
+      "alternate_after": [
+       " background terminals running · /ps to view · /stop to close",
+       " background terminal running · /ps to view ·",
+       " background terminals running · /ps to view ·"
+      ],
       "before": "",
       "offset": -3
      },
      "confidence": "medium",
      "contains": [
-      " background terminal running · /ps to view · /stop to close",
+      " background terminal",
       "› ask ",
       " to do anything"
      ],
@@ -3072,7 +3099,8 @@
      "notice": "ℹ This request failed. Press F12 for diagnostics, or run /settings and change \"Error Verbosity\" to full for full details."
     },
     "marks": [
-     ">"
+     ">",
+     "*"
     ],
     "paste_submit_delay_ms": 75,
     "placeholders": [
@@ -3450,17 +3478,17 @@
      "approve_keys": [],
      "background_row": {
       "after": " background process",
+      "alternate_after": [
+       " background processes"
+      ],
       "before": "",
       "offset": -2
      },
      "confidence": "medium",
      "contains": [
       " background process",
-      "shift+tab to accept edits",
       "type your message or @path/to/file",
-      "workspace (/directory)",
-      "sandbox",
-      "/model"
+      "workspace (/directory)"
      ],
      "deny_keys": [],
      "id": "composer-background-process",
@@ -3484,9 +3512,7 @@
      "confidence": "medium",
      "contains": [
       "type your message or @path/to/file",
-      "workspace (/directory)",
-      "sandbox",
-      "/model"
+      "workspace (/directory)"
      ],
      "deny_keys": [],
      "id": "composer",
@@ -4354,6 +4380,19 @@
      ],
      "deny_keys": [],
      "id": "working-esc-interrupt",
+     "state": "working",
+     "tail": 4
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "esc...rupt",
+      "ctrl+p commands",
+      "╹▀▀▀"
+     ],
+     "deny_keys": [],
+     "id": "working-esc-interrupt-clipped",
      "state": "working",
      "tail": 4
     },
