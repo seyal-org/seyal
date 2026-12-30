@@ -491,6 +491,7 @@ impl App {
                 self.view_comment_form();
             }
             ViewHit::Box(hit) => self.review_card(hit),
+            ViewHit::Sheet(hit) => self.sheet_act(hit),
             ViewHit::UndoHunk(at) => self.review_ask_undo(at),
             ViewHit::Comment(id) => self.panels.review.view.comment = Some(id),
             ViewHit::Edit(id) => {

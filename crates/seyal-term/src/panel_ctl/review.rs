@@ -654,6 +654,7 @@ impl App {
                 self.review_jump(index);
             }
             ReviewHit::Card(hit) => self.review_card(hit),
+            ReviewHit::Sheet(hit) => self.sheet_act(hit),
             ReviewHit::Edit(index) => {
                 self.review_keep_row(index);
                 self.review_edit(index);

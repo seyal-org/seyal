@@ -316,10 +316,25 @@ impl App {
         let pointer = self.logical_pointer();
         match sheet::hit(&parts, pointer) {
             None => self.sheet_close(),
-            Some(SheetHit::Cancel) => self.sheet_close(),
-            Some(SheetHit::Send) => self.sheet_submit(),
-            Some(SheetHit::Agent(i)) => self.sheet_choose(i),
-            Some(SheetHit::To) => {
+            Some(SheetHit::Message) => {
+                self.sheet_act(SheetHit::Message);
+                self.sheet_point(pointer, self.modifiers.shift_key());
+                self.composer_pointer.sheet_drag = true;
+            }
+            Some(hit) => self.sheet_act(hit),
+        }
+        self.force_dirty = true;
+        self.sync();
+        true
+    }
+
+    /// One control of the sheet, pressed.
+    pub(super) fn sheet_act(&mut self, hit: SheetHit) {
+        match hit {
+            SheetHit::Cancel => self.sheet_close(),
+            SheetHit::Send => self.sheet_submit(),
+            SheetHit::Agent(i) => self.sheet_choose(i),
+            SheetHit::To => {
                 if let Some(held) = self.panels.review.sheet.as_mut() {
                     held.focus = Focus::To;
                     held.listing = match held.listing {
@@ -328,19 +343,15 @@ impl App {
                     };
                 }
             }
-            Some(SheetHit::Message) => {
+            SheetHit::Message => {
                 if let Some(held) = self.panels.review.sheet.as_mut() {
                     held.focus = Focus::Message;
                     held.listing = None;
                 }
-                self.sheet_point(pointer, self.modifiers.shift_key());
-                self.composer_pointer.sheet_drag = true;
             }
-            Some(SheetHit::Card) => {}
+            SheetHit::Card => {}
         }
         self.force_dirty = true;
-        self.sync();
-        true
     }
 
     fn sheet_point(&mut self, pointer: [f32; 2], extend: bool) {

@@ -312,6 +312,8 @@ pub(in crate::app) enum ViewHit {
     Line(usize, bool),
     /// The box a comment is written in, and its buttons.
     Box(CardHit),
+    /// The Send sheet, for a screen reader: a press on it is taken before the view.
+    Sheet(super::sheet::SheetHit),
     /// The comment mark of a line: comments on it.
     Gutter(usize, bool),
     /// A line number.
@@ -448,6 +450,9 @@ pub(in crate::app) fn view_owns(panel: u64) -> bool {
 
 /// What pressing a node of the view does.
 pub(in crate::app) fn view_node(node: u64, state: &PanelsState) -> Option<ViewHit> {
+    if let Some(hit) = super::sheet_node(node) {
+        return Some(ViewHit::Sheet(hit));
+    }
     if let Some(hit) = super::box_node(node) {
         return Some(ViewHit::Box(hit));
     }
@@ -512,6 +517,7 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
     if state.review.undo.is_some() {
         out.push((A11Y_WIDE + 7, "Undo the last undo".into(), false));
     }
+    out.extend(super::accessible_sheet(state));
     out.extend(super::accessible_box(state));
     let files = files(state);
     let current = current_file(state, &files);

@@ -517,6 +517,22 @@ fn the_sheet_has_the_keys_and_the_pointer_while_it_is_up() {
             ModifiersState::CONTROL
         };
         app.fake_clipboard = Some("pasted".into());
+        // A screen reader meets every control of the sheet.
+        let names: Vec<String> = if view {
+            app.review_view_accessible()
+                .rows
+                .into_iter()
+                .map(|r| r.1)
+                .collect()
+        } else {
+            crate::app::panels::accessible_review(&app.panels)
+                .into_iter()
+                .flat_map(|p| p.rows.into_iter().map(|r| r.1))
+                .collect()
+        };
+        for want in ["Send 1 comment. To: fixer", "Cancel", "Send"] {
+            assert!(names.iter().any(|n| n == want), "{want}: {names:?}");
+        }
         send(&mut app, letter("v"), primary, None, false);
         send(&mut app, letter("a"), primary, None, false);
         send(

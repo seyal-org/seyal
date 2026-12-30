@@ -896,6 +896,8 @@ pub(in crate::app) fn hunk_label(header: &str) -> String {
 pub(in crate::app) enum ReviewHit {
     /// A comment's card or the box a comment is written in.
     Card(card::CardHit),
+    /// A control of the Send sheet, for a screen reader.
+    Sheet(sheet::SheetHit),
     /// The comment mark of a diff row (the dot or the `+`).
     Gutter(usize),
     /// The line number of a diff row.
@@ -1073,6 +1075,65 @@ pub(in crate::app) fn accessible_box(state: &PanelsState) -> Vec<(u64, String, b
     ]
 }
 
+/// The Send sheet's controls: To, the message, Cancel, Send, then the listed agents.
+const A11Y_SHEET: u64 = A11Y_REVIEW + 0x0030_0000;
+
+pub(in crate::app) fn accessible_sheet(state: &PanelsState) -> Vec<(u64, String, bool)> {
+    use sheet::Focus;
+    let Some(s) = state.review.sheet.as_ref() else {
+        return Vec::new();
+    };
+    let error = s
+        .error
+        .as_ref()
+        .map_or_else(String::new, |e| format!(". Error. {e}"));
+    let message = match s.message.text() {
+        "" => "empty".to_owned(),
+        text => text.to_owned(),
+    };
+    let mut rows = vec![
+        (
+            A11Y_SHEET,
+            format!("{}. To: {}{error}", s.title(), s.to()),
+            s.focus == Focus::To,
+        ),
+        (
+            A11Y_SHEET + 1,
+            format!("Message (optional): {message}"),
+            s.focus == Focus::Message,
+        ),
+        (
+            A11Y_SHEET + 2,
+            "Cancel".to_owned(),
+            s.focus == Focus::Cancel,
+        ),
+        (A11Y_SHEET + 3, "Send".to_owned(), s.focus == Focus::Send),
+    ];
+    if s.listing.is_some() {
+        rows.extend(s.choices.iter().enumerate().take(100).map(|(i, c)| {
+            let detail = c.detail.as_deref().unwrap_or("");
+            (
+                A11Y_SHEET + 4 + i as u64,
+                format!("Agent {}. {detail}", c.label),
+                s.listing == Some(i),
+            )
+        }));
+    }
+    rows
+}
+
+pub(in crate::app) fn sheet_node(node: u64) -> Option<sheet::SheetHit> {
+    use sheet::SheetHit;
+    Some(match node.checked_sub(A11Y_SHEET)? {
+        0 => SheetHit::To,
+        1 => SheetHit::Message,
+        2 => SheetHit::Cancel,
+        3 => SheetHit::Send,
+        n @ 4..104 => SheetHit::Agent((n - 4) as usize),
+        _ => return None,
+    })
+}
+
 pub(in crate::app) fn box_node(node: u64) -> Option<card::CardHit> {
     match node.checked_sub(A11Y_BOX)? {
         0 => Some(card::CardHit::Text),
@@ -1086,6 +1147,7 @@ pub(in crate::app) fn box_node(node: u64) -> Option<card::CardHit> {
 pub(in crate::app) fn accessible_hit(node: u64) -> Option<ReviewHit> {
     let at = |base: u64| usize::try_from(node - base).ok();
     match node {
+        n if sheet_node(n).is_some() => sheet_node(n).map(ReviewHit::Sheet),
         n if box_node(n).is_some() => box_node(n).map(ReviewHit::Card),
         n if n == A11Y_REVIEW + 1 => Some(ReviewHit::Comments),
         n if n == A11Y_REVIEW + 2 => Some(ReviewHit::Send),
@@ -1116,12 +1178,13 @@ pub(in crate::app) fn accessible_review(state: &PanelsState) -> Vec<AccessiblePa
         _ => None,
     };
     let since = state.since_shown();
-    let writing = review.composer.as_ref().is_some_and(|c| c.open);
+    let writing = review.composer.as_ref().is_some_and(|c| c.open) || review.sheet.is_some();
     let here = state.review_here() && (state.review_footer() || cursor.is_some() || writing);
     if !here && !since {
         return Vec::new();
     }
-    let mut rows = accessible_box(state);
+    let mut rows = accessible_sheet(state);
+    rows.extend(accessible_box(state));
     if !review.comments.is_empty() {
         let back = if review.listed() {
             "Back to the diff"
