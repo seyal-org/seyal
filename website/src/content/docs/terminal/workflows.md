@@ -9,9 +9,11 @@ Put your main shell or coding agent in one pane. Split right for tests or logs, 
 
 ## Follow links in terminal output
 
-**Unreleased.** Hold **Cmd** on macOS or **Ctrl** on Linux and click a link in agent output. HTTP and HTTPS links open in your browser. Local files and folders open in their default app when safe; scripts, programs and app bundles are refused. Paths like `src/lib.rs:42` work when the file exists. Seyal accepts plain links, OSC 8 hyperlinks, and inline Markdown links such as `[Screenshot](./artifacts/preview.png)`.
+Hold **Cmd** on macOS or **Ctrl** on Linux and click a link in agent output. HTTP and HTTPS links open in your browser. Local files and folders are revealed in your file manager when safe. Seyal accepts plain links, OSC 8 hyperlinks, and inline Markdown links such as `[Screenshot](./artifacts/preview.png)`.
 
 A relative path starts from the verified working directory of a local pane. An absolute path or a local `file://` URL names its own location. If a file is missing or a link uses an unsupported scheme, Seyal shows why it could not follow the link. Reference-style Markdown, destinations containing spaces, and file URLs naming another host are unsupported.
+
+**Not in release 0.0.1-beta.6.** Safe local files and folders open in their default app. Seyal refuses scripts, executable programs and app bundles. A path such as `src/lib.rs:42` can open the file when it exists.
 
 ## Isolate a Git task
 
@@ -19,7 +21,7 @@ Use a separate Git worktree when two tasks need independent checkouts of the sam
 
 ## Use mouse controls in terminal apps
 
-In terminal apps that use cell-based mouse input, small movements within the clicked cell still count as a click. Move into another cell to drag. (**Not in release 2026.12.16**.)
+In terminal apps that use cell-based mouse input, small movements within the clicked cell still count as a click. Move into another cell to drag.
 
 ## Check jobs and requests
 
@@ -32,8 +34,8 @@ Use [tasks and review records](/terminal/tasks/) when you need to keep the goal,
 
 ## Pick up work later
 
-In release 2026.12.16, closing the window keeps shells running in the background service. Reopen Seyal to return to the same runtime.
+By default, closing the window keeps idle shells running in the background service, and Seyal asks what to do when work is active. Reopen Seyal to return to the same runtime.
 
-On the development branch, set `quit.behavior = "keep"` to leave shells running when you close or quit, or choose **Keep running in background and close** if prompted. With `quit.behavior = "stop"`, closing can end shells without asking. A pending request or an agent that is working, blocked or has unknown state still triggers the dialog. (**Not in release 2026.12.16**)
+Set `quit.behavior = "keep"` to leave shells running when you close or quit, or choose **Keep running in background and close** if prompted. With `quit.behavior = "stop"`, closing can end shells without asking. A pending request or an agent that is working, blocked or has unknown state still triggers the dialog.
 
 See [session state and restore](/terminal/session-state/) before ending the service or rebooting.

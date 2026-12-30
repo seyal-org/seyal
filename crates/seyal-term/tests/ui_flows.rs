@@ -265,7 +265,7 @@ fn five_workers_write_in_separate_worktrees_across_tabs_and_return_to_shell() {
     std::fs::copy(&tasks_capture, evidence.join("tasks.png")).unwrap();
     std::fs::copy(&now_capture, evidence.join("now.png")).unwrap();
     for (index, name) in workers.iter().enumerate() {
-        let worktree = repo.join("worktrees").join(name);
+        let worktree = common::channel_worktree(&repo, name);
         let marker = worktree.join(format!("worker-{index}.txt"));
         let expected = format!("{}\n", worktree.to_string_lossy().to_uppercase());
         assert_eq!(

@@ -406,7 +406,13 @@ impl Runtime {
         let until = a
             .until
             .unwrap_or_else(|| vec![State::Idle, State::Blocked, State::Done, State::Failed]);
-        let all = a.mode.as_deref() == Some("all");
+        // A mistyped mode must not fall back to "any": a lead would read one finished agent as
+        // the whole group finished.
+        let all = match a.mode.as_deref().unwrap_or("any") {
+            "any" => false,
+            "all" => true,
+            o => return Err(err("invalid_params", format!("mode {o}: use any or all"))),
+        };
         if a.agents.is_empty() {
             return Err(err("invalid_params", "agents must not be empty"));
         }

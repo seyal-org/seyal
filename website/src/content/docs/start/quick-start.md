@@ -3,7 +3,7 @@ title: "Quick start"
 description: "Run a command, split a pane, find an action, and return to a live shell after closing the window."
 ---
 
-This takes about five minutes once Seyal opens after [installing it](/start/install/); the current build may not open on a downloaded copy. Each step says what you should see.
+This takes about five minutes once Seyal opens after [installing it](/start/install/). Each step says what you should see.
 
 ## 1. Open Seyal and run a command
 
@@ -21,9 +21,7 @@ Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new 
 
 ## 3. Find an action by name
 
-In release 2026.12.16, press **Cmd+Shift+P**, type `pane.split`, and press **Enter** on that row. Type the pane ID, then the direction (`right` or `down`, for example), pressing **Enter** after each. Press **Enter** at each remaining optional prompt to use its default. Find the pane ID with `seyal --ctl layout.get`. Use the shortcuts in step 2 for an immediate split, or press **Esc** to leave the palette.
-
-On the development branch, **Split Pane** and **Split Pane Down** run at once. Type in the palette to find more commands. (**Not in release 2026.12.16**) See [keyboard shortcuts](/start/keyboard/).
+Press **Cmd+Shift+P**, type `split`, and press **Enter** on **Split Pane** or **Split Pane Down**. It runs at once. Type in the palette to find more commands. See [keyboard shortcuts](/start/keyboard/).
 
 ## 4. Close the window and come back
 
@@ -33,7 +31,7 @@ In either pane, run:
 export SEYAL_QUICKSTART=ready
 ```
 
-On the development branch, set `quit.behavior = "keep"` to keep shells running when you close or quit the window, or choose **Keep running in background and close** if prompted on close. (**Not in release 2026.12.16**)
+By default, `quit.behavior = "ask"` keeps idle shells running without a prompt. If something is still running and Seyal asks, choose **Keep running in background and close**. Set `quit.behavior = "keep"` to keep shells running without being asked.
 
 Close the window with the red close button, then open Seyal again. In the same pane, run:
 
@@ -41,7 +39,7 @@ Close the window with the red close button, then open Seyal again. In the same p
 printf '%s\n' "$SEYAL_QUICKSTART"
 ```
 
-Seeing `ready` means you returned to the same live shell. In release 2026.12.16, closing the window leaves the shells running in the background service. **Cmd+W** closes a pane. You can usually undo that briefly if the tab stays open and its layout is unchanged.
+Seeing `ready` means you returned to the same live shell. **Cmd+W** closes a pane. You can usually undo that briefly if the tab stays open and its layout is unchanged.
 
 If the service stops, reopening with layout restore enabled brings back the layout with fresh shells. The variable is gone. See [session state](/terminal/session-state/).
 
@@ -52,21 +50,21 @@ seyal --ctl session.list
 seyal --ctl config path
 ```
 
-The first lists your live terminal sessions. The second prints the config file location, even if the file does not exist yet. On a manual install, use the full path from [Install Seyal](/start/install/#download-and-install).
+The first lists your live terminal sessions. The second prints the config file location, even if the file does not exist yet. If you installed the beta, the command is `seyal-beta`. Type it wherever these guides show `seyal`. On a manual install, use the full path from [Install Seyal](/start/install/#install-with-homebrew).
 
 ## 6. Optional: run a coding agent
 
-In a pane, start a coding agent you’ve already installed and signed in to. In release 2026.12.16, the bell opens an eligible pending request first. Otherwise it lists recognized agents that are blocked or finished. Press **Cmd+J** to jump to the next blocked agent.
+In a pane, start a coding agent you’ve already installed and signed in to. Click the bell or press **Cmd+Shift+B** to open the inbox. Press **Cmd+J** to jump to the next blocked agent or pane with a pending request.
 
-On the development branch, a finished turn appears in the inbox’s **Done** group only while its alert is unread. Core raises the alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle; seeing or clearing the alert removes it. Set `ui.toasts = "all"` to see pop-ups for finished turns when alerts are routed to the app. (**Not in release 2026.12.16**)
+A finished turn appears in the inbox’s **Done** group only while its alert is unread. Core raises the alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle; seeing or clearing the alert removes it. Set `ui.toasts = "all"` to see pop-ups for finished turns when alerts are routed to the app.
 
-Read the pane itself when the agent’s status matters. Live sessions with Claude Code and Codex have not been verified in this release. See [agents](/agents/).
+Read the pane itself when the agent’s status matters. Agent status is experimental: Seyal reads it from the screen or from the agent's own reports. See [agents](/agents/).
 
 In a Git checkout, press **Cmd+Shift+G** to see changed files and their diff beside your terminal. If the panel is closed and the right-panel button fits in the top bar, you can use that button to open Changes. The window must be wide enough to show the panel.
 
 ## If something didn’t work
 
-- macOS blocked the app: the build is not notarized. See the signing limits in [Install Seyal](/start/install/).
+- macOS blocked the app: releases are signed and notarized, so do not bypass the warning. Delete the download, get it again from the [official releases page](https://github.com/seyal-org/seyal/releases), [verify the checksum](/start/install/), and report it.
 - `seyal: command not found`: Homebrew adds it. For a manual install, use the app’s full path.
 - A shortcut did nothing: click into the pane first, then use **Cmd+Shift+P** and search for the action by name.
 - More: [troubleshooting](/help/troubleshooting/).

@@ -519,7 +519,7 @@ fn a_bad_agent_name_makes_no_worktree() {
         )
         .unwrap_err();
     assert_eq!(e.code, "invalid_params", "{e:?}");
-    assert!(!repo.join("worktrees").join("has-spaces").exists());
+    assert!(!common::channel_worktree(&repo, "has-spaces").exists());
     let _ = common::remove_own(&repo);
 }
 

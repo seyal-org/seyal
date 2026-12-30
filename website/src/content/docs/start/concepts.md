@@ -20,7 +20,7 @@ For example, a workspace called **API** could have a **Development** tab split b
 
 ## What stays running
 
-In release 2026.12.16, closing a window connected to the background service leaves its shells running. On the development branch, `quit.behavior` controls whether to keep the service running, ask, or stop it. (**Not in release 2026.12.16**) Closing a pane can keep its shell briefly for undo if its tab stays open and unchanged. After a service restart, Seyal can restore the layout and working directories with fresh shells. See [session state](/terminal/session-state/).
+`quit.behavior` controls what closing a window does: keep the background service and its shells running, ask, or stop everything. With the default `ask`, idle shells keep running and Seyal asks only when work is active. Closing a pane can keep its shell briefly for undo if its tab stays open and unchanged. After a service restart, Seyal can restore the layout and working directories with fresh shells. See [session state](/terminal/session-state/).
 
 A **service session** has its own layout and terminal sessions. To keep a separate environment for work, open a named session with `seyal --session work`. [List and target named sessions from the CLI](/reference/cli/).
 

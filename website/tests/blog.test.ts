@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadBlog, blogPosts } from '@site/blog-content.ts';
-import { BLOG_ENABLED } from '@site/flags.ts';
 import { FOOTER_NAV, PAGES, PRIMARY_NAV } from '@site/nav.ts';
 import { pageMetadata } from '@site/seo.ts';
 import { atomFeed } from '@site/feed.ts';
@@ -54,16 +53,16 @@ describe('blog rules', () => {
   });
 });
 
-describe.skipIf(!BLOG_ENABLED)('the real blog', () => {
+describe('the real blog', () => {
   it('has the first post with every source present', () => {
     const posts = blogPosts();
     const first = posts.find((p) => p.slug === 'why-the-window-is-only-a-client');
-    expect(first?.sources).toEqual(['docs/service.md', 'docs/recovery.md', 'docs/adr/0004-live-handoff.md', 'website/src/content/docs/help/updates.md']);
+    expect(first?.sources).toEqual(['docs/service.md', 'docs/recovery.md', 'website/src/content/docs/help/updates.md', 'website/src/content/docs/terminal/session-state.md']);
     expect(() => loadBlog(undefined, { repo: repoRoot() })).not.toThrow();
   });
 });
 
-describe.skipIf(!BLOG_ENABLED)('the first post is pinned to a real commit', () => {
+describe('the first post is pinned to a real commit', () => {
   const post = blogPosts().find((p) => p.slug === 'why-the-window-is-only-a-client');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repoRoot(), stdio: 'ignore' });
   const hasHistory = (() => {
@@ -79,7 +78,7 @@ describe.skipIf(!BLOG_ENABLED)('the first post is pinned to a real commit', () =
   });
 });
 
-describe.skipIf(!BLOG_ENABLED)('Atom feed', () => {
+describe('Atom feed', () => {
   const posts = blogPosts();
   const xml = atomFeed({ siteUrl: 'https://example.org', basePath: '/seyal', posts });
   it('is well-formed Atom with the required elements', () => {
@@ -88,7 +87,7 @@ describe.skipIf(!BLOG_ENABLED)('Atom feed', () => {
     const feed = doc.documentElement;
     expect(feed.namespaceURI).toBe('http://www.w3.org/2005/Atom');
     for (const tag of ['title', 'id', 'updated']) expect(feed.getElementsByTagName(tag).length).toBeGreaterThan(0);
-    const entry = doc.getElementsByTagName('entry')[0];
+    const entry = [...doc.getElementsByTagName('entry')].find((e) => e.textContent?.includes('why-the-window-is-only-a-client'));
     for (const tag of ['title', 'id', 'updated', 'author', 'link']) expect(entry?.getElementsByTagName(tag).length).toBeGreaterThan(0);
     expect(entry?.getElementsByTagName('id')[0]?.textContent).toBe('https://example.org/seyal/blog/why-the-window-is-only-a-client/');
     expect(doc.querySelector('link[rel="self"]')?.getAttribute('href')).toBe('https://example.org/seyal/blog/feed.xml');
@@ -100,21 +99,12 @@ describe.skipIf(!BLOG_ENABLED)('Atom feed', () => {
   });
 });
 
-// The blog is out of the launch (site/flags.ts). These two run in both states; the blog tests above run with BLOG_ENABLED=1.
-describe('BLOG_ENABLED switch', () => {
-  it('shows no post, no Blog link and no feed alternate when off, and all of them when on', () => {
-    const labels = [...PRIMARY_NAV, ...FOOTER_NAV].map((l) => l.label);
+describe('blog in the site', () => {
+  it('is in the navigation, the page registry and the feed alternates', () => {
     const m = pageMetadata({ route: '/docs/x/', title: 'x', description: 'a'.repeat(60) }, { siteUrl: 'https://example.org', basePath: '' });
-    if (BLOG_ENABLED) {
-      expect(blogPosts().length).toBeGreaterThan(0);
-      expect(labels).toContain('Blog');
-      expect(PAGES.some((p) => p.href === '/blog/')).toBe(true);
-      expect(m.alternates?.types).toHaveProperty('application/atom+xml');
-    } else {
-      expect(blogPosts()).toEqual([]);
-      expect(labels).not.toContain('Blog');
-      expect(PAGES.some((p) => p.href.startsWith('/blog'))).toBe(false);
-      expect(m.alternates?.types).not.toHaveProperty('application/atom+xml');
-    }
+    expect(blogPosts().length).toBeGreaterThan(0);
+    for (const nav of [PRIMARY_NAV, FOOTER_NAV]) expect(nav.map((l) => l.label)).toContain('Blog');
+    expect(PAGES.some((p) => p.href === '/blog/')).toBe(true);
+    expect(m.alternates?.types).toHaveProperty('application/atom+xml');
   });
 });

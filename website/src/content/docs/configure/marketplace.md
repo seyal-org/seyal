@@ -24,11 +24,11 @@ Choose a name from the list. Seyal stages the first index entry with that name w
 seyal --ctl market.install '{"name":"example"}'
 ```
 
-On the development branch, pass the exact version string from the index to choose a specific entry. A missing version match returns `not_found`. (**Not in release 2026.12.16**)
+Pass the exact version string from the index to choose a specific entry. A missing version match returns `not_found`.
 
-| Choose a version | Availability |
+| To choose a version | Command |
 | --- | --- |
-| `seyal --ctl market.install '{"name":"example","version":"1.0.0"}'` | **Not in release 2026.12.16** |
+| Version 1.0.0 | `seyal --ctl market.install '{"name":"example","version":"1.0.0"}'` |
 
 Seyal verifies the entry's manifest and stages the plugin. Open the pending approval, review the requested actions, and approve it if you want to proceed. Then activate the staged plugin with `seyal --ctl plugin.activate '{"name":"example"}'`.
 

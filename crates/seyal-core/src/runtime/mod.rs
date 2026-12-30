@@ -274,6 +274,8 @@ pub(crate) enum SessionStartCheckpoint {
     ProcessStarted,
     PaneTokenGatesAcquired,
     ConsentChecked,
+    /// The session is in the table and the publication's locks are released.
+    Published,
 }
 
 #[derive(Clone)]

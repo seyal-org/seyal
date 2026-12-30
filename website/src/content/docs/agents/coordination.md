@@ -5,9 +5,35 @@ description: Hand a task to another terminal agent, collect its result, and take
 
 Keep implementation and review moving in separate panes. For example, let one agent work in its checkout while a second reads the changed tests and reports what still needs attention.
 
-A PTY agent profile can set `input.paste_submit_delay_ms` from 0 to 250. This gives the agent time to process a paste before Seyal sends Enter. The Gemini profile uses 75 ms. If a delivered prompt remains in the agent’s input and no work starts, Seyal marks the handover as needing attention. (**Not in release 2026.12.16**)
+A PTY agent profile can set `input.paste_submit_delay_ms` from 0 to 250. This gives the agent time to process a paste before Seyal sends Enter. The Gemini profile uses 75 ms. If a delivered prompt remains in the agent’s input and no work starts, Seyal marks the handover as needing attention.
 
-Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. On profiles that use colour to identify a choice, Seyal offers answer keys only while the recorded one-time option is highlighted on the live screen. A background wait inferred from the terminal footer has no task count. (**Not in release 2026.12.16**)
+## What you can do today
+
+Coordination runs on your machine. It is part of the Teamwork [pack](/configure/packs/), which is on by default.
+
+| Task | Where to read |
+| --- | --- |
+| Give work to an agent in a visible pane, or start a new one | [Giving tasks to agents](/agents/#giving-tasks-to-agents) |
+| Start a headless worker over ACP, from a profile with an adapter | [Delegate to a headless worker](#delegate-to-a-headless-worker) |
+| Keep two writers out of the same folder, or give each a worktree | [Follow multiple agents](#follow-multiple-agents) |
+| Hold a task until others finish, and check the result with a command | [Giving tasks to agents](/agents/#giving-tasks-to-agents) and [verification checks](#verification-checks) |
+| Answer a worker's approval prompt, or grant a narrow rule for a limited time | [Approval prompts](/agents/#approval-prompts-of-the-agents-it-started) |
+| Wait for results and read a worker's reply | [Wait for results](#wait-for-results) and [read an agent's reply](#read-an-agents-reply) |
+| Review a run's history, and its Git changes if you turn that on | [Inspect a run](#inspect-a-run-after-its-pane-closes) |
+| Run one prompt as separate attempts in separate worktrees | `fan.start`, `fan.status`, `fan.compare`, `fan.verify`, `fan.select`. Choosing an attempt merges and deletes nothing. |
+
+### What has been checked
+
+The live checks were local trials on development builds before this release. They do not qualify every provider version or configuration.
+
+- **Tried on macOS:** Claude Code and Codex leads giving tasks to Claude Code and Codex workers in terminal panes, in separate worktrees. OpenCode in a terminal pane. Codex and OpenCode workers over ACP. See the [recorded evidence](https://github.com/seyal-org/seyal/blob/main/docs/design/agent-recording.md).
+- **Takeover into a terminal:** tried only with the continuation command used in those trials.
+- **Not checked live:** IBM Bob Shell. The other agents with a built-in launch command have no recorded delegation trial, and neither do parallel attempts (`fan.*`).
+- **Verification commands:** they need the macOS write fence. On Linux the command does not run and the result is inconclusive.
+- **Scale:** large numbers of workers were tested with stand-in programs. Real provider sessions at that scale are not qualified.
+- **Accessibility:** the run panel has not been tested with a screen reader.
+
+Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. On profiles that use colour to identify a choice, Seyal offers answer keys only while the recorded one-time option is highlighted on the live screen. A background wait inferred from the terminal footer has no task count. (**Not in release 0.0.1-beta.6**)
 
 ## Follow multiple agents
 
@@ -15,13 +41,13 @@ Start agents in tabs or splits using [agent automation](/agents/automation/). Gi
 
 `agent.task` reserves write access before it starts or queues work. Tasks without an access setting count as writers. Use `"access":"read"` for work that only inspects files. One child can share the lead agent's folder; when a second writer would use the same owning folder, the call returns `shared_writer`. Retry with `"access":"read"` for a reader, `"worktree":true` for an isolated Git worktree, or `"share":true` when both writers must use the same folder. Explicit sharing reports `mixed_changes` because concurrent edits may be combined. For Git folders, ownership resolves to the canonical repository root, so a subfolder or symlink alias does not create a separate writer slot.
 
-**Not in release 2026.12.16.** In the sidebar's **Agents** list, an agent appears beneath the agent that started it. This also works when the parent opens a Seyal pane and Seyal recognises the agent running in it. Agents you start in panes you opened yourself have their own rows.
+In the sidebar's **Agents** list, an agent appears beneath the agent that started it. This also works when the parent opens a Seyal pane and Seyal recognises the agent running in it. Agents you start in panes you opened yourself have their own rows.
 
-Press **Cmd+J** to jump to a blocked agent. The development branch also visits panes with pending requests (**Not in release 2026.12.16**). Use the [bell](/terminal/notifications/#check-the-bell) to check what needs you. From the CLI, `agent.wait` can wait for any or all named agents to match the states you choose. Read the matching pane and verify tests or diffs before treating the task as complete. **Not in release 2026.12.16:** each agent in the answer says where its state came from, `"source":"reported"` (the agent or its hooks said so) or `"source":"observed"` (seen on the terminal).
+Press **Cmd+J** to jump to a blocked agent. It also visits panes with pending requests. Use the [bell](/terminal/notifications/#check-the-bell) to check what needs you. From the CLI, `agent.wait` can wait for any or all named agents to match the states you choose. Read the matching pane and verify tests or diffs before treating the task as complete. Each agent in the answer says where its state came from, `"source":"reported"` (the agent or its hooks said so) or `"source":"observed"` (seen on the terminal).
 
 ### Delegate to a headless worker
 
-**Unreleased.** A lead in a local Seyal pane can use `agent.task` to start an [ACP worker](/agents/integrations/#use-an-acp-adapter-from-a-profile). The pane must still belong to the same lead run and have permission to start workers. A shared MCP connection alone cannot do this. Prepare a separate checkout for the worker and select a profile with a configured adapter.
+A lead in a local Seyal pane can use `agent.task` to start an [ACP worker](/agents/integrations/#use-an-acp-adapter-from-a-profile). The pane must still belong to the same lead run and have permission to start workers. A shared MCP connection alone cannot do this. Prepare a separate checkout for the worker and select a profile with a configured adapter.
 
 For example, send these arguments from the lead. Replace the lead name, worker kind and directory with values from your workspace.
 
@@ -59,23 +85,23 @@ seyal --ctl agent.handovers
 
 Seyal records the handover and delivers it when the receiver is ready and a person is not typing there. It can also start a receiver using the `new` parameter. Keep context focused on the task. The context can include notes, selected files, Git evidence, and an optional recap.
 
-When calling `agent.start` or starting a new receiver with `agent.handover` from a pane, give the child a different name from the agent in that pane, including a plain pane’s derived `pane-<pane id>` name. Reusing the name returns `conflict`. Omit the name to let Seyal choose an available one. (**Not in release 2026.12.16**)
+When calling `agent.start` or starting a new receiver with `agent.handover` from a pane, give the child a different name from the agent in that pane, including a plain pane’s derived `pane-<pane id>` name. Reusing the name returns `conflict`. Omit the name to let Seyal choose an available one.
 
-**Not in release 2026.12.16.** The built-in screen profiles recognize the Copilot CLI 1.0.129 and Gemini CLI 0.74.1 composers, working screens, folder trust prompts, and shell approval menus exercised on macOS with local test model endpoints. A queued handover waits for a recognized composer. Gemini needs its color composer and visible on-screen input cursor. A different layout or an unrecognized screen can leave the handover queued until its deadline.
+The built-in screen profiles recognize the Copilot CLI 1.0.129 and Gemini CLI 0.74.1 composers, working screens, folder trust prompts, and shell approval menus exercised on macOS with local test model endpoints. A queued handover waits for a recognized composer. Gemini needs its color composer and visible on-screen input cursor. A different layout or an unrecognized screen can leave the handover queued until its deadline.
 
-**Not in release 2026.12.16.** Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice.
+Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice.
 
-**Unreleased.** An idle Claude Code pane can receive a handover while an unaccepted prompt suggestion is still visible. Your unsent text holds delivery even after you move the cursor back to the beginning. The handover shows that it is waiting on your draft.
+An idle Claude Code pane can receive a handover while an unaccepted prompt suggestion is still visible. Your unsent text holds delivery even after you move the cursor back to the beginning. The handover shows that it is waiting on your draft.
 
 The receiving agent reports with `agent.result` from its own pane. Seyal retains up to 8 KiB of the redacted claim. A large `agent.handovers` list can shorten previews or show only task identities and status. For a row marked `truncated`, request the individual receipt with `seyal --ctl agent.handovers '{"task":"t1"}'`. Check delivery before resending work.
 
 An accepted `agent.result` is recorded once; a repeated report is ignored. `accepted` describes the task receipt, while `notification` describes whether a separate message reached the parent. A notification failure does not undo the accepted result. For a task sent by the local owner, `agent.await` shows the result after the task settles; no parent mail is created. Without an owned state directory, results are memory-only and do not survive a restart.
 
-**Unreleased.** A delivered handover whose turn settles without an accepted report shows **Turn ended · no report**. If Seyal can recover a reply tied to that turn, the card shows **Reply inferred**, and `agent.handovers` and `agent.await` return the text under `inferred`. Both outcomes use `child_finished_without_result` until the receiver submits its own report for that turn. A sandbox can deny the report command, so check the pane or await the task before resending work.
+A delivered handover whose turn settles without an accepted report shows **Turn ended · no report**. If Seyal can recover a reply tied to that turn, the card shows **Reply inferred**, and `agent.handovers` and `agent.await` return the text under `inferred`. Both outcomes use `child_finished_without_result` until the receiver submits its own report for that turn. A sandbox can deny the report command, so check the pane or await the task before resending work.
 
 ### Review a handoff to another folder
 
-**Not in release 2026.12.16.** In the source pane, choose **Hand Off Work…**. Seyal can fill the brief from a settled task reply tied to the agent’s current turn. The form identifies the source of the reply. If the connection to that turn is missing, the brief starts empty. Check the text before sending, including anything the agent proposes as instructions.
+In the source pane, choose **Hand Off Work…**. Seyal can fill the brief from a settled task reply tied to the agent’s current turn. The form identifies the source of the reply. If the connection to that turn is missing, the brief starts empty. Check the text before sending, including anything the agent proposes as instructions.
 
 The brief and selected notes each carry up to 4,096 UTF-8 bytes. Enter adds a line in either field. Choose **Review Handoff** to check the full path, profile, brief and notes. Scroll with the wheel, arrow keys or Page Up and Page Down. Cancel has focus first. Use Tab to move to **Hand Off** and Enter to send. The form sends the reviewed text inline. It does not copy files into the destination or give the sender access to that folder. The new agent can make changes there within its own permissions.
 
@@ -83,42 +109,42 @@ A preview lasts two minutes and can be used once. Reopen the form if the source 
 
 ## Follow a turn
 
-**Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
+An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
-**Unreleased.** Screen-based readiness uses the cursor on the live input line. A profile can also recognize an empty composer that paints its own cursor when the matching frame and styles are visible. A prompt in older output or a prompt with unsent text cannot authorize automatic input. Seyal can still show a question or work in progress while the hardware cursor is hidden.
+Screen-based readiness uses the cursor on the live input line. A profile can also recognize an empty composer that paints its own cursor when the matching frame and styles are visible. A prompt in older output or a prompt with unsent text cannot authorize automatic input. Seyal can still show a question or work in progress while the hardware cursor is hidden.
 
-**Not in release 2026.12.16.** Automatic input waits while the pane shows scrollback. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the live terminal evidence still match the readiness check. Resizing or scrolling after a confirmed turn keeps its completion record. The current screen can still read `unknown` until a live prompt is recognizable again. A follow-up waits for a fresh readiness check.
+Automatic input waits while the pane shows scrollback. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the live terminal evidence still match the readiness check. Resizing or scrolling after a confirmed turn keeps its completion record. The current screen can still read `unknown` until a live prompt is recognizable again. A follow-up waits for a fresh readiness check.
 
-**Unreleased.** A waiting `agent.prompt` returns `outcome: "blocked"` while a permission decision is outstanding, even when a later report claims the turn is over. Inspect the prompt before responding. An unresolved approval prevents another prompt and keeps the turn unsettled.
+A waiting `agent.prompt` returns `outcome: "blocked"` while a permission decision is outstanding, even when a later report claims the turn is over. Inspect the prompt before responding. An unresolved approval prevents another prompt and keeps the turn unsettled.
 
-**Not in release 2026.12.16.** A direct `agent.prompt` can send to a working agent. It checks the current live screen before enqueueing and retries briefly if the screen changes. A pending approval or question stops the submission. If terminal output is already queued when a working report arrives, the first caught-up screen is the baseline for later observed completion.
+A direct `agent.prompt` can send to a working agent. It checks the current live screen before enqueueing and retries briefly if the screen changes. A pending approval or question stops the submission. If terminal output is already queued when a working report arrives, the first caught-up screen is the baseline for later observed completion.
 
-**Not in release 2026.12.16.** When a working report expires or an unstamped idle hint replaces it, a prompt already visible during that work cannot establish readiness or finish the turn. Readiness can come from a terminal report stamped for the current submission, or from later output that changes the live view to a settled prompt. After a resize or scroll, Seyal waits for output after the updated view that changes it, even when it has already seen work for the turn. Recognised work or a question shown on the live view after the submission also counts, except the terminal's echo of the submitted text, including a queued reply and an echo that wraps across rows, so a settled prompt drawn again exactly as before can end the turn only after real work. Without a stamped terminal report, a turn finishes only after Seyal has recognised work or a question for that submission, whichever reader saw it. A screen that changes only beside its prompt, such as a status line, can make the agent ready without finishing the turn. The completion event and `agent.prompt` with `wait` decide from the same record, so they agree. The first settled prompt emits the completion once, even if the state read unknown while it settled.
+When a working report expires or an unstamped idle hint replaces it, a prompt already visible during that work cannot establish readiness or finish the turn. Readiness can come from a terminal report stamped for the current submission, or from later output that changes the live view to a settled prompt. After a resize or scroll, Seyal waits for output after the updated view that changes it, even when it has already seen work for the turn. Recognised work or a question shown on the live view after the submission also counts, except the terminal's echo of the submitted text, including a queued reply and an echo that wraps across rows, so a settled prompt drawn again exactly as before can end the turn only after real work. Without a stamped terminal report, a turn finishes only after Seyal has recognised work or a question for that submission, whichever reader saw it. A screen that changes only beside its prompt, such as a status line, can make the agent ready without finishing the turn. The completion event and `agent.prompt` with `wait` decide from the same record, so they agree. The first settled prompt emits the completion once, even if the state read unknown while it settled.
 
-**Not in release 2026.12.16.** An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp. A done or failed report with the new stamp settles the worker for its parent and fan slot, also after that report expires, while new input still waits for the stamped idle report.
+An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp. A done or failed report with the new stamp settles the worker for its parent and fan slot, also after that report expires, while new input still waits for the stamped idle report.
 
-**Not in release 2026.12.16.** A stamped `agent.report` with `idle`, `done`, or `failed` needs a positive `seq` greater than every sequence accepted through that action for the current submission. A foreign stamp is rejected as `stale submission` before updating state or metadata.
+A stamped `agent.report` with `idle`, `done`, or `failed` needs a positive `seq` greater than every sequence accepted through that action for the current submission. A foreign stamp is rejected as `stale submission` before updating state or metadata.
 
-**Not in release 2026.12.16.** Omit `submission` or `wait` when you have none. The action, report file and terminal report channel reject any report that supplies a malformed stamp or wait, including `null`, before applying the report.
+Omit `submission` or `wait` when you have none. The action, report file and terminal report channel reject any report that supplies a malformed stamp or wait, including `null`, before applying the report.
 
-**Not in release 2026.12.16.** Completion emits one `agent.state` event per submission with `turn_finished: true` and the `submission` stamp. A correlated terminal report can trigger it as soon as Seyal accepts the report, even when nobody reads the agent state or waits for the turn.
+Completion emits one `agent.state` event per submission with `turn_finished: true` and the `submission` stamp. A correlated terminal report can trigger it as soon as Seyal accepts the report, even when nobody reads the agent state or waits for the turn.
 
-**Not in release 2026.12.16.** Live fan workers hold their slots, and live children keep the group unsettled, until Seyal accepts a terminal report stamped for the current submission and a look at the live screen shows no work or question. That result still counts after the report TTL, until a new submission or reported work starts. Work or a question recognised after it counted withdraws it for the rest of the submission, even if the screen goes quiet again: a question at any time, and work once the report TTL has passed. Only a newer terminal report stamped for the same submission restores it. A working state that only holds input back while Seyal waits for a report or for new output does not withdraw it. A worker whose pane shows scrollback stays unsettled until the live screen returns. Process exit also settles a worker or child.
+Live fan workers hold their slots, and live children keep the group unsettled, until Seyal accepts a terminal report stamped for the current submission and a look at the live screen shows no work or question. That result still counts after the report TTL, until a new submission or reported work starts. Work or a question recognised after it counted withdraws it for the rest of the submission, even if the screen goes quiet again: a question at any time, and work once the report TTL has passed. Only a newer terminal report stamped for the same submission restores it. A working state that only holds input back while Seyal waits for a report or for new output does not withdraw it. A worker whose pane shows scrollback stays unsettled until the live screen returns. Process exit also settles a worker or child.
 
-**Not in release 2026.12.16.** Reinstall legacy hooks to order work and approval reports by their append positions in the report file. Both reports can be applied in order when the hooks run in the same second.
+Reinstall legacy hooks to order work and approval reports by their append positions in the report file. Both reports can be applied in order when the hooks run in the same second.
 
-**Unreleased.** A handover waiting on Codex folder trust stays queued and shows **Needs attention**. Review and answer the trust prompt in the receiving pane. If Codex stops a delivered handover because of a usage limit, the handover shows the agent's error and any retry time it supplied. When notifications are enabled for that pane, they show the same reason. Both signals work with or without the Seyal Codex hooks.
+A handover waiting on Codex folder trust stays queued and shows **Needs attention**. Review and answer the trust prompt in the receiving pane. If Codex stops a delivered handover because of a usage limit, the handover shows the agent's error and any retry time it supplied. When notifications are enabled for that pane, they show the same reason. Both signals work with or without the Seyal Codex hooks.
 
 ## Read agent mail
 
-Agents can leave each other messages with `agent.mail_send`. On the development branch, an agent can use its pane token to read and acknowledge its own mailbox. Another pane’s token cannot read it or mark its messages as seen. A local owner can also use the commands below. Replace `review` with the receiver’s name.
+Agents can leave each other messages with `agent.mail_send`. An agent can use its pane token to read and acknowledge its own mailbox. Another pane’s token cannot read it or mark its messages as seen. A local owner can also use the commands below. Replace `review` with the receiver’s name.
 
 ```sh
 seyal --ctl agent.mail_read '{"agent":"review","unread_only":true}'
 seyal --ctl agent.mail_ack '{"agent":"review","ids":[1,2]}'
 ```
 
-(**Not in release 2026.12.16**.) An agent can run these same read and acknowledge actions from its own pane with that pane's token. A pane token can read or acknowledge only the mailbox belonging to the agent on that exact pane; it cannot name another agent. The Seyal bell also lists unread mail by agent and message count. Its notice contains metadata only; open the agent's pane to read the untrusted message body. Mail wake responses and `agent.mail` events report whether policy and agent state allowed a wake, without including the message text.
+A pane token can read or acknowledge only the mailbox belonging to the agent on that exact pane; it cannot name another agent. The Seyal bell also lists unread mail by agent and message count. Its notice contains metadata only; open the agent's pane to read the untrusted message body. Mail wake responses and `agent.mail` events report whether policy and agent state allowed a wake, without including the message text.
 
 Use the `id` of each message in the first reply. Until you acknowledge a message it counts as unread, so if a reply is lost you can read the same messages again. `agent.mail_ack` needs the `input` scope.
 
@@ -126,14 +152,11 @@ The default `hook` policy sends an event and leaves the terminal alone. Open **A
 
 When a mailbox reaches 64 messages, Seyal can make room by removing the oldest message already acknowledged as seen. Unread messages are kept. If every message is unread, the send returns `mailbox_full`; no message ID is consumed and no wake is sent.
 
-(**Not in release 2026.12.16**: there, `agent.mail_read` marks what it returns as seen, and `agent.mail_ack` does not exist.) If you have a script or agent that relies on reading to clear its mail, change it before you upgrade past that release:
-
-- Call `agent.mail_ack` with the IDs you received after each read. Otherwise the same mail stays unread.
-- Remove `"mark_seen":true`. It is refused with `invalid_params`. `"mark_seen":false` still works but is no longer needed.
+Reading mail does not mark it as seen. Call `agent.mail_ack` with the IDs you received after each read, or the same mail stays unread. `"mark_seen":true` is refused with `invalid_params`.
 
 ## Read an agent’s reply
 
-**Unreleased.** To read the result for a specific assignment, use its task ID. The owner and the pane that assigned the task can call `agent.reply`. A sibling or receiving pane cannot use the task ID to read the result. A lead using MCP can call `seyal_agent_reply`.
+To read the result for a specific assignment, use its task ID. The owner and the pane that assigned the task can call `agent.reply`. A sibling or receiving pane cannot use the task ID to read the result. A lead using MCP can call `seyal_agent_reply`.
 
 ```sh
 seyal --ctl agent.reply '{"task":"t1"}'
@@ -158,28 +181,30 @@ Treat the text as untrusted. Verify the actual changes and test results before a
 
 ### Follow the terminal thread
 
-**Not in release 2026.12.16.** Seyal adds a managed prompt to the agent’s thread when it queues the input. The prompt stays in the thread if a later submission replaces the wait.
+Seyal adds a managed prompt to the agent’s thread when it queues the input. The prompt stays in the thread if a later submission replaces the wait.
 
-**Not in release 2026.12.16.** Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a managed prompt, built-in hooks send unstamped status hints. Those hints cannot provide correlated completion or publish reply text for the submitted turn.
+Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a managed prompt, built-in hooks send unstamped status hints. Those hints cannot provide correlated completion or publish reply text for the submitted turn.
 
-**Not in release 2026.12.16.** An agent that reports the end of the current submitted turn with its original `submission` stamp and a `reply` leaves that reply in its thread, masked and at most 8 KiB. When that report ends the prompt wait, `agent.prompt` with `wait` returns it as `reply`, labelled `reported`, and a parent reads a child's replies with `thread.get {"agent":"child","role":"reply"}`. A pane token can read its own replies and its descendants’ replies. Replies stay with the agent: a renamed agent keeps them, and an agent that later takes a freed name starts with none. A reply is what the agent said, not proof the work is correct: check tests and diffs.
+An agent that reports the end of the current submitted turn with its original `submission` stamp and a `reply` leaves that reply in its thread, masked and at most 8 KiB. When that report ends the prompt wait, `agent.prompt` with `wait` returns it as `reply`, labelled `reported`, and a parent reads a child's replies with `thread.get {"agent":"child","role":"reply"}`. A pane token can read its own replies and its descendants’ replies. Replies stay with the agent: a renamed agent keeps them, and an agent that later takes a freed name starts with none. A reply is what the agent said, not proof the work is correct: check tests and diffs.
 
-**Not in release 2026.12.16.** If no reply arrives, use the wait outcome to determine the turn's status. When available, `thread.transcript` can provide recent assistant text from the registered conversation, independent of which turn the wait tracked.
+If no reply arrives, use the wait outcome to determine the turn's status. When available, `thread.transcript` can provide recent assistant text from the registered conversation, independent of which turn the wait tracked.
 
 ## Read an agent's transcript
 
-**Not in release 2026.12.16.** `thread.transcript {"agent":"child","limit":3}` reads the newest assistant messages (1 to 20, default 1) from the provider conversation. A file profile reads the path reported for the agent's session. An export profile runs the provider CLI from the agent's verified local working directory, using the conversation ID reported by the agent's own hook. This happens only when you call `thread.transcript`. OpenCode exports local session history. Amp's export contacts the service and uses your Amp sign-in. A parent reads its children and further descendants, and an agent reads itself.
+`thread.transcript {"agent":"child","limit":3}` returns the newest assistant messages (1 to 20, default 1) from the file the agent's own program keeps for its conversation, after an accepted hook report names the file for the occupant’s registered provider session. An unscoped control caller sets that session with `agent.report {agent, state, provider_session}`. Seyal reads the messages on demand and keeps only the path on the agent record. A parent reads its children and further descendants, and an agent reads itself.
 
 ```json
 {"agent": "child", "available": true, "entries": [{"text": "..."}], "truncated": false,
  "source": "transcript", "note": "a claim from the provider's file"}
 ```
 
-**Not in release 2026.12.16.** Only assistant text comes back. Seyal masks known secrets and cuts text to 8 KiB per message and 64 KiB per reply. The file reader examines at most the last 1 MiB. An export has a 10-second deadline and a 4 MiB output limit. When a transcript is unavailable, Seyal returns `{"available": false, "reason": "..."}` without exposing the provider path or CLI diagnostics. Treat returned text as provider output and verify any claims against the work.
+Only assistant text comes back, never tool input or output or thinking. Secrets Seyal knows are masked, a message is cut to 8 KiB and a reply to 64 KiB (`truncated` says so), and only the last 1 MiB of the file is looked at. When there is nothing to read, the answer is `{"available": false, "reason": "..."}`: no hook has named a file, the agent kind has none, or the file is not one Seyal will open (outside the directories its kind allows, not a regular `.jsonl` file you own, a link, or gone). The reason never says where the file is. The text is what the provider's file claims the agent said, not proof the work is correct: check tests and diffs.
+
+**Not in release 0.0.1-beta.6.** An export profile runs the provider CLI in the agent’s verified local working directory when you call `thread.transcript`, using the conversation ID reported by the agent’s hook. OpenCode exports local session history. Amp’s export uses your Amp sign-in and contacts its service. Exports have a 10-second deadline and a 4 MiB output limit. The output still contains only assistant text and uses the same masking and reply limits.
 
 ## Wait for results
 
-**Not in release 2026.12.16.** Use `agent.await` to wait for up to 16 task IDs, including handovers. Set `mode` to `any` or `all` (the default). Each call waits up to `timeout_ms`, which defaults to 60,000 and can be at most 600,000. A blocked or orphaned worker, or a task that needs attention, can end the wait early even in `all` mode. Check each row’s `status` before acting on it. Keep waiting on the remaining `pending` IDs only.
+Use `agent.await` to wait for up to 16 task IDs, including handovers. Set `mode` to `any` or `all` (the default). Each call waits up to `timeout_ms`, which defaults to 60,000 and can be at most 600,000. A blocked or orphaned worker, or a task that needs attention, can end the wait early even in `all` mode. Check each row’s `status` before acting on it. Keep waiting on the remaining `pending` IDs only.
 
 ```sh
 seyal --ctl agent.await '{"tasks":["t1"],"timeout_ms":5000}'
@@ -226,13 +251,13 @@ Use `agent.focus` to bring the terminal into view. For a longer intervention, `a
 
 Terminal prompts can ask for secrets or approval. Read the actual prompt before acting. A Seyal action request appears separately in [notifications and approvals](/terminal/notifications/).
 
-**Unreleased.** `agent.approvals` lists pending prompts, grants and recent decisions. Only a caller with approval authority can use `agent.grant`. For an eligible descendant prompt, a grant names the exact allowed rule digests and binds the decision to a live holder session. Set `expires_secs` and `max_uses` to limit it. A grant cannot turn an unqualified prompt into an automatic approval.
+`agent.approvals` lists pending prompts, grants and recent decisions. Only a caller with approval authority can use `agent.grant`. For an eligible descendant prompt, a grant names the exact allowed rule digests and binds the decision to a live holder session. Set `expires_secs` and `max_uses` to limit it. A grant cannot turn an unqualified prompt into an automatic approval.
 
-**Not in release 2026.12.16.** If Seyal cannot get a stable state sample, `agent.get` and `agent.list` can return the agent with `state: "unknown"` and `sample_pending: true`. A child with a pending sample also remains in `agent.children`. A pending sample does not establish readiness or completion.
+If Seyal cannot get a stable state sample, `agent.get` and `agent.list` can return the agent with `state: "unknown"` and `sample_pending: true`. A child with a pending sample also remains in `agent.children`. A pending sample does not establish readiness or completion.
 
 ## Inspect a run after its pane closes
 
-**Unreleased.** Each agent session has a `run_id`. A rename keeps the same ID. Starting another agent under a familiar name creates a new ID. Use `parent_run_id` and `root_run_id` to follow the original group, even after its parent has closed. When a worker has one unambiguous assignment, the local operator also sees its `current_task` on the agent row. This field goes away when the worker finishes or the task cannot be matched to its turn.
+Each agent session has a `run_id`. A rename keeps the same ID. Starting another agent under a familiar name creates a new ID. Use `parent_run_id` and `root_run_id` to follow the original group, even after its parent has closed. When a worker has one unambiguous assignment, the local operator also sees its `current_task` on the agent row. This field goes away when the worker finishes or the task cannot be matched to its turn.
 
 Use the local owner connection to inspect retained history. Copy the ID from `run.list` into these commands.
 

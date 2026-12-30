@@ -131,7 +131,7 @@ fn is_pane_route_var(name: &OsStr) -> bool {
 
 fn is_managed_service_var(name: &OsStr) -> bool {
     name.to_str()
-        .is_some_and(|n| n.eq_ignore_ascii_case(crate::service::managed::ENV))
+        .is_some_and(|n| n.eq_ignore_ascii_case(crate::managed_service::ENV))
 }
 
 fn inherited_socket_and_manager_vars() -> Vec<std::ffi::OsString> {

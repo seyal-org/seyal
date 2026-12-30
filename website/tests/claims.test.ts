@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CLAIMS, claimChipLabel, claimsSchema, claim, type Claim } from '@site/claims.ts';
@@ -6,19 +7,22 @@ import { assertClaims, type ClaimsContext, checkClaims, checkUse, sectionOf, slu
 import { DOCS_RELEASE, DOCS_ROOT } from '@site/docs-source.ts';
 import { releasePinTag } from '@site/claims-context.ts';
 
-const ctx: ClaimsContext = { docsRoot: DOCS_ROOT, pinTag: null, docsRelease: DOCS_RELEASE };
+// The docs carry a "Not in release" marker only while something is unreleased, so the rule is tested on a fixture page.
+const FIXTURES = mkdtempSync(join(tmpdir(), 'seyal-claims-'));
+writeFileSync(join(FIXTURES, 'fixture.md'), `# T\n## Check the bell\nNew. (**Not in release ${DOCS_RELEASE}**)\n## Other\nx\n`);
+const ctx: ClaimsContext = { docsRoot: FIXTURES, pinTag: null, docsRelease: DOCS_RELEASE };
 const base: Claim = {
   id: 'fixture',
   text: 'A fixture claim.',
   status: 'development',
-  source: 'terminal/notifications.md#check-the-bell',
+  source: 'fixture.md#check-the-bell',
 };
 const errorsFor = (c: Partial<Claim>, over: Partial<typeof ctx> = {}) =>
   checkClaims([claimsSchema.parse([{ ...base, ...c }])[0] as Claim], { ...ctx, ...over });
 
 describe('claims registry', () => {
   it('the real registry passes every rule against the real docs', () => {
-    expect(() => assertClaims(CLAIMS, ctx, [{ id: 'jump-to-blocked', surface: 'home' }])).not.toThrow();
+    expect(() => assertClaims(CLAIMS, { ...ctx, docsRoot: DOCS_ROOT }, [{ id: 'feature-attention', surface: 'home' }])).not.toThrow();
   });
 
   it('DOCS_RELEASE is the release the release-status page describes', () => {
@@ -26,8 +30,8 @@ describe('claims registry', () => {
     expect(page).toContain(`release **${DOCS_RELEASE}**`);
   });
 
-  it('the release pin is the current beta, but no claim is marked shipped from the older evidence', () => {
-    expect(releasePinTag()).toBe('v0.0.1-beta.3');
+  it('the release pin is the current beta, and no claim is pinned to it, since the pin moves with each release', () => {
+    expect(releasePinTag()).toBe('v0.0.1-beta.6');
     expect(CLAIMS.some((c) => c.status === 'shipped')).toBe(false);
   });
 
@@ -57,13 +61,13 @@ describe('claims registry', () => {
   });
 
   it('fails a preview claim whose source section lacks "Not in release <pin>"', () => {
-    expect(errorsFor({ source: 'terminal/tasks.md' })[0]).toMatch(/Not in release 2026.12.16/);
+    expect(errorsFor({ source: 'fixture.md#other' })[0]).toMatch(/Not in release 0\.0\.1-beta\.6/);
     expect(errorsFor({}, { docsRelease: '2030.01.01' })[0]).toMatch(/Not in release 2030.01.01/);
   });
 
   it('fails a missing source file and a missing anchor', () => {
     expect(errorsFor({ source: 'terminal/nope.md' })[0]).toMatch(/does not exist/);
-    expect(errorsFor({ source: 'terminal/notifications.md#no-such-heading' })[0]).toMatch(
+    expect(errorsFor({ source: 'fixture.md#no-such-heading' })[0]).toMatch(
       /anchor #no-such-heading not found/,
     );
   });
@@ -76,7 +80,8 @@ describe('claims registry', () => {
   });
 
   it('chip labels and lookup', () => {
-    expect(claimChipLabel(claim('jump-to-blocked'))).toBe('Development build');
+    expect(claimChipLabel(base)).toBe('Development build');
+    expect(claimChipLabel(claim('feature-attention'))).toBe('Experimental');
     expect(claimChipLabel({ ...base, status: 'shipped', since: 'v2026.12.16' })).toBe('Shipped in v2026.12.16');
     expect(() => claim('ghost')).toThrow(/unknown claim/);
   });

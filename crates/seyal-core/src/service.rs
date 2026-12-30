@@ -3,7 +3,7 @@
 //! text generation; nothing is installed.
 
 #[path = "service_managed.rs"]
-pub(crate) mod managed;
+mod managed;
 pub use managed::{supervise, wait_for_stop};
 
 pub const KINDS: &[&str] = &["systemd", "launchd"];

@@ -1,6 +1,6 @@
 # Reading an agent's transcript (`thread.transcript`)
 
-**Not in release 2026.12.16.** Status: implemented on the #388/#134 branch; owner decision (e) of 2026-12-19 (turn results use both a hook reply field and a bounded on-demand transcript read; pane agents may read their own results and their descendants’ results).
+Status: implemented on the #388/#134 branch; owner decision (e) of 2026-12-19 (turn results use both a hook reply field and a bounded on-demand transcript read; pane agents may read their own results and their descendants’ results).
 
 This note records a change to **read authority**: for the first time Core opens a file the provider wrote, outside Seyal's own state, on behalf of an agent in a pane. It says what is read, who may ask, what is checked on every read, what is bounded, and what is deliberately not built.
 
@@ -26,9 +26,9 @@ Who may name which agent is the `thread.get` lineage rule in `agents/spawn.rs`, 
 | Caller | May read |
 | --- | --- |
 | an agent | itself, and any descendant (any `limit`) |
-| anyone else | nothing: ancestors, siblings, cousins and unrelated agents are denied **(Not in release 2026.12.16)** |
+| anyone else | nothing: ancestors, siblings, cousins and unrelated agents are denied |
 
-**Not in release 2026.12.16.** The live pane spawn tree determines descendants for both `thread.get` and `thread.transcript`. Callers that are not pane tokens (the embedder, an admin or `read`-scoped token) are limited only by scope, as for `thread.get`.
+The live pane spawn tree determines descendants for both `thread.get` and `thread.transcript`. Callers that are not pane tokens (the embedder, an admin or `read`-scoped token) are limited only by scope, as for `thread.get`.
 
 ## Threat model
 
@@ -47,11 +47,11 @@ Same-user processes are not isolated from each other on this machine (see [secur
 
 Only a hook field named by the agent kind's `hooks.transcript_field` (built in: `transcript_path` for `claude` and `codex`) supplies a path. It arrives in the bounded `pane.report {hook:{kind, event, fields}}` payload through the pane's authenticated report channel. `pane.report` rejects a top-level `transcript` parameter.
 
-**Not in release 2026.12.16.** The path is stored privately only when `pane.report` applies to the current occupant, the hook kind matches the occupant's registered kind, and the filename identifies the provider session already associated by an unscoped control caller using `agent.report {agent, state, provider_session}`. The filename stem must match the session ID, with a dated rollout prefix allowed for UUID session IDs. Stale, unmapped and rejected reports leave the path alone. It is cleared when the occupant leaves, the record is replaced or removed, or the provider session changes.
+The path is stored privately only when `pane.report` applies to the current occupant, the hook kind matches the occupant's registered kind, and the filename identifies the provider session already associated by an unscoped control caller using `agent.report {agent, state, provider_session}`. The filename stem must match the session ID, with a dated rollout prefix allowed for UUID session IDs. Stale, unmapped and rejected reports leave the path alone. It is cleared when the occupant leaves, the record is replaced or removed, or the provider session changes.
 
 ## Confinement, re-checked at every read
 
-**Not in release 2026.12.16.** The absolute `.jsonl` path is limited to 4 KiB, has no `..` component and must be under a configured root. Core expands `~/` from `HOME` and opens each directory relative to the preceding directory descriptor with `O_NOFOLLOW`, including the configured root. The file is opened read-only with `O_NOFOLLOW | O_NONBLOCK`. Descriptor metadata must identify a regular file owned by Core's effective uid and determines the bounded tail offset. A failure returns `available:false` without revealing the path.
+The absolute `.jsonl` path is limited to 4 KiB, has no `..` component and must be under a configured root. Core expands `~/` from `HOME` and opens each directory relative to the preceding directory descriptor with `O_NOFOLLOW`, including the configured root. The file is opened read-only with `O_NOFOLLOW | O_NONBLOCK`. Descriptor metadata must identify a regular file owned by Core's effective uid and determines the bounded tail offset. A failure returns `available:false` without revealing the path.
 
 Roots are manifest data: built in `~/.claude/projects` (claude) and `~/.codex/sessions` (codex); a user manifest may override them, is validated like other manifest fields (1 to 4 absolute or `~/` directories, no `..`, no control characters), and a change to `transcript` or `hooks.transcript_field` for an existing kind counts as an execution change (`exec_differs`), so loading it needs `approve` scope, as for launch and hook commands.
 
@@ -74,8 +74,8 @@ Only `thread.transcript` starts an export. Core admits two concurrent exports, c
 - The **raw or whole transcript**, or a way to page through it.
 - **Tool calls, tool results and thinking**, in any form.
 - A **caller-supplied path**, a path from `agent.report`, or a path from any non-hook source.
-- **Reads of ancestors, siblings, cousins and unrelated agents.** **Not in release 2026.12.16.**
-- **Not in release 2026.12.16.** If a resume changes the provider session ID, an unscoped control caller must update the association before the next hook can replace the path.
+- **Reads of ancestors, siblings, cousins and unrelated agents.**
+- If a resume changes the provider session ID, an unscoped control caller must update the association before the next hook can replace the path.
 - **Live tailing**, subscription or push of new messages: each call is one bounded read.
 - **Persisting the extracted text** anywhere (no thread entry, no event, no store); the path is not persisted either and does not survive a restart.
 - A **native adapter** reading the provider's session API.

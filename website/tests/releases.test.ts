@@ -166,6 +166,9 @@ describe('committed state table', () => {
       'v0.0.1-beta.1',
       'v0.0.1-beta.2',
       'v0.0.1-beta.3',
+      'v0.0.1-beta.4',
+      'v0.0.1-beta.5',
+      'v0.0.1-beta.6',
     ]);
   });
   const evidence = { url: 'https://github.com/seyal-org/seyal/releases/tag/v2027.01.10', checked: '2027-01-10' };
