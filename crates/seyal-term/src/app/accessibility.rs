@@ -488,7 +488,11 @@ pub(super) fn accessibility_tree(
                             + usize::from(field.text.ends_with('\n'));
                         let ids: Vec<NodeId> = (0..lines).map(|_| take()).collect();
                         let all = form.selected.then_some(0..field.text.len());
-                        super::a11y_text::describe(&mut node, field, all, &ids, &mut nodes);
+                        let selected = all.or_else(|| field.selection());
+                        let (text, caret) = (&field.text, field.caret());
+                        super::a11y_text::describe(
+                            &mut node, text, caret, selected, &ids, &mut nodes,
+                        );
                     }
                 }
                 nodes.push((id, node));

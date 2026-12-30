@@ -1280,7 +1280,7 @@ impl App {
             };
             format!("{}. {}{undo}", t.toast.title, t.toast.body)
         });
-        accessibility_tree(
+        let mut tree = accessibility_tree(
             ids,
             accessible_panes,
             &self.focused,
@@ -1363,7 +1363,9 @@ impl App {
                 panels: &panel_nodes,
                 tabs: &accessible_tabs,
             },
-        )
+        );
+        self.describe_editors(&mut tree);
+        tree
     }
     /// A frame whose approval text the renderer had to cut did not show the request in full:
     /// forget it, so it cannot be answered from that frame (the refusal text explains where to

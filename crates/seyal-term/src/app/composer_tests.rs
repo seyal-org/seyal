@@ -704,3 +704,51 @@ fn the_input_methods_candidates_sit_at_the_sheets_caret() {
         assert!(area[0] > f64::from(text[0]), "after the text");
     }
 }
+
+/// The node a screen reader is on, with its text runs' words.
+fn focused_node(app: &App) -> (accesskit::Node, String) {
+    let tree = app.accessible_tree(&mut Default::default(), &[], &app.geometry());
+    let node = |id| tree.nodes.iter().find(|(at, _)| *at == id).map(|n| &n.1);
+    let focus = node(tree.focus).expect("the focused node").clone();
+    let runs = focus
+        .children()
+        .iter()
+        .filter_map(|id| node(*id)?.value())
+        .collect::<String>();
+    (focus, runs)
+}
+
+#[test]
+fn a_screen_reader_is_in_the_box_and_the_sheets_message_with_their_caret() {
+    for view in [false, true] {
+        let mut app = app_with(view);
+        app.composer_text("first\nsecond");
+        send(
+            &mut app,
+            named(NamedKey::ArrowLeft),
+            ModifiersState::SHIFT,
+            None,
+            false,
+        );
+        let (node, runs) = focused_node(&app);
+        assert_eq!(node.role(), accesskit::Role::MultilineTextInput, "view={view}");
+        assert_eq!(node.value(), Some("first\nsecond"));
+        assert_eq!(node.label(), Some("Comment on line 2"));
+        assert_eq!(runs, "first\nsecond");
+        let selection = node.text_selection().expect("a selection");
+        assert_eq!(selection.anchor.character_index, 6);
+        assert_eq!(selection.focus.character_index, 5);
+        // On a button the keys, and the reader, have left the text.
+        send(&mut app, named(NamedKey::Tab), ModifiersState::empty(), None, false);
+        assert_ne!(focused_node(&app).0.role(), accesskit::Role::MultilineTextInput);
+        app.panels.review.comments = crate::app::panels::parse_comments(&json!({"comments":[
+            {"id":7,"file":"a.rs","line":2,"text":"t","state":"current"}]}));
+        app.open_send_sheet(&json!([{"agent":"fixer","run_id":"r1","cwd":REPO}]));
+        app.ime_commit("please".into());
+        let (node, runs) = focused_node(&app);
+        assert_eq!(node.role(), accesskit::Role::MultilineTextInput, "view={view}");
+        assert_eq!(node.label(), Some("Message (optional)"));
+        assert_eq!(runs, "please");
+        assert_eq!(node.text_selection().expect("a caret").focus.character_index, 6);
+    }
+}

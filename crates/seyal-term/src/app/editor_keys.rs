@@ -2,11 +2,20 @@
 //! a form's text field. It only reads which of them it is.
 
 use super::panels::review_composer::Control;
-use super::panels::review_sheet::Focus;
+use super::panels::review_sheet::{Focus, SheetHit};
+use super::accessibility::safe_text;
+use super::panels::review_composer::PLACEHOLDER;
+use super::panels::{CardHit, ReviewHit};
 use super::popover::form_ui;
 use super::scene::Rect;
+use accesskit::{Action, Node, NodeId, Role, TreeUpdate};
 use super::text_edit::Platform;
 use super::*;
+
+/// Node ids of the text runs of the comment box and of the sheet's message, clear of the
+/// review rows' ranges. A comment or message has fewer lines than the step between them.
+const A11Y_BOX_RUNS: u64 = 0x7D00_0000;
+const A11Y_SHEET_RUNS: u64 = 0x7D00_2000;
 
 impl App {
     /// The text editor that has the keys, by whether it takes more than one line.
@@ -91,5 +100,51 @@ impl App {
         };
         let by = [0.0, first as f32 * layout.line_height];
         Some(place(text, layout.caret_rect(caret, upstream), by))
+    }
+
+    /// Makes the rows that stand for the comment box's text and the sheet's message into text
+    /// inputs, with the caret and selection, and puts the reader on the one with the keys.
+    pub(super) fn describe_editors(&self, tree: &mut TreeUpdate) {
+        let keys = self.editor_multiline().is_some() && self.composer_focused();
+        let sheet = self.panels.review.sheet.as_ref().filter(|_| self.sheet_shown());
+        let mut runs = Vec::new();
+        for (id, node) in &mut tree.nodes {
+            let (label, placeholder, editor, focused, first) = match panels::review_node(id.0) {
+                Some(ReviewHit::Card(CardHit::Text)) => {
+                    let composer = self.panels.review.composer.as_ref();
+                    let Some(c) = composer.filter(|c| c.open) else {
+                        continue;
+                    };
+                    let error = c.error.as_ref();
+                    let label = error.map_or_else(|| c.title(), |e| format!("{}. Error. {e}", c.title()));
+                    let focused = keys && sheet.is_none();
+                    (label, PLACEHOLDER, &c.editor, focused, A11Y_BOX_RUNS)
+                }
+                Some(ReviewHit::Sheet(SheetHit::Message)) => {
+                    let Some(sheet) = sheet else { continue };
+                    let label = "Message (optional)".to_owned();
+                    (label, "", &sheet.message, keys, A11Y_SHEET_RUNS)
+                }
+                _ => continue,
+            };
+            let text = editor.text();
+            let mut input = Node::new(Role::MultilineTextInput);
+            input.set_label(safe_text(&label, 200));
+            let lines: Vec<String> = text.split('\n').map(|l| safe_text(l, usize::MAX)).collect();
+            input.set_value(lines.join("\n"));
+            if !placeholder.is_empty() {
+                input.set_placeholder(placeholder);
+            }
+            input.add_action(Action::Click);
+            if focused {
+                tree.focus = *id;
+                let count = text.split('\n').count() as u64;
+                let ids: Vec<NodeId> = (0..count).map(|i| NodeId(first + i)).collect();
+                let (caret, selected) = (editor.caret(), editor.selection());
+                a11y_text::describe(&mut input, text, caret, selected, &ids, &mut runs);
+            }
+            *node = input;
+        }
+        tree.nodes.append(&mut runs);
     }
 }

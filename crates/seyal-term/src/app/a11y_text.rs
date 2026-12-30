@@ -1,12 +1,11 @@
-//! The caret and selection of a form's focused text field, for assistive technology: one text
-//! run per line under the field, each with the length of its characters.
+//! The caret and selection of a focused text editor (a form field, the comment box, the sheet's
+//! message), for assistive technology: one text run per line under its node, each with the
+//! length of its characters.
 
 use std::ops::Range;
 
 use accesskit::{Node, NodeId, Role, TextPosition, TextSelection};
 use unicode_segmentation::UnicodeSegmentation;
-
-use super::form::Field;
 
 /// The longest text described this way; the field's value is spoken either way.
 const MAX_BYTES: usize = 4096;
@@ -47,17 +46,17 @@ fn position(lines: &[&str], ids: &[NodeId], at: usize) -> TextPosition {
     }
 }
 
-/// Puts `field`'s lines under `node` as text runs (with the ids `ids`) and marks its selection,
-/// `all` of it after Select All. A text that is shown to the reader changed (escaped characters)
+/// Puts the lines of `text` under `node` as text runs (with the ids `ids`) and marks the caret
+/// at byte `caret`, or the `selected` bytes it is at one end of. A text that is shown to the reader changed (escaped characters)
 /// or is very long is left as a value alone, since positions in it would be wrong.
 pub(super) fn describe(
     node: &mut Node,
-    field: &Field,
-    all: Option<Range<usize>>,
+    text: &str,
+    caret: usize,
+    selected: Option<Range<usize>>,
     ids: &[NodeId],
     nodes: &mut Vec<(NodeId, Node)>,
 ) {
-    let text = field.text.as_str();
     if text.len() > MAX_BYTES || super::text_safe::needs_clean(&text.replace('\n', "")) {
         return;
     }
@@ -75,8 +74,7 @@ pub(super) fn describe(
         nodes.push((*id, run));
     }
     node.set_children(ids.to_vec());
-    let caret = field.caret();
-    let (anchor, focus) = match all.or_else(|| field.selection()) {
+    let (anchor, focus) = match selected {
         Some(r) if r.start == caret => (r.end, r.start),
         Some(r) => (r.start, r.end),
         None => (caret, caret),
@@ -90,7 +88,12 @@ pub(super) fn describe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::form::Control;
+    use crate::app::form::{Control, Field};
+
+    fn say(node: &mut Node, field: &Field, ids: &[NodeId], nodes: &mut Vec<(NodeId, Node)>) {
+        let (caret, selected) = (field.caret(), field.selection());
+        describe(node, &field.text, caret, selected, ids, nodes);
+    }
 
     #[test]
     fn lines_become_runs_and_the_selection_counts_characters() {
@@ -107,7 +110,7 @@ mod tests {
         let ids = [NodeId(1), NodeId(2), NodeId(3)];
         let mut node = Node::new(Role::TextInput);
         let mut nodes = Vec::new();
-        describe(&mut node, &field, None, &ids, &mut nodes);
+        say(&mut node, &field, &ids, &mut nodes);
         assert_eq!(nodes.len(), 3);
         assert_eq!(nodes[0].1.character_lengths(), &[1, 2, 1]);
         assert_eq!(nodes[1].1.character_lengths(), &[11, 1, 1]);
@@ -119,7 +122,7 @@ mod tests {
         // A text the reader hears escaped keeps only its value.
         field.text = "a\u{202e}b".into();
         let mut node = Node::new(Role::TextInput);
-        describe(&mut node, &field, None, &ids[..1], &mut nodes);
+        say(&mut node, &field, &ids[..1], &mut nodes);
         assert!(node.text_selection().is_none());
     }
 }
