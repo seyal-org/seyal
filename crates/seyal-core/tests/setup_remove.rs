@@ -305,8 +305,11 @@ cd '{}'
 case "$1" in
   servers) cat registered 2>/dev/null || : ;;
   add)
+    echo add >> add-calls || exit 8
     if [ '{}' = user_config ]; then
-      printf '{{"servers":{{"%s":{{"command":"%s","args":[]}}}}}}' "$2" "$3" > '{}'
+      target='{}'
+      if [ -f hide-config ]; then target=parked-config; fi
+      printf '{{"servers":{{"%s":{{"command":"%s","args":[]}}}}}}' "$2" "$3" > "$target" || exit 8
       printf 'User servers:\n  %s (local)\n' "$2" > registered
     else
       printf '%s: connected, 29 tools (codemode, global)\n  %s\n' "$2" "$3" > registered
@@ -356,6 +359,30 @@ esac
             unregister_in(&manifest, "zeta", true, false).0,
             Removal::Removed
         );
+
+        if mode == "user_config" {
+            // The add finishes and appears in the list, but verification cannot see its
+            // user config. Retrying after the config is visible must not adopt the entry.
+            stand.flag("hide-config");
+            let result = register();
+            assert!(
+                matches!(result, Outcome::Failed(ref why) if why.contains("could not save its ownership receipt")),
+                "{result:?}"
+            );
+            std::fs::rename(stand.dir.join("parked-config"), &config).unwrap();
+            stand.unflag("hide-config");
+            let adds = std::fs::read_to_string(stand.dir.join("add-calls")).unwrap();
+            assert_eq!(register(), Outcome::AlreadyRegistered);
+            assert_eq!(
+                std::fs::read_to_string(stand.dir.join("add-calls")).unwrap(),
+                adds
+            );
+            assert_eq!(remove(), Removal::OtherInstall);
+            assert_eq!(
+                unregister_in(&manifest, "zeta", true, false).0,
+                Removal::Removed
+            );
+        }
     }
 }
 

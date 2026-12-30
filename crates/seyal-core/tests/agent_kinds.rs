@@ -1244,6 +1244,31 @@ fn recorded_mcp_listings_make_registration_idempotent() {
         let recipe = manifest.kinds.get_mut(kind).unwrap();
         let list = recipe.mcp_list.join(" ");
         let add = recipe.mcp_add.join(" ").replace("{name}", NAME);
+        let write_config = if let Some(seyal_core::agents::manifest::McpOwnership::UserConfig {
+            home_override,
+            home_directory,
+            file,
+            servers,
+        }) = &mut recipe.mcp_ownership
+        {
+            // Keep the recorded config shape and location under the isolated test HOME.
+            // An inherited CLI-specific HOME must never redirect the verification.
+            *home_override = "SEYAL_TEST_UNUSED_MCP_HOME".into();
+            assert!(std::env::var_os(home_override.as_str()).is_none());
+            let config_dir = common::root().join("h").join(home_directory);
+            std::fs::create_dir_all(&config_dir).unwrap();
+            std::fs::write(
+                dir.join("config"),
+                json!({(servers.as_str()): {NAME: {"command": "/bin/sh", "args": []}}}).to_string(),
+            )
+            .unwrap();
+            format!(
+                "cp config '{}' || exit 8; ",
+                config_dir.join(file).display()
+            )
+        } else {
+            String::new()
+        };
         std::fs::write(dir.join("recorded"), render(NAME)).unwrap();
         // A different registration exists before setup, and the same name preceded by a word
         // is unrelated descriptive output. Neither should suppress the actual add.
@@ -1256,7 +1281,7 @@ fn recorded_mcp_listings_make_registration_idempotent() {
         )
         .unwrap();
         std::fs::write(&program, format!(
-            "#!/bin/sh\ncd -- '{dir}' || exit 9\ncase \"$*\" in\n  '{list}') if [ -f added ]; then cat recorded; else cat before; fi;;\n  '{add} /bin/sh') echo once >> added;;\n  *) exit 2;;\nesac\n",
+            "#!/bin/sh\ncd -- '{dir}' || exit 9\ncase \"$*\" in\n  '{list}') if [ -f added ]; then cat recorded; else cat before; fi;;\n  '{add} /bin/sh') {write_config}echo once >> added;;\n  *) exit 2;;\nesac\n",
             dir = dir.display(),
         )).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();

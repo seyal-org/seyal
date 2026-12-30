@@ -675,3 +675,56 @@ exec sleep 30
     ok(&r, "agent.close", json!({"agent":agent,"confirm":true}));
     common::remove_own(files).unwrap();
 }
+
+#[test]
+fn another_kinds_hook_cannot_report_for_an_identified_pane() {
+    let rt = Runtime::new();
+    let started = rt
+        .call(
+            "agent.start",
+            json!({
+                "name":"outer","kind":"claude","placement":"tab","argv":["/bin/sleep","20"]
+            }),
+        )
+        .unwrap();
+    let result = rt
+        .call(
+            "pane.report",
+            json!({
+                "pane":started["pane"],"hook":{"kind":"gemini","event":"AfterAgent"}
+            }),
+        )
+        .unwrap();
+    assert_eq!(result["ignored_reason"], "hook_kind_mismatch", "{result}");
+    let view = rt.call("agent.get", json!({"agent":"outer"})).unwrap();
+    assert!(view["report"].is_null(), "{view}");
+    assert_eq!(
+        view["diagnostics"]["ignored_reports"]["hook_kind_mismatch"],
+        1
+    );
+    rt.call("session.close", json!({"session":started["session"]}))
+        .unwrap();
+
+    let workspace = rt
+        .call("workspace.create", json!({"name":"unidentified"}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({
+                "workspace":workspace["workspace"],"argv":["/bin/sleep","20"]
+            }),
+        )
+        .unwrap();
+    let result = rt
+        .call(
+            "pane.report",
+            json!({
+                "pane":tab["pane"],"hook":{"kind":"gemini","event":"AfterAgent"}
+            }),
+        )
+        .unwrap();
+    assert_eq!(result["applied"], true, "{result}");
+    rt.call("session.close", json!({"session":tab["session"]}))
+        .unwrap();
+}

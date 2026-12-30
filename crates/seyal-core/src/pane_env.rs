@@ -57,10 +57,6 @@ pub(crate) enum PaneRef<'a> {
     Resume,
 }
 
-pub(crate) fn hook_kind_mismatch(agent_kind: &str, hook_kind: &str) -> bool {
-    !matches!(agent_kind, "reported" | crate::agents::manifest::GENERIC) && agent_kind != hook_kind
-}
-
 /// The name of the agent on `session`, else a free one for its pane; and whether it exists.
 pub(crate) fn pane_agent(
     agents: &std::collections::HashMap<String, crate::agent::Agent>,
@@ -647,13 +643,19 @@ impl Runtime {
                 self.note_ignored_hook(&a.pane, &session, "client_ancestry_guard");
                 return Ok(json!({"applied":false,"ignored_reason":"client_ancestry_guard"}));
             }
-            let (profile, marker) = self
+            let (profile, marker, hook_kinds) = self
                 .x_inner(|i| {
                     i.manifest
                         .active
                         .kind(&h.kind)
                         .and_then(|k| k.hooks.clone())
-                        .map(|profile| (profile, i.manifest.active_marker.clone()))
+                        .map(|profile| {
+                            (
+                                profile,
+                                i.manifest.active_marker.clone(),
+                                i.manifest.active.manifest.hook_profile_kinds(),
+                            )
+                        })
                 })
                 .ok_or_else(|| {
                     if h.revision.is_some() {
@@ -690,7 +692,8 @@ impl Runtime {
             let kind_mismatch = self.agents.locked().values().any(|agent| {
                 agent.session == session
                     && agent.pane.as_deref() == Some(a.pane.as_str())
-                    && hook_kind_mismatch(&agent.kind, &h.kind)
+                    && agent.kind != h.kind
+                    && hook_kinds.contains(&agent.kind)
             });
             if kind_mismatch {
                 self.note_ignored_hook(&a.pane, &session, "hook_kind_mismatch");
@@ -943,13 +946,16 @@ mod report_race_tests {
     use super::*;
 
     #[test]
-    fn another_kinds_hook_cannot_report_for_an_identified_pane() {
+    fn a_custom_wrapper_without_hooks_accepts_its_clis_hook() {
         let rt = Runtime::new();
+        let manifest = json!({"version":1,"kinds":{"wrapper":{"command":["wrapper"]}}});
+        rt.call("agent.manifest_load", json!({"json":manifest.to_string()}))
+            .unwrap();
         let started = rt
             .call(
                 "agent.start",
                 json!({
-                    "name":"outer","kind":"claude","placement":"tab","argv":["/bin/sleep","20"]
+                    "name":"wrapper","kind":"wrapper","placement":"tab","argv":["/bin/sleep","20"]
                 }),
             )
             .unwrap();
@@ -961,38 +967,9 @@ mod report_race_tests {
                 }),
             )
             .unwrap();
-        assert_eq!(result["ignored_reason"], "hook_kind_mismatch", "{result}");
-        let view = rt.call("agent.get", json!({"agent":"outer"})).unwrap();
-        assert!(view["report"].is_null(), "{view}");
-        assert_eq!(
-            view["diagnostics"]["ignored_reports"]["hook_kind_mismatch"],
-            1
-        );
         rt.call("session.close", json!({"session":started["session"]}))
             .unwrap();
-
-        let workspace = rt
-            .call("workspace.create", json!({"name":"unidentified"}))
-            .unwrap();
-        let tab = rt
-            .call(
-                "tab.create",
-                json!({
-                    "workspace":workspace["workspace"],"argv":["/bin/sleep","20"]
-                }),
-            )
-            .unwrap();
-        let result = rt
-            .call(
-                "pane.report",
-                json!({
-                    "pane":tab["pane"],"hook":{"kind":"gemini","event":"AfterAgent"}
-                }),
-            )
-            .unwrap();
         assert_eq!(result["applied"], true, "{result}");
-        rt.call("session.close", json!({"session":tab["session"]}))
-            .unwrap();
     }
 
     #[test]

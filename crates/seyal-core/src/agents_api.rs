@@ -594,8 +594,13 @@ impl Runtime {
             guard.screen = screen;
             guard.screen_gen = snap.generation;
             guard.recognized = true;
-            guard.cancel_baseline =
-                approval_release::cancellation_sample(self, &ag.kind, &snap, foreground, false);
+            guard.cancel_baseline = approval_release::cancellation_sample(
+                self,
+                &ag.kind,
+                &snap.screen,
+                foreground,
+                false,
+            );
             ag.approval_guard = Some(guard);
             approval_guard = Some(guard);
             evidence.approval_guard = Some(guard);
@@ -645,24 +650,30 @@ impl Runtime {
                     lim,
                 )
         });
-        let native_cancel = approval_guard.is_some_and(|guard| {
-            approval_release::native_approval_cancelled(
-                self,
-                &ag.kind,
-                &session,
-                guard,
-                &snap,
-                generation,
-                live_observed,
-            )
-        });
+        let approval_screen = approval_release::ApprovalScreen {
+            screen: &snap.screen,
+            generation: snap.generation,
+            output_at: snap.output_at,
+        };
+        let native_cancel = !snap.output_ended
+            && approval_guard.is_some_and(|guard| {
+                approval_release::native_approval_cancelled(
+                    self,
+                    &ag.kind,
+                    session.pids().1,
+                    guard,
+                    &approval_screen,
+                    generation,
+                    live_observed,
+                )
+            });
         let pane_terminal = live_observed == State::Idle
             && !snap.output_ended
             && approval_guard.is_some_and(|guard| {
                 approval_release::pane_approval_finished(
                     guard,
                     report.as_ref(),
-                    &snap,
+                    &approval_screen,
                     generation,
                     now,
                     lim,
@@ -893,6 +904,12 @@ impl Runtime {
                 && (pane_token_session.as_deref() == Some(*session)
                     || crate::access::acts_for_person(&crate::access::current()))
         });
+        // Read hook ownership before locking the agent registry because the pane's kind may
+        // change between intake and commit.
+        let hook_kinds = occupant
+            .as_ref()
+            .and_then(|(_, _, _, identity)| identity.as_ref())
+            .map(|_| self.x_inner(|i| i.manifest.active.manifest.hook_profile_kinds()));
         let mut ag = self.agents.locked();
         let x = if let Some((pane, session, created, _)) = &occupant {
             // A pane report may have resolved its provisional label just before an explicit
@@ -928,7 +945,10 @@ impl Runtime {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
         }
         if let Some((_, _, _, Some(identity))) = &occupant
-            && crate::pane_env::hook_kind_mismatch(&x.kind, &identity.kind)
+            && x.kind != identity.kind
+            && hook_kinds
+                .as_ref()
+                .is_some_and(|kinds| kinds.contains(&x.kind))
         {
             return Ok(json!({"applied":false,"ignored_reason":"hook_kind_mismatch"}));
         }

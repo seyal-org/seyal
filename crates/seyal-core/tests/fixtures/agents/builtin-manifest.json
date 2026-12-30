@@ -150,7 +150,9 @@
    "models": [],
    "order": 5,
    "permissions": [],
-   "process_names": [],
+   "process_names": [
+    "amp"
+   ],
    "queue": false,
    "resume": [
     "amp",
@@ -3152,7 +3154,9 @@
    "models": [],
    "order": 7,
    "permissions": [],
-   "process_names": [],
+   "process_names": [
+    "droid"
+   ],
    "queue": false,
    "resume": [
     "droid",
@@ -4650,6 +4654,13 @@
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
+   "hook_native_relaunch": {
+    "child_args": [
+     "serve",
+     "--stdio"
+    ],
+    "parent_arg": "--standalone"
+   },
    "hooks": {
     "events": [
      {
@@ -4757,7 +4768,9 @@
    "order": 4,
    "permissions": [],
    "private_server_flag": "--standalone",
-   "process_names": [],
+   "process_names": [
+    "opencode"
+   ],
    "queue": false,
    "resume": [
     "opencode",

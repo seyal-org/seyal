@@ -569,9 +569,17 @@ mod tests {
 
     #[test]
     fn a_native_nested_agent_is_detected_on_either_side_of_the_tool_shell() {
-        let manifest = Manifest::builtin();
+        let mut manifest = Manifest::builtin();
+        let peer = "peer-fixture";
+        manifest.kinds.insert(
+            peer.into(),
+            crate::agents::manifest::KindManifest {
+                process_names: vec![peer.into()],
+                ..Default::default()
+            },
+        );
         for other in ["amp", "droid", "opencode"] {
-            for (inner, outer) in [("claude", other), (other, "claude")] {
+            for (inner, outer) in [(peer, other), (other, peer)] {
                 let mut chain = AgentChain::default();
                 let identify =
                     |exe| crate::agents::identify::kind_of(&manifest, exe, || None, None);

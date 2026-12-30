@@ -613,7 +613,9 @@ pub struct McpRemoveConfig {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
 pub enum McpOwnership {
-    IndentedCommand { scope_suffix: String },
+    IndentedCommand {
+        scope_suffix: String,
+    },
     UserConfig {
         home_override: String,
         home_directory: String,
@@ -650,6 +652,16 @@ impl Manifest {
         static BUILTIN: std::sync::LazyLock<Manifest> =
             std::sync::LazyLock::new(super::profile::bundled);
         BUILTIN.clone()
+    }
+
+    /// Snapshot the kinds that own their hook intake. Wrappers without hooks may use
+    /// the provider's hook profile.
+    pub(crate) fn hook_profile_kinds(&self) -> std::collections::HashSet<String> {
+        self.kinds
+            .iter()
+            .filter(|(_, kind)| kind.hooks.is_some())
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// The input profile for `kind`: its own over the shared one over the built-in defaults.
@@ -1027,11 +1039,17 @@ impl Manifest {
                 }
                 if let Some(count) = &rule.footer_count {
                     if rule.state != "blocked" || usize::from(count.offset) + 1 >= rule.tail {
-                        return Err(format!("{k}/{}: footer_count must be within a blocked rule's tail", rule.id));
+                        return Err(format!(
+                            "{k}/{}: footer_count must be within a blocked rule's tail",
+                            rule.id
+                        ));
                     }
                     for part in [&count.menu_footer, &count.prefix, &count.suffix] {
                         if part.is_empty() || part.trim() != part {
-                            return Err(format!("{k}/{}: footer_count strings must be nonempty and trimmed", rule.id));
+                            return Err(format!(
+                                "{k}/{}: footer_count strings must be nonempty and trimmed",
+                                rule.id
+                            ));
                         }
                         s(part, "footer count")?;
                     }
@@ -1402,9 +1420,10 @@ fn rule_hits(rule: &Rule, tail: (&str, &str, &str), last: Option<&str>) -> bool 
             count.is_some_and(|count| {
                 count.bytes().all(|byte| byte.is_ascii_digit())
                     && count.parse::<u32>().is_ok_and(|n| n > 0)
-            }) && rows.next().is_some_and(|line| line.contains(&spec.menu_footer.to_lowercase()))
+            }) && rows
+                .next()
+                .is_some_and(|line| line.contains(&spec.menu_footer.to_lowercase()))
         })
-
 }
 
 /// `text` with each run of whitespace made one space: spaces inside a row stay, so a marker
