@@ -294,6 +294,8 @@ pub(in crate::app) fn shown_path(state: &PanelsState) -> Option<String> {
     orphan(state)
         .cloned()
         .or_else(|| state.selected_file().map(|f| f.path.clone()))
+        // With nothing changed, the first file that has comments.
+        .or_else(|| files(state).into_iter().next().map(|f| f.path))
 }
 
 fn diff_part(lines: &[(DiffKind, String)], split: bool) -> Vec<Row> {
@@ -370,6 +372,9 @@ pub(in crate::app) fn rows(state: &PanelsState, split: bool, width: f32) -> Vec<
         }
     }
     let mut out = Vec::new();
+    if state.changes.files.is_empty() && state.review.show_since {
+        out.push(Row::Note("Nothing changed since you sent"));
+    }
     if !loose.is_empty() {
         out.push(Row::Note("Not on a line of this diff"));
         for c in loose {

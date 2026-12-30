@@ -304,8 +304,7 @@ pub(super) fn since(
     rect[2] + 6.0
 }
 
-/// The button that opens the wide view, and the hint that comments are written with `+`.
-/// Returns the width taken left of the keycap.
+/// The button that opens the wide view. Returns the width it takes left of the keycap.
 pub(super) fn head(
     scene: &mut UiScene,
     layout: &RightLayout,
@@ -318,24 +317,34 @@ pub(super) fn head(
     }
     let button = review::expand_button(layout.body);
     small_button(scene, button, "Wide", false, pointer, colors);
-    let used =
-        layout.body[0] + layout.body[2] - 8.0 - kit::keycap_width(review::OPEN_CAP) - button[0]
-            + 6.0;
-    let hint = "+ to comment";
-    let width = kit::text_width(hint, 11.0) + 6.0;
-    // Only until the first comment, and never where the path would be squeezed out.
-    if state.review.comments.is_empty() && !state.review.off && layout.body[2] > 340.0 {
-        text(
-            scene,
-            [button[0] - width - 6.0, layout.body[1] + 4.0, width, 20.0],
-            hint,
-            11.0,
-            t3(colors),
-            TextStyle::default(),
-        );
-        return used + width + 6.0;
+    layout.body[0] + layout.body[2] - 8.0 - kit::keycap_width(review::OPEN_CAP) - button[0] + 6.0
+}
+
+/// How to comment, under the diff, until there is a comment.
+pub(super) fn hint(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    state: &PanelsState,
+    tray: Rect,
+    colors: ChromeColors,
+) {
+    let under = tray[1] + tray[3];
+    if !state.review_here()
+        || !state.review.comments.is_empty()
+        || state.review.off
+        || state.review.tree.is_empty()
+        || under + 20.0 > layout.body[1] + layout.body[3]
+    {
+        return;
     }
-    used
+    text(
+        scene,
+        [tray[0] + 10.0, under + 4.0, tray[2] - 20.0, 16.0],
+        "Point at a line and click + to comment",
+        11.0,
+        t3(colors),
+        TextStyle::default(),
+    );
 }
 
 /// The footer strip: counts or the last outcome, then Comments and Send….

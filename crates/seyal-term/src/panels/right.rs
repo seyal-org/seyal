@@ -1093,6 +1093,7 @@ fn draw_diff(
         );
         return;
     }
+    review_draw::hint(scene, layout, state, tray, colors);
     let marks = review_draw::Rows::new(state, &lines);
     for (i, (kind, line)) in lines.iter().skip(state.diff_first).take(rows).enumerate() {
         let r = [

@@ -524,6 +524,18 @@ fn each_state_of_the_view_says_what_it_is() {
 }
 
 #[test]
+fn with_nothing_changed_since_the_send_the_view_says_so_above_the_comments() {
+    let mut app = view_app();
+    app.panels.review.show_since = true;
+    app.panels.changes.files.clear();
+    app.panels.changes.diff.clear();
+    assert_eq!(view::shown_path(&app.panels).as_deref(), Some("a.rs"));
+    let rows = view_rows(&app);
+    assert_eq!(rows[0], Row::Note("Nothing changed since you sent"));
+    assert!(rows.contains(&Row::Head(7)));
+}
+
+#[test]
 fn a_screen_reader_meets_the_header_files_sides_and_comments() {
     let mut app = view_app();
     letter(&mut app, "u");
