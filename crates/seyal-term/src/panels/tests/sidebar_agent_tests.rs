@@ -710,3 +710,27 @@ fn a_tab_is_spoken_with_its_full_background_wording_and_count() {
     // The short tag is for the visible pill only.
     assert_eq!(Status::Background(Some(3)).tag(), "Background");
 }
+
+#[test]
+fn the_agent_in_the_focused_pane_is_the_one_marked_in_the_list() {
+    let mut state = agents_across_tabs();
+    let marked = |state: &PanelsState| -> Vec<String> {
+        state
+            .activity
+            .agents
+            .iter()
+            .filter(|a| state.agent_is_in_focused_pane(a))
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    assert!(marked(&state).is_empty(), "no pane has focus");
+    let mut rows = state.rows.clone();
+    rows[2].focused = true;
+    state.replace_pane_rows(rows);
+    assert_eq!(marked(&state), ["codex-3333"]);
+    let mut rows = state.rows.clone();
+    rows[2].focused = false;
+    rows[1].focused = true;
+    state.replace_pane_rows(rows);
+    assert_eq!(marked(&state), ["claude-2222"], "focus moves the mark");
+}

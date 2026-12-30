@@ -285,6 +285,18 @@ struct ClosedPane {
     before: Tab,
     after: Tab,
     expires: Instant,
+    /// Set when the whole tab was closed: one entry per pane shares it, so one reopen brings the
+    /// tab back with all of them.
+    tab_info: Option<ClosedTab>,
+}
+
+/// Where a closed tab sat, and what is left of it when it stayed as the workspace's empty tab.
+#[derive(Clone)]
+struct ClosedTab {
+    workspace: String,
+    index: usize,
+    /// `Some` when the tab stayed behind empty (`mux.last_tab_behavior`): reopening fills it again.
+    kept_empty: Option<Tab>,
 }
 const MAX_UNDO_CLOSED: usize = 16;
 

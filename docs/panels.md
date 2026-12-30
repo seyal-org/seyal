@@ -60,7 +60,7 @@ window side; both have tests).
   never other empty ones, and never the last workspace. Other unrestricted callers (CLI, MCP) get the
   same behaviour by passing the parameter; callers limited to panes or sessions, and pane tokens,
   may not pass it (denied); without it an empty tab stays. A workspace closed this
-  way cannot be reopened: the toast says so and `pane.reopen` does not bring it back. Closing the
+  way cannot be reopened (a closed tab can): the toast says so and `pane.reopen` does not bring it back. Closing the
   last pane anywhere closes the window. `tab.close` keeps following `mux.last_tab_behavior`.
 - **Sidebar depth and placement.** Press Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and search for
   **Sidebar: Tabs Only** or **Sidebar: Tabs and Panes**, and **Tabs: In the Sidebar** or **Tabs: In the

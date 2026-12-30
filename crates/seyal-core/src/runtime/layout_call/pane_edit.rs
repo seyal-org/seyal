@@ -521,6 +521,7 @@ impl Runtime {
                                 before,
                                 after,
                                 expires: Instant::now() + Duration::from_secs(retention),
+                                tab_info: None,
                             }),
                         closed_workspace,
                         workspace_tabs,
@@ -578,22 +579,27 @@ impl Runtime {
             "pane.reopen" => {
                 self.expire_closed();
                 // Entries whose tab is gone can never be restored: drop them (and their kept
-                // sessions) instead of letting them block the older ones.
+                // sessions) instead of letting them block the older ones. A closed tab's entries
+                // carry their own tab and need none.
                 let closed = loop {
                     let Some(entry) = self.undo_closed.locked().pop_back() else {
                         return Err(err("not_found", "no closed pane is available to reopen"));
                     };
-                    let tab_exists = self
-                        .model
-                        .locked()
-                        .workspaces
-                        .iter()
-                        .any(|w| w.tabs.iter().any(|t| t.id == entry.tab));
+                    let tab_exists = entry.tab_info.is_some()
+                        || self
+                            .model
+                            .locked()
+                            .workspaces
+                            .iter()
+                            .any(|w| w.tabs.iter().any(|t| t.id == entry.tab));
                     if tab_exists {
                         break entry;
                     }
                     self.end_session(&entry.pane.session);
                 };
+                if closed.tab_info.is_some() {
+                    return self.reopen_tab(closed).map(Flow::Settled);
+                }
                 let sessions = self.sessions.locked();
                 if !sessions.contains_key(&closed.pane.session) {
                     drop(sessions);

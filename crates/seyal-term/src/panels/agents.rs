@@ -519,6 +519,14 @@ impl PanelsState {
             .and_then(Self::agent_status)
     }
 
+    /// Whether `agent` runs in the pane that has focus.
+    pub(in crate::app) fn agent_is_in_focused_pane(&self, agent: &AgentNode) -> bool {
+        let Some(place) = agent.place.as_ref() else {
+            return false;
+        };
+        self.focused_row().is_some_and(|row| row.pane == place.pane)
+    }
+
     /// What the agent says its state is: the chip's word and status.
     pub(in crate::app) fn agent_status(agent: &AgentNode) -> Option<Status> {
         Self::dot_status(agent.dot)
@@ -877,7 +885,18 @@ fn draw_row(
     use crate::app::tokens;
     let [x, y, w, h] = rect;
     let hovered = contains(rect, pointer);
-    if hovered {
+    let Some(agent) = state.activity.agents.get(item.0) else {
+        return;
+    };
+    // The agent in the focused pane sits in the raised card the selected tab uses, so the list
+    // says which agent the pane in view is.
+    if state.agent_is_in_focused_pane(agent) {
+        scene.shape(tokens::raised_shape(
+            rect,
+            colors.metrics.radius,
+            colors.dark,
+        ));
+    } else if hovered {
         shape(
             scene,
             rect,
@@ -887,9 +906,6 @@ fn draw_row(
         );
     }
     let t2 = tokens::text_secondary(colors.dark);
-    let Some(agent) = state.activity.agents.get(item.0) else {
-        return;
-    };
     let title = labels.get(item.0).cloned().unwrap_or_default();
     let detail = state.agent_detail(agent);
     let path = state.agent_path(agent);

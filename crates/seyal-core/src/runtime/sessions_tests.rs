@@ -742,3 +742,99 @@ fn a_start_whose_pane_is_refused_publishes_no_session_and_ends_its_program() {
     }
     let _ = rt.shutdown(Duration::from_secs(1));
 }
+
+#[test]
+fn a_closed_tab_comes_back_whole_with_the_pane_reopen_action() {
+    let rt = Runtime::new();
+    let first = rt
+        .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": "w1", "name": "gone", "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap();
+    let tab_id = tab["tab"].as_str().unwrap().to_string();
+    let session = tab["session"].as_str().unwrap().to_string();
+    let pane = tab["pane"].as_str().unwrap().to_string();
+    let tabs = |rt: &Runtime| {
+        rt.model
+            .locked()
+            .workspaces
+            .iter()
+            .flat_map(|w| w.tabs.iter().map(|t| t.id.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert!(tabs(&rt).contains(&tab_id));
+
+    rt.call("tab.close", json!({"tab": tab_id, "confirm": true}))
+        .unwrap();
+    assert!(!tabs(&rt).contains(&tab_id));
+    assert!(
+        rt.session(&session).is_some(),
+        "the closed tab's shell is kept for the undo window"
+    );
+
+    let back = rt.call("pane.reopen", json!({})).unwrap();
+    assert_eq!(back["tab"], tab_id.as_str());
+    assert!(tabs(&rt).contains(&tab_id));
+    assert!(rt.model.locked().panes.iter().any(|p| p.id == pane));
+    assert!(rt.undo_closed.locked().is_empty());
+    assert!(rt.session(first["session"].as_str().unwrap()).is_some());
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn a_closed_tab_ends_when_the_undo_window_is_off() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key": "mux.undo_close_secs", "value": 0}),
+    )
+    .unwrap();
+    rt.call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": "w1", "name": "gone", "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap();
+    let session = tab["session"].as_str().unwrap().to_string();
+    rt.call(
+        "tab.close",
+        json!({"tab": tab["tab"], "confirm": true}),
+    )
+    .unwrap();
+    assert!(rt.undo_closed.locked().is_empty());
+    assert!(rt.call("pane.reopen", json!({})).is_err());
+    assert!(!rt.sessions.locked().contains_key(&session));
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn closing_the_only_pane_of_a_tab_and_the_emptied_tab_can_be_reopened() {
+    let rt = Runtime::new();
+    rt.call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": "w1", "name": "solo", "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap();
+    rt.call(
+        "pane.close",
+        json!({"pane": tab["pane"], "confirm": true}),
+    )
+    .unwrap();
+    // The window removes a tab that closing left empty.
+    rt.call("tab.close", json!({"tab": tab["tab"], "confirm": true}))
+        .unwrap();
+    let back = rt.call("pane.reopen", json!({})).unwrap();
+    assert_eq!(back["pane"], tab["pane"]);
+    assert_eq!(back["tab"], tab["tab"]);
+    assert!(rt.model.locked().panes.iter().any(|p| p.id == tab["pane"]));
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
