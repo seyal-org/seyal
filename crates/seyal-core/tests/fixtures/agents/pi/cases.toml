@@ -67,9 +67,69 @@ file = "empty-other120.cells.json"
 origin = "stub-model"
 styled = true
 
+[[case]]
+state = "idle"
+file = "832-edit-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-create-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-command-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-read-outside-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-fetch-shell-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-mcp-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-edit-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-create-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-command-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-read-outside-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-fetch-shell-48.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "832-mcp-48.txt"
+origin = "stub-model"
+
 [limits.approval]
 status = "none"
-reason = "The stock bash tool ran the recorded local command directly. Pi extensions can add their own approval UI."
+reason = "Pi 1.12.0 completed edit, write, bash, an outside-workspace read, a loopback fetch via bash, and a configured MCP call without a tool confirmation at 80 and 48 columns. Pi extensions can add confirmation UI. See 832-no-approval.json and the v1.12.0 security documentation."
 
 [limits.done]
 status = "partial"
@@ -93,7 +153,7 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 
 [actions.answer]
 status = "none"
-reason = "The stock bash tool did not present an approval prompt."
+reason = "The stock tools and configured MCP call completed without a permission prompt. Project trust is a separate startup decision. See 832-no-approval.json."
 
 [actions.handover]
 status = "tested"

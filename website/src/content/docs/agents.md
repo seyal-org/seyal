@@ -24,7 +24,7 @@ When one agent is ready for a second opinion, [hand off a review](/agents/coordi
 | How you use Seyal | Agents |
 | --- | --- |
 | Built-in screen rules | Claude Code, Codex and OpenCode |
-| Built-in launch commands on the development branch | Amp, Claude Code, Codex, Droid, Gemini CLI, GitHub Copilot CLI, [IBM Bob Shell](/agents/integrations/#ibm-bob-shell), OpenCode and Pi |
+| Built-in launch commands on the development branch | Amp, Antigravity CLI (`agy`), Claude Code, Codex, Droid, Gemini CLI, GitHub Copilot CLI, [IBM Bob Shell](/agents/integrations/#ibm-bob-shell), OpenCode and Pi |
 | Optional hooks and automatic MCP registration | Claude Code and Codex |
 
 Discovery checks whether Seyal can find the program. Sign-in, screen recognition, hooks and structured execution need separate checks. See [agent integrations](/agents/integrations/) for their limits. To keep a profile out of the picker, set `hide_presets = true` under `[launch]` in its local profile.

@@ -1,0 +1,10 @@
+{
+  "session_id": "<ID>",
+  "transcript_path": "<HOME>/.factory/sessions/<WORKSPACE>/<ID>.jsonl",
+  "cwd": "<HOME>/work",
+  "permission_mode": "auto-low",
+  "hook_event_name": "UserPromptSubmit",
+  "message_id": "<ID>",
+  "prompt": "Reply briefly.",
+  "has_images": false
+}

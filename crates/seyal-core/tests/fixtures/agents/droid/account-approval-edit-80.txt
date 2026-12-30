@@ -1,0 +1,24 @@
+│        8   # Adds 1 to the input.                                            │
+│   7    9   def helper_1(x):                                                  │
+│   8   10       return x + 1                                                  │
+│   9   11                                                                     │
+│       12   # Adds 2 to the input.                                            │
+│  10   13   def helper_2(x):                                                  │
+│  11   14       return x + 2                                                  │
+│  12   15                                                                     │
+│       16   # Adds 3 to the input.                                            │
+│  13   17   def helper_3(x):                                                  │
+│  14   18       return x + 3                                                  │
+│  15   19                                                                     │
+│       20   # Adds 4 to the input.                                            │
+│  16   21   def helper_4(x):                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+... 61 more lines, press Ctrl+O to expand
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│  Yes, allow                                                                  │
+│  Yes, and always allow low impact commands (file edits and read-only         │
+│commands)                                                                     │
+│  No, cancel                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+  ↑↓ navigate   Enter select   Esc cancel   Ctrl+O expand diff   Alt/Option+E

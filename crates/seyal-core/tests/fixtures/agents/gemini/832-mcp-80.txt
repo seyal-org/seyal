@@ -1,0 +1,22 @@
+4. Be specific for the best results
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > G-MCP
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Action Required                                                              │
+│                                                                              │
+│ ?  sample (fixture MCP Server) sample (fixture MCP Server)                   │
+│                                                                              │
+│ MCP Server: fixture                                                          │
+│ Tool: sample                                                                 │
+│                                                                              │
+│ MCP Tool Details:                                                            │
+│ (press Ctrl+O to expand MCP tool details)                                    │
+│ Allow execution of MCP tool "sample" from server "fixture"?                  │
+│                                                                              │
+│ ● 1. Allow once                                                              │
+│   2. Allow tool for this session                                             │
+│   3. Allow all server tools for this session                                 │
+│   4. No, suggest changes (esc)                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯

@@ -1,0 +1,122 @@
+recorded_with = "amp 0.0.1798646444-g22e454"
+
+[[case]]
+state = "input"
+file = "sign-in-80.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "sign-in-120.txt"
+origin = "no-account"
+
+[[case]]
+state = "approval"
+file = "account-approval-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-create-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-create-48.txt"
+origin = "account"
+
+[[case]]
+state = "unknown"
+file = "account-approval-edit-48.txt"
+origin = "account"
+
+[[case]]
+state = "unknown"
+file = "account-after-tool-80.txt"
+origin = "account"
+
+[[case]]
+state = "unknown"
+file = "account-after-deny-80.txt"
+origin = "account"
+
+[[case]]
+state = "working"
+file = "account-working-80.txt"
+origin = "account"
+
+[limits.failed]
+status = "blocked"
+reason = "The signed-in recordings contain no provider or network failure. No further runs were authorized."
+
+[limits.done]
+status = "blocked"
+reason = "A completed reply is visible in the account replay. There is no recorded end-of-turn plugin payload."
+
+[limits.background]
+status = "blocked"
+reason = "The signed-in recordings contain no background-task report. No further runs were authorized."
+
+[limits.idle]
+status = "partial"
+reason = "The empty three-row composer paints an inverted blank in its first row with no VT cursor or text prompt marker."
+
+[limits.input]
+status = "partial"
+reason = "Sign-in was recorded before authentication. The account recordings contain tool approvals without an explicit question card."
+
+[actions.start]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.wait]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.result]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.reply]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.mail]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.access]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.answer]
+status = "partial"
+reason = "Enter approved with Allow Once highlighted. The archive advertises Escape, but it does not show Escape cancel an Amp approval or establish that a subsequent operation was not performed."
+
+[actions.handover]
+status = "partial"
+reason = "The three-row composer hides the VT cursor and has no unique input mark. Current rules cannot verify an empty composer or protect an unsent draft."
+
+[actions.mcp]
+status = "tested"
+evidence = "mcp-local.txt"
+
+[actions.resume]
+status = "tested"
+evidence = "account-resume-80.txt"
+
+[actions.transcript]
+status = "none"
+reason = "Amp does not store the account thread transcript locally."
+
+[actions.hooks]
+status = "blocked"
+reason = "No lifecycle plugin payload was available in the signed-in archive. The isolated pre-sign-in plugin probe produced no session payload."
+
+[actions.acp]
+status = "none"
+reason = "The installed CLI rejects amp acp as an unknown command."

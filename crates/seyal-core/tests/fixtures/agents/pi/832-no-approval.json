@@ -1,0 +1,86 @@
+[
+  {
+    "width": 80,
+    "tool": "edit",
+    "probe": "edit",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 80,
+    "tool": "write",
+    "probe": "create",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 80,
+    "tool": "bash",
+    "probe": "command",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 80,
+    "tool": "read",
+    "probe": "read-outside",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 80,
+    "tool": "bash",
+    "probe": "fetch-shell",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 80,
+    "tool": "mcp__fixture__sample",
+    "probe": "mcp",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 48,
+    "tool": "edit",
+    "probe": "edit",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 48,
+    "tool": "write",
+    "probe": "create",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 48,
+    "tool": "bash",
+    "probe": "command",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 48,
+    "tool": "read",
+    "probe": "read-outside",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 48,
+    "tool": "bash",
+    "probe": "fetch-shell",
+    "completed": true,
+    "permission_prompt_detected": false
+  },
+  {
+    "width": 48,
+    "tool": "mcp__fixture__sample",
+    "probe": "mcp",
+    "completed": true,
+    "permission_prompt_detected": false
+  }
+]
