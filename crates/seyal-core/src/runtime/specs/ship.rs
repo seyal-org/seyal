@@ -5,21 +5,39 @@ use super::super::ActionSpec;
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "review.comment",
-        description: "Comment on an exact file line of a checkpoint",
+        description: "Comment on lines of a diff (tree and base from changes.get) or of a checkpoint; give one of tree or checkpoint. side:old points at removed lines and needs base",
         scope: "control",
-        params: "{path, checkpoint, file, line, text, hunk?, author?, agent?}",
+        params: "{path, checkpoint?, file, line, text, hunk?, author?, agent?, tree?:string, base?:string, end_line?:int, side?:new|old}",
     },
     ActionSpec {
         name: "review.list",
-        description: "Review comments for a checkpoint with outdated anchors flagged",
+        description: "Review comments of a repository (or of one checkpoint), each with where it is now: current, moved, changed_around or outdated",
         scope: "read",
-        params: "{path, checkpoint}",
+        params: "{path, checkpoint?, offset?:int, limit?:int}",
     },
     ActionSpec {
         name: "review.send",
-        description: "Send current (not outdated) comments to an agent",
+        description: "Send comments that are neither outdated nor resolved to an agent as one prompt; what does not fit is listed in not_sent. run_id refuses a different run under that name",
         scope: "input",
-        params: "{path, checkpoint, agent, ids?}",
+        params: "{path, checkpoint?, agent, ids?, run_id?:string, holder?:string}",
+    },
+    ActionSpec {
+        name: "review.edit",
+        description: "Change the text of a review comment (a person only)",
+        scope: "control",
+        params: "{path, id:int, text}",
+    },
+    ActionSpec {
+        name: "review.resolve",
+        description: "Mark a review comment resolved, or reopen it with resolved:false",
+        scope: "control",
+        params: "{path, id:int, resolved?:bool}",
+    },
+    ActionSpec {
+        name: "review.delete",
+        description: "Delete a review comment (a person only)",
+        scope: "control",
+        params: "{path, id:int}",
     },
     ActionSpec {
         name: "ship.preview",

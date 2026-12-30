@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    agents::{attrib, dispatch, integ},
+    agents::{attrib, dispatch, integ, review},
     events::{notify, sched},
     persistence::restore,
     plugins::market,
@@ -28,7 +28,8 @@ use crate::{
 
 type Extra = serde_json::Map<String, Value>;
 
-/// Review's file (`more/review.json`): quality gates, trusted repositories, worktree repositories.
+/// Review's file (`more/review.json`): quality gates, trusted repositories, worktree repositories
+/// and review comments.
 #[derive(Serialize, Deserialize, Default)]
 pub(crate) struct ReviewData {
     #[serde(default)]
@@ -38,6 +39,12 @@ pub(crate) struct ReviewData {
     /// Repositories where a worktree was created, newest first.
     #[serde(default)]
     pub worktree_repos: Vec<String>,
+    /// Review line comments, at most 256.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_comments: Vec<review::Stored>,
+    /// The last comment id given out, so none is used again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_next_id: Option<u64>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -131,7 +138,13 @@ struct LegacyData {
 const REVIEW: Spec = Spec {
     name: "review",
     file: "review.json",
-    local: &[&["attrib"], &["gittrust"], &["worktree_repos"]],
+    local: &[
+        &["attrib"],
+        &["gittrust"],
+        &["worktree_repos"],
+        &["review_comments"],
+        &["review_next_id"],
+    ],
 };
 const REMOTE: Spec = Spec {
     name: "remote",
@@ -183,6 +196,8 @@ fn split(
             attrib: l.attrib,
             gittrust: l.gittrust,
             worktree_repos: l.worktree_repos,
+            review_comments: Vec::new(),
+            review_next_id: None,
             extra: Extra::new(),
         },
         RemoteData {

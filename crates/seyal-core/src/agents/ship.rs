@@ -1,7 +1,5 @@
-//! Review line comments and shipping (AGT-047, AGT-050, AGT-051).
-//!
-//! Comments are anchored to one checkpoint revision and the hash of the line they were written
-//! on; when the file changes under them they report `outdated`. Shipping is three separately
+//! Shipping (AGT-050, AGT-051), and the dispatch of the `review.*` comment actions (their code is
+//! in `review.rs`, `review_anchor.rs` and `review_send.rs`). Shipping is three separately
 //! confirmed steps (commit, push, PR), each bound to the exact digest or commit shown in the
 //! preview. No force, no merge, no hook bypass.
 
@@ -9,24 +7,8 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use serde_json::{Value, json};
 
-use super::{git_out, now_ms, req_str, sanitize, sha_hex};
+use super::{git_out, req_str, sanitize, sha_hex};
 use crate::runtime::{CallResult, Runtime, err};
-
-#[derive(Clone)]
-pub(crate) struct Comment {
-    pub id: u64,
-    pub rev: String,
-    pub file: String,
-    pub line: usize,
-    pub line_hash: String,
-    /// Hash of the line and up to three lines either side: the hunk the comment sits in.
-    pub ctx_hash: String,
-    pub hunk: Option<String>,
-    pub text: String,
-    pub author: String,
-    pub agent: Option<String>,
-    pub at_ms: u64,
-}
 
 #[derive(Clone)]
 pub(crate) struct Plan {
@@ -40,12 +22,10 @@ pub(crate) struct Plan {
     pub run_id: Option<String>,
 }
 
-/// The review comments and shipping plans in progress: the Review pack's, in memory only, behind
-/// one leaf lock ([`Runtime::x_drafts`]).
+/// The shipping plans in progress: the Review pack's, in memory only, behind one leaf lock
+/// ([`Runtime::x_drafts`]). Review comments are stored (`review.rs`).
 #[derive(Default)]
 pub(crate) struct Drafts {
-    pub comments: HashMap<(String, String), Vec<Comment>>,
-    pub next_comment: u64,
     pub plans: HashMap<String, Plan>,
     pub next_plan: u64,
 }
@@ -57,25 +37,7 @@ pub(crate) struct CheckpointSlot {
     pub dir: Option<PathBuf>,
 }
 
-const MAX_COMMENTS: usize = 256;
 const PROTECTED: &[&str] = &["main", "master", "trunk"];
-
-fn cp_ok(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 96
-        && !s.starts_with('-')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-fn file_ok(f: &str) -> bool {
-    !f.is_empty()
-        && f.len() <= 512
-        && !f.starts_with('/')
-        && !f.starts_with('-')
-        && !f.split('/').any(|c| c == ".." || c.is_empty())
-        && !f.chars().any(|c| c.is_control())
-}
 
 fn word_ok(s: &str) -> bool {
     !s.is_empty()
@@ -83,17 +45,6 @@ fn word_ok(s: &str) -> bool {
         && !s.starts_with('-')
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
-}
-
-const CONTEXT: usize = 3;
-
-/// Hash of line `i` with up to `CONTEXT` lines on each side: the hunk a comment belongs to.
-fn ctx_hash(lines: &[&str], i: usize) -> String {
-    let (a, b) = (
-        i.saturating_sub(CONTEXT),
-        (i + CONTEXT + 1).min(lines.len()),
-    );
-    sha_hex(&[&lines[a..b].join("\n"), &(i - a).to_string()])
 }
 
 /// Plans kept by `ship.preview` (the oldest are dropped).
@@ -115,6 +66,9 @@ impl Runtime {
             "review.comment" => self.x_review_comment(p),
             "review.list" => self.x_review_list(p),
             "review.send" => self.x_review_send(p),
+            "review.edit" => self.x_review_edit(p),
+            "review.resolve" => self.x_review_resolve(p),
+            "review.delete" => self.x_review_delete(p),
             "ship.preview" => self.x_ship_preview(p),
             "ship.commit" => self.x_ship_commit(p),
             "ship.push" => self.x_ship_push(p),
@@ -123,160 +77,6 @@ impl Runtime {
             "ship.merge" => self.x_merge(p),
             _ => return None,
         })
-    }
-
-    // ---------------------------------------------------------------- review
-
-    fn cp_rev(path: &std::path::Path, cp: &str) -> Result<String, crate::proto::ErrorBody> {
-        if !cp_ok(cp) {
-            return Err(err("invalid_params", "bad checkpoint id"));
-        }
-        git_out(
-            path,
-            &[
-                "rev-parse",
-                "--verify",
-                &crate::vcs::private_ref(format_args!("cp/{cp}^{{commit}}")),
-            ],
-        )
-        .map_err(|_| err("not_found", format!("no checkpoint {cp}")))
-    }
-
-    fn x_review_comment(self: &Arc<Self>, p: &Value) -> CallResult {
-        let path = self.authorize_repo(&PathBuf::from(req_str(p, "path")?))?;
-        let cp = req_str(p, "checkpoint")?;
-        let file = req_str(p, "file")?;
-        let line = p["line"]
-            .as_u64()
-            .filter(|l| *l >= 1)
-            .ok_or_else(|| err("invalid_params", "line must be >= 1"))? as usize;
-        let text = sanitize(req_str(p, "text")?, 2000, true);
-        if !file_ok(file) || text.is_empty() {
-            return Err(err("invalid_params", "bad file or empty text"));
-        }
-        let rev = Self::cp_rev(&path, cp)?;
-        let blob = git_out(&path, &["show", &format!("{rev}:{file}")])
-            .map_err(|_| err("not_found", format!("{file} is not in checkpoint {cp}")))?;
-        let anchor = blob.lines().nth(line - 1).ok_or_else(|| {
-            err(
-                "invalid_params",
-                format!(
-                    "{file} has {} lines in this checkpoint",
-                    blob.lines().count()
-                ),
-            )
-        })?;
-        let c = Comment {
-            id: 0,
-            rev: rev.clone(),
-            file: file.into(),
-            line,
-            line_hash: sha_hex(&[anchor]),
-            ctx_hash: ctx_hash(&blob.lines().collect::<Vec<_>>(), line - 1),
-            hunk: p["hunk"].as_str().map(|h| sanitize(h, 200, false)),
-            text,
-            author: sanitize(p["author"].as_str().unwrap_or("client"), 48, false),
-            agent: p["agent"].as_str().map(String::from),
-            at_ms: now_ms(),
-        };
-        let key = (path.display().to_string(), cp.to_string());
-        let id = self.x_drafts(|i| {
-            if i.comments.values().map(|v| v.len()).sum::<usize>() >= MAX_COMMENTS {
-                return Err(err("limit", "too many review comments"));
-            }
-            i.next_comment += 1;
-            let id = i.next_comment;
-            i.comments.entry(key).or_default().push(Comment { id, ..c });
-            Ok(id)
-        })?;
-        Ok(json!({"id": id, "checkpoint": cp, "revision": rev, "file": file, "line": line}))
-    }
-
-    fn comments_view(
-        &self,
-        path: &std::path::Path,
-        cp: &str,
-    ) -> Result<Vec<Value>, crate::proto::ErrorBody> {
-        let key = (path.display().to_string(), cp.to_string());
-        let list: Vec<Comment> =
-            self.x_drafts(|i| i.comments.get(&key).cloned().unwrap_or_default());
-        Ok(list
-            .into_iter()
-            .map(|c| {
-                let Comment { id, rev, file, line, line_hash: hash, ctx_hash: ctx, hunk, text, author, agent, at_ms: at } = c;
-                let body = crate::private::read_regular(&path.join(&file), 8 << 20)
-                    .and_then(|b| String::from_utf8(b).ok());
-                let lines: Vec<&str> = body.as_deref().map(|b| b.lines().collect()).unwrap_or_default();
-                // The line still in place: current (and say whether its hunk changed around it).
-                // The line with its hunk found once elsewhere: it moved, follow it. Else outdated.
-                let (now_line, anchor, outdated, hunk_changed) = if body.is_none() {
-                    (line, "file gone since the checkpoint", true, true)
-                } else if lines.get(line - 1).is_some_and(|l| sha_hex(&[l]) == hash) {
-                    let same = ctx_hash(&lines, line - 1) == ctx;
-                    (line, "current", false, !same)
-                } else {
-                    let found: Vec<usize> = (0..lines.len())
-                        .filter(|i| sha_hex(&[lines[*i]]) == hash && ctx_hash(&lines, *i) == ctx)
-                        .collect();
-                    match found.as_slice() {
-                        [i] => (*i + 1, "moved: the same hunk now sits at a different line", false, false),
-                        _ => (line, "line changed or gone since the checkpoint", true, true),
-                    }
-                };
-                json!({"id": id, "revision": rev, "file": file, "line": now_line, "original_line": line, "hunk": hunk, "text": text,
-                    "author": author, "agent": agent, "at_ms": at, "outdated": outdated, "hunk_changed": hunk_changed, "anchor": anchor})
-            })
-            .collect())
-    }
-
-    fn x_review_list(self: &Arc<Self>, p: &Value) -> CallResult {
-        let path = self.authorize_repo(&PathBuf::from(req_str(p, "path")?))?;
-        let cp = req_str(p, "checkpoint")?;
-        Self::cp_rev(&path, cp)?;
-        Ok(json!({"checkpoint": cp, "comments": self.comments_view(&path, cp)?}))
-    }
-
-    fn x_review_send(self: &Arc<Self>, p: &Value) -> CallResult {
-        let path = self.authorize_repo(&PathBuf::from(req_str(p, "path")?))?;
-        let cp = req_str(p, "checkpoint")?;
-        let agent = req_str(p, "agent")?;
-        Self::cp_rev(&path, cp)?;
-        let ids: Option<Vec<u64>> = p["ids"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|x| x.as_u64()).collect());
-        let all = self.comments_view(&path, cp)?;
-        let (mut send, mut stale) = (vec![], vec![]);
-        for c in all.iter().filter(|c| {
-            ids.as_ref()
-                .is_none_or(|i| i.contains(&c["id"].as_u64().unwrap_or(0)))
-        }) {
-            if c["outdated"] == true {
-                stale.push(c["id"].clone());
-            } else {
-                send.push(format!(
-                    "{}:{}: {}",
-                    c["file"].as_str().unwrap_or(""),
-                    c["line"],
-                    c["text"].as_str().unwrap_or("")
-                ));
-            }
-        }
-        if send.is_empty() {
-            return Err(err(
-                "nothing_to_send",
-                format!("no current comments selected; outdated: {stale:?}"),
-            ));
-        }
-        let text = sanitize(
-            &format!("Review feedback on checkpoint {cp}: {}", send.join(" | ")),
-            4000,
-            false,
-        );
-        let r = self.ext_call(
-            "agent.prompt",
-            json!({"agent": agent, "text": text, "holder": p["holder"]}),
-        )?;
-        Ok(json!({"sent": send.len(), "skipped_outdated": stale, "agent": agent, "prompt": r}))
     }
 
     // ------------------------------------------------------------------ ship

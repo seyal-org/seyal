@@ -6,8 +6,8 @@
 //! It also owns its `more/` file (`review.json`: gates, trusted repositories, worktree
 //! repositories; opened at start by `packs::store_files`) and the worktree leases (which agent a
 //! worktree was made for). Both are reachable with the pack off: core and Teamwork use them.
-//! Review comments and shipping plans in progress are in memory only, behind one leaf lock
-//! (`Runtime::x_drafts`); the directory to checkpoint at an agent's turn end is in that agent's slot.
+//! Review comments are stored in `review.json` (`agents::review`). Shipping plans in progress are
+//! in memory only, behind one leaf lock (`Runtime::x_drafts`); the directory to checkpoint at an agent's turn end is in that agent's slot.
 //!
 //! ## The accessor interface tasks use
 //! The `task.*` actions (Teamwork pack) live in the same file and use the same store. They keep
@@ -37,7 +37,10 @@ use super::{
 use crate::{
     agents::ship::{CheckpointSlot, Drafts},
     lockrank::{Hooked, Ranked, rank},
-    runtime::{CallResult, POISONED, Runtime, more_store::Pack},
+    runtime::{
+        CallResult, POISONED, Runtime,
+        more_store::{Pack, StoreFile},
+    },
     store_writer::Writer,
     sync::LockExt,
     work::Store,
@@ -81,7 +84,7 @@ pub(crate) struct ReviewPack {
     file: Arc<Pack<ReviewData>>,
     /// Worktree directory -> the one agent it was made for (provenance for attribution).
     leases: Mutex<BTreeMap<String, String>>,
-    /// Review comments and shipping plans in progress. A leaf.
+    /// Shipping plans in progress. A leaf.
     drafts: Ranked<Drafts>,
 }
 
@@ -124,6 +127,61 @@ impl ReviewPack {
     }
 }
 
+impl ReviewPack {
+    /// Removes every review comment and the older copies of their file. Gates, trusted
+    /// repositories and the work store are not touched (the store is not even opened).
+    fn delete_review_comments(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        match self.file.edit() {
+            Ok(mut d) => d.review_comments.clear(),
+            Err(e) => return vec![format!("review_comments: {}", e.message)],
+        }
+        if let Err(e) = self.file.commit() {
+            problems.push(format!("review_comments: {}", e.message));
+        }
+        if let Some(path) = StoreFile::path(&*self.file)
+            && let Err(e) = remove_older(path)
+        {
+            problems.push(format!(
+                "review_comments: a backup copy could not be removed ({:?})",
+                e.kind()
+            ));
+        }
+        let store = self.file.store.locked();
+        if let Some(why) = &store.frozen {
+            problems.push(format!(
+                "review_comments: store frozen ({}); the file is unchanged until restart",
+                crate::store_schema::frozen_reason_code(why)
+            ));
+        }
+        if let Some(e) = &store.write_error {
+            problems.push(format!(
+                "review_comments: could not be written ({e}); the data is still on disk until a retry succeeds"
+            ));
+        }
+        problems
+    }
+}
+
+/// The backups and set-aside copies of `file`, those a rollback left too.
+fn remove_older(file: &Path) -> std::io::Result<()> {
+    crate::private::remove_copies(file)?;
+    let (Some(dir), Some(name)) = (file.parent(), file.file_name().and_then(|n| n.to_str())) else {
+        return Ok(());
+    };
+    let rolled_back = format!("{name}.rolled-back-");
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with(&rolled_back))
+        {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 impl Runtime {
     /// Review's `more/` file.
     pub(crate) fn review_file(&self) -> &Pack<ReviewData> {
@@ -135,7 +193,7 @@ impl Runtime {
         &self.packs.review().leases
     }
 
-    /// Runs `f` on the review comments and shipping plans. `f` takes no lock.
+    /// Runs `f` on the shipping plans. `f` takes no lock.
     pub(crate) fn x_drafts<T>(&self, f: impl FnOnce(&mut Drafts) -> T) -> T {
         f(&mut self.packs.review().drafts.locked())
     }
@@ -175,7 +233,7 @@ fn is_work_api(m: &str) -> bool {
 
 /// Served by the agent extension dispatcher (`agents::ext_call`).
 fn is_ext(m: &str) -> bool {
-    m.starts_with("ship.") || matches!(m, "review.comment" | "review.list" | "review.send")
+    m.starts_with("ship.") || (m.starts_with("review.") && !is_work_api(m))
 }
 
 impl PackHooks for ReviewPack {
@@ -305,6 +363,9 @@ impl PackHooks for ReviewPack {
     }
 
     fn privacy_delete(&self, kind: &str) -> Option<Vec<String>> {
+        if kind == "review_comments" {
+            return Some(self.delete_review_comments());
+        }
         if !matches!(
             kind,
             "work_records" | "receipts" | "tasks" | "artifacts" | "attachments"
