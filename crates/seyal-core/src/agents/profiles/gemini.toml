@@ -56,6 +56,12 @@ tail = 12
 contains = ["(esc to cancel,", "? for shortcuts", "type your message or @path/to/file", "workspace (/directory)"]
 
 [[detect.rules]]
+id = "api-error"
+state = "failed"
+tail = 4
+contains = ["✕ [api error:"]
+
+[[detect.rules]]
 id = "composer"
 state = "idle"
 tail = 7
@@ -71,6 +77,8 @@ column = 3
 footer = "workspace (/directory)"
 footer_rows = 2
 separators = ["─", "▄", "▀"]
+failure_chrome = ["? for shortcuts", "─", "Shift+Tab to accept edits"]
+failure_notice = 'ℹ This request failed. Press F12 for diagnostics, or run /settings and change "Error Verbosity" to full for full details.'
 
 [launch]
 command = ["gemini"]
@@ -98,6 +106,7 @@ mechanism = "json-hooks"
 [integration.hooks]
 settings = [".gemini", "settings.json"]
 transcript_field = "transcript_path"
+session_field = "session_id"
 
 [[integration.hooks.events]]
 event = "AfterAgent"
@@ -108,6 +117,7 @@ event = "AfterAgent"
 out = { state = "idle" }
 
 [transcript]
+session_path = ["sessionId"]
 roots = ["~/.gemini/tmp"]
 
 [transcript.select]

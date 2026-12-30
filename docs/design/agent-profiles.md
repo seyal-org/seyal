@@ -13,6 +13,30 @@
 
 A profile can set `[input.styled]` for a single-line hint whose text changes. The bundled `opencode.toml` is a complete example. `mark` and `gap` locate the text. `prefix`, `suffix` and `quote` constrain its variable part. `mode_label`, `rule`, `rule_fill` and `rule_fill_cells` describe the surrounding rows. `footer_key`, `footer_caption` and `footer_right` identify the footer at an offset from the right edge. The hint must share the caption’s foreground and differ from the key. A wrap or mismatch leaves the normal draft checks in effect. Verify the empty field, copied hint with the cursor at the start, and a wrapped draft against the provider before distributing a rule.
 
+### Painted cursors and failure banners
+
+`[input.rendered_cursor]` can set `blank = true` for an editor with a markless blank row.
+`column` is the zero-based column of its only inverted blank. The row sits between matching
+full-width `separators`. The footer row counted by `footer_rows` contains the `footer` fragment. `footer_gap` counts rows between that row and the lower separator.
+Text between the separators is a draft, including when it spans multiple rows. The marked
+placeholder form still requires the exact hint and a footer prefix.
+
+For a painted composer, `failure_chrome` lists exact rows above the upper editor separator in
+screen order. A single glyph in the list matches a full-width row of that glyph. An optional
+`failure_notice` must match the whole notice across wraps, with whitespace collapsed. The
+banner must be directly above that chrome and notice, with the recorded error colors distinct
+from the notice. Colored banners never settle a composer that contains a draft.
+
+### Session-bound transcript headers
+
+`[integration.hooks].session_field` names the provider ID in a declared, mapped hook. An
+authenticated report from the agent's own pane may establish a missing identity for that kind.
+A different already bound provider ID is retained. When `[transcript].session_path` is set,
+the same hook must name the transcript and session. Core checks the first complete JSONL record
+for exact equality with that ID at acceptance and again on the confined descriptor used to read
+messages. Profiles without `session_path` use filename matching. The same configured roots,
+ownership checks and symlink restrictions apply.
+
 ### Audit: kind names left in Rust (non-test, baseline `tests/fixtures/agents/kind-name-baseline.txt`)
 | Place | What | Later slice |
 |---|---|---|

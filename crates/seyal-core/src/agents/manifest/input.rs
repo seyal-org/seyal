@@ -55,6 +55,19 @@ pub struct RenderedCursor {
     pub footer: String,
     pub footer_rows: u8,
     pub separators: Vec<String>,
+    /// A markless editor with a blank row and full-width separators.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blank: bool,
+    /// Footer rows between the lower separator and the row matched by `footer`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub footer_gap: u8,
+    /// Exact chrome rows between an error and the editor's upper separator, top to bottom.
+    /// A separator glyph on its own denotes a full-width row of that glyph.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failure_chrome: Vec<String>,
+    /// An exact, possibly wrapped notice expected between the banner and the editor chrome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_notice: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,7 +163,17 @@ impl InputProfile {
             return Err("bad styled input profile");
         }
         if self.rendered_cursor.as_ref().is_some_and(|r| {
-            !(2..=16).contains(&r.column)
+            r.column > 16
+                || r.footer_gap > 4
+                || (!r.blank && r.footer_gap != 0)
+                || (!r.blank && r.column < 2)
+                || r.failure_chrome.len() > 6
+                || r.failure_chrome
+                    .iter()
+                    .any(|line| !valid_screen_text(line, 128))
+                || r.failure_notice
+                    .as_ref()
+                    .is_some_and(|notice| !valid_screen_text(notice, 256))
                 || !(1..=4).contains(&r.footer_rows)
                 || r.footer.is_empty()
                 || r.footer.len() > 64
@@ -178,6 +201,14 @@ impl InputProfile {
         }
         Ok(())
     }
+}
+
+fn is_zero(value: &u8) -> bool {
+    *value == 0
+}
+
+fn valid_screen_text(text: &str, max: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= max && !text.chars().any(char::is_control)
 }
 
 /// What the screen says about a person's unsent text on the input line.
@@ -213,8 +244,8 @@ pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
     {
         return (Draft::Absent, found);
     }
-    if rendered_placeholder(screen, profile).is_some() {
-        return (Draft::Absent, String::new());
+    if let Some(editor) = rendered_composer(screen, profile) {
+        return editor.draft;
     }
     if let Some((_, text)) = super::painted_suggestion::find(screen, profile) {
         return (Draft::Absent, text);
@@ -233,9 +264,17 @@ pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
     (Draft::Unknown, String::new())
 }
 
-/// Read a software cursor only inside a bounded, profile-declared composer. The cursor must be
-/// a blank with both colours swapped, and the exact hint must use the footer label's foreground.
-pub(super) fn rendered_placeholder(screen: &Screen, profile: &InputProfile) -> Option<()> {
+/// What the painted editor says about the draft and where its upper separator sits.
+pub(super) struct RenderedComposer {
+    pub upper_separator: usize,
+    pub draft: (Draft, String),
+}
+
+/// Read a software cursor only inside a bounded profile-declared editor.
+pub(super) fn rendered_composer(
+    screen: &Screen,
+    profile: &InputProfile,
+) -> Option<RenderedComposer> {
     let spec = profile.rendered_cursor.as_ref()?;
     if screen.scroll.offset != 0 || screen.cursor.is_some() {
         return None;
@@ -247,7 +286,14 @@ pub(super) fn rendered_placeholder(screen: &Screen, profile: &InputProfile) -> O
     let footer_row = last.checked_sub(usize::from(spec.footer_rows.checked_sub(1)?))?;
     let footer = &screen.rows[footer_row];
     let label = footer.iter().position(|c| !c.text.trim().is_empty())?;
-    if !row_text(footer).trim_start().starts_with(&spec.footer) {
+    let footer_text = row_text(footer);
+    if spec.blank {
+        if !footer_text.contains(&spec.footer) {
+            return None;
+        }
+        return blank_composer(screen, spec, footer_row);
+    }
+    if !footer_text.trim_start().starts_with(&spec.footer) {
         return None;
     }
     let row = footer_row.checked_sub(2)?;
@@ -258,12 +304,7 @@ pub(super) fn rendered_placeholder(screen: &Screen, profile: &InputProfile) -> O
     let blank = cells.first()?;
     let mark = row_text(cells.get(..x)?).trim().to_owned();
     if !profile.marks.contains(&mark)
-        || !blank.text.trim().is_empty()
-        || blank.fg == blank.bg
-        || !cursor.text.trim().is_empty()
-        || cursor.flags != 0
-        || cursor.fg != blank.bg
-        || cursor.bg != blank.fg
+        || !inverted_blank(cursor, blank)
         || screen.wrapped.get(above) == Some(&true)
         || screen.wrapped.get(row) == Some(&true)
     {
@@ -288,7 +329,75 @@ pub(super) fn rendered_placeholder(screen: &Screen, profile: &InputProfile) -> O
     {
         return None;
     }
-    Some(())
+    Some(RenderedComposer {
+        upper_separator: above,
+        draft: (Draft::Absent, String::new()),
+    })
+}
+
+fn inverted_blank(
+    cursor: &seyal_protocol::screen::Cell,
+    blank: &seyal_protocol::screen::Cell,
+) -> bool {
+    blank.text.trim().is_empty()
+        && blank.fg != blank.bg
+        && cursor.text.trim().is_empty()
+        && cursor.flags == 0
+        && cursor.fg == blank.bg
+        && cursor.bg == blank.fg
+}
+
+fn blank_composer(
+    screen: &Screen,
+    spec: &RenderedCursor,
+    footer: usize,
+) -> Option<RenderedComposer> {
+    let lower = footer.checked_sub(usize::from(spec.footer_gap) + 1)?;
+    let separator = screen.rows[lower].first()?;
+    if !spec.separators.contains(&separator.text) || !full_separator(screen, lower, &separator.text)
+    {
+        return None;
+    }
+    let upper = (lower.saturating_sub(SCAN_ROWS)..lower).rfind(|row| {
+        full_separator(screen, *row, &separator.text)
+            && screen.rows[*row].first() == Some(separator)
+    })?;
+    let rows = &screen.rows[upper + 1..lower];
+    let text = rows
+        .iter()
+        .map(|row| row_text(row).trim_end().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let draft = if !text.trim().is_empty() {
+        (Draft::Present, text)
+    } else {
+        let [row] = rows else { return None };
+        let x = usize::from(spec.column);
+        let cursor = row.get(x)?;
+        let blank = row.get(if x == 0 { 1 } else { 0 })?;
+        if !inverted_blank(cursor, blank)
+            || row.iter().enumerate().any(|(index, cell)| {
+                index != x && (cell.fg != blank.fg || cell.bg != blank.bg || cell.flags != 0)
+            })
+        {
+            return None;
+        }
+        (Draft::Absent, String::new())
+    };
+    Some(RenderedComposer {
+        upper_separator: upper,
+        draft,
+    })
+}
+
+pub(super) fn full_separator(screen: &Screen, row: usize, glyph: &str) -> bool {
+    let cells = &screen.rows[row];
+    screen.cols > 0
+        && cells.len() == usize::from(screen.cols)
+        && screen.wrapped.get(row) != Some(&true)
+        && cells
+            .first()
+            .is_some_and(|first| first.text == glyph && cells.iter().all(|cell| cell == first))
 }
 
 fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> {

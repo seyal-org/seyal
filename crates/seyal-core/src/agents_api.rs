@@ -1080,8 +1080,8 @@ impl Runtime {
         {
             return Ok(json!({"applied": false, "reason": "stale seq"}));
         }
-        // Only the unscoped control action can supply the identity. A pane report
-        // forwards state and can name a file but cannot choose the provider session.
+        // A direct control action can change the binding. An authenticated hook from this
+        // pane and kind can establish it once, and cannot replace a different session.
         if let Some(ps) = a.provider_session {
             if x.provider_session.as_deref() != Some(&ps) {
                 x.transcript = None;
@@ -1119,13 +1119,23 @@ impl Runtime {
             work_screen,
             approval_screen,
         );
-        if let Some((_, _, _, Some(named))) = occupant
-            && x.kind == named.kind
-            && x.provider_session
-                .as_deref()
-                .is_some_and(|id| crate::agents::transcript::belongs_to_session(&named, id))
+        if let Some((_, _, _, Some(identity))) = occupant
+            && x.kind == identity.kind
         {
-            x.transcript = Some(named);
+            if own_pane && x.provider_session.is_none() {
+                x.provider_session.clone_from(&identity.session);
+            }
+            if let Some(named) = identity.transcript
+                && x.provider_session.as_deref().is_some_and(|id| {
+                    if identity.header_bound {
+                        own_pane && identity.session.as_deref() == Some(id)
+                    } else {
+                        crate::agents::transcript::belongs_to_session(&named, id)
+                    }
+                })
+            {
+                x.transcript = Some(named);
+            }
         }
         if let Some(text) = &reply {
             crate::agents::integ::thread_push(self, x, "reported", "reply", text);

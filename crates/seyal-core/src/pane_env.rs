@@ -140,8 +140,15 @@ pub(crate) type PaneReportOccupant<'a> = (
     &'a str,
     &'a str,
     std::time::Instant,
-    Option<crate::agent::TranscriptRef>,
+    Option<PaneHookIdentity>,
 );
+
+pub(crate) struct PaneHookIdentity {
+    pub kind: String,
+    pub session: Option<String>,
+    pub transcript: Option<crate::agent::TranscriptRef>,
+    pub header_bound: bool,
+}
 
 impl Runtime {
     /// The pane's own approval arrived after a record retired. Protect exactly that
@@ -609,9 +616,8 @@ impl Runtime {
             Value,
             String,
         )> = None;
-        // The transcript path this report names: only the field the kind's hook profile names
-        // (`hooks.transcript_field`) in the hook payload, through this pane-authenticated call.
-        let mut transcript: Option<(String, String)> = None;
+        // Only a declared, mapped provider hook can carry this identity.
+        let mut hook_identity = None;
         if let Some(h) = a.hook.take() {
             let profile = self
                 .x_inner(|i| {
@@ -684,13 +690,28 @@ impl Runtime {
                 }
                 self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &receipt_fields);
             }
-            if let Some(path) = crate::hooks::transcript_field_value(&profile, &fields) {
-                transcript = Some((h.kind.clone(), path));
-            }
             // An unmapped event changes nothing.
             let Some(m) = crate::hooks::map_event(&profile, &h.event, &fields) else {
                 return Ok(json!({"applied": false, "mapped": false}));
             };
+            let provider_session = profile
+                .session_field
+                .as_deref()
+                .and_then(|field| fields[field].as_str())
+                .filter(|id| crate::agents::launch::resume_id_ok(id))
+                .map(str::to_owned);
+            let transcript = crate::hooks::transcript_field_value(&profile, &fields).map(|path| {
+                crate::agent::TranscriptRef {
+                    kind: h.kind.clone(),
+                    path,
+                }
+            });
+            hook_identity = Some(PaneHookIdentity {
+                kind: h.kind,
+                session: provider_session,
+                transcript,
+                header_bound: false,
+            });
             a.state = json!(m.state);
             mapped_wait = Some(m.wait.map(params).transpose()?);
             a.reply = if profile
@@ -742,7 +763,36 @@ impl Runtime {
         if let Some(checkpoint) = self.pane_report_after_identity.locked().clone() {
             checkpoint();
         }
-        let transcript = transcript.map(|(kind, path)| crate::agent::TranscriptRef { kind, path });
+        // Verify a named header before taking the report commit locks. The read checks it again
+        // on the descriptor that supplies the messages in case the file changed in the meantime.
+        if let Some(identity) = &mut hook_identity {
+            let profile = self.x_inner(|i| {
+                i.manifest
+                    .active
+                    .kind(&identity.kind)
+                    .and_then(|k| k.transcript.clone())
+            });
+            if let Some(profile) = profile.filter(|p| p.session_path.is_some()) {
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                identity.header_bound = self.caller_pane_token_session().as_deref()
+                    == Some(&session)
+                    && identity
+                        .session
+                        .as_deref()
+                        .zip(identity.transcript.as_ref())
+                        .is_some_and(|(id, named)| {
+                            crate::agents::transcript::valid_session_header(
+                                &named.path,
+                                &profile,
+                                home.as_deref(),
+                                id,
+                            )
+                        });
+                if !identity.header_bound {
+                    identity.transcript = None;
+                }
+            }
+        }
         if let Some((kind, event, c, fields, revision)) = hook_correlation {
             let provider_session = fields[&c.session_field].as_str().unwrap_or("");
             let key = fields[&c.submit_key_field].as_str().unwrap_or("");
@@ -770,7 +820,7 @@ impl Runtime {
         if let Some(submission) = a.details.submission {
             report["submission"] = json!(submission);
         }
-        self.apply_agent_report(report, Some((&a.pane, &session, created, transcript)))
+        self.apply_agent_report(report, Some((&a.pane, &session, created, hook_identity)))
             .map(|mut r| {
                 if r.get("agent").is_none() {
                     r["agent"] = json!(name);

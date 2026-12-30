@@ -56,9 +56,17 @@ state = "unknown"
 file = "unknown-help.txt"
 origin = "no-account"
 
-[limits.failed]
-status = "partial"
-reason = "The recorded API failure leaves a painted cursor. Core's failure detector requires a hardware cursor and a contiguous error-colored banner."
+[[case]]
+state = "failed"
+file = "failed80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "failed"
+file = "failed120.cells.json"
+origin = "stub-model"
+styled = true
 
 [limits.background]
 status = "partial"
@@ -93,8 +101,8 @@ status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.transcript]
-status = "partial"
-reason = "Gemini writes assistant JSONL and supplies its path in AfterAgent. Core rejected the read because the fresh PTY run had no bound provider session."
+status = "tested"
+evidence = "transcript-read.json"
 
 [actions.acp]
 status = "tested"

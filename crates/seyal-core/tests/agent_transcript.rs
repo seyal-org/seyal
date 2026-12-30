@@ -279,3 +279,116 @@ fn closing_the_agent_forgets_the_path_and_a_manifest_kind_can_name_its_own_field
         "not_found"
     );
 }
+
+#[test]
+fn an_own_hook_binds_a_fresh_pane_to_the_first_transcript_record() {
+    use seyal_core::access::{Caller, with_caller};
+
+    let runtime = Runtime::new();
+    let profile = r#"
+id = "headerfixture"
+version = "1"
+engine = 1
+display = "Header fixture"
+
+[launch]
+command = ["sh"]
+
+[integration.hooks]
+settings = [".fixture", "hooks.json"]
+session_field = "session_id"
+transcript_field = "transcript_path"
+
+[[integration.hooks.events]]
+event = "Settled"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "Settled"
+out = { state = "idle" }
+
+[transcript]
+roots = ["~/.fixture"]
+session_path = ["session", "id"]
+
+[transcript.select]
+path = ["role"]
+equals = "assistant"
+
+[transcript.text]
+path = ["text"]
+item_types = ["text"]
+field = "text"
+"#;
+    ok(&runtime, "agent.manifest_load", json!({"json": profile}));
+    let started = ok(
+        &runtime,
+        "agent.start",
+        json!({"name":"header", "kind":"headerfixture", "placement":"tab",
+            "argv":["sh", "-c", "sleep 60"]}),
+    );
+    let root = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".fixture");
+    std::fs::create_dir_all(&root).unwrap();
+    let own = root.join("dated-short-id.jsonl");
+    let other = root.join("other-dated-short-id.jsonl");
+    let body = |id: &str, text: &str| {
+        format!(
+            "{}\n{}\n",
+            json!({"session":{"id": id}}),
+            json!({"role":"assistant", "text":text})
+        )
+    };
+    std::fs::write(&own, body("test-session", "own reply")).unwrap();
+    std::fs::write(&other, body("other-session", "foreign reply")).unwrap();
+
+    let caller = Caller {
+        scopes: vec!["read".into(), "input".into()],
+        sessions: Some(vec![started["session"].as_str().unwrap().to_owned()]),
+        panes: Some(vec![started["pane"].as_str().unwrap().to_owned()]),
+        ..Caller::full()
+    };
+    let report = |file: &std::path::Path, id: Option<&str>| {
+        json!({
+            "pane": started["pane"],
+            "hook": {"kind":"headerfixture","event":"Settled","fields":{
+                "session_id":id, "transcript_path":file
+            }}
+        })
+    };
+    let own_report = |file, id| {
+        with_caller(Some(caller.clone()), || {
+            ok(&runtime, "pane.report", report(file, id))
+        })
+    };
+    let read = || ok(&runtime, "thread.transcript", json!({"agent":"header"}));
+    let identity =
+        || ok(&runtime, "agent.get", json!({"agent":"header"}))["provider_session"].clone();
+
+    assert!(identity().is_null());
+    ok(&runtime, "pane.report", report(&own, Some("test-session")));
+    assert!(
+        identity().is_null(),
+        "a control report cannot establish hook identity"
+    );
+    own_report(&own, None);
+    assert_eq!(read()["available"], false);
+    own_report(&own, Some("test-session"));
+    assert_eq!(identity(), "test-session");
+    assert_eq!(read()["entries"], json!([{"text":"own reply"}]));
+    own_report(&other, Some("other-session"));
+    own_report(&other, Some("test-session"));
+    assert_eq!(identity(), "test-session");
+    assert_eq!(read()["entries"], json!([{"text":"own reply"}]));
+
+    std::fs::rename(&other, &own).unwrap();
+    assert_eq!(read()["available"], false);
+    std::fs::write(&own, body("test-session", "own reply")).unwrap();
+    let legacy = profile.replace("session_path = [\"session\", \"id\"]", "");
+    ok(&runtime, "agent.manifest_load", json!({"json": legacy}));
+    assert_eq!(
+        read()["available"],
+        false,
+        "a dated pointer is not a legacy name"
+    );
+    ok(&runtime, "agent.close", json!({"agent":"header"}));
+}

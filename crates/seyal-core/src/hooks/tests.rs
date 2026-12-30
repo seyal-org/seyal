@@ -790,6 +790,7 @@ fn shared_profile(events: &[(&str, &str)]) -> HookProfile {
             .collect(),
         rules: Vec::new(),
         transcript_field: None,
+        session_field: None,
     }
 }
 
