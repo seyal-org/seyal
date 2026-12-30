@@ -201,7 +201,13 @@ fn choosing_another_file_drops_the_selected_lines() {
     assert_eq!(app.panels.selected, 1);
     assert_eq!(app.panels.review.select, None, "by key");
     app.panels.review.select = Some((1, 3));
-    app.click_row(0);
+    let rect = app.geometry().right_panel.unwrap();
+    let list = panel_layout(rect, &app.panels).list;
+    app.pointer = (
+        f64::from((list[0] + 60.0) * app.scale),
+        f64::from((list[1] + 15.0) * app.scale),
+    );
+    assert!(app.panel_click_at_pointer());
     assert_eq!(app.panels.selected, 0);
     assert_eq!(app.panels.review.select, None, "by click");
 }
