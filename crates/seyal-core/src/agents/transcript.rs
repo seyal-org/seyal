@@ -480,7 +480,10 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         .reachable_occupant(agent)?
         .ok_or_else(|| err("not_found", format!("no agent {agent}")))?;
     let (named, provider_session) = rt.with_occupant(agent, &occupant, |a| {
-        (a.transcript.clone(), a.provider_session.clone())
+        (
+            a.transcript.clone(),
+            a.transcript_session().map(str::to_owned),
+        )
     })?;
     let Some(named) = named else {
         return unavailable(agent, "no transcript has been reported for this agent");
@@ -519,7 +522,7 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             current == occupant
                 && rt
                     .with_occupant(agent, &current, |a| {
-                        a.provider_session == provider_session
+                        a.transcript_session() == provider_session.as_deref()
                             && a.transcript.as_ref().is_some_and(|again| {
                                 again.kind == named.kind && again.path == named.path
                             })

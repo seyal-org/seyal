@@ -335,7 +335,7 @@ impl Runtime {
             "root_run_id": ag.run.root, "parent_run_id": ag.run.parent, "driver": "pty", "session": ag.session, "pane": ag.pane,
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
             "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
-            "provider_session": ag.provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});
+            "provider_session": ag.provider_session, "observed_provider_session": ag.observed_provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});
         if crate::access::acts_for_person(&crate::access::current())
             && self.pack_state("teamwork") == crate::packs::PackState::On
             && let Some(task) = self

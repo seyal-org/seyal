@@ -37,6 +37,8 @@ pub struct InputProfile {
     /// Evidence for an empty composer that draws an inverted blank instead of a VT cursor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rendered_cursor: Option<RenderedCursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<FailureLayout>,
     /// Style of a composer that paints a cursor over the first suggestion glyph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub painted_suggestion: Option<PaintedSuggestion>,
@@ -61,13 +63,19 @@ pub struct RenderedCursor {
     /// Footer rows between the lower separator and the row matched by `footer`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub footer_gap: u8,
-    /// Exact chrome rows between an error and the editor's upper separator, top to bottom.
-    /// A separator glyph on its own denotes a full-width row of that glyph.
+    /// The cursor may cover the first glyph of a styled placeholder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inverted_hint: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailureLayout {
+    /// Rows above the composer, in screen order. A glyph denotes a full-width separator.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub failure_chrome: Vec<String>,
-    /// An exact, possibly wrapped notice expected between the banner and the editor chrome.
+    pub chrome: Vec<String>,
+    /// An exact, possibly wrapped notice between the banner and the composer chrome.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failure_notice: Option<String>,
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +114,7 @@ impl InputProfile {
                 .rendered_cursor
                 .clone()
                 .or_else(|| base.rendered_cursor.clone()),
+            failure: self.failure.clone().or_else(|| base.failure.clone()),
             painted_suggestion: self
                 .painted_suggestion
                 .clone()
@@ -167,13 +176,7 @@ impl InputProfile {
                 || r.footer_gap > 4
                 || (!r.blank && r.footer_gap != 0)
                 || (!r.blank && r.column < 2)
-                || r.failure_chrome.len() > 6
-                || r.failure_chrome
-                    .iter()
-                    .any(|line| !valid_screen_text(line, 128))
-                || r.failure_notice
-                    .as_ref()
-                    .is_some_and(|notice| !valid_screen_text(notice, 256))
+                || (r.blank && r.inverted_hint)
                 || !(1..=4).contains(&r.footer_rows)
                 || r.footer.is_empty()
                 || r.footer.len() > 64
@@ -185,6 +188,16 @@ impl InputProfile {
                 })
         }) {
             return Err("bad rendered cursor input profile");
+        }
+        if self.failure.as_ref().is_some_and(|layout| {
+            layout.chrome.len() > 6
+                || layout.chrome.iter().any(|row| !valid_screen_text(row, 128))
+                || layout
+                    .notice
+                    .as_ref()
+                    .is_some_and(|notice| !valid_screen_text(notice, 256))
+        }) {
+            return Err("bad failure layout");
         }
         // A blank or one-character placeholder would turn every draft into a hint.
         if self
@@ -293,7 +306,11 @@ pub(super) fn rendered_composer(
         }
         return blank_composer(screen, spec, footer_row);
     }
-    if !footer_text.trim_start().starts_with(&spec.footer) {
+    if spec.inverted_hint {
+        if !footer_text.contains(&spec.footer) {
+            return None;
+        }
+    } else if !footer_text.trim_start().starts_with(&spec.footer) {
         return None;
     }
     let row = footer_row.checked_sub(2)?;
@@ -301,14 +318,54 @@ pub(super) fn rendered_composer(
     let cells = &screen.rows[row];
     let x = usize::from(spec.column);
     let cursor = cells.get(x)?;
-    let blank = cells.first()?;
+    let blank = if spec.inverted_hint {
+        cells.get(x.checked_sub(1)?)?
+    } else {
+        cells.first()?
+    };
     let mark = row_text(cells.get(..x)?).trim().to_owned();
     if !profile.marks.contains(&mark)
-        || !inverted_blank(cursor, blank)
+        || !inverted_cell(cursor, blank)
+        || (!spec.inverted_hint && !cursor.text.trim().is_empty())
         || screen.wrapped.get(above) == Some(&true)
         || screen.wrapped.get(row) == Some(&true)
     {
         return None;
+    }
+    if spec.inverted_hint {
+        if ![above, row + 1].into_iter().all(|index| {
+            spec.separators
+                .iter()
+                .any(|separator| full_separator(screen, index, separator))
+        }) {
+            return None;
+        }
+        let tail = cells.get(x + 1..)?;
+        let text = row_text(cells.get(x..)?).trim().to_owned();
+        let hint = profile.placeholders.contains(&text)
+            && tail
+                .iter()
+                .filter(|cell| !cell.text.trim().is_empty())
+                .all(|cell| {
+                    cell.bg == blank.bg
+                        && ((cell.fg == blank.fg && cell.flags == FAINT)
+                            || (cell.flags == 0
+                                && profile
+                                    .painted_suggestion
+                                    .as_ref()
+                                    .and_then(|hint| hint.plain_foreground)
+                                    == Some(cell.fg)
+                                && cell.fg != blank.fg))
+                });
+        let draft = if text.is_empty() || hint {
+            Draft::Absent
+        } else {
+            Draft::Present
+        };
+        return Some(RenderedComposer {
+            upper_separator: above,
+            draft: (draft, text),
+        });
     }
     for border in [screen.rows.get(above)?, screen.rows.get(row + 1)?] {
         if !border.iter().any(|c| spec.separators.contains(&c.text))
@@ -335,13 +392,12 @@ pub(super) fn rendered_composer(
     })
 }
 
-fn inverted_blank(
+fn inverted_cell(
     cursor: &seyal_protocol::screen::Cell,
     blank: &seyal_protocol::screen::Cell,
 ) -> bool {
     blank.text.trim().is_empty()
         && blank.fg != blank.bg
-        && cursor.text.trim().is_empty()
         && cursor.flags == 0
         && cursor.fg == blank.bg
         && cursor.bg == blank.fg
@@ -375,7 +431,7 @@ fn blank_composer(
         let x = usize::from(spec.column);
         let cursor = row.get(x)?;
         let blank = row.get(if x == 0 { 1 } else { 0 })?;
-        if !inverted_blank(cursor, blank)
+        if !inverted_cell(cursor, blank)
             || row.iter().enumerate().any(|(index, cell)| {
                 index != x && (cell.fg != blank.fg || cell.bg != blank.bg || cell.flags != 0)
             })

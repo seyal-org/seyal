@@ -245,10 +245,10 @@ const TOP: &[(&str, N)] = &[
                     ("separators", Leaf),
                     ("blank", Leaf),
                     ("footer_gap", Leaf),
-                    ("failure_chrome", Leaf),
-                    ("failure_notice", Leaf),
+                    ("inverted_hint", Leaf),
                 ]),
             ),
+            ("failure", T(&[("chrome", Leaf), ("notice", Leaf)])),
             (
                 "styled",
                 T(&[

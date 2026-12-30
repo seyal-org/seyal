@@ -293,6 +293,7 @@ display = "Header fixture"
 
 [launch]
 command = ["sh"]
+resume = ["sh", "-c", "sleep 60", "fixture", "{session}"]
 
 [integration.hooks]
 settings = [".fixture", "hooks.json"]
@@ -361,8 +362,8 @@ field = "text"
         })
     };
     let read = || ok(&runtime, "thread.transcript", json!({"agent":"header"}));
-    let identity =
-        || ok(&runtime, "agent.get", json!({"agent":"header"}))["provider_session"].clone();
+    let view = || ok(&runtime, "agent.get", json!({"agent":"header"}));
+    let identity = || view()["observed_provider_session"].clone();
 
     assert!(identity().is_null());
     ok(&runtime, "pane.report", report(&own, Some("test-session")));
@@ -375,9 +376,38 @@ field = "text"
     own_report(&own, Some("test-session"));
     assert_eq!(identity(), "test-session");
     assert_eq!(read()["entries"], json!([{"text":"own reply"}]));
+    assert!(view()["provider_session"].is_null());
+    assert!(
+        ok(&runtime, "run.get", json!({"run_id":started["run_id"]}))["provider_session"].is_null()
+    );
+    let foreign = Caller {
+        sessions: Some(vec!["foreign-session".into()]),
+        panes: Some(vec!["foreign-pane".into()]),
+        ..caller.clone()
+    };
+    let refused = with_caller(Some(foreign), || {
+        runtime.call("pane.report", report(&other, Some("other-session")))
+    });
+    assert!(refused.is_err());
+    assert_eq!(identity(), "test-session");
+
     own_report(&other, Some("other-session"));
+    assert_eq!(identity(), "other-session");
+    assert_eq!(read()["entries"], json!([{"text":"foreign reply"}]));
     own_report(&other, Some("test-session"));
     assert_eq!(identity(), "test-session");
+    assert_eq!(read()["available"], false);
+    own_report(&own, Some("test-session"));
+    common::report_ok(
+        &runtime,
+        json!({"agent":"header","state":"idle","provider_session":"test-session"}),
+    );
+    own_report(&own, Some("test-session"));
+    own_report(&other, Some("other-session"));
+    assert!(identity().is_null());
+    assert_eq!(view()["provider_session"], "test-session");
+    assert_eq!(read()["available"], false);
+    own_report(&own, Some("test-session"));
     assert_eq!(read()["entries"], json!([{"text":"own reply"}]));
 
     std::fs::rename(&other, &own).unwrap();
@@ -390,5 +420,27 @@ field = "text"
         false,
         "a dated pointer is not a legacy name"
     );
+    ok(&runtime, "agent.close", json!({"agent":"header"}));
+    ok(
+        &runtime,
+        "agent.start",
+        json!({"name":"header","kind":"headerfixture","placement":"tab",
+        "argv":["sh","-c","sleep 60"]}),
+    );
+    let late = with_caller(Some(caller), || {
+        runtime.call("pane.report", report(&own, Some("test-session")))
+    });
+    assert!(late.is_err());
+    assert!(view()["provider_session"].is_null() && identity().is_null());
+    assert_eq!(read()["available"], false);
+    ok(&runtime, "agent.close", json!({"agent":"header"}));
+    ok(
+        &runtime,
+        "agent.start",
+        json!({"name":"header", "kind":"headerfixture",
+        "placement":"tab", "resume":"resume-pin"}),
+    );
+    assert_eq!(view()["provider_session"], "resume-pin");
+    assert!(identity().is_null());
     ok(&runtime, "agent.close", json!({"agent":"header"}));
 }

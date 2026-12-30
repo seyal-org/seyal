@@ -405,7 +405,11 @@ impl Runtime {
                 .agents
                 .locked()
                 .get(child)
-                .filter(|a| a.session == session && a.submission_generation == generation)
+                .filter(|a| {
+                    a.session == session
+                        && a.submission_generation == generation
+                        && a.provider_session.as_deref() == Some(&provider_session)
+                })
                 .and_then(|a| a.transcript.clone());
             if let Some(named) = named {
                 let profile = self.x_inner(|i| {
@@ -428,6 +432,7 @@ impl Runtime {
                         let still_named = self.agents.locked().get(child).is_some_and(|a| {
                             a.session == session
                                 && a.submission_generation == generation
+                                && a.provider_session.as_deref() == Some(&provider_session)
                                 && a.transcript.as_ref().is_some_and(|current| {
                                     current.path == named.path && current.kind == named.kind
                                 })
@@ -572,7 +577,7 @@ mod claim_tests {
     use serde_json::json;
 
     fn seed(rt: &Arc<Runtime>, has_explicit: bool) -> (TaskExt, Value) {
-        rt.start_agent_pty(json!({"name":"worker","kind":"generic","argv":["/bin/sh","-c","while :; do sleep 1; done"]}), None).unwrap();
+        rt.start_agent_pty(json!({"name":"worker","kind":"generic","argv":["/bin/sh","-c","while :; do sleep 1; done"]}), None, None).unwrap();
         let (run_id, child_session, generation) = rt
             .agents
             .locked()

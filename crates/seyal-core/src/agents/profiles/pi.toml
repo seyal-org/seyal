@@ -41,16 +41,18 @@ contains = ["error:"]
 id = "composer"
 state = "idle"
 tail = 5
-contains = ["────────────────", " (auto)"]
+contains = ["────────────────", "%/"]
 
 [input.rendered_cursor]
 blank = true
 column = 0
-footer = " (auto)"
+footer = "%/"
 footer_rows = 1
 footer_gap = 1
 separators = ["─"]
-failure_notice = "If this looks like a pi bug, use /bug to send a report to the developers."
+[input.failure]
+chrome = ["─"]
+notice = "If this looks like a pi bug, use /bug to send a report to the developers."
 
 [launch]
 command = ["pi"]

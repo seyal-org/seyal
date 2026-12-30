@@ -15,27 +15,37 @@ A profile can set `[input.styled]` for a single-line hint whose text changes. Th
 
 ### Painted cursors and failure banners
 
-`[input.rendered_cursor]` can set `blank = true` for an editor with a markless blank row.
-`column` is the zero-based column of its only inverted blank. The row sits between matching
-full-width `separators`. The footer row counted by `footer_rows` contains the `footer` fragment. `footer_gap` counts rows between that row and the lower separator.
-Text between the separators is a draft, including when it spans multiple rows. The marked
-placeholder form still requires the exact hint and a footer prefix.
+`[input.rendered_cursor]` can set `blank = true` for a markless editor. `column` is the
+zero-based column of its only inverted blank. The editor sits between matching full-width
+`separators`. The footer row counted by `footer_rows` contains `footer`. `footer_gap`
+counts rows between that row and the lower separator. Text there is a draft, including
+when it spans several rows.
 
-For a painted composer, `failure_chrome` lists exact rows above the upper editor separator in
-screen order. A single glyph in the list matches a full-width row of that glyph. An optional
-`failure_notice` must match the whole notice across wraps, with whitespace collapsed. The
-banner must be directly above that chrome and notice, with the recorded error colors distinct
-from the notice. Colored banners never settle a composer that contains a draft.
+Mark-based editors can set `inverted_hint = true` when the cursor covers an empty cell or
+the first glyph of the placeholder. This form requires full-width rules, a footer fragment,
+and the exact declared placeholder. Its tail uses the recorded faint style or the distinct
+`input.painted_suggestion.plain_foreground`. An ordinary draft with the cursor on its first
+glyph remains a draft.
+
+`[input.failure]` applies to both painted and visible cursors. `chrome` lists rows
+immediately above the input, in screen order, including its upper rule when present.
+A single glyph denotes its full-width rule. An optional `notice` matches the whole notice
+across wraps, with whitespace collapsed. The red banner and notice have distinct
+foregrounds. A banner can settle only a recognized, empty live composer.
 
 ### Session-bound transcript headers
 
-`[integration.hooks].session_field` names the provider ID in a declared, mapped hook. An
-authenticated report from the agent's own pane may establish a missing identity for that kind.
-A different already bound provider ID is retained. When `[transcript].session_path` is set,
-the same hook must name the transcript and session. Core checks the first complete JSONL record
-for exact equality with that ID at acceptance and again on the confined descriptor used to read
-messages. Profiles without `session_path` use filename matching. The same configured roots,
-ownership checks and symlink restrictions apply.
+`[integration.hooks].session_field` names the claimed provider ID in a declared,
+mapped hook. A pane may update its own observation for the same occupant and kind.
+Switching observations clears the previous transcript before binding an eligible new path.
+An explicit control binding retains control authority. An authenticated hook reporting a
+different session clears its transcript. Only control bindings participate in durable run
+records and live handoff. The live hook observation is exposed separately.
+
+When `[transcript].session_path` is set, the same hook supplies the transcript and ID.
+Core checks the first complete JSONL record against the ID when accepting the path and
+again on the confined descriptor used to read messages. Without `session_path` the
+filename must match. The same roots, ownership checks and symlink restrictions apply.
 
 ### Audit: kind names left in Rust (non-test, baseline `tests/fixtures/agents/kind-name-baseline.txt`)
 | Place | What | Later slice |

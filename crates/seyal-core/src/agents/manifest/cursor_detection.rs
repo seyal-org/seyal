@@ -89,8 +89,9 @@ impl Loaded {
                 .detect_failure(
                     kind,
                     screen,
-                    editor.upper_separator,
-                    profile.rendered_cursor.as_ref(),
+                    editor.upper_separator + usize::from(profile.failure.is_some()),
+                    profile.failure.as_ref(),
+                    40,
                 )
                 .unwrap_or(detected);
         }
@@ -167,6 +168,19 @@ impl Loaded {
                             .any(|s| cursor_prefix.trim().eq_ignore_ascii_case(s)))
             });
         if generic_anchor {
+            if profile.failure.is_some()
+                && cursor_line(screen, &profile).is_some_and(|(draft, _)| draft == Draft::Absent)
+            {
+                return self
+                    .detect_failure(
+                        kind,
+                        screen,
+                        cursor_start,
+                        profile.failure.as_ref(),
+                        if profile.failure.is_some() { 40 } else { 12 },
+                    )
+                    .unwrap_or(cursor_detection);
+            }
             return cursor_detection;
         }
         // A manifest-declared contains-only composer can keep its footer below the input row,
@@ -185,7 +199,13 @@ impl Loaded {
         });
         if composer_empty && composer_rule {
             return self
-                .detect_failure(kind, screen, cursor_start, None)
+                .detect_failure(
+                    kind,
+                    screen,
+                    cursor_start,
+                    profile.failure.as_ref(),
+                    if profile.failure.is_some() { 40 } else { 12 },
+                )
                 .unwrap_or(detected);
         }
         unknown()
@@ -196,7 +216,8 @@ impl Loaded {
         kind: &str,
         screen: &Screen,
         above: usize,
-        rendered: Option<&super::input::RenderedCursor>,
+        layout: Option<&super::input::FailureLayout>,
+        lookback: usize,
     ) -> Option<Detection> {
         if !self
             .manifest
@@ -205,7 +226,7 @@ impl Loaded {
         {
             return None;
         }
-        let banner = error_banner(screen, above, rendered)?;
+        let banner = error_banner(screen, above, layout, lookback)?;
         let failure = self.detect_states(kind, &banner, &["failed"]);
         failure.rule.as_ref()?;
         Some(Detection {
@@ -220,15 +241,13 @@ impl Loaded {
 fn error_banner(
     screen: &Screen,
     above: usize,
-    rendered: Option<&super::input::RenderedCursor>,
+    layout: Option<&super::input::FailureLayout>,
+    lookback: usize,
 ) -> Option<String> {
-    let mut rows = (0..above)
-        .rev()
-        .take(if rendered.is_some() { 40 } else { 12 })
-        .peekable();
+    let mut rows = (0..above).rev().take(lookback).peekable();
     let mut notice_color = None;
-    if let Some(spec) = rendered {
-        for expected in spec.failure_chrome.iter().rev() {
+    if let Some(spec) = layout {
+        for expected in spec.chrome.iter().rev() {
             let i = rows.next()?;
             let matches = if expected.chars().count() == 1 {
                 super::input::full_separator(screen, i, expected)
@@ -239,7 +258,7 @@ fn error_banner(
                 return None;
             }
         }
-        if let Some(notice) = &spec.failure_notice {
+        if let Some(notice) = &spec.notice {
             while rows
                 .peek()
                 .is_some_and(|i| !row_has_content(&screen.rows[*i]))

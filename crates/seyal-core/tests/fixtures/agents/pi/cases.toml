@@ -55,6 +55,18 @@ file = "empty120.cells.json"
 origin = "stub-model"
 styled = true
 
+[[case]]
+state = "idle"
+file = "empty-manual80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "idle"
+file = "empty-other120.cells.json"
+origin = "stub-model"
+styled = true
+
 [limits.approval]
 status = "none"
 reason = "The stock bash tool ran the recorded local command directly. Pi extensions can add their own approval UI."

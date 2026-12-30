@@ -4,6 +4,9 @@
 kind) against the current runtime with a stand-in process. Each file is one recording in
 format 1 (JSON Lines: a header, numbered events, a footer), written by `scripts/agent-recorder.py`.
 
+`acp-initialize.jsonl` and `acp-no-account.jsonl` are raw ACP wire exchanges. The
+turn replay test omits those files because they have no recorder envelope.
+
 ## What is here today
 
 Only **synthetic** recordings, named `synthetic-<scenario>.jsonl`. A person wrote them by hand from

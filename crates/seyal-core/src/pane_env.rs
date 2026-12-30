@@ -121,6 +121,7 @@ fn add_pane_agent(
             reported_work: None,
             completion_emitted: false,
             provider_session: None,
+            observed_provider_session: None,
             transcript: None,
             created: now,
             state_since: now,
@@ -793,7 +794,21 @@ impl Runtime {
                 }
             }
         }
-        if let Some((kind, event, c, fields, revision)) = hook_correlation {
+        let mut report = json!({"agent": name, "state": state, "message": a.message, "seq": a.seq, "reply": a.reply});
+        if let Some(wait) = mapped_wait.unwrap_or(supplied_wait) {
+            report["wait"] = json!(wait);
+        }
+        if let Some(submission) = a.details.submission {
+            report["submission"] = json!(submission);
+        }
+        let mut result =
+            self.apply_agent_report(report, Some((&a.pane, &session, created, hook_identity)))?;
+        if result["applied"] == true
+            && let Some((kind, event, c, fields, revision)) = hook_correlation
+            && self.agents.locked().get(&name).is_some_and(|agent| {
+                agent.created == created && agent.session == session && agent.kind == kind
+            })
+        {
             let provider_session = fields[&c.session_field].as_str().unwrap_or("");
             let key = fields[&c.submit_key_field].as_str().unwrap_or("");
             let event_binding = crate::agents::hook_join::HookJoinEvent {
@@ -813,20 +828,10 @@ impl Runtime {
                 self.accept_hook_join_stop(event_binding, reply);
             }
         }
-        let mut report = json!({"agent": name, "state": state, "message": a.message, "seq": a.seq, "reply": a.reply});
-        if let Some(wait) = mapped_wait.unwrap_or(supplied_wait) {
-            report["wait"] = json!(wait);
+        if result.get("agent").is_none() {
+            result["agent"] = json!(name);
         }
-        if let Some(submission) = a.details.submission {
-            report["submission"] = json!(submission);
-        }
-        self.apply_agent_report(report, Some((&a.pane, &session, created, hook_identity)))
-            .map(|mut r| {
-                if r.get("agent").is_none() {
-                    r["agent"] = json!(name);
-                }
-                r
-            })
+        Ok(result)
     }
 }
 
