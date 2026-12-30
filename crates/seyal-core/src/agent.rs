@@ -260,6 +260,14 @@ pub(crate) struct ApprovalGuard {
     /// A scoped hook approval arrived after the discovered foreground changed, so its
     /// evidence cannot be attributed to either process. Keep automation blocked until teardown.
     pub ambiguous: bool,
+    pub answer: Option<ApprovalAnswer>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ApprovalAnswer {
+    pub at: Instant,
+    pub screen_generation: u64,
+    pub foreground: i32,
 }
 
 /// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
@@ -656,6 +664,7 @@ where
 /// record. Replaced with each new submission or reported turn.
 #[derive(Clone, Default)]
 pub(crate) struct TurnRecord {
+    pub(crate) submitted_by_core: bool,
     /// The screen the text was submitted into and the typed text, as the terminal echoes them.
     echo: Option<std::sync::Arc<Echo>>,
     /// Recognised work or a question was seen for this submission, by any reader, or a stamped
@@ -703,6 +712,7 @@ impl TurnRecord {
     /// The record of a submission typed into the live screen.
     pub(crate) fn submitted(before: &str, typed: Option<&str>) -> Self {
         Self {
+            submitted_by_core: true,
             echo: typed.map(|typed| {
                 let mut key = String::new();
                 let mut rows = Vec::new();
@@ -930,6 +940,7 @@ impl Agent {
             generation: self.submission_generation,
             recognized: false,
             ambiguous: true,
+            answer: None,
         });
     }
 
@@ -965,6 +976,7 @@ impl Agent {
                 generation: self.submission_generation,
                 recognized: false,
                 ambiguous: false,
+                answer: None,
             });
         }
         if report.state == State::Working {

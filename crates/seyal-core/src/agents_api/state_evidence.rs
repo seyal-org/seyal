@@ -23,6 +23,7 @@ pub(crate) struct StateEvidence {
     pub(crate) correlated: Option<ReportIdentity>,
     pub(crate) approval_guard: Option<ApprovalGuard>,
     pub(crate) discovered_pgid: Option<i32>,
+    pub(crate) foreground: Option<i32>,
     pub(crate) idle_report_deadline: Option<Instant>,
     pub(crate) screen_generation: u64,
 }
@@ -107,6 +108,29 @@ pub(super) fn approval_terminal_matches_guard(
             report.at > guard.at
                 && report.is_fresh(now, lim)
                 && matches!(report.state, State::Idle | State::Done | State::Failed)
+        })
+}
+
+pub(super) fn explicit_approval_finished(
+    guard: ApprovalGuard,
+    report: Option<&Report>,
+    foreground: Option<i32>,
+    generation: u64,
+    output_at: Option<Instant>,
+    now: Instant,
+    limits: crate::agent::Limits,
+) -> bool {
+    !guard.ambiguous
+        && guard.answer.is_some_and(|answer| {
+            foreground == Some(answer.foreground)
+                && generation > answer.screen_generation
+                && output_at.is_some_and(|at| at > answer.at)
+                && report.is_some_and(|report| {
+                    report.via == "pane"
+                        && report.at > answer.at
+                        && report.is_fresh(now, limits)
+                        && matches!(report.state, State::Idle | State::Done | State::Failed)
+                })
         })
 }
 

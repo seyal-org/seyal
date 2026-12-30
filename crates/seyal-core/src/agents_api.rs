@@ -130,7 +130,7 @@ mod wait;
 pub(crate) use prompt::SubmissionText;
 use state_evidence::{
     AgentReports, ApprovalAnswerEvidence, approval_answered_on_screen,
-    approval_terminal_matches_guard, capture_report_screen, live_screen_fingerprint,
+    approval_terminal_matches_guard, capture_report_screen, explicit_approval_finished, live_screen_fingerprint,
     report_identity, report_in_force, session_exit_failure,
 };
 pub(crate) use state_evidence::{StateEvidence, turn_ended};
@@ -388,8 +388,9 @@ impl Runtime {
             turn,
         } = self.agent_reports(name, expected)?;
         let session = self.get(&sid)?;
+        let foreground = session.pids().1;
         let snap = session.snapshot();
-        if discovered_pgid.is_some_and(|pgid| session.pids().1 != Some(pgid)) {
+        if discovered_pgid.is_some_and(|pgid| foreground != Some(pgid)) {
             return Err(err("foreground_changed", "discovered foreground changed"));
         }
         let text = screen_text(&snap.screen);
@@ -438,6 +439,7 @@ impl Runtime {
             correlated: submission_report.as_ref().map(report_identity),
             approval_guard,
             discovered_pgid,
+            foreground,
             idle_report_deadline: None,
             screen_generation: snap.generation,
         };
@@ -546,7 +548,13 @@ impl Runtime {
             && let Some(mut guard) = approval_guard
             && !guard.ambiguous
         {
-            guard.screen = live_screen_fingerprint(&snap.screen);
+            let screen = live_screen_fingerprint(&snap.screen);
+            if guard.answer.is_some_and(|answer| {
+                snap.generation > answer.screen_generation && screen != guard.screen
+            }) {
+                guard.answer = None;
+            }
+            guard.screen = screen;
             guard.screen_gen = snap.generation;
             guard.recognized = true;
             ag.approval_guard = Some(guard);
@@ -576,39 +584,54 @@ impl Runtime {
             report.set_aside = true;
             evidence.correlated = Some(report_identity(report));
         }
-        // Release only on qualified same-occupant output or confirmed shell return.
-        let approval_answered =
-            approval_guard
-                .filter(|guard| !guard.ambiguous)
-                .is_some_and(|guard| {
-                    let confirmed_idle = approval_terminal_matches_guard(
-                        guard,
-                        generation,
-                        submission_report.as_ref(),
-                        now,
-                        lim,
-                    );
-                    let changed_after_baseline = guard.screen.is_some_and(|screen| {
-                        !ReportedWork::new(guard.at, Some(screen)).awaits_live_output(&text, &snap)
-                    });
-                    approval_answered_on_screen(
-                        guard,
-                        ApprovalAnswerEvidence {
-                            shell_back,
-                            observed: live_observed,
-                            submission_generation: generation,
-                            screen_generation: snap.generation,
-                            output_at: snap.output_at,
-                            screen: live_screen_fingerprint(&snap.screen),
-                            changed_after_baseline,
-                            confirmed_idle,
-                            now,
-                        },
-                    )
+        // A pane can finish an explicitly answered turn before any sample saw it working.
+        let explicit_terminal = approval_guard.is_some_and(|guard| {
+            !turn.submitted_by_core
+                && generation == guard.generation
+                && matches!(live_observed, State::Idle | State::Done | State::Failed)
+                && !snap.output_ended
+                && explicit_approval_finished(
+                    guard,
+                    report.as_ref(),
+                    session.pids().1,
+                    snap.generation,
+                    snap.output_at,
+                    now,
+                    lim,
+                )
+        });
+        let approval_answered = explicit_terminal
+            || approval_guard.filter(|guard| !guard.ambiguous).is_some_and(|guard| {
+                let confirmed_idle = approval_terminal_matches_guard(
+                    guard, generation, submission_report.as_ref(), now, lim,
+                );
+                let changed_after_baseline = guard.screen.is_some_and(|screen| {
+                    !ReportedWork::new(guard.at, Some(screen)).awaits_live_output(&text, &snap)
                 });
+                approval_answered_on_screen(
+                    guard,
+                    ApprovalAnswerEvidence {
+                        shell_back,
+                        observed: live_observed,
+                        submission_generation: generation,
+                        screen_generation: snap.generation,
+                        output_at: snap.output_at,
+                        screen: live_screen_fingerprint(&snap.screen),
+                        changed_after_baseline,
+                        confirmed_idle,
+                        now,
+                    },
+                )
+            });
         if approval_answered && session.matches_screen(snap.generation, snap.exited) {
             ag.approval_guard = None;
             evidence.approval_guard = None;
+            if explicit_terminal && let Some(report) = &report {
+                ag.reported_work = None;
+                ag.awaiting_reported_idle = false;
+                action_state = report.state;
+                action_source = Source::Reported;
+            }
         }
         if ag.approval_guard.is_some() && !snap.exited {
             action_state = State::Blocked;

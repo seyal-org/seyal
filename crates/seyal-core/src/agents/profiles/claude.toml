@@ -224,6 +224,7 @@ about = "Uses Claude’s configured mode, which may allow edits and commands aut
 [[launch.permissions]]
 name = "manual"
 args = ["--permission-mode", "manual"]
+verified_fallbacks = [["--permission-mode", "default"]]
 weakens = false
 about = "Uses manual approval for tools that require permission"
 

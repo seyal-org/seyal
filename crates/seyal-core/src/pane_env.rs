@@ -787,7 +787,8 @@ impl Runtime {
                     .and_then(|k| k.transcript.clone())
             });
             if let Some(profile) =
-                profile.filter(|p| p.command.is_empty() && p.session_path.is_some())
+                profile.filter(|p| p.command.is_empty()
+                    && (p.session_path.is_some() || p.session_file.is_some()))
             {
                 let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
                 identity.header_bound = Some(

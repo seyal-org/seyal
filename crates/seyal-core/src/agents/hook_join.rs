@@ -403,6 +403,7 @@ mod tests {
             let profile = KindManifest {
                 command: vec!["/bin/sh".into()],
                 hooks: Some(HookProfile {
+                    shared_server: None,
                     settings: vec![".fixture-agent".into(), "hooks.json".into()],
                     events: vec![
                         HookEvent {

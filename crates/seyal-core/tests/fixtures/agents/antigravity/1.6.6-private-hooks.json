@@ -1,0 +1,32 @@
+{
+  "version": "1.6.6",
+  "launch": "profile start with the advertised --no-server option",
+  "model": "loopback stand-in in a disposable HOME",
+  "outcomes": {
+    "success": {
+      "state": "idle",
+      "via": "pane"
+    },
+    "failure": {
+      "state": "failed",
+      "via": "pane",
+      "wait": "error"
+    },
+    "background": {
+      "state": "idle",
+      "via": "pane",
+      "wait": "background"
+    }
+  },
+  "same_reported_conversation": true,
+  "transcript": {
+    "available": true,
+    "source": "transcript",
+    "entries": [
+      {
+        "text": "Recorded local reply."
+      }
+    ],
+    "truncated": false
+  }
+}

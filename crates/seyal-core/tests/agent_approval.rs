@@ -284,7 +284,7 @@ fn a_no_types_the_deny_keys_and_a_direct_answer_closes_the_request() {
     roomy(&rt);
     let sock = tmp_sock(rt.clone());
     let (_pane, mut c) = orchestrator(&rt, &sock);
-    start_child(&mut c, "no", "codex", ASK);
+    start_child(&mut c, "no", "generic", ASK);
     let req = until("request", || pending_for(&rt, "no").pop());
     ok(
         &rt,
@@ -294,7 +294,7 @@ fn a_no_types_the_deny_keys_and_a_direct_answer_closes_the_request() {
     wait_text(&rt, "no", "GOT:n");
     assert_eq!(decisions(&rt, "no")[0]["choice"], "deny");
 
-    start_child(&mut c, "direct", "amp", ASK);
+    start_child(&mut c, "direct", "generic", ASK);
     let req = until("request", || pending_for(&rt, "direct").pop());
     let fp = ok(&rt, "agent.blocked", json!({"agent": "direct"}))["fingerprint"].clone();
     ok(
@@ -333,7 +333,7 @@ fn load_auto_rule(rt: &Arc<Runtime>) -> String {
     ok(
         rt,
         "agent.start",
-        json!({"name": "probe", "kind": "droid", "argv": ["/bin/sh", "-c", AUTO_ASK]}),
+        json!({"name": "probe", "kind": "generic", "argv": ["/bin/sh", "-c", AUTO_ASK]}),
     );
     until("the probe blocks", || {
         let b = ok(rt, "agent.blocked", json!({"agent": "probe"}));
@@ -665,7 +665,7 @@ fn concurrent_answers_type_once() {
     start_child(
         &mut c,
         "twice",
-        "codex",
+        "generic",
         "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     let req = until("request", || pending_for(&rt, "twice").pop());
@@ -708,7 +708,7 @@ fn an_automatic_answer_never_goes_after_a_persons_partial_input() {
     start_child(
         &mut c,
         "typing",
-        "droid",
+        "generic",
         "sleep 1; printf 'Bash: ls\\nAllow? (yes/no)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     let session = ok(&rt, "agent.get", json!({"agent": "typing"}))["session"].clone();
@@ -1116,7 +1116,7 @@ fn an_agent_answer_before_the_first_tick_is_claimed_and_types_once() {
     start_child(
         &mut c,
         "early",
-        "droid",
+        "generic",
         "printf 'Bash: ls\\nAllow? (yes/no)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     // Answer as soon as the prompt reads as blocked, racing the supervisor's route.

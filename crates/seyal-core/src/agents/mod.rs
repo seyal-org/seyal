@@ -986,6 +986,7 @@ impl Runtime {
         }) {
             Ok(mut launch) => {
                 launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
+                self.add_private_server_flag(active_profile.kind(&kind_name), &mut launch);
                 Some(launch)
             }
             Err(e) if resume.is_none() && e.code == "invalid_params" && explicit.is_none() => None,

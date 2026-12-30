@@ -338,6 +338,17 @@ fn command(agent: &str, event: &str, what: &str) -> String {
     format!("[ -z \"$SEYAL_CLI\" ] || \"$SEYAL_CLI\" agent {verb} >/dev/null 2>&1 || true {MARK}")
 }
 
+pub(crate) mod ancestry;
+fn configured_command(agent: &str, event: &str, report: &str, profile: &HookProfile) -> String {
+    let cmd = command(agent, event, report);
+    if let Some(guard) = &profile.shared_server {
+        let json = serde_json::to_string(guard).expect("string-only ancestry guard");
+        cmd.replace(" >/dev/null", &format!(" '{json}' >/dev/null"))
+    } else {
+        cmd
+    }
+}
+
 mod commit_settings;
 pub(crate) use commit_settings::{
     SettingsIdentity, SettingsPrior, SettingsSnapshot, commit_locked_settings,
@@ -1101,7 +1112,10 @@ fn merge_with_spans(
         return named::merge(doc, agent, profile, install, post_tool, ownership);
     }
     let mut out = doc.clone();
-    let known = |event: &str, cmd: &str| profile_commands(agent, event).any(|c| c == cmd);
+    let known = |event: &str, cmd: &str| {
+        profile_commands(agent, event).any(|c| c == cmd)
+            || configured_command(agent, event, HOOK, profile) == cmd
+    };
     let mut rows: Vec<(String, Option<String>)> = profile
         .events
         .iter()
@@ -1109,7 +1123,7 @@ fn merge_with_spans(
             let wanted = install && (post_tool || !profile.opt_in(&e.event));
             (
                 e.event.clone(),
-                wanted.then(|| command(agent, &e.event, &e.report)),
+                wanted.then(|| configured_command(agent, &e.event, &e.report, profile)),
             )
         })
         .collect();

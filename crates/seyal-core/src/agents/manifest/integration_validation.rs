@@ -76,6 +76,18 @@ pub(super) fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
     let places = |parts: &[String]| {
         !parts.is_empty() && parts.len() <= 4 && parts.iter().all(|c| path_ok(c))
     };
+    if let Some(guard) = &h.shared_server {
+        let literal = |s: &str| {
+            !s.is_empty() && s.len() <= 64
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        };
+        if !literal(&guard.executable) || guard.argv.is_empty() || guard.argv.len() > 8
+            || !guard.argv.iter().all(|s| literal(s))
+            || h.plugin.is_some() || h.events.iter().any(|event| event.report != "hook")
+        {
+            return Some(format!("{k}: a shared-server guard needs a process basename, literal argv markers and JSON hooks"));
+        }
+    }
     match (&h.plugin, h.settings.is_empty()) {
         (None, _) if !places(&h.settings) => {
             return Some(format!(
@@ -251,6 +263,17 @@ pub(super) fn validate_transcript(
             && rest.trim_matches('/').len() > 1
             && !rest.split('/').any(|c| c == "..")
     };
+    if let Some(parts) = &t.session_file
+        && (!t.command.is_empty() || t.session_path.is_some() || t.reply.is_some()
+            || parts.len() < 2 || parts.len() > 8
+            || parts[..parts.len() - 1].iter().filter(|s| s.as_str() == "{session}").count() != 1
+            || !parts.last().is_some_and(|s| s.ends_with(".jsonl"))
+            || !parts.iter().all(|s| s == "{session}" ||
+                (s != "." && s != ".." && !s.is_empty() && s.len() <= 64
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))))
+    {
+        return Some(format!("{k}: session_file needs one {{session}} directory and a JSONL filename"));
+    }
     if t.command.is_empty() {
         if t.messages_path.is_some()
             || t.roots.is_empty()

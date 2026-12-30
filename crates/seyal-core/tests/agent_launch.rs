@@ -540,3 +540,135 @@ fn both_starting_actions_accept_the_worktree_object() {
         );
     }
 }
+
+#[test]
+fn private_launch_and_permission_compatibility_follow_the_resolved_executable() {
+    use std::fs;
+    let r = rt();
+    let program = common::root().join("capability-cli");
+    let manifest = json!({"version": 1, "kinds": {"capability-cli": {
+        "command": [program], "resume": [program, "resume"],
+        "private_server_flag": "--private",
+        "default_permission": "ask",
+        "permissions": [{
+            "name": "ask", "args": ["--permission-mode", "manual"],
+            "verified_fallbacks": [["--permission-mode", "default"]]
+        }]
+    }}});
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json":manifest.to_string()}),
+    );
+    let install = |options: &str| {
+        let replacement = program.with_extension("new");
+        common::write_program(
+            &replacement,
+            format!(
+                r#"#!/bin/sh
+case "$1" in
+  --version) printf 'stand-in 1.0\n' ;;
+  --help) cat <<'HELP'
+Options for the disposable launch compatibility stand-in:
+{options}
+HELP
+    ;;
+  *) printf 'ARGS:%s\n' "$*"; sleep 10 ;;
+esac
+"#
+            ),
+        );
+        fs::rename(replacement, &program).unwrap();
+    };
+    let read_args = |name: &str, want: &str| {
+        let expected = format!("ARGS:{want}");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        loop {
+            let screen = ok(&r, "agent.read", json!({"agent":name}));
+            if screen["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(&expected))
+            {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "{screen}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    install(
+        "  --private  Use private worker\n  --permission-mode <mode>  Approval mode (choices: manual)",
+    );
+    let presets = ok(&r, "agent.presets", json!({"verify":true}));
+    let preset = presets
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == "capability-cli")
+        .unwrap();
+    assert_eq!(preset["private_server"], true);
+    assert_eq!(preset["permissions"][0]["verified"]["supported"], true);
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"modern","kind":"capability-cli","resume":"session-1"}),
+    );
+    read_args("modern", "--private resume session-1");
+    let result = ok(
+        &r,
+        "agent.start_preset",
+        json!({"name":"modern-perm","kind":"capability-cli"}),
+    );
+    assert_eq!(result["preset"]["argv"][1], "--private");
+    read_args("modern-perm", "--private --permission-mode manual");
+
+    install(
+        "  --private-other  An unrelated option\n  --permission-mode <mode>  Approval mode (choices: default)",
+    );
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"old","kind":"capability-cli","resume":"session-2"}),
+    );
+    read_args("old", "resume session-2");
+    ok(
+        &r,
+        "agent.start_preset",
+        json!({"name":"old-perm","kind":"capability-cli"}),
+    );
+    read_args("old-perm", "--permission-mode default");
+
+    install("  --other  Unknown permission interface");
+    assert_eq!(
+        code(
+            &r,
+            "agent.start_preset",
+            json!({"name":"unknown","kind":"capability-cli"})
+        ),
+        "unsupported_option"
+    );
+}
+
+#[test]
+fn hook_guard_exits_before_needing_a_pane_under_wrapped_shared_ancestry() {
+    let cli = env!("CARGO_BIN_EXE_seyalctl");
+    let run = |marker: &str| {
+        std::process::Command::new("/bin/bash")
+            .args([
+                "-c",
+                r#"/bin/sh -c '"$1" agent hook fake Stop "$2"; exit $?' _ "$1" "$2"; exit $?"#,
+                "_",
+                cli,
+                r#"{"executable":"bash","argv":["app-server","--managed-daemon"]}"#,
+                "app-server",
+                marker,
+            ])
+            .env_remove("SEYAL_PANE")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let shared = run("--managed-daemon");
+    assert!(shared.status.success(), "{shared:?}");
+    assert!(shared.stdout.is_empty() && shared.stderr.is_empty());
+    assert_eq!(run("--managed-daemon-extra").status.code(), Some(2));
+}

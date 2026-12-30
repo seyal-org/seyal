@@ -48,9 +48,10 @@ tail = 18
 contains = ["ctrl+p commands", "╹▀▀▀", "┃"]
 
 [launch]
+private_server_flag = "--standalone"
 # Use a private stdio server for pane-scoped hooks. Both modes share session history.
-command = ["opencode", "--standalone"]
-resume = ["opencode", "--standalone", "--session", "{session}"]
+command = ["opencode"]
+resume = ["opencode", "--session", "{session}"]
 
 [input]
 marks = ["┃"]

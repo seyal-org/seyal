@@ -246,6 +246,7 @@ fn correlated_submit_is_digested_before_any_payload_is_forwarded() {
                 report: "hook".into(),
             },
         ],
+        shared_server: None,
         correlation: Some(HookCorrelation {
             submit_event: "UserPromptSubmit".into(),
             stop_event: "Stop".into(),
@@ -464,6 +465,7 @@ fn competing_profile() -> HookProfile {
         matcher_events: vec![],
         plugin: None,
         opt_in_events: None,
+        shared_server: None,
         correlation: None,
         settings: vec![".competing".into(), "hooks.json".into()],
         events: vec![HookEvent {
@@ -652,6 +654,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         matcher_events: vec![],
         plugin: None,
         opt_in_events: None,
+        shared_server: None,
         correlation: None,
         settings: vec![".largest".into(), "hooks.json".into()],
         events: vec![HookEvent {

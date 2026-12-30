@@ -134,7 +134,7 @@ pub(crate) fn foreground_executable(pid: u32, group: u32) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn full_executable_name(pid: u32) -> Option<String> {
+pub(crate) fn full_executable_name(pid: u32) -> Option<String> {
     let pid = libc::c_int::try_from(pid).ok()?;
     let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: path is writable for the advertised length and lives through the call.
@@ -340,6 +340,40 @@ pub(crate) fn argv(pid: u32) -> Option<Vec<String>> {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn argv(_pid: u32) -> Option<Vec<String>> {
+    None
+}
+
+/// The kernel's current parent PID.
+#[cfg(target_os = "macos")]
+pub(crate) fn parent(pid: u32) -> Option<u32> {
+    let info = process_info::<{ size_of::<libc::proc_bsdinfo>() }>(pid, libc::PROC_PIDTBSDINFO)?;
+    let offset = offset_of!(libc::proc_bsdinfo, pbi_ppid);
+    Some(u32::from_ne_bytes(info[offset..offset + 4].try_into().ok()?))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn parent(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(") ")?.1.split_whitespace().nth(1)?.parse().ok()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn parent(_: u32) -> Option<u32> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) use full_executable_name as executable_name;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn executable_name(pid: u32) -> Option<String> {
+    let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let name = path.file_name()?.to_str()?;
+    Some(name.strip_suffix(" (deleted)").unwrap_or(name).to_owned())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn executable_name(_: u32) -> Option<String> {
     None
 }
 

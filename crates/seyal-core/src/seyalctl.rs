@@ -472,9 +472,16 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             // event table in `hooks` says what it means for this pane. An event that says nothing
             // about state (most notification types) changes nothing and exits 0.
             let rest: Vec<String> = args.skip(1).collect();
-            let (Some(kind), Some(event), Some(pane)) =
-                (rest.first(), rest.get(1), seyal_client::channel::pane_id())
-            else {
+            let (Some(kind), Some(event)) = (rest.first(), rest.get(1)) else {
+                eprintln!("usage: seyalctl agent hook <kind> <event>  (hook JSON on stdin)");
+                std::process::exit(2);
+            };
+            if crate::hooks::ancestry::suppress(kind, rest.get(2).map(String::as_str)) {
+                use std::io::Read;
+                let _ = std::io::copy(&mut std::io::stdin().take((1 << 20) + 1), &mut std::io::sink());
+                return Ok(());
+            }
+            let Some(pane) = seyal_client::channel::pane_id() else {
                 eprintln!(
                     "usage: seyalctl agent hook <kind> <event>  (hook JSON on stdin; inside a Seyal pane)"
                 );

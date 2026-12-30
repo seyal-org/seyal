@@ -787,6 +787,7 @@ fn shared_profile(events: &[(&str, &str)]) -> HookProfile {
         matcher_events: vec![],
         plugin: None,
         opt_in_events: None,
+        shared_server: None,
         correlation: None,
         settings: vec![".shared-agents".into(), "hooks.json".into()],
         events: events

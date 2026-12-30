@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{HookOwnership, HookProfile, MARK, OwnedGroup, command, group_fingerprint};
+use super::{HookOwnership, HookProfile, MARK, OwnedGroup, configured_command, group_fingerprint};
 use crate::{proto::ErrorBody, runtime::err};
 
 pub(super) fn merge(
@@ -40,7 +40,7 @@ pub(super) fn merge(
         .iter()
         .filter(|event| install && (post_tool || !profile.opt_in(&event.event)))
         .map(|event| {
-            let report = command(agent, &event.event, &event.report);
+            let report = configured_command(agent, &event.event, &event.report, profile);
             let command = format!(
                 "{}; printf '%s\\n' '{{}}' {MARK}",
                 report.strip_suffix(MARK).unwrap_or(&report).trim_end()

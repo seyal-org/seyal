@@ -229,9 +229,8 @@ status = "tested"
 evidence = "1.6.6-handover.json"
 
 [actions.hooks]
-status = "partial"
-evidence = "account-hook-stop-background.json"
-reason = "The named installer and the recorded lifecycle mappings replay. Live routing from a separate CLI process remains unverified."
+status = "tested"
+evidence = "1.6.6-private-hooks.json"
 
 [actions.mail]
 status = "tested"
@@ -258,9 +257,8 @@ status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.transcript]
-status = "partial"
-evidence = "account-transcript-reply.jsonl"
-reason = "Native path and assistant text were recorded. Binding and reading that transcript from the active pane remain unverified."
+status = "tested"
+evidence = "1.6.6-private-hooks.json"
 
 [actions.wait]
 status = "tested"

@@ -198,3 +198,181 @@ fn named_hooks_preserve_other_entries_and_emit_an_empty_json_response() {
     );
     assert_eq!(edit("hooks.uninstall", true)["would_change"], false);
 }
+
+#[test]
+fn antigravity_named_stop_routes_recorded_outcomes_and_transcript_from_its_own_pane() {
+    let (r, sock) = start();
+    let settings = settings_dir("named-recorded");
+    let mut manifest = seyal_core::agents::manifest::Manifest::builtin();
+    manifest
+        .kinds
+        .get_mut("antigravity")
+        .unwrap()
+        .hooks
+        .as_mut()
+        .unwrap()
+        .settings = vec![settings.clone(), "hooks.json".to_owned()];
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json":serde_json::to_string(&manifest).unwrap()}),
+    );
+    ok(
+        &r,
+        "hooks.install",
+        json!({"agent":"antigravity","confirm":true}),
+    );
+    let document: Value =
+        serde_json::from_slice(&std::fs::read(home().join(settings).join("hooks.json")).unwrap())
+            .unwrap();
+    let namespace = format!("{}-antigravity", seyal_client::channel::DIR);
+    let handler = document[namespace]["Stop"][0]["command"].as_str().unwrap();
+    let files = common::unique_dir("named-payloads");
+    let session_id = "00000000-0000-4000-8000-000000000001";
+    let transcript = home().join(format!(
+        ".gemini/antigravity-cli/brain/{session_id}/.system_generated/logs/transcript_full.jsonl"
+    ));
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let message: Value = serde_json::from_str(include_str!(
+        "../fixtures/agents/antigravity/1.6.6-transcript-message.json"
+    ))
+    .unwrap();
+    std::fs::write(&transcript, format!("{message}\n")).unwrap();
+    for (name, bytes) in [
+        (
+            "success",
+            include_bytes!("../fixtures/agents/antigravity/1.6.6-stop-success.json").as_slice(),
+        ),
+        (
+            "failed",
+            include_bytes!("../fixtures/agents/antigravity/1.6.6-stop-failed.json").as_slice(),
+        ),
+        (
+            "background",
+            include_bytes!("../fixtures/agents/antigravity/1.6.6-stop-background.json").as_slice(),
+        ),
+    ] {
+        let mut payload: Value = serde_json::from_slice(bytes).unwrap();
+        payload["conversationId"] = json!(session_id);
+        payload["transcriptPath"] = json!(transcript);
+        std::fs::write(files.join(name), payload.to_string()).unwrap();
+    }
+    let agent = "named-stop";
+    let script = r#"export SEYAL_CLI="$1" SEYAL_SOCKET="$4"; while IFS= read -r event; do /bin/sh -c "$2" < "$3/$event"; done"#;
+    let begun = ok(
+        &r,
+        "agent.start",
+        json!({
+            "name":agent, "kind":"antigravity", "placement":"tab",
+            "argv":["/bin/sh","-c",script,"_",env!("CARGO_BIN_EXE_seyalctl"),handler,files,sock]
+        }),
+    );
+    let session = &begun["session"];
+    for (payload, state, wait) in [
+        ("failed", "failed", "error"),
+        ("background", "idle", "background"),
+        ("success", "idle", ""),
+    ] {
+        ok(
+            &r,
+            "session.send_text",
+            json!({"session":session,"text":payload}),
+        );
+        ok(
+            &r,
+            "session.send_key",
+            json!({"session":session,"key":"Enter"}),
+        );
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let view = ok(&r, "agent.get", json!({"agent":agent}));
+            if view["state"] == state
+                && view["wait"]["kind"].as_str().unwrap_or("") == wait
+                && view["observed_provider_session"] == session_id
+            {
+                break;
+            }
+            assert!(std::time::Instant::now() < end, "{payload}: {view}");
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    assert_eq!(
+        ok(&r, "thread.transcript", json!({"agent":agent}))["entries"],
+        json!([{"text":"Recorded local reply."}])
+    );
+    ok(
+        &r,
+        "hooks.uninstall",
+        json!({"agent":"antigravity","confirm":true}),
+    );
+}
+
+#[test]
+fn a_manual_denial_can_settle_on_an_immediate_stop_without_a_working_frame() {
+    let (r, sock) = start();
+    let manifest = json!({"version":1,"kinds":{"settle-fixture":{
+        "rules":[{"id":"ready","state":"idle","contains":["FIXTURE COMPOSER"]}],
+        "hooks":{
+            "settings":[".fixture","hooks.json"],
+            "events":[{"event":"Ask","report":"hook"},{"event":"Work","report":"hook"},{"event":"Stop","report":"hook"}],
+            "rules":[{"event":"Ask","out":{"state":"blocked","wait":"approval"}},
+                {"event":"Work","out":{"state":"working"}},{"event":"Stop","out":{"state":"idle"}}]
+        }
+    }}});
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json":manifest.to_string()}),
+    );
+    let script = r#"
+export SEYAL_SOCKET="$2"
+printf 'Allow this command? (y/n)\n'
+printf '{}' | "$1" agent hook settle-fixture Ask
+IFS= read -r choice
+printf '\033[2J\033[H%s\nFIXTURE COMPOSER' "$choice"
+printf '{}' | "$1" agent hook settle-fixture Work
+printf '{}' | "$1" agent hook settle-fixture Stop
+sleep 10
+"#;
+    let name = "deny-fast";
+    ok(
+        &r,
+        "agent.start",
+        json!({
+            "name":name,"kind":"settle-fixture","placement":"tab",
+            "argv":["/bin/sh","-c",script,"_",env!("CARGO_BIN_EXE_seyalctl"),sock]
+        }),
+    );
+    let state = || ok(&r, "agent.get", json!({"agent":name}));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if state()["approval_pending"] == true {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no approval: {}",
+            state()
+        );
+        thread::sleep(std::time::Duration::from_millis(15));
+    }
+    let blocked = ok(&r, "agent.blocked", json!({"agent":name}));
+    assert_eq!(blocked["can_deny"], true);
+    let answered = ok(
+        &r,
+        "agent.answer",
+        json!({
+            "agent":name,"fingerprint":blocked["fingerprint"],"choice":"deny"
+        }),
+    );
+    assert_eq!(answered["keys"], json!(["n", "Enter"]));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let view = state();
+        if view["approval_pending"] == false && view["lifecycle_state"] == "idle" {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{view}");
+        thread::sleep(std::time::Duration::from_millis(15));
+    }
+}

@@ -18,9 +18,10 @@ use crate::{
 
 const MAX_KEYS: usize = 64;
 
-pub(super) struct StyledAnswer {
+pub(super) struct AnswerEvidence {
     evidence: StateEvidence,
     manifest: ActiveMarker,
+    foreground: i32,
 }
 
 pub(super) fn cancel_finished(view: &Value) -> bool {
@@ -267,7 +268,7 @@ impl Runtime {
     pub(super) fn blocked_info(
         self: &Arc<Self>,
         name: &str,
-    ) -> Result<(Value, String, Detection, Option<StyledAnswer>), crate::proto::ErrorBody> {
+    ) -> Result<(Value, String, Detection, Option<AnswerEvidence>), crate::proto::ErrorBody> {
         let (mut view, sid, evidence) = if self.is_acp(name) {
             let (view, sid) = self.x_state(name)?;
             (view, sid, None)
@@ -286,19 +287,23 @@ impl Runtime {
                     && !snapshot.output_ended
                     && snapshot.screen.scroll.offset == 0
                     && session.matches_screen(snapshot.generation, false))
-                .then_some((evidence, snapshot))
+                .then(|| evidence.foreground.filter(|&pgid| session.pids().1 == Some(pgid))
+                    .map(|foreground| (evidence, snapshot, foreground)))
+                .flatten()
             });
         let (mut detection, selected) = self.x_inner(|i| {
             let active = &i.manifest.active;
-            let Some((evidence, snapshot)) = &snapshot else {
+            let Some((evidence, snapshot, foreground)) = &snapshot else {
                 return (active.detect(kind, ""), None);
             };
             let mut detection = active.detect_live(kind, &snapshot.screen);
-            let selected = (view["wait"]["kind"] == "approval"
-                && active.with_selection(kind, &mut detection, &snapshot.screen))
-            .then(|| StyledAnswer {
-                evidence: *evidence,
-                manifest: i.manifest.active_marker.clone(),
+            let selected = (view["wait"]["kind"] == "approval").then(|| {
+                active.with_selection(kind, &mut detection, &snapshot.screen);
+                AnswerEvidence {
+                    evidence: *evidence,
+                    manifest: i.manifest.active_marker.clone(),
+                    foreground: *foreground,
+                }
             });
             (detection, selected)
         });
@@ -314,32 +319,30 @@ impl Runtime {
         Ok((view, sid, detection, selected))
     }
 
-    pub(super) fn queue_styled_answer(
+    pub(super) fn queue_approval_answer(
         &self,
         name: &str,
         sid: &str,
-        selection: StyledAnswer,
+        selection: AnswerEvidence,
         holder: Option<&str>,
         chords: &[KeyPress],
+        explicit: bool,
     ) -> Result<u64, crate::proto::ErrorBody> {
-        let [key] = chords else {
-            return Err(err("no_keys", "a styled answer needs a single key"));
-        };
+        if chords.is_empty() || chords.len() > MAX_KEYS {
+            return Err(err("no_keys", "invalid approval key count"));
+        }
         let evidence = selection.evidence;
         let session = self.get(sid)?;
-        let agents = self.agents.locked();
+        let mut agents = self.agents.locked();
         let agent = agents
-            .get(name)
+            .get_mut(name)
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         self.check_agent_session(name, &agent.session, Some(sid))?;
         evidence.check_agent(agent)?;
-        if evidence
-            .discovered_pgid
-            .is_some_and(|pgid| session.pids().1 != Some(pgid))
-        {
+        if evidence.discovered_pgid.is_some_and(|pgid| pgid != selection.foreground) {
             return Err(err("foreground_changed", "discovered foreground changed"));
         }
-        self.x_inner(|inner| {
+        let queued_at = self.x_inner(|inner| {
             if inner.manifest.active_marker != selection.manifest {
                 return Err(err("stale_prompt", "the approval profile changed"));
             }
@@ -355,8 +358,17 @@ impl Runtime {
                     format!("{name} is controlled by {current}"),
                 ));
             }
-            session.try_submit_answer(key.clone(), evidence.screen_generation)
+            let admission = std::time::Instant::now();
+            session.try_submit_answer(chords, selection.foreground, evidence.screen_generation)?;
+            Ok(admission)
         })?;
+        if explicit && let Some(guard) = agent.approval_guard.as_mut().filter(|g| !g.ambiguous) {
+            guard.answer = Some(crate::agent::ApprovalAnswer {
+                at: queued_at,
+                screen_generation: evidence.screen_generation,
+                foreground: selection.foreground,
+            });
+        }
         Ok(evidence.screen_generation)
     }
 
@@ -440,22 +452,21 @@ impl Runtime {
             &rule,
             p["digest"].as_str(),
         )?;
-        let changed = if let Some(evidence) = selected {
-            let generation =
-                match self.queue_styled_answer(name, &sid, evidence, p["holder"].as_str(), &chords)
-                {
-                    Ok(generation) => generation,
-                    Err(error) => {
-                        self.route_release_manual(&sid, claim.serial);
-                        return Err(error);
-                    }
-                };
-            self.get(&sid)?
-                .wait_change(generation, Duration::from_millis(400))
-                > generation
-        } else {
-            self.send_chords(&sid, &chords)?
+        super::approval::seam::gap_hook(self, &sid, "manual_enqueue");
+        let queued = selected
+            .ok_or_else(|| err("not_ready", "no current approval screen or foreground"))
+            .and_then(|evidence| {
+                self.queue_approval_answer(name, &sid, evidence, p["holder"].as_str(), &chords, true)
+            });
+        let generation = match queued {
+            Ok(generation) => generation,
+            Err(error) => {
+                self.route_release_manual(&sid, claim.serial);
+                return Err(error);
+            }
         };
+        let changed = self.get(&sid)?.wait_change(generation, Duration::from_millis(400))
+            > generation;
         let by = &super::approval::who(p["by"].as_str());
         self.route_note_answer(
             name,

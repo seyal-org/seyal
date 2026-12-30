@@ -113,6 +113,7 @@ const PERM: &[(&str, N)] = &[
     ("name", Leaf),
     ("args", Leaf),
     ("weakens", Leaf),
+    ("verified_fallbacks", Leaf),
     ("about", Leaf),
 ];
 const EVENT: &[(&str, N)] = &[("event", Leaf), ("report", Leaf)];
@@ -173,6 +174,7 @@ const TOP: &[(&str, N)] = &[
         T(&[
             ("command", Leaf),
             ("resume", Leaf),
+            ("private_server_flag", Leaf),
             ("model_args", Leaf),
             ("models", Leaf),
             ("effort_args", Leaf),
@@ -206,6 +208,7 @@ const TOP: &[(&str, N)] = &[
                     ("session_field", Leaf),
                     ("opt_in_events", Leaf),
                     ("matcher_events", Leaf),
+                    ("shared_server", T(&[("executable", Leaf), ("argv", Leaf)])),
                     (
                         "correlation",
                         T(&[
@@ -317,6 +320,7 @@ const TOP: &[(&str, N)] = &[
             ("command", Leaf),
             ("messages_path", Leaf),
             ("session_path", Leaf),
+            ("session_file", Leaf),
             ("select", T(&[("path", Leaf), ("equals", Leaf)])),
             (
                 "text",
@@ -453,6 +457,7 @@ struct Launch {
     command: Vec<String>,
     #[serde(default)]
     resume: Vec<String>,
+    private_server_flag: Option<String>,
     #[serde(default)]
     model_args: Vec<String>,
     #[serde(default)]
@@ -835,6 +840,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         queue,
         command: launch.command,
         resume,
+        private_server_flag: launch.private_server_flag,
         mcp_list,
         mcp_add,
         mcp_remove,

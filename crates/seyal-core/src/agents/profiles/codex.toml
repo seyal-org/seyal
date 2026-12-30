@@ -171,6 +171,7 @@ tail = 8
 contains = ["› ask ", " to do anything"]
 
 [launch]
+private_server_flag = "--no-daemon"
 command = ["codex"]
 resume = ["codex", "resume", "{session}"]
 model_args = ["--model", "{value}"]
@@ -215,6 +216,7 @@ placeholders = ["Ask Codex to do anything"]
 mechanism = "json-hooks"
 
 [integration.hooks]
+shared_server = { executable = "codex", argv = ["app-server", "--managed-daemon"] }
 settings = [".codex", "hooks.json"]
 transcript_field = "transcript_path"
 session_field = "session_id"

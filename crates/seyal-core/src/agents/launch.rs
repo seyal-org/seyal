@@ -260,7 +260,12 @@ impl crate::runtime::Runtime {
         resume: Option<&str>,
     ) -> Result<Resolved, ErrorBody> {
         let active = self.x_inner(|i| i.manifest.active.clone());
-        active.resolve_launch(kind, argv, resume)
+        let mut launch = active.resolve_launch(kind, argv, resume)?;
+        if launch.origin != Origin::Explicit {
+            launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
+            self.add_private_server_flag(active.kind(kind), &mut launch);
+        }
+        Ok(launch)
     }
 }
 

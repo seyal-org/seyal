@@ -80,6 +80,7 @@ enum Msg {
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
     ChildExited(u32, Option<String>),
     Key(KeyPress),
+    ApprovalKeys(Vec<KeyPress>, i32),
     Paste(String),
     /// Paste text and submit (send Enter key) as one atomic operation.
     PasteAndSubmit(String, std::time::Duration),
@@ -136,7 +137,7 @@ impl Msg {
     fn writes_pty(&self) -> bool {
         matches!(
             self,
-            Self::Key(_)
+            Self::Key(_) | Self::ApprovalKeys(..)
                 | Self::Paste(_)
                 | Self::PasteAndSubmit(..)
                 | Self::Raw(_)
@@ -150,7 +151,7 @@ impl Msg {
     fn may_move_viewport(&self) -> bool {
         matches!(
             self,
-            Self::Key(_)
+            Self::Key(_) | Self::ApprovalKeys(..)
                 | Self::PasteAndSubmit(..)
                 | Self::Wheel(_)
                 | Self::Scroll(_)
@@ -1049,10 +1050,11 @@ impl Session {
     /// Queue an answer only while the observed screen still permits it and human input is quiet.
     pub(crate) fn try_submit_answer(
         &self,
-        key: KeyPress,
+        keys: &[KeyPress],
+        foreground: i32,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Key(key), expected_screen, true)
+        self.try_submit(Msg::ApprovalKeys(keys.to_vec(), foreground), expected_screen, true)
             .map(|_| ())
     }
 
@@ -1091,11 +1093,20 @@ impl Session {
                 "terminal changed before input was queued",
             ));
         }
+        if let Msg::ApprovalKeys(_, expected) = &msg
+            && self.pty.locked().foreground() != Some(*expected)
+        {
+            return Err(crate::runtime::err("foreground_changed", "terminal foreground changed"));
+        }
         if !self.input_gauge.has_room(1) {
             return Err(crate::runtime::err("busy", "terminal input queue is full"));
         }
-        let leaves_draft =
-            matches!(&msg, Msg::Key(press) if press.key == crate::engine::api::Key::Escape);
+        let escape = |press: &KeyPress| press.key == crate::engine::api::Key::Escape;
+        let leaves_draft = match &msg {
+            Msg::Key(press) => escape(press),
+            Msg::ApprovalKeys(keys, _) => matches!(keys.as_slice(), [press] if escape(press)),
+            _ => false,
+        };
         let sent = self
             .try_send_screen_update(msg, &mut shared)
             .map_err(|e| match e {

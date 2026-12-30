@@ -646,3 +646,106 @@ fn claimed_elsewhere_after_expiry(rt: &Arc<Runtime>, session: &str) {
         });
     });
 }
+
+#[test]
+fn manual_text_answer_rechecks_screen_and_foreground_after_claiming() {
+    let rt = Runtime::new();
+    for change in ["foreground", "redraw", "unchanged"] {
+        let dir = std::env::temp_dir().join(crate::agents::random_token().unwrap());
+        std::fs::create_dir(&dir).unwrap();
+        let marker = dir.join("change");
+        let input = dir.join("answer");
+        let script = r#"
+import os, select, sys
+from pathlib import Path
+
+marker, answer, change = sys.argv[1:]
+def capture(timeout):
+    if select.select([0], [], [], timeout)[0]:
+        Path(answer).write_bytes(os.read(0, 4096))
+
+print('Allow change? (y/n)', flush=True)
+while not Path(marker).exists():
+    capture(0.05)
+if change == 'redraw':
+    print('Allow a different change? (y/n)', flush=True)
+    capture(2)
+elif change == 'foreground':
+    ready, release = os.pipe()
+    child = os.fork()
+    if child == 0:
+        os.close(release)
+        os.read(ready, 1)
+        capture(2)
+        os._exit(0)
+    os.close(ready)
+    os.setpgid(child, child)
+    os.tcsetpgrp(0, child)
+    os.write(release, b'x')
+    os.close(release)
+    os.waitpid(child, 0)
+"#;
+        let name = format!("manual-{change}");
+        let start = rt.call("agent.start", json!({
+            "name": name, "kind": "kind-a", "placement": "tab",
+            "argv": ["python3", "-c", script, marker, input, change]
+        })).unwrap();
+        let sid = start["session"].as_str().unwrap();
+        let session = rt.get(sid).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        let blocked = loop {
+            let blocked = rt.call("agent.blocked", json!({"agent": name})).unwrap();
+            if blocked["can_approve"] == true {
+                break blocked;
+            }
+            assert!(Instant::now() < end, "{blocked}: {:?}", rt.call("agent.read", json!({"agent":name})));
+            let generation = session.generation();
+            session.wait_change(generation, Duration::from_millis(50));
+        };
+        if change != "unchanged" {
+            in_gap(&rt, sid, "manual_enqueue", move |_| {
+                let screen = session.generation();
+                let foreground = session.pids().1;
+                std::fs::write(&marker, "").unwrap();
+                let end = Instant::now() + Duration::from_secs(3);
+                while if change == "foreground" {
+                    session.pids().1 == foreground
+                } else {
+                    session.generation() == screen
+                } {
+                    assert!(Instant::now() < end, "{change} failed");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if change == "foreground" {
+                    assert_eq!(session.generation(), screen);
+                } else {
+                    assert_eq!(session.pids().1, foreground);
+                }
+            });
+        }
+        let answer = rt.call("agent.answer", json!({
+            "agent": name, "fingerprint": blocked["fingerprint"], "choice": "approve"
+        }));
+        if change == "unchanged" {
+            assert_eq!(answer.unwrap()["keys"], json!(["y", "Enter"]));
+            let end = Instant::now() + Duration::from_secs(2);
+            while !input.exists() {
+                assert!(Instant::now() < end);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(std::fs::read_to_string(&input).unwrap(), "y\n");
+        } else {
+            let code = if change == "foreground" { "foreground_changed" } else { "not_ready" };
+            assert_eq!(answer.unwrap_err().code, code);
+            assert!(!rt.x_inner(|i| i.approvals.routes.contains_key(sid)));
+            let end = Instant::now() + Duration::from_secs(4);
+            let session = rt.get(sid).unwrap();
+            while !session.snapshot().output_ended {
+                assert!(Instant::now() < end);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!input.exists(), "the stale answer reached the pane");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

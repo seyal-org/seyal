@@ -368,6 +368,7 @@
      "weakens": false
     }
    ],
+   "private_server_flag": "--no-server",
    "process_names": [
     "antigravity"
    ],
@@ -656,7 +657,33 @@
      "state": "failed",
      "tail": 8
     }
-   ]
+   ],
+   "transcript": {
+    "roots": [
+     "~/.gemini/antigravity-cli/brain"
+    ],
+    "select": {
+     "equals": "PLANNER_RESPONSE",
+     "path": [
+      "type"
+     ]
+    },
+    "session_file": [
+     "{session}",
+     ".system_generated",
+     "logs",
+     "transcript_full.jsonl"
+    ],
+    "text": {
+     "field": "text",
+     "item_types": [
+      "text"
+     ],
+     "path": [
+      "content"
+     ]
+    }
+   }
   },
   "bob": {
    "command": [
@@ -1088,6 +1115,12 @@
       "manual"
      ],
      "name": "manual",
+     "verified_fallbacks": [
+      [
+       "--permission-mode",
+       "default"
+      ]
+     ],
      "weakens": false
     },
     {
@@ -1585,6 +1618,13 @@
      ".codex",
      "hooks.json"
     ],
+    "shared_server": {
+     "argv": [
+      "app-server",
+      "--managed-daemon"
+     ],
+     "executable": "codex"
+    },
     "transcript_field": "transcript_path"
    },
    "identify": [
@@ -1666,6 +1706,7 @@
      "weakens": true
     }
    ],
+   "private_server_flag": "--no-daemon",
    "process_names": [
     "codex"
    ],
@@ -4000,8 +4041,7 @@
   },
   "opencode": {
    "command": [
-    "opencode",
-    "--standalone"
+    "opencode"
    ],
    "default_permission": null,
    "drop_rules": [
@@ -4102,11 +4142,11 @@
    "models": [],
    "order": 4,
    "permissions": [],
+   "private_server_flag": "--standalone",
    "process_names": [],
    "queue": false,
    "resume": [
     "opencode",
-    "--standalone",
     "--session"
    ],
    "rules": [

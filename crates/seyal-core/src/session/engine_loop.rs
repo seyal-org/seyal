@@ -132,6 +132,28 @@ pub(super) fn run(
                     engine.scroll(Scroll::Bottom);
                     dirty = true;
                 }
+                Msg::ApprovalKeys(keys, foreground) => {
+                    let mut bytes = Vec::new();
+                    for key in keys {
+                        match key.key {
+                            crate::engine::api::Key::Char(c) if key.mods.alt && !key.mods.ctrl => {
+                                let c = if key.mods.shift { c.to_ascii_uppercase() } else { c };
+                                bytes.push(0x1b);
+                                bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+                            }
+                            _ => {
+                                if let Ok(encoded) = engine.encode_key(&key) {
+                                    bytes.extend(encoded);
+                                }
+                            }
+                        }
+                    }
+                    if !bytes.is_empty() && pty.locked().foreground() == Some(foreground) {
+                        awaiting_input_echo |= writer.write_all(&bytes).is_ok();
+                        engine.scroll(Scroll::Bottom);
+                        dirty = true;
+                    }
+                }
                 Msg::Raw(b) => {
                     awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
                 }

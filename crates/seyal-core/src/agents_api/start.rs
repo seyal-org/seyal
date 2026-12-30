@@ -69,14 +69,7 @@ impl Runtime {
             .map_or_else(crate::agents::runs::launching_id, Ok)?;
         let launch = match launch {
             Some(resolved) => resolved,
-            None => {
-                let mut resolved =
-                    self.launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?;
-                if resolved.origin != crate::agents::launch::Origin::Explicit {
-                    resolved.argv[0] = self.resolve_program(&resolved.argv[0], resolved.origin)?;
-                }
-                resolved
-            }
+            None => self.launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?,
         };
         let placed = self.place_agent(&a.name, &launch, &a.place)?;
         #[cfg(test)]

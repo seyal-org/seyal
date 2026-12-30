@@ -141,6 +141,9 @@ pub struct Perm {
     pub name: String,
     #[serde(default)]
     pub args: Vec<String>,
+    /// Ordered compatibility forms with the same approval guarantees as args.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verified_fallbacks: Vec<Vec<String>>,
     /// Lowers or removes approval prompts. Needs explicit confirmation to select.
     #[serde(default)]
     pub weakens: bool,
@@ -271,6 +274,15 @@ pub struct HookProfile {
     /// Optional provider-neutral, data-only submit/stop correlation declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation: Option<HookCorrelation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_server: Option<SharedServer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedServer {
+    pub executable: String,
+    pub argv: Vec<String>,
 }
 
 /// How a JSON settings file lays out a command hook.
@@ -383,6 +395,9 @@ pub struct TranscriptProfile {
     /// Identity in the document or first JSONL record. Files without it use their basename.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_path: Option<Vec<String>>,
+    /// Exact path relative to a file root, with a whole `{session}` directory component.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_file: Option<Vec<String>>,
     pub select: TranscriptSelect,
     pub text: TranscriptText,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -425,6 +440,9 @@ pub struct KindManifest {
     /// as the last argument. Empty means this kind has no verified resume form (never guessed).
     #[serde(default)]
     pub resume: Vec<String>,
+    /// Optional global flag added for a resolved executable that documents it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_server_flag: Option<String>,
     /// Arguments (after the program) that list this agent's registered MCP servers. Empty means
     /// Seyal does not register itself with this kind.
     #[serde(default)]
@@ -776,9 +794,20 @@ impl Manifest {
             }
             for p in &m.permissions {
                 s(&p.name, "permission")?;
-                for a in &p.args {
+                if p.verified_fallbacks.len() > 4
+                    || p.verified_fallbacks.iter().any(|v| v.is_empty() || v.len() > 8)
+                {
+                    return Err(format!("{k}: invalid permission fallback arguments"));
+                }
+                for a in p.args.iter().chain(p.verified_fallbacks.iter().flatten()) {
                     s(a, "permission arg")?;
                 }
+            }
+            if let Some(flag) = &m.private_server_flag
+                && (flag.len() > 64 || !flag.strip_prefix("--").is_some_and(|s|
+                    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')))
+            {
+                return Err(format!("{k}: private_server_flag must be a single long option"));
             }
             if let Some(e) = validate_pane_env(k, &m.pane_env) {
                 return Err(e);
@@ -922,14 +951,15 @@ impl Default for Store {
 
 /// True when the entries run, install or read differently.
 fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
-    let perms = |k: &KindManifest| -> Vec<(String, Vec<String>, bool)> {
+    let perms = |k: &KindManifest| {
         k.permissions
             .iter()
-            .map(|p| (p.name.clone(), p.args.clone(), p.weakens))
-            .collect()
+            .map(|p| (p.name.clone(), p.args.clone(), p.verified_fallbacks.clone(), p.weakens))
+            .collect::<Vec<_>>()
     };
     a.command != b.command
         || a.resume != b.resume
+        || a.private_server_flag != b.private_server_flag
         || a.model_args != b.model_args
         || a.effort_args != b.effort_args
         || a.mcp_list != b.mcp_list

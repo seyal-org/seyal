@@ -575,6 +575,7 @@ impl Runtime {
             resolved.argv[0] = self
                 .resolve_program(&resolved.argv[0], resolved.origin)
                 .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
+            self.add_private_server_flag(active_profile.kind(kind), &mut resolved);
             let profile_sha = (resolved.origin != super::launch::Origin::Explicit)
                 .then(|| active_profile.sha256.clone());
             attempts.push((

@@ -33,7 +33,7 @@ The live checks were local trials on development builds before this release. The
 - **Scale:** large numbers of workers were tested with stand-in programs. Real provider sessions at that scale are not qualified.
 - **Accessibility:** the run panel has not been tested with a screen reader.
 
-Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. On profiles that use colour to identify a choice, Seyal offers answer keys only while the recorded one-time option is highlighted on the live screen. A background wait inferred from the terminal footer has no task count. (**Not in release 0.0.1-beta.6**)
+Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. On profiles that use colour to identify a choice, Seyal offers answer keys only while the recorded one-time option is highlighted on the live screen. Seyal rechecks the foreground process and prompt before it queues approval keys. If the prompt or process changes, read the current prompt before answering again. A background wait inferred from the terminal footer has no task count. (**Not in release 0.0.1-beta.6**)
 
 ## Follow multiple agents
 

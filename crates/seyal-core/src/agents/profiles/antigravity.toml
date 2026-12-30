@@ -151,6 +151,7 @@ chrome = ["─"]
 notice_id_prefix = "Error ID:"
 
 [launch]
+private_server_flag = "--no-server"
 command = ["agy"]
 resume = ["agy", "--conversation", "{session}"]
 default_permission = "default"
@@ -228,3 +229,17 @@ out = { state = "background" }
 event = "Stop"
 when = { field = "fullyIdle", values = [true] }
 out = { state = "idle" }
+
+
+[transcript]
+roots = ["~/.gemini/antigravity-cli/brain"]
+session_file = ["{session}", ".system_generated", "logs", "transcript_full.jsonl"]
+
+[transcript.select]
+path = ["type"]
+equals = "PLANNER_RESPONSE"
+
+[transcript.text]
+path = ["content"]
+item_types = ["text"]
+field = "text"

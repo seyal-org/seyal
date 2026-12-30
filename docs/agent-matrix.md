@@ -32,7 +32,7 @@
 | droid | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | bob | ✔ | ✖ | ✔ | ✖ | ✖ | ✔ | ✔ | ✖ | ◐ | ✖ | ✔ | ✔ | ✔ | ✔ |
-| antigravity | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ◐ | ✔ | ✔ | ✔ | ✔ |
+| antigravity | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 
 ## Recorded with
 
@@ -82,5 +82,3 @@
 - **bob, transcript** ✖: Local task listing was empty. No task transcript could be created before IBM sign-in.
 - **bob, acp** ◐: initialize succeeded. session/new required IBM sign-in.
 - **bob, hooks** ✖: Configured global hooks emitted no payloads before IBM sign-in, including SessionStart and SessionEnd.
-- **antigravity, transcript** ◐: Native path and assistant text were recorded. Binding and reading that transcript from the active pane remain unverified.
-- **antigravity, hooks** ◐: The named installer and the recorded lifecycle mappings replay. Live routing from a separate CLI process remains unverified.

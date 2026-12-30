@@ -26,7 +26,7 @@ mod gate;
 mod manual;
 mod policy;
 mod requests;
-mod seam;
+pub(super) mod seam;
 use requests::stale_request;
 use seam::gap_hook;
 mod store;
@@ -37,7 +37,7 @@ use store::{decider_json, tail_lines};
 use super::{manifest::Rule as ScreenRule, ops::parse_chord};
 use crate::{
     agent::State,
-    runtime::{CallResult, Runtime},
+    runtime::{CallResult, Runtime, err},
 };
 use policy::{Choice, Grant, PolicyRule, Prompt, RuleError, decide, parse_rules};
 
@@ -874,11 +874,9 @@ impl Runtime {
         }
         // Queued, not awaited: this runs on the supervisor tick, which must not block on the
         // program's reaction (the next tick sees it, or escalates when the prompt stays).
-        let queued = if let Some(evidence) = selected {
-            self.queue_styled_answer(name, session, evidence, None, &chords)
-        } else {
-            self.queue_chords(session, &chords)
-        };
+        let queued = selected
+            .ok_or_else(|| err("not_ready", "no current approval screen or foreground"))
+            .and_then(|evidence| self.queue_approval_answer(name, session, evidence, None, &chords, false));
         if let Err(e) = queued {
             self.refund_grant(&decider);
             // Nothing is known to have been typed: reopen, and ask a person after a few failures.
