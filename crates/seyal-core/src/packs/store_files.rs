@@ -45,8 +45,25 @@ pub(crate) struct ReviewData {
     /// The last comment id given out, so none is used again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_next_id: Option<u64>,
+    /// The checkouts that may keep a snapshot of their last review send, at most 256.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent_roots: Vec<SentRoot>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// Where the snapshot of one checkout's last review send is kept, so that it can be removed when
+/// the checkout is gone.
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub(crate) struct SentRoot {
+    #[serde(default)]
+    pub root: String,
+    /// The repository that holds the ref: the git common directory.
+    #[serde(default)]
+    pub common: String,
+    /// The commit that stands for the last send; empty once it no longer does.
+    #[serde(default)]
+    pub commit: String,
 }
 
 /// Automation's file (`more/automation.json`): schedules, subscriptions and saved tools.
@@ -144,6 +161,7 @@ const REVIEW: Spec = Spec {
         &["worktree_repos"],
         &["review_comments"],
         &["review_next_id"],
+        &["sent_roots"],
     ],
 };
 const REMOTE: Spec = Spec {
@@ -198,6 +216,7 @@ fn split(
             worktree_repos: l.worktree_repos,
             review_comments: Vec::new(),
             review_next_id: None,
+            sent_roots: Vec::new(),
             extra: Extra::new(),
         },
         RemoteData {

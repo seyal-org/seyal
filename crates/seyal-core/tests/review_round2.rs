@@ -688,6 +688,170 @@ fn a_mark_belongs_to_its_checkout_and_goes_with_it() {
     assert!(marks(&d).is_empty());
 }
 
+/// A comment and a send from `d` to a new recorder `name`.
+fn sent_from(r: &Arc<Runtime>, d: &Path, name: &str) -> Value {
+    comment(r, d, "src.rs", 2, "note");
+    recorder(r, name, &common::unique_dir(name).join("in"), false);
+    ok(r, "review.send", json!({"path": d, "agent": name}))
+}
+fn privacy_delete(r: &Arc<Runtime>) -> Value {
+    ok(
+        r,
+        "privacy.delete",
+        json!({"what": ["review_comments"], "confirm": "delete"}),
+    )
+}
+/// The file git takes to change the ref `name`; while it is there the ref cannot change.
+fn lock_of(d: &Path, name: &str) -> PathBuf {
+    d.join(".git").join(format!("{name}.lock"))
+}
+
+#[test]
+fn a_snapshot_that_cannot_be_removed_is_reported_until_it_is() {
+    let r = Runtime::new();
+    let d = under_review("locked-ref");
+    sent_from(&r, &d, "a");
+    let lock = lock_of(&d, &marks(&d)[0].0);
+    std::fs::write(&lock, "").unwrap();
+    for attempt in 0..2 {
+        let answer = privacy_delete(&r);
+        assert_eq!(answer["complete"], false, "{attempt}: {answer}");
+        assert!(
+            answer.to_string().contains("could not be removed"),
+            "{answer}"
+        );
+        assert_eq!(marks(&d).len(), 1);
+    }
+    assert_eq!(since(&r, &d), Value::Null);
+    std::fs::remove_file(lock).unwrap();
+    assert_eq!(privacy_delete(&r)["complete"], true);
+    assert!(marks(&d).is_empty());
+}
+
+#[test]
+fn a_snapshot_is_removed_after_its_checkout_or_repository_is_gone() {
+    let r = Runtime::new();
+    let d = under_review("plain-worktree");
+    let side = common::unique_dir("plain-side").join("side");
+    git(
+        &d,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            side.to_str().unwrap(),
+        ],
+    );
+    let side = std::fs::canonicalize(side).unwrap();
+    write(&side, "src.rs", &SOURCE.replace("let a = 1;", "let a = 7;"));
+    sent_from(&r, &side, "a");
+    let other = under_review("removed-repo");
+    sent_from(&r, &other, "b");
+    git(
+        &d,
+        &["worktree", "remove", "--force", side.to_str().unwrap()],
+    );
+    std::fs::remove_dir_all(&other).unwrap();
+    assert_eq!(marks(&d).len(), 1);
+    let answer = privacy_delete(&r);
+    assert_eq!(answer["complete"], true, "{answer}");
+    assert!(marks(&d).is_empty());
+}
+
+#[test]
+fn a_send_without_a_snapshot_leaves_no_older_one_as_the_last() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Runtime::new();
+    // The ref cannot be moved.
+    let d = under_review("no-name");
+    assert_eq!(sent_from(&r, &d, "a")["since"], true);
+    let lock = lock_of(&d, &marks(&d)[0].0);
+    std::fs::write(&lock, "").unwrap();
+    assert_eq!(sent_from(&r, &d, "b")["since"], false);
+    assert_eq!(since(&r, &d), Value::Null);
+    std::fs::remove_file(lock).unwrap();
+    assert_eq!(since(&r, &d), Value::Null);
+    assert_eq!(sent_from(&r, &d, "c")["since"], true);
+
+    // The snapshot itself cannot be written.
+    let d = under_review("no-snapshot");
+    assert_eq!(sent_from(&r, &d, "d")["since"], true);
+    comment(&r, &d, "src.rs", 3, "more");
+    write(&d, "new.txt", "an object git does not have yet\n");
+    let objects = d.join(".git/objects");
+    let mode = |m| {
+        for entry in std::fs::read_dir(&objects).unwrap().flatten() {
+            std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(m)).unwrap();
+        }
+        std::fs::set_permissions(&objects, std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    mode(0o555);
+    // A privileged user writes all the same: nothing to check then.
+    let held = std::fs::write(objects.join("probe"), "").is_err();
+    let sent = held.then(|| {
+        recorder(&r, "e", &common::unique_dir("e").join("in"), false);
+        ok(&r, "review.send", json!({"path": d, "agent": "e"}))
+    });
+    mode(0o755);
+    let Some(sent) = sent else {
+        common::skipped("the object store stays writable for this user");
+        return;
+    };
+    assert_eq!(sent["since"], false, "{sent}");
+    assert_eq!((since(&r, &d), marks(&d)), (Value::Null, vec![]));
+}
+
+#[test]
+fn many_dirty_files_with_long_names_do_not_stop_the_snapshot() {
+    let r = Runtime::new();
+    let d = under_review("long-names");
+    let deep = d.join(["x".repeat(250), "y".repeat(250), "z".repeat(250)].join("/"));
+    std::fs::create_dir_all(&deep).unwrap();
+    for n in 0..200 {
+        write(&deep, &format!("f{n:03}"), "");
+    }
+    let begun = ok(&r, "changes.begin", json!({"path": d}));
+    let kept = begun["dirty_at_start"].as_array().unwrap().len();
+    assert!((100..200).contains(&kept), "{kept}");
+    assert_eq!(sent_from(&r, &d, "a")["since"], true);
+
+    // Names of an ordinary length are all kept.
+    let d = under_review("short-names");
+    for n in 0..150 {
+        write(&d, &format!("f{n:03}"), "");
+    }
+    let begun = ok(&r, "changes.begin", json!({"path": d}));
+    assert_eq!(begun["dirty_at_start"].as_array().unwrap().len(), 151);
+}
+
+#[test]
+fn a_reopened_comment_needs_a_new_send_before_the_agent_marks_it_again() {
+    let r = Runtime::new();
+    let d = under_review("reopened");
+    let id = comment(&r, &d, "src.rs", 2, "one");
+    let dir = common::unique_dir("reopened-out");
+    recorder(&r, "a", &dir.join("a"), false);
+    let session = session_of(&r, "a");
+    ok(&r, "review.send", json!({"path": d, "agent": "a"}));
+    let fixed = || {
+        access::with_caller(Some(pane_of(&session)), || {
+            ok(&r, "review.fixed", json!({"session": session, "ids": [id]}))
+        })
+    };
+    assert_eq!(fixed()["resolved"], json!([id]));
+    ok(
+        &r,
+        "review.resolve",
+        json!({"path": d, "id": id, "resolved": false}),
+    );
+    assert_eq!(fixed(), json!({"resolved": [], "refused": [id]}));
+    assert_eq!(one(&r, &d, &id)["resolved"], Value::Null);
+    ok(&r, "review.send", json!({"path": d, "agent": "a"}));
+    assert_eq!(fixed()["resolved"], json!([id]));
+}
+
 // ------------------------------------------------------------------ undo one hunk
 
 /// The `@@` lines of what `changes.get` shows for `file`, and the request without one.
@@ -915,6 +1079,14 @@ fn what_cannot_be_undone_exactly_is_refused_and_untouched() {
     };
     for (p, expected) in [
         (with("from", json!("c")), "invalid_params"),
+        (
+            {
+                let mut p = with("from", json!("c"));
+                p["hunk"] = Value::Null;
+                p
+            },
+            "invalid_params",
+        ),
         (with("base", Value::Null), "invalid_params"),
         (with("hunk", Value::Null), "invalid_params"),
         (with("hunk", json!("first")), "invalid_params"),

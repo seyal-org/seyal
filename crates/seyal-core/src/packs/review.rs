@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 use super::{
     hooks::{PackHooks, StoreStatus},
     slots::Slots,
-    store_files::ReviewData,
+    store_files::{ReviewData, SentRoot},
 };
 use crate::{
     agents::{
@@ -46,6 +46,7 @@ use crate::{
     },
     store_writer::Writer,
     sync::LockExt,
+    vcs::worktree::Start,
     work::Store,
 };
 
@@ -89,6 +90,9 @@ pub(crate) struct ReviewPack {
     leases: Mutex<BTreeMap<String, String>>,
     /// Shipping plans in progress. A leaf.
     drafts: Ranked<Drafts>,
+    /// One change to the snapshots of sends at a time. Held over git, never with `file`'s data
+    /// lock.
+    markers: Mutex<()>,
 }
 
 impl ReviewPack {
@@ -100,6 +104,7 @@ impl ReviewPack {
             file,
             leases: Mutex::default(),
             drafts: Ranked::with_default(rank::PACK_LEAF, "review.drafts"),
+            markers: Mutex::default(),
         }
     }
 
@@ -130,32 +135,142 @@ impl ReviewPack {
     }
 }
 
+/// The most checkouts whose snapshot is on record; past it no new one is taken.
+const MAX_SENT_ROOTS: usize = 256;
+
 impl ReviewPack {
+    /// `{begin, at_ms}` of the last send of the checkout at `root`.
+    fn sent_since(&self, root: &Path) -> Option<Value> {
+        let key = root.to_string_lossy();
+        let commit = self
+            .file
+            .d
+            .locked()
+            .sent_roots
+            .iter()
+            .find(|s| s.root == key && !s.commit.is_empty())
+            .map(|s| s.commit.clone())?;
+        crate::vcs::worktree::sent_since(root, &commit)
+    }
+
+    /// Keeps `start` as the snapshot of the send of `ids` from `root`, after it went through.
+    /// Without one, or when none of those comments is left, the older snapshot stops standing
+    /// for the last send and is removed.
+    fn keep_sent(&self, root: &Path, start: Option<&Start>, ids: &[u64]) -> bool {
+        let _one = self.markers.locked();
+        let key = root.to_string_lossy().into_owned();
+        let kept = start.is_some_and(|start| self.name_sent(root, &key, start, ids));
+        if !kept {
+            let _ = self.remove_sent(|s| s.root == key);
+        }
+        kept
+    }
+
+    fn name_sent(&self, root: &Path, key: &str, start: &Start, ids: &[u64]) -> bool {
+        let Ok(common) = crate::vcs::worktree::common_dir(root)
+            .and_then(|c| std::fs::canonicalize(c).map_err(|e| e.to_string()))
+        else {
+            return false;
+        };
+        {
+            let Ok(mut d) = self.file.edit() else {
+                return false;
+            };
+            let left = d
+                .review_comments
+                .iter()
+                .filter_map(Stored::known)
+                .any(|r| ids.contains(&r.id));
+            let full = d.sent_roots.len() >= MAX_SENT_ROOTS;
+            if !left || (full && d.sent_roots.iter().all(|s| s.root != key)) {
+                return false;
+            }
+            d.sent_roots.retain(|s| s.root != key);
+            d.sent_roots.push(SentRoot {
+                root: key.into(),
+                common: common.to_string_lossy().into_owned(),
+                commit: start.commit.clone(),
+            });
+        }
+        // On record before the ref exists.
+        self.file.commit().is_ok()
+            && crate::vcs::worktree::name_start(root, &crate::vcs::worktree::sent_id(root), start)
+                .is_ok()
+    }
+
+    /// Removes the snapshots of checkouts that have no comment left, and those that no longer
+    /// stand for a send. Returns what could not be removed.
+    fn sweep_sent(&self) -> Vec<String> {
+        let _one = self.markers.locked();
+        let held: BTreeSet<String> = self
+            .file
+            .d
+            .locked()
+            .review_comments
+            .iter()
+            .filter_map(Stored::known)
+            .map(|r| r.path.clone())
+            .collect();
+        self.remove_sent(|s| s.commit.is_empty() || !held.contains(&s.root))
+    }
+
+    /// Removes the snapshots on record that `which` picks. Call it with `markers` held.
+    fn remove_sent(&self, which: impl Fn(&SentRoot) -> bool) -> Vec<String> {
+        let chosen: Vec<SentRoot> = {
+            let Ok(mut d) = self.file.edit() else {
+                return Vec::new();
+            };
+            d.sent_roots
+                .iter_mut()
+                .filter(|s| which(s))
+                .map(|s| {
+                    s.commit.clear();
+                    s.clone()
+                })
+                .collect()
+        };
+        if chosen.is_empty() {
+            return Vec::new();
+        }
+        let (mut gone, mut problems) = (BTreeSet::new(), Vec::new());
+        for s in chosen {
+            let common = Path::new(&s.common);
+            let repository_gone = std::fs::symlink_metadata(common)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+            let dropped = if repository_gone {
+                Ok(())
+            } else {
+                crate::vcs::worktree::drop_sent(common, Path::new(&s.root))
+            };
+            match dropped {
+                Ok(()) => {
+                    gone.insert(s.root);
+                }
+                Err(e) => problems.push(format!(
+                    "review_comments: the snapshot of {} could not be removed ({e})",
+                    s.root
+                )),
+            }
+        }
+        if let Ok(mut d) = self.file.edit() {
+            d.sent_roots.retain(|s| !gone.contains(&s.root));
+        }
+        if let Err(e) = self.file.commit() {
+            problems.push(format!("review_comments: {}", e.message));
+        }
+        problems
+    }
+
     /// Removes every review comment and the older copies of their file. Gates, trusted
     /// repositories and the work store are not touched (the store is not even opened).
     fn delete_review_comments(&self) -> Vec<String> {
-        let mut problems = Vec::new();
-        let roots: BTreeSet<PathBuf> = match self.file.edit() {
-            Ok(mut d) => d
-                .review_comments
-                .drain(..)
-                .filter_map(|c| match c {
-                    Stored::Known(r) => Some(PathBuf::from(r.path)),
-                    Stored::Other(v) => v["path"].as_str().map(PathBuf::from),
-                })
-                .collect(),
+        match self.file.edit() {
+            Ok(mut d) => d.review_comments.clear(),
             Err(e) => return vec![format!("review_comments: {}", e.message)],
-        };
-        // The snapshot kept since each checkout's last send holds its files and dirty names. A
-        // checkout that is no longer there cannot be reached.
-        for root in roots.iter().filter(|r| crate::vcs::root_of(r).is_ok()) {
-            if let Err(e) = crate::vcs::worktree::drop_sent(root, root) {
-                problems.push(format!(
-                    "review_comments: the snapshot kept in {} could not be removed ({e})",
-                    root.display()
-                ));
-            }
         }
+        // The snapshots hold the checkouts' files and dirty names: they go too, and one that
+        // cannot go is kept on record for the next call.
+        let mut problems = self.sweep_sent();
         if let Err(e) = self.file.commit() {
             problems.push(format!("review_comments: {}", e.message));
         }
@@ -203,6 +318,19 @@ fn remove_older(file: &Path) -> std::io::Result<()> {
 }
 
 impl Runtime {
+    pub(crate) fn x_sent_since(&self, root: &Path) -> Option<Value> {
+        self.packs.review().sent_since(root)
+    }
+
+    pub(crate) fn x_keep_sent(&self, root: &Path, start: Option<&Start>, ids: &[u64]) -> bool {
+        self.packs.review().keep_sent(root, start, ids)
+    }
+
+    pub(crate) fn x_sweep_sent(&self) {
+        // What stays is on record and tried again; `privacy.delete` reports it.
+        let _ = self.packs.review().sweep_sent();
+    }
+
     /// Review's `more/` file.
     pub(crate) fn review_file(&self) -> &Pack<ReviewData> {
         &self.packs.review().file
