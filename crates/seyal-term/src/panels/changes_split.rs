@@ -49,6 +49,10 @@ pub(in crate::app) fn diff_lines(diff: &str, file: &str) -> Vec<(DiffKind, Strin
 pub(in crate::app) const GROUP_ROW: f32 = 24.0;
 /// The head of an open file: back and steps, name, folder.
 pub(in crate::app) const FILE_HEAD: f32 = 68.0;
+/// The head of the only changed file: no row for Back and the steps.
+pub(in crate::app) const ONE_HEAD: f32 = 50.0;
+/// The same for a file in no folder.
+const BARE_HEAD: f32 = 34.0;
 /// The row of All changes / New since I sent.
 pub(in crate::app) const SINCE_ROW: f32 = 30.0;
 const STEP: f32 = 22.0;
@@ -212,16 +216,22 @@ pub(in crate::app) fn head(body: Rect, many: bool) -> Head {
         ([0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4])
     };
     let cap = kit::keycap_width(OPEN_CAP);
-    let open = [x + w - 4.0 - cap, y + 30.0, cap, 18.0];
+    // With nothing to step through, the name takes the top row, beside Expand.
+    let (named, cap_right) = if many {
+        (y + 30.0, x + w - 4.0)
+    } else {
+        (top + 2.0, expand[0] - 6.0)
+    };
+    let open = [cap_right - cap, named, cap, 18.0];
     Head {
         back,
         of,
         prev,
         next,
         expand,
-        name: [x + 8.0, y + 30.0, (open[0] - x - 14.0).max(0.0), 18.0],
+        name: [x + 8.0, named, (open[0] - x - 14.0).max(0.0), 18.0],
         open,
-        folder: [x + 8.0, y + 47.0, (w - 16.0).max(0.0), 16.0],
+        folder: [x + 8.0, named + 18.0, (w - 16.0).max(0.0), 16.0],
     }
 }
 
@@ -255,7 +265,12 @@ pub(in crate::app) fn arrange(layout: &mut RightLayout, state: &PanelsState) {
             layout.since = row(top);
         }
         let at = top + since;
-        layout.head = FILE_HEAD;
+        let files = &state.changes.files;
+        layout.head = match files.as_slice() {
+            [one] if folder_of(&one.path).is_empty() => BARE_HEAD,
+            [_] => ONE_HEAD,
+            _ => FILE_HEAD,
+        };
         layout.body = [x, at, w, (bottom - at).max(0.0)];
         layout.list = [layout.list[0], bottom, layout.list[2], 0.0];
     } else {

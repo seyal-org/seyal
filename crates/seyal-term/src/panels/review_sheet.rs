@@ -28,6 +28,8 @@ pub(in crate::app) enum Focus {
 pub(in crate::app) struct SendSheet {
     pub ids: Vec<u64>,
     pub choices: Vec<Choice>,
+    /// Which of them work in this checkout.
+    pub here: Vec<bool>,
     /// Never chosen for the person unless it is unmistakable.
     pub picked: Option<usize>,
     /// The agents are listed; the row the keys are on.
@@ -40,7 +42,12 @@ pub(in crate::app) struct SendSheet {
 }
 
 impl SendSheet {
-    pub(in crate::app) fn new(ids: Vec<u64>, choices: Vec<Choice>, picked: Option<usize>) -> Self {
+    pub(in crate::app) fn new(
+        ids: Vec<u64>,
+        rows: Vec<(bool, Choice)>,
+        picked: Option<usize>,
+    ) -> Self {
+        let (here, choices): (Vec<bool>, Vec<Choice>) = rows.into_iter().unzip();
         let none = choices.iter().all(|c| c.disabled);
         let error = none.then(|| {
             if choices.is_empty() {
@@ -53,6 +60,7 @@ impl SendSheet {
         Self {
             ids,
             choices,
+            here,
             picked,
             listing: None,
             message: TextEdit::new("", true, super::review::MAX_COMMENT_BYTES),
@@ -278,7 +286,10 @@ pub(in crate::app) fn draw(
             parts.to[2] - 30.0,
             18.0,
         ],
-        &sheet.to(),
+        &match sheet.picked.and_then(|i| sheet.here.get(i)) {
+            Some(true) => format!("{} \u{b7} this project", sheet.to()),
+            _ => sheet.to(),
+        },
         12.5,
         if sheet.picked.is_some() {
             colors.text

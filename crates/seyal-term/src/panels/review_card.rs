@@ -256,7 +256,7 @@ pub(in crate::app) fn draw(scene: &mut UiScene, look: &Look, row: &Row, rect: Re
                 false,
             );
         }
-        _ => slice(scene, look, [x, rect[1], w, 4.0], false, true, chosen),
+        _ => slice(scene, look, [x, rect[1], w, 8.0], false, true, chosen),
     }
     true
 }

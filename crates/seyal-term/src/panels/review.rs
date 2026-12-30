@@ -77,6 +77,14 @@ pub(in crate::app) struct Comment {
 }
 
 impl Comment {
+    /// Who fixed it: Core says only `agent` for the run it was sent to, so that run's name.
+    pub(in crate::app) fn fixer(&self) -> &str {
+        match &self.sent {
+            Some((agent, _)) if self.resolved_by == "agent" => agent,
+            _ => &self.resolved_by,
+        }
+    }
+
     /// Where it is, how it stands and what became of it, for a screen reader.
     pub(in crate::app) fn spoken(&self) -> String {
         [self.location().as_str(), self.anchor.label(), &self.meta()]
@@ -90,7 +98,7 @@ impl Comment {
     pub(in crate::app) fn chips(&self) -> Vec<(String, ChipTone)> {
         let mut out = Vec::new();
         match self.resolved {
-            Some(true) => out.push((format!("Fixed by {}", self.resolved_by), ChipTone::Run)),
+            Some(true) => out.push((format!("Fixed by {}", self.fixer()), ChipTone::Run)),
             Some(false) => out.push(("Resolved".into(), ChipTone::Run)),
             None => {
                 let tone = match self.anchor {
@@ -147,7 +155,7 @@ impl Comment {
     /// The row's third line: who resolved it, else where it went.
     pub(in crate::app) fn meta(&self) -> String {
         let meta = match (self.resolved, &self.sent) {
-            (Some(true), _) => return format!("Fixed by {}", self.resolved_by),
+            (Some(true), _) => return format!("Fixed by {}", self.fixer()),
             (Some(false), _) => return "Resolved".into(),
             (None, Some((agent, at))) if self.reopened_ms.is_some_and(|ms| ms > *at) => {
                 format!("Sent to {agent}, reopened since")
@@ -579,6 +587,7 @@ impl ReviewState {
             .filter(|c| c.resolved.is_none())
             .count();
         let words = match (fixed, open, self.comments.len()) {
+            (_, _, 0) => "No comments yet".into(),
             (0, _, 1) => "1 comment".into(),
             (0, _, n) => format!("{n} comments"),
             (fixed, 0, _) => format!("{fixed} fixed"),

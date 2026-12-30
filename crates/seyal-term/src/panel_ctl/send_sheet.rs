@@ -29,8 +29,7 @@ impl App {
         }
         let rows = agent_rows(agents, &self.panels.review.repo);
         let picked = picked(&self.panels.review.comments, &rows);
-        let choices = rows.into_iter().map(|(_, c)| c).collect();
-        let mut sheet = SendSheet::new(ids, choices, picked);
+        let mut sheet = SendSheet::new(ids, rows, picked);
         // The box keeps its text; the keys are the sheet's now.
         if let Some(composer) = self.panels.review.composer.as_mut() {
             composer.focused = false;

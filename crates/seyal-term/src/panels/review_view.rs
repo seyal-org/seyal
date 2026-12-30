@@ -143,7 +143,7 @@ pub(in crate::app) fn view_layout(card: Rect, since: bool) -> ViewLayout {
     let close = [x + w - 8.0 - 26.0, y + 7.0, 26.0, 26.0];
     let send_w = kit::button_width(&wide_send_label(88), None, true) - 6.0;
     let send = [close[0] - 6.0 - send_w, y + 8.0, send_w, 24.0];
-    let mode = [send[0] - 10.0 - 132.0, y + 8.0, 132.0, 24.0];
+    let mode = [send[0] - 10.0 - 184.0, y + 8.0, 184.0, 24.0];
     let since_rect = if since {
         let w = since_width();
         [mode[0] - 10.0 - w, y + 8.0, w, 24.0]

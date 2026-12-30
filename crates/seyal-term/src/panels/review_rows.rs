@@ -10,7 +10,7 @@ use crate::app::confirm::wrap_review_text;
 pub(in crate::app) const ROW: f32 = 18.0;
 /// A comment card's first row (space above, then the line) and its last (space below).
 pub(in crate::app) const CARD_HEAD: f32 = 28.0;
-pub(in crate::app) const CARD_FOOT: f32 = 10.0;
+pub(in crate::app) const CARD_FOOT: f32 = 14.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) enum Row {

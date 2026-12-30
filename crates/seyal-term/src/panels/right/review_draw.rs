@@ -84,6 +84,7 @@ impl Rows {
             kit::row_focus_ring(scene, r, colors);
         }
         let hovered = contains(r, pointer);
+        let writing = state.review.composer.as_ref().is_some_and(|c| c.open);
         let commented = state
             .review
             .comments
@@ -113,7 +114,7 @@ impl Rows {
                 radii: [3.0; 4],
                 ..UiShape::default()
             });
-        } else if hovered && can_add && state.review.drag.is_none() {
+        } else if hovered && can_add && state.review.drag.is_none() && !writing {
             text(
                 scene,
                 [r[0] + 1.0, r[1], review::GUTTER, r[3]],
@@ -221,9 +222,27 @@ pub(super) fn list(
         if selected && keyed {
             kit::row_focus_ring(scene, row, colors);
         }
+        let buttons =
+            review::row_buttons(row, comment.resolved.is_some(), armed == Some(comment.id));
+        // The chips sit beside where it is; with the buttons there, beside the first line.
+        let chips_at = if selected { 15.0 } else { 36.0 };
+        let mut chips_end = row[0] + row[2] - 8.0;
+        for (word, tone) in comment.chips() {
+            chips_end -= chip(scene, chips_end, row[1] + chips_at, &word, tone, colors) + 4.0;
+        }
+        let first_end = if selected {
+            chips_end
+        } else {
+            row[0] + row[2] - 8.0
+        };
         text(
             scene,
-            [row[0] + 8.0, row[1] + 6.0, (row[2] - 16.0).max(0.0), 18.0],
+            [
+                row[0] + 8.0,
+                row[1] + 6.0,
+                (first_end - row[0] - 8.0).max(0.0),
+                18.0,
+            ],
             &comment.first_line(),
             12.5,
             if comment.resolved.is_some() {
@@ -233,18 +252,11 @@ pub(super) fn list(
             },
             TextStyle::default(),
         );
-        let buttons =
-            review::row_buttons(row, comment.resolved.is_some(), armed == Some(comment.id));
-        let mut end = if selected {
+        let end = if selected {
             buttons[0].0[0] - 6.0
         } else {
-            row[0] + row[2] - 8.0
+            chips_end
         };
-        if !selected {
-            for (word, tone) in comment.chips() {
-                end -= chip(scene, end, row[1] + 36.0, &word, tone, colors) + 4.0;
-            }
-        }
         let lines = if comment.end_line > comment.line {
             format!("lines {}\u{2013}{}", comment.line, comment.end_line)
         } else {

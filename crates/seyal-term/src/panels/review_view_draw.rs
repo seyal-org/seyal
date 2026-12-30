@@ -267,7 +267,11 @@ fn head(
         scene,
         layout.send,
         &wide_send_label(sendable),
-        kit::ButtonKind::Primary,
+        if sendable == 0 {
+            kit::ButtonKind::Secondary
+        } else {
+            kit::ButtonKind::Primary
+        },
         kit::ButtonState {
             hot: contains(layout.send, pointer),
             disabled: sendable == 0,
@@ -530,6 +534,9 @@ struct Frame<'a> {
     range: Option<(usize, usize)>,
     pointer: Point,
     colors: ChromeColors,
+    /// The box is open: no keyboard ring or `+` competes with it.
+    writing: bool,
+    boxed_side: Option<bool>,
 }
 
 fn diff(
@@ -543,7 +550,17 @@ fn diff(
     let split = view.split && layout.split_allowed;
     let all = rows(state, split, layout.diff[2]);
     let (lines, nos) = lines(state);
+    let boxed = state
+        .review
+        .composer
+        .as_ref()
+        .filter(|c| c.open && Some(c.place.file()) == shown_path(state).as_deref());
     let frame = Frame {
+        writing: boxed.is_some(),
+        boxed_side: boxed.and_then(|c| match c.place {
+            super::super::composer::Place::New { new_side, .. } if split => Some(new_side),
+            _ => None,
+        }),
         state,
         lines,
         nos,
@@ -629,7 +646,11 @@ impl Frame<'_> {
     fn selected(&self, i: usize, right: bool) -> bool {
         match self.state.review.drag.as_ref().filter(|d| d.view) {
             Some(drag) => drag.covers(i, right),
-            None => self.range.is_some_and(|(a, b)| i >= a && i <= b),
+            // Side by side, the box's lines show on the half they are of.
+            None => {
+                self.range.is_some_and(|(a, b)| i >= a && i <= b)
+                    && self.boxed_side.is_none_or(|side| side == right)
+            }
         }
     }
 
@@ -671,6 +692,7 @@ impl Frame<'_> {
                 3.0,
             );
         } else if self.state.review.drag.is_none()
+            && !self.writing
             && contains(r, self.pointer)
             && self.can_comment(i)
         {
@@ -711,7 +733,7 @@ impl Frame<'_> {
 }
 
 fn unified_line(scene: &mut UiScene, f: &Frame, r: Rect, i: usize) {
-    let on_cursor = f.state.review.drag.is_none() && f.state.review.view.cursor == i;
+    let on_cursor = !f.writing && f.state.review.drag.is_none() && f.state.review.view.cursor == i;
     f.under(scene, r, i, true, on_cursor);
     f.mark(scene, r, i);
     let no = f.nos[i];
@@ -742,7 +764,8 @@ fn half_line(
         fill(scene, r, tokens::tray(f.colors.dark), 0.0);
         return;
     };
-    f.under(scene, r, i, right, ring && f.state.review.drag.is_none());
+    let ring = ring && !f.writing && f.state.review.drag.is_none();
+    f.under(scene, r, i, right, ring);
     f.mark(scene, r, i);
     let no = f.nos[i];
     f.number(
@@ -759,7 +782,7 @@ fn half_line(
 
 fn hunk(scene: &mut UiScene, f: &Frame, r: Rect, i: usize) {
     let view = &f.state.review.view;
-    let on_cursor = f.state.review.drag.is_none() && view.cursor == i;
+    let on_cursor = !f.writing && f.state.review.drag.is_none() && view.cursor == i;
     f.under(scene, r, i, view.right_side, on_cursor);
     let undo = f.state.review.drag.is_none()
         && hunk_undoable(f.state, &f.lines, i)
