@@ -116,7 +116,7 @@ fn plain_attributes(root: &Path, file: &str) -> Result<(), ErrorBody> {
         ],
     )?;
     let words: Vec<&str> = out.split('\0').collect();
-    for found in words.chunks_exact(3) {
+    for found in words.as_chunks::<3>().0 {
         if !matches!(found[2], "unspecified" | "unset") {
             return Err(unsupported(format!(
                 "{file} is converted by the {} attribute",
