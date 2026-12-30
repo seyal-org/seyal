@@ -201,6 +201,9 @@ pub struct HookProfile {
     /// delivered through the pane's own report path can set it; see `agents/transcript.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript_field: Option<String>,
+    /// The provider session ID in an authenticated hook from the owning pane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_field: Option<String>,
     /// Events installed only while `agent.hook_post_tool` is on (each runs a process per tool
     /// call). `None` keeps the documented default, `OPT_IN_DEFAULT`; `[]` makes none opt-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -275,6 +278,9 @@ pub struct TranscriptReplyProfile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptProfile {
     pub roots: Vec<String>,
+    /// Identity field in the first JSONL record. Absent uses the existing filename rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_path: Option<Vec<String>>,
     pub select: TranscriptSelect,
     pub text: TranscriptText,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -757,6 +763,14 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
             "{k}: hooks.transcript_field must be a plain payload field name"
         ));
     }
+    if h.session_field
+        .as_deref()
+        .is_some_and(|f| !field(f) || h.transcript_field.as_deref() == Some(f))
+    {
+        return Some(format!(
+            "{k}: hooks.session_field must be a distinct plain payload field name"
+        ));
+    }
     if let Some(c) = &h.correlation {
         let declared = |event: &str| {
             h.events
@@ -867,6 +881,9 @@ fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<String> {
         || !plain(&t.text.field, false)
     {
         return Some(format!("{k}: bad transcript.text"));
+    }
+    if t.session_path.as_ref().is_some_and(|path| !keys(path)) {
+        return Some(format!("{k}: bad transcript.session_path"));
     }
     if t.reply
         .as_ref()

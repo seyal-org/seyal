@@ -291,7 +291,10 @@ mod tests {
             s(&["claude", "--resume", "abc-123"])
         );
         assert_eq!(l.resume_argv("codex", "x").unwrap()[1], "resume");
-        assert!(l.resume_argv("pi", "x").is_none());
+        assert_eq!(
+            l.resume_argv("pi", "x").unwrap(),
+            s(&["pi", "--session", "x"])
+        );
         assert!(l.resume_argv("claude", "--evil").is_none());
         assert!(l.resume_argv("claude", "a b").is_none() && l.resume_argv("claude", "").is_none());
     }
@@ -339,7 +342,7 @@ mod tests {
             "invalid_params"
         );
         assert_eq!(
-            l.resolve_launch("pi", None, Some("x")).unwrap_err().code,
+            l.resolve_launch("zeta", None, Some("x")).unwrap_err().code,
             "unsupported"
         );
         assert_eq!(

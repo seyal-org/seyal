@@ -496,6 +496,7 @@ fn competing_profile() -> HookProfile {
             ),
         ],
         transcript_field: Some("transcript".into()),
+        session_field: None,
     }
 }
 
@@ -652,6 +653,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         }],
         rules,
         transcript_field: None,
+        session_field: None,
     };
     let tasks: Vec<Value> = (0..MAX_TASKS)
         .map(|_| json!({"type": "bash", "status": "running"}))

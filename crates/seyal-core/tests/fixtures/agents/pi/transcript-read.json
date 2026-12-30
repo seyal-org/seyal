@@ -1,0 +1,12 @@
+{
+  "agent": "pi",
+  "available": true,
+  "entries": [
+    {
+      "text": "Local evidence reply."
+    }
+  ],
+  "note": "a claim from the provider's file",
+  "source": "transcript",
+  "truncated": false
+}

@@ -1,0 +1,136 @@
+recorded_with = "pi 1.12.0"
+
+[[case]]
+state = "working"
+file = "working80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "working"
+file = "working120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "no-model80.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "login120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "unknown-help.txt"
+origin = "no-account"
+
+[[case]]
+state = "done"
+file = "agent-settled.json"
+origin = "stub-model"
+event = "agent_settled"
+
+[[case]]
+state = "failed"
+file = "failed80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "failed"
+file = "failed120.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "idle"
+file = "empty80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "idle"
+file = "empty120.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "idle"
+file = "empty-manual80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "idle"
+file = "empty-other120.cells.json"
+origin = "stub-model"
+styled = true
+
+[limits.approval]
+status = "none"
+reason = "The stock bash tool ran the recorded local command directly. Pi extensions can add their own approval UI."
+
+[limits.done]
+status = "partial"
+reason = "Pi emitted agent_settled. The bundled extension requires Core's plugin-file installer, and the raw event does not distinguish success from an API error."
+
+[limits.background]
+status = "none"
+reason = "No stock background-task report was available from the installed CLI or its settled event."
+
+[actions.start]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.resume]
+status = "tested"
+evidence = "resume.txt"
+
+[actions.wait]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.answer]
+status = "none"
+reason = "The stock bash tool did not present an approval prompt."
+
+[actions.handover]
+status = "tested"
+evidence = "handover.txt"
+
+[actions.result]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.reply]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.transcript]
+status = "tested"
+evidence = "transcript-read.json"
+
+[actions.acp]
+status = "none"
+reason = "The installed CLI exposes its own RPC mode. No ACP command was available."
+
+[actions.hooks]
+status = "partial"
+reason = "Pi loaded the recording extension and emitted agent_settled. Core's plugin-file installer is pending."
+
+[actions.mcp]
+status = "tested"
+evidence = "mcp.txt"
+
+[actions.mail]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.access]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"

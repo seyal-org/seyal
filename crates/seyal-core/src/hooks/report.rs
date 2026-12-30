@@ -63,7 +63,12 @@ const RECEIPT_FIELDS: &[&str] = &[
 /// what a report has to carry for the event to mean something.
 pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
     use super::HookOut::{Blocked, Failed, Idle, Working};
-    let mut names: Vec<String> = profile.transcript_field.iter().cloned().collect();
+    let mut names: Vec<String> = profile
+        .transcript_field
+        .iter()
+        .chain(&profile.session_field)
+        .cloned()
+        .collect();
     if let Some(c) = &profile.correlation {
         if event == c.submit_event {
             names.extend([
@@ -122,7 +127,7 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
         "revision": profile_revision(profile),
         "needs": fields_read(profile, event),
         "match": matched,
-        "exact": profile.transcript_field.iter().collect::<Vec<_>>(),
+        "exact": profile.transcript_field.iter().chain(&profile.session_field).collect::<Vec<_>>(),
         "digest": profile.correlation.as_ref()
             .filter(|c| c.submit_event == event)
             .map(|c| c.prompt_field.as_str()),

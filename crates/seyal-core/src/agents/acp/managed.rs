@@ -289,6 +289,7 @@ impl Runtime {
             turn_record: TurnRecord::default(),
             conversation: Default::default(),
             provider_session: Some(provider_session.clone()),
+            observed_provider_session: None,
             transcript: None,
             created: now,
             state_since: now,
@@ -1049,7 +1050,13 @@ impl Runtime {
         if live_driver.is_none() {
             self.claim_takeover(run_id, &provider_session)?;
             return managed_takeover::start_takeover_pty(
-                self, &name, &session, &kind, &cwd, argv, &identity,
+                self,
+                &name,
+                &session,
+                &kind,
+                &cwd,
+                argv,
+                (&identity, &provider_session),
             );
         }
         // Publish TakingOver before waiting on any provider-control mutex. Revocation can then
@@ -1085,7 +1092,15 @@ impl Runtime {
         // evidence before the same run is attached to its PTY continuation.
         self.x_forget(&name, &session);
         self.claim_takeover(run_id, &provider)?;
-        managed_takeover::start_takeover_pty(self, &name, &session, &kind, &cwd, argv, &identity)
+        managed_takeover::start_takeover_pty(
+            self,
+            &name,
+            &session,
+            &kind,
+            &cwd,
+            argv,
+            (&identity, &provider),
+        )
     }
 
     /// Claims one stopped ACP run. A native resume requires `session/resume`; load is deliberately
@@ -1293,6 +1308,7 @@ impl Runtime {
             turn_record: TurnRecord::default(),
             conversation: Default::default(),
             provider_session: Some(provider_session.into()),
+            observed_provider_session: None,
             transcript: None,
             created: now,
             state_since: now,

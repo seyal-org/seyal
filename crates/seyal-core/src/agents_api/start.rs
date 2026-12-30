@@ -6,6 +6,7 @@ impl Runtime {
         self: &Arc<Self>,
         p: Value,
         launch: Option<crate::agents::launch::Resolved>,
+        takeover_session: Option<&str>,
     ) -> CallResult {
         self.grant_work_admit()?;
         let mut a: Start = params(p)?;
@@ -154,6 +155,7 @@ impl Runtime {
                     reported_work: None,
                     completion_emitted: false,
                     provider_session: None,
+                    observed_provider_session: None,
                     transcript: None,
                     created: now,
                     state_since: now,
@@ -190,6 +192,9 @@ impl Runtime {
         if let Some(agent) = agents.get_mut(&a.name) {
             agent.run = run.clone();
             agent.parent = parent;
+            if let Some(provider_session) = takeover_session.or(a.resume.as_deref()) {
+                agent.bind_control_session(provider_session.to_owned());
+            }
             let starter = if own.is_some() {
                 "pane"
             } else if crate::access::current().is_grant() {

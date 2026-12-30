@@ -77,12 +77,14 @@ pub(super) fn start_takeover_pty(
     kind: &str,
     cwd: &str,
     argv: Vec<String>,
-    identity: &Identity,
+    binding: (&Identity, &str),
 ) -> CallResult {
+    let (identity, provider_session) = binding;
     let run_id = identity.id.as_str();
     let started = runtime.ext_start_made_with_run(
         json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv,"placement":"tab"}),
         Some(identity),
+        Some(provider_session),
     );
     let started = match started {
         Ok(started) => started,
@@ -178,6 +180,7 @@ mod retirement_tests {
             turn_record: Default::default(),
             conversation: Default::default(),
             provider_session: Some("provider-old".into()),
+            observed_provider_session: None,
             transcript: None,
             created: now,
             state_since: now,
