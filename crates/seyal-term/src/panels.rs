@@ -18,6 +18,8 @@ pub(super) mod draw;
 mod navigator;
 #[path = "panels/right.rs"]
 mod right;
+#[cfg(test)]
+pub(super) use right::RightLayout;
 pub(super) use right::agent_changes::{AgentChanges, ChangedFile, Changes, parse_changes};
 pub(super) use right::{
     ACT_ROW, ActItem, DIFF_LINE, LIST_ROW, RightHit, act_hit, act_keep_visible, panel_layout,
@@ -671,9 +673,13 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 
 #[path = "panels/run.rs"]
 mod run;
-pub(super) use run::{ReplyTurn, RunApproval, RunEvidence, RunTargetKey, RunTask, RunView};
+pub(super) use run::{
+    ReplyTurn, RunApproval, RunEvidence, RunTargetKey, RunTask, RunView, task_is_open,
+};
 #[path = "panels/mail.rs"]
 mod mail;
+#[path = "panels/run_now.rs"]
+pub(super) mod run_now;
 pub(super) use mail::mail_summary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

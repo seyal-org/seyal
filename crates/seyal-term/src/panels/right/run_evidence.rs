@@ -1,10 +1,68 @@
 //! Run-specific views inside the existing Changes surface.
 
 use super::*;
+use crate::app::appearance::Status;
+use crate::app::chrome;
+use crate::app::panels::run_now::{NowRowKind, now_ms, now_summary, run_segments};
 
 #[cfg(test)]
 #[path = "run_evidence_tests.rs"]
 mod context_tests;
+
+const CONTEXT_LINE_HEIGHT: f32 = 15.0;
+const CONTEXT_GAP: f32 = 4.0;
+/// The agent name and state pill line, and the facts line under it.
+const NAME_ROW: f32 = 22.0;
+const FACTS_ROW: f32 = 16.0;
+const CARD_HEIGHT: f32 = 44.0;
+const FOOTER_HEIGHT: f32 = 20.0;
+
+/// The vertical room each part of a run's view takes above and below its list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RunHeights {
+    pub head: f32,
+    pub title: f32,
+    pub card: f32,
+    pub context: f32,
+    pub footer: f32,
+}
+
+pub(super) fn run_heights(run: &RunEvidence, width: f32) -> RunHeights {
+    if run.view == RunView::Now {
+        let summary = now_summary(run, 0);
+        let note_lines = summary
+            .nothing_note
+            .as_deref()
+            .map_or(0, |note| kit::wrap_lines(note, width, 10.5, 4).len());
+        return RunHeights {
+            head: NAME_ROW
+                + kit::wrap_lines(&summary.context, width, 10.5, 2)
+                    .len()
+                    .max(1) as f32
+                    * FACTS_ROW
+                + CONTEXT_GAP,
+            title: 0.0,
+            card: if summary.needs.is_some() {
+                CARD_HEIGHT + 6.0
+            } else {
+                0.0
+            },
+            context: if note_lines > 0 {
+                note_lines as f32 * CONTEXT_LINE_HEIGHT + 6.0
+            } else {
+                0.0
+            },
+            footer: FOOTER_HEIGHT,
+        };
+    }
+    RunHeights {
+        head: CONTEXT_LINE_HEIGHT + 2.0,
+        title: kit::GROUP_HEIGHT,
+        card: 0.0,
+        context: context_notes(run, width).len() as f32 * CONTEXT_LINE_HEIGHT + CONTEXT_GAP,
+        footer: 0.0,
+    }
+}
 
 pub(super) fn draw(
     scene: &mut UiScene,
@@ -14,16 +72,20 @@ pub(super) fn draw(
     pointer: Point,
     colors: ChromeColors,
 ) {
-    let title: String = match run.view {
-        RunView::Now => "Now".into(),
-        RunView::Timeline => "Timeline".into(),
-        RunView::Reply => "Reply".into(),
-        RunView::Changes => "Changes".into(),
-        RunView::Tasks => "Tasks".into(),
+    if run.view == RunView::Now {
+        draw_now(scene, layout, state, run, pointer, colors);
+        return;
+    }
+    let title: &str = match run.view {
+        RunView::Timeline => "Timeline",
+        RunView::Reply => "Reply",
+        RunView::Changes => "Changes",
+        RunView::Tasks => "Tasks",
+        RunView::Now => "",
     };
     let hint: Option<&str> = match run.view {
-        RunView::Now => Some("K tasks"),
-        RunView::Reply => Some("←→ turns"),
+        RunView::Now => None,
+        RunView::Reply => Some("\u{2190}\u{2192} turns"),
         RunView::Timeline => {
             if run.timeline_more {
                 Some("PgDn more")
@@ -42,7 +104,7 @@ pub(super) fn draw(
             layout.title[2] + 8.0,
             layout.title[3],
         ],
-        &title,
+        title,
         match run.view {
             RunView::Timeline => Some(run.timeline.len()),
             RunView::Tasks => Some(run.task_count.unwrap_or(run.tasks.len()) + run.approvals.len()),
@@ -52,38 +114,95 @@ pub(super) fn draw(
         kit::HeaderStyle::Group,
         colors,
     );
-    draw_run_context(scene, layout, run, colors);
+    draw_identity(scene, layout, run, colors);
+    draw_notes(scene, layout, run, colors);
     match run.view {
-        RunView::Now => draw_now(scene, layout, state, run, colors),
         RunView::Timeline => draw_timeline(scene, layout, state, run, pointer, colors),
         RunView::Reply => draw_reply(scene, layout, state, run, colors),
         RunView::Tasks => draw_tasks(scene, layout, state, run, colors),
         RunView::Changes => draw_unloaded_changes(scene, layout, run, colors),
+        RunView::Now => {}
     }
 }
 
-fn draw_run_context(
+/// The segment row: one segment per view, the current one raised, a view with nothing recorded
+/// dimmed. Drawn on every run view so the person always knows where they are.
+pub(super) fn draw_segments(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    run: &RunEvidence,
+    pointer: Point,
+    colors: ChromeColors,
+) {
+    let at = layout.segments;
+    if at[2] <= 0.0 || at[3] <= 0.0 {
+        return;
+    }
+    let segments = run_segments(run);
+    let labels = segments
+        .iter()
+        .map(|segment| match segment.badge {
+            Some(count) => format!("{} {count}", segment.label),
+            None => segment.label.to_owned(),
+        })
+        .collect::<Vec<_>>();
+    let items = segments
+        .iter()
+        .zip(&labels)
+        .map(|(segment, label)| (label.as_str(), segment.enabled))
+        .collect::<Vec<_>>();
+    let selected = segments
+        .iter()
+        .position(|segment| segment.view == run.view)
+        .unwrap_or(0);
+    let rects = kit::segmented_items(
+        scene,
+        at,
+        &items,
+        selected,
+        kit::SegSize::Standard,
+        11.0,
+        colors,
+    );
+    for (index, rect) in rects.iter().enumerate() {
+        if index != selected && segments[index].enabled && contains(*rect, pointer) {
+            row_wash(scene, *rect, colors);
+            text(
+                scene,
+                *rect,
+                &labels[index],
+                11.0,
+                colors.text,
+                TextStyle::default(),
+            );
+        }
+    }
+}
+
+/// The run's name and short id above the segments of every view but the Summary.
+fn draw_identity(
     scene: &mut UiScene,
     layout: &RightLayout,
     run: &RunEvidence,
     colors: ChromeColors,
 ) {
-    let context_width = (layout.list[2] - 16.0).max(0.0);
-    let notes = context_notes(run, context_width);
-    let height = context_height(run, context_width);
-    let top = layout.list[1] - height;
     let agent = if run.agent.is_empty() {
         "Run".into()
     } else {
         plain(&run.agent, 24)
     };
     let identity = format!(
-        "{agent} · {}",
+        "{agent} \u{b7} {}",
         run.run_id.chars().take(12).collect::<String>()
     );
     text(
         scene,
-        [layout.list[0] + 8.0, top, layout.list[2] - 16.0, 15.0],
+        [
+            layout.head[0] + 8.0,
+            layout.head[1],
+            layout.head[2] - 16.0,
+            CONTEXT_LINE_HEIGHT,
+        ],
         &identity,
         11.0,
         colors.muted,
@@ -92,36 +211,17 @@ fn draw_run_context(
             ..TextStyle::default()
         },
     );
-    let keys = match run.view {
-        RunView::Now => "T timeline · C changes · V reply",
-        RunView::Timeline => "N now · K tasks · V reply",
-        RunView::Tasks => "N now · T timeline · C changes · V reply",
-        RunView::Changes => "N now · T timeline · K tasks · V reply",
-        RunView::Reply => "N now · T timeline · C changes · K tasks",
-    };
-    text(
-        scene,
-        [
-            layout.list[0] + 8.0,
-            top + 15.0,
-            layout.list[2] - 16.0,
-            15.0,
-        ],
-        keys,
-        10.5,
-        colors.muted,
-        TextStyle {
-            middle: true,
-            ..TextStyle::default()
-        },
-    );
+}
+
+fn draw_notes(scene: &mut UiScene, layout: &RightLayout, run: &RunEvidence, colors: ChromeColors) {
+    let notes = context_notes(run, (layout.context[2] - 16.0).max(0.0));
     for (index, note) in notes.iter().enumerate() {
         text(
             scene,
             [
-                layout.list[0] + 8.0,
-                top + 30.0 + index as f32 * CONTEXT_LINE_HEIGHT,
-                layout.list[2] - 16.0,
+                layout.context[0] + 8.0,
+                layout.context[1] + index as f32 * CONTEXT_LINE_HEIGHT,
+                layout.context[2] - 16.0,
                 CONTEXT_LINE_HEIGHT,
             ],
             note,
@@ -133,15 +233,6 @@ fn draw_run_context(
             },
         );
     }
-}
-
-const CONTEXT_LINE_HEIGHT: f32 = 15.0;
-const CONTEXT_GAP: f32 = 4.0;
-
-pub(super) fn context_height(run: &RunEvidence, width: f32) -> f32 {
-    2.0 * CONTEXT_LINE_HEIGHT
-        + context_notes(run, width).len() as f32 * CONTEXT_LINE_HEIGHT
-        + CONTEXT_GAP
 }
 
 fn context_notes(run: &RunEvidence, width: f32) -> Vec<String> {
@@ -232,182 +323,261 @@ fn draw_now(
     layout: &RightLayout,
     state: &PanelsState,
     run: &RunEvidence,
+    pointer: Point,
     colors: ChromeColors,
 ) {
-    let mut state_parts = vec![
-        known(&run.run_state).then(|| plain(&run.run_state, 24)),
-        known(&run.disposition).then(|| plain(&run.disposition, 24)),
-        known(&run.source).then(|| plain(&run.source, 24)),
-        (run.pinned_known && run.pinned).then(|| "pinned".into()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
-    if state_parts.is_empty() {
-        state_parts.push("Run state not recorded".into());
-    }
-    let mut rows = vec![state_parts.join(" · ")];
-    if let Some(age) = run.state_since_ms.map(elapsed_label) {
-        rows.push(format!("In this state for {age}"));
-    }
-    if let Some(age) = run.last_activity_ms.map(elapsed_label) {
-        rows.push(format!("Last activity {age} ago"));
-    }
-    if run.stalled == Some(true) {
-        rows.push("Stalled · no recent progress recorded".into());
-    }
-    let mut run_stats = Vec::new();
-    if let Some(driver) = &run.driver
-        && !driver.eq_ignore_ascii_case("unknown")
+    let summary = now_summary(run, now_ms());
+    // Header: the agent on the left, its state on the right, then the facts that are known.
+    let head = layout.head;
+    let pill_room = [head[0], head[1], head[2] - 8.0, NAME_ROW];
+    let pill_w = chrome::status_pill_words(
+        scene,
+        pill_room,
+        summary.pill.status,
+        &summary.pill.words,
+        colors,
+    );
+    text(
+        scene,
+        [
+            head[0] + 8.0,
+            head[1],
+            (head[2] - 16.0 - pill_w - 8.0).max(0.0),
+            NAME_ROW,
+        ],
+        &summary.name,
+        13.0,
+        colors.text,
+        TextStyle {
+            semibold: true,
+            middle: true,
+            ..TextStyle::default()
+        },
+    );
+    for (index, line) in kit::wrap_lines(&summary.context, (head[2] - 16.0).max(0.0), 10.5, 2)
+        .iter()
+        .enumerate()
     {
-        run_stats.push(format!("Driver {}", plain(driver, 24)));
-    }
-    if let Some(turns) = run.turns {
-        run_stats.push(format!("{turns} turn{}", if turns == 1 { "" } else { "s" }));
-    }
-    if let Some(tools) = run.tools {
-        run_stats.push(format!("{tools} tool{}", if tools == 1 { "" } else { "s" }));
-    }
-    if !run_stats.is_empty() {
-        rows.push(run_stats.join(" · "));
-    }
-    if let Some(parent) = run
-        .parent_run_id
-        .as_ref()
-        .filter(|parent| !parent.is_empty())
-    {
-        rows.push(format!(
-            "Parent {} · root {}",
-            parent.chars().take(12).collect::<String>(),
-            run.root_run_id.chars().take(12).collect::<String>()
-        ));
-    } else if !run.root_run_id.is_empty() {
-        rows.push(format!(
-            "Root {}",
-            run.root_run_id.chars().take(12).collect::<String>()
-        ));
-    }
-    if run.worktrees_known {
-        if run.worktrees == 0 {
-            rows.push("No Git snapshot recorded".into());
-        } else {
-            let path = std::path::Path::new(&run.path)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("");
-            rows.push(format!(
-                "Worktree {}/{}{}",
-                run.worktree + 1,
-                run.worktrees,
-                if path.is_empty() {
-                    String::new()
-                } else {
-                    format!(" · {path}")
-                }
-            ));
-            rows.push(if run.link_kind.is_empty() {
-                "Git evidence recorded".into()
-            } else {
-                format!("Git evidence recorded · link {}", plain(&run.link_kind, 20))
-            });
-        }
-    }
-    if let Some(home) = &run.home_path {
-        let name = std::path::Path::new(home)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(home);
-        rows.push(format!("Run home · {name}"));
-    }
-    if let Some(count) = run.repo_count {
-        rows.push(format!(
-            "{} repo location{} recorded",
-            count,
-            if count == 1 { "" } else { "s" }
-        ));
-    }
-    if let Some(count) = run.task_count {
-        let status = run
-            .tasks
-            .iter()
-            .find(|task| known(&task.status))
-            .map(|task| format!(" · recent status {}", plain(&task.status, 20)))
-            .unwrap_or_default();
-        rows.push(format!(
-            "{count} task receipt{} recorded{status}",
-            if count == 1 { "" } else { "s" }
-        ));
-    }
-    if !run.known_files.is_empty() {
-        let names = run
-            .known_files
-            .iter()
-            .take(3)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
-        rows.push(format!(
-            "Known files · {}{}",
-            names,
-            if run.known_files.len() > 3 {
-                " · more"
-            } else {
-                ""
-            }
-        ));
-    }
-    if let Some(activity) = &run.reported_activity {
-        rows.push(format!("Activity · {activity}"));
-    }
-    if let Some(wait) = (!run.wait.is_empty()).then(|| plain(&run.wait, 64)) {
-        rows.push(format!("Waiting · {wait}"));
-    }
-    if let Some(attention) = &run.attention {
-        rows.push(format!("Needs attention · {}", plain(attention, 80)));
-    }
-    if let Some(health) = &run.adapter_health {
-        rows.push(format!("Adapter health · {health}"));
-    }
-    if let Some(plan) = &run.reported_plan {
-        rows.push(format!("Reported plan · {plan}"));
-    }
-    if let Some(usage) = &run.usage {
-        rows.push(format!("Reported usage · {usage}"));
-    }
-    if run.subagents.is_empty() {
-        rows.push("No native subagents recorded".into());
-    } else {
-        rows.extend(
-            run.subagents
-                .iter()
-                .map(|agent| format!("Native subagent · {agent}")),
+        text(
+            scene,
+            [
+                head[0] + 8.0,
+                head[1] + NAME_ROW + index as f32 * FACTS_ROW,
+                head[2] - 16.0,
+                FACTS_ROW,
+            ],
+            line,
+            10.5,
+            colors.muted,
+            TextStyle::default(),
         );
     }
-    for approval in &run.approvals {
-        rows.push(format!(
-            "Pending approval · {} · {} · {} · K to review",
-            approval.title, approval.kind, approval.id
-        ));
-    }
-    draw_rows(scene, layout, rows, state.first, state.selected, colors);
-}
-
-fn elapsed_label(since_ms: u64) -> String {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| {
-            duration.as_millis().min(u128::from(u64::MAX)) as u64
+    if let Some(needs) = &summary.needs {
+        let card = layout.card;
+        let tone = colors.status_color(Status::AwaitingInput);
+        let mut wash = tone;
+        wash[3] = if colors.dark { 40 } else { 36 };
+        let linked = needs.hint.is_some();
+        scene.shape(UiShape {
+            rect: card,
+            fill: wash,
+            border: tone,
+            border_width: Some(1.0),
+            radii: [10.0; 4],
+            ..UiShape::default()
         });
-    let seconds = now_ms.saturating_sub(since_ms) / 1_000;
-    if seconds < 60 {
-        format!("{seconds}s")
-    } else if seconds < 3_600 {
-        format!("{}m", seconds / 60)
-    } else if seconds < 86_400 {
-        format!("{}h", seconds / 3_600)
-    } else {
-        format!("{}d", seconds / 86_400)
+        if linked && contains(card, pointer) {
+            row_wash(scene, card, colors);
+        }
+        text(
+            scene,
+            [card[0] + 12.0, card[1] + 6.0, card[2] - 24.0, 16.0],
+            "Needs you",
+            10.5,
+            colors.status_ink(Status::AwaitingInput),
+            TextStyle {
+                semibold: true,
+                ..TextStyle::default()
+            },
+        );
+        text(
+            scene,
+            [card[0] + 12.0, card[1] + 6.0, card[2] - 24.0, 16.0],
+            needs.hint.unwrap_or(""),
+            10.5,
+            t2(colors),
+            TextStyle {
+                right: true,
+                ..TextStyle::default()
+            },
+        );
+        text(
+            scene,
+            [card[0] + 12.0, card[1] + 22.0, card[2] - 24.0, 16.0],
+            &needs.title,
+            12.0,
+            colors.text,
+            TextStyle {
+                medium: true,
+                middle: true,
+                ..TextStyle::default()
+            },
+        );
     }
+    if let Some(note) = &summary.nothing_note {
+        for (index, line) in kit::wrap_lines(note, (layout.context[2] - 16.0).max(0.0), 10.5, 4)
+            .iter()
+            .enumerate()
+        {
+            text(
+                scene,
+                [
+                    layout.context[0] + 8.0,
+                    layout.context[1] + index as f32 * CONTEXT_LINE_HEIGHT,
+                    layout.context[2] - 16.0,
+                    CONTEXT_LINE_HEIGHT,
+                ],
+                line,
+                10.5,
+                colors.muted,
+                TextStyle::default(),
+            );
+        }
+    }
+    let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
+    let list = layout.list;
+    let shown = summary
+        .rows
+        .len()
+        .saturating_sub(state.first)
+        .min(layout.list_rows());
+    let mut ring = None;
+    for (index, row) in summary
+        .rows
+        .iter()
+        .enumerate()
+        .skip(state.first)
+        .take(layout.list_rows())
+    {
+        let rect = [
+            list[0],
+            list[1] + (index - state.first) as f32 * LIST_ROW,
+            list[2],
+            LIST_ROW,
+        ];
+        let selected = index == state.selected;
+        let actionable = row.link.is_some() || row.kind == NowRowKind::Toggle;
+        if (selected && keyed) || (actionable && contains(rect, pointer)) {
+            row_wash(scene, rect, colors);
+        }
+        match row.kind {
+            NowRowKind::Fact => {
+                let label_w = 84.0_f32.min((rect[2] - 16.0) * 0.4);
+                text(
+                    scene,
+                    [rect[0] + 8.0, rect[1], label_w, rect[3]],
+                    &row.label,
+                    11.5,
+                    t2(colors),
+                    TextStyle {
+                        medium: true,
+                        middle: true,
+                        ..TextStyle::default()
+                    },
+                );
+                let chevron = if row.link.is_some() { 16.0 } else { 0.0 };
+                text(
+                    scene,
+                    [
+                        rect[0] + 8.0 + label_w,
+                        rect[1],
+                        (rect[2] - 16.0 - label_w - chevron).max(0.0),
+                        rect[3],
+                    ],
+                    &row.value,
+                    11.5,
+                    colors.text,
+                    TextStyle {
+                        medium: selected,
+                        middle: true,
+                        ..TextStyle::default()
+                    },
+                );
+                if row.link.is_some() {
+                    text(
+                        scene,
+                        [rect[0] + rect[2] - 22.0, rect[1], 14.0, rect[3]],
+                        "\u{203a}",
+                        13.0,
+                        t3(colors),
+                        TextStyle {
+                            right: true,
+                            ..TextStyle::default()
+                        },
+                    );
+                }
+            }
+            NowRowKind::Toggle => text(
+                scene,
+                [rect[0] + 8.0, rect[1], rect[2] - 16.0, rect[3]],
+                &format!(
+                    "{} {}",
+                    if summary.details_open {
+                        "\u{25be}"
+                    } else {
+                        "\u{25b8}"
+                    },
+                    row.label
+                ),
+                11.5,
+                t2(colors),
+                TextStyle {
+                    medium: true,
+                    ..TextStyle::default()
+                },
+            ),
+            NowRowKind::Detail => text(
+                scene,
+                [rect[0] + 20.0, rect[1], rect[2] - 28.0, rect[3]],
+                &row.value,
+                11.0,
+                t2(colors),
+                TextStyle {
+                    medium: selected,
+                    middle: true,
+                    ..TextStyle::default()
+                },
+            ),
+        }
+        if selected && keyed {
+            ring = Some(rect);
+        }
+    }
+    if let Some(rect) = ring {
+        kit::row_focus_ring(scene, rect, colors);
+    }
+    kit::scroll_affordance(
+        scene,
+        list,
+        state.first,
+        shown,
+        summary.rows.len(),
+        colors.surface,
+        colors,
+    );
+    text(
+        scene,
+        [
+            layout.footer[0] + 8.0,
+            layout.footer[1],
+            layout.footer[2] - 16.0,
+            layout.footer[3],
+        ],
+        summary.footer,
+        10.5,
+        t3(colors),
+        TextStyle::default(),
+    );
 }
 
 fn draw_timeline(
@@ -515,10 +685,6 @@ fn draw_tasks(
     } else {
         draw_rows(scene, layout, rows, state.first, state.selected, colors);
     }
-}
-
-fn known(value: &str) -> bool {
-    !value.is_empty() && !value.eq_ignore_ascii_case("unknown")
 }
 
 fn draw_unloaded_changes(

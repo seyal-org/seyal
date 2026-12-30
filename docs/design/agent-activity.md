@@ -28,6 +28,20 @@ terminal work and managed jobs.
   programs in **Activity**. The [quit](quit-and-background.md) and
   [pane-close](../term-keys.md) checks apply the filter only to background processes. No program name is built into the logic: the default is the setting's data.
 
+## Run Summary
+Opening a run from Activity lands on its Summary, a Term-only view of one `run.get` read (no Core
+or protocol change). The pill words come from the run's `state`, `disposition`, `stalled`, pending
+approvals and `needs_attention`, never from a guess: an unrecorded state reads **State unknown** in the
+idle colour. Colour is never the only signal; the words carry the state. Colours are the status set
+(working, needs input, success, failure, idle). Rows show only recorded facts: **Changed** needs Git
+evidence (its file count is `files_touched`; the branch is not in the run record, so it is not shown),
+**Last reply** needs the reply text to have been loaded (open Reply once), **Tasks** reads "N open of M",
+**Usage** only when the adapter reports it. When nothing is recorded, one sentence replaces the rows, and
+it only names what the record says is absent. Details holds the old low-level lines unchanged.
+Keys: Up and Down move through the rows, Enter opens a linked row or toggles Details, N, T, C, V and K
+switch views, Left and Right step between segments where the view does not use them itself, E, Space and
+Delete act on the run. Views with nothing recorded are dimmed but still open by key and say what is missing.
+
 ## Cost
 Read on the sidebar's existing refresh (focus, layout, agent change, 3 s while visible). The process
 scan runs only when the sidebar is shown and a call asks for it (`processes` flag, true for the sidebar).

@@ -1,0 +1,379 @@
+use super::*;
+use crate::app::panels::{RunApproval, RunTask};
+
+const NOW: u64 = 10_000_000;
+
+fn base() -> RunEvidence {
+    RunEvidence {
+        run_id: "run-0123456789abcdef".into(),
+        root_run_id: "run-0123456789abcdef".into(),
+        agent: "lead".into(),
+        run_state: "working".into(),
+        disposition: "live".into(),
+        source: "seyal".into(),
+        ..Default::default()
+    }
+}
+
+fn texts(summary: &NowSummary) -> String {
+    let mut all = vec![
+        summary.name.clone(),
+        summary.pill.words.clone(),
+        summary.context.clone(),
+    ];
+    all.extend(summary.nothing_note.clone());
+    all.extend(summary.needs.iter().map(|n| n.title.clone()));
+    all.extend(
+        summary
+            .rows
+            .iter()
+            .map(|r| format!("{} {}", r.label, r.value)),
+    );
+    all.join("\n")
+}
+
+#[test]
+fn observed_run_with_nothing_says_one_plain_sentence_and_no_zero_rows() {
+    let run = RunEvidence {
+        source: "observed".into(),
+        kind: "claude".into(),
+        agent: "claude-1".into(),
+        turns: Some(0),
+        tools: Some(0),
+        task_count: Some(0),
+        worktrees_known: true,
+        started_ms: Some(NOW - 12 * 60_000),
+        last_activity_ms: Some(NOW - 2 * 60_000),
+        ..base()
+    };
+    let summary = now_summary(&run, NOW);
+    assert_eq!(
+        summary.nothing_note.as_deref(),
+        Some(
+            "Seyal only watched this run in a terminal. It reported no turns, tools, file changes or tasks, so there is nothing more to show."
+        )
+    );
+    assert_eq!(summary.rows.len(), 1, "only the Details row remains");
+    assert_eq!(summary.rows[0].kind, NowRowKind::Toggle);
+    assert_eq!(
+        summary.context,
+        "Claude \u{b7} observed in a terminal \u{b7} started 12m ago \u{b7} last activity 2m ago"
+    );
+    let shown = texts(&summary);
+    assert!(
+        !shown.contains("0 turns") && !shown.contains("recorded"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn note_only_claims_what_is_known_to_be_absent() {
+    let run = RunEvidence {
+        turns: Some(0),
+        ..base()
+    };
+    let note = now_summary(&run, NOW).nothing_note.unwrap();
+    assert_eq!(
+        note,
+        "This run recorded no turns or tools, so there is nothing more to show."
+    );
+    // With nothing known to be absent, there is no sentence at all.
+    let run = RunEvidence {
+        turns: Some(2),
+        tools: Some(1),
+        ..base()
+    };
+    assert_eq!(now_summary(&run, NOW).nothing_note, None);
+}
+
+#[test]
+fn rich_run_links_changes_reply_tasks_and_usage() {
+    let run = RunEvidence {
+        path: "/work/seyal-app".into(),
+        worktrees_known: true,
+        worktrees: 1,
+        files_touched: Some(3),
+        reply_text: Some("\n  Done: the pricing page now builds.\nMore".into()),
+        task_count: Some(3),
+        tasks: vec![
+            RunTask {
+                id: "t3".into(),
+                status: "running".into(),
+                ..Default::default()
+            },
+            RunTask {
+                id: "t2".into(),
+                status: "done".into(),
+                ..Default::default()
+            },
+            RunTask {
+                id: "t1".into(),
+                status: "done".into(),
+                ..Default::default()
+            },
+        ],
+        turns: Some(4),
+        tools: Some(1),
+        usage: Some("12k tokens".into()),
+        ..base()
+    };
+    let summary = now_summary(&run, NOW);
+    let row = |label: &str| summary.rows.iter().find(|r| r.label == label).unwrap();
+    assert_eq!(row("Changed").value, "3 files in seyal-app");
+    assert_eq!(row("Changed").link, Some(RunView::Changes));
+    assert_eq!(
+        row("Last reply").value,
+        "Done: the pricing page now builds."
+    );
+    assert_eq!(row("Last reply").link, Some(RunView::Reply));
+    assert_eq!(row("Tasks").value, "1 open of 3");
+    assert_eq!(row("Tasks").link, Some(RunView::Tasks));
+    assert_eq!(row("Activity").value, "4 turns, 1 tool call");
+    assert_eq!(row("Usage").value, "12k tokens");
+    assert_eq!(row("Usage").link, None);
+    assert_eq!(summary.nothing_note, None);
+    assert_eq!(summary.pill.words, "Working");
+    assert_eq!(summary.pill.status, Status::Working);
+    let order = summary
+        .rows
+        .iter()
+        .map(|r| r.label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        order,
+        [
+            "Changed",
+            "Last reply",
+            "Tasks",
+            "Activity",
+            "Usage",
+            "Details"
+        ]
+    );
+}
+
+#[test]
+fn blocked_run_with_an_approval_leads_with_the_needs_you_card() {
+    let run = RunEvidence {
+        run_state: "blocked".into(),
+        approvals: vec![
+            RunApproval {
+                id: "a1".into(),
+                title: "Allow deploy to eu-west-2?".into(),
+                kind: "approval".into(),
+            },
+            RunApproval {
+                id: "a2".into(),
+                title: "Second".into(),
+                kind: "approval".into(),
+            },
+        ],
+        task_count: Some(0),
+        ..base()
+    };
+    let summary = now_summary(&run, NOW);
+    assert_eq!(summary.pill.words, "Waiting for you");
+    assert_eq!(summary.pill.status, Status::AwaitingInput);
+    let needs = summary.needs.unwrap();
+    assert_eq!(needs.title, "Allow deploy to eu-west-2? and 1 more");
+    assert_eq!(needs.hint, Some("Press K to review"));
+    let tasks = summary.rows.iter().find(|r| r.label == "Tasks").unwrap();
+    assert_eq!(tasks.value, "2 approvals to review");
+    let segments = run_segments(&run);
+    assert_eq!(segments[4].badge, Some(2));
+    assert!(segments[4].enabled);
+}
+
+#[test]
+fn blocked_without_anything_to_review_has_no_review_hint() {
+    let run = RunEvidence {
+        run_state: "blocked".into(),
+        ..base()
+    };
+    let needs = now_summary(&run, NOW).needs.unwrap();
+    assert_eq!(needs.title, "The agent is waiting for you");
+    assert_eq!(needs.hint, None);
+}
+
+#[test]
+fn failed_finished_and_ended_runs_say_so_in_words() {
+    let failed = RunEvidence {
+        run_state: "failed".into(),
+        ..base()
+    };
+    let pill = now_summary(&failed, NOW).pill;
+    assert_eq!(
+        (pill.words.as_str(), pill.status),
+        ("Failed", Status::Failed)
+    );
+    let finished = RunEvidence {
+        disposition: "closed".into(),
+        run_state: "done".into(),
+        ended_ms: Some(NOW - 4 * 60_000),
+        ..base()
+    };
+    let pill = now_summary(&finished, NOW).pill;
+    assert_eq!(pill.words, "Finished \u{b7} 4m ago");
+    assert_eq!(pill.status, Status::Succeeded);
+    let closed_failed = RunEvidence {
+        disposition: "closed".into(),
+        run_state: "failed".into(),
+        ended_ms: Some(NOW - 90_000),
+        ..base()
+    };
+    let pill = now_summary(&closed_failed, NOW).pill;
+    assert_eq!(pill.words, "Failed \u{b7} 1m ago");
+    // A program that merely ended is not called a success.
+    let ended = RunEvidence {
+        disposition: "closed".into(),
+        run_state: "working".into(),
+        ..base()
+    };
+    assert_eq!(now_summary(&ended, NOW).pill.status, Status::Exited);
+    let orphaned = RunEvidence {
+        disposition: "orphaned".into(),
+        ..base()
+    };
+    let pill = now_summary(&orphaned, NOW).pill;
+    assert_eq!(pill.words, "Ended with open tasks");
+    assert!(now_summary(&orphaned, NOW).needs.is_none());
+}
+
+#[test]
+fn stalled_and_unknown_states_stay_labelled() {
+    let stalled = RunEvidence {
+        stalled: Some(true),
+        ..base()
+    };
+    let pill = now_summary(&stalled, NOW).pill;
+    assert_eq!(
+        (pill.words.as_str(), pill.status),
+        ("Stalled", Status::Stale)
+    );
+    let unknown = RunEvidence {
+        run_state: String::new(),
+        disposition: String::new(),
+        ..base()
+    };
+    let pill = now_summary(&unknown, NOW).pill;
+    assert_eq!(
+        (pill.words.as_str(), pill.status),
+        ("State unknown", Status::Stale)
+    );
+    let details = detail_lines(&unknown, NOW);
+    assert!(details[0].contains("seyal"), "{details:?}");
+}
+
+#[test]
+fn details_are_collapsed_by_default_and_keep_every_old_line() {
+    let mut run = RunEvidence {
+        driver: Some("pty".into()),
+        turns: Some(0),
+        tools: Some(2),
+        home_path: Some("/h/run-home".into()),
+        adapter_health: Some("ok".into()),
+        reported_plan: Some("ship".into()),
+        reported_activity: Some("editing".into()),
+        known_files: vec!["a.rs".into()],
+        subagents: vec!["sub-1 \u{b7} agent \u{b7} active".into()],
+        parent_run_id: Some("parent-0123456789".into()),
+        worktrees_known: true,
+        worktrees: 2,
+        worktree: 1,
+        path: "/w/tree".into(),
+        link_kind: "created".into(),
+        stalled: Some(true),
+        ..base()
+    };
+    assert_eq!(
+        now_summary(&run, NOW).rows.len(),
+        3,
+        "Changed, the tool count and the Details row"
+    );
+    run.details_open = true;
+    let toggle = now_summary(&run, NOW)
+        .rows
+        .iter()
+        .position(|r| r.kind == NowRowKind::Toggle)
+        .unwrap();
+    let summary = now_summary(&run, NOW);
+    let lines = summary.rows[toggle + 1..]
+        .iter()
+        .map(|r| r.value.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in [
+        "working \u{b7} live \u{b7} seyal",
+        "Driver pty \u{b7} 0 turns \u{b7} 2 tools",
+        "Parent parent-01234 \u{b7} root run-01234567",
+        "Worktree 2/2 \u{b7} tree",
+        "Git evidence recorded \u{b7} link created",
+        "Run home \u{b7} run-home",
+        "Known files \u{b7} a.rs",
+        "Activity \u{b7} editing",
+        "Adapter health \u{b7} ok",
+        "Reported plan \u{b7} ship",
+        "Native subagent \u{b7} sub-1",
+        "Stalled \u{b7} no recent progress recorded",
+    ] {
+        assert!(lines.contains(expected), "missing {expected:?}\n{lines}");
+    }
+    assert_eq!(now_rows_len(&run), summary.rows.len());
+}
+
+fn now_rows_len(run: &RunEvidence) -> usize {
+    run.now_rows()
+}
+
+#[test]
+fn technical_words_stay_out_of_the_summary_when_details_are_closed() {
+    let run = RunEvidence {
+        source: "observed".into(),
+        driver: Some("pty".into()),
+        turns: Some(0),
+        ..base()
+    };
+    let shown = texts(&now_summary(&run, NOW));
+    for banned in ["Driver", "live", "0 turns", "done \u{b7}"] {
+        assert!(!shown.contains(banned), "{banned:?} in {shown}");
+    }
+}
+
+#[test]
+fn segments_disable_views_with_nothing_recorded_but_never_the_current_one() {
+    let run = RunEvidence {
+        worktrees_known: true,
+        worktrees: 0,
+        ..base()
+    };
+    let segments = run_segments(&run);
+    let enabled = segments.iter().map(|s| s.enabled).collect::<Vec<_>>();
+    // Summary, Timeline, Changes, Reply, Tasks
+    assert_eq!(enabled, [true, false, false, false, false]);
+    let on_timeline = RunEvidence {
+        view: RunView::Timeline,
+        ..run.clone()
+    };
+    assert!(run_segments(&on_timeline)[1].enabled);
+    // Unknown Git evidence is not "none".
+    let unknown = RunEvidence {
+        worktrees_known: false,
+        ..base()
+    };
+    assert!(run_segments(&unknown)[2].enabled);
+    let with_timeline = RunEvidence {
+        timeline: vec!["#1".into()],
+        turns: Some(1),
+        ..base()
+    };
+    let enabled = run_segments(&with_timeline).map(|s| s.enabled);
+    assert!(enabled[1] && enabled[3]);
+    assert_eq!(
+        run_segments(&run)[0].spoken(true),
+        "Summary, current view. Press N."
+    );
+    assert_eq!(
+        run_segments(&run)[1].spoken(false),
+        "Timeline, nothing recorded. Press T."
+    );
+}

@@ -138,6 +138,20 @@ window side; both have tests).
   to resize (`ui.right_panel_width`, double-click resets). Changes and Files rows
   are 30 pt with a status or kind tile; the diff shows hunks and lines only. Empty states say what is
   missing: no repository, no changes, no folder, no agent activity.
+  Opening a past run in **Activity** shows its views under a **‹ Back to Activity** row (Esc). A segment row,
+  **Summary · Timeline · Changes · Reply · Tasks**, is on every view: the current one is raised, a view
+  with nothing recorded is dimmed, and **Tasks** carries a count of open tasks and pending approvals.
+  Click a segment, press N, T, C, V or K, or press Left or Right in Summary, Timeline and Tasks (Reply
+  and Changes keep Left and Right for turns and worktrees). The **Summary** (the `N` view) has the agent
+  name and a state pill in plain words (**Waiting for you**, **Working**, **Finished · 4m ago**,
+  **Failed**, **Ended with open tasks**, **Stalled**, **State unknown**), one line of known facts, a
+  **Needs you** card when an approval or question is pending (click it or press K), then linked rows
+  (**Changed**, **Last reply** once the reply was loaded, **Tasks**, **Activity**, **Usage**) that open
+  their view on Enter or click. A run with no turns, tools, file changes or tasks gets one sentence
+  instead of rows of zeros. **Details** is collapsed by default (Enter or click; not remembered) and holds the
+  low-level lines: state words, lineage, driver, worktree and link, run home, adapter health, reported
+  plan and activity, known files, subagents and the stalled note. The segments, state pill, card, rows and
+  the Back row are in the accessibility tree.
 - **Auto-show.** `ui.right_panel = auto` shows the right panel while the focused pane has an
   agent or its repository has changes.
 - **Narrow windows** never ignore a request. The terminal card keeps at least 320 pt after the gaps and margins around it. When both panels do not

@@ -1070,6 +1070,25 @@ pub(super) fn segmented(
     size: SegSize,
     colors: ChromeColors,
 ) -> Vec<UiRect> {
+    let items = labels
+        .iter()
+        .map(|label| (*label, true))
+        .collect::<Vec<_>>();
+    segmented_items(scene, rect, &items, selected, size, 12.0, colors)
+}
+
+/// [`segmented`] where an item can be unavailable: its label is drawn in the tertiary ink. The
+/// item keeps its place and rect, so a person sees that the view exists and has nothing to show.
+/// `text_size` is the label size.
+pub(super) fn segmented_items(
+    scene: &mut UiScene,
+    rect: UiRect,
+    labels: &[(&str, bool)],
+    selected: usize,
+    size: SegSize,
+    text_size: f32,
+    colors: ChromeColors,
+) -> Vec<UiRect> {
     let (pad, tray_radius, radius, gap) = match size {
         SegSize::Standard => (2.0, 9.0, 7.0, 0.0),
         SegSize::Sidebar => (3.0, 11.0, 8.0, 2.0),
@@ -1084,7 +1103,7 @@ pub(super) fn segmented(
     let n = labels.len().max(1) as f32;
     let mut x = inner[0];
     let mut items = Vec::with_capacity(labels.len());
-    for (i, text) in labels.iter().enumerate() {
+    for (i, (text, enabled)) in labels.iter().enumerate() {
         let w = (inner[2] - gap * (n - 1.0)) / n;
         let item = [x, inner[1], w, inner[3]];
         x += w + gap;
@@ -1099,11 +1118,13 @@ pub(super) fn segmented(
             scene,
             item,
             text,
-            12.0,
+            text_size,
             if on {
                 colors.text
-            } else {
+            } else if *enabled {
                 tokens::text_on_tray(colors.dark)
+            } else {
+                tokens::text_tertiary(colors.dark)
             },
             if on { Weight::Medium } else { Weight::Regular },
             Align::Center,

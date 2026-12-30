@@ -633,6 +633,8 @@ impl App {
         run.pinned = row["pinned"] == true;
         run.pinned_known = row.get("pinned").is_some();
         run.turns = row["turns"].as_u64();
+        run.ended_ms = row["ended_ms"].as_u64();
+        run.files_touched = row["files_touched"].as_u64().map(|n| n as usize);
         run.submission_generation = row["submission_generation"].as_u64();
         run.submission_settled = row["submission_settled"].as_bool();
         run.turn_started_ms = row["turn_started_ms"].as_u64();
@@ -1120,6 +1122,10 @@ impl App {
             wait: run["wait"].as_str().unwrap_or("").to_owned(),
             git_error: None,
             git_loaded: false,
+            kind: super::panels::plain(run["kind"].as_str().unwrap_or(""), 32),
+            started_ms: run["started_ms"].as_u64(),
+            files_touched: run["files_touched"].as_u64().map(|n| n as usize),
+            details_open: false,
         });
         let selected_target = previous_selection
             .as_ref()

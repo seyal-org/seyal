@@ -31,6 +31,10 @@ const PAD: f32 = 8.0;
 const CLOSE: f32 = 26.0;
 /// The "Back to Activity" row above a run's detail views.
 const BACK_HEIGHT: f32 = 24.0;
+/// The segment row that switches between a run's views, and the gap under it.
+const SEG_ROW: f32 = 28.0;
+const SEG_GAP: f32 = 6.0;
+const RUN_SEGMENT_COUNT: usize = 5;
 const SEG_HEIGHT: f32 = 28.0;
 const SEG_PAD: f32 = 2.0;
 const CARD_RADIUS: f32 = 14.0;
@@ -66,6 +70,16 @@ pub(in crate::app) struct RightLayout {
     pub body: Rect,
     /// The "Back to Activity" row of a run's detail views (empty elsewhere).
     pub back: Rect,
+    /// A run's header: agent name and state pill, and the line of facts (empty elsewhere).
+    pub head: Rect,
+    /// The row that switches between a run's views (empty outside a run's views).
+    pub segments: Rect,
+    /// The Summary's "Needs you" card (empty when nothing needs the person).
+    pub card: Rect,
+    /// Notes between the header and the list: what the view could not load, and the Summary's sentence.
+    pub context: Rect,
+    /// The keys for the whole run, under the Summary's list (empty elsewhere).
+    pub footer: Rect,
 }
 
 impl RightLayout {
@@ -118,6 +132,11 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
             list: [x + PAD, top + PAD, inner, (bottom - top - PAD).max(0.0)],
             body: empty(bottom),
             back: empty(top),
+            head: empty(top),
+            segments: empty(top),
+            card: empty(top),
+            context: empty(top),
+            footer: empty(bottom),
         };
     }
     let title = [x + PAD, top + 4.0, inner, kit::GROUP_HEIGHT];
@@ -150,6 +169,11 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
         list: [x + PAD, area_top, inner, list_h],
         body,
         back: empty(top),
+        head: empty(top),
+        segments: empty(top),
+        card: empty(top),
+        context: empty(top),
+        footer: empty(bottom),
     }
 }
 
@@ -162,19 +186,25 @@ pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayo
     };
     match layout.mode {
         RightMode::Activity => {
-            let context_height =
-                run_evidence::context_height(run, (layout.list[2] - 16.0).max(0.0));
-            let reserve = BACK_HEIGHT + kit::GROUP_HEIGHT - PAD + context_height;
-            let top = layout.list[1] - PAD;
-            layout.back = [layout.list[0], top, layout.list[2], BACK_HEIGHT];
-            layout.title = [
-                layout.list[0],
-                top + BACK_HEIGHT,
-                layout.list[2],
-                kit::GROUP_HEIGHT,
-            ];
-            layout.list[1] += reserve;
-            layout.list[3] = (layout.list[3] - reserve).max(0.0);
+            let width = layout.list[2];
+            let heights = run_evidence::run_heights(run, (width - 16.0).max(0.0));
+            let bottom = layout.list[1] + layout.list[3];
+            let [x, _, w, _] = layout.list;
+            let mut y = layout.list[1] - PAD;
+            layout.back = [x, y, w, BACK_HEIGHT];
+            y += BACK_HEIGHT;
+            layout.head = [x, y, w, heights.head];
+            y += heights.head;
+            layout.segments = [x, y, w, SEG_ROW];
+            y += SEG_ROW + SEG_GAP;
+            layout.title = [x, y, w, heights.title];
+            y += heights.title;
+            layout.card = [x, y, w, (heights.card - SEG_GAP).max(0.0)];
+            y += heights.card;
+            layout.context = [x, y, w, heights.context];
+            y += heights.context;
+            layout.footer = [x, bottom - heights.footer, w, heights.footer];
+            layout.list = [x, y, w, (bottom - heights.footer - y).max(0.0)];
         }
         // The run's Git changes use the two-column geometry: push it down by the back row.
         RightMode::Changes => {
@@ -184,13 +214,20 @@ pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayo
                 layout.title[2],
                 BACK_HEIGHT,
             ];
-            layout.title[1] += BACK_HEIGHT;
-            layout.list[1] += BACK_HEIGHT;
-            layout.body[1] += BACK_HEIGHT;
+            layout.segments = [
+                layout.title[0],
+                layout.title[1] + BACK_HEIGHT,
+                layout.title[2],
+                SEG_ROW,
+            ];
+            let shift = BACK_HEIGHT + SEG_ROW + SEG_GAP;
+            layout.title[1] += shift;
+            layout.list[1] += shift;
+            layout.body[1] += shift;
             if layout.body[3] > 0.0 {
-                layout.body[3] = (layout.body[3] - BACK_HEIGHT).max(0.0);
+                layout.body[3] = (layout.body[3] - shift).max(0.0);
             } else {
-                layout.list[3] = (layout.list[3] - BACK_HEIGHT).max(0.0);
+                layout.list[3] = (layout.list[3] - shift).max(0.0);
             }
         }
         RightMode::Files => {}
@@ -206,6 +243,10 @@ pub(in crate::app) enum RightHit {
     Back,
     /// Row `n` of the visible list (not yet offset by scrolling): Changes and Files.
     Row(usize),
+    /// Segment `n` of a run's view switch (see `run_segments`).
+    RunSegment(usize),
+    /// The Summary's "Needs you" card.
+    NeedsCard,
     /// Somewhere in the Activity list (rows differ in height; see [`act_hit`]).
     Activity,
     Body,
@@ -224,6 +265,15 @@ pub(in crate::app) fn right_hit(
     }
     if contains(layout.back, point) {
         return Some(RightHit::Back);
+    }
+    if run_detail && contains(layout.segments, point) {
+        let at = (point[0] - layout.segments[0]) / layout.segments[2].max(1.0);
+        return Some(RightHit::RunSegment(
+            ((at * RUN_SEGMENT_COUNT as f32) as usize).min(RUN_SEGMENT_COUNT - 1),
+        ));
+    }
+    if run_detail && contains(layout.card, point) {
+        return Some(RightHit::NeedsCard);
     }
     if contains(layout.list, point) {
         if run_detail {
@@ -639,8 +689,9 @@ pub(in crate::app) fn draw_right(
         border_width: Some(0.0),
         ..UiShape::default()
     });
-    if state.run_evidence.is_some() {
+    if let Some(run) = state.run_evidence.as_ref() {
         draw_back(scene, &layout, pointer, colors);
+        run_evidence::draw_segments(scene, &layout, run, pointer, colors);
     }
     if let Some(run) = state.run_evidence.as_ref()
         && (run.view != RunView::Changes || !run.git_loaded)
