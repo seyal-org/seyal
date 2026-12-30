@@ -92,7 +92,7 @@ export function llmsTxt(i: LlmsInput): string {
   out.push('');
   out.push('## Optional', '');
   out.push(item('Changelog', absoluteUrl(u, '/changelog/'), 'Release tags and their states.'));
-  out.push(item('Blog', absoluteUrl(u, '/blog/'), 'Engineering posts written from the repository documents and tests.'));
+  out.push(item('Blog', absoluteUrl(u, '/blog/'), 'Guides and stories about using Seyal.'));
   for (const p of i.posts) out.push(item(p.title, absoluteUrl(u, `/blog/${p.slug}/`), p.description));
   out.push(item('Blog feed', absoluteUrl(u, '/blog/feed.xml'), 'Atom feed of the blog.'));
   out.push('');

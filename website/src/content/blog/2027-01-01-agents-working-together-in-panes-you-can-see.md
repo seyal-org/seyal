@@ -1,92 +1,65 @@
 ---
 title: Agents working together, in panes you can see
-description: How one agent in Seyal hands work to another, waits for the answer and builds on it, while you can read, stop or take over every pane.
+description: Let one agent write tests while another reviews. See who is working, who is done and who needs you, all in one Seyal window.
 date: 2027-01-01
 checked_at: d6d7ae573f51b20cf644ba78edcc16fbfa86bc1a
 author: Seyal maintainers
 tags:
-  - engineering
+  - guides
 sources:
   - website/src/content/docs/agents.md
   - website/src/content/docs/agents/coordination.md
-  - docs/design/agent-orchestration-completion.md
   - docs/design/agent-recording.md
-  - docs/performance.md
 draft: false
 ---
 
-Many of us already run more than one agent. One writes a change in the first tab, another looks at a failing test in the second, and a third reviews. The agents do the work. We do the running around: copying a finding from one tab to the next, checking who has stopped, and remembering which question is waiting for an answer.
+You ask an agent to change your checkout page. While it works, you wait. Then you ask it for tests, and you wait again. Then a review, then the docs. Each step is small, but you are in the middle of all of them.
 
-Seyal can do the running around. An agent in one pane can give a task to an agent in another pane, wait for the result and carry on. You keep the part that matters: you can see what each agent is doing, answer the questions that need a person, and take over at any point.
+With Seyal you can hand those steps to different agents at the same time. One makes the change. One writes the tests. One reviews. They pass results to each other, and you step in when a decision is yours.
 
-This post explains how it works, what we tried with real agents, and what we have not proven yet.
+![Four agents side by side in Seyal: the lead is fixing a bug, tests is done, review is working, and docs needs an answer](/images/blog/agents-together.png)
 
-## A team is just panes
+*One change, four agents. Tests is done, docs has a question. Sample content.*
 
-Seyal has no chat room for agents and no built-in boss. A team is a set of ordinary terminals. The agent that hands out work is called the lead, but it is only an agent in a pane, using the same command-line tool you have. Any agent can be the lead. So can you.
+## What you get
 
-That choice has a practical effect. By default, a worker runs its normal interface in a visible pane. You can scroll up to see what it did. You can type into it. A worker can also run without a terminal, if its profile supports that. Its work and replies then appear in the Activity panel. If you never want agents to talk to each other, nothing changes for you: the terminal works the same without it.
+**Less waiting.** Tests, review and docs do not have to queue behind each other. While the lead fixes one thing, the others keep going.
 
-## One task, start to finish
+**A second pair of eyes.** An agent that checks its own work tends to miss its own mistakes. A different agent starts fresh. It can even be a different product: let Codex review what Claude Code wrote.
 
-Say you want a second agent to write tests while the first keeps working. From the project folder:
+**No more tab hunting.** The sidebar shows who is working, who is done and who needs you. Press **Cmd+J** to go straight to the next one waiting for an answer.
 
-```sh
-seyal --ctl agent.task '{
-  "new": {"kind": "codex", "name": "tests", "cwd": "'"$PWD"'"},
-  "worktree": true,
-  "task": "Write tests for the date parser. Report which cases fail."
-}'
-```
+**No copy and paste.** The agent that asked for the work gets the result back. You do not carry findings from one window to another.
 
-Seyal starts the worker in its own Git worktree, so two agents never write in the same folder by accident. The worktree starts from a commit, so commit anything the worker needs first. The call returns a task ID such as `t1`, and Seyal delivers the task once the worker is ready for input.
+**Your files stay tidy.** Give each agent its own copy of the project, so two agents do not edit the same files. You look at each change before you keep it.
 
-```sh
-seyal --ctl agent.await '{"tasks":["t1"]}'
-```
+**You stay in charge.** Each agent works in its own pane. Read along, type into it, or stop it. If you are halfway through typing, Seyal holds the next task until you are done.
 
-This returns when the task has finished, and also when the worker is stuck on a question. After a minute it returns anyway and lists the task as pending, so you call it again to keep waiting. The lead does not need to look at the worker's screen and guess.
+## Try it in two minutes
 
-To build on the answer, give the same worker a follow-up with `thread`, or pass one worker's result to another with `context.results`. To hold a task until others are done, use `after`. The [coordination guide](/agents/coordination/) has the full set.
+You need two agents that you already use and are signed in to, such as Claude Code and Codex. Seyal works with your own accounts.
 
-You do not have to type any of this. Connect your agent to Seyal, ask for a second agent in plain words, and it can make these calls itself. Your agent may ask you to approve the Seyal tools first. In the app, **New Agent Task** and **Hand Off Work** do the same from a form.
+1. Open your project in Seyal and start your first agent.
+2. Ask it in plain words:
 
-## The parts we were careful about
+   > Ask a Codex agent to review this change. Tell me what it finds before you fix anything.
 
-Starting a second agent is easy. The trouble is in what happens around it, and most of our work went there.
+3. The reviewer opens in its own tab. Add "in a split" to your request to see them side by side. Your first agent waits for the answer and brings it back to you.
 
-**Your typing comes first.** If you have half a sentence in the input box of an agent Seyal recognises, Seyal holds the delivery. It does not add its text to yours, and it does not clear what you wrote.
+Your agent may ask for permission to use Seyal the first time. If you would rather start the second agent yourself, press **Cmd+Option+N** for **New Agent Task**, describe the work and choose who does it.
 
-**Not sure means no.** Seyal delivers a task only when it recognises that the agent is ready. If it does not recognise the screen, it waits, and then says that it gave up. It does not type and hope.
+## Three good places to start
 
-**One task is delivered once.** A lead can repeat a request safely by giving it a `request_id`. The repeat returns the original task and sends nothing new. If Seyal cannot tell whether a delivery arrived, it says so instead of sending it again.
+**Review before you commit.** "Ask another agent to look for bugs in this change. Only report, do not edit."
 
-**A finished turn is not a correct answer.** An agent that says "done" has made a claim. You can attach a check, such as your test command. On macOS, Seyal runs it against a fixed copy of the worker's files with no network, and reports the outcome next to the claim.
+**Tests by someone else.** "Have a second agent write tests for the discount code from the description, without reading my solution first."
 
-**Permission stays with you.** When a worker asks to run something, the question shows up in the sidebar and the bell. A lead cannot approve it. You can let Seyal answer one exact kind of prompt for you, with a rule in your settings or a grant that expires. Seyal also limits how many workers an agent may start before it has to ask.
+**Two answers to one hard bug.** "Ask two agents to find the cause of this crash, separately. Compare what they say."
 
-## What we tried
+Each of these splits cleanly, so the agents do not trip over each other. [Is a second agent worth it?](/blog/is-a-second-agent-worth-it/) shows what research says about which jobs gain the most.
 
-We tested with real, signed-in agents on one Mac, on builds from December 28, 2026. These were scripted trials: we wrote the tasks in advance and limited each lead to them. They show that the handovers work. They do not show how well an agent plans a team on its own.
+## Start with two
 
-Claude Code and Codex each took the lead. Each one looked up which workers were available, gave separate tasks to a Codex worker and a Claude Code worker in their own worktrees, waited for both, and passed a result from one to the other for a follow-up. In another run, a Codex lead worked with a Codex worker in a terminal and an OpenCode worker running without one, and combined both findings.
+Two agents are easy to follow and often enough. Each one uses your plan with its provider, so add a third when you have a job for it.
 
-Then we repeated it. Ten runs were planned, five with each lead. Nine passed at the first attempt. In the fifth, the worker gave the right count but wrapped it in an explanation, and our check wanted the exact text. A new run of that case passed. We count that as nine out of ten.
-
-To see what happens with many workers, we used small stand-in programs instead of real agents. Waiting on 240 of them at once worked, and so did 1,000 tasks spread over 80 workers, with each task delivered exactly once.
-
-## What we have not proven
-
-- We have not run Gemini CLI, GitHub Copilot CLI, Amp, Pi, Droid or IBM Bob Shell as part of a live team. Seyal can start them, and it has rules for reading the Gemini and Copilot screens.
-- Stopping a worker in the middle of its work is not always confirmed. When Seyal has no proof that the worker stopped, it reports the cancellation as unconfirmed and keeps its folder reserved.
-- The stand-in numbers say nothing about cost or rate limits. Ten real agents use ten agents' worth of your plan.
-- Checks on a worker's result need macOS.
-- Seyal does not sandbox agents. They run as you, with your files.
-
-For these reasons agent features are marked experimental on the [release status](/help/release-status/) page.
-
-## Try it with two
-
-Start small. Open an agent in one pane, and ask it to have a second agent review its change. Watch both panes. If the review is useful, keep it. If not, close the pane.
-
-[Install Seyal](/start/install/), read [Run coding agents](/agents/), and tell us [what went wrong](https://github.com/seyal-org/seyal/issues). The recorded runs behind this post are in the [agent recording notes](https://github.com/seyal-org/seyal/blob/main/docs/design/agent-recording.md).
+[Install Seyal](/start/install/), then read [Run coding agents](/agents/) for setup and [Coordinate agents](/agents/coordination/) when you want more.

@@ -88,7 +88,7 @@ export const MARKETING_SEO: Readonly<Record<string, Omit<PageSeo, 'route'>>> = {
   },
   '/blog/': {
     title: 'Blog',
-    description: 'How Seyal works, written from the repository documents and tests. Every post names its sources.',
+    description: 'Guides and stories from Seyal: run agents side by side, keep work running when you close the window, and more.',
   },
 };
 

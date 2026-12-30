@@ -57,7 +57,7 @@ describe('the real blog', () => {
   it('has the first post with every source present', () => {
     const posts = blogPosts();
     const first = posts.find((p) => p.slug === 'why-the-window-is-only-a-client');
-    expect(first?.sources).toEqual(['docs/service.md', 'docs/recovery.md', 'docs/adr/0004-live-handoff.md', 'website/src/content/docs/help/updates.md']);
+    expect(first?.sources).toEqual(['docs/service.md', 'docs/recovery.md', 'website/src/content/docs/help/updates.md', 'website/src/content/docs/terminal/session-state.md']);
     expect(() => loadBlog(undefined, { repo: repoRoot() })).not.toThrow();
   });
 });

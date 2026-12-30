@@ -34,4 +34,4 @@ The cursor is still there, at the end of the S. We like what it says. Seyal (ச
 
 You can run the stable app and the beta side by side, so you need to tell them apart in the Dock. The shape is the same and the prompt changes color: green for Seyal, blue for Seyal Beta, and amber for development builds.
 
-The whole mark is drawn by a short script in our repository, with no font and no outside artwork. If you need the logo for an article or a talk, the files are in the [brand folder](https://github.com/seyal-org/seyal/tree/main/docs/brand).
+If you need the logo for an article or a talk, take it from the [brand folder](https://github.com/seyal-org/seyal/tree/main/docs/brand).
