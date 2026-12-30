@@ -1254,7 +1254,7 @@ impl App {
                     })
                 })
                 .collect(),
-            diff: changes["diff"].as_str().unwrap_or("").to_owned(),
+            diff: changes["diff"].as_str().unwrap_or("").into(),
             truncated: changes["truncated"] == true,
             error: None,
         };

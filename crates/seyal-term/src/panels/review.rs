@@ -722,9 +722,7 @@ impl PanelsState {
         &self,
         path: &str,
     ) -> (Vec<(DiffKind, String)>, Vec<LineNo>) {
-        let lines = diff_lines(&self.changes.diff, path);
-        let nos = line_numbers(&lines);
-        (lines, nos)
+        (*self.file_rows(path)).clone()
     }
 }
 
@@ -1081,19 +1079,18 @@ pub(in crate::app) fn review_hit(
             return card::hit(state, other, row, PANEL_INSET, point).map(ReviewHit::Card);
         }
     };
-    let lines = state.review_rows().0;
+    let file = state.file_rows(&state.selected_file()?.path);
+    let (lines, nos) = &*file;
     if index >= lines.len() {
         return None;
     }
-    if contains(hunk_undo_button(row), point) && hunk_undoable(state, &lines, index) {
+    if contains(hunk_undo_button(row), point) && hunk_undoable(state, lines, index) {
         return Some(ReviewHit::UndoHunk(index));
     }
     let mark = body[0] + GUTTER + 2.0;
     Some(if point[0] < mark {
         ReviewHit::Gutter(index)
-    } else if lines[index].0 != DiffKind::Hunk
-        && point[0] < mark + number_width(&line_numbers(&lines))
-    {
+    } else if lines[index].0 != DiffKind::Hunk && point[0] < mark + number_width(nos) {
         ReviewHit::Number(index)
     } else {
         ReviewHit::Line(index)

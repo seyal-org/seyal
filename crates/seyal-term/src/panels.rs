@@ -1111,6 +1111,7 @@ pub(super) struct PanelsState {
     pub file_open: bool,
     /// The file, whether it was open and its scroll, when a reading of this checkout failed.
     pub lost_file: Option<(String, bool, usize)>,
+    pub diff_cache: diff_cache::DiffCache,
     pub files: FilesView,
     pub focus: Option<PanelFocus>,
     /// The keyboard has moved the selection since the panel took focus: only then is a focus
@@ -1189,6 +1190,7 @@ impl PanelsState {
             diff_first: 0,
             file_open: false,
             lost_file: None,
+            diff_cache: Default::default(),
             files: FilesView::default(),
             focus: None,
             keyboard_focus: false,
@@ -1443,13 +1445,17 @@ impl PanelsState {
 
 #[path = "panels/changes_split.rs"]
 mod changes_split;
+#[path = "panels/diff_cache.rs"]
+pub(in crate::app) mod diff_cache;
 #[path = "panels/strip.rs"]
 mod strip;
 #[cfg(test)]
 pub(super) use changes_split::counts as changes_counts;
+#[cfg(test)]
+pub(super) use changes_split::diff_lines;
 pub(super) use changes_split::{
     ChangesHit, accessible_hit as changes_node, changes_hit, cut_name as changes_cut_name,
-    diff_lines, items as changes_items, keep_file as changes_keep_file, order as changes_order,
+    items as changes_items, keep_file as changes_keep_file, order as changes_order,
     strip as changes_strip,
 };
 pub(super) use strip::Strip;

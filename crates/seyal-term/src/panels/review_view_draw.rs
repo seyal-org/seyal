@@ -530,8 +530,8 @@ fn file_head(
 /// What one frame of the diff column is drawn from.
 struct Frame<'a> {
     state: &'a PanelsState,
-    lines: Vec<(DiffKind, String)>,
-    nos: Vec<LineNo>,
+    lines: &'a [(DiffKind, String)],
+    nos: &'a [LineNo],
     path: String,
     /// The selected lines, when there is a selection.
     range: Option<(usize, usize)>,
@@ -552,7 +552,8 @@ fn diff(
     let view = &state.review.view;
     let split = view.split && layout.split_allowed;
     let all = rows(state, split, layout.diff[2]);
-    let (lines, nos) = lines(state);
+    let held = held_lines(state);
+    let (lines, nos) = &*held;
     let boxed = state
         .review
         .composer

@@ -134,7 +134,7 @@ fn enter_on_the_hunk_header_comments_on_the_hunk_and_on_a_commented_line_opens_t
 fn m_opens_the_list_when_the_changes_were_reverted_and_nothing_without_comments() {
     let mut app = review_app();
     app.panels.changes.files.clear();
-    app.panels.changes.diff.clear();
+    app.panels.changes.diff = Default::default();
     assert!(!letter(&mut app, "m"), "no diff and no comment: not taken");
     with_comments(&mut app);
     assert!(letter(&mut app, "m"));
@@ -180,10 +180,7 @@ fn choosing_another_file_drops_the_selected_lines() {
         path: "b.rs".into(),
         status: 'M',
     });
-    app.panels
-        .changes
-        .diff
-        .push_str(&DIFF.replace("a.rs", "b.rs"));
+    app.panels.changes.diff = format!("{DIFF}{}", DIFF.replace("a.rs", "b.rs")).into();
     app.panels.review.select = Some((1, 3));
     assert!(named(&mut app, NamedKey::ArrowDown));
     assert_eq!(app.panels.selected, 1);

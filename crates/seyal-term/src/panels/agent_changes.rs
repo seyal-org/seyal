@@ -23,7 +23,7 @@ pub(in crate::app) struct ChangedFile {
 pub(in crate::app) struct Changes {
     pub repo: String,
     pub files: Vec<ChangedFile>,
-    pub diff: String,
+    pub diff: std::sync::Arc<str>,
     pub truncated: bool,
     pub error: Option<String>,
 }
@@ -105,7 +105,7 @@ pub(in crate::app) fn parse_changes(repo: &str, value: &Value) -> Changes {
                 })
             })
             .collect(),
-        diff: unquoted_headers(value["diff"].as_str().unwrap_or("")),
+        diff: unquoted_headers(value["diff"].as_str().unwrap_or("")).into(),
         truncated: value["truncated"] == true,
         error,
     }
@@ -211,7 +211,7 @@ impl AgentChanges {
                     changes.error = Some(plain(message, 160));
                 }
                 // The diff is not shown here; none is kept.
-                changes.diff.clear();
+                changes.diff = Default::default();
                 Some(Section {
                     home: entry["home"] == true,
                     repo,

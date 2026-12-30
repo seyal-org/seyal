@@ -83,7 +83,7 @@ pub(super) fn list(
     let items = split::items(files);
     let strip = split::strip(&items);
     let first = strip.first(state.first, area[3]);
-    let counts = split::counts(&state.changes.diff, state.changes.truncated);
+    let counts = state.line_counts();
     let keyed =
         state.focus == Some(PanelFocus::Right) && state.keyboard_focus && !state.review_moded();
     let mut ring = None;
@@ -348,7 +348,8 @@ pub(super) fn diff(
     let Some(file) = state.selected_file() else {
         return;
     };
-    let lines = diff_lines(&state.changes.diff, &file.path);
+    let file_rows = state.file_rows(&file.path);
+    let lines = &file_rows.0;
     // The tray fits its content: the path row, the rows it shows and a little padding below,
     // never taller than the room under the list.
     let (area, rows, strip) = state.panel_rows(layout);

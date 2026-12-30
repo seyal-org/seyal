@@ -175,11 +175,12 @@ pub(in crate::app) fn rows(
     width: f32,
     inset: f32,
 ) -> Vec<Row> {
-    let (lines, nos) = if orphan(state).is_some_and(|o| o == path) {
-        (Vec::new(), Vec::new())
+    let held = if orphan(state).is_some_and(|o| o == path) {
+        Default::default()
     } else {
-        state.review_rows_of(path)
+        state.file_rows(path)
     };
+    let (lines, nos) = &*held;
     let box_ = composing(state, path);
     let editing = box_.and_then(|b| match b.place {
         Place::Edit { id, .. } => Some(id),

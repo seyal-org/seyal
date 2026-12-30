@@ -7,6 +7,7 @@
 //! selection means the same thing here as in the panel.
 
 use super::card::CardHit;
+use super::diff_cache::FileRows;
 use super::rows::orphan;
 use super::strip::Strip;
 use super::*;
@@ -264,6 +265,14 @@ pub(in crate::app) fn cursor_half(
     }
 }
 
+/// The same as [`lines`] without copying them, for drawing and hit testing.
+pub(in crate::app) fn held_lines(state: &PanelsState) -> FileRows {
+    state
+        .selected_file()
+        .filter(|_| orphan(state).is_none())
+        .map_or_else(Default::default, |f| state.file_rows(&f.path))
+}
+
 /// The diff lines of the shown file (none for a file with no changes), numbered.
 pub(in crate::app) fn lines(state: &PanelsState) -> (Vec<(DiffKind, String)>, Vec<LineNo>) {
     if orphan(state).is_some() {
@@ -389,9 +398,9 @@ pub(in crate::app) fn view_hit(
             )
         }
         Row::Hunk(i) => {
-            let (diff, _) = lines(state);
+            let diff = &held_lines(state).0;
             Some(
-                if contains(hunk_undo_button(rect), point) && hunk_undoable(state, &diff, *i) {
+                if contains(hunk_undo_button(rect), point) && hunk_undoable(state, diff, *i) {
                     ViewHit::UndoHunk(*i)
                 } else {
                     ViewHit::Line(*i, state.review.view.right_side)
@@ -523,7 +532,8 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
             current == Some(i),
         ));
     }
-    let (diff, nos) = lines(state);
+    let held = held_lines(state);
+    let (diff, nos) = &*held;
     let path = shown_path(state).unwrap_or_default();
     let all = rows(state, split, layout.diff[2]);
     let strip = strip(state, &all, layout);

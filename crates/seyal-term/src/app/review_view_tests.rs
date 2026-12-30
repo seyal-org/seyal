@@ -664,7 +664,7 @@ fn the_rows_are_built_without_searching_them_for_every_comment() {
     for n in 0..3999 {
         diff.push_str(&format!(" line {n}\n"));
     }
-    app.panels.changes.diff = diff;
+    app.panels.changes.diff = diff.into();
     let comments: Vec<Value> = (1..=20)
         .map(|i| {
             json!({"id":i,"file":"a.rs","side":"new","line":i * 100,"text":"t",
@@ -694,7 +694,7 @@ fn z_puts_the_change_back_from_the_view_and_the_line_cursor() {
         } else {
             // With the undone hunk gone, M opens the list instead of the cursor.
             app.panels.changes.files.clear();
-            app.panels.changes.diff.clear();
+            app.panels.changes.diff = Default::default();
             listed(&mut app, answer());
             letter(&mut app, "m");
             letter(&mut app, "z");
@@ -763,7 +763,7 @@ fn with_nothing_changed_since_the_send_the_view_says_so_above_the_comments() {
     let mut app = view_app();
     app.panels.review.show_since = true;
     app.panels.changes.files.clear();
-    app.panels.changes.diff.clear();
+    app.panels.changes.diff = Default::default();
     assert_eq!(view::shown_path(&app.panels).as_deref(), Some("a.rs"));
     let rows = view_rows(&app);
     assert_eq!(rows[0], Row::Note("Nothing changed since you sent"));

@@ -343,7 +343,7 @@ pub(in crate::app) fn cut_name(
         return None;
     };
     let file = state.changes.files.get(*index)?;
-    let counts = counts(&state.changes.diff, state.changes.truncated);
+    let counts = state.line_counts();
     let comments = state
         .review
         .comments
@@ -420,7 +420,7 @@ pub(in crate::app) fn accessible_hit(node: u64) -> Option<ChangesHit> {
 /// The rows a screen reader gets: every file with its whole path, or the open file's controls.
 pub(in crate::app) fn accessible_rows(state: &PanelsState) -> (String, Vec<(u64, String, bool)>) {
     let files = &state.changes.files;
-    let counts = counts(&state.changes.diff, state.changes.truncated);
+    let counts = state.line_counts();
     let say = |file: &ChangedFile| {
         let mut words = format!("{} {}", status_word(file.status), file.path);
         if let Some((added, removed)) = counts.get(file.path.as_str()) {

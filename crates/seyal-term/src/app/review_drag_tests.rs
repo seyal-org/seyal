@@ -307,7 +307,7 @@ fn a_change_under_the_drag_ends_it_without_opening_anything() {
     type Change = fn(&mut App);
     let changes: [(&str, Change); 5] = [
         ("diff", |app| {
-            app.panels.changes.diff = DIFF.replace("+TWO", "+two")
+            app.panels.changes.diff = DIFF.replace("+TWO", "+two").into();
         }),
         ("file", |app| {
             app.panels.selected = 1;
@@ -551,7 +551,7 @@ fn an_edit_of_another_file_does_not_end_the_drag_and_the_release_names_the_new_t
     down(&mut app, a);
     move_to(&mut app, b);
     let tree = "ee".repeat(20);
-    app.panels.changes.diff = DIFF.replace("+B\n", "+B2\n");
+    app.panels.changes.diff = DIFF.replace("+B\n", "+B2\n").into();
     app.review_reading(REPO, &json!({"tree":tree,"base":"cd".repeat(20)}));
     assert!(app.review_drag_tick(Instant::now()).is_none());
     assert!(app.panels.review.drag.is_some());
