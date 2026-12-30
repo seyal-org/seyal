@@ -224,12 +224,11 @@ impl Runtime {
     }
 
     pub(crate) fn master_alive(&self, p: &Profile) -> bool {
-        self.master_alive_unless(p, &|| false)
+        self.check_master(p, &|| false) == Some(true)
     }
 
-    /// [`Runtime::master_alive`], given up (and false) as soon as `stop` says so.
-    pub(crate) fn master_alive_unless(&self, p: &Profile, stop: &dyn Fn() -> bool) -> bool {
-        self.master_state(p, ASK_BOUND, stop) == Some(true)
+    pub(super) fn check_master(&self, p: &Profile, stop: &dyn Fn() -> bool) -> Option<bool> {
+        self.master_state(p, ASK_BOUND, stop)
     }
 
     /// What `ssh -O check` says about the managed connection; `None` when it gave no answer

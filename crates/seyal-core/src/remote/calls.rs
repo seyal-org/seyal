@@ -256,20 +256,34 @@ impl Runtime {
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let to = dur(&p, 20_000);
                 let stop = || attempt.cancelled();
-                if prof.managed_control && self.master_alive_unless(&prof, &stop) {
-                    if !attempt.mark_up() {
-                        return Err(attempt.abandon(&prof));
-                    }
-                    self.tell_host(&prof.id);
-                    let mut v = self.host_view(&prof);
-                    v["forwards"] = json!(self.auto_start_forwards(&prof, &stop));
-                    if attempt.cancelled() {
-                        return Err(attempt.abandon(&prof));
-                    }
-                    return Ok(v);
-                }
+                let master = if prof.managed_control {
+                    self.check_master(&prof, &stop)
+                } else {
+                    Some(false)
+                };
                 if attempt.cancelled() {
                     return Err(attempt.abandon(&prof));
+                }
+                match master {
+                    Some(true) => {
+                        if !attempt.mark_up() {
+                            return Err(attempt.abandon(&prof));
+                        }
+                        self.tell_host(&prof.id);
+                        let mut v = self.host_view(&prof);
+                        v["forwards"] = json!(self.auto_start_forwards(&prof, &stop));
+                        if attempt.cancelled() {
+                            return Err(attempt.abandon(&prof));
+                        }
+                        return Ok(v);
+                    }
+                    Some(false) => {}
+                    None => {
+                        return Err(err(
+                            "unavailable",
+                            "the SSH control connection did not answer its check; retry Connect",
+                        ));
+                    }
                 }
                 self.grant_kind_admit("host")?;
                 // A reconnect makes a fresh managed connection; any forward records from an earlier
