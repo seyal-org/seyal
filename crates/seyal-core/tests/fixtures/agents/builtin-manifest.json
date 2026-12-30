@@ -126,7 +126,8 @@
      "footer_rows_max": 0,
      "separators": [
       "─"
-     ]
+     ],
+     "settle_on_composer": true
     }
    },
    "mcp_add": [

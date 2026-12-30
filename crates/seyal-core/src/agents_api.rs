@@ -118,6 +118,7 @@ pub(crate) struct AgentStateView {
     /// cannot settle it; the live view must show no new work or question.
     submission_settled: bool,
     approval_guarded: bool,
+    composer_deadline: Option<Instant>,
 }
 
 type ReportIdentity = (Instant, u64, bool);
@@ -395,8 +396,19 @@ impl Runtime {
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
         let input_echo = turn.is_echo(&text);
-        let (mut raw_observed, mut rule, screen_wait, mut detail) = if input_echo {
-            (State::Unknown, None, None, None)
+        let (mut raw_observed, mut rule, screen_wait, mut detail, composer) = if input_echo {
+            let composer = self.x_inner(|inner| {
+                inner
+                    .manifest
+                    .active
+                    .manifest
+                    .settles_on_composer(&kind)
+                    .then(|| state_evidence::ComposerSample {
+                        manifest: inner.manifest.active_marker.clone(),
+                        block: None,
+                    })
+            });
+            (State::Unknown, None, None, None, composer)
         } else {
             self.observe_agent_live_screen_cached(
                 name,
@@ -420,7 +432,32 @@ impl Runtime {
             detail = None;
         }
         let settle_window = self.settle_window();
-        let observed = settle_idle(raw_observed, session.quiet_for(), settle_window);
+        let mut evidence = StateEvidence {
+            occupant,
+            generation,
+            hint: report.as_ref().map(report_identity),
+            correlated: submission_report.as_ref().map(report_identity),
+            approval_guard,
+            discovered_pgid,
+            idle_report_deadline: None,
+            screen_generation: snap.generation,
+            composer: None,
+        };
+        let (composer_epoch, composer_deadline) = if let Some(mut sample) = composer {
+            if snap.exited {
+                sample.block = None;
+            }
+            evidence.sample_composer_idle(self, name, &session, sample, now, settle_window)?
+        } else {
+            (None, None)
+        };
+        let observed = if composer_deadline.is_some() {
+            State::Unknown
+        } else if evidence.composer.is_some() {
+            State::Idle
+        } else {
+            settle_idle(raw_observed, session.quiet_for(), settle_window)
+        };
         let live_observed = if snap.screen.scroll.offset == 0 {
             observed
         } else {
@@ -431,16 +468,6 @@ impl Runtime {
             work.fresh_output(live_observed, &text, &snap)
                 .map(|at| (work, at))
         });
-        let mut evidence = StateEvidence {
-            occupant,
-            generation,
-            hint: report.as_ref().map(report_identity),
-            correlated: submission_report.as_ref().map(report_identity),
-            approval_guard,
-            discovered_pgid,
-            idle_report_deadline: None,
-            screen_generation: snap.generation,
-        };
         let (report, ended) =
             report_in_force(shell_back, report, live_observed, snap.generation, now);
         let (submission_report, submission_ended) = report_in_force(
@@ -460,15 +487,25 @@ impl Runtime {
                 || (!turn.confirmed_end()
                     && (input_echo
                         || (!shell_back
-                            && reported_work
-                                .is_some_and(|work| work.awaits_live_output(&text, &snap))))),
+                            && reported_work.is_some_and(|work| {
+                                work.awaits_idle_evidence(&text, &snap, composer_epoch)
+                            })))),
             lim,
         );
         if (action_state, action_source) == (State::Idle, Source::Reported) {
             evidence.idle_report_deadline =
                 submission_report.as_ref().map(|report| report.at + lim.ttl);
         }
-        let (st, src) = resolve_at(report.as_ref(), observed, snap.exited, lim, now);
+        let require_settled_composer = |(state, source)| {
+            if state == State::Idle && composer_deadline.is_some() {
+                (State::Unknown, Source::Observed)
+            } else {
+                (state, source)
+            }
+        };
+        let (action_state, action_source) = require_settled_composer((action_state, action_source));
+        let (st, src) =
+            require_settled_composer(resolve_at(report.as_ref(), observed, snap.exited, lim, now));
         // An agent process that ended non-zero while it was working or blocked failed. The last
         // state seen decides, and `Failed` counts, so every later look gives the same answer.
         let failed_exit = if snap.exited {
@@ -553,7 +590,9 @@ impl Runtime {
             approval_guard = Some(guard);
             evidence.approval_guard = Some(guard);
         }
-        if action_state == State::Idle && !session.matches_screen(snap.generation, snap.exited) {
+        if action_state == State::Idle
+            && !evidence.matches_screen(self, &session, &ag.kind, snap.exited)
+        {
             return Err(err(
                 "screen_changed",
                 "terminal changed during state sampling",
@@ -606,13 +645,16 @@ impl Runtime {
                         },
                     )
                 });
-        if approval_answered && session.matches_screen(snap.generation, snap.exited) {
+        if approval_answered && evidence.matches_screen(self, &session, &ag.kind, snap.exited) {
             ag.approval_guard = None;
             evidence.approval_guard = None;
         }
         if ag.approval_guard.is_some() && !snap.exited {
             action_state = State::Blocked;
             action_source = Source::Reported;
+        }
+        if action_state != State::Idle {
+            evidence.composer = None;
         }
         // A report is settled only when the live sample bears it out.
         let live = snap.screen.scroll.offset == 0;
@@ -711,6 +753,7 @@ impl Runtime {
             self.emit("agent.state", event);
         }
         Ok(AgentStateView {
+            composer_deadline,
             state: st,
             source: src,
             text,

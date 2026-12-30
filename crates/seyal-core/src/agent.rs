@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) mod composer_idle;
 pub(crate) mod turn;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -536,6 +537,7 @@ pub(crate) struct ReportedWork {
     at: Instant,
     screen: Option<u64>,
     deferred: bool,
+    submitted_composer_epoch: Option<u64>,
     /// The output instant of a live screen that showed recognised work or a question this
     /// barrier accepted as fresh. It stands in for the comparison with the screen the barrier
     /// started on, and for nothing else (see `awaits_after_work`).
@@ -548,8 +550,30 @@ impl ReportedWork {
             at,
             screen,
             deferred: false,
+            submitted_composer_epoch: None,
             work_seen: None,
         }
+    }
+
+    pub(crate) fn submitted(at: Instant, screen: Option<u64>, composer_epoch: Option<u64>) -> Self {
+        Self {
+            submitted_composer_epoch: composer_epoch,
+            ..Self::new(at, screen)
+        }
+    }
+
+    /// Animation alone does not acknowledge input submitted into an empty composer.
+    pub(crate) fn awaits_idle_evidence(
+        self,
+        text: &str,
+        snap: &crate::session::Snapshot,
+        composer_epoch: Option<u64>,
+    ) -> bool {
+        self.awaits_live_output(text, snap)
+            || (self.work_seen.is_none()
+                && self
+                    .submitted_composer_epoch
+                    .is_some_and(|epoch| Some(epoch) == composer_epoch))
     }
 
     pub(crate) fn has_waited(self, duration: Duration) -> bool {
@@ -561,6 +585,7 @@ impl ReportedWork {
             at,
             screen: None,
             deferred: true,
+            submitted_composer_epoch: None,
             work_seen: None,
         }
     }
@@ -656,6 +681,7 @@ where
 /// record. Replaced with each new submission or reported turn.
 #[derive(Clone, Default)]
 pub(crate) struct TurnRecord {
+    pub(crate) composer_idle: composer_idle::ComposerIdle,
     /// The screen the text was submitted into and the typed text, as the terminal echoes them.
     echo: Option<std::sync::Arc<Echo>>,
     /// Recognised work or a question was seen for this submission, by any reader, or a stamped
@@ -942,6 +968,7 @@ impl Agent {
         work: Option<ReportedWork>,
         approval_screen: Option<u64>,
     ) {
+        self.turn_record.composer_idle = Default::default();
         // The same state again, in the same turn (a hook that fires twice, or a report re-sent to
         // stay fresh), is not a new outcome: it keeps the id, so a cleared outcome stays cleared.
         let new_turn = (unstamped && self.starts_reported_turn(report.state))

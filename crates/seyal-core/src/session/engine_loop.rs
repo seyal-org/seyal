@@ -360,11 +360,17 @@ pub(super) fn run(
                 });
             published_view = view;
             let mut s = shared.0.locked();
+            s.generation = s.generation.saturating_add(1);
+            if let Some(mut watch) = s.composer_watch {
+                if watch.changed_in(&s.screen, &screen) {
+                    watch.changed = s.generation;
+                    s.composer_watch = Some(watch);
+                }
+            }
             s.screen = Arc::new(screen);
             s.shell_phase = engine.shell_phase();
             s.kube_front = engine.kube_front();
             s.kube_fresh = engine.kube_fresh();
-            s.generation = s.generation.saturating_add(1);
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;
             // A status and the screen that accompanies it become visible together.

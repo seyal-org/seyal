@@ -14,6 +14,13 @@ use crate::{
     sync::LockExt,
 };
 
+/// An opted-in profile's observation, which may show something other than an empty composer.
+#[derive(Clone)]
+pub(super) struct ComposerSample {
+    pub(super) manifest: crate::agents::manifest::ActiveMarker,
+    pub(super) block: Option<crate::agents::manifest::ComposerBlock>,
+}
+
 /// Evidence evaluated by a lifecycle sample and checked again before input is sent.
 #[derive(Clone, Copy)]
 pub(crate) struct StateEvidence {
@@ -25,9 +32,45 @@ pub(crate) struct StateEvidence {
     pub(crate) discovered_pgid: Option<i32>,
     pub(crate) idle_report_deadline: Option<Instant>,
     pub(crate) screen_generation: u64,
+    pub(crate) composer: Option<crate::agent::composer_idle::ComposerProof>,
 }
 
 impl StateEvidence {
+    pub(super) fn sample_composer_idle(
+        &mut self,
+        runtime: &Runtime,
+        name: &str,
+        session: &crate::session::Session,
+        sample: ComposerSample,
+        now: Instant,
+        window: Duration,
+    ) -> Result<(Option<u64>, Option<Instant>), crate::proto::ErrorBody> {
+        let mut agents = runtime.agents.locked();
+        let agent = agents
+            .get_mut(name)
+            .ok_or_else(|| err("not_found", "agent disappeared"))?;
+        self.check_agent(agent)?;
+        let candidate = match sample.block {
+            Some(block) => {
+                let epoch = session
+                    .watch_composer(self.screen_generation, block.upper)
+                    .ok_or_else(|| {
+                        err("screen_changed", "composer changed during state sampling")
+                    })?;
+                Some((sample.manifest, block.fingerprint, epoch))
+            }
+            None => None,
+        };
+        let epoch = candidate.as_ref().map(|(_, _, epoch)| *epoch);
+        let (proof, deadline) = agent
+            .turn_record
+            .composer_idle
+            .observe(self.screen_generation, now, candidate, window)
+            .map_err(|()| err("screen_changed", "newer composer sample already observed"))?;
+        self.composer = proof;
+        Ok((epoch, deadline))
+    }
+
     pub(crate) fn check_agent(self, agent: &Agent) -> Result<(), crate::proto::ErrorBody> {
         if agent.created != self.occupant {
             return Err(err("agent_replaced", "another agent occupies this session"));
@@ -48,7 +91,65 @@ impl StateEvidence {
                 "agent reports changed during state sampling",
             ));
         }
+        if self
+            .composer
+            .is_some_and(|proof| !agent.turn_record.composer_idle.contains(proof))
+        {
+            return Err(err(
+                "screen_changed",
+                "composer changed during state sampling",
+            ));
+        }
         Ok(())
+    }
+
+    pub(crate) fn screen_check<'a>(
+        self,
+        profile: &'a crate::agents::manifest::Store,
+        kind: &'a str,
+    ) -> impl FnOnce(u64, Option<u64>, &seyal_protocol::screen::Screen) -> crate::session::ScreenMatch + 'a
+    {
+        use crate::session::ScreenMatch;
+        move |generation, epoch, screen| {
+            let Some(proof) = self.composer else {
+                return if generation == self.screen_generation {
+                    ScreenMatch::Current
+                } else {
+                    ScreenMatch::Stale
+                };
+            };
+            if profile.active_marker.identity() != proof.manifest
+                || epoch != Some(proof.screen_epoch)
+            {
+                return ScreenMatch::Stale;
+            }
+            if generation == self.screen_generation
+                || profile
+                    .active
+                    .detect_live(kind, screen)
+                    .composer
+                    .is_some_and(|block| block.fingerprint == proof.fingerprint)
+            {
+                ScreenMatch::Current
+            } else {
+                ScreenMatch::ComposerChanged
+            }
+        }
+    }
+
+    pub(crate) fn matches_screen(
+        self,
+        runtime: &Runtime,
+        session: &crate::session::Session,
+        kind: &str,
+        exited: bool,
+    ) -> bool {
+        if self.composer.is_none() {
+            return session.matches_screen(self.screen_generation, exited);
+        }
+        runtime.x_inner(|inner| {
+            session.matches_screen_where(exited, self.screen_check(&inner.manifest, kind))
+        })
     }
 }
 

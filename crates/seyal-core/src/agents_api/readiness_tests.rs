@@ -215,7 +215,7 @@ fn a_same_turn_approval_revokes_a_sample_before_input_or_checkpointing() {
             "report_changed"
         );
     }
-    let send = || -> Result<(), crate::proto::ErrorBody> {
+    let send = |_: &str| -> Result<(), crate::proto::ErrorBody> {
         panic!("stale readiness allowed automatic input");
     };
     let denied = rt
@@ -249,7 +249,7 @@ fn active_approval_guard_blocks_a_fresh_input_submission_before_send() {
     let (_, session, evidence) = rt.x_state_with_evidence("review", None).unwrap();
     let called = Cell::new(false);
     let denied = rt
-        .submit_agent_input("review", &session, evidence, None, true, || {
+        .submit_agent_input("review", &session, evidence, None, true, |_| {
             called.set(true);
             Ok(())
         })

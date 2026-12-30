@@ -58,6 +58,12 @@ origin = "account"
 
 [[case]]
 state = "idle"
+file = "animated-welcome-idle-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "idle"
 file = "boxed-idle-80.cells.json"
 origin = "account"
 styled = true

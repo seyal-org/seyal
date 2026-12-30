@@ -393,16 +393,25 @@ impl Runtime {
 
     /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
     pub(crate) fn x_per<T>(&self, name: &str, session: &str, f: impl FnOnce(&mut Per) -> T) -> T {
+        self.x_per_with_manifest(name, session, |per, _| f(per))
+    }
+
+    fn x_per_with_manifest<T>(
+        &self,
+        name: &str,
+        session: &str,
+        f: impl FnOnce(&mut Per, &manifest::Store) -> T,
+    ) -> T {
         crate::lockrank::before_unranked("ext.inner", crate::lockrank::rank::PACK_LEAF);
         let mut g = self.ext.inner.locked();
-        let p = g
-            .per
+        let Inner { per, manifest, .. } = &mut *g;
+        let p = per
             .entry(name.to_string())
             .or_insert_with(|| Per::new(session));
         if p.session != session {
             *p = Per::new(session);
         }
-        f(p)
+        f(p, manifest)
     }
 
     /// Like [`Self::x_per`] for a caller that looked the session up earlier: does nothing when
@@ -477,7 +486,7 @@ impl Runtime {
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         self.check_agent_session(name, &agent.session, Some(sid))?;
         evidence.check_agent(agent)?;
-        if st == "idle" && !session.matches_screen(evidence.screen_generation, false) {
+        if st == "idle" && !evidence.matches_screen(self, &session, &agent.kind, false) {
             return Err(err(
                 "screen_changed",
                 "terminal changed during state sampling",

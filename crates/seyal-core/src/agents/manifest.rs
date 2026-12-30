@@ -15,6 +15,7 @@ use super::{now_ms, sha_hex};
 mod active_marker;
 mod cursor_detection;
 pub(crate) use active_marker::ActiveMarker;
+pub(crate) use cursor_detection::ComposerBlock;
 pub use cursor_detection::Detection;
 #[cfg(test)]
 #[path = "manifest/cursor_detection_tests.rs"]
@@ -549,6 +550,18 @@ impl Manifest {
             .map_or(shared.clone(), |k| k.over(&shared))
     }
 
+    /// Require an explicit kind opt-in and a working rule before ignoring other screen activity.
+    pub(crate) fn settles_on_composer(&self, kind: &str) -> bool {
+        self.kinds
+            .get(kind)
+            .and_then(|kind| kind.input.as_ref())
+            .and_then(|input| input.rendered_cursor.as_ref())
+            .is_some_and(|spec| spec.settle_on_composer)
+            && self
+                .rules_for(kind)
+                .any(|(_, rule)| rule.state == "working")
+    }
+
     /// The rules that read `kind`'s screen, in order, each with where it comes from: the kind's
     /// own (`"kind"`), then each shared rule it neither replaces (an own rule with that `id`) nor
     /// drops (`drop_rules`, `"*"` for all). A kind with no entry reads the shared rules alone.
@@ -1056,6 +1069,15 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
             if answers_differ(before, after, kind) {
                 return true;
             }
+            if after.settles_on_composer(kind)
+                && (!before.settles_on_composer(kind)
+                    || before
+                        .rules_for(kind)
+                        .filter(|(_, rule)| rule.state == "working")
+                        .any(|(_, old)| !after.rules_for(kind).any(|(_, new)| new == old)))
+            {
+                return true;
+            }
             // Fewer marks or borders, or a new placeholder, hides a person's draft from the guard.
             let (was, now) = (before.input_for(kind), after.input_for(kind));
             if was.marks.iter().any(|m| !now.marks.contains(m))
@@ -1496,6 +1518,7 @@ impl Loaded {
                     scope,
                     evidence: ev,
                     fingerprint: fp,
+                    composer: None,
                 };
             }
         }
@@ -1505,6 +1528,7 @@ impl Loaded {
             scope: "none",
             evidence: vec![],
             fingerprint: String::new(),
+            composer: None,
         }
     }
 

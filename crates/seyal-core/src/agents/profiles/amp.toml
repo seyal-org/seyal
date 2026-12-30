@@ -60,6 +60,8 @@ tail = 5
 contains = ["╭──────", "│", "╰──────"]
 
 [input.rendered_cursor]
+# The welcome logo repaints above this box. Active work changes its status or reports through hooks.
+settle_on_composer = true
 column = 2
 footer_rows = 0
 footer_rows_max = 0
