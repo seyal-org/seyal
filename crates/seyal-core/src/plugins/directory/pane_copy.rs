@@ -56,7 +56,8 @@ impl Drop for PaneCopy {
 
 /// The process noted in the copy, if it is still that process (a reused id has another start).
 fn running_child(root: &Path) -> Option<u32> {
-    let text = std::fs::read_to_string(root.join(COPY_CHILD)).ok()?;
+    let bytes = crate::private::read_regular(&root.join(COPY_CHILD), 128)?;
+    let text = std::str::from_utf8(&bytes).ok()?;
     let mut words = text.split_whitespace();
     let pid: u32 = words.next()?.parse().ok().filter(|p| *p > 1)?;
     if !crate::platform::sys::exists(i32::try_from(pid).ok()?) {
@@ -78,6 +79,38 @@ pub(super) fn copy_in_use(root: &Path, name: &str) -> bool {
 }
 
 impl PluginHost {
+    /// Called under `pane_files` by both operations that can recursively delete the run
+    /// directory. A staged copy may not yet name its child, and an adopted copy may still
+    /// name the old service, so use the same conservative rule as the restart sweep.
+    pub(super) fn refuse_pane_copy_removal(
+        &self,
+        name: &str,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        let run = match std::fs::read_dir(self.root().join(name).join("run")) {
+            Ok(run) => run,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(err("io", format!("cannot check plugin panes: {e}"))),
+        };
+        for (index, entry) in run.enumerate() {
+            if index == PIN_FILES {
+                return Err(err(
+                    "io",
+                    "cannot check plugin panes: directory scan limit reached",
+                ));
+            }
+            let entry = entry.map_err(|e| err("io", format!("cannot check plugin panes: {e}")))?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("pane-") && copy_in_use(&entry.path(), &name) {
+                return Err(err(
+                    "conflict",
+                    "a plugin pane still holds this copy; end its session before deleting plugin state",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Makes a verified private copy for a long-lived `plugin.pane` process and returns it with
     /// the argv remapped onto it. It lives under a `pane-*` name the stale sweep skips. Refuses (never runs the live bytes) when the plugin is not linked, its revision
     /// changed, or its files no longer match what was reviewed.
@@ -87,6 +120,7 @@ impl PluginHost {
         argv: &[String],
     ) -> Result<StagedPane, (&'static str, String)> {
         use std::os::unix::fs::DirBuilderExt;
+        let _pane_files = self.pane_files.locked();
         let (dir, revision, content) = match self.links.locked().get(name) {
             Some(l) => (l.dir.clone(), l.revision.clone(), l.content.clone()),
             // An inline plugin has no directory to copy or pin: its pane argv is the reviewed,
@@ -151,6 +185,7 @@ impl PluginHost {
     /// The copy made for the program with process id `child`, for a session taken over from an
     /// earlier service.
     pub(crate) fn claim_pane_copy(&self, child: i32) -> Option<PaneCopy> {
+        let _pane_files = self.pane_files.locked();
         std::fs::read_dir(self.root())
             .ok()?
             .flatten()

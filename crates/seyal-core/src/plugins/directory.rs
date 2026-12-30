@@ -287,6 +287,8 @@ pub struct PluginHost {
     hooks_running: AtomicUsize,
     logs: Mutex<HashMap<String, VecDeque<Log>>>,
     links: Mutex<HashMap<String, Link>>,
+    /// Serializes staging a pane's copy with deletion of its plugin directory.
+    pane_files: Mutex<()>,
     /// Plugins that were activated from an inline `plugin.stage` manifest rather than a linked
     /// directory: their program argv is the reviewed-and-approved artifact itself (shown in the
     /// activation approval), so there is no directory tree to pin. Only a plugin recorded here may
@@ -318,6 +320,7 @@ impl PluginHost {
             hooks_running: AtomicUsize::new(0),
             logs: Mutex::new(HashMap::new()),
             links: Mutex::new(HashMap::new()),
+            pane_files: Mutex::new(()),
             inline: Mutex::new(HashSet::new()),
             running: AtomicUsize::new(0),
             epoch: AtomicUsize::new(0),
@@ -1029,6 +1032,14 @@ impl Runtime {
             }
             "plugin.unlink" => {
                 let name = need(&p, "name")?;
+                if !crate::plugins::validate_name(name) {
+                    return Err(err("invalid_params", "bad plugin name"));
+                }
+                let purge = p["purge_state"].as_bool().unwrap_or(false);
+                let pane_files = host.pane_files.locked();
+                if purge {
+                    host.refuse_pane_copy_removal(name)?;
+                }
                 let link = host.links.locked().remove(name);
                 host.forget_inline(name);
                 let (n, was_active) = {
@@ -1044,9 +1055,10 @@ impl Runtime {
                 if link.as_ref().is_some_and(|l| l.installed) {
                     let _ = std::fs::remove_dir_all(host.root().join(name).join("src"));
                 }
-                if p["purge_state"].as_bool().unwrap_or(false) {
+                if purge {
                     let _ = std::fs::remove_dir_all(host.root().join(name));
                 }
+                drop(pane_files);
                 if was_active {
                     self.emit(
                         "plugin.deactivated",
@@ -1068,6 +1080,7 @@ impl Runtime {
                         "plugin.cleanup deletes the plugin's state directory; repeat with confirm:true",
                     ));
                 }
+                let pane_files = host.pane_files.locked();
                 // Read the two locks one at a time, never nested: the table guard is released
                 // before the link lock is taken, so this keeps the single table->link order and
                 // cannot deadlock against `plugin.link` (which emits only after releasing links).
@@ -1085,6 +1098,7 @@ impl Runtime {
                         format!("plugin {name} is still linked or staged; plugin.unlink it first"),
                     ));
                 }
+                host.refuse_pane_copy_removal(name)?;
                 let dir = host.root().join(name);
                 let existed = dir.exists();
                 std::fs::remove_dir_all(&dir)
@@ -1096,6 +1110,7 @@ impl Runtime {
                         }
                     })
                     .map_err(|e| err("io", e.to_string()))?;
+                drop(pane_files);
                 self.emit("plugin.cleaned", json!({"name": name}));
                 Ok(json!({"name": name, "removed": existed}))
             }
