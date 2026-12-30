@@ -625,8 +625,7 @@ impl Runtime {
         }
         // A pane can finish an explicitly answered turn before any sample saw it working.
         let explicit_terminal = approval_guard.is_some_and(|guard| {
-            !turn.submitted_by_core
-                && generation == guard.generation
+            generation == guard.generation
                 && matches!(live_observed, State::Idle | State::Done | State::Failed)
                 && !snap.output_ended
                 && explicit_approval_finished(
@@ -671,7 +670,10 @@ impl Runtime {
         if approval_answered && evidence.matches_screen(self, &session, &ag.kind, snap.exited) {
             ag.approval_guard = None;
             evidence.approval_guard = None;
-            if explicit_terminal && let Some(report) = &report {
+            if explicit_terminal
+                && !turn.submitted_by_core
+                && let Some(report) = &report
+            {
                 ag.reported_work = None;
                 ag.awaiting_reported_idle = false;
                 action_state = report.state;
@@ -1174,6 +1176,52 @@ impl Runtime {
             }
             x.bind_control_session(ps);
         }
+        if let Some((_, _, _, Some(identity))) = occupant.as_ref()
+            && x.kind == identity.kind
+        {
+            let mut matches_control = true;
+            if own_pane && identity.malformed_session {
+                matches_control = false;
+                x.observed_provider_session = None;
+                x.transcript = None;
+                self.clear_hook_join(&x.name, &x.session);
+            } else if own_pane && let Some(reported) = &identity.session {
+                if let Some(control) = &x.provider_session {
+                    matches_control = reported == control;
+                    if matches_control {
+                        x.observed_provider_session.clone_from(&identity.session);
+                    } else {
+                        x.observed_provider_session = None;
+                        x.transcript = None;
+                        self.clear_hook_join(&x.name, &x.session);
+                    }
+                } else if x.observed_provider_session.as_deref() != Some(reported) {
+                    if x.observed_provider_session.is_some() {
+                        self.clear_hook_join(&x.name, &x.session);
+                    }
+                    x.transcript = None;
+                    x.observed_provider_session.clone_from(&identity.session);
+                }
+            }
+            if matches_control
+                && let Some(named) = &identity.transcript
+                && x.transcript_session().is_some_and(|id| {
+                    let own_session = own_pane && identity.session.as_deref() == Some(id);
+                    match identity.header_bound {
+                        // Some providers flush after reporting. Keep an initial candidate
+                        // for the on-demand header check, and keep a prior path if the new
+                        // header could not be checked.
+                        Some(verified) => own_session && (verified || x.transcript.is_none()),
+                        None => {
+                            (x.provider_session.is_some() || own_session)
+                                && crate::agents::transcript::belongs_to_session(named, id)
+                        }
+                    }
+                })
+            {
+                x.transcript = Some(named.clone());
+            }
+        }
         // A pane's current occupant can report an initial reply before any managed
         // submission exists. Once a turn is submitted, only its stamp can publish a reply.
         let initial_pane_reply =
@@ -1205,52 +1253,6 @@ impl Runtime {
             work_screen,
             approval_screen,
         );
-        if let Some((_, _, _, Some(identity))) = occupant
-            && x.kind == identity.kind
-        {
-            let mut matches_control = true;
-            if own_pane && identity.malformed_session {
-                matches_control = false;
-                x.observed_provider_session = None;
-                x.transcript = None;
-                self.clear_hook_join(&x.name, &x.session);
-            } else if own_pane && let Some(reported) = &identity.session {
-                if let Some(control) = &x.provider_session {
-                    matches_control = reported == control;
-                    if matches_control {
-                        x.observed_provider_session.clone_from(&identity.session);
-                    } else {
-                        x.observed_provider_session = None;
-                        x.transcript = None;
-                        self.clear_hook_join(&x.name, &x.session);
-                    }
-                } else if x.observed_provider_session.as_deref() != Some(reported) {
-                    if x.observed_provider_session.is_some() {
-                        self.clear_hook_join(&x.name, &x.session);
-                    }
-                    x.transcript = None;
-                    x.observed_provider_session.clone_from(&identity.session);
-                }
-            }
-            if matches_control
-                && let Some(named) = identity.transcript
-                && x.transcript_session().is_some_and(|id| {
-                    let own_session = own_pane && identity.session.as_deref() == Some(id);
-                    match identity.header_bound {
-                        // Some providers flush after reporting. Keep an initial candidate
-                        // for the on-demand header check, and keep a prior path if the new
-                        // header could not be checked.
-                        Some(verified) => own_session && (verified || x.transcript.is_none()),
-                        None => {
-                            (x.provider_session.is_some() || own_session)
-                                && crate::agents::transcript::belongs_to_session(&named, id)
-                        }
-                    }
-                })
-            {
-                x.transcript = Some(named);
-            }
-        }
         if let Some(text) = &reply {
             crate::agents::integ::thread_push(self, x, "reported", "reply", text);
         }

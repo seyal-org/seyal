@@ -667,6 +667,29 @@ impl Runtime {
             if h.needs {
                 return Ok(crate::hooks::needs_answer(&profile, &h.event));
             }
+            if let Some(peer) = crate::runtime::state::socket_peer()
+                && let Some(session) = self.caller_pane_token_session()
+            {
+                let shell = self
+                    .get(&session)
+                    .ok()
+                    .and_then(|pane| pane.leader_pid())
+                    .and_then(|pid| u32::try_from(pid).ok());
+                if !shell.is_some_and(|shell| {
+                    self.x_inner(|inner| {
+                        crate::hooks::ancestry::pane_hook_allowed(
+                            &inner.manifest.active.manifest,
+                            &h.kind,
+                            peer,
+                            shell,
+                        )
+                    })
+                }) {
+                    return Ok(
+                        json!({"applied":false, "reason":"hook process is not attributable to the pane agent"}),
+                    );
+                }
+            }
             // Only the fields the event's rules read, wherever they are in the payload: a cap on
             // the other fields can never hide one.
             let fields = Value::Object(crate::hooks::bound_named(
@@ -877,6 +900,122 @@ mod refused_names_tests {
 #[cfg(test)]
 mod report_race_tests {
     use super::*;
+
+    #[test]
+    fn nested_process_cannot_replace_the_panes_hook_state_or_session() {
+        use crate::access::{Caller, with_caller};
+        use crate::runtime::state::{SocketPeer, with_socket_peer};
+        use std::time::{Duration, Instant};
+
+        let rt = Runtime::new();
+        let config = json!({"version":1,"kinds":{"fixture":{"process_names":["bash"],"hooks":{
+            "settings":[".fixture","hooks.json"],"session_field":"sid","transcript_field":"path",
+            "events":[{"event":"Begin","report":"hook"},{"event":"Stop","report":"hook"}],
+            "rules":[{"event":"Begin","out":{"state":"working"}},
+                     {"event":"Stop","out":{"state":"failed","fields":["reason"]}}]
+        }}}});
+        rt.call("agent.manifest_load", json!({"json":config.to_string()}))
+            .unwrap();
+        // Two Bash instances in the pane's real process tree. Keeping the nested shell waiting
+        // avoids an exec optimisation that would otherwise remove it from the chain.
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"fixture","kind":"fixture","placement":"tab","argv":["/bin/bash","-c",
+                        r#"/bin/bash -c 'printf "nested:%s\n" "$$"; sleep 30; :' & wait"#]
+                }),
+            )
+            .unwrap();
+        let sid = started["session"].as_str().unwrap();
+        let pane = started["pane"].as_str().unwrap();
+        let session = rt.get(sid).unwrap();
+        let leader = u32::try_from(session.leader_pid().unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let child = loop {
+            let snap = session.snapshot();
+            let text = crate::runtime::screen_text(&snap.screen);
+            if let Some(pid) = text.lines().find_map(|line| {
+                line.strip_prefix("nested:")
+                    .and_then(|p| p.trim().parse::<u32>().ok())
+            }) {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "nested process did not start");
+            session.wait_change(snap.generation, Duration::from_millis(50));
+        };
+        assert_eq!(crate::platform::process::parent(child), Some(leader));
+        let caller = Caller {
+            scopes: vec!["read".into(), "input".into()],
+            panes: Some(vec![pane.to_owned()]),
+            sessions: Some(vec![sid.to_owned()]),
+            ..Caller::full()
+        };
+        let report = |pid: u32, event: &str, provider: &str, path: &str| {
+            let start = crate::platform::process::start_identity(pid).unwrap();
+            with_socket_peer(Some(SocketPeer { pid, start }), || {
+                with_caller(Some(caller.clone()), || {
+                    rt.call(
+                        "pane.report",
+                        json!({"pane":pane,"hook":{"kind":"fixture","event":event,
+                    "fields":{"sid":provider,"path":path}}}),
+                    )
+                    .unwrap()
+                })
+            })
+        };
+        assert_eq!(
+            report(
+                leader,
+                "Begin",
+                "outer-thread",
+                "/synthetic/outer-thread.jsonl"
+            )["applied"],
+            true
+        );
+        let before = rt.agents.locked()["fixture"].report.as_ref().unwrap().id;
+        assert_eq!(
+            report(
+                child,
+                "Stop",
+                "nested-thread",
+                "/synthetic/nested-thread.jsonl"
+            )["applied"],
+            false
+        );
+        {
+            let agents = rt.agents.locked();
+            let agent = &agents["fixture"];
+            assert_eq!(agent.report.as_ref().unwrap().id, before);
+            assert_eq!(
+                agent.observed_provider_session.as_deref(),
+                Some("outer-thread")
+            );
+            assert_eq!(
+                agent.transcript.as_ref().map(|t| t.path.as_str()),
+                Some("/synthetic/outer-thread.jsonl")
+            );
+        }
+        for provider in ["cleared-thread", "resumed-thread"] {
+            let path = format!("/synthetic/{provider}.jsonl");
+            assert_eq!(
+                report(leader, "Begin", provider, path.as_str())["applied"],
+                true
+            );
+            let agents = rt.agents.locked();
+            assert_eq!(
+                agents["fixture"].observed_provider_session.as_deref(),
+                Some(provider)
+            );
+            assert_eq!(
+                agents["fixture"]
+                    .transcript
+                    .as_ref()
+                    .map(|t| t.path.as_str()),
+                Some(path.as_str())
+            );
+        }
+    }
 
     #[test]
     fn an_approval_still_protects_its_pane_if_the_old_record_retires() {

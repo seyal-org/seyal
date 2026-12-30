@@ -1,8 +1,7 @@
 //! Agent hook installer: `hooks.install` / `hooks.uninstall` add or remove the hooks that make
 //! an agent CLI report its state to Seyal (`$SEYAL_CLI agent report <state>`), in the agent's own
-//! settings file (named by the kind's manifest `hooks` profile; `~/.claude/settings.json` and
-//! `~/.codex/hooks.json` for the built-in ones). Nothing is written without
-//! `confirm`; without it the change is shown as a diff. The first edit keeps a `.before-seyal`
+//! settings file declared in the kind's manifest. Nothing is written without `confirm`.
+//! Without it the change is shown as a diff. The first edit keeps a `.before-seyal`
 //! copy. Reinstall and uninstall remove only groups still matching a private ownership record of
 //! the same agent kind. A handler two kinds install identically in one file is shared: each kind
 //! records its own claim, and the handler goes with the last claim.

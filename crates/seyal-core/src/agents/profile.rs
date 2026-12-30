@@ -171,6 +171,7 @@ const TOP: &[(&str, N)] = &[
         "detect",
         T(&[
             ("process_names", Leaf),
+            ("resting_title_marks", Leaf),
             ("identify", Leaf),
             ("drop_rules", Leaf),
             ("wrappers", Leaf),
@@ -450,6 +451,8 @@ fn walk(
 struct Detect {
     #[serde(default)]
     process_names: Vec<String>,
+    #[serde(default)]
+    resting_title_marks: Vec<char>,
     #[serde(default)]
     identify: Vec<String>,
     #[serde(default)]
@@ -875,6 +878,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
     };
     let kind = KindManifest {
         process_names: detect.process_names,
+        resting_title_marks: detect.resting_title_marks,
         identify: detect.identify,
         rules,
         drop_rules: detect.drop_rules,

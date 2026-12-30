@@ -8,6 +8,7 @@ display = "Claude"
 order = 1
 
 [detect]
+resting_title_marks = ["✳"]
 process_names = ["claude"]
 identify = ["claude"]
 # Every screen rule below was read from a real screen (tests/fixtures/agents/claude). The shared

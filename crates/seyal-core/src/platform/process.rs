@@ -343,18 +343,56 @@ pub(crate) fn argv(_pid: u32) -> Option<Vec<String>> {
     None
 }
 
+/// Effective owner from the kernel's public process metadata. This can succeed even
+/// when the fuller process record or arguments are restricted to that user.
+#[cfg(target_os = "macos")]
+pub(crate) fn owner_uid(pid: u32) -> Option<u32> {
+    let info = process_info::<{ size_of::<libc::proc_bsdshortinfo>() }>(
+        pid,
+        libc::PROC_PIDT_SHORTBSDINFO,
+    )?;
+    let offset = offset_of!(libc::proc_bsdshortinfo, pbsi_uid);
+    Some(u32::from_ne_bytes(
+        info[offset..offset + 4].try_into().ok()?,
+    ))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn owner_uid(pid: u32) -> Option<u32> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))?
+        .split_ascii_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn owner_uid(_: u32) -> Option<u32> {
+    None
+}
+
 /// The kernel's current parent PID.
 #[cfg(target_os = "macos")]
 pub(crate) fn parent(pid: u32) -> Option<u32> {
     let info = process_info::<{ size_of::<libc::proc_bsdinfo>() }>(pid, libc::PROC_PIDTBSDINFO)?;
     let offset = offset_of!(libc::proc_bsdinfo, pbi_ppid);
-    Some(u32::from_ne_bytes(info[offset..offset + 4].try_into().ok()?))
+    Some(u32::from_ne_bytes(
+        info[offset..offset + 4].try_into().ok()?,
+    ))
 }
 
 #[cfg(target_os = "linux")]
 pub(crate) fn parent(pid: u32) -> Option<u32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(") ")?.1.split_whitespace().nth(1)?.parse().ok()
+    stat.rsplit_once(") ")?
+        .1
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

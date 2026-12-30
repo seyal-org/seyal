@@ -700,6 +700,20 @@ impl Runtime {
                 .collect()
         };
         let meta = self.st.meta.locked().clone();
+        let resting = if panel {
+            self.x_inner(|inner| {
+                inner
+                    .manifest
+                    .active
+                    .manifest
+                    .kinds
+                    .values()
+                    .flat_map(|kind| kind.resting_title_marks.iter().copied())
+                    .collect::<std::collections::HashSet<_>>()
+            })
+        } else {
+            Default::default()
+        };
         let mut out = Vec::new();
         for (p, ws, tb) in panes {
             let session = self.session(&p.session);
@@ -744,7 +758,7 @@ impl Runtime {
                 "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(&cwd),
                 "saved_host": p.saved_host});
             if panel {
-                row["title_mark"] = json!(title_mark(&title));
+                row["title_mark"] = json!(title_mark(&title, |mark| resting.contains(&mark)));
             }
             if panel && source == "template" && template.contains("{title}") {
                 let clean = title_after_spinner(&title).unwrap_or(&title);
@@ -782,13 +796,19 @@ impl Runtime {
     }
 }
 
-/// What the mark in front of an agent's OSC title says about it: a spinner frame means it is
-/// busy, Claude Code's resting `✳` means it is waiting at its prompt. `None` without a mark.
-/// This is read from terminal text, so clients show it only as an inference.
-fn title_mark(title: &str) -> Option<&'static str> {
-    let mark = title.trim_start().chars().next()?;
-    title_after_spinner(title)?;
-    Some(if mark == '✳' { "idle" } else { "working" })
+/// Infer activity from a recognised status glyph before an OSC title.
+fn title_mark(title: &str, resting: impl FnOnce(char) -> bool) -> Option<&'static str> {
+    let title = title.trim_start();
+    let (prefix, _) = title.split_once(char::is_whitespace).unwrap_or((title, ""));
+    let mut chars = prefix.chars();
+    let (Some(mark), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    if resting(mark) {
+        Some("idle")
+    } else {
+        title_after_spinner(title).map(|_| "working")
+    }
 }
 
 /// Recognises a standalone progress or status symbol a program puts in front of its OSC title,
@@ -819,7 +839,7 @@ mod spinner_tests {
 
     #[test]
     fn a_title_mark_says_busy_or_resting() {
-        use super::title_mark;
+        let title_mark = |text| super::title_mark(text, |mark| mark == '✳');
         assert_eq!(title_mark("⠂ Fix links"), Some("working"));
         assert_eq!(title_mark("◐ Fix links"), Some("working"));
         assert_eq!(title_mark("✳ Fix links"), Some("idle"));
@@ -841,6 +861,43 @@ mod spinner_tests {
         }
         for plain in ["Fix links", "- Fix", "ab Fix", "✳Fix", "*", ""] {
             assert_eq!(title_after_spinner(plain), None, "{plain}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod title_profile_tests {
+    use super::*;
+
+    #[test]
+    fn a_resting_title_mark_comes_from_the_active_profile() {
+        let rt = Runtime::new();
+        let manifest = json!({"version":1,"kinds":{"fixture":{"resting_title_marks":["◆"]}}});
+        rt.call("agent.manifest_load", json!({"json":manifest.to_string()}))
+            .unwrap();
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"fixture","kind":"fixture","placement":"tab",
+                    "argv":["/bin/sh","-c","printf '\\033]0;◆ Fixture title\\007'; exec sleep 30"],
+                }),
+            )
+            .unwrap();
+        let session = rt.get(started["session"].as_str().unwrap()).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let generation = session.generation();
+            let titles = rt.panel_titles().unwrap();
+            if let Some(row) = titles
+                .iter()
+                .find(|row| row["terminal_title"] == "◆ Fixture title")
+            {
+                assert_eq!(row["title_mark"], "idle");
+                break;
+            }
+            assert!(std::time::Instant::now() < end, "title not published");
+            session.wait_change(generation, std::time::Duration::from_millis(25));
         }
     }
 }

@@ -1310,6 +1310,9 @@
     "claude"
    ],
    "queue": true,
+   "resting_title_marks": [
+    "✳"
+   ],
    "resume": [
     "claude",
     "--resume"

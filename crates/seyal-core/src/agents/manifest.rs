@@ -460,6 +460,9 @@ pub struct KindManifest {
     /// Process basenames that identify this agent in the process tree.
     #[serde(default)]
     pub process_names: Vec<String>,
+    /// Standalone glyphs that mark a resting OSC title.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resting_title_marks: Vec<char>,
     /// Any of these on screen supports the process-name match.
     #[serde(default)]
     pub identify: Vec<String>,
@@ -690,6 +693,13 @@ impl Manifest {
                     return Err(format!("{k}: drop_rules ids must be non-empty"));
                 }
                 s(d, "drop_rules id")?;
+            }
+            if m.resting_title_marks.len() > 16
+                || m.resting_title_marks
+                    .iter()
+                    .any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Err(format!("{k}: invalid resting title marks"));
             }
             for x in m
                 .process_names
