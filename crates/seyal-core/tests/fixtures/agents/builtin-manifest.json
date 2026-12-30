@@ -339,7 +339,7 @@
    "command": [
     "agy"
    ],
-   "default_permission": "plan",
+   "default_permission": null,
    "drop_rules": [
     "*"
    ],
@@ -485,11 +485,11 @@
       "--mode",
       "auto"
      ],
-     "name": "default",
+     "name": "auto",
      "weakens": true
     },
     {
-     "about": "Opens the Plan mode composer",
+     "about": "Researches and plans without editing files",
      "args": [
       "--mode",
       "plan"
@@ -1359,6 +1359,9 @@
     "claude"
    ],
    "queue": true,
+   "resting_title_marks": [
+    "✳"
+   ],
    "resume": [
     "claude",
     "--resume"

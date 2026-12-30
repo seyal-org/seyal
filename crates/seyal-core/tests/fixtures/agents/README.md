@@ -87,3 +87,23 @@ Raw ACP exchanges and provider transcripts use the reserved `acp-` and `transcri
 A styled case uses the `session.screen` JSON fields `cols`, `rows`, `cursor` and `scroll`, preserving
 the viewport geometry and all cell colors and flags. Keep `cursor: null` in the recording when the
 program hides the hardware cursor. Omit the case-level `cursor` and `event` keys for styled replay.
+
+## Live action evidence
+
+A kind can add `live.toml` for actions run by the real CLI through Seyal. For each run, retain a
+masked evidence file alongside the kind's other fixtures and record the exact CLI version and
+Seyal revision. Record loopback model runs with `origin = "stub-model"`. The test and shell
+stand-in fixtures above are separate from these reports.
+
+```toml
+[[record]]
+action = "answer"
+cli_version = "1.2.3"
+origin = "stub-model"              # account | stub-model | no-account
+seyal_commit = "abcdef123456"
+outcome = "passed"                 # passed | partial | blocked | failed
+evidence = "live/answer.json"      # nonempty file within this kind's fixture directory
+```
+
+Only a passed run earns the L mark. The matrix lists all recorded outcomes with their provenance
+and evidence path.

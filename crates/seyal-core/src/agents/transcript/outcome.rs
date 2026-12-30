@@ -1,10 +1,8 @@
 use std::{
+    collections::VecDeque,
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::Duration,
+    sync::{Arc, Weak},
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -23,34 +21,43 @@ use crate::{
     sync::LockExt,
 };
 
-const MAX_PENDING: usize = 4;
+const MAX_PENDING_PER_AGENT: usize = 8;
 const ATTEMPTS: usize = 16;
 const RETRY: Duration = Duration::from_millis(50);
-static PENDING: AtomicUsize = AtomicUsize::new(0);
 
-struct Slot;
-
-impl Slot {
-    fn acquire() -> Option<Self> {
-        PENDING
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                (count < MAX_PENDING).then_some(count + 1)
-            })
-            .ok()
-            .map(|_| Self)
-    }
+#[derive(Default)]
+struct OutcomeSlot {
+    pending: VecDeque<PendingOutcome>,
+    worker: Option<Arc<()>>,
 }
 
-impl Drop for Slot {
-    fn drop(&mut self) {
-        PENDING.fetch_sub(1, Ordering::Relaxed);
-    }
+struct PendingOutcome {
+    caller: Option<crate::access::Caller>,
+    pane: String,
+    session: String,
+    agent: String,
+    created: Instant,
+    provider_session: String,
+    anchor: String,
+    named: TranscriptRef,
+    profile: TranscriptProfile,
+    guard: OutcomeGuard,
 }
 
 pub(crate) struct OutcomeGuard {
     marker: ActiveMarker,
     report: Option<(u64, std::time::Instant)>,
     generation: u64,
+}
+
+impl OutcomeGuard {
+    fn matches(&self, rt: &Runtime, agent: &Agent, kind: &str, session: &str) -> bool {
+        agent.kind == kind
+            && agent.submission_generation == self.generation
+            && agent.report.as_ref().map(|report| (report.id, report.at)) == self.report
+            && agent.transcript_session().is_none_or(|id| id == session)
+            && rt.x_inner(|inner| inner.manifest.active_marker == self.marker)
+    }
 }
 
 fn read_outcome(
@@ -132,13 +139,10 @@ impl Runtime {
         let Some(guard) = &identity.outcome_guard else {
             return true;
         };
-        agent.kind == identity.kind
-            && agent.submission_generation == guard.generation
-            && agent.report.as_ref().map(|report| (report.id, report.at)) == guard.report
-            && agent
-                .transcript_session()
-                .is_none_or(|id| identity.session.as_deref() == Some(id))
-            && self.x_inner(|inner| inner.manifest.active_marker == guard.marker)
+        identity
+            .session
+            .as_deref()
+            .is_some_and(|session| guard.matches(self, agent, &identity.kind, session))
     }
 
     /// Let the provider finish writing after its synchronous hook returns. The bounded worker
@@ -202,79 +206,338 @@ impl Runtime {
                 json!({"applied": false, "reason": "unbound transcript outcome"}),
             ));
         };
-        let Some(slot) = Slot::acquire() else {
-            return Some(Ok(
-                json!({"applied": false, "reason": "transcript outcome checks are busy"}),
-            ));
+        let mut receipt = PendingOutcome {
+            caller: crate::access::ambient(),
+            pane: pane.to_owned(),
+            session,
+            agent: name,
+            created,
+            provider_session,
+            anchor,
+            named: TranscriptRef {
+                kind: kind.to_owned(),
+                path,
+            },
+            profile,
+            guard,
         };
-        let caller = crate::access::ambient();
-        let token = caller.as_ref().and_then(|caller| caller.token.clone());
-        let pane = pane.to_owned();
-        let named = TranscriptRef {
-            kind: kind.to_owned(),
-            path,
-        };
-        let weak = Arc::downgrade(self);
-        self.life.spawn("hook-outcome", move |life| {
-            let _slot = slot;
-            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-            let recipe = profile.outcome.as_ref().unwrap();
-            for _ in 0..ATTEMPTS {
-                if !life.sleep(RETRY) {
-                    return;
+        let queue_key = (receipt.agent.clone(), receipt.session.clone());
+        loop {
+            // Admission is per agent. A full queue backpressures this request rather than
+            // acknowledging a Stop that will never be checked. The worker takes no pane lock
+            // while reading the transcript.
+            let pushed = self.x_per_of(&queue_key.0, &queue_key.1, |per| {
+                let slot = per.slots.get_mut::<OutcomeSlot>();
+                if slot.pending.len() == MAX_PENDING_PER_AGENT {
+                    return Ok(Some(receipt));
                 }
-                let Some(rt) = weak.upgrade() else { return };
-                if token.as_deref().is_some_and(|id| !rt.grant_alive(id)) {
-                    return;
+                if slot.worker.is_none() {
+                    let weak = Arc::downgrade(self);
+                    let key = queue_key.clone();
+                    let marker = Arc::new(());
+                    let worker = marker.clone();
+                    if !self.life.try_spawn("hook-outcome", move |life| {
+                        drain(&weak, &life, &key, &worker);
+                    }) {
+                        return Err(crate::runtime::err(
+                            "busy",
+                            "could not start transcript outcome worker",
+                        ));
+                    }
+                    slot.worker = Some(marker);
                 }
-                let Some(state) = read_outcome(
-                    &named.path,
-                    &profile,
-                    recipe,
-                    home.as_deref(),
-                    &provider_session,
-                    &anchor,
-                ) else {
-                    continue;
-                };
-                let Ok(admission) = life.admit() else { return };
-                let _scope = admission.enter();
-                let apply = || {
-                    crate::access::with_caller(caller, || {
-                        if rt.caller_pane_token_session().as_deref() != Some(&session) {
-                            return;
-                        }
-                        let identity = PaneHookIdentity {
-                            kind: named.kind.clone(),
-                            session: Some(provider_session),
-                            malformed_session: false,
-                            transcript: Some(named),
-                            header_bound: Some(true),
-                            outcome_guard: Some(guard),
-                        };
-                        let _ = rt.apply_agent_report(
-                            json!({"agent": name, "state": state}),
-                            Some((&pane, &session, created, Some(identity))),
-                        );
-                    })
-                };
-                if let Some(id) = token.as_deref() {
-                    let _ = rt.with_grant_effect(id, apply);
-                } else {
-                    apply();
+                slot.pending.push_back(receipt);
+                Ok(None)
+            });
+            match pushed {
+                Some(Ok(None)) => break,
+                Some(Ok(Some(returned))) => {
+                    receipt = returned;
+                    if !self.life.sleep(RETRY) {
+                        return Some(Err(crate::runtime::err(
+                            "busy",
+                            "transcript outcome worker stopped",
+                        )));
+                    }
                 }
-                return;
+                None => {
+                    return Some(Ok(
+                        json!({"applied":false,"reason":"pane occupant changed"}),
+                    ));
+                }
+                Some(Err(error)) => return Some(Err(error)),
             }
-        });
+        }
         Some(Ok(
             json!({"applied": false, "reason": "transcript outcome pending"}),
         ))
     }
 }
 
+fn drain(
+    weak: &Weak<Runtime>,
+    life: &Arc<crate::runtime::lifecycle::Lifecycle>,
+    key: &(String, String),
+    marker: &Arc<()>,
+) {
+    while !life.stopping() {
+        let Some(rt) = weak.upgrade() else { return };
+        let next = rt
+            .x_per_of(&key.0, &key.1, |per| {
+                let slot = per.slots.get_mut::<OutcomeSlot>();
+                if !slot
+                    .worker
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, marker))
+                {
+                    return None;
+                }
+                let next = slot.pending.pop_front();
+                if next.is_none() {
+                    slot.worker = None;
+                }
+                next
+            })
+            .flatten();
+        drop(rt);
+        let Some(receipt) = next else { return };
+        receipt.retry(weak, life);
+    }
+}
+
+impl PendingOutcome {
+    fn retry(mut self, weak: &Weak<Runtime>, life: &Arc<crate::runtime::lifecycle::Lifecycle>) {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let recipe = self.profile.outcome.as_ref().unwrap();
+        let token = self.caller.as_ref().and_then(|caller| caller.token.clone());
+        let mut outcome = None;
+        for _ in 0..ATTEMPTS {
+            if !life.sleep(RETRY) {
+                return;
+            }
+            let Some(rt) = weak.upgrade() else { return };
+            if token.as_deref().is_some_and(|id| !rt.grant_alive(id)) {
+                return;
+            }
+            let current = rt.agents.locked().get(&self.agent).is_some_and(|agent| {
+                agent.created == self.created
+                    && agent.session == self.session
+                    && self
+                        .guard
+                        .matches(&rt, agent, &self.named.kind, &self.provider_session)
+            });
+            if !current {
+                return;
+            }
+            outcome = read_outcome(
+                &self.named.path,
+                &self.profile,
+                recipe,
+                home.as_deref(),
+                &self.provider_session,
+                &self.anchor,
+            );
+            if outcome.is_some() {
+                break;
+            }
+        }
+        let Some(rt) = weak.upgrade() else { return };
+        let Ok(admission) = life.admit() else { return };
+        let _scope = admission.enter();
+        let caller = self.caller.take();
+        let apply = || {
+            crate::access::with_caller(caller, || {
+                if rt.caller_pane_token_session().as_deref() != Some(&self.session) {
+                    return;
+                }
+                if let Some(state) = outcome {
+                    let identity = PaneHookIdentity {
+                        kind: self.named.kind.clone(),
+                        session: Some(self.provider_session),
+                        malformed_session: false,
+                        transcript: Some(self.named),
+                        header_bound: Some(true),
+                        outcome_guard: Some(self.guard),
+                    };
+                    let _ = rt.apply_agent_report(
+                        json!({"agent":self.agent,"state":state}),
+                        Some((&self.pane, &self.session, self.created, Some(identity))),
+                    );
+                } else {
+                    rt.retire_unmatched_stop(&self);
+                }
+            })
+        };
+        if let Some(id) = token.as_deref() {
+            let _ = rt.with_grant_effect(id, apply);
+        } else {
+            apply();
+        }
+    }
+}
+
+impl Runtime {
+    fn retire_unmatched_stop(&self, receipt: &PendingOutcome) {
+        let target = {
+            let mut agents = self.agents.locked();
+            let Some(agent) = agents.get_mut(&receipt.agent) else {
+                return;
+            };
+            if agent.created != receipt.created
+                || agent.session != receipt.session
+                || agent.pane.as_deref() != Some(&receipt.pane)
+                || !receipt.guard.matches(
+                    self,
+                    agent,
+                    &receipt.named.kind,
+                    &receipt.provider_session,
+                )
+            {
+                return;
+            }
+            let model = self.model.locked();
+            if !model
+                .panes
+                .iter()
+                .any(|pane| pane.id == receipt.pane && pane.session == receipt.session)
+            {
+                return;
+            }
+            let Some(report) = agent.report.as_mut().filter(|r| r.state == State::Working) else {
+                return;
+            };
+            let is_captured = |r: &crate::agent::Report| Some((r.id, r.at)) == receipt.guard.report;
+            report.set_aside = true;
+            if let Some(report) = agent.submission_report.as_mut().filter(|r| is_captured(r)) {
+                report.set_aside = true;
+            }
+            agent.reported_work = None;
+            agent.awaiting_reported_idle = false;
+            crate::agent_wait::WaitTarget {
+                session: agent.session.clone(),
+                run_id: agent.run.id.clone(),
+            }
+        };
+        self.publish_team_wait();
+        self.agent_wait.publish_target(&target);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prepare_unknown_stop(
+        rt: &Arc<Runtime>,
+        index: usize,
+    ) -> (String, crate::access::Caller, Value) {
+        use crate::access::{Caller, with_caller};
+        let manifest = crate::agents::manifest::Manifest::builtin();
+        let (kind, profile) = manifest
+            .kinds
+            .iter()
+            .find(|(_, kind)| {
+                kind.transcript
+                    .as_ref()
+                    .is_some_and(|profile| profile.outcome.is_some())
+            })
+            .unwrap();
+        let hooks = profile.hooks.as_ref().unwrap();
+        let recipe = profile
+            .transcript
+            .as_ref()
+            .unwrap()
+            .outcome
+            .as_ref()
+            .unwrap();
+        let name = format!("pending-outcome-{index}");
+        let started = rt.call("agent.start", json!({
+            "name":name, "kind":kind, "placement":"tab", "argv":["/bin/sh","-c","printf '> '; exec sleep 30"],
+        })).unwrap();
+        let pane = started["pane"].as_str().unwrap();
+        let caller = Caller {
+            scopes: vec!["read".into(), "input".into()],
+            sessions: Some(vec![started["session"].as_str().unwrap().to_owned()]),
+            panes: Some(vec![pane.to_owned()]),
+            ..Caller::full()
+        };
+        with_caller(Some(caller.clone()), || {
+            let working = rt
+                .call("pane.report", json!({"pane":pane,"state":"working"}))
+                .unwrap();
+            assert_eq!(working["applied"], true);
+        });
+        let fields = json!({
+            (hooks.session_field.as_ref().unwrap()):"fixture-session",
+            (recipe.anchor_field.clone()):"fixture-anchor",
+            (hooks.transcript_field.as_ref().unwrap()):"/nonexistent/fixture-transcript.jsonl",
+        });
+        (
+            name,
+            caller,
+            json!({
+                "pane":pane, "hook":{"kind":kind,"event":recipe.event,"fields":fields},
+            }),
+        )
+    }
+
+    #[test]
+    fn simultaneous_stops_from_five_panes_are_all_queued() {
+        let rt = Runtime::new();
+        // Prepare each PTY before starting any of the Stop workers.
+        let panes: Vec<_> = (0..5).map(|i| prepare_unknown_stop(&rt, i)).collect();
+        for (_, caller, params) in &panes {
+            let receipt = crate::access::with_caller(Some(caller.clone()), || {
+                rt.call("pane.report", params.clone()).unwrap()
+            });
+            assert_eq!(receipt["reason"], "transcript outcome pending", "{receipt}");
+        }
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            if panes
+                .iter()
+                .all(|(name, _, _)| rt.agents.locked()[name].report.as_ref().unwrap().set_aside)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "one of the accepted Stops did not run"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    #[test]
+    fn unknown_stop_retires_only_the_captured_working_hint() {
+        let rt = Runtime::new();
+        let (name, caller, params) = prepare_unknown_stop(&rt, 0);
+        let response =
+            crate::access::with_caller(Some(caller), || rt.call("pane.report", params).unwrap());
+        assert_eq!(response["reason"], "transcript outcome pending");
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            let agents = rt.agents.locked();
+            let agent = &agents[&name];
+            let report = agent.report.as_ref().unwrap();
+            assert_eq!(
+                report.state,
+                State::Working,
+                "the Stop cannot invent a terminal state"
+            );
+            if report.set_aside {
+                assert!(agent.reported_work.is_none());
+                assert!(!agent.awaiting_reported_idle);
+                break;
+            }
+            drop(agents);
+            assert!(
+                Instant::now() < until,
+                "working hint survived its unmatched Stop"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
 
     #[test]
     fn an_older_hook_override_keeps_its_file_transcript() {
@@ -320,18 +583,19 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/agents")
             .join(kind)
-            .join("outcomes/completed.jsonl");
-        let mut records = std::fs::read(fixture).unwrap();
-        assert_eq!(
-            match_outcome(&records, recipe, "fixture-anchor"),
-            Some(State::Idle)
-        );
+            .join("outcomes");
+        let stop: Value =
+            serde_json::from_slice(&std::fs::read(fixture.join("completed-stop.json")).unwrap())
+                .unwrap();
+        let anchor = stop[&recipe.anchor_field].as_str().unwrap();
+        let mut records = std::fs::read(fixture.join("completed.jsonl")).unwrap();
+        assert_eq!(match_outcome(&records, recipe, anchor), Some(State::Idle));
         let newer = recipe.started.path.iter().rev().fold(
             json!(recipe.started.equals),
             |value, key| json!({(key): value}),
         );
         records.extend_from_slice(&serde_json::to_vec(&newer).unwrap());
         records.push(b'\n');
-        assert_eq!(match_outcome(&records, recipe, "fixture-anchor"), None);
+        assert_eq!(match_outcome(&records, recipe, anchor), None);
     }
 }

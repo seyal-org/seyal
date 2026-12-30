@@ -186,8 +186,10 @@ replay = "recorded_acp_permission_turns_replay_through_seyal"
 origin = "stub-model"
 
 [actions.answer]
-status = "recorded"
-evidence = "seyal-hooks-live.json"
+status = "tested"
+evidence = "2.5.1-selection-allow-once-80.cells.json"
+replay = "recorded_approval_choices_write_exact_pty_bytes"
+origin = "stub-model"
 
 [actions.handover]
 status = "tested"
@@ -196,16 +198,20 @@ replay = "recorded_idle_composers_take_the_handover_over_the_pty"
 origin = "stub-model"
 
 [actions.hooks]
-status = "recorded"
-evidence = "seyal-hooks-live.json"
+status = "tested"
+evidence = "2.5.1-started.json"
+replay = "recorded_hook_payloads_reach_agent_state_through_seyalctl"
+origin = "stub-model"
 
 [actions.mail]
 status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.mcp]
-status = "recorded"
-evidence = "2.5.1-mcp-removal.json"
+status = "tested"
+evidence = "2.5.1-mcp-list.txt"
+replay = "recorded_mcp_listings_drive_registration_and_removal"
+origin = "stub-model"
 
 [actions.reply]
 status = "stand-in"

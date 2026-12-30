@@ -107,6 +107,8 @@ const RECORDINGS: &[Recording] = &[
     },
 ];
 
+pub(super) const CLAIMED_RESULT: (&str, &str) = ("amp", "account-live-handover.json");
+
 pub(super) fn replay_paths() -> Vec<(String, &'static str)> {
     RECORDINGS
         .iter()
@@ -127,17 +129,18 @@ fn recorded_idle_composers_take_the_handover_over_the_pty() {
     {
         let folder = dir(kind);
         let captured = std::fs::read_to_string(folder.join(scene)).unwrap();
-        let expected_ready = receipt
-            .map(|receipt| {
-                let recorded: Value =
-                    serde_json::from_str(&std::fs::read_to_string(folder.join(receipt)).unwrap())
-                        .unwrap();
+        let recorded: Option<Value> = receipt.map(|receipt| {
+            serde_json::from_str(&std::fs::read_to_string(folder.join(receipt)).unwrap()).unwrap()
+        });
+        let expected_ready = recorded
+            .as_ref()
+            .map(|recorded| {
                 let row = if let Some(rows) = recorded.as_array() {
                     rows.iter()
                         .find(|row| row["delivery"] == "delivered")
                         .unwrap()
                 } else {
-                    &recorded
+                    recorded
                 };
                 assert_eq!(row["delivery"], "delivered");
                 assert_eq!(row["delivered"]["delivered"], true);
@@ -166,6 +169,7 @@ fn recorded_idle_composers_take_the_handover_over_the_pty() {
         let dir = common::unique_dir("handover-receipt");
         std::fs::write(dir.join("scene"), ansi).unwrap();
         let script = r#"stty -echo
+printf '%s' "$SEYAL_AGENT_TOKEN" > "$1/token"
 while [ ! -f "$1/draw" ]; do sleep 0.05; done
 cat "$1/scene"
 while IFS= read -r line; do printf '%s\n' "$line" >> "$1/received"; done"#;
@@ -220,6 +224,23 @@ while IFS= read -r line; do printf '%s\n' "$line" >> "$1/received"; done"#;
                 .is_ok_and(|receipt| receipt.contains(payload))
                 .then_some(())
         });
+        if Some(CLAIMED_RESULT) == receipt.map(|file| (kind, file)) {
+            let recorded = recorded.as_ref().unwrap();
+            let result = &recorded["result"];
+            let token = std::fs::read_to_string(dir.join("token")).unwrap();
+            ok(
+                &r,
+                "agent.delegation_result",
+                json!({
+                    "task":task, "token":token, "result":result["text"]
+                }),
+            );
+            let final_row = ok(&r, "agent.handovers", json!({"task":task}));
+            assert_eq!(final_row["status"], recorded["status"], "{final_row}");
+            for field in ["source", "text", "untrusted"] {
+                assert_eq!(final_row["result"][field], result[field], "{final_row}");
+            }
+        }
         ok(&r, "agent.close", json!({"agent":"worker","confirm":true}));
         ok(&r, "agent.close", json!({"agent":"boss","confirm":true}));
         common::remove_own(&dir).unwrap();

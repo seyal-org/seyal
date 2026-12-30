@@ -185,10 +185,9 @@ notice_id_prefix = "Error ID:"
 private_server_flag = "--no-server"
 command = ["agy"]
 resume = ["agy", "--conversation", "{session}"]
-default_permission = "plan"
 
 [[launch.permissions]]
-name = "default"
+name = "auto"
 args = ["--mode", "auto"]
 weakens = true
 about = "Auto-approves edits and safe commands"
@@ -197,7 +196,7 @@ about = "Auto-approves edits and safe commands"
 name = "plan"
 args = ["--mode", "plan"]
 weakens = false
-about = "Opens the Plan mode composer"
+about = "Researches and plans without editing files"
 
 [drivers.acp]
 command = ["agy", "acp"]

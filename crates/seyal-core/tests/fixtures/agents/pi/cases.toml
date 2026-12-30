@@ -182,9 +182,10 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 
 [actions.answer]
 status = "tested"
-evidence = "pi-approve-enter.json"
-replay = "recorded_menu_approval_sends_enter"
+evidence = "permission-example-80-yes.cells.json"
+replay = "recorded_approval_choices_write_exact_pty_bytes"
 origin = "stub-model"
+reason = "Uses Pi's example permission-gate extension."
 
 [actions.handover]
 status = "tested"
@@ -214,12 +215,16 @@ origin = "stub-model"
 reason = "Uses the community Pi ACP adapter with Pi's example permission-gate extension enabled."
 
 [actions.hooks]
-status = "recorded"
-evidence = "seyal-hooks-live.json"
+status = "tested"
+evidence = "agent-settled-stop.json"
+replay = "recorded_hook_payloads_reach_agent_state_through_seyalctl"
+origin = "stub-model"
 
 [actions.mcp]
-status = "recorded"
+status = "tested"
 evidence = "mcp.txt"
+replay = "recorded_mcp_listings_drive_registration_and_removal"
+origin = "stub-model"
 
 [actions.mail]
 status = "stand-in"

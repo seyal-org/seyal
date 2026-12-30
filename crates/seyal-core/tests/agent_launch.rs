@@ -672,3 +672,136 @@ fn hook_guard_exits_before_needing_a_pane_under_wrapped_shared_ancestry() {
     assert!(shared.stdout.is_empty() && shared.stderr.is_empty());
     assert_eq!(run("--managed-daemon-extra").status.code(), Some(2));
 }
+
+#[test]
+fn a_bundled_kind_with_no_default_leaves_its_mode_unset() {
+    use seyal_core::agents::profile;
+
+    let r = rt();
+    let kind = "antigravity";
+    let manifest = profile::bundled();
+    let command = &manifest.kinds[kind].command[0];
+    let work = common::unique_dir("launch-without-mode");
+    common::write_program(
+        &work.join(command),
+        r#"#!/bin/sh
+case "$1" in
+    --help) printf '%s\n' '  --mode  Execution mode (auto, plan)'; exit ;;
+    --version) echo '1.6.6'; exit ;;
+esac
+printf '%s\n' "${*:-no mode}" > argv
+exec sleep 30
+"#,
+    );
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"agents.command_path","value":work}),
+    );
+    let options = ok(&r, "agent.presets", json!({"verify":true}));
+    let entry = options
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == kind)
+        .unwrap();
+    assert!(entry["default_permission"].is_null());
+    assert_eq!(entry["permissions"][0]["name"], "auto");
+    assert_eq!(entry["permissions"][0]["weakens_approvals"], true);
+    assert_eq!(entry["permissions"][1]["name"], "plan");
+    assert_eq!(
+        code(
+            &r,
+            "agent.start_preset",
+            json!({"kind":kind,"permission":"auto","cwd":work})
+        ),
+        "weakens_approvals"
+    );
+    let assert_argv = |path: &std::path::Path, expected: &str| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let actual = std::fs::read_to_string(path).unwrap_or_default();
+            if !actual.is_empty() {
+                assert_eq!(actual.trim_end(), expected);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "missing argv at {}",
+                path.display()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let path = work.join("argv");
+    for (action, mode, confirmation, expected) in [
+        ("agent.start", None, false, "no mode"),
+        ("agent.start_preset", None, false, "no mode"),
+        ("agent.start_preset", Some("plan"), false, "--mode plan"),
+        ("agent.start_preset", Some("auto"), true, "--mode auto"),
+    ] {
+        let mut params = json!({"name":"mode-probe","kind":kind,"cwd":work});
+        if let Some(mode) = mode {
+            params["permission"] = json!(mode);
+        }
+        if confirmation {
+            params["confirm_weaken"] = json!(true);
+        }
+        let started = ok(&r, action, params);
+        if action == "agent.start_preset" && mode.is_none() {
+            assert_eq!(started["preset"]["applied"], json!([]));
+        }
+        assert_argv(&path, expected);
+        ok(
+            &r,
+            "agent.close",
+            json!({"agent":"mode-probe","confirm":true}),
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+    let repo = work.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["commit", "-q", "--allow-empty", "-m", "baseline"][..],
+    ] {
+        let status = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=Test",
+            ])
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    }
+    let fan = ok(
+        &r,
+        "fan.start",
+        json!({
+            "id":"mode-test", "repo":repo, "prompt":"test launch", "max_parallel":2,
+            "attempts":[{"kind":kind},{"kind":kind,"permission":"plan"}]
+        }),
+    );
+    for (attempt, (mode, expected)) in fan["attempts"].as_array().unwrap().iter().zip([
+        (json!([]), "no mode"),
+        (
+            json!([{"permission":"plan","weakens_approvals":false}]),
+            "--mode plan",
+        ),
+    ]) {
+        assert_eq!(attempt["status"], "started", "{attempt}");
+        assert_eq!(attempt["options"], mode, "{attempt}");
+        let path = std::path::Path::new(attempt["worktree"].as_str().unwrap()).join("argv");
+        assert_argv(&path, expected);
+        ok(
+            &r,
+            "agent.close",
+            json!({"agent":attempt["agent"],"confirm":true}),
+        );
+    }
+    common::remove_own(&work).unwrap();
+}

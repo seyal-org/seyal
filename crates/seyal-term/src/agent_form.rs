@@ -37,7 +37,7 @@ fn permission_field(preset: &Value) -> Option<Field> {
     if modes.is_empty() {
         return None;
     }
-    let options: Vec<Choice> = modes
+    let mut options: Vec<Choice> = modes
         .iter()
         .filter_map(|m| {
             let name = m["name"].as_str()?;
@@ -48,6 +48,9 @@ fn permission_field(preset: &Value) -> Option<Field> {
             Some(c)
         })
         .collect();
+    if preset["default_permission"].is_null() {
+        options.insert(0, Choice::new("", "Use agent settings"));
+    }
     let mut field = Field::new("permission", "Approvals", Control::Choice(options));
     if let Some(default) = preset["default_permission"].as_str() {
         field.index = field
@@ -414,7 +417,8 @@ pub(super) fn submit(form: &Form) -> Option<(String, Value)> {
     let preset = preset_of(presets, &kind)?;
     let chosen = field(form, "permission")
         .and_then(Field::picked)
-        .map(|c| c.value.as_str());
+        .map(|c| c.value.as_str())
+        .filter(|mode| !mode.is_empty());
     let default = preset["default_permission"].as_str();
     if let Some(mode) = chosen.filter(|m| Some(*m) != default) {
         let weakens = preset["permissions"]
@@ -660,6 +664,29 @@ mod tests {
         assert_eq!(params["worktree"]["name"], "add-retries");
         assert!(form.select(at(&form, "permission"), 1));
         assert!(position(&form, "allow_weaken").is_none());
+    }
+
+    #[test]
+    fn a_kind_without_a_default_keeps_its_cli_settings_until_a_mode_is_chosen() {
+        let mut presets = presets();
+        presets[1]["default_permission"] = Value::Null;
+        let mut form = start_agent(presets, &ctx(), None, "");
+        type_task(&mut form, "fix the parser");
+
+        let permission = at(&form, "permission");
+        assert_eq!(form.fields[permission].picked().unwrap().value, "");
+        assert!(position(&form, "allow_weaken").is_none());
+        let (action, params) = submit(&form).unwrap();
+        assert_eq!(action, "agent.start");
+        assert!(params.get("permission").is_none());
+
+        assert!(form.select(permission, 2));
+        assert_eq!(submit(&form).unwrap().1["permission"], "edits");
+        assert!(form.select(permission, 3));
+        assert!(position(&form, "allow_weaken").is_some());
+        assert!(form.select(permission, 0));
+        assert!(position(&form, "allow_weaken").is_none());
+        assert_eq!(submit(&form).unwrap().0, "agent.start");
     }
 
     #[test]

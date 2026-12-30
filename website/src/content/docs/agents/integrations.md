@@ -131,7 +131,7 @@ Seyal finds agent programs using `agents.command_path`, the app's PATH, and the 
 
 **Not in release 0.0.1-beta.6.** Claude Code starts with the `manual` permission preset by default. Seyal uses the manual-mode spelling advertised by the installed CLI and refuses the preset if it cannot verify a compatible mode. To select the separate `default` preset, request `permission: "default"` and explicitly confirm the weaker preset with `confirm_weaken: true`.
 
-**Not in release 0.0.1-beta.6.** Antigravity starts in read-only `plan` mode. Its separate `default` preset selects the provider's Auto mode, which auto-approves edits and safe commands. Selecting it requires `confirm_weaken: true`.
+**Not in release 0.0.1-beta.6.** Seyal leaves Antigravity's mode to your CLI settings unless you choose a preset. Antigravity's own default is Auto, which runs edits and safe commands without asking. Seyal shows an approval when Antigravity asks. Explicitly selecting `auto` in Seyal requires `confirm_weaken: true`. Choose `plan` for read-only research and planning.
 
 For access limited to a specific client, issue a scoped token. See [MCP setup and permissions](/reference/mcp/) for manual registration, scoped tokens, and revocation.
 

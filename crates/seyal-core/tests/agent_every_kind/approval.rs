@@ -1,5 +1,6 @@
 use super::recorded_cells::RecordedCells;
 use super::*;
+use crate::approval_replay::replay;
 use serde::Deserialize;
 use seyal_core::agents::manifest::Store;
 
@@ -76,83 +77,4 @@ fn approval_recordings_agree_in_get_blocked_and_answer() {
         }
     }
     assert!(replays >= 20, "too few recorded approval cases: {replays}");
-}
-
-fn replay(
-    runtime: &Arc<Runtime>,
-    kind: &str,
-    label: &str,
-    cols: u16,
-    drawing: &str,
-    choice: &str,
-    keys: &[String],
-) {
-    let dir = common::unique_dir("approval-replay");
-    let picture = dir.join("picture");
-    let gate = dir.join("draw");
-    std::fs::write(&picture, drawing).unwrap();
-    let agent = "approval-replay";
-    let script = r#"stty -echo -icanon -icrnl min 1 time 0
-while [ ! -f "$2" ]; do sleep 0.04; done
-printf '\033[?25l'
-cat "$1"
-printf '\r\n'
-for b in $(dd bs=1 count="$3" 2>/dev/null | od -An -tx1); do printf 'key-byte:%s\r\n' "$b"; done
-sleep 30"#;
-    let started = start(
-        runtime,
-        kind,
-        agent,
-        json!({
-            "argv":["/bin/sh","-c",script,"fixture",picture,gate, keys.len().max(1).to_string()]
-        }),
-    );
-    ok(
-        runtime,
-        "session.resize",
-        json!({"session":started["session"],"cols":cols,"rows":40}),
-    );
-    std::fs::write(&gate, []).unwrap();
-    let (view, blocked) = until(label, || {
-        let view = ok(runtime, "agent.get", json!({"agent":agent}));
-        let blocked = ok(runtime, "agent.blocked", json!({"agent":agent}));
-        (view["state"] == "blocked" && blocked["prompt_detected"] == true)
-            .then_some((view, blocked))
-    });
-    assert_eq!(view["lifecycle_state"], "blocked", "{label}: {view}");
-    assert_eq!(view["wait"]["kind"], "approval", "{label}: {view}");
-    assert_eq!(view["detection"]["rule"], blocked["rule"]["id"], "{label}");
-    assert_eq!(blocked["blocked"], true, "{label}: {blocked}");
-    assert_eq!(
-        blocked[if choice == "approve" {
-            "can_approve"
-        } else {
-            "can_deny"
-        }],
-        !keys.is_empty(),
-        "{label}: {blocked}"
-    );
-    let params = json!({"agent":agent,"choice":choice,"fingerprint":blocked["fingerprint"],"digest":blocked["prompt_digest"]});
-    let result = runtime.call("agent.answer", params);
-    if keys.is_empty() {
-        assert_eq!(result.unwrap_err().code, "no_keys", "{label}/{choice}");
-        assert!(!screen(runtime, agent).contains("key-byte:"), "{label}");
-    } else {
-        assert_eq!(result.unwrap()["keys"], json!(keys), "{label}/{choice}");
-        let byte = match keys {
-            [key] if key == "Enter" => "0d",
-            [key] if key == "Escape" => "1b",
-            _ => panic!("{label}: replay must declare the expected bytes for {keys:?}"),
-        };
-        until(label, || {
-            screen(runtime, agent)
-                .contains(&format!("key-byte:{byte}"))
-                .then_some(())
-        });
-    }
-    ok(
-        runtime,
-        "agent.close",
-        json!({"agent":agent,"confirm":true}),
-    );
 }

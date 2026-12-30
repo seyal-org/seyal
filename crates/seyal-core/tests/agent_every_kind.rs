@@ -4,6 +4,8 @@
 //! and report a result, read a task's reply, mail, a task in its own worktree, and read or write
 //! access. A stand-in proves the runtime's rules for the kind's profile; it says nothing about the
 //! real program. Where a profile makes an action impossible the exact typed refusal is asserted.
+#[path = "common/approval_replay.rs"]
+mod approval_replay;
 mod common;
 
 use std::{

@@ -89,8 +89,10 @@ status = "blocked"
 reason = "No empty interactive composer was reachable before sign-in."
 
 [actions.mcp]
-status = "recorded"
+status = "tested"
 evidence = "mcp-local.txt"
+replay = "recorded_mcp_listings_drive_registration_and_removal"
+origin = "no-account"
 
 [actions.resume]
 status = "blocked"

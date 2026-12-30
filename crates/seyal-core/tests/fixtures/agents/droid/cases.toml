@@ -202,8 +202,10 @@ status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.answer]
-status = "recorded"
+status = "tested"
 evidence = "approval-edit.cells.json"
+replay = "recorded_approval_choices_write_exact_pty_bytes"
+origin = "account"
 
 [actions.handover]
 status = "tested"
@@ -212,8 +214,10 @@ replay = "recorded_idle_composers_take_the_handover_over_the_pty"
 origin = "account"
 
 [actions.mcp]
-status = "recorded"
+status = "tested"
 evidence = "mcp-local.txt"
+replay = "recorded_mcp_listings_drive_registration_and_removal"
+origin = "no-account"
 
 [actions.resume]
 status = "tested"
@@ -228,8 +232,10 @@ replay = "recorded_provider_transcripts_are_read_through_the_bundled_profiles"
 origin = "account"
 
 [actions.hooks]
-status = "recorded"
+status = "tested"
 evidence = "account-hook-permission.json"
+replay = "recorded_hook_payloads_reach_agent_state_through_seyalctl"
+origin = "account"
 
 [actions.acp]
 status = "partial"
