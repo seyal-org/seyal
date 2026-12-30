@@ -16,6 +16,7 @@ state = "blocked"
 wait = "approval"
 tail = 16
 contains = ["△ permission required", "allow once   always allow   reject", "ctrl+f fullscreen", "⇆ select"]
+last_line = ["┃"]
 selected = "allow once"
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]

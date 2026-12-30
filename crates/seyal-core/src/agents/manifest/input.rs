@@ -42,6 +42,15 @@ pub struct InputProfile {
     /// Style of a composer that paints a cursor over the first suggestion glyph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub painted_suggestion: Option<PaintedSuggestion>,
+    /// A spinning turn above a ruled editor with an interrupt footer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_frame: Option<WorkingFrame>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkingFrame {
+    pub footer: String,
+    pub separator: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +101,12 @@ pub struct BoxedComposer {
     /// The horizontal rails can contain inline status labels between their ends.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rail_labels: bool,
+    /// An interrupt status replaces the fill at the start of the lower rail.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub resting_rail_fill: u8,
+    /// An inverted first glyph followed by faint ink is a rotating suggestion.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub faint_hint: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +123,9 @@ pub struct FailureLayout {
     /// A single muted notice with this prefix followed by a hexadecimal UUID and decimal suffix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_id_prefix: Option<String>,
+    /// A hook summary immediately after an uncolored native failure banner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_before: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +165,7 @@ impl InputProfile {
                 .clone()
                 .or_else(|| base.rendered_cursor.clone()),
             failure: self.failure.clone().or_else(|| base.failure.clone()),
+            working_frame: self.working_frame.clone().or_else(|| base.working_frame.clone()),
             painted_suggestion: self
                 .painted_suggestion
                 .clone()
@@ -164,6 +183,13 @@ impl InputProfile {
             .is_some_and(|hint| hint.border.is_control() || hint.border.is_whitespace())
         {
             return Err("bad painted suggestion border");
+        }
+        if self.working_frame.as_ref().is_some_and(|frame| {
+            !valid_screen_text(&frame.footer, 64)
+                || frame.separator.chars().count() != 1
+                || !valid_screen_text(&frame.separator, 4)
+        }) {
+            return Err("bad working frame");
         }
         for list in [&self.marks, &self.borders, &self.placeholders] {
             if list.len() > MAX_ITEMS
@@ -222,6 +248,8 @@ impl InputProfile {
                         || r.inverted_hint
                         || r.blank
                         || !(1..=8).contains(&b.rows)
+                        || b.resting_rail_fill > 8
+                        || (b.resting_rail_fill != 0 && !b.rail_labels)
                         || b.corners
                             .iter()
                             .chain([&b.side])
@@ -238,7 +266,8 @@ impl InputProfile {
             return Err("bad rendered cursor input profile");
         }
         if self.failure.as_ref().is_some_and(|layout| {
-            layout.chrome.len() > 6
+            layout.plain_before.as_ref().is_some_and(|row| !valid_screen_text(row, 64))
+                || layout.chrome.len() > 6
                 || layout.optional_chrome.len() > 8
                 || layout
                     .optional_chrome
@@ -344,6 +373,7 @@ pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
 /// What the painted editor says about the draft and where its upper separator sits.
 pub(super) struct RenderedComposer {
     pub upper_separator: usize,
+    pub working: bool,
     pub draft: (Draft, String),
 }
 
@@ -426,6 +456,7 @@ pub(super) fn rendered_composer(
     }
     Some(RenderedComposer {
         upper_separator: above,
+        working: false,
         draft: (Draft::Absent, String::new()),
     })
 }
@@ -507,11 +538,17 @@ fn boxed_composer(
             && edge(&cells[right - 1], horizontal)
             && (boxed.rail_labels || cells[1..right].iter().all(|c| edge(c, horizontal)))
     };
-    if !spec
-        .separators
-        .iter()
-        .any(|horizontal| rail(upper, &nw, &ne, horizontal) && rail(lower, &sw, &se, horizontal))
-    {
+    let horizontal = spec.separators.iter().find(|glyph| rail(upper, &nw, &ne, glyph))?;
+    let lower_cells = &screen.rows[lower];
+    if !edge(&lower_cells[0], &sw) || !edge(&lower_cells[right], &se) {
+        return None;
+    }
+    let fill = usize::from(boxed.resting_rail_fill);
+    let working = fill != 0
+        && !lower_cells.get(1..=fill).is_some_and(|cells| {
+            cells.iter().all(|cell| edge(cell, horizontal))
+        });
+    if !working && !rail(lower, &sw, &se, horizontal) {
         return None;
     }
     let side = boxed.side.to_string();
@@ -534,10 +571,19 @@ fn boxed_composer(
     if !valid_prefix {
         return None;
     }
-    // Count any visible content as a draft, including explicitly dimmed input.
+    let tail = &first[x + 1..right];
+    let faint_hint = boxed.faint_hint
+        && inverted_style(&first[x], &first[x + 1])
+        && tail.iter().any(|cell| !cell.text.trim().is_empty())
+        && tail.iter().filter(|cell| !cell.text.trim().is_empty()).all(|cell| {
+            cell.flags == FAINT && cell.fg == first[x + 1].fg && cell.bg == first[x + 1].bg
+        })
+        && continuation.iter().all(|row| row[1..right].iter().all(|cell| cell.text.trim().is_empty()));
     let body = std::iter::once(&first[x..right]).chain(continuation.iter().map(|r| &r[1..right]));
     let text = editor_text(body);
-    let draft = if !text.trim().is_empty() {
+    let draft = if faint_hint {
+        (Draft::Absent, String::new())
+    } else if !text.trim().is_empty() {
         (Draft::Present, text)
     } else {
         let base = &first[x + 1];
@@ -564,6 +610,7 @@ fn boxed_composer(
     };
     Some(RenderedComposer {
         upper_separator: upper,
+        working,
         draft,
     })
 }
@@ -603,6 +650,7 @@ fn marked_composer(
     {
         return Some(RenderedComposer {
             upper_separator: upper,
+        working: false,
             draft: (Draft::Absent, text),
         });
     }
@@ -635,6 +683,7 @@ fn marked_composer(
     };
     Some(RenderedComposer {
         upper_separator: upper,
+        working: false,
         draft: (draft, text),
     })
 }
@@ -649,11 +698,14 @@ fn inverted_cell(
     cursor: &seyal_protocol::screen::Cell,
     blank: &seyal_protocol::screen::Cell,
 ) -> bool {
-    blank.text.trim().is_empty()
-        && blank.fg != blank.bg
-        && cursor.flags == 0
-        && cursor.fg == blank.bg
-        && cursor.bg == blank.fg
+    blank.text.trim().is_empty() && inverted_style(cursor, blank)
+}
+
+fn inverted_style(
+    cursor: &seyal_protocol::screen::Cell,
+    base: &seyal_protocol::screen::Cell,
+) -> bool {
+    base.fg != base.bg && cursor.flags == 0 && cursor.fg == base.bg && cursor.bg == base.fg
 }
 
 fn blank_composer(
@@ -695,6 +747,7 @@ fn blank_composer(
     };
     Some(RenderedComposer {
         upper_separator: upper,
+        working: false,
         draft,
     })
 }

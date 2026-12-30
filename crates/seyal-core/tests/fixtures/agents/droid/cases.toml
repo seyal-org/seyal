@@ -174,60 +174,67 @@ origin = "account"
 styled = true
 
 [actions.start]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.wait]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.result]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.reply]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.mail]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.worktree]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.access]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.answer]
-status = "tested"
+status = "recorded"
 evidence = "approval-edit.cells.json"
 
 [actions.handover]
 status = "tested"
-evidence = "boxed-composer-replay.txt"
+evidence = "boxed-idle-80.cells.json"
+replay = "recorded_idle_composers_take_the_handover_over_the_pty"
+origin = "account"
 
 [actions.mcp]
-status = "tested"
+status = "recorded"
 evidence = "mcp-local.txt"
 
 [actions.resume]
 status = "tested"
 evidence = "account-resume-80.txt"
+replay = "recorded_native_resume_reopens_history_in_a_new_pane"
+origin = "account"
 
 [actions.transcript]
 status = "tested"
 evidence = "account-transcript-reply.jsonl"
+replay = "recorded_provider_transcripts_are_read_through_the_bundled_profiles"
+origin = "account"
 
 [actions.hooks]
-status = "tested"
+status = "recorded"
 evidence = "account-hook-permission.json"
 
 [actions.acp]
-status = "tested"
-evidence = "acp/signed-in-session.txt"
+status = "partial"
+evidence = "acp-gated-turn.json"
+reason = "The native ACP server initialized, then session/new required Factory authentication even with a local model."
 
 [[case]]
 state = "done"
@@ -249,3 +256,15 @@ file = "outcomes/permission_rejected-stop.json"
 origin = "stub-model"
 event = "Stop"
 transcript = "outcomes/permission_rejected.jsonl"
+
+[[case]]
+state = "idle"
+file = "boxed-rotating-hint.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "failed"
+file = "account-off-failed-80.cells.json"
+origin = "account"
+styled = true

@@ -36,6 +36,7 @@ contains = ["│ Error", "Try Again", "Dismiss", "╰──────"]
 id = "allow-once-selected"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["Enter select · Esc cancel", "╰ ≈ Running T"]
 tail = 24
 contains = ["Approval Required", "│ ‣ Allow Once", "│   Reject with feedback", "│   Allow All for This Session", "│   Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
 approve_keys = ["Enter"]
@@ -45,6 +46,7 @@ deny_keys = ["Escape"]
 id = "tool-permission"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["Enter select · Esc cancel", "╰ ≈ Running T"]
 tail = 24
 contains = ["Approval Required", "Allow Once", "Reject with feedback", "Allow All for This Session", "Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
 
@@ -87,6 +89,7 @@ side = "│"
 rows = 3
 markless = true
 rail_labels = true
+resting_rail_fill = 3
 
 [launch]
 command = ["amp"]
@@ -204,12 +207,12 @@ out = { state = "working" }
 
 [[integration.hooks.rules]]
 event = "agent.end"
-when = { field = "status", values = ["done"] }
+when = { field = "status", values = ["done", "cancelled"] }
 out = { state = "idle" }
 
 [[integration.hooks.rules]]
 event = "agent.end"
-when = { field = "status", values = ["error", "cancelled"] }
+when = { field = "status", values = ["error"] }
 out = { state = "failed", fields = ["status"] }
 
 [transcript]

@@ -53,31 +53,31 @@ status = "blocked"
 reason = "Startup moved from an empty PTY to recorded input screens. No distinct indeterminate screen was captured before sign-in."
 
 [actions.start]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.wait]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.result]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.reply]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.mail]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.worktree]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.access]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.answer]
@@ -89,7 +89,7 @@ status = "blocked"
 reason = "No empty interactive composer was reachable before sign-in."
 
 [actions.mcp]
-status = "tested"
+status = "recorded"
 evidence = "mcp-local.txt"
 
 [actions.resume]

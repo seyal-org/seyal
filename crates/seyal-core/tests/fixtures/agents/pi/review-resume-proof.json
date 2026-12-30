@@ -1,0 +1,10 @@
+{
+  "origin": "stub-model",
+  "first_provider_session": "00000000-0000-4000-8000-000000000000",
+  "resumed_provider_session": "00000000-0000-4000-8000-000000000000",
+  "before_replaying_prompt": true,
+  "earlier_prompt": "C14-ORIGINAL-TURN",
+  "earlier_reply": "C14 original reply from the loopback model.",
+  "distinct_pane_session": true,
+  "cols": 80
+}

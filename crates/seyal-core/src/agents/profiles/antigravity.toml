@@ -50,6 +50,7 @@ contains = ["question 1/1:", "write-in...", "enter select · esc skip"]
 id = "command-allow-once"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["esc to cancel"]
 tail = 12
 contains = ["run this command?", "> 1. yes, run command", "4. no, cancel", "tab amend"]
 approve_keys = ["Enter"]
@@ -59,6 +60,7 @@ deny_keys = ["Escape"]
 id = "command-session-allow-selected"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["esc to cancel"]
 tail = 12
 contains = ["run this command?", "> 2. yes, and always allow in this conversation", "4. no, cancel", "tab amend"]
 
@@ -66,6 +68,7 @@ contains = ["run this command?", "> 2. yes, and always allow in this conversatio
 id = "command-persistent-allow-selected"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["esc to cancel"]
 tail = 12
 contains = ["run this command?", "> 3. yes, and always allow for commands", "persist to settings.json", "tab amend"]
 
@@ -73,6 +76,7 @@ contains = ["run this command?", "> 3. yes, and always allow for commands", "per
 id = "command-reject-selected"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["esc to cancel"]
 tail = 12
 contains = ["run this command?", "> 4. no, cancel", "tab amend"]
 
@@ -80,6 +84,7 @@ contains = ["run this command?", "> 4. no, cancel", "tab amend"]
 id = "file-edit-accept-selected"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["esc to cancel"]
 tail = 7
 contains = ["Accept this file edit?", "> 1. Yes, accept this change", "2. No, reject this change", "Navigate · f full diff", "esc to cancel"]
 approve_keys = ["Enter"]
@@ -89,6 +94,7 @@ deny_keys = ["Escape"]
 id = "file-edit"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["esc to cancel"]
 tail = 7
 contains = ["Accept this file edit?", "1. Yes, accept this change", "2. No, reject this change", "f full diff", "esc to cancel"]
 
@@ -96,6 +102,7 @@ contains = ["Accept this file edit?", "1. Yes, accept this change", "2. No, reje
 id = "file-creation-selected"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["esc to cancel"]
 tail = 8
 contains = ["Allow creation of this file?", "> 1. Yes, allow creation", "2. No, deny creation", "Navigate · f full diff", "esc to cancel"]
 approve_keys = ["Enter"]
@@ -105,6 +112,7 @@ deny_keys = ["Escape"]
 id = "file-creation"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["esc to cancel"]
 tail = 8
 contains = ["Allow creation of this file?", "1. Yes, allow creation", "2. No, deny creation", "Navigate · f full diff", "esc to cancel"]
 
@@ -112,6 +120,7 @@ contains = ["Allow creation of this file?", "1. Yes, allow creation", "2. No, de
 id = "file-read-selected"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["esc to cancel"]
 tail = 8
 contains = ["Allow access to this file?", "> 1. Yes, allow access", "2. No, deny access", "Navigate", "esc to cancel"]
 approve_keys = ["Enter"]
@@ -121,6 +130,7 @@ deny_keys = ["Escape"]
 id = "file-read"
 state = "blocked"
 wait = "approval"
+last_line_contains = ["esc to cancel"]
 tail = 8
 contains = ["Allow access to this file?", "1. Yes, allow access", "2. No, deny access", "Navigate", "esc to cancel"]
 
@@ -157,6 +167,10 @@ contains = ["? for shortcuts", "────────", ">"]
 marks = [">"]
 placeholders = ["Plan mode: research & plan only (shift+tab to cycle)", "Auto mode: edits & safe commands auto-approved"]
 
+[input.working_frame]
+footer = "esc to cancel"
+separator = "─"
+
 [[detect.rules]]
 id = "executor-failure"
 state = "failed"
@@ -171,13 +185,13 @@ notice_id_prefix = "Error ID:"
 private_server_flag = "--no-server"
 command = ["agy"]
 resume = ["agy", "--conversation", "{session}"]
-default_permission = "default"
+default_permission = "plan"
 
 [[launch.permissions]]
 name = "default"
-args = []
-weakens = false
-about = "Asks for command approval"
+args = ["--mode", "auto"]
+weakens = true
+about = "Auto-approves edits and safe commands"
 
 [[launch.permissions]]
 name = "plan"

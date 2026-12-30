@@ -99,6 +99,7 @@ const RULE: &[(&str, N)] = &[
     ("state", Leaf),
     ("contains", Leaf),
     ("last_line", Leaf),
+    ("last_line_contains", Leaf),
     (
         "background_row",
         T(&[
@@ -251,6 +252,7 @@ const TOP: &[(&str, N)] = &[
             ("borders", Leaf),
             ("placeholders", Leaf),
             ("paste_submit_delay_ms", Leaf),
+            ("working_frame", T(&[("footer", Leaf), ("separator", Leaf)])),
             (
                 "painted_suggestion",
                 T(&[("border", Leaf), ("plain_foreground", Leaf)]),
@@ -276,6 +278,8 @@ const TOP: &[(&str, N)] = &[
                             ("rows", Leaf),
                             ("markless", Leaf),
                             ("rail_labels", Leaf),
+                            ("resting_rail_fill", Leaf),
+                            ("faint_hint", Leaf),
                         ]),
                     ),
                 ]),
@@ -287,6 +291,7 @@ const TOP: &[(&str, N)] = &[
                     ("optional_chrome", Leaf),
                     ("notice", Leaf),
                     ("notice_id_prefix", Leaf),
+                    ("plain_before", Leaf),
                 ]),
             ),
             (
@@ -472,6 +477,8 @@ struct RuleDoc {
     contains: Vec<String>,
     #[serde(default)]
     last_line: Vec<String>,
+    #[serde(default)]
+    last_line_contains: Vec<String>,
     tail: Option<usize>,
     confidence: Option<String>,
     #[serde(default)]
@@ -804,6 +811,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             state: r.state,
             contains: r.contains,
             last_line: r.last_line,
+            last_line_contains: r.last_line_contains,
             tail: r.tail.unwrap_or(25),
             approve_keys: r.approve_keys,
             deny_keys: r.deny_keys,

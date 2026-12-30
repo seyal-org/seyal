@@ -327,6 +327,7 @@ fn cursor_status_reuses_its_exact_window_when_the_tail_window_starts_later() {
             state: "working".into(),
             contains: vec!["long-tail-work-marker".into()],
             last_line: vec![],
+            last_line_contains: vec![],
             tail: 200,
             confidence: "high".into(),
             approve_keys: vec![],

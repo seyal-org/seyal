@@ -8,6 +8,7 @@ display = "IBM Bob Shell"
 order = 9
 
 [detect]
+drop_rules = ["*"]
 process_names = ["bob"]
 
 

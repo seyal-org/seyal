@@ -78,7 +78,8 @@
       "when": {
        "field": "status",
        "values": [
-        "done"
+        "done",
+        "cancelled"
        ]
       }
      },
@@ -93,8 +94,7 @@
       "when": {
        "field": "status",
        "values": [
-        "error",
-        "cancelled"
+        "error"
        ]
       }
      }
@@ -117,6 +117,7 @@
       ],
       "markless": true,
       "rail_labels": true,
+      "resting_rail_fill": 3,
       "rows": 3,
       "side": "│"
      },
@@ -221,6 +222,10 @@
       "Escape"
      ],
      "id": "allow-once-selected",
+     "last_line_contains": [
+      "Enter select · Esc cancel",
+      "╰ ≈ Running T"
+     ],
      "state": "blocked",
      "tail": 24,
      "wait": "approval"
@@ -238,6 +243,10 @@
      ],
      "deny_keys": [],
      "id": "tool-permission",
+     "last_line_contains": [
+      "Enter select · Esc cancel",
+      "╰ ≈ Running T"
+     ],
      "state": "blocked",
      "tail": 24,
      "wait": "approval"
@@ -330,7 +339,7 @@
    "command": [
     "agy"
    ],
-   "default_permission": "default",
+   "default_permission": "plan",
    "drop_rules": [
     "*"
    ],
@@ -445,7 +454,11 @@
     "placeholders": [
      "Plan mode: research & plan only (shift+tab to cycle)",
      "Auto mode: edits & safe commands auto-approved"
-    ]
+    ],
+    "working_frame": {
+     "footer": "esc to cancel",
+     "separator": "─"
+    }
    },
    "mcp_add": [
     "mcp",
@@ -467,10 +480,13 @@
    "order": 10,
    "permissions": [
     {
-     "about": "Asks for command approval",
-     "args": [],
+     "about": "Auto-approves edits and safe commands",
+     "args": [
+      "--mode",
+      "auto"
+     ],
      "name": "default",
-     "weakens": false
+     "weakens": true
     },
     {
      "about": "Opens the Plan mode composer",
@@ -578,6 +594,9 @@
       "Escape"
      ],
      "id": "command-allow-once",
+     "last_line_contains": [
+      "esc to cancel"
+     ],
      "state": "blocked",
      "tail": 12,
      "wait": "approval"
@@ -593,6 +612,9 @@
      ],
      "deny_keys": [],
      "id": "command-session-allow-selected",
+     "last_line_contains": [
+      "esc to cancel"
+     ],
      "state": "blocked",
      "tail": 12,
      "wait": "approval"
@@ -608,6 +630,9 @@
      ],
      "deny_keys": [],
      "id": "command-persistent-allow-selected",
+     "last_line_contains": [
+      "esc to cancel"
+     ],
      "state": "blocked",
      "tail": 12,
      "wait": "approval"
@@ -622,6 +647,9 @@
      ],
      "deny_keys": [],
      "id": "command-reject-selected",
+     "last_line_contains": [
+      "esc to cancel"
+     ],
      "state": "blocked",
      "tail": 12,
      "wait": "approval"
@@ -642,6 +670,9 @@
       "Escape"
      ],
      "id": "file-edit-accept-selected",
+     "last_line_contains": [
+      "esc to cancel"
+     ],
      "state": "blocked",
      "tail": 7,
      "wait": "approval"
@@ -658,6 +689,9 @@
      ],
      "deny_keys": [],
      "id": "file-edit",
+     "last_line_contains": [
+      "esc to cancel"
+     ],
      "state": "blocked",
      "tail": 7,
      "wait": "approval"
@@ -678,6 +712,9 @@
       "Escape"
      ],
      "id": "file-creation-selected",
+     "last_line_contains": [
+      "esc to cancel"
+     ],
      "state": "blocked",
      "tail": 8,
      "wait": "approval"
@@ -694,6 +731,9 @@
      ],
      "deny_keys": [],
      "id": "file-creation",
+     "last_line_contains": [
+      "esc to cancel"
+     ],
      "state": "blocked",
      "tail": 8,
      "wait": "approval"
@@ -714,6 +754,9 @@
       "Escape"
      ],
      "id": "file-read-selected",
+     "last_line_contains": [
+      "esc to cancel"
+     ],
      "state": "blocked",
      "tail": 8,
      "wait": "approval"
@@ -730,6 +773,9 @@
      ],
      "deny_keys": [],
      "id": "file-read",
+     "last_line_contains": [
+      "esc to cancel"
+     ],
      "state": "blocked",
      "tail": 8,
      "wait": "approval"
@@ -847,6 +893,9 @@
     "chat"
    ],
    "default_permission": null,
+   "drop_rules": [
+    "*"
+   ],
    "effort_args": [],
    "efforts": [],
    "hide_presets": false,
@@ -1638,6 +1687,30 @@
      "state": "blocked",
      "tail": 9,
      "wait": "approval"
+    },
+    {
+     "approve_keys": [],
+     "background_row": {
+      "after": " shell · ↓ to manage",
+      "alternate_after": [
+       " shell · ← for agents · ↓ to manage",
+       " shells · ↓ to manage",
+       " shells · ← for agents · ↓ to manage"
+      ],
+      "before": "",
+      "offset": 0
+     },
+     "confidence": "medium",
+     "contains": [
+      "❯",
+      "────────",
+      "↓ to manage"
+     ],
+     "deny_keys": [],
+     "id": "background-shell",
+     "state": "idle",
+     "tail": 6,
+     "wait": "background"
     },
     {
      "approve_keys": [],
@@ -2834,6 +2907,9 @@
     "borders": [
      "│"
     ],
+    "failure": {
+     "plain_before": "Hooks Stop"
+    },
     "marks": [
      ">"
     ],
@@ -2848,6 +2924,7 @@
        "╰",
        "╯"
       ],
+      "faint_hint": true,
       "rows": 1,
       "side": "│"
      },
@@ -3053,6 +3130,18 @@
      "deny_keys": [],
      "id": "composer-idle",
      "state": "idle",
+     "tail": 5
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "unable to reach the server",
+      "internet connection may be offline"
+     ],
+     "deny_keys": [],
+     "id": "offline-request",
+     "state": "failed",
      "tail": 5
     }
    ],
@@ -4424,6 +4513,9 @@
       "Escape"
      ],
      "id": "permission",
+     "last_line": [
+      "┃"
+     ],
      "selected": "allow once",
      "state": "blocked",
      "tail": 16,

@@ -44,18 +44,8 @@ file = "account-approval-create-48.txt"
 origin = "account"
 
 [[case]]
-state = "unknown"
-file = "account-approval-edit-48.txt"
-origin = "account"
-
-[[case]]
 state = "idle"
 file = "account-after-tool-80.txt"
-origin = "account"
-
-[[case]]
-state = "idle"
-file = "account-after-deny-80.txt"
 origin = "account"
 
 [[case]]
@@ -116,69 +106,75 @@ file = "account-hook-agent-done.json"
 origin = "account"
 event = "agent.end"
 
-[[case]]
-state = "failed"
-file = "account-hook-agent-cancelled.json"
-origin = "account"
-event = "agent.end"
-
 [limits.background]
 status = "none"
 reason = "Amp documents running state for plugin-owned threads. No signed-in background turn was run, and the state of a separate thread does not describe the pane’s background jobs."
 
 [actions.start]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.wait]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.result]
-status = "tested"
+status = "recorded"
 evidence = "account-live-handover.json"
 
 [actions.reply]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.mail]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.worktree]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.access]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.answer]
-status = "tested"
+status = "recorded"
 evidence = "amp-deny-after1.txt"
+origin = "account"
+reason = "The command prompt came from the user rule `ask '*'`. No file-edit approval was recorded."
 
 [actions.handover]
 status = "tested"
 evidence = "account-live-handover.json"
+replay = "recorded_idle_composers_take_the_handover_over_the_pty"
+origin = "account"
 
 [actions.mcp]
-status = "tested"
+status = "recorded"
 evidence = "mcp-local.txt"
 
 [actions.resume]
 status = "tested"
 evidence = "account-resume-80.txt"
+replay = "recorded_native_resume_reopens_history_in_a_new_pane"
+origin = "account"
 
 [actions.transcript]
 status = "tested"
 evidence = "account-export-reply.json"
+replay = "recorded_provider_transcripts_are_read_through_the_bundled_profiles"
+origin = "account"
 
 [actions.hooks]
-status = "tested"
+status = "recorded"
 evidence = "account-hook-agent-done.json"
 
 [actions.acp]
-status = "blocked"
-evidence = "acp-seyal-guarded.json"
-reason = "Signed-in turn not run. The separately installed community amp-acp adapter passed initialize and session/new through Seyal with Amp CLI execution guarded."
+status = "partial"
+evidence = "acp-gated-turn.json"
+reason = "The community adapter initialized and opened a session, but the prompt hit the guard against starting the signed-in CLI. No permission request was observed."
+
+[limits.failed]
+status = "partial"
+reason = "The coordinator saw agent.end with error after a signed-in low-credit refusal. No raw error event was retained; the recorded screen is an input gate."

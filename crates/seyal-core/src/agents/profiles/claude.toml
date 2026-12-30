@@ -165,8 +165,6 @@ state = "working"
 tail = 3
 contains = ["esc to interrupt"]
 
-# The input box: a mark line between two rules, with a footer that changes with its mode. Work and
-# blocks outrank this rule (recorded screen, tests/fixtures/agents/claude).
 [[detect.rules]]
 id = "api-error"
 state = "failed"
@@ -180,6 +178,15 @@ wait = "approval"
 tail = 9
 contains = ["do you want to proceed?", "1. yes", "yes, and always allow access to", "from this project", "3. no", "tab to amend · esc to cancel"]
 
+[[detect.rules]]
+id = "background-shell"
+state = "idle"
+wait = "background"
+background_row = { offset = 0, before = "", after = " shell · ↓ to manage", alternate_after = [" shell · ← for agents · ↓ to manage", " shells · ↓ to manage", " shells · ← for agents · ↓ to manage"] }
+tail = 6
+contains = ["❯", "────────", "↓ to manage"]
+
+# The input box is a mark line between two rules, with a footer that changes with its mode.
 [[detect.rules]]
 id = "composer-idle"
 state = "idle"

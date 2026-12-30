@@ -106,59 +106,67 @@ file = "0.180.0-input-api-key.txt"
 origin = "no-account"
 
 [actions.start]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.resume]
 status = "tested"
 evidence = "0.180.0-resume-verified.txt"
+replay = "recorded_native_resume_reopens_history_in_a_new_pane"
+origin = "stub-model"
 
 [actions.wait]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.answer]
-status = "tested"
+status = "recorded"
 evidence = "0.180.0-answer-approved.txt"
 
 [actions.handover]
 status = "tested"
-evidence = "0.180.0-handover-idle.txt"
+evidence = "0.180.0-narrow-idle.txt"
+replay = "recorded_idle_composers_take_the_handover_over_the_pty"
+origin = "account"
 
 [actions.result]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.reply]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.transcript]
 status = "tested"
-evidence = "transcript-observation.txt"
+evidence = "0.180.0-transcript.jsonl.txt"
+replay = "recorded_provider_transcripts_are_read_through_the_bundled_profiles"
+origin = "stub-model"
 
 [actions.acp]
 status = "tested"
-evidence = "acp/acp-initialize.jsonl"
+evidence = "acp-permission-turn.json"
+replay = "recorded_acp_permission_turns_replay_through_seyal"
+origin = "stub-model"
 
 [actions.hooks]
-status = "tested"
+status = "recorded"
 evidence = "0.180.0-private-hooks.json"
 
 [actions.mcp]
-status = "tested"
+status = "recorded"
 evidence = "0.180.0-mcp.txt"
 
 [actions.mail]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.worktree]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.access]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 # Issue 832 recordings.

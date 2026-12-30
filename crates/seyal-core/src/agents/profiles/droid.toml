@@ -101,6 +101,16 @@ separators = ["─"]
 corners = ["╭", "╮", "╰", "╯"]
 side = "│"
 rows = 1
+faint_hint = true
+
+[[detect.rules]]
+id = "offline-request"
+state = "failed"
+tail = 5
+contains = ["unable to reach the server", "internet connection may be offline"]
+
+[input.failure]
+plain_before = "Hooks Stop"
 
 [launch]
 command = ["droid"]

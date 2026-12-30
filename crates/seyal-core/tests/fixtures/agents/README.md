@@ -7,9 +7,9 @@ format 1 (JSON Lines: a header, numbered events, a footer), written by `scripts/
 `acp-initialize.jsonl` and `acp-no-account.jsonl` are raw ACP wire exchanges. The
 turn replay test omits those files because they have no recorder envelope.
 
-## What is here today
+## Scenario replay envelopes
 
-Only **synthetic** recordings, named `synthetic-<scenario>.jsonl`. A person wrote them by hand from
+The current scenario envelopes are **synthetic** recordings, named `synthetic-<scenario>.jsonl`. A person wrote them by hand from
 the hook-to-state mapping in `src/agents/manifest.rs`; no agent ran. They prove the replay driver and
 the mapping agree, **not** how a real agent behaves. They are never live evidence, and the test
 reports `live recordings replayed: 0` while only synthetic files exist. In particular the approval
@@ -58,9 +58,18 @@ status = "none"                  # partial | blocked (could not be recorded) | n
 reason = "The program reports no background tasks"
 
 [actions.resume]                 # every orchestration action needs one
-status = "tested"                # tested | partial | blocked | none
-evidence = "agent_launch::a_test_name"   # a test, or a fixture in this folder; otherwise `reason`
+status = "tested"                # tested | recorded | stand-in | partial | blocked | none
+evidence = "resume-screen.txt"   # exact fixture consumed by the named, non-ignored test
+replay = "recorded_native_resume_reopens_history_in_a_new_pane"
+origin = "stub-model"            # account | stub-model | no-account
 ```
+
+Use `recorded` when no named replay test exercises the action from that fixture. Use `stand-in`
+for actions exercised only by the named cross-kind shell test, and give a reason for partial or
+unavailable actions. Native ACP permission-turn fixtures project masked actual wire messages.
+The replay feeds those messages through Seyal's ACP driver without calling a provider or running
+the captured tool command. Resume replays use a local stand-in to present the recorded history;
+transcript replays pass the provider's recorded output to the bundled reader.
 
 A recording comes from the real program. `stub-model` means the program was real and its model was a local
 stand-in; hand-written screens or payloads are never a case. Mask names, paths, account details and tokens.

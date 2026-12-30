@@ -392,59 +392,67 @@ file = "832-fetch-long-48.txt"
 origin = "stub-model"
 
 [actions.start]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.resume]
 status = "tested"
-evidence = "resume.txt"
+evidence = "review-resumed.txt"
+replay = "recorded_native_resume_reopens_history_in_a_new_pane"
+origin = "stub-model"
 
 [actions.wait]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.answer]
-status = "tested"
+status = "recorded"
 evidence = "832-live-answer.json"
 
 [actions.handover]
 status = "tested"
 evidence = "handover.txt"
+replay = "recorded_idle_composers_take_the_handover_over_the_pty"
+origin = "stub-model"
 
 [actions.result]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.reply]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.transcript]
 status = "tested"
-evidence = "transcript-read.json"
+evidence = "transcript-excerpt.json"
+replay = "recorded_provider_transcripts_are_read_through_the_bundled_profiles"
+origin = "stub-model"
 
 [actions.acp]
 status = "tested"
-evidence = "acp-initialize.jsonl"
+evidence = "acp-permission-turn.json"
+replay = "recorded_acp_permission_turns_replay_through_seyal"
+origin = "stub-model"
 
 [actions.hooks]
-status = "tested"
+status = "recorded"
 evidence = "after-agent.json"
 
 [actions.mcp]
-status = "tested"
+status = "recorded"
 evidence = "mcp.txt"
 
 [actions.mail]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.worktree]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.access]
-status = "tested"
+status = "stand-in"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [[case]]

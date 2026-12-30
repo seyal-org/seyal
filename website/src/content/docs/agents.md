@@ -25,7 +25,7 @@ When one agent is ready for a second opinion, [hand off a review](/agents/coordi
 | --- | --- |
 | Built-in screen rules | Claude Code, Codex, Gemini CLI, GitHub Copilot CLI and OpenCode |
 | Built-in launch commands | Amp, Claude Code, Codex, Droid, Gemini CLI, GitHub Copilot CLI, [IBM Bob Shell](/agents/integrations/#ibm-bob-shell), OpenCode and Pi |
-| Optional hooks | Claude Code, Codex and IBM Bob Shell |
+| Optional hooks | See [hook install commands and files](/agents/integrations/#install-lifecycle-hooks) for the supported profiles. |
 | Automatic MCP registration | Claude Code and Codex |
 
 **Not in release 0.0.1-beta.6.** Development profiles also include Antigravity CLI (`agy`). The [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) lists recorded screen recognition, hooks, MCP registration, and other capabilities per kind.

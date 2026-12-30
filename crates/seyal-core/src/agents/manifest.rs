@@ -56,6 +56,9 @@ pub struct Rule {
     /// The last non-blank line of the tail, trimmed, equals one of these (lower-case compare).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub last_line: Vec<String>,
+    /// The last nonblank row contains one of these fragments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_line_contains: Vec<String>,
     #[serde(default = "tail_default")]
     pub tail: usize,
     #[serde(default = "conf_default")]
@@ -130,6 +133,11 @@ impl Rule {
             && let Some(fields) = j.as_array_mut()
         {
             fields.push(serde_json::json!({"selected": selected, "rows": self.selected_rows}));
+        }
+        if !self.last_line_contains.is_empty()
+            && let Some(fields) = j.as_array_mut()
+        {
+            fields.push(serde_json::json!({"last_line_contains": self.last_line_contains}));
         }
         sha_hex(&[&j.to_string()])[..16].to_string()
     }
@@ -877,6 +885,8 @@ impl Manifest {
                 }
                 if rule.last_line.len() > MAX_LAST_LINE
                     || rule.last_line.iter().any(|l| l.is_empty() || l.trim() != l)
+                    || rule.last_line_contains.len() > MAX_LAST_LINE
+                    || rule.last_line_contains.iter().any(|l| l.is_empty() || l.trim() != l)
                 {
                     return Err(format!(
                         "{k}/{}: last_line takes up to {MAX_LAST_LINE} trimmed, non-empty lines",
@@ -890,6 +900,7 @@ impl Manifest {
                     .contains
                     .iter()
                     .chain(&rule.last_line)
+                    .chain(&rule.last_line_contains)
                     .chain(&rule.approve_keys)
                     .chain(&rule.deny_keys)
                 {
@@ -1142,6 +1153,7 @@ fn answers_differ(before: &Manifest, after: &Manifest, kind: &str) -> bool {
             r.state == new.state
                 && r.contains == new.contains
                 && r.last_line == new.last_line
+                && r.last_line_contains == new.last_line_contains
                 && r.tail == new.tail
                 && r.selected == new.selected
                 && r.selected_rows == new.selected_rows
@@ -1177,7 +1189,15 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
             }
             // Fewer marks or borders, or a new placeholder, hides a person's draft from the guard.
             let (was, now) = (before.input_for(kind), after.input_for(kind));
-            if was.marks.iter().any(|m| !now.marks.contains(m))
+            let boxed = |profile: &InputProfile| {
+                profile.rendered_cursor.as_ref()?.boxed.as_ref()
+                    .map(|frame| (frame.faint_hint, frame.resting_rail_fill))
+            };
+            let (old_hint, old_fill) = boxed(&was).unwrap_or_default();
+            let (new_hint, new_fill) = boxed(&now).unwrap_or_default();
+            if (new_hint && !old_hint) || new_fill < old_fill
+                || (was.working_frame.is_some() && was.working_frame != now.working_frame)
+                || was.marks.iter().any(|m| !now.marks.contains(m))
                 || was.borders.iter().any(|b| !now.borders.contains(b))
                 || (now.styled.is_some() && now.styled != was.styled)
                 || (now.painted_suggestion.is_some()
@@ -1201,6 +1221,7 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
                         old.id == new.id
                             && old.contains == new.contains
                             && old.last_line == new.last_line
+                            && old.last_line_contains == new.last_line_contains
                             && old.tail == new.tail
                     })
                 })
@@ -1528,6 +1549,10 @@ fn rule_hits(rule: &Rule, tail: (&str, &str, &str), last: Option<&str>) -> bool 
         joined.contains(&c) || glued.contains(&w) || spaced.contains(&w)
     }) && (rule.last_line.is_empty()
         || last.is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())))
+        && (rule.last_line_contains.is_empty()
+            || last.is_some_and(|line| {
+                rule.last_line_contains.iter().any(|part| line.contains(&part.to_lowercase()))
+            }))
 }
 
 /// `text` with each run of whitespace made one space: spaces inside a row stay, so a marker

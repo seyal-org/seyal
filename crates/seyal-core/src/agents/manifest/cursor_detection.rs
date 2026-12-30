@@ -89,7 +89,8 @@ impl Loaded {
                         rule.contains
                             .iter()
                             .any(|c| low[i].contains(&c.to_lowercase()))
-                            || (!rule.last_line.is_empty() && Some(i) == last_at)
+                            || ((!rule.last_line.is_empty() || !rule.last_line_contains.is_empty())
+                                && Some(i) == last_at)
                     })
                     .collect();
                 for c in &rule.contains {
@@ -189,6 +190,10 @@ impl Loaded {
             return unknown();
         }
         let profile = self.manifest.input_for(kind);
+        let working = || Detection { state: "working", scope: "composer", ..unknown() };
+        if working_frame(screen, &profile, last_content) {
+            return working();
+        }
         let idle_at = |detected: Detection, row: Option<usize>| {
             let allowed = |rule: &Rule| {
                 rule.background_row.as_ref().is_none_or(|spec| {
@@ -202,6 +207,9 @@ impl Loaded {
             }
         };
         if let Some(editor) = super::input::rendered_composer(screen, &profile) {
+            if editor.working {
+                return working();
+            }
             let mut detected = idle_at(detected, Some(editor.upper_separator + 1));
             if detected.state != "idle" || editor.draft.0 != Draft::Absent {
                 return unknown();
@@ -364,7 +372,18 @@ impl Loaded {
         {
             return None;
         }
-        let banner = error_banner(screen, above, layout, lookback)?;
+        let banner = error_banner(screen, above, layout, lookback).or_else(|| {
+            let marker = layout?.plain_before.as_ref()?;
+            let hook = (above.saturating_sub(8)..above)
+                .rfind(|&row| row_text(&screen.rows[row]).trim() == marker)?;
+            let end = (hook.saturating_sub(3)..hook)
+                .rfind(|&row| row_has_content(&screen.rows[row]))?;
+            let first = (end.saturating_sub(2)..=end).rfind(|&row| {
+                screen.rows[row].iter().find(|cell| !cell.text.trim().is_empty())
+                    .is_some_and(|cell| cell.text == "●" && cell.flags == seyal_protocol::screen::BOLD)
+            })?;
+            Some(screen.rows[first..=end].iter().map(row_text).collect::<Vec<_>>().join("\n"))
+        })?;
         let failure = self.detect_states(kind, &banner, &["failed"]);
         failure.rule.as_ref()?;
         Some(Detection {
@@ -372,6 +391,20 @@ impl Loaded {
             ..failure
         })
     }
+}
+
+fn working_frame(screen: &Screen, profile: &super::InputProfile, footer: usize) -> bool {
+    let Some(frame) = &profile.working_frame else { return false };
+    let Some(upper) = footer.checked_sub(3) else { return false };
+    row_text(&screen.rows[footer]).trim_start().starts_with(&frame.footer)
+        && super::input::full_separator(screen, upper, &frame.separator)
+        && super::input::full_separator(screen, footer - 1, &frame.separator)
+        && profile.marks.iter().any(|mark| {
+            row_text(&screen.rows[footer - 2]).trim_start().starts_with(mark)
+        })
+        && (upper.saturating_sub(2)..upper).any(|row| {
+            row_text(&screen.rows[row]).trim_start().starts_with(|ch| matches!(ch, '\u{2801}'..='\u{28ff}'))
+        })
 }
 
 /// Hash the complete verified block, including status labels, styles and geometry.

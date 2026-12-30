@@ -706,20 +706,96 @@ fn has_word(text: &str, name: &str) -> bool {
     })
 }
 
+// Find the end of a test block without counting braces inside strings or comments.
+fn test_block_end(text: &str) -> Option<usize> {
+    static TOKENS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r###"(?s)\b(?:br|cr|r)#*"|//[^\n]*|/\*|"(?:\\.|[^"\\])*"|'(?:\\(?:u\{[\da-fA-F_]+\}|x[\da-fA-F]{2}|.)|[^'\\\r\n])'|[{}]"###,
+        )
+        .unwrap()
+    });
+    let mut depth = 1;
+    let mut cursor = 0;
+    while let Some(token) = TOKENS.find_at(text, cursor) {
+        cursor = token.end();
+        match token.as_str() {
+            "{" => depth += 1,
+            "}" => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(token.end());
+                }
+            }
+            "/*" => {
+                let rest = &text[token.end()..];
+                let mut nesting = 1;
+                let mut offset = 0;
+                while nesting > 0 {
+                    let next = rest[offset..].find(['/', '*'])? + offset;
+                    let end = next + 2;
+                    match rest.get(next..end) {
+                        Some("/*") => nesting += 1,
+                        Some("*/") => nesting -= 1,
+                        _ => {
+                            offset = next + 1;
+                            continue;
+                        }
+                    }
+                    offset = end;
+                }
+                cursor = token.end() + offset;
+            }
+            raw if raw.starts_with(['b', 'c', 'r']) => {
+                let hashes = raw.bytes().filter(|&b| b == b'#').count();
+                let end_marker = format!("\"{}", "#".repeat(hashes));
+                let end = text[token.end()..].find(&end_marker)? + token.end() + end_marker.len();
+                cursor = end;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn without_test_items(text: &str) -> String {
+    static TEST_ITEM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?m)^[ \t]*#\[(?:cfg\((?:test|all\(\s*test\s*,[^\n]*?\))\)|test)\]\s*",
+            r"(?:#\[[^\]\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?",
+            r"(?:mod\s+\w+\s*|(?:async\s+)?fn\s+\w+[^;{]*)([;{])",
+        ))
+        .unwrap()
+    });
+    let mut output = String::new();
+    let mut offset = 0;
+    for item in TEST_ITEM.captures_iter(text) {
+        let found = item.get(0).unwrap();
+        if found.start() < offset {
+            continue;
+        }
+        let end = if &item[1] == "{" {
+            let Some(len) = test_block_end(&text[found.end()..]) else {
+                continue;
+            };
+            found.end() + len
+        } else {
+            found.end()
+        };
+        output.push_str(&text[offset..found.start()]);
+        // Separate surviving tokens even when a production item shares the closing brace's row.
+        output.push('\n');
+        offset = end;
+    }
+    output.push_str(&text[offset..]);
+    output
+}
+
 /// Non-test lines of `text` that name a bundled agent kind, comments and the bundled profile list
 /// excluded: the audit of ADR-0006's "no kind name in Rust". A name of up to three letters (amp,
 /// pi, bob) is also an ordinary word, so only the inside of a string literal counts for it.
 fn kind_name_lines(text: &str, names: &[String]) -> usize {
-    let lines: Vec<&str> = text.lines().collect();
-    let cut = (0..lines.len())
-        .find(|&i| {
-            lines[i].starts_with("#[cfg(")
-                && lines[i].contains("test")
-                && lines.get(i + 1).is_some_and(|n| n.starts_with("mod "))
-        })
-        .unwrap_or(lines.len());
-    lines[..cut]
-        .iter()
+    without_test_items(text)
+        .lines()
         .filter(|l| {
             if l.trim_start().starts_with("//") || l.contains("include_str!") {
                 return false;
@@ -760,7 +836,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// No shipped Rust (Core or Term) names a bundled agent kind: kind data belongs in a profile (or
+/// No shipped Rust in any crate names a bundled agent kind: kind data belongs in a profile (or
 /// a data file such as Term's `process_icons.txt`). The names come from the bundled profiles, so a
 /// new kind is covered the day its file is added.
 #[test]
@@ -773,8 +849,18 @@ fn agent_kind_names_do_not_appear_in_shipped_rust() {
         );
     }
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for krate in ["seyal-core", "seyal-term"] {
-        let src = crates.join(krate).join("src");
+    let mut sources: Vec<_> = std::fs::read_dir(&crates)
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("src"))
+        .filter(|path| path.is_dir())
+        .collect();
+    sources.sort();
+    assert!(
+        !sources.is_empty(),
+        "no crate sources under {}",
+        crates.display()
+    );
+    for src in sources {
         let mut files = vec![];
         rust_files(&src, &mut files);
         assert!(!files.is_empty(), "no sources under {}", src.display());
@@ -806,6 +892,26 @@ fn agent_kind_names_do_not_appear_in_shipped_rust() {
         "an entity is the word amp"
     );
     assert_eq!(probe("// claude\nlet claudette = 1;\n"), 0);
+    assert_eq!(
+        probe("#[cfg(test)]\nmod fixture;\nconst KIND: &str = \"claude\";\n"),
+        1,
+    );
+    assert_eq!(
+        probe(concat!(
+            "#[cfg(test)]\n#[path = \"tests.rs\"]\n",
+            "mod fixture { const SAMPLE: &str = r#\"claude }\"#; /* { */ }\n",
+            "const KIND: &str = \"codex\";\n",
+            "#[test]\nfn helper() { assert_eq!(\"pi\", \"pi\"); }\n",
+        )),
+        1,
+    );
+    assert_eq!(
+        probe(concat!(
+            "#[cfg(all(test, unix))]\nmod fixture { const ID: &str = \"claude\"; }\n",
+            "#[cfg(any(test, unix))]\nmod production { const ID: &str = \"codex\"; }\n",
+        )),
+        1,
+    );
 }
 
 /// Every `.toml` in the profile directory is a bundled kind, and nothing else is: the list is

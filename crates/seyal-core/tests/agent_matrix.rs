@@ -10,6 +10,14 @@ mod common;
 )]
 #[path = "common/recorded_cells.rs"]
 mod recorded_cells;
+#[path = "agent_matrix/replay_acp.rs"]
+mod replay_acp;
+#[path = "agent_matrix/replay_actions.rs"]
+mod replay_actions;
+#[path = "agent_matrix/replay_handover.rs"]
+mod replay_handover;
+#[path = "agent_matrix/replay_transcript.rs"]
+mod replay_transcript;
 
 use std::{
     collections::BTreeMap,
@@ -103,10 +111,12 @@ struct Limit {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Action {
-    /// `tested`, `partial`, `blocked` or `none`.
+    /// `tested`, `recorded`, `stand-in`, `partial`, `blocked` or `none`.
     status: String,
-    /// For `tested`: a fixture in this folder, or `<test binary>::<test name>`.
+    /// A fixture in this folder or the named shell stand-in test.
     evidence: Option<String>,
+    replay: Option<String>,
+    origin: Option<String>,
     reason: Option<String>,
 }
 
@@ -560,10 +570,239 @@ fn every_recorded_case_requires_current_error_colors_and_an_empty_composer() {
     }
 }
 
+#[test]
+fn review_c1_a_dialog_in_history_cannot_arm_an_empty_composer() {
+    let manifest = Store::default().active;
+    let mut checked = 0;
+    let mut failures = vec![];
+    for kind in kinds() {
+        let cases = load(&kind).unwrap();
+        let read = |case: &Case| {
+            let path = dir(&kind).join(&case.file);
+            let body = std::fs::read_to_string(path).unwrap();
+            if case.file.ends_with(".cells.json") {
+                serde_json::from_str::<recorded_cells::RecordedCells>(&body)
+                    .unwrap()
+                    .text()
+            } else {
+                body
+            }
+        };
+        let approval = cases
+            .cases
+            .iter()
+            .find(|c| c.state == "approval" && c.event.is_none());
+        let idle = cases
+            .cases
+            .iter()
+            .filter(|c| c.state == "idle" && c.event.is_none())
+            .map(read)
+            .find(|text| manifest.detect(&kind, text).state == "idle");
+        let (approval, idle) = if let Some(approval) = approval.map(read) {
+            (approval, idle.unwrap())
+        } else {
+            // Before sign-in this kind has no native composer or approval dialog. Exercise
+            // inherited matchers with another provider's captured dialog and its own sign-in.
+            assert!(idle.is_none());
+            let sample = kinds()
+                .into_iter()
+                .find_map(|other| {
+                    load(&other)?
+                        .cases
+                        .into_iter()
+                        .find(|case| {
+                            case.state == "approval"
+                                && case.event.is_none()
+                                && case.file.ends_with(".txt")
+                        })
+                        .map(|case| std::fs::read_to_string(dir(&other).join(case.file)).unwrap())
+                })
+                .unwrap();
+            let gate = cases
+                .cases
+                .iter()
+                .find(|c| c.state == "input" && c.event.is_none())
+                .unwrap();
+            (sample, read(gate))
+        };
+        for cols in [48, 80, 120] {
+            let wrapped = |text: &str| {
+                text.lines()
+                    .flat_map(|line| {
+                        let cells: Vec<_> = line.chars().collect();
+                        if cells.is_empty() {
+                            return vec![String::new()];
+                        }
+                        cells
+                            .chunks(cols)
+                            .map(|chunk| chunk.iter().collect())
+                            .collect()
+                    })
+                    .collect::<Vec<String>>()
+                    .join("\n")
+            };
+            let rows: Vec<_> = idle.trim_end_matches('\n').lines().rev().take(6).collect();
+            let footer = rows.into_iter().rev().collect::<Vec<_>>().join("\n");
+            let quoted = format!("{}\n{}", wrapped(approval.trim_end()), wrapped(&footer));
+            let screen = Screen {
+                cols: cols as u16,
+                rows: quoted
+                    .lines()
+                    .map(|line| {
+                        line.chars()
+                            .map(|ch| Cell {
+                                text: ch.to_string(),
+                                ..Cell::default()
+                            })
+                            .chain(std::iter::repeat_with(Cell::default))
+                            .take(cols)
+                            .collect()
+                    })
+                    .collect(),
+                ..Screen::default()
+            };
+            for found in [
+                manifest.detect(&kind, &quoted),
+                manifest.detect_live(&kind, &screen),
+            ] {
+                if found.rule.as_ref().is_some_and(|r| {
+                    r.state == "blocked" && matches!(r.wait, Some(HookWait::Approval) | None)
+                }) {
+                    failures.push((kind.clone(), cols, found.rule.unwrap().id));
+                }
+            }
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 10);
+    assert!(failures.is_empty(), "quoted approvals {failures:?}");
+}
+
+#[test]
+fn review_live_composer_and_spinner_cases() {
+    let manifest = Store::default().active;
+    for kind in kinds() {
+        for (file, state) in [
+            ("spinner-loading.cells.json", "working"),
+            ("spinner-command.cells.json", "working"),
+            ("spinner-model.cells.json", "working"),
+            ("spinner-ended.cells.json", "idle"),
+            ("boxed-rotating-hint.cells.json", "idle"),
+            ("account-off-failed-80.cells.json", "failed"),
+        ] {
+            if !load(&kind)
+                .unwrap()
+                .cases
+                .iter()
+                .any(|case| case.file == file && case.styled)
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(dir(&kind).join(file)).unwrap();
+            let screen = styled_screen(&text);
+            assert_eq!(manifest.detect_live(&kind, &screen).state, state, "{file}");
+            if file == "boxed-rotating-hint.cells.json" {
+                assert_eq!(manifest.draft(&kind, &screen), Draft::Absent);
+                let mut typed = screen.clone();
+                let row = typed
+                    .rows
+                    .iter_mut()
+                    .find(|row| {
+                        row.first().is_some_and(|cell| cell.text == "│") && row[2].text == ">"
+                    })
+                    .unwrap();
+                for cell in &mut row[4..] {
+                    cell.flags &= !seyal_protocol::screen::FAINT;
+                }
+                assert_eq!(manifest.draft(&kind, &typed), Draft::Present);
+            }
+        }
+    }
+}
+
+#[test]
+fn review_r5_an_unrecognized_box_status_is_working() {
+    let manifest = Store::default().active;
+    let kind = kind_with_painted_fixture(&manifest, "animated-welcome-idle-80.cells.json", false);
+    let path = dir(&kind).join("animated-welcome-idle-80.cells.json");
+    let mut screen = styled_screen(&std::fs::read_to_string(path).unwrap());
+    assert_eq!(manifest.detect_live(&kind, &screen).state, "idle");
+    let lower = screen
+        .rows
+        .iter_mut()
+        .rev()
+        .find(|row| row.first().is_some_and(|c| c.text == "╰"))
+        .unwrap();
+    for (cell, ch) in lower[2..].iter_mut().zip(" Preparing changes ─".chars()) {
+        cell.text = ch.to_string();
+    }
+    assert_eq!(manifest.detect_live(&kind, &screen).state, "working");
+}
+
+#[test]
+fn review_c6_a_recorded_shell_footer_reports_background_without_a_hook() {
+    let manifest = Store::default().active;
+    for kind in kinds() {
+        let Ok(text) = std::fs::read_to_string(dir(&kind).join("2.1.352-background-screen.txt"))
+        else {
+            continue;
+        };
+        let found = manifest.detect(&kind, &text);
+        assert_eq!(
+            found.rule.and_then(|rule| rule.wait),
+            Some(HookWait::Background)
+        );
+        return;
+    }
+    panic!("missing recorded shell footer");
+}
+
+#[test]
+fn review_c7_cancellation_is_idle() {
+    let manifest = Store::default().active;
+    for kind in kinds() {
+        let Ok(text) =
+            std::fs::read_to_string(dir(&kind).join("account-hook-agent-cancelled.json"))
+        else {
+            continue;
+        };
+        let profile = manifest.kind(&kind).unwrap().hooks.as_ref().unwrap();
+        let mapped =
+            map_event(profile, "agent.end", &serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(mapped.state).unwrap(), "idle");
+        return;
+    }
+    panic!("missing recorded cancellation");
+}
+
+#[test]
+fn review_c2_a_file_alone_never_earns_the_tested_mark() {
+    assert!(matrix().contains("recorded, not replayed"));
+}
+
+#[test]
+fn review_c4_the_default_launch_preset_does_not_auto_approve_edits() {
+    let manifest = Store::default().active;
+    let kind = kinds()
+        .into_iter()
+        .find(|kind| dir(kind).join("spinner-model.cells.json").is_file())
+        .unwrap();
+    let profile = manifest.kind(&kind).unwrap();
+    assert_eq!(profile.default_permission.as_deref(), Some("plan"));
+    assert!(
+        profile
+            .permissions
+            .iter()
+            .any(|preset| preset.name == "default" && preset.weakens)
+    );
+}
+
 /// One table cell and, unless it is fully supported, the note under the table.
 fn cell(status: &str) -> &'static str {
     match status {
         "tested" => "✔",
+        "recorded" => "◇",
+        "stand-in" => "S",
         "partial" => "◐",
         "blocked" | "none" => "✖",
         s => panic!("status {s}"),
@@ -573,8 +812,9 @@ fn cell(status: &str) -> &'static str {
 fn matrix() -> String {
     let mut out = String::from(
         "# Agent support matrix\n\n<!-- Generated by crates/seyal-core/tests/agent_matrix.rs. Do not edit. -->\n\n\
-         ✔ tested with a recording of the real program or a named test. ◐ partial. ✖ not supported or not \
-         verified. Every ◐ and ✖ has its reason below.\n",
+         ✔ tested by replay. ◇ recorded, not replayed. S tested using a shell stand-in program. \
+         ◐ partial. ✖ unsupported or unverified. For replayed fixtures, A marks a signed-in account, \
+         M a real program with a stand-in model, and N a real program before sign-in.\n",
     );
     let all: Vec<(String, Cases)> = kinds()
         .into_iter()
@@ -590,40 +830,105 @@ fn matrix() -> String {
         for (kind, c) in &all {
             let mut row = format!("| {kind} |");
             for col in columns {
-                let (status, reason) = if title == "States" {
+                let (status, reason, origin) = if title == "States" {
                     match c.limits.get(*col) {
                         Some(l) => {
                             assert_ne!(l.status, "tested", "{kind} {col}: a limit is not support");
-                            (l.status.as_str(), Some(l.reason.clone()))
+                            (l.status.as_str(), Some(l.reason.clone()), String::new())
                         }
                         None => {
                             assert!(
                                 c.cases.iter().any(|x| x.state == *col),
                                 "{kind}: `{col}` has neither a recorded case nor a limit"
                             );
-                            ("tested", None)
+                            let origins = c
+                                .cases
+                                .iter()
+                                .filter(|case| case.state == *col)
+                                .map(|case| origin_mark(&case.origin))
+                                .collect::<std::collections::BTreeSet<_>>();
+                            (
+                                "tested",
+                                None,
+                                origins.into_iter().collect::<Vec<_>>().join("/"),
+                            )
                         }
                     }
                 } else {
                     let a = (c.actions.get(*col))
                         .unwrap_or_else(|| panic!("{kind}: no [actions.{col}]"));
-                    if a.status == "tested" {
-                        let e = a.evidence.as_deref().unwrap_or("");
-                        assert!(evidence_exists(kind, e), "{kind} {col}: no evidence `{e}`");
-                    } else {
-                        assert!(a.reason.is_some(), "{kind} {col}: needs a reason");
+                    let evidence = a.evidence.as_deref().unwrap_or("");
+                    match a.status.as_str() {
+                        "tested" => {
+                            let replay = a
+                                .replay
+                                .as_deref()
+                                .expect("tested action needs a replay test");
+                            let (expected_test, source) = replay_suite(col);
+                            assert_eq!(replay, expected_test, "{kind} {col}");
+                            let signature = format!("fn {replay}() {{");
+                            assert!(
+                                source
+                                    .lines()
+                                    .zip(source.lines().skip(1))
+                                    .any(|(attribute, declaration)| attribute == "#[test]"
+                                        && declaration == signature),
+                                "{replay} must be a named, non-ignored test"
+                            );
+                            assert!(
+                                action_replays(replay)
+                                    .iter()
+                                    .any(|(k, file)| k == kind && *file == evidence),
+                                "{kind} {col}: {replay} does not read {evidence}"
+                            );
+                            assert!(dir(kind).join(evidence).is_file());
+                        }
+                        "recorded" => {
+                            assert!(dir(kind).join(evidence).is_file() && !evidence.is_empty())
+                        }
+                        "stand-in" => assert_eq!(evidence, STAND_IN_TEST),
+                        _ => assert!(a.reason.is_some(), "{kind} {col}: needs a reason"),
                     }
-                    (a.status.as_str(), a.reason.clone())
+                    let reason = match a.status.as_str() {
+                        "tested" => {
+                            let mut note =
+                                format!("`{}` replays `{evidence}`.", a.replay.as_deref().unwrap());
+                            if let Some(reason) = &a.reason {
+                                note.push(' ');
+                                note.push_str(reason);
+                            }
+                            Some(note)
+                        }
+                        "recorded" => Some(match &a.reason {
+                            Some(reason) => format!("`{evidence}`. {reason}"),
+                            None => format!("`{evidence}`."),
+                        }),
+                        _ => a.reason.clone(),
+                    };
+                    let origin = a.origin.as_deref().map(origin_mark).unwrap_or("");
+                    if a.status == "tested" {
+                        assert!(
+                            !origin.is_empty(),
+                            "{kind} {col}: a replay needs its origin"
+                        );
+                    }
+                    (a.status.as_str(), reason, origin.to_owned())
                 };
-                row += &format!(" {} |", cell(status));
+                let mark = cell(status);
+                if origin.is_empty() {
+                    row += &format!(" {mark} |");
+                } else {
+                    row += &format!(" {mark} {origin} |");
+                }
                 if let Some(reason) = reason {
-                    notes += &format!("- **{kind}, {col}** {}: {reason}\n", cell(status));
+                    notes += &format!("- **{kind}, {col}** {mark} {reason}\n");
                 }
             }
             out += &row;
             out.push('\n');
         }
     }
+    out += &format!("\nShell stand-in actions use `{STAND_IN_TEST}`.\n");
     out += "\n## Recorded with\n\n";
     for (kind, c) in &all {
         out += &format!("- {kind}: {}\n", c.recorded_with);
@@ -631,16 +936,72 @@ fn matrix() -> String {
     out + "\n## Limits\n\n" + &notes
 }
 
-fn evidence_exists(kind: &str, evidence: &str) -> bool {
-    match evidence.split_once("::") {
-        Some((binary, test)) => {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests")
-                .join(format!("{binary}.rs"));
-            std::fs::read_to_string(path).is_ok_and(|t| t.contains(&format!("fn {test}(")))
-        }
-        None => !evidence.is_empty() && dir(kind).join(evidence).is_file(),
+const STAND_IN_TEST: &str =
+    "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind";
+
+fn origin_mark(origin: &str) -> &'static str {
+    match origin {
+        "account" => "A",
+        "stub-model" => "M",
+        "no-account" => "N",
+        _ => panic!("unrecognized fixture origin {origin}"),
     }
+}
+
+fn replay_suite(action: &str) -> (&'static str, &'static str) {
+    match action {
+        "acp" => (
+            "recorded_acp_permission_turns_replay_through_seyal",
+            include_str!("agent_matrix/replay_acp.rs"),
+        ),
+        "answer" => (
+            "recorded_menu_approval_sends_enter",
+            include_str!("agent_matrix/replay_actions.rs"),
+        ),
+        "resume" => (
+            "recorded_native_resume_reopens_history_in_a_new_pane",
+            include_str!("agent_matrix/replay_actions.rs"),
+        ),
+        "transcript" => (
+            "recorded_provider_transcripts_are_read_through_the_bundled_profiles",
+            include_str!("agent_matrix/replay_transcript.rs"),
+        ),
+        "handover" => (
+            "recorded_idle_composers_take_the_handover_over_the_pty",
+            include_str!("agent_matrix/replay_handover.rs"),
+        ),
+        _ => panic!("no fixture replay for {action}"),
+    }
+}
+
+// The replay tests consume their fixture paths from this registry. A filename or a function
+// name alone cannot award a tick.
+fn action_replays(test: &str) -> Vec<(String, &'static str)> {
+    let file = match test {
+        "recorded_acp_permission_turns_replay_through_seyal" => "acp-permission-turn.json",
+        "recorded_native_resume_reopens_history_in_a_new_pane" => {
+            return replay_actions::RESUMES
+                .iter()
+                .map(|(kind, screen, _, _, _)| ((*kind).to_owned(), *screen))
+                .collect();
+        }
+        "recorded_menu_approval_sends_enter" => {
+            let (kind, file) = replay_actions::APPROVAL;
+            return vec![(kind.to_owned(), file)];
+        }
+        "recorded_provider_transcripts_are_read_through_the_bundled_profiles" => {
+            return replay_transcript::replay_paths();
+        }
+        "recorded_idle_composers_take_the_handover_over_the_pty" => {
+            return replay_handover::replay_paths();
+        }
+        _ => panic!("unknown action replay test {test}"),
+    };
+    kinds()
+        .into_iter()
+        .filter(|kind| dir(kind).join(file).is_file())
+        .map(|kind| (kind, file))
+        .collect()
 }
 
 #[test]
