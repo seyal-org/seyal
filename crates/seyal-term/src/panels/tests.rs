@@ -843,7 +843,7 @@ fn past_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
         [
             "alpha \u{b7} Live",
             "beta \u{b7} Finished",
-            "gamma \u{b7} Ended with open tasks",
+            "gamma \u{b7} Ended at restart",
             "delta \u{b7} Live"
         ]
     );

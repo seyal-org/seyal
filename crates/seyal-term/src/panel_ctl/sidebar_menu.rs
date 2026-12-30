@@ -519,7 +519,17 @@ impl App {
                 Some(RightHit::Close) => self.set_panel("right", false, false),
                 Some(RightHit::Row(row)) => self.click_row(row),
                 Some(RightHit::RunSegment(index)) => self.click_run_segment(index),
-                Some(RightHit::NeedsCard) => self.show_run_view(panels::RunView::Tasks),
+                Some(RightHit::NeedsCard) => {
+                    // Only a card that points at something to review is a link.
+                    let linked = self.panels.run_evidence.as_ref().is_some_and(|run| {
+                        now_summary(run, 0)
+                            .needs
+                            .is_some_and(|needs| needs.hint.is_some())
+                    });
+                    if linked {
+                        self.show_run_view(panels::RunView::Tasks);
+                    }
+                }
                 _ => {}
             }
             self.force_dirty = true;

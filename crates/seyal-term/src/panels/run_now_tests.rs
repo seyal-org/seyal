@@ -75,8 +75,24 @@ fn note_only_claims_what_is_known_to_be_absent() {
     let note = now_summary(&run, NOW).nothing_note.unwrap();
     assert_eq!(
         note,
-        "This run recorded no turns or tools, so there is nothing more to show."
+        "This run recorded no turns, so there is nothing more to show."
     );
+    // Unknown counts are not zero.
+    let run = RunEvidence {
+        turns: Some(0),
+        tools: Some(0),
+        ..base()
+    };
+    assert_eq!(
+        now_summary(&run, NOW).nothing_note.as_deref(),
+        Some("This run recorded no turns or tools, so there is nothing more to show.")
+    );
+    let unknown = RunEvidence {
+        turns: None,
+        tools: None,
+        ..base()
+    };
+    assert_eq!(now_summary(&unknown, NOW).nothing_note, None);
     // With nothing known to be absent, there is no sentence at all.
     let run = RunEvidence {
         turns: Some(2),
@@ -87,6 +103,56 @@ fn note_only_claims_what_is_known_to_be_absent() {
 }
 
 #[test]
+fn last_reply_hides_when_reply_shows_an_older_turn() {
+    use crate::app::panels::ReplyTurn;
+    let turn = |generation| ReplyTurn {
+        generation,
+        ..Default::default()
+    };
+    let mut run = RunEvidence {
+        reply_text: Some("old words".into()),
+        reply_turns: vec![turn(1), turn(2), turn(3)],
+        reply_selected_turn: Some(2),
+        reply_follow_latest: false,
+        ..base()
+    };
+    let has = |run: &RunEvidence| {
+        now_summary(run, NOW)
+            .rows
+            .iter()
+            .any(|row| row.label == "Last reply")
+    };
+    assert!(!has(&run));
+    run.reply_selected_turn = Some(3);
+    assert!(has(&run), "the newest turn is the last reply");
+    run.reply_selected_turn = Some(1);
+    run.reply_follow_latest = true;
+    assert!(has(&run));
+}
+
+#[test]
+fn tasks_heading_says_what_it_counts() {
+    let run = RunEvidence {
+        task_count: Some(4),
+        tasks: vec![
+            RunTask {
+                id: "t1".into(),
+                status: "running".into(),
+                ..Default::default()
+            },
+            RunTask {
+                id: "t2".into(),
+                status: "done".into(),
+                ..Default::default()
+            },
+        ],
+        unresolved_tasks_omitted: 1,
+        ..base()
+    };
+    assert_eq!(tasks_heading(&run), "4 tasks \u{b7} 2 open");
+}
+
+#[test]
 fn rich_run_links_changes_reply_tasks_and_usage() {
     let run = RunEvidence {
         path: "/work/seyal-app".into(),
@@ -94,6 +160,7 @@ fn rich_run_links_changes_reply_tasks_and_usage() {
         worktrees: 1,
         files_touched: Some(3),
         reply_text: Some("\n  Done: the pricing page now builds.\nMore".into()),
+        reply_follow_latest: true,
         task_count: Some(3),
         tasks: vec![
             RunTask {
@@ -224,18 +291,23 @@ fn failed_finished_and_ended_runs_say_so_in_words() {
     let pill = now_summary(&closed_failed, NOW).pill;
     assert_eq!(pill.words, "Failed \u{b7} 1m ago");
     // A program that merely ended is not called a success.
-    let ended = RunEvidence {
-        disposition: "closed".into(),
-        run_state: "working".into(),
-        ..base()
-    };
-    assert_eq!(now_summary(&ended, NOW).pill.status, Status::Exited);
+    for state in ["working", "blocked", "unknown", ""] {
+        let ended = RunEvidence {
+            disposition: "closed".into(),
+            run_state: state.into(),
+            ended_ms: Some(NOW - 60_000),
+            ..base()
+        };
+        let pill = now_summary(&ended, NOW).pill;
+        assert_eq!(pill.words, "Ended \u{b7} 1m ago", "state {state:?}");
+        assert_eq!(pill.status, Status::Exited);
+    }
     let orphaned = RunEvidence {
         disposition: "orphaned".into(),
         ..base()
     };
     let pill = now_summary(&orphaned, NOW).pill;
-    assert_eq!(pill.words, "Ended with open tasks");
+    assert_eq!(pill.words, "Ended at restart");
     assert!(now_summary(&orphaned, NOW).needs.is_none());
 }
 
@@ -261,7 +333,8 @@ fn stalled_and_unknown_states_stay_labelled() {
         ("State unknown", Status::Stale)
     );
     let details = detail_lines(&unknown, NOW);
-    assert!(details[0].contains("seyal"), "{details:?}");
+    assert_eq!(details[0], "Run run-01234567");
+    assert!(details[1].contains("seyal"), "{details:?}");
 }
 
 #[test]

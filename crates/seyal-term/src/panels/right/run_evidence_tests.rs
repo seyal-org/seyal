@@ -90,7 +90,8 @@ fn task_view_keeps_omission_and_approval_failures_visible_beside_rows() {
     );
     let text = texts(&scene);
     for expected in [
-        "Tasks",
+        "Tasks 4",
+        "42 tasks \u{b7} 4 open",
         "lead · run-01234567",
         "Showing 1 of 42 task receipts",
         "t9 · running · delivered · reply unavailable",

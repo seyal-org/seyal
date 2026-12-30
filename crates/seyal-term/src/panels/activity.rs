@@ -72,7 +72,7 @@ pub(in crate::app) enum RunState {
 }
 
 impl RunState {
-    fn parse(value: &str) -> Self {
+    pub(in crate::app) fn parse(value: &str) -> Self {
         match value {
             "starting" | "queued" => Self::Starting,
             "running" | "active" | "working" => Self::Running,
@@ -99,12 +99,18 @@ impl RunState {
     }
 }
 
-/// How a run's disposition reads to a person (`closed` and `orphaned` are Core's words).
-pub(in crate::app) fn disposition_label(disposition: &str) -> String {
+/// How a run's disposition reads to a person (`closed` and `orphaned` are Core's words). A closed
+/// run can have unfinished work, so only a recorded outcome says Finished or Failed; the words
+/// match the Summary's state pill.
+pub(in crate::app) fn disposition_label(disposition: &str, state: RunState) -> String {
     match disposition {
         "live" => "Live".into(),
-        "closed" => "Finished".into(),
-        "orphaned" => "Ended with open tasks".into(),
+        "closed" => match state {
+            RunState::Completed => "Finished".into(),
+            RunState::Failed => "Failed".into(),
+            _ => "Ended".into(),
+        },
+        "orphaned" => "Ended at restart".into(),
         other => plain(other, 24),
     }
 }

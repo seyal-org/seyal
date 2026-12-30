@@ -477,7 +477,7 @@ impl PanelsState {
                     "{}{} · {}",
                     "  ".repeat(run.depth),
                     run.agent,
-                    super::activity::disposition_label(&run.disposition)
+                    super::activity::disposition_label(&run.disposition, run.state)
                 ),
                 tile: Some("agent".into()),
                 chip: if run.needs_attention {

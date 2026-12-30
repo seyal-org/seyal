@@ -2,6 +2,7 @@
 //! the "Needs you" card, the linked fact rows and the low-level Details. Nothing here draws or
 //! touches the window, so every wording rule is unit-tested. The drawing is in `right/run_evidence.rs`.
 
+use super::activity::RunState;
 use super::{RunEvidence, RunView, plain};
 use crate::app::appearance::Status;
 
@@ -194,12 +195,14 @@ fn state_pill(run: &RunEvidence, now_ms: u64) -> StatePill {
         .map(|ended| format!(" \u{b7} {} ago", elapsed(now_ms, ended)))
         .unwrap_or_default();
     match run.disposition.as_str() {
-        "orphaned" => return pill("Ended with open tasks", Status::Exited),
+        // Core sets `orphaned` when the service restarted under the run; it does not check tasks.
+        "orphaned" => return pill("Ended at restart", Status::Exited),
         "closed" => {
-            return match state {
-                "failed" => pill(&format!("Failed{ago}"), Status::Failed),
-                "done" => pill(&format!("Finished{ago}"), Status::Succeeded),
-                _ => pill(&format!("Finished{ago}"), Status::Exited),
+            // A closed run can still have unfinished work, so only a recorded outcome is named.
+            return match RunState::parse(state) {
+                RunState::Failed => pill(&format!("Failed{ago}"), Status::Failed),
+                RunState::Completed => pill(&format!("Finished{ago}"), Status::Succeeded),
+                _ => pill(&format!("Ended{ago}"), Status::Exited),
             };
         }
         _ => {}
@@ -280,10 +283,10 @@ fn needs_you(run: &RunEvidence) -> Option<NeedsYou> {
 
 fn nothing_note(run: &RunEvidence) -> Option<String> {
     let mut absent = Vec::new();
-    if run.turns.unwrap_or(0) == 0 {
+    if run.turns == Some(0) {
         absent.push("turns");
     }
-    if run.tools.unwrap_or(0) == 0 {
+    if run.tools == Some(0) {
         absent.push("tools");
     }
     if run.worktrees_known {
@@ -309,6 +312,34 @@ fn nothing_note(run: &RunEvidence) -> Option<String> {
     })
 }
 
+/// The Tasks view's heading: every receipt, how many are still open and what waits for review.
+pub(in crate::app) fn tasks_heading(run: &RunEvidence) -> String {
+    let total = run.task_count.unwrap_or(run.tasks.len());
+    let mut text = format!(
+        "{} \u{b7} {} open",
+        plural(total as u64, "task", "tasks"),
+        open_tasks(run)
+    );
+    if !run.approvals.is_empty() {
+        text.push_str(&format!(
+            " \u{b7} {} to review",
+            plural(run.approvals.len() as u64, "approval", "approvals")
+        ));
+    }
+    text
+}
+
+fn reply_is_latest(run: &RunEvidence) -> bool {
+    run.reply_follow_latest
+        || run.reply_selected_turn.is_some_and(|selected| {
+            run.reply_turns
+                .iter()
+                .map(|turn| turn.generation)
+                .max()
+                .is_some_and(|newest| newest == selected)
+        })
+}
+
 fn fact_rows(run: &RunEvidence) -> Vec<NowRow> {
     let fact = |label: &str, value: String, link| NowRow {
         kind: NowRowKind::Fact,
@@ -331,7 +362,10 @@ fn fact_rows(run: &RunEvidence) -> Vec<NowRow> {
         };
         rows.push(fact("Changed", value, Some(RunView::Changes)));
     }
-    if let Some(text) = &run.reply_text
+    // The loaded text belongs to the turn Reply last showed, so it stands for the run's last
+    // reply only while Reply follows the newest turn.
+    if reply_is_latest(run)
+        && let Some(text) = &run.reply_text
         && let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty())
     {
         rows.push(fact("Last reply", plain(line, 100), Some(RunView::Reply)));
@@ -388,7 +422,11 @@ pub(in crate::app) fn detail_lines(run: &RunEvidence, now_ms: u64) -> Vec<String
     if state_parts.is_empty() {
         state_parts.push("Run state not recorded".into());
     }
-    let mut rows = vec![state_parts.join(" \u{b7} ")];
+    let mut rows = vec![format!(
+        "Run {}",
+        run.run_id.chars().take(12).collect::<String>()
+    )];
+    rows.push(state_parts.join(" \u{b7} "));
     if let Some(age) = run.state_since_ms.map(|since| elapsed(now_ms, since)) {
         rows.push(format!("In this state for {age}"));
     }

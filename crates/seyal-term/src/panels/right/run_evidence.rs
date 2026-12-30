@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::appearance::Status;
 use crate::app::chrome;
-use crate::app::panels::run_now::{NowRowKind, now_ms, now_summary, run_segments};
+use crate::app::panels::run_now::{NowRowKind, now_ms, now_summary, run_segments, tasks_heading};
 
 #[cfg(test)]
 #[path = "run_evidence_tests.rs"]
@@ -29,7 +29,7 @@ pub(super) struct RunHeights {
 
 pub(super) fn run_heights(run: &RunEvidence, width: f32) -> RunHeights {
     if run.view == RunView::Now {
-        let summary = now_summary(run, 0);
+        let summary = now_summary(run, now_ms());
         let note_lines = summary
             .nothing_note
             .as_deref()
@@ -76,12 +76,13 @@ pub(super) fn draw(
         draw_now(scene, layout, state, run, pointer, colors);
         return;
     }
-    let title: &str = match run.view {
-        RunView::Timeline => "Timeline",
-        RunView::Reply => "Reply",
-        RunView::Changes => "Changes",
-        RunView::Tasks => "Tasks",
-        RunView::Now => "",
+    let title: String = match run.view {
+        RunView::Timeline => "Timeline".into(),
+        RunView::Reply => "Reply".into(),
+        RunView::Changes => "Changes".into(),
+        // Says what it counts: the segment's badge is only what needs attention.
+        RunView::Tasks => tasks_heading(run),
+        RunView::Now => String::new(),
     };
     let hint: Option<&str> = match run.view {
         RunView::Now => None,
@@ -104,10 +105,9 @@ pub(super) fn draw(
             layout.title[2] + 8.0,
             layout.title[3],
         ],
-        title,
+        &title,
         match run.view {
             RunView::Timeline => Some(run.timeline.len()),
-            RunView::Tasks => Some(run.task_count.unwrap_or(run.tasks.len()) + run.approvals.len()),
             _ => None,
         },
         hint,
@@ -499,7 +499,8 @@ fn draw_now(
                     colors.text,
                     TextStyle {
                         medium: selected,
-                        middle: true,
+                        // A reply excerpt reads from its start, so it is cut at the end.
+                        middle: row.label != "Last reply",
                         ..TextStyle::default()
                     },
                 );

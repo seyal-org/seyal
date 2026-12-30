@@ -144,12 +144,12 @@ window side; both have tests).
   Click a segment, press N, T, C, V or K, or press Left or Right in Summary, Timeline and Tasks (Reply
   and Changes keep Left and Right for turns and worktrees). The **Summary** (the `N` view) has the agent
   name and a state pill in plain words (**Waiting for you**, **Working**, **Finished · 4m ago**,
-  **Failed**, **Ended with open tasks**, **Stalled**, **State unknown**), one line of known facts, a
+  **Failed**, **Ended** (closed without a recorded outcome), **Ended at restart**, **Stalled**, **State unknown**), one line of known facts, a
   **Needs you** card when an approval or question is pending (click it or press K), then linked rows
-  (**Changed**, **Last reply** once the reply was loaded, **Tasks**, **Activity**, **Usage**) that open
+  (**Changed**, **Last reply** once the reply was loaded and only while Reply shows the newest turn, **Tasks**, **Activity**, **Usage**) that open
   their view on Enter or click. A run with no turns, tools, file changes or tasks gets one sentence
   instead of rows of zeros. **Details** is collapsed by default (Enter or click; not remembered) and holds the
-  low-level lines: state words, lineage, driver, worktree and link, run home, adapter health, reported
+  low-level lines: run id, state words, lineage, driver, worktree and link, run home, adapter health, reported
   plan and activity, known files, subagents and the stalled note. The segments, state pill, card, rows and
   the Back row are in the accessibility tree.
 - **Auto-show.** `ui.right_panel = auto` shows the right panel while the focused pane has an
