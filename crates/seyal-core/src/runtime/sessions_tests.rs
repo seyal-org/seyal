@@ -447,6 +447,8 @@ fn attaching_a_closed_pane_session_forgets_its_undo_entry() {
         "pane.close keeps the session under an undo entry"
     );
     assert!(rt.session(&a_session).is_some());
+    let mut already_expired = rt.undo_closed.locked().back().unwrap().clone();
+    already_expired.expires = Instant::now();
     // Bring the still-alive session back into a new pane.
     rt.call(
         "pane.attach",
@@ -461,6 +463,9 @@ fn attaching_a_closed_pane_session_forgets_its_undo_entry() {
             .any(|c| c.pane.session == a_session),
         "attach must forget the undo entry for the re-attached session"
     );
+    // The expiry sweep may already have taken custody of the entry before attachment.
+    // Exercise its final decision even though attach cleared the real undo list.
+    rt.undo_closed.locked().push_back(already_expired);
     rt.expire_closed();
     assert!(
         rt.session(&a_session).is_some(),
@@ -711,33 +716,77 @@ fn send_text_surfaces_a_full_input_queue_instead_of_dropping_it() {
     // SYS-02: when the program is not reading, typed input is refused with `busy` so the caller
     // knows it was not delivered, rather than the queue dropping it and the action reporting ok.
     let rt = Runtime::new();
+    let gate = crate::test_support::unique_dir("pty-accepted-input").join("count");
+    let script = r#"
+        stty raw -echo
+        printf 'PTY_READY\n'
+        while [ ! -f "$1" ]; do sleep 0.02; done
+        IFS= read -r expected < "$1"
+        count=$(dd bs=1 count="$expected" 2>/dev/null | wc -c | tr -d ' ')
+        printf 'PTY_RECEIVED:%s\n' "$count"
+        exec sleep 30
+    "#;
     let made = rt
         .call(
             "session.create",
-            json!({"argv": ["/bin/sh", "-c", "stty raw -echo; sleep 30"]}),
+            json!({"argv": ["/bin/sh", "-c", script, "pty-accepted-input", gate]}),
         )
         .unwrap();
     let sid = made["session"].as_str().unwrap().to_string();
-    std::thread::sleep(Duration::from_millis(300));
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let wait_for = |marker: &str| {
+        let waited = rt
+            .call(
+                "session.wait",
+                json!({"session": sid, "contains": marker, "timeout_ms": 30000}),
+            )
+            .unwrap();
+        assert_eq!(waited["matched"], true, "no {marker}: {}", waited["text"]);
+    };
+    wait_for("PTY_READY");
     let big = "x".repeat(8192);
-    let mut saw_busy = false;
-    while Instant::now() < deadline {
+    let limit = crate::pty_input::INPUT_QUEUE * 2;
+    let mut accepted = 0;
+    for _ in 0..limit {
         match rt.call("session.send_text", json!({"session": sid, "text": big})) {
-            Ok(_) => {}
+            Ok(_) => accepted += 1,
             Err(e) => {
                 assert_eq!(
                     e.code, "busy",
                     "unexpected error: {} / {}",
                     e.code, e.message
                 );
-                saw_busy = true;
                 break;
             }
         }
-        std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(saw_busy, "send_text never surfaced the full input queue");
+    assert!(
+        accepted > 0 && accepted < limit,
+        "accepted {accepted} chunks"
+    );
+    let rejected = rt
+        .call(
+            "session.type_text",
+            json!({"session": sid, "text": "draft"}),
+        )
+        .unwrap_err();
+    assert_eq!(rejected.code, "busy");
+    let session = rt.session(&sid).unwrap();
+    assert!(!session.person_unsent(), "rejected text left a draft");
+    assert!(
+        session.human_idle().is_none(),
+        "rejected text marked human input"
+    );
+    let expected = accepted * big.len();
+    crate::private::write(&gate, format!("{expected}\n").as_bytes()).unwrap();
+    wait_for(&format!("PTY_RECEIVED:{expected}"));
+    assert_eq!(session.input_dropped(), 0);
+    rt.call(
+        "session.type_text",
+        json!({"session": sid, "text": "draft"}),
+    )
+    .unwrap();
+    assert!(session.person_unsent());
+    assert!(session.human_idle().is_some());
     let _ = rt.shutdown(Duration::from_secs(1));
 }
 

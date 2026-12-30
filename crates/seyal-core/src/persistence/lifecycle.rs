@@ -274,9 +274,20 @@ impl Runtime {
     /// program. Other panes get fresh login shells under their saved session IDs.
     pub fn cold_restore(self: &Arc<Self>) -> Value {
         // Used up by this start whatever the setting says.
-        let skip_once = self
-            .skip_restore_mark()
-            .is_some_and(|mark| std::fs::remove_file(mark).is_ok());
+        let mut skip_once = false;
+        if let Some(mark) = self.skip_restore_mark() {
+            match std::fs::remove_file(mark) {
+                Ok(()) => skip_once = true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return json!({
+                        "restored": [],
+                        "skipped": "could not clear the next-start no-restore marker",
+                        "cleanup_error": format!("{:?}", error.kind()),
+                    });
+                }
+            }
+        }
         let on = self
             .settings
             .locked()
@@ -479,8 +490,8 @@ impl Runtime {
                     }
                 }
                 if a.discard {
-                    // Frozen first, under the layout write lock: a save still waiting for it sees
-                    // the freeze and cannot recreate the file just removed.
+                    // Keep the layout write lock through deletion and freeze: a waiting save
+                    // sees the freeze before it can recreate the file.
                     let _writes = self.save_written.locked();
                     self.refuse_layout_if_handed_off()?;
                     self.delete_saved_program_recovery().map_err(|error| {
@@ -489,25 +500,36 @@ impl Runtime {
                             format!("could not discard recovery choices ({:?})", error.kind()),
                         )
                     })?;
-                    self.st.persist.locked().frozen = Some("discarded".into());
                     if let Some(f) = &self.state_file {
-                        let _ = std::fs::remove_file(f);
+                        match std::fs::remove_file(f) {
+                            Ok(()) => {}
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(error) => {
+                                return Err(err(
+                                    "io",
+                                    format!("could not discard the layout ({:?})", error.kind()),
+                                ));
+                            }
+                        }
                     }
+                    self.st.persist.locked().frozen = Some("discarded".into());
                 } else {
                     self.save_layout();
-                }
-                if a.restore == Some(false)
-                    && let Some(mark) = self.skip_restore_mark()
-                {
-                    crate::private::write_durable(&mark, b"1").map_err(|error| {
-                        err(
-                            "io",
-                            format!(
-                                "could not note to skip the next restore ({:?})",
-                                error.kind()
-                            ),
-                        )
-                    })?;
+                    // A discarded layout cannot restore, and does not need a second write
+                    // that could fail after the discard has already taken effect.
+                    if a.restore == Some(false)
+                        && let Some(mark) = self.skip_restore_mark()
+                    {
+                        crate::private::write_durable(&mark, b"1").map_err(|error| {
+                            err(
+                                "io",
+                                format!(
+                                    "could not note to skip the next restore ({:?})",
+                                    error.kind()
+                                ),
+                            )
+                        })?;
+                    }
                 }
                 crate::persistence::restore::save_all(self);
                 // Nobody will be here to answer: a request still waiting is denied now, so the

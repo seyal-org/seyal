@@ -218,17 +218,21 @@ impl Runtime {
                 let a: Zoom = params(p)?;
                 // The size in use is what `font.resolve` reports: the explicit `term.font_size`
                 // setting, else the terminal config's `font-size`, else the default.
-                let in_use = || -> Result<i64, ErrorBody> {
-                    Ok(self.call("font.resolve", json!({}))?["size"]
-                        .as_f64()
-                        .map_or(FONT_DEFAULT, |n| n.round() as i64))
-                };
-                let real = in_use()?;
-                let current = real.clamp(FONT_MIN, FONT_MAX);
+                let real = self.call("font.resolve", json!({}))?["size"]
+                    .as_f64()
+                    .unwrap_or(FONT_DEFAULT as f64);
+                let rounded = real.round() as i64;
+                let current = rounded.clamp(FONT_MIN, FONT_MAX);
                 let size = zoomed_size(current, &a.step)?;
                 // A configured size outside the range is never moved the wrong way: a step
-                // further out of range changes nothing.
-                if size == current {
+                // further out of range changes nothing. Reset uses the actual size, which
+                // may round to the default even though the terminal is not at that size.
+                if (a.step != "reset" && size == current) || real == size as f64 {
+                    let real = if real == rounded as f64 {
+                        json!(rounded)
+                    } else {
+                        json!(real)
+                    };
                     return Ok(json!({"size": real, "changed": false}));
                 }
                 self.call(

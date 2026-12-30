@@ -84,6 +84,11 @@ enum Msg {
     /// Paste text and submit (send Enter key) as one atomic operation.
     PasteAndSubmit(String, std::time::Duration),
     Raw(Vec<u8>),
+    RawAdmitted(
+        Vec<u8>,
+        mpsc::Sender<std::io::Result<()>>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ),
     Mouse(MouseEvent),
     Wheel(WheelEvent),
     Scroll(Scroll),
@@ -140,6 +145,7 @@ impl Msg {
                 | Self::Paste(_)
                 | Self::PasteAndSubmit(..)
                 | Self::Raw(_)
+                | Self::RawAdmitted(..)
                 | Self::Mouse(_)
                 | Self::Wheel(_)
                 | Self::Focus(_)
@@ -998,6 +1004,56 @@ impl Session {
     pub fn write_raw(&self, bytes: Vec<u8>) {
         self.send(Msg::Raw(bytes));
     }
+
+    /// Reports whether the ordered PTY writer queue accepted this input. The engine never
+    /// blocks on the child, and a timed-out caller cancels a message the engine has yet to claim.
+    pub(crate) fn try_write_text(
+        &self,
+        text: String,
+        human: bool,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        let mut human = human.then(|| self.human.locked());
+        // Hold handoff admission until the engine replies. The barrier can only be queued
+        // after the accepted input or a cancellation.
+        let admitted = match self.input_gate.try_lock() {
+            Ok(admitted) => admitted,
+            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(crate::runtime::err("busy", "terminal input is busy"));
+            }
+        };
+        if !*admitted {
+            return Err(crate::runtime::err(
+                "busy",
+                "terminal input is paused for live handoff",
+            ));
+        }
+        let unsent = !text.ends_with(['\r', '\n']);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.screen_reply_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let queued = self.ask_claimed(ENGINE_REPLY_TIMEOUT, Some(&cancel), |reply| {
+            Msg::RawAdmitted(text.into_bytes(), reply, cancel.clone())
+        })?;
+        match queued {
+            Some(Ok(())) => {
+                if let Some(human) = human.as_mut() {
+                    **human = Some(std::time::Instant::now());
+                    self.person_unsent
+                        .store(unsent, std::sync::atomic::Ordering::Relaxed);
+                }
+                Ok(())
+            }
+            Some(Err(error)) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(crate::runtime::err("busy", "terminal input queue is full"))
+            }
+            _ => Err(crate::runtime::err(
+                "not_found",
+                "terminal session has ended",
+            )),
+        }
+    }
+
     /// Send committed human text while protecting the current draft from automation.
     pub fn type_text(&self, text: String) {
         *self.human.locked() = Some(std::time::Instant::now());
@@ -1148,13 +1204,6 @@ impl Session {
     /// Chunks of input the PTY queue refused because the program was not reading.
     pub fn input_dropped(&self) -> u64 {
         self.input_gauge.dropped()
-    }
-
-    /// Whether the PTY input queue can still accept a chunk. False means the program is not
-    /// reading and its input buffer is full, so the next write would be dropped; callers use this
-    /// to refuse input up front instead of losing it silently.
-    pub fn input_has_room(&self) -> bool {
-        self.input_gauge.has_room(1)
     }
 
     pub fn mouse(&self, event: MouseEvent) {

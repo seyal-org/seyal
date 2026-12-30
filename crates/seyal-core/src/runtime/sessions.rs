@@ -1051,7 +1051,13 @@ impl Runtime {
     }
 
     pub(crate) fn end_session(&self, id: &str) {
-        self.packs.on_session_end(self, id);
+        self.end_session_inner(id, false);
+    }
+
+    fn end_session_inner(&self, id: &str, detached_only: bool) {
+        if !detached_only {
+            self.packs.on_session_end(self, id);
+        }
         let (ended, retired_credentials) = loop {
             let credential_sessions = vec![id.to_owned()];
             let pane_token_ids = self
@@ -1067,6 +1073,11 @@ impl Runtime {
                 .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
                 .collect::<Vec<_>>();
             let mut sessions = self.sessions.locked();
+            // A pane can reattach between extracting an expired undo entry and ending its
+            // session. Attach holds this same session lock through publication of its pane.
+            if detached_only && self.model.locked().panes.iter().any(|p| p.session == id) {
+                return;
+            }
             let mut tokens = self.tokens();
             let current_pane_token_ids = tokens
                 .items
@@ -1100,6 +1111,9 @@ impl Runtime {
         };
         if retired_credentials > 0 {
             self.tokens().save_current();
+        }
+        if detached_only {
+            self.packs.on_session_end(self, id);
         }
         self.finish_ended_session(id, ended);
     }
@@ -1391,7 +1405,7 @@ impl Runtime {
             ids
         };
         for id in expired {
-            self.end_session(&id);
+            self.end_session_inner(&id, true);
         }
     }
 
