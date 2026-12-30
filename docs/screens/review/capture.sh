@@ -60,7 +60,7 @@ wide() {
   step='{"key":"Down"}'
   submit='{"key":"Tab"},{"key":"Tab"},{"key":"Enter"},{"wait_ms":300}'
   open='{"key":"Cmd+Shift+P"},{"type":"text","text":"Review Changes"},{"wait_ms":300},{"key":"Enter"},{"wait_ms":900},{"key":"]"}'
-  agent="IFS= read -r line; cd ~/demo; sed -i 's|total(items) / count|total(items).checked_div(count).unwrap_or(0)|' src/total.rs; while IFS= read -r line; do :; done"
+  agent="IFS= read -r line; cd ~/demo; sed 's|total(items) / count|total(items).checked_div(count).unwrap_or(0)|' src/total.rs > ~/edited && cat ~/edited > src/total.rs; while IFS= read -r line; do :; done"
   cat > "$work/wide.json" <<JSON
 [ {"action":"settings.set","params":{"key":"ui.appearance","value":"$appearance"}},
   {"type":"text","session":"focused","text":"cd ~/demo; clear\n"}, {"wait_ms":600},

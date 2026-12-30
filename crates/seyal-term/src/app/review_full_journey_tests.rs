@@ -145,12 +145,15 @@ fn comment_send_fix_since_undo_and_keep_across_a_restart() {
     app.refresh_layout();
     let script = format!(
         "printf '%s' \"$SEYAL_CLI\" > {cli}; IFS= read -r line; printf '%s\\n' \"$line\" > {received}; \
-         while [ ! -f {go} ]; do sleep 0.1; done; sed -i 's/^line 25$/line 25 fixed/' {file}; \
+         while [ ! -f {go} ]; do sleep 0.1; done; sed 's/^line 25$/line 25 fixed/' {file} > {edited} \
+         && cat {edited} > {file}; \
          sh {fix} > {fixed} 2>&1; touch {fixed}.done; sleep 90",
         cli = cli.display(),
         received = received.display(),
         go = go.display(),
         file = repo.join("f.txt").display(),
+        // `sed -i` takes its arguments differently on macOS.
+        edited = dir.0.join("edited").display(),
         fix = fix.display(),
         fixed = fixed.display(),
     );
