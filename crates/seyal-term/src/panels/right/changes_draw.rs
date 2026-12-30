@@ -389,6 +389,17 @@ pub(super) fn diff(
         if super::review::card::draw(scene, &look, row, r) {
             continue;
         }
+        if let super::review::rows::Row::Note(words) = row {
+            text(
+                scene,
+                [r[0] + 10.0, r[1], r[2] - 20.0, r[3]],
+                words,
+                11.5,
+                t3(colors),
+                TextStyle::default(),
+            );
+            continue;
+        }
         let at = match row {
             super::review::rows::Row::Line { left, right } => left.or(*right),
             super::review::rows::Row::Hunk(at) => Some(*at),

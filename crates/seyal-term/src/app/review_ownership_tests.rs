@@ -373,6 +373,15 @@ fn comments_that_name_no_line_are_introduced_in_the_panel_too() {
         rows[0],
         crate::app::panels::review_model::Row::Note(_)
     ));
+    let mut scene = Default::default();
+    crate::app::panels::draw_right(&mut scene, rect, &app.panels, [0.0; 2], app.chrome_colors());
+    assert!(
+        scene
+            .texts()
+            .iter()
+            .any(|t| t.text == "Not on a line of this diff"),
+        "drawn"
+    );
 }
 
 fn agents(rows: &[(&str, &str, bool)]) -> Value {
