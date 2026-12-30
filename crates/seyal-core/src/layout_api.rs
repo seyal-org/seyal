@@ -743,6 +743,9 @@ impl Runtime {
             let mut row = json!({"pane": p.id, "session": p.session, "title": text, "source": source,
                 "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(&cwd),
                 "saved_host": p.saved_host});
+            if panel {
+                row["title_mark"] = json!(title_mark(&title));
+            }
             if panel && source == "template" && template.contains("{title}") {
                 let clean = title_after_spinner(&title).unwrap_or(&title);
                 let clean = if let Some((task, suffix)) = clean.rsplit_once(" | ") {
@@ -779,14 +782,65 @@ impl Runtime {
     }
 }
 
-/// Recognises standalone spinner frames in an OSC title before the user's template is expanded.
+/// What the mark in front of an agent's OSC title says about it: a spinner frame means it is
+/// busy, Claude Code's resting `✳` means it is waiting at its prompt. `None` without a mark.
+/// This is read from terminal text, so clients show it only as an inference.
+fn title_mark(title: &str) -> Option<&'static str> {
+    let mark = title.trim_start().chars().next()?;
+    title_after_spinner(title)?;
+    Some(if mark == '✳' { "idle" } else { "working" })
+}
+
+/// Recognises a standalone progress or status symbol a program puts in front of its OSC title,
+/// before the user's template is expanded. It goes by the kind of character (braille dots,
+/// geometric shapes, dingbats, miscellaneous symbols, the middle dot), never by which program
+/// prints it, so any program's spinner frame is recognised. Seyal draws its own status icon, so
+/// the title's symbol would be a second one.
 fn title_after_spinner(title: &str) -> Option<&str> {
     let title = title.trim_start();
     let (prefix, rest) = title.split_once(char::is_whitespace).unwrap_or((title, ""));
-    match prefix {
-        "⠋" | "⠙" | "⠹" | "⠸" | "⠼" | "⠴" | "⠦" | "⠧" | "⠇" | "⠏" | "✻" | "✳" => {
-            Some(rest.trim_start())
+    let mut chars = prefix.chars();
+    let (Some(mark), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    let symbol = matches!(
+        mark,
+        '\u{2800}'..='\u{28FF}' // braille patterns
+        | '\u{25A0}'..='\u{25FF}' // geometric shapes
+        | '\u{2600}'..='\u{27BF}' // miscellaneous symbols and dingbats
+        | '\u{00B7}'
+    );
+    symbol.then(|| rest.trim_start())
+}
+
+#[cfg(test)]
+mod spinner_tests {
+    use super::title_after_spinner;
+
+    #[test]
+    fn a_title_mark_says_busy_or_resting() {
+        use super::title_mark;
+        assert_eq!(title_mark("⠂ Fix links"), Some("working"));
+        assert_eq!(title_mark("◐ Fix links"), Some("working"));
+        assert_eq!(title_mark("✳ Fix links"), Some("idle"));
+        assert_eq!(title_mark("Fix links"), None);
+    }
+
+    #[test]
+    fn an_agents_spinner_mark_is_not_part_of_the_shown_title() {
+        for (title, rest) in [
+            ("✳ Fix links", "Fix links"),
+            ("⠂ Fix links", "Fix links"),
+            ("⠋ Fix links", "Fix links"),
+            ("✶ Fix links", "Fix links"),
+            ("· Fix links", "Fix links"),
+            ("◐ Fix links", "Fix links"),
+            ("◓ Fix links", "Fix links"),
+        ] {
+            assert_eq!(title_after_spinner(title), Some(rest), "{title}");
         }
-        _ => None,
+        for plain in ["Fix links", "- Fix", "ab Fix", "✳Fix", "*", ""] {
+            assert_eq!(title_after_spinner(plain), None, "{plain}");
+        }
     }
 }

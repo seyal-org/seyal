@@ -69,7 +69,10 @@ impl Card {
                         .filter(|p| !p.is_empty())
                         .map(|p| panels::plain(&p, 40)),
                     tile: meta.and_then(|row| row.tile.clone().or_else(|| row.process.clone())),
-                    status: meta.and_then(panels::PaneRow::agent_status),
+                    // The state the pane's icon shows: its own report, else its agent's state.
+                    status: meta
+                        .and_then(panels::PaneRow::agent_status)
+                        .or_else(|| app.panels.pane_agent_status(pane)),
                 }
             })
             .collect();
@@ -108,17 +111,9 @@ impl Card {
     }
 }
 
-/// The state a line names after its program, in the design's lower-case words; none for a quiet
-/// pane.
-fn state_word(status: Status) -> Option<String> {
-    match status {
-        Status::Idle
-        | Status::Completed
-        | Status::Succeeded
-        | Status::Exited
-        | Status::Background(_) => None,
-        other => Some(other.label().to_lowercase()),
-    }
+/// The state a line names after its program, in the design's lower-case words.
+fn state_word(status: Status) -> String {
+    status.label().to_lowercase()
 }
 
 /// Where the card goes: under a title-bar capsule, or beside a sidebar row.
@@ -326,7 +321,7 @@ pub(super) fn draw(
         let state = pane
             .status
             .filter(|_| appearance.show_status)
-            .and_then(state_word);
+            .map(state_word);
         let right = match (&pane.process, state) {
             (Some(process), Some(state)) if appearance.show_process => {
                 Some(format!("{process} \u{b7} {state}"))

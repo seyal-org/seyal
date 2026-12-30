@@ -15,8 +15,7 @@ use crate::app::tabstrip;
 #[path = "agents/status_icons.rs"]
 mod status_icons;
 pub(in crate::app) use status_icons::AgentIconMotion;
-use status_icons::STATUS_ICON_SIZE;
-pub(super) use status_icons::draw_status_icon;
+pub(super) use status_icons::{STATUS_ICON_SIZE, dot_for, draw_status_icon};
 
 /// The header of the section (title, count, fold chevron).
 pub(in crate::app) const AGENTS_HEADER: f32 = 34.0;
@@ -382,7 +381,7 @@ impl PanelsState {
     /// The same status the row exposes to assistive technology, with background counts when known.
     pub(in crate::app) fn agent_state_words(&self, agent: &AgentNode) -> (String, Status) {
         match agent.dot {
-            Dot::Unknown => ("Unknown".into(), Status::Idle),
+            Dot::Unknown => (UNKNOWN_WORD.into(), Status::Idle),
             Dot::Background => {
                 let count = agent
                     .place
@@ -470,7 +469,7 @@ impl PanelsState {
         .join(" \u{203a} ")
     }
 
-    /// The word a tab row shows: its most urgent agent's own chip word, so a tab and the agent
+    /// The word behind a tab row's icon: its most urgent agent's own chip word, so a tab and the agent
     /// row it holds can never read differently. `None` for a tab with no agent.
     pub(in crate::app) fn tab_word(
         &self,
@@ -505,6 +504,16 @@ impl PanelsState {
             (Status::Background(_) | Status::Approval | Status::AwaitingInput, _) => status.label(),
             _ => word,
         })
+    }
+
+    /// The state of the agent in `pane`, as its icon shows it; none for a pane with no agent or
+    /// an agent whose state is not known.
+    pub(in crate::app) fn pane_agent_status(&self, pane: &str) -> Option<Status> {
+        self.activity
+            .agents
+            .iter()
+            .find(|agent| agent.place.as_ref().is_some_and(|place| place.pane == pane))
+            .and_then(Self::agent_status)
     }
 
     /// What the agent says its state is: the chip's word and status.
@@ -545,6 +554,11 @@ impl PanelsState {
         let index = item.0;
         let agent = self.activity.agents.get(index)?;
         let (state, _) = self.agent_state_words(agent);
+        let state = if agent.inferred {
+            format!("{state} (from the terminal title)")
+        } else {
+            state
+        };
         let detail = self.agent_detail(agent);
         let path = self.agent_path(agent);
         let parent = agent
@@ -644,11 +658,14 @@ pub(in crate::app) fn chip_word(agent: &AgentNode) -> (String, Status) {
     dot_word(agent.dot)
 }
 
+/// The word of an agent whose state is not known.
+pub(in crate::app) const UNKNOWN_WORD: &str = "Unknown";
+
 /// The word and status a dot is drawn with: the one source for agent rows and tabs.
 pub(in crate::app) fn dot_word(dot: Dot) -> (String, Status) {
     match PanelsState::dot_status(dot) {
         Some(status) => (status.tag(), status),
-        None => ("Unknown".to_owned(), Status::Idle),
+        None => (UNKNOWN_WORD.to_owned(), Status::Idle),
     }
 }
 
