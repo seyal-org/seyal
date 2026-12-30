@@ -102,3 +102,34 @@ fn a_launch_that_opens_nothing_leaves_no_copy() {
     r.call("plugin.pane", p).unwrap_err();
     assert_eq!(copies(&d), 0);
 }
+
+#[test]
+fn deleting_plugin_state_waits_for_the_pane_session() {
+    let (r, d, base) = setup("unlink");
+    let pane = open(&r, &base, "right");
+    let error = r
+        .call("plugin.unlink", json!({"name": "tui", "purge_state": true}))
+        .unwrap_err();
+    assert_eq!(common::code(error), "conflict");
+    // Refusal leaves the plugin linked and usable; unlinking without a purge remains possible.
+    let second = open(&r, &base, "tab");
+    ok(&r, "plugin.unlink", json!({"name": "tui"}));
+    assert_eq!(copies(&d), 2);
+
+    let error = r
+        .call("plugin.cleanup", json!({"name": "tui", "confirm": true}))
+        .unwrap_err();
+    assert_eq!(common::code(error), "conflict");
+    assert_eq!(copies(&d), 2);
+
+    for pane in [pane, second] {
+        ok(&r, "pane.terminate", json!({"pane": pane, "confirm": true}));
+    }
+    gone_to(&d, 0);
+    let cleaned = ok(
+        &r,
+        "plugin.cleanup",
+        json!({"name": "tui", "confirm": true}),
+    );
+    assert_eq!(cleaned["removed"], true);
+}
