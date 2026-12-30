@@ -436,6 +436,8 @@ enum Overlay {
     QuickConnect,
     /// The Connections view, over the pane area (`cx`).
     ConnectionsView,
+    /// The wide review view over the panes.
+    ReviewView,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 

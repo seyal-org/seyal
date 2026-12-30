@@ -878,6 +878,7 @@ fn draw_changes(
         return;
     }
     let changes = &state.changes;
+    let since = review_draw::since(scene, layout, state, colors);
     if let Some(error) = &changes.error {
         empty(scene, layout, "Changes unavailable", error, colors);
         return;
@@ -941,12 +942,12 @@ fn draw_changes(
         [
             layout.title[0] - 4.0,
             layout.title[1],
-            layout.title[2] + 8.0,
+            layout.title[2] + 8.0 - since,
             layout.title[3],
         ],
         &folder_name(&changes.repo),
         Some(changes.files.len()),
-        branch,
+        branch.filter(|_| since == 0.0),
         kit::HeaderStyle::Group,
         colors,
     );
@@ -956,6 +957,11 @@ fn draw_changes(
         }
         let (title, detail) = if state.loading.is_some() {
             ("Reading changes", "Looking at the repository.")
+        } else if state.review.show_since {
+            (
+                "Nothing changed since you sent",
+                "Choose All to see every change.",
+            )
         } else {
             ("No changes", "Everything here matches the last commit.")
         };
@@ -1043,8 +1049,9 @@ fn draw_diff(
         ..UiShape::default()
     });
     // The path on the left, the Enter cap on the right.
-    let cap = "\u{23ce} open in pane";
+    let cap = super::review::OPEN_CAP;
     let cap_w = kit::keycap_width(cap);
+    let head_w = review_draw::head(scene, layout, state, pointer, colors);
     kit::keycap(
         scene,
         body[0] + body[2] - 8.0 - cap_w,
@@ -1058,7 +1065,7 @@ fn draw_diff(
         [
             body[0] + 10.0,
             body[1] + 4.0,
-            (body[2] - 28.0 - cap_w).max(0.0),
+            (body[2] - 28.0 - cap_w - head_w).max(0.0),
             DIFF_HEAD - 4.0,
         ],
         &file.path,
@@ -1103,13 +1110,13 @@ fn draw_diff(
                 ..UiShape::default()
             });
         }
-        if let Some(marks) = &marks {
+        let taken = marks.as_ref().map_or(0.0, |marks| {
             let at = state.diff_first + i;
-            marks.row(scene, state, at, *kind, r, pointer, colors);
-        }
+            marks.row(scene, state, at, *kind, r, pointer, colors)
+        });
         text(
             scene,
-            [r[0] + 10.0, r[1], r[2] - 20.0, r[3]],
+            [r[0] + 10.0, r[1], r[2] - 20.0 - taken, r[3]],
             line,
             11.5,
             diff_text(*kind, colors),
@@ -1282,7 +1289,7 @@ fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
 }
 
 /// Draws the chip right-aligned at `right` on the row's first line; returns its width.
-fn chip(
+pub(in crate::app) fn chip(
     scene: &mut UiScene,
     right: f32,
     mid_y: f32,

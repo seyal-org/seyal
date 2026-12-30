@@ -11,6 +11,9 @@ use super::super::panels::{
 use super::super::review_flow::{OFF_NOTE, Reply};
 use super::*;
 
+#[path = "review_view.rs"]
+mod view;
+
 /// Pages of `review.list` read for one listing (Core keeps at most 256 comments).
 const MAX_PAGES: usize = 6;
 const PAGE: u64 = 100;
@@ -27,19 +30,23 @@ fn object_id(value: &Value) -> String {
 /// Every page of `review.list` for `repo`, as one answer.
 fn read_all(repo: &str, mut call: impl FnMut(Value) -> Value) -> Value {
     let mut comments = Vec::new();
+    let mut since = Value::Null;
     let mut offset = 0;
-    for _ in 0..MAX_PAGES {
+    for number in 0..MAX_PAGES {
         let page = call(json!({"path":repo,"offset":offset,"limit":PAGE}));
         if page.get("error").is_some() {
             return page;
         }
         comments.extend(page["comments"].as_array().into_iter().flatten().cloned());
+        if number == 0 {
+            since = page["since"].clone();
+        }
         match page["next"].as_u64() {
             Some(next) if page["more"] == true && next > offset => offset = next,
             _ => break,
         }
     }
-    json!({ "comments": comments })
+    json!({ "comments": comments, "since": since })
 }
 
 impl App {
@@ -54,6 +61,8 @@ impl App {
             self.panels.review.reset(repo);
         }
         let failed = value.get("error").is_some();
+        // The view's loading words give way even when the diff stays empty.
+        self.force_dirty |= self.review_view_up() && (failed || self.panels.changes.repo != repo);
         let tree = object_id(&value["tree"]);
         let review = &mut self.panels.review;
         review.base = object_id(&value["base"]);
@@ -63,10 +72,12 @@ impl App {
             if let ReviewMode::Cursor { anchor, .. } = &mut review.mode {
                 *anchor = None;
             }
+            review.view.file_changed();
             review.tree = tree;
         }
         review.place();
-        if !failed {
+        // A failed since reading asks the list again: its starting point may be gone.
+        if !failed || review.show_since {
             self.review_refresh();
         }
     }
@@ -149,6 +160,17 @@ impl App {
     }
 
     // ------------------------------------------------------------- keys
+
+    /// What `changes.get` is asked for `repo`: since the last send when that view is chosen.
+    pub(in crate::app) fn changes_params(&self, repo: &str) -> Value {
+        let review = &self.panels.review;
+        match &review.since {
+            Some(since) if review.show_since && review.repo == repo => {
+                json!({"path":repo,"begin":since.begin})
+            }
+            _ => json!({"path":repo}),
+        }
+    }
 
     /// A key with the right panel focused, before its own handlers. True when a comment mode
     /// took it. Outside the modes only `M` is taken, and only while the keyboard is in the
@@ -298,6 +320,8 @@ impl App {
                     self.review_show_list(index);
                 }
                 "s" => self.review_send(),
+                "w" => self.review_open_view(),
+                "r" => self.review_ask_undo(at),
                 _ => return false,
             },
         }
@@ -385,7 +409,7 @@ impl App {
         self.panels.review.comments.get(index).cloned()
     }
 
-    fn review_edit(&mut self, index: usize) {
+    pub(in crate::app) fn review_edit(&mut self, index: usize) {
         if let Some(comment) = self.review_comment(index)
             && !self.review_off()
         {
@@ -393,7 +417,7 @@ impl App {
         }
     }
 
-    fn review_resolve(&mut self, index: usize) {
+    pub(in crate::app) fn review_resolve(&mut self, index: usize) {
         let Some(comment) = self.review_comment(index) else {
             return;
         };
@@ -427,7 +451,7 @@ impl App {
     }
 
     /// Asks which agents are running; the send form opens with the answer.
-    fn review_send(&mut self) {
+    pub(in crate::app) fn review_send(&mut self) {
         if self.review_off() {
             return;
         }
@@ -475,7 +499,7 @@ impl App {
 
     /// A press in the right panel. Any press ends the line cursor and disarms Delete; true
     /// when the press was on a comment control or a diff row.
-    pub(super) fn review_click(
+    pub(in crate::app) fn review_click(
         &mut self,
         layout: &RightLayout,
         point: super::super::Point,
@@ -544,6 +568,11 @@ impl App {
                 self.panels.review.mode = ReviewMode::Normal;
             }
             ReviewHit::Send => self.review_send(),
+            ReviewHit::All => self.review_set_since(false),
+            ReviewHit::Since => self.review_set_since(true),
+            ReviewHit::Expand => self.review_open_view(),
+            ReviewHit::Undo => self.review_undo_last(),
+            ReviewHit::UndoHunk(at) => self.review_ask_undo(at),
             ReviewHit::Row(index) => match self.panels.review.mode {
                 ReviewMode::List { sel, .. } if sel == index => self.review_jump(index),
                 _ => self.review_keep_row(index),
@@ -596,7 +625,9 @@ impl App {
         let Some(hit) = review_node(node) else {
             return false;
         };
-        if self.geometry().right_panel.is_none() || !self.panels.review_here() {
+        if self.geometry().right_panel.is_none()
+            || !(self.panels.review_here() || self.panels.since_shown())
+        {
             return false;
         }
         self.panels.focus = Some(PanelFocus::Right);

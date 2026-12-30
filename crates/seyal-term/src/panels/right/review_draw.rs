@@ -9,6 +9,8 @@ use super::*;
 pub(super) struct Rows {
     nos: Vec<LineNo>,
     file: String,
+    /// The `@@` rows that can be undone.
+    undoable: Vec<usize>,
     /// The rows lit by a selection or the line cursor's range.
     lit: Option<(usize, usize)>,
     cursor: Option<usize>,
@@ -30,12 +32,16 @@ impl Rows {
         Some(Self {
             nos: review::line_numbers(lines),
             file: state.selected_file()?.path.clone(),
+            undoable: (0..lines.len())
+                .filter(|&i| review::hunk_undoable(state, lines, i))
+                .collect(),
             lit,
             cursor,
         })
     }
 
-    /// One diff row's marks: drawn before its text, so a wash never covers it.
+    /// One diff row's marks: drawn before its text, so a wash never covers it. Returns how much
+    /// of the row's right end the row's own button takes.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn row(
         &self,
@@ -46,9 +52,9 @@ impl Rows {
         r: Rect,
         pointer: Point,
         colors: ChromeColors,
-    ) {
+    ) -> f32 {
         let Some(&no) = self.nos.get(index) else {
-            return;
+            return 0.0;
         };
         if self.lit.is_some_and(|(a, b)| index >= a && index <= b) {
             scene.shape(UiShape {
@@ -96,6 +102,11 @@ impl Rows {
                 },
             );
         }
+        if self.undoable.contains(&index) && (hovered || self.cursor == Some(index)) {
+            review::view::hunk_undo_draw(scene, review::hunk_undo_button(r), pointer, colors);
+            return review::UNDO_WIDTH + 8.0;
+        }
+        0.0
     }
 }
 
@@ -271,6 +282,62 @@ pub(super) fn list(
     true
 }
 
+/// All | Since sent at the right of the list's header. Returns the width it takes.
+pub(super) fn since(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    state: &PanelsState,
+    colors: ChromeColors,
+) -> f32 {
+    if !state.since_shown() {
+        return 0.0;
+    }
+    let rect = review::since_rect(layout.title);
+    kit::segmented(
+        scene,
+        rect,
+        &["All", "Since sent"],
+        usize::from(state.review.show_since),
+        kit::SegSize::Standard,
+        colors,
+    );
+    rect[2] + 6.0
+}
+
+/// The button that opens the wide view, and the hint that comments are written with `+`.
+/// Returns the width taken left of the keycap.
+pub(super) fn head(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    state: &PanelsState,
+    pointer: Point,
+    colors: ChromeColors,
+) -> f32 {
+    if !state.review_here() || state.selected_file().is_none() {
+        return 0.0;
+    }
+    let button = review::expand_button(layout.body);
+    small_button(scene, button, "Wide", false, pointer, colors);
+    let used =
+        layout.body[0] + layout.body[2] - 8.0 - kit::keycap_width(review::OPEN_CAP) - button[0]
+            + 6.0;
+    let hint = "+ to comment";
+    let width = kit::text_width(hint, 11.0) + 6.0;
+    // Only until the first comment, and never where the path would be squeezed out.
+    if state.review.comments.is_empty() && !state.review.off && layout.body[2] > 340.0 {
+        text(
+            scene,
+            [button[0] - width - 6.0, layout.body[1] + 4.0, width, 20.0],
+            hint,
+            11.0,
+            t3(colors),
+            TextStyle::default(),
+        );
+        return used + width + 6.0;
+    }
+    used
+}
+
 /// The footer strip: counts or the last outcome, then Comments and Send….
 pub(super) fn footer(
     scene: &mut UiScene,
@@ -293,7 +360,10 @@ pub(super) fn footer(
     let skip = usize::from(state.review.listed());
     let buttons = review::footer_buttons(footer);
     let shown = !state.review.comments.is_empty();
-    let right = if shown {
+    let undo = state.review.undo.is_some();
+    let right = if undo {
+        review::footer_undo_button(footer, shown)[0] - 6.0
+    } else if shown {
         buttons[skip].0[0] - 6.0
     } else {
         footer[0] + footer[2]
@@ -311,6 +381,10 @@ pub(super) fn footer(
         t2(colors),
         TextStyle::default(),
     );
+    if undo {
+        let rect = review::footer_undo_button(footer, shown);
+        small_button(scene, rect, "Undo", false, pointer, colors);
+    }
     if shown {
         for (rect, label) in buttons.into_iter().skip(skip) {
             small_button(scene, rect, label, false, pointer, colors);

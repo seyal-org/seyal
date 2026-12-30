@@ -23,7 +23,7 @@ const MAX_COMMENTS: usize = 512;
 pub(in crate::app) const MAX_COMMENT_BYTES: usize = 2000;
 pub(in crate::app) const OFF_NOTE: &str = "Comments are off: agent features are disabled";
 /// The label of a comment whose old-side lines belong to another base.
-const EARLIER: &str = "Made on an earlier version";
+pub(in crate::app) const EARLIER: &str = "Made on an earlier version";
 
 /// Where a comment's lines are now, as Core tracks them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,6 +407,33 @@ pub(in crate::app) struct ReviewState {
     /// A list request is on its way; another reading asked meanwhile.
     pub listing: bool,
     pub list_again: bool,
+    /// Where the last send of this checkout started from, as `review.list` says.
+    pub since: Option<Since>,
+    /// The Changes view shows only what changed after that send.
+    pub show_since: bool,
+    /// The params that put the last undone hunk back.
+    pub undo: Option<Value>,
+    /// The wide review view.
+    pub view: ViewState,
+}
+
+/// The starting point the last send recorded.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Since {
+    pub begin: String,
+    pub at_ms: u64,
+}
+
+/// The `since` of a `review.list` answer.
+pub(in crate::app) fn parse_since(value: &Value) -> Option<Since> {
+    let begin = value["since"]["begin"].as_str()?;
+    let at_ms = value["since"]["at_ms"].as_u64()?;
+    (!begin.is_empty() && begin.len() <= 128 && !begin.chars().any(char::is_control)).then(|| {
+        Since {
+            begin: begin.to_owned(),
+            at_ms,
+        }
+    })
 }
 
 impl ReviewState {
@@ -423,6 +450,7 @@ impl ReviewState {
     /// Another file's diff shows: rows chosen in the last one mean nothing here.
     pub(in crate::app) fn file_changed(&mut self) {
         self.select = None;
+        self.view.file_changed();
         if matches!(self.mode, Mode::Cursor { .. }) {
             self.mode = Mode::Normal;
         }
@@ -454,6 +482,9 @@ impl ReviewState {
         if self.off {
             return OFF_NOTE.into();
         }
+        if self.undo.is_some() {
+            return "Change undone".into();
+        }
         let resolved = self
             .comments
             .iter()
@@ -479,15 +510,36 @@ impl ReviewState {
 impl PanelsState {
     /// Comments belong to the Changes view of the checkout they were read for.
     pub(in crate::app) fn review_here(&self) -> bool {
+        self.content_mode() == RightMode::Changes && self.review_bound()
+    }
+
+    /// The same checkout's changes and comments, whatever the panel shows (the wide view).
+    pub(in crate::app) fn review_bound(&self) -> bool {
         self.agent_changes.is_none()
-            && self.content_mode() == RightMode::Changes
             && !self.changes.repo.is_empty()
             && self.changes.error.is_none()
             && self.review.repo == self.changes.repo
     }
 
     pub(in crate::app) fn review_footer(&self) -> bool {
-        self.review_here() && (!self.review.comments.is_empty() || self.review.off_shown)
+        self.review_here()
+            && (!self.review.comments.is_empty()
+                || self.review.off_shown
+                || self.review.undo.is_some())
+    }
+
+    /// All | Since sent shows: something was sent from this checkout.
+    pub(in crate::app) fn since_shown(&self) -> bool {
+        self.agent_changes.is_none()
+            && self.run_evidence.is_none()
+            && self.content_mode() == RightMode::Changes
+            && self.since_known()
+    }
+
+    pub(in crate::app) fn since_known(&self) -> bool {
+        self.review.since.is_some()
+            && !self.changes.repo.is_empty()
+            && self.review.repo == self.changes.repo
     }
 
     /// The line cursor or the comment list has the keys.
@@ -588,6 +640,83 @@ pub(in crate::app) fn footer_buttons(footer: Rect) -> [(Rect, &'static str); 2] 
     out
 }
 
+/// The All and Since sent segments, at the right of the list's header.
+pub(in crate::app) fn since_rect(title: Rect) -> Rect {
+    let w = SINCE_WIDTH.min((title[2] - 4.0).max(0.0));
+    [title[0] + title[2] - w, title[1] + 3.0, w, 22.0]
+}
+
+pub(in crate::app) const SINCE_WIDTH: f32 = 140.0;
+/// The keycap of the diff head.
+pub(in crate::app) const OPEN_CAP: &str = "\u{23ce} open in pane";
+const EXPAND_WIDTH: f32 = 54.0;
+
+/// The button that opens the wide view, left of the diff head's keycap.
+pub(in crate::app) fn expand_button(body: Rect) -> Rect {
+    let right = body[0] + body[2] - 8.0 - kit::keycap_width(OPEN_CAP) - 6.0;
+    [right - EXPAND_WIDTH, body[1] + 4.0, EXPAND_WIDTH, 20.0]
+}
+
+/// The Undo of a hunk, at the right of its `@@` row.
+pub(in crate::app) const UNDO_WIDTH: f32 = 44.0;
+
+pub(in crate::app) fn hunk_undo_button(row: Rect) -> Rect {
+    [
+        row[0] + row[2] - UNDO_WIDTH - 4.0,
+        row[1] + 1.0,
+        UNDO_WIDTH,
+        row[3] - 2.0,
+    ]
+}
+
+/// The footer's Undo, left of Comments and Send….
+pub(in crate::app) fn footer_undo_button(footer: Rect, comments: bool) -> Rect {
+    let w = kit::button_width("Undo", None, true) - 6.0;
+    let right = if comments {
+        footer_buttons(footer)[0].0[0] - 6.0
+    } else {
+        footer[0] + footer[2]
+    };
+    [right - w, footer[1] + 3.0, w, 24.0]
+}
+
+/// Whether the hunk whose `@@` header is row `at` can be undone exactly: a modified file read
+/// with a tree, and not a last hunk that may have been cut short.
+pub(in crate::app) fn hunk_undoable(
+    state: &PanelsState,
+    lines: &[(DiffKind, String)],
+    at: usize,
+) -> bool {
+    if lines
+        .get(at)
+        .is_none_or(|(kind, _)| *kind != DiffKind::Hunk)
+        || state.review.tree.is_empty()
+        || state.review.base.is_empty()
+        || state.selected_file().is_none_or(|f| f.status != 'M')
+    {
+        return false;
+    }
+    let last = !lines[at + 1..].iter().any(|(k, _)| *k == DiffKind::Hunk);
+    !(last && (state.changes.truncated || lines.len() >= super::MAX_DIFF_LINES))
+}
+
+/// The new-side line range of a `@@` header, in words.
+pub(in crate::app) fn hunk_range(header: &str) -> String {
+    let word = header
+        .split_whitespace()
+        .skip(1)
+        .find_map(|w| w.strip_prefix('+'))
+        .unwrap_or("");
+    let mut parts = word.split(',').map(|n| n.parse::<u64>().unwrap_or(0));
+    let start = parts.next().unwrap_or(0);
+    let count = parts.next().unwrap_or(1);
+    match count {
+        0 => format!("after line {start}"),
+        1 => format!("line {start}"),
+        n => format!("lines {start}-{}", start.saturating_add(n - 1)),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum ReviewHit {
     /// The gutter of a diff row.
@@ -597,6 +726,15 @@ pub(in crate::app) enum ReviewHit {
     Comments,
     Send,
     Back,
+    /// The All / Since sent segments.
+    All,
+    Since,
+    /// The diff head's button: the wide view.
+    Expand,
+    /// The footer's Undo of the last undone hunk.
+    Undo,
+    /// The Undo of the hunk whose `@@` row this is.
+    UndoHunk(usize),
     /// A comment of the list, and its buttons.
     Row(usize),
     Edit(usize),
@@ -609,10 +747,29 @@ pub(in crate::app) fn review_hit(
     state: &PanelsState,
     point: Point,
 ) -> Option<ReviewHit> {
+    // The segments stay reachable when the since reading failed.
+    if state.since_shown() {
+        let rect = since_rect(layout.title);
+        if contains(rect, point) {
+            return Some(if point[0] < rect[0] + rect[2] * 0.5 {
+                ReviewHit::All
+            } else {
+                ReviewHit::Since
+            });
+        }
+    }
     if !state.review_here() {
         return None;
     }
     if state.review_footer() && contains(layout.footer, point) {
+        if state.review.undo.is_some()
+            && contains(
+                footer_undo_button(layout.footer, !state.review.comments.is_empty()),
+                point,
+            )
+        {
+            return Some(ReviewHit::Undo);
+        }
         if state.review.comments.is_empty() {
             return None;
         }
@@ -656,13 +813,26 @@ pub(in crate::app) fn review_hit(
     if !contains(body, point) || body[3] < DIFF_HEAD + DIFF_LINE {
         return None;
     }
+    if state.selected_file().is_some() && contains(expand_button(body), point) {
+        return Some(ReviewHit::Expand);
+    }
     let n = ((point[1] - body[1] - DIFF_HEAD) / DIFF_LINE).floor();
     if n < 0.0 || n as usize >= layout.diff_rows() {
         return None;
     }
     let index = state.diff_first + n as usize;
-    if index >= state.review_rows().0.len() {
+    let lines = state.review_rows().0;
+    if index >= lines.len() {
         return None;
+    }
+    let row = [
+        body[0],
+        body[1] + DIFF_HEAD + n * DIFF_LINE,
+        body[2],
+        DIFF_LINE,
+    ];
+    if contains(hunk_undo_button(row), point) && hunk_undoable(state, &lines, index) {
+        return Some(ReviewHit::UndoHunk(index));
     }
     Some(if point[0] < body[0] + GUTTER + 2.0 {
         ReviewHit::Gutter(index)
@@ -677,6 +847,7 @@ pub(in crate::app) const A11Y_REVIEW: u64 = 0x7A00_0000;
 const A11Y_LINES: u64 = A11Y_REVIEW + 0x10;
 const A11Y_COMMENTS: u64 = A11Y_REVIEW + 0x0010_0000;
 const A11Y_ACTIONS: u64 = A11Y_REVIEW + 0x0020_0000;
+const A11Y_HEAD: u64 = A11Y_REVIEW + 3;
 
 /// What pressing a review node does.
 pub(in crate::app) fn accessible_hit(node: u64) -> Option<ReviewHit> {
@@ -684,6 +855,10 @@ pub(in crate::app) fn accessible_hit(node: u64) -> Option<ReviewHit> {
     match node {
         n if n == A11Y_REVIEW + 1 => Some(ReviewHit::Comments),
         n if n == A11Y_REVIEW + 2 => Some(ReviewHit::Send),
+        n if n == A11Y_HEAD => Some(ReviewHit::All),
+        n if n == A11Y_HEAD + 1 => Some(ReviewHit::Since),
+        n if n == A11Y_HEAD + 2 => Some(ReviewHit::Expand),
+        n if n == A11Y_HEAD + 3 => Some(ReviewHit::Undo),
         n if (A11Y_LINES..A11Y_COMMENTS).contains(&n) => at(A11Y_LINES).map(ReviewHit::Line),
         n if (A11Y_COMMENTS..A11Y_ACTIONS).contains(&n) => at(A11Y_COMMENTS).map(ReviewHit::Row),
         n if (A11Y_ACTIONS..A11Y_ACTIONS + 0x0010_0000).contains(&n) => {
@@ -706,7 +881,9 @@ pub(in crate::app) fn accessible_review(state: &PanelsState) -> Vec<AccessiblePa
         Mode::Cursor { at, .. } => Some(at),
         _ => None,
     };
-    if !state.review_here() || !(state.review_footer() || cursor.is_some()) {
+    let since = state.since_shown();
+    let here = state.review_here() && (state.review_footer() || cursor.is_some());
+    if !here && !since {
         return Vec::new();
     }
     let mut rows = Vec::new();
@@ -767,12 +944,27 @@ pub(in crate::app) fn accessible_review(state: &PanelsState) -> Vec<AccessiblePa
             }
         }
     }
+    if since {
+        let on = review.show_since;
+        rows.push((A11Y_HEAD, "Show all changes".to_owned(), !on));
+        rows.push((A11Y_HEAD + 1, "Show changes since you sent".to_owned(), on));
+    }
+    if state.review_here() && state.selected_file().is_some() {
+        rows.push((A11Y_HEAD + 2, "Open the wide review view".to_owned(), false));
+    }
+    if here && review.undo.is_some() {
+        rows.push((A11Y_HEAD + 3, "Undo the last undo".to_owned(), false));
+    }
     vec![AccessiblePanel {
         id: A11Y_REVIEW,
         label: format!("Review comments. {}", review.summary()),
         rows,
     }]
 }
+
+#[path = "review_view.rs"]
+pub(in crate::app) mod view;
+pub(in crate::app) use view::ViewState;
 
 #[cfg(test)]
 #[path = "review_tests.rs"]

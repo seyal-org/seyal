@@ -649,7 +649,7 @@ impl App {
                 self.force_dirty = true;
             }
         } else if self.panels.loading.is_none() {
-            let every = if self.panels.right_shown() {
+            let every = if self.panels.right_shown() || self.review_view_up() {
                 REFRESH_SHOWN
             } else {
                 REFRESH_HIDDEN
@@ -850,7 +850,7 @@ impl App {
         }
     }
 
-    fn request_changes(&mut self, repo: String) {
+    pub(super) fn request_changes(&mut self, repo: String) {
         if self.panels.changes.repo != repo {
             // The panel belongs to the selected worktree. Clear the previous checkout as soon
             // as the selection changes; the new repository name and its files land together.
@@ -860,7 +860,8 @@ impl App {
             self.force_dirty = true;
         }
         self.panels.loading = Some(repo.clone());
-        self.request_changes_with(repo.clone(), json!({"path":repo}));
+        let params = self.changes_params(&repo);
+        self.request_changes_with(repo, params);
     }
 
     /// Asks Core for changes (`params`); the answer comes back under `repo`.
@@ -1037,7 +1038,7 @@ impl App {
         {
             return None;
         }
-        let every = if showing || self.panels.right_shown() {
+        let every = if showing || self.panels.right_shown() || self.review_view_up() {
             REFRESH_SHOWN
         } else {
             REFRESH_HIDDEN
@@ -1361,6 +1362,7 @@ impl App {
             ));
         }
         out.extend(self.transfer_rows());
+        out.extend(self.review_palette_rows());
         out.push(palette_rows::settings_row());
         out.push(palette_rows::shortcuts_row());
         out.push(palette_rows::local_row(

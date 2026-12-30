@@ -207,6 +207,7 @@ impl App {
                     | Overlay::Workspaces
                     | Overlay::Sessions
                     | Overlay::ConnectionsView
+                    | Overlay::ReviewView
             )
     }
     /// How long a popover takes to appear (240 ms, a dialog 300 ms, both on the spring) or to
@@ -1160,9 +1161,10 @@ impl App {
                     .join(". ");
                 (text, laid.controls)
             });
-        let mut panel_nodes =
-            panels::accessible_panels(&self.panels, geometry.right_panel.is_some(), ids);
-        if geometry.right_panel.is_some() {
+        // The wide view covers the right panel: a screen reader meets the view instead.
+        let right = geometry.right_panel.is_some() && self.overlay != Overlay::ReviewView;
+        let mut panel_nodes = panels::accessible_panels(&self.panels, right, ids);
+        if right {
             panel_nodes.extend(panels::accessible_review(&self.panels));
         }
         // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.

@@ -3,7 +3,9 @@
 //! request, another checkout or a closed form changes nothing on screen.
 
 use super::form::{Choice, Control, Field, Form, Kind};
-use super::panels::{self, Comment, MAX_COMMENT_BYTES, ReviewMode, ReviewTarget, parse_comments};
+use super::panels::{
+    self, Comment, MAX_COMMENT_BYTES, ReviewMode, ReviewTarget, parse_comments, parse_since,
+};
 use super::*;
 
 pub(super) use super::panels::REVIEW_OFF_NOTE as OFF_NOTE;
@@ -25,6 +27,12 @@ pub(super) enum Reply {
     Agents {
         ticket: u64,
         repo: String,
+        value: Value,
+    },
+    /// `changes.revert_hunk` with `params`.
+    Reverted {
+        repo: String,
+        params: Value,
         value: Value,
     },
     /// What a form submitted.
@@ -141,6 +149,8 @@ fn comment_form(title: &str, submit: &str, description: String, text: &str) -> F
 
 impl App {
     fn show_review_form(&mut self, form: Form) {
+        // Over the wide view, the form returns to it.
+        self.cx_keep_under();
         self.announce(form.title.clone());
         self.panels.review.status = None;
         self.form = Some(form);
@@ -302,11 +312,12 @@ impl App {
                 value,
             } => {
                 let review = &self.panels.review;
-                if ticket != review.agents_ticket
-                    || repo != review.repo
-                    || !self.panels.review_here()
-                    || self.overlay != Overlay::None
-                {
+                let here = if self.overlay == Overlay::ReviewView {
+                    self.panels.review_bound()
+                } else {
+                    self.overlay == Overlay::None && self.panels.review_here()
+                };
+                if ticket != review.agents_ticket || repo != review.repo || !here {
                     return;
                 }
                 match failure(&value) {
@@ -319,6 +330,11 @@ impl App {
                 repo,
                 value,
             } => self.review_form_answered(ticket, &repo, &value),
+            Reply::Reverted {
+                repo,
+                params,
+                value,
+            } => self.review_reverted(&repo, params, &value),
         }
     }
 
@@ -329,20 +345,30 @@ impl App {
         }
         review.listing = false;
         let again = std::mem::take(&mut review.list_again);
-        let base = review.base.clone();
-        let (mut comments, off) = match failure(value) {
-            None => (parse_comments(value), false),
+        let (comments, off, since) = match failure(value) {
+            None => (parse_comments(value), false, parse_since(value)),
             // Agent features or the Review pack are off: there is nothing to show.
             Some((code, message)) if code == "disabled" => {
-                (Vec::new(), message.contains("agent features"))
+                (Vec::new(), message.contains("agent features"), None)
             }
             // A passing failure (or a service without these actions) keeps what was read.
-            Some(_) => (review.comments.clone(), review.off),
+            Some(_) => (review.comments.clone(), review.off, review.since.clone()),
         };
-        for c in &mut comments {
-            c.elsewhere =
-                !c.new_side && !c.revision.is_empty() && !base.is_empty() && c.revision != base;
-        }
+        // The starting point moved or went: a since view reads its diff again.
+        let moved = since != review.since;
+        let reread = review.show_since && moved;
+        review.show_since &= since.is_some();
+        review.since = since;
+        let comments = {
+            let mut comments = comments;
+            let base = review.base.clone();
+            for c in &mut comments {
+                c.elsewhere =
+                    !c.new_side && !c.revision.is_empty() && !base.is_empty() && c.revision != base;
+            }
+            comments
+        };
+        self.force_dirty |= moved;
         if comments != review.comments || off != review.off {
             review.comments = comments;
             review.off = off;
@@ -360,6 +386,9 @@ impl App {
                 }
             }
             self.force_dirty = true;
+        }
+        if reread {
+            self.review_reread();
         }
         if again {
             self.review_refresh();
@@ -417,9 +446,18 @@ impl App {
     }
 }
 
+#[path = "review_actions.rs"]
+mod actions;
+
+#[cfg(test)]
+#[path = "review_full_journey_tests.rs"]
+mod full_journey;
 #[cfg(test)]
 #[path = "review_journey_tests.rs"]
 mod journey;
 #[cfg(test)]
 #[path = "review_flow_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "review_view_tests.rs"]
+mod view_tests;

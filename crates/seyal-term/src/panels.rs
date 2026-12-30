@@ -1463,7 +1463,8 @@ impl PanelsState {
 
     pub(crate) fn right_shown(&self) -> bool {
         let agent = self.focused_row().is_some_and(|r| r.agent.is_some());
-        right_visible(self.pref, agent, !self.changes.files.is_empty())
+        let changed = !self.changes.files.is_empty() || self.review.show_since;
+        right_visible(self.pref, agent, changed)
     }
 }
 
@@ -1472,11 +1473,13 @@ mod review;
 pub(super) use review::{
     Anchor as ReviewAnchor, Comment, MAX_COMMENT_BYTES, Mode as ReviewMode,
     OFF_NOTE as REVIEW_OFF_NOTE, ReviewHit, ReviewState, Target as ReviewTarget,
-    accessible_hit as review_node, accessible_review, hunk_rows as review_hunk_rows, line_numbers,
-    list_area as review_list_area, list_rows as review_list_rows, marks as review_marks,
-    parse_comments, review_hit, row_of as review_row_of, row_words, target as review_target,
-    within_hunk,
+    accessible_hit as review_node, accessible_review, hunk_range, hunk_rows as review_hunk_rows,
+    hunk_undoable, line_numbers, list_area as review_list_area, list_rows as review_list_rows,
+    marks as review_marks, parse_comments, parse_since, review_hit, row_of as review_row_of,
+    row_words, target as review_target, view as review_view, within_hunk,
 };
+#[cfg(test)]
+pub(super) use review::{hunk_undo_button, since_rect};
 #[path = "panels/accessibility.rs"]
 mod accessible;
 pub(super) use accessible::{AccessiblePanel, accessible_panels, goto_actions, needs_you_count};
