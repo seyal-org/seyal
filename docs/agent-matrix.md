@@ -13,7 +13,7 @@
 | gemini | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
 | amp | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ |
-| pi | ✔ | ✖ | ✔ | ✔ | ◐ | ✖ | ✔ | ✔ |
+| pi | ✔ | ✔ | ✔ | ✔ | ◐ | ✖ | ✔ | ✔ |
 | droid | ✔ | ✔ | ✔ | ◐ | ◐ | ◐ | ✔ | ✔ |
 | copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ◐ | ✔ | ✔ |
 | bob | ✖ | ✖ | ◐ | ✖ | ✖ | ✖ | ✖ | ✖ |
@@ -28,7 +28,7 @@
 | gemini | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | opencode | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | amp | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| pi | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✖ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| pi | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | droid | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | copilot | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 | bob | ✔ | ✖ | ✔ | ✖ | ✖ | ✔ | ✔ | ✖ | ◐ | ✖ | ✔ | ✔ | ✔ | ✔ |
@@ -51,10 +51,9 @@
 
 - **codex, background** ◐: The CLI prints a background-terminal count on screen. The Stop hook has no background-task data and this engine reads that screen as idle.
 - **opencode, background** ◐: The recorded composer footer reports continuing work with no inferred count. The detached-shell plugin event is not a validated task-count report.
-- **amp, background** ✖: The focused-thread lifecycle events carry no background-task report for that thread.
-- **pi, approval** ✖: Pi 1.12.0 completed edit, write, bash, an outside-workspace read, a loopback fetch via bash, and a configured MCP call without a tool confirmation at 80 and 48 columns. Pi extensions can add confirmation UI. See 832-no-approval.json and the v1.12.0 security documentation.
+- **amp, background** ✖: Amp documents running state for plugin-owned threads. No signed-in background turn was run, and the state of a separate thread does not describe the pane’s background jobs.
 - **pi, done** ◐: The installed extension emits agent_settled after either a successful turn or an API error. The event alone cannot establish a successful result.
-- **pi, background** ✖: No stock background-task report was available from the installed CLI or its settled event.
+- **pi, background** ✖: A detached shell child was alive when stock Pi emitted agent_settled, with streaming off and no pending message. A custom extension reported its own child. That signal does not describe the pane’s background jobs.
 - **droid, failed** ◐: A signed-in network failure appeared in plain text above Stop output and the composer. Stop gives no outcome, and the live error detector needs a red banner adjacent to the composer.
 - **droid, done** ◐: Stop reports the end of the turn for both the signed-in network failure and successful work. The hook payload has no outcome field.
 - **droid, background** ◐: The signed-in composer footer reports a running process. Stop contains no structured task array.
@@ -68,9 +67,9 @@
 - **bob, idle** ✖: Bob Shell requires IBM sign-in before opening a task.
 - **bob, unknown** ✖: Startup moved from an empty PTY to recorded input screens. No distinct indeterminate screen was captured before sign-in.
 - **codex, hooks** ◐: Installed hooks reported the correct pane with --no-daemon. With the shared server, a turn in the second pane reported for the first pane while both were open.
-- **amp, acp** ✖: The installed CLI rejects amp acp as an unknown command.
-- **pi, answer** ✖: The stock tools and configured MCP call completed without a permission prompt. Project trust is a separate startup decision. See 832-no-approval.json.
-- **pi, acp** ✖: The installed CLI exposes its own RPC mode. No ACP command was available.
+- **amp, acp** ✖: Signed-in turn not run. The separately installed community amp-acp adapter passed initialize and session/new through Seyal with Amp CLI execution guarded.
+- **pi, answer** ✔: Stock Pi never asks for tool approval. Tested with the permission example Pi ships, enabled by the user. Enter and Escape are available only while Yes is selected.
+- **pi, acp** ✔: The separately installed community pi-acp adapter completed a loopback turn, permission denial, cancellation and close through Seyal.
 - **bob, resume** ✖: Bob sign-in prevented generating a task to resume.
 - **bob, answer** ✖: No one-time tool approval choice was reachable before sign-in.
 - **bob, handover** ✖: No empty interactive composer was reachable before sign-in.

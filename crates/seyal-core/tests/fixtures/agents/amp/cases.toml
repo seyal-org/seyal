@@ -100,7 +100,7 @@ event = "agent.end"
 
 [limits.background]
 status = "none"
-reason = "The focused-thread lifecycle events carry no background-task report for that thread."
+reason = "Amp documents running state for plugin-owned threads. No signed-in background turn was run, and the state of a separate thread does not describe the pane’s background jobs."
 
 [actions.start]
 status = "tested"
@@ -155,5 +155,6 @@ status = "tested"
 evidence = "account-hook-agent-done.json"
 
 [actions.acp]
-status = "none"
-reason = "The installed CLI rejects amp acp as an unknown command."
+status = "blocked"
+evidence = "acp-seyal-guarded.json"
+reason = "Signed-in turn not run. The separately installed community amp-acp adapter passed initialize and session/new through Seyal with Amp CLI execution guarded."
