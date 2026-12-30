@@ -763,6 +763,12 @@ fn send_text_surfaces_a_full_input_queue_instead_of_dropping_it() {
         accepted > 0 && accepted < limit,
         "accepted {accepted} chunks"
     );
+    rt.call("tape.record_start", json!({"session": sid}))
+        .unwrap();
+    let raw = rt
+        .call("session.send_text", json!({"session": sid, "text": "raw"}))
+        .unwrap_err();
+    assert_eq!(raw.code, "busy");
     let rejected = rt
         .call(
             "session.type_text",
@@ -770,6 +776,10 @@ fn send_text_surfaces_a_full_input_queue_instead_of_dropping_it() {
         )
         .unwrap_err();
     assert_eq!(rejected.code, "busy");
+    let tape = rt
+        .call("tape.record_stop", json!({"session": sid}))
+        .unwrap();
+    assert_eq!(tape["steps"], 0, "{tape}");
     let session = rt.session(&sid).unwrap();
     assert!(!session.person_unsent(), "rejected text left a draft");
     assert!(
