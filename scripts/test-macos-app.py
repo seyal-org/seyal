@@ -394,7 +394,7 @@ def check_keys(seyal, window_pid, hid):
     print("ok: Ctrl+Cmd+F toggles full screen once")
 
 
-def check_selection(seyal, hid, tab, session, where, flags=0, adopted=False):
+def check_selection(seyal, hid, tab, session, where, flags=0):
     """#720: a drag over a wrapped line, either way, copies exactly that line."""
     seyal.show(tab, session)
     _, (start, end) = seyal.frame_with(START, END)
@@ -408,8 +408,6 @@ def check_selection(seyal, hid, tab, session, where, flags=0, adopted=False):
         hid.key(LETTERS["c"], CMD)
         wait_for("a copy", lambda: clipboard() != "not copied", 10)
         copied = clipboard()
-        if adopted:  # a handoff passes the screen on row by row, so an earlier wrap became a line break
-            copied = copied.replace("\n", "")
         assert copied == LONG, f"{where}, {name}: copied {copied!r}"
     print(f"ok: a drag either way copied the whole wrapped line and no more {where}")
 
@@ -435,7 +433,7 @@ def check_panes_after_handoff(seyal, hid):
         assert max(abs(a - b) for a, b in zip(drawn, theme)) <= 2, f"{name} pane drawn {drawn}, theme {theme}"
         print(f"ok: the {name} pane is drawn on the theme's background {wanted}")
 
-    check_selection(seyal, hid, *plain, "in a pane kept across the handoff", adopted=True)
+    check_selection(seyal, hid, *plain, "in a pane kept across the handoff")
     seyal.show(*agent)
     _, (start, end) = seyal.frame_with(START, END)
     middle = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in (start, end)]
@@ -445,7 +443,7 @@ def check_panes_after_handoff(seyal, hid):
     sent = log.read_bytes()[len(log_before):]
     assert sent.startswith(b"\x1b[<0;1;1M") and b"\x1b[<32;" in sent, sent
     print("ok: the program that owned the mouse still gets the press, the drag and the release")
-    check_selection(seyal, hid, *agent, "with Shift, over a program that owns the mouse", SHIFT, adopted=True)
+    check_selection(seyal, hid, *agent, "with Shift, over a program that owns the mouse", SHIFT)
     return pid
 
 
