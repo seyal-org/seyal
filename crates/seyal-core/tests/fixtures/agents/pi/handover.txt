@@ -1,0 +1,8 @@
+{
+  "delivery": "timed_out",
+  "delivered": {
+    "delivered": false,
+    "ready_evidence": "deadline: the agent last read unknown",
+    "reason": "timed_out"
+  }
+}
