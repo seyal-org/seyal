@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Select authentication method:
+
+ → Sign in with an account
+   Sign in with an API key
+   Sign in with Radius • not configured
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work
+1.1%/128k (auto)                                                                                          evidence-model

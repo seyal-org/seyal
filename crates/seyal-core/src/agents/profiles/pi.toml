@@ -1,13 +1,99 @@
 # Built-in profile for the `pi` kind (ADR-0006). Edit a copy in <config>/agents/pi.toml to override it.
 
 id = "pi"
-version = "2026.12.23.1"
+version = "2026.12.30.1"
 engine = 1
 display = "Pi"
 
 order = 6
 
 [detect]
+process_names = ["pi"]
+drop_rules = ["*"]
+
+[[detect.rules]]
+id = "no-model"
+state = "blocked"
+wait = "input"
+tail = 16
+contains = ["warning: no models available. use /login to log into a provider via oauth or", "api key. see:", "0.0%/0 (auto)", "unknown"]
+
+[[detect.rules]]
+id = "authentication-choice"
+state = "blocked"
+wait = "input"
+tail = 13
+contains = ["select authentication method:", "sign in with an account", "sign in with an api key", "↑↓ navigate  enter select  escape/ctrl+c cancel"]
+
+[[detect.rules]]
+id = "working"
+state = "working"
+tail = 5
+contains = [" working ────────────"]
 
 [launch]
 command = ["pi"]
+
+resume = ["pi", "--session", "{session}"]
+model_args = ["--model", "{value}"]
+
+[mcp]
+register = ["pi", "mcp", "add", "{name}", "--", "{launch...}"]
+list = ["pi", "mcp", "list"]
+remove = ["pi", "mcp", "remove", "{name}"]
+
+[integration]
+mechanism = "plugin-file"
+
+[integration.plugin]
+path = [".pi", "agent", "extensions", "seyal.ts"]
+text = '''
+import { spawn } from "node:child_process";
+
+export default function (pi) {
+  pi.on("agent_settled", (event, ctx) => {
+    const cli = process.env.SEYAL_CLI;
+    if (!cli) return;
+
+    try {
+      const payload = JSON.stringify({
+        ...event,
+        session_id: ctx.sessionManager.getSessionId(),
+        transcript_path: ctx.sessionManager.getSessionFile(),
+      });
+      const child = spawn(cli, ["agent", "hook", "pi", "agent_settled"], {
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      child.on("error", () => {});
+      child.stdin.on("error", () => {});
+      child.stdin.end(payload);
+      child.unref();
+    } catch {
+      // Reporting is optional and must not interrupt the agent.
+    }
+  });
+}
+'''
+
+[integration.hooks]
+transcript_field = "transcript_path"
+
+[[integration.hooks.events]]
+event = "agent_settled"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "agent_settled"
+out = { state = "idle" }
+
+[transcript]
+roots = ["~/.pi/agent/sessions"]
+
+[transcript.select]
+path = ["message", "role"]
+equals = "assistant"
+
+[transcript.text]
+path = ["message", "content"]
+item_types = ["text"]
+field = "text"
