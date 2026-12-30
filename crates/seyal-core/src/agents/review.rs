@@ -326,7 +326,7 @@ fn view(r: &Record, t: &Tracked) -> Value {
         "line": line, "end_line": end_line, "original_line": r.line,
         "original_end_line": r.line.saturating_add(r.count.max(1) - 1),
         "hunk": r.hunk, "text": r.text, "quote": r.quote, "author": r.author, "agent": r.agent,
-        "at_ms": r.at_ms, "edited_ms": r.edited_ms, "state": t.state.as_str(), "outdated": outdated,
+        "at_ms": r.at_ms, "edited_ms": r.edited_ms, "reopened_ms": r.reopened_ms, "state": t.state.as_str(), "outdated": outdated,
         "hunk_changed": outdated || t.state == State::ChangedAround, "anchor": t.anchor,
         "resolved": r.resolved, "sent": r.sent, "checkpoint": r.checkpoint})
 }

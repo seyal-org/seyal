@@ -847,7 +847,13 @@ fn a_reopened_comment_needs_a_new_send_before_the_agent_marks_it_again() {
         json!({"path": d, "id": id, "resolved": false}),
     );
     assert_eq!(fixed(), json!({"resolved": [], "refused": [id]}));
-    assert_eq!(one(&r, &d, &id)["resolved"], Value::Null);
+    let open = one(&r, &d, &id);
+    assert_eq!(open["resolved"], Value::Null);
+    assert!(
+        open["reopened_ms"].as_u64() >= open["sent"]["at_ms"].as_u64()
+            && open["reopened_ms"].is_u64(),
+        "a client can tell it needs a new send: {open}"
+    );
     ok(&r, "review.send", json!({"path": d, "agent": "a"}));
     assert_eq!(fixed()["resolved"], json!([id]));
 }
