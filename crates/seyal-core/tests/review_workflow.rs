@@ -824,6 +824,20 @@ fn the_cap_refuses_and_a_full_list_is_paged_and_sent_whole_comments_only() {
         .unwrap_err();
     assert_eq!(e.code, "limit");
     assert!(e.message.contains("review.delete"), "{}", e.message);
+    assert!(
+        e.message.contains("cap") && e.message.contains("(256)"),
+        "the refusal says where the comments are: {}",
+        e.message
+    );
+    // A malformed list of ids is not "send everything".
+    assert_eq!(
+        code(
+            &r,
+            "review.send",
+            json!({"path": d, "agent": "nobody", "ids": 3})
+        ),
+        "invalid_params"
+    );
 
     let (mut offset, mut seen, mut pages) = (0, vec![], 0);
     loop {

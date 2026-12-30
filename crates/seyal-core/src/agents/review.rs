@@ -7,7 +7,8 @@
 //! a short quote. Every git and file read here runs with no lock held.
 
 use std::{
-    collections::HashMap,
+    cell::OnceCell,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -166,7 +167,11 @@ fn file_ok(f: &str) -> bool {
 /// Bounded text without control, zero-width or bidirectional formatting characters; newlines and
 /// tabs stay only when `multiline`.
 pub(super) fn clean(s: &str, max: usize, multiline: bool) -> String {
-    let visible: String = s.chars().filter(|c| !is_invisible(*c)).collect();
+    // The joiners stay: emoji and several scripts are written with them.
+    let visible: String = s
+        .chars()
+        .filter(|c| !is_invisible(*c) || matches!(c, '\u{200C}' | '\u{200D}'))
+        .collect();
     sanitize(&visible, max, multiline)
 }
 
@@ -251,7 +256,7 @@ fn seam_of(r: &Record) -> anchor::Seam {
     }
 }
 
-fn track_one(r: &Record, body: Option<&str>) -> Tracked {
+fn track_one(r: &Record, body: Option<&str>, heads: &OnceCell<Vec<String>>) -> Tracked {
     let lines: Option<Vec<&str>> = body.map(|b| b.lines().collect());
     let lines = lines.as_deref();
     let count = r.count.clamp(1, MAX_RANGE);
@@ -262,7 +267,7 @@ fn track_one(r: &Record, body: Option<&str>) -> Tracked {
             ctx: r.ctx_hash.clone(),
             ctx_n: r.ctx_n,
         };
-        return anchor::track_block(lines, r.line, count, &want);
+        return anchor::track_block(lines, r.line, count, &want, heads);
     }
     if r.gone {
         // The whole file was removed: the comment stands while it stays removed.
@@ -281,15 +286,15 @@ fn track_one(r: &Record, body: Option<&str>) -> Tracked {
 
 /// Tracks records against the working tree, reading each file once.
 pub(super) fn track(root: &Path, records: Vec<Record>) -> Vec<(Record, Tracked)> {
-    let mut files: HashMap<String, Option<String>> = HashMap::new();
+    let mut files: HashMap<String, (Option<String>, OnceCell<Vec<String>>)> = HashMap::new();
     let there = root.is_dir();
     records
         .into_iter()
         .map(|r| {
-            let body = files
+            let (body, heads) = files
                 .entry(r.file.clone())
-                .or_insert_with(|| working(root, &r.file));
-            let mut t = track_one(&r, body.as_deref());
+                .or_insert_with(|| (working(root, &r.file), OnceCell::new()));
+            let mut t = track_one(&r, body.as_deref(), heads);
             if !there {
                 (t.state, t.anchor) = (State::Outdated, "the checkout is gone");
             }
@@ -336,6 +341,37 @@ fn id_of(p: &Value) -> Result<u64, ErrorBody> {
     p["id"]
         .as_u64()
         .ok_or_else(|| err("invalid_params", "id is required"))
+}
+
+/// The refusal at the cap. Comments outlive a removed worktree, which no window shows any more, so
+/// a person is told which checkouts hold them; a grant only learns that the store is full.
+fn full(comments: &[Stored]) -> ErrorBody {
+    let mut held: BTreeMap<&str, usize> = BTreeMap::new();
+    for r in comments.iter().filter_map(Stored::known) {
+        *held.entry(r.path.as_str()).or_default() += 1;
+    }
+    let mut held: Vec<_> = held.into_iter().collect();
+    held.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let places = if crate::access::current().unlimited() {
+        held.iter()
+            .take(5)
+            .map(|(path, n)| format!(" {path} ({n})"))
+            .collect::<Vec<_>>()
+            .join(",")
+    } else {
+        String::new()
+    };
+    let most = if places.is_empty() {
+        String::new()
+    } else {
+        format!("; most are in:{places}")
+    };
+    err(
+        "limit",
+        format!(
+            "there are already {MAX_COMMENTS} review comments; list them by path with review.list and remove some with review.delete{most}"
+        ),
+    )
 }
 
 fn no_comment(id: u64) -> ErrorBody {
@@ -486,12 +522,7 @@ impl Runtime {
         let id = {
             let mut d = file.edit()?;
             if d.review_comments.len() >= MAX_COMMENTS {
-                return Err(err(
-                    "limit",
-                    format!(
-                        "there are already {MAX_COMMENTS} review comments; remove some with review.delete"
-                    ),
-                ));
+                return Err(full(&d.review_comments));
             }
             let highest = d
                 .review_comments

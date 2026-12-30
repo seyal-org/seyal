@@ -362,7 +362,8 @@ impl App {
             WinitKey::Named(NamedKey::Enter) => self.review_edit(sel),
             WinitKey::Named(NamedKey::Escape) => self.panels.review.mode = ReviewMode::Normal,
             WinitKey::Named(NamedKey::Space) if keyed => self.review_resolve(sel),
-            WinitKey::Named(NamedKey::Delete) if keyed => {
+            // A Mac's delete key is Backspace.
+            WinitKey::Named(NamedKey::Delete | NamedKey::Backspace) if keyed => {
                 if let ReviewMode::List { armed: now, .. } = &mut self.panels.review.mode {
                     *now = armed;
                 }

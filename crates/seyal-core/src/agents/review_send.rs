@@ -140,6 +140,16 @@ impl Runtime {
             Value::Null => None,
             _ => Some(req_str(p, "run_id")?),
         };
+        // Without a checkpoint this covers the whole repository, so a malformed list is refused
+        // rather than read as "everything". The checkpoint form keeps reading it as it always did.
+        if checkpoint.is_none()
+            && !p["ids"].is_null()
+            && !p["ids"]
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_u64))
+        {
+            return Err(err("invalid_params", "ids must be an array of comment ids"));
+        }
         let ids: Option<Vec<u64>> = p["ids"]
             .as_array()
             .map(|a| a.iter().filter_map(Value::as_u64).collect());
@@ -147,6 +157,9 @@ impl Runtime {
         if let Some(cp) = checkpoint {
             Self::x_cp_rev(&scope.root, cp)?;
         }
+        // Taken before the text is read: an edit that lands while this runs is newer than the
+        // mark, so the edited comment still counts as not sent.
+        let at_ms = now_ms();
         let mut records = self.x_review_records();
         records.retain(|r| {
             scope.sees(r)
@@ -185,7 +198,6 @@ impl Runtime {
         // A process that handed its files to a successor refuses before anything is typed.
         drop(self.review_file().edit()?);
         let multiline = self.is_acp(agent) || self.get(&session)?.bracketed_paste();
-        let at_ms = now_ms();
         let out = envelope(checkpoint, &selected, multiline);
         if self.x_occupant(agent)? != (session.clone(), run_id.clone()) {
             return Err(replaced());

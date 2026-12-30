@@ -5,6 +5,8 @@
 //! hashed. An old-side comment points at removed lines, which have no place in the new file; its
 //! anchor is the seam where they were (the lines left standing just before and just after).
 
+use std::cell::OnceCell;
+
 use super::sha_hex;
 
 /// Lines of context either side of a block or a seam.
@@ -82,12 +84,14 @@ pub(super) fn block(lines: &[&str], start: usize, count: usize) -> Block {
 }
 
 /// Tracks a new-side block. In order: untouched where it was; found once, with its surroundings,
-/// elsewhere; still where it was with its surroundings changed; else outdated.
+/// elsewhere; still where it was with its surroundings changed; else outdated. `heads` keeps the
+/// hash of every line of this file, so many comments on one file hash it once.
 pub(super) fn track_block(
     lines: Option<&[&str]>,
     line: usize,
     count: usize,
     want: &Block,
+    heads: &OnceCell<Vec<String>>,
 ) -> Tracked {
     let at = |state, line, anchor| Tracked {
         state,
@@ -117,8 +121,9 @@ pub(super) fn track_block(
             .filter(|&b| b <= lines.len() && b >= i + count)?;
         Some(ctx_hash(lines, i, a, b) == want.ctx)
     };
+    let heads = heads.get_or_init(|| lines.iter().map(|l| hash(&[l])).collect());
     let found: Vec<usize> = (0..lines.len())
-        .filter(|&i| fits(i) && hash(&lines[i..=i]) == want.head)
+        .filter(|&i| fits(i) && heads.get(i) == Some(&want.head))
         .take(MAX_CANDIDATES)
         .filter(|&i| hash(&lines[i..i + count]) == want.block && around(i) == Some(true))
         .take(2)
@@ -306,7 +311,7 @@ mod tests {
     fn check(old: &str, new: &str, line: usize, count: usize) -> (State, usize) {
         let old = lines(old);
         let want = block(&old, line - 1, count);
-        let t = track_block(Some(&lines(new)), line, count, &want);
+        let t = track_block(Some(&lines(new)), line, count, &want, &OnceCell::new());
         (t.state, t.line)
     }
 

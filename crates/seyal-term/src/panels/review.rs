@@ -402,6 +402,14 @@ impl ReviewState {
         };
     }
 
+    /// Another file's diff shows: rows chosen in the last one mean nothing here.
+    pub(in crate::app) fn file_changed(&mut self) {
+        self.select = None;
+        if matches!(self.mode, Mode::Cursor { .. }) {
+            self.mode = Mode::Normal;
+        }
+    }
+
     pub(in crate::app) fn next_ticket(&mut self) -> u64 {
         self.ticket = self.ticket.wrapping_add(1);
         self.ticket

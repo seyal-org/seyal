@@ -587,6 +587,7 @@ impl App {
                 } else {
                     self.panels.selected = index;
                     self.panels.diff_first = 0;
+                    self.panels.review.file_changed();
                 }
             }
             RightMode::Activity => {}
@@ -690,6 +691,7 @@ impl App {
                             within(self.panels.selected, self.panels.first, layout.list_rows());
                         if lit != self.panels.selected {
                             (self.panels.selected, self.panels.diff_first) = (lit, 0);
+                            self.panels.review.file_changed();
                         }
                     }
                     RightMode::Files => {
@@ -1007,8 +1009,12 @@ impl App {
                     self.panels.sidebar_sel = move_to(self.panels.sidebar_sel)
                 }
                 (_, RightMode::Changes) => {
-                    self.panels.selected = move_to(self.panels.selected);
+                    let from = self.panels.selected;
+                    self.panels.selected = move_to(from);
                     self.panels.diff_first = 0;
+                    if self.panels.selected != from {
+                        self.panels.review.file_changed();
+                    }
                     if self.panels.run_evidence.is_some() {
                         self.remember_selected_run_target();
                     }

@@ -164,6 +164,11 @@ fn list_keys_edit_arm_delete_and_leave() {
     );
     assert!(named(&mut app, NamedKey::ArrowUp));
     assert_eq!(selected(&app), Some((0, None)), "moving disarms");
+    assert!(
+        named(&mut app, NamedKey::Backspace),
+        "a Mac's delete key asks too and never reaches the terminal"
+    );
+    assert_eq!(selected(&app), Some((0, Some(7))));
     assert!(named(&mut app, NamedKey::Enter));
     let form = app.form.as_ref().expect("the edit form");
     assert_eq!(form.title, "Edit Comment");
@@ -178,6 +183,27 @@ fn list_keys_edit_arm_delete_and_leave() {
         Some(PanelFocus::Right),
         "Esc left the list only"
     );
+}
+
+#[test]
+fn choosing_another_file_drops_the_selected_lines() {
+    let mut app = review_app();
+    app.panels.changes.files.push(ChangedFile {
+        path: "b.rs".into(),
+        status: 'M',
+    });
+    app.panels
+        .changes
+        .diff
+        .push_str(&DIFF.replace("a.rs", "b.rs"));
+    app.panels.review.select = Some((1, 3));
+    assert!(named(&mut app, NamedKey::ArrowDown));
+    assert_eq!(app.panels.selected, 1);
+    assert_eq!(app.panels.review.select, None, "by key");
+    app.panels.review.select = Some((1, 3));
+    app.click_row(0);
+    assert_eq!(app.panels.selected, 0);
+    assert_eq!(app.panels.review.select, None, "by click");
 }
 
 #[test]
