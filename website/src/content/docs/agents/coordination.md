@@ -91,13 +91,13 @@ When calling `agent.start` or starting a new receiver with `agent.handover` from
 
 The built-in screen profiles recognize the Copilot CLI 1.0.129 and Gemini CLI 0.74.1 composers, working screens, folder trust prompts, and shell approval menus exercised on macOS with local test model endpoints. A queued handover waits for a recognized composer. Gemini needs its color composer and visible on-screen input cursor. A different layout or an unrecognized screen can leave the handover queued until its deadline.
 
-Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice.
+Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice. If Copilot asks you to scroll to review a path access request, review it in the pane before confirming.
 
 **Not in release 0.0.1-beta.6.** Stock Pi never asks for tool approval. Seyal recognizes the dialog tested with the [permission example Pi ships](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/examples/extensions/permission-gate.ts). To opt in, launch Pi with `pi --extension /path/to/permission-gate.ts`. Seyal leaves installation and activation of the extension to you. While **Yes** is selected, `agent.answer` sends Enter to approve this call or Escape to deny it. When **No** is selected, answer in Pi’s pane.
 
 An idle Claude Code pane can receive a handover while an unaccepted prompt suggestion is still visible. Your unsent text holds delivery even after you move the cursor back to the beginning. The handover shows that it is waiting on your draft.
 
-The receiving agent reports with `agent.result` from its own pane. Seyal retains up to 8 KiB of the redacted claim. A large `agent.handovers` list can shorten previews or show only task identities and status. For a row marked `truncated`, request the individual receipt with `seyal --ctl agent.handovers '{"task":"t1"}'`. Check delivery before resending work.
+The receiving agent reports with `agent.result` from its own pane. **Not in release 0.0.1-beta.6.** The registered Seyal MCP server can report when it receives the worker’s pane identity. Codex’s default MCP registration does not forward that identity. Use the reporting command in the handover. If the terminal sandbox blocks the command, the worker can request one-time approval for it through the native approval prompt. Seyal retains up to 8 KiB of the redacted claim. A large `agent.handovers` list can shorten previews or show only task identities and status. For a row marked `truncated`, request the individual receipt with `seyal --ctl agent.handovers '{"task":"t1"}'`. Check delivery before resending work.
 
 An accepted `agent.result` is recorded once; a repeated report is ignored. `accepted` describes the task receipt, while `notification` describes whether a separate message reached the parent. A notification failure does not undo the accepted result. For a task sent by the local owner, `agent.await` shows the result after the task settles; no parent mail is created. Without an owned state directory, results are memory-only and do not survive a restart.
 
@@ -258,6 +258,8 @@ Terminal prompts can ask for secrets or approval. Read the actual prompt before 
 `agent.approvals` lists pending prompts, grants and recent decisions. Only a caller with approval authority can use `agent.grant`. For an eligible descendant prompt, a grant names the exact allowed rule digests and binds the decision to a live holder session. Set `expires_secs` and `max_uses` to limit it. A grant cannot turn an unqualified prompt into an automatic approval.
 
 If Seyal cannot get a stable state sample, `agent.get` and `agent.list` can return the agent with `state: "unknown"` and `sample_pending: true`. A child with a pending sample also remains in `agent.children`. A pending sample does not establish readiness or completion.
+
+After a working turn settles, the sidebar marks it as unseen until you view the pane. For headless clients, read the agent row's `unseen` field from `activity.state` and acknowledge it with `activity.seen` for that pane. `agent.get` reports the lifecycle separately, so a finished agent can show `idle` there while its sidebar row is still unseen.
 
 ## Inspect a run after its pane closes
 

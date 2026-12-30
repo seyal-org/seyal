@@ -53,7 +53,7 @@ fn empty_manifest() -> Loaded {
     }
 }
 
-fn claude_suggestion_view(capture: &str) -> (String, Screen) {
+fn recorded_grid(capture: &str) -> (String, Screen) {
     #[derive(Deserialize)]
     struct WireCell(String, u8, u8, u8, u8, u8, u8, u8);
     #[derive(Deserialize)]
@@ -99,7 +99,7 @@ const CLAUDE_PLAIN_SUGGESTION: &str =
 fn claude_painted_suggestion_is_idle_without_a_person_draft() {
     let loaded = loaded();
     for capture in [CLAUDE_FAINT_SUGGESTION, CLAUDE_PLAIN_SUGGESTION] {
-        let (kind, view) = claude_suggestion_view(capture);
+        let (kind, view) = recorded_grid(capture);
         let profile = loaded.manifest.input_for(&kind);
         assert_eq!(view.cursor, None);
         assert_eq!(
@@ -117,7 +117,7 @@ fn claude_painted_suggestion_is_idle_without_a_person_draft() {
     }
 
     // Equivalent evidence when the effective foreground and background have other theme colors.
-    let (kind, mut view) = claude_suggestion_view(CLAUDE_FAINT_SUGGESTION);
+    let (kind, mut view) = recorded_grid(CLAUDE_FAINT_SUGGESTION);
     let profile = loaded.manifest.input_for(&kind);
     let (ink, paper) = (Rgb(176, 229, 211), Rgb(20, 27, 33));
     view.rows[1][2].fg = paper;
@@ -134,7 +134,7 @@ fn claude_painted_suggestion_is_idle_without_a_person_draft() {
 #[test]
 fn claude_plain_or_partly_faint_text_still_holds_delivery() {
     let loaded = loaded();
-    let (kind, original) = claude_suggestion_view(CLAUDE_FAINT_SUGGESTION);
+    let (kind, original) = recorded_grid(CLAUDE_FAINT_SUGGESTION);
     let profile = loaded.manifest.input_for(&kind);
     let mut grey = original.clone();
     for cell in &mut grey.rows[1][2..] {
@@ -148,13 +148,13 @@ fn claude_plain_or_partly_faint_text_still_holds_delivery() {
     plain_suffix.rows[1][36].flags = 0;
     let mut wrong_frame = original.clone();
     wrong_frame.rows[2][0].text = "x".into();
-    let mut unrecognized_grey = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
+    let mut unrecognized_grey = recorded_grid(CLAUDE_PLAIN_SUGGESTION).1;
     for cell in &mut unrecognized_grey.rows[1][3..=36] {
         cell.fg = Rgb(96, 96, 96);
     }
-    let mut wrong_mark = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
+    let mut wrong_mark = recorded_grid(CLAUDE_PLAIN_SUGGESTION).1;
     wrong_mark.rows[1][0].fg = Rgb(56, 65, 83);
-    let mut colored_draft = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
+    let mut colored_draft = recorded_grid(CLAUDE_PLAIN_SUGGESTION).1;
     colored_draft.cursor = Some(Cursor { x: 2, y: 1 });
     let mut later_output = original.clone();
     later_output
@@ -767,4 +767,96 @@ notice_id_prefix = "Error ID:"
     assert_eq!(loaded.detect_live(kind, &wrong).state, "idle");
     view.rows[0].iter_mut().for_each(|c| c.fg = Rgb(54, 65, 83));
     assert_eq!(loaded.detect_live(kind, &view).state, "idle");
+}
+
+#[test]
+fn recorded_opencode_cold_composer_is_idle_at_each_pane_size() {
+    let loaded = loaded();
+    for capture in [
+        include_str!("../../../tests/fixtures/agents/opencode/2.5.1-cold-80x24.cells.json"),
+        include_str!("../../../tests/fixtures/agents/opencode/2.5.1-cold-120x36.cells.json"),
+        include_str!("../../../tests/fixtures/agents/opencode/2.5.1-cold-120x72.cells.json"),
+    ] {
+        let (kind, mut screen) = recorded_grid(capture);
+        let detection = loaded.detect_live(&kind, &screen);
+        assert_eq!(
+            detection.state,
+            "idle",
+            "{}x{}",
+            screen.cols,
+            screen.rows.len()
+        );
+        assert_eq!(detection.rule.unwrap().id, "composer-idle");
+
+        // The panel, cursor and footer text alone cannot stand in for a verified railing.
+        let cursor = screen.cursor.unwrap();
+        screen.rows[usize::from(cursor.y) + 3][usize::from(cursor.x)].text = "x".into();
+        assert_eq!(loaded.detect_live(&kind, &screen).state, "unknown");
+    }
+}
+
+#[test]
+fn recorded_http_failure_takes_priority_over_the_native_background_counter() {
+    let loaded = loaded();
+    for capture in [
+        include_str!("../../../tests/fixtures/agents/codex/http-400-background-80.cells.json"),
+        include_str!("../../../tests/fixtures/agents/gemini/http-400-background-80.cells.json"),
+    ] {
+        let (kind, mut screen) = recorded_grid(capture);
+        assert_eq!(loaded.detect_live(&kind, &screen).state, "failed", "{kind}");
+        let status = screen
+            .rows
+            .iter_mut()
+            .find(|row| {
+                row.iter()
+                    .map(|cell| cell.text.as_str())
+                    .collect::<String>()
+                    .to_lowercase()
+                    .contains("1 background")
+            })
+            .unwrap();
+        status
+            .iter_mut()
+            .find(|cell| cell.text == "1")
+            .unwrap()
+            .text = "0".into();
+        assert_ne!(loaded.detect_live(&kind, &screen).state, "failed", "{kind}");
+    }
+}
+
+#[test]
+fn recorded_gemini_redirection_warning_only_allows_answers_on_the_one_time_row() {
+    let loaded = loaded();
+    for (capture, answerable) in [
+        (
+            include_str!("../../../tests/fixtures/agents/gemini/redirection-approve-80.cells.json"),
+            true,
+        ),
+        (
+            include_str!(
+                "../../../tests/fixtures/agents/gemini/redirection-session-choice-80.cells.json"
+            ),
+            false,
+        ),
+        (
+            include_str!(
+                "../../../tests/fixtures/agents/gemini/redirection-reject-choice-80.cells.json"
+            ),
+            false,
+        ),
+    ] {
+        let (kind, screen) = recorded_grid(capture);
+        let detected = loaded.detect_live(&kind, &screen);
+        assert_eq!(detected.state, "blocked");
+        let rule = detected.rule.unwrap();
+        assert_eq!(rule.wait, Some(HookWait::Approval));
+        assert_eq!(
+            rule.approve_keys,
+            if answerable { vec!["Enter"] } else { vec![] }
+        );
+        assert_eq!(
+            rule.deny_keys,
+            if answerable { vec!["Escape"] } else { vec![] }
+        );
+    }
 }

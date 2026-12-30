@@ -87,6 +87,29 @@ tail = 6
 contains = ["│ allow execution of [shell]?", "│   1. allow once", "│   2. allow for this session", "│ ● 3. no, suggest changes (esc)", "╰────"]
 
 [[detect.rules]]
+id = "shell-redirection-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 8
+contains = ["│ allow execution of [shell]?", "│ redirection detected.", "│ ● 1. allow once", "│   2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "shell-redirection-confirmation"
+state = "blocked"
+wait = "approval"
+tail = 8
+contains = ["│ allow execution of [shell]?", "│ redirection detected.", "│   1. allow once", "│ ● 2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "shell-redirection-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 8
+contains = ["│ allow execution of [shell]?", "│ redirection detected.", "│   1. allow once", "│   2. allow for this session", "│ ● 3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
 id = "web-fetch-allow-once"
 state = "blocked"
 wait = "approval"

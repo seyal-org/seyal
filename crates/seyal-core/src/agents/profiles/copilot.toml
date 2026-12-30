@@ -79,6 +79,23 @@ wait = "approval"
 tail = 10
 contains = ["do you want to run this command?", "│ ❯ 2. no, and tell copilot", "enter to select", "esc to", "╰────"]
 
+# Choice 1 grants this request. The session-wide choice remains for native review.
+[[detect.rules]]
+id = "path-access-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 22
+contains = ["│ allow path access", "do you want to allow this?", "3. no (esc)", "enter to select · esc to cancel", "╰────", "│ ❯ 1. yes │ │ 2. yes, and remember this path for this session"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "path-access-review"
+state = "blocked"
+wait = "approval"
+tail = 22
+contains = ["│ allow path access", "do you want to allow this?", "3. no (esc)", "enter to select · esc to cancel", "╰────", "yes, and remember this path for this session"]
+
 [[detect.rules]]
 id = "file-edit-allow-once"
 state = "blocked"

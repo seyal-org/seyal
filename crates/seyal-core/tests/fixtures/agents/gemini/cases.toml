@@ -506,3 +506,27 @@ state = "idle"
 file = "gemini-plan-48.cells.json"
 origin = "stub-model"
 styled = true
+
+[[case]]
+state = "approval"
+file = "redirection-approve-80.cells.json"
+origin = "stub-model"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+file = "redirection-session-choice-80.cells.json"
+origin = "stub-model"
+answer = { approve = [], deny = [] }
+
+[[case]]
+state = "approval"
+file = "redirection-reject-choice-80.cells.json"
+origin = "stub-model"
+answer = { approve = [], deny = [] }
+
+[[case]]
+state = "failed"
+file = "http-400-background-80.cells.json"
+origin = "stub-model"
+styled = true

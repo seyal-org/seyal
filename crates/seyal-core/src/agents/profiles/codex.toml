@@ -162,6 +162,11 @@ id = "server-error"
 state = "failed"
 contains = ["■ we’re currently experiencing high demand"]
 
+[[detect.rules]]
+id = "invalid-request"
+state = "failed"
+contains = ['■ {"error":', '"invalid_request_error"']
+
 # The input box. Plan mode replaces the shortcuts hint in the footer, so only the placeholder and
 # its mark are matched.
 [[detect.rules]]

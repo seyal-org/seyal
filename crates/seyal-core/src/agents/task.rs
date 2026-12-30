@@ -929,9 +929,21 @@ impl Runtime {
                 text.push_str(g);
             }
             if reply != "turn" {
-                text.push_str(&format!(
-                    "\nWhen finished, report back to {from}: $SEYAL_CLI agent result --task {id} \"<what you did, in a few lines>\"\n"
-                ));
+                if shape == Shape::Handover {
+                    let report = json!({
+                        "action": "agent.result",
+                        "params": {"task": id, "result": "<what you did, in a few lines>"},
+                    });
+                    text.push_str(&format!(
+                        "\nWhen finished, report back to {from}. If your registered Seyal MCP server receives this pane's identity, call seyal_call with {report}.\n\
+                         If that MCP setup is unavailable, run \"$SEYAL_CLI\" agent result --task {id} \"<what you did, in a few lines>\".\n\
+                         If the sandbox denies access to the local Seyal socket, request one-time approval through your usual command approval mechanism to run just that report command. Keep the sandbox enabled.\n"
+                    ));
+                } else {
+                    text.push_str(&format!(
+                        "\nWhen finished, report back to {from}: $SEYAL_CLI agent result --task {id} \"<what you did, in a few lines>\"\n"
+                    ));
+                }
             }
             if shape == Shape::Delegate {
                 // A delegation's prompt goes in as given.

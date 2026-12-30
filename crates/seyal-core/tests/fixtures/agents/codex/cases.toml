@@ -335,3 +335,9 @@ state = "background"
 file = "0.180.0-background-80-2.cells.json"
 origin = "stub-model"
 styled = true
+
+[[case]]
+state = "failed"
+file = "http-400-background-80.cells.json"
+origin = "stub-model"
+styled = true

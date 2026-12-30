@@ -267,6 +267,18 @@ state = "unknown"
 file = "832-outside-external-48.txt"
 origin = "stub-model"
 
+[[case]]
+state = "approval"
+file = "1.0.129-live-path-access-once-80.txt"
+origin = "stub-model"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+file = "1.0.129-live-path-access-persistent-80.txt"
+origin = "stub-model"
+answer = { approve = [], deny = [] }
+
 [actions.access]
 status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
