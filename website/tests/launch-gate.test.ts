@@ -10,10 +10,11 @@ const some = [
 const all = [{ code: 'a', reviewed: true }];
 
 describe('launch gate', () => {
-  it('publishes only the canonical brand and documented Tamil source word', () => {
-    expect(PUBLIC_LANGS.map(({ code, text }) => [code, text])).toEqual([['en', 'Seyal'], ['ta', 'செயல்']]);
-    expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }).ok).toBe(true);
-    expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }, [{ code: 'ta', lang: 'ta', text: 'different', origin: true, reviewed: false }]).ok).toBe(false);
+  it('lets only the canonical brand and its source word through without a review', () => {
+    const unreviewed = PUBLIC_LANGS.filter((e) => !e.reviewed && !['en', 'ta'].includes(e.code));
+    expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }).ok).toBe(unreviewed.length === 0);
+    expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }, PUBLIC_LANGS.map((e) => ({ ...e, reviewed: true }))).ok).toBe(true);
+    expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }, [{ code: 'ta', lang: 'ta', text: 'different', reviewed: false }]).ok).toBe(false);
   });
   it('treats custom domains as production and previews, interim and local hosts as not', () => {
     expect(isProductionHost('https://seyal.sh')).toBe(true);

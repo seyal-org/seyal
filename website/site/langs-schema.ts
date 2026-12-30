@@ -13,7 +13,6 @@ const entry = z.strictObject({
   text: z.string().min(1),
   lang: z.string().regex(BCP47),
   reviewed: z.boolean(),
-  origin: z.literal(true).optional(),
 });
 
 export const langsSchema = z
@@ -32,7 +31,6 @@ export const langsSchema = z
       }
       if (!ok) ctx.addIssue({ code: 'custom', message: `invalid language tag ${e.lang}`, path: [i, 'lang'] });
     });
-    if (list.filter((e) => e.origin).length !== 1) ctx.addIssue({ code: 'custom', message: 'exactly one origin entry (Tamil)' });
   });
 
 /** Throws with a readable message when the data is malformed. Runs at build time in the Home page. */

@@ -12,7 +12,7 @@ sources:
 draft: false
 ---
 
-Seyal (செயல்) is the Tamil word for action. Not the plan, not the talk about the plan. The doing.
+Seyal means action. Not the plan, not the talk about the plan. The doing.
 
 It is a good name for a terminal. A terminal is where you stop talking about something and do it. You type, you press Enter, and it happens.
 
