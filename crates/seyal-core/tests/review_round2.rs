@@ -753,7 +753,7 @@ fn a_snapshot_is_removed_after_its_checkout_or_repository_is_gone() {
         &d,
         &["worktree", "remove", "--force", side.to_str().unwrap()],
     );
-    std::fs::remove_dir_all(&other).unwrap();
+    common::remove_own(&other).unwrap();
     assert_eq!(marks(&d).len(), 1);
     let answer = privacy_delete(&r);
     assert_eq!(answer["complete"], true, "{answer}");
