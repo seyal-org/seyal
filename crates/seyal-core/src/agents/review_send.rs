@@ -13,6 +13,7 @@ use super::{
     now_ms, req_str,
     review::{Record, Sent, Stored, bounded, clean, span, track},
     review_anchor::{State, Tracked},
+    ship::Drafts,
 };
 use crate::{
     proto::ErrorBody,
@@ -203,19 +204,51 @@ impl Drop for UnderWay<'_> {
     }
 }
 
+/// Whether the text of `r` as it is now was typed to an agent: sent, and not edited since.
+fn sent_as_is(r: &Record) -> bool {
+    r.sent
+        .as_ref()
+        .is_some_and(|sent| r.edited_ms.is_none_or(|edited| edited <= sent.at_ms))
+}
+
+fn taken() -> ErrorBody {
+    err(
+        "stale",
+        "some of these comments were sent meanwhile; read the list again",
+    )
+}
+
+/// Adds a send to those under way and names it.
+fn under_way(d: &mut Drafts, run_id: &str, at_ms: u64, ids: &[u64]) -> u64 {
+    d.next_plan += 1;
+    d.sending.push(Sending {
+        key: d.next_plan,
+        run_id: run_id.into(),
+        at_ms,
+        ids: ids.to_vec(),
+    });
+    d.next_plan
+}
+
 impl Runtime {
     fn x_send_under_way(&self, run_id: &str, at_ms: u64, ids: &[u64]) -> UnderWay<'_> {
-        let key = self.x_drafts(|d| {
-            d.next_plan += 1;
-            d.sending.push(Sending {
-                key: d.next_plan,
-                run_id: run_id.into(),
-                at_ms,
-                ids: ids.to_vec(),
-            });
-            d.next_plan
-        });
+        let key = self.x_drafts(|d| under_way(d, run_id, at_ms, ids));
         UnderWay(self, key)
+    }
+
+    /// The same, only when none of `ids` is in another send: looked at and claimed under one
+    /// lock.
+    fn x_send_alone(&self, run_id: &str, at_ms: u64, ids: &[u64]) -> Option<UnderWay<'_>> {
+        let key = self.x_drafts(|d| {
+            let held = |s: &Sending| s.ids.iter().any(|id| ids.contains(id));
+            (!d.sending.iter().any(held)).then(|| under_way(d, run_id, at_ms, ids))
+        });
+        key.map(|key| UnderWay(self, key))
+    }
+
+    /// The comments some send is typing now.
+    fn x_ids_under_way(&self) -> Vec<u64> {
+        self.x_drafts(|d| d.sending.iter().flat_map(|s| s.ids.clone()).collect())
     }
 
     /// `(comment id, send time)` of what is being typed to `run_id` right now.
@@ -279,6 +312,13 @@ impl Runtime {
         {
             return Err(err("invalid_params", "ids must be an array of comment ids"));
         }
+        // Only what has not been sent: for a caller that may not have heard how a send ended.
+        let unsent_only = match &p["unsent_only"] {
+            Value::Null => false,
+            value => value
+                .as_bool()
+                .ok_or_else(|| err("invalid_params", "unsent_only must be true or false"))?,
+        };
         let ids: Option<Vec<u64>> = p["ids"]
             .as_array()
             .map(|a| a.iter().filter_map(Value::as_u64).collect());
@@ -289,6 +329,12 @@ impl Runtime {
         // Taken before the text is read: an edit that lands while this runs is newer than the
         // mark, so the edited comment still counts as not sent.
         let at_ms = now_ms();
+        // Read before the records: a send that ends in between has left its mark on them.
+        let under_way = if unsent_only {
+            self.x_ids_under_way()
+        } else {
+            Vec::new()
+        };
         let mut records = self.x_review_records();
         records.retain(|r| {
             scope.sees(r)
@@ -296,6 +342,16 @@ impl Runtime {
                 && ids.as_ref().is_none_or(|i| i.contains(&r.id))
         });
         records.sort_by_key(|r| r.id);
+        let mut skipped_sent = vec![];
+        if unsent_only {
+            records.retain(|r| {
+                let taken = r.resolved.is_none() && (under_way.contains(&r.id) || sent_as_is(r));
+                if taken {
+                    skipped_sent.push(r.id);
+                }
+                !taken
+            });
+        }
         let (mut selected, mut outdated, mut resolved) = (vec![], vec![], vec![]);
         for (r, t) in track(&scope.root, records) {
             if r.resolved.is_some() {
@@ -305,6 +361,12 @@ impl Runtime {
             } else {
                 selected.push((r, t));
             }
+        }
+        if selected.is_empty() && !skipped_sent.is_empty() {
+            return Err(err(
+                "nothing_to_send",
+                format!("already sent or being sent: {skipped_sent:?}"),
+            ));
         }
         if selected.is_empty() {
             return Err(err(
@@ -348,7 +410,21 @@ impl Runtime {
             return Err(replaced());
         }
         // Known before the agent can see a word of it.
-        let _under_way = self.x_send_under_way(&run_id, at_ms, &out.sent);
+        let _under_way = if unsent_only {
+            self.x_send_alone(&run_id, at_ms, &out.sent)
+                .ok_or_else(taken)?
+        } else {
+            self.x_send_under_way(&run_id, at_ms, &out.sent)
+        };
+        // One that ended between the reading above and this claim has marked its comments.
+        if unsent_only
+            && self
+                .x_review_records()
+                .iter()
+                .any(|r| out.sent.contains(&r.id) && sent_as_is(r))
+        {
+            return Err(taken());
+        }
         // The session is checked again where the text is queued. What remains: a new run under
         // the same name in the same session between the check above and that point.
         let prompt = self.ext_prompt(
@@ -366,11 +442,14 @@ impl Runtime {
                 at_ms,
             },
         );
-        Ok(
-            json!({"sent": out.sent.len(), "sent_ids": out.sent, "skipped_outdated": outdated,
-            "skipped_resolved": resolved, "not_sent": out.not_sent, "agent": agent,
-            "run_id": run_id, "recorded": recorded, "since": since, "prompt": prompt}),
-        )
+        let mut reply = json!({"sent": out.sent.len(), "sent_ids": out.sent,
+            "skipped_outdated": outdated, "skipped_resolved": resolved, "not_sent": out.not_sent,
+            "agent": agent, "run_id": run_id, "recorded": recorded, "since": since,
+            "prompt": prompt});
+        if unsent_only {
+            reply["skipped_sent"] = json!(skipped_sent);
+        }
+        Ok(reply)
     }
 
     /// Marks `ids` as sent. `false` when the mark is not on disk: the text was typed all the same.
@@ -399,6 +478,17 @@ impl Runtime {
 mod tests {
     use super::*;
     use crate::agents::review_anchor::State;
+
+    #[test]
+    fn a_comment_being_sent_is_claimed_once_until_that_send_ends() {
+        let rt = Runtime::new();
+        let first = rt.x_send_alone("run", 1, &[7, 8]).expect("free");
+        assert!(rt.x_send_alone("run", 2, &[8, 9]).is_none());
+        assert_eq!(rt.x_ids_under_way(), [7, 8]);
+        let _plain = rt.x_send_under_way("run", 3, &[10]);
+        drop(first);
+        assert!(rt.x_send_alone("run", 4, &[8]).is_some(), "released");
+    }
 
     fn comment(id: u64, text: &str) -> (Record, Tracked) {
         let record = Record {

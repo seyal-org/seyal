@@ -410,6 +410,52 @@ fn a_structured_agent_is_not_asked_to_run_a_command() {
 // ------------------------------------------------------------------ note and text limits
 
 #[test]
+fn unsent_only_never_types_a_comment_twice_and_a_plain_send_still_does() {
+    let r = Runtime::new();
+    let d = under_review("twice");
+    let id = comment(&r, &d, "src.rs", 2, "look");
+    let out = common::unique_dir("twice-out").join("in");
+    recorder(&r, "a", &out, false);
+    let guarded = json!({"path": d, "agent": "a", "unsent_only": true});
+
+    let first = ok(&r, "review.send", guarded.clone());
+    assert_eq!(first["sent_ids"], json!([id]));
+    assert_eq!(first["skipped_sent"], json!([]));
+    assert_eq!(code(&r, "review.send", guarded.clone()), "nothing_to_send");
+    // Another comment goes; the sent one is named as left out.
+    let other = comment(&r, &d, "src.rs", 1, "and this");
+    let second = ok(&r, "review.send", guarded.clone());
+    assert_eq!(second["sent_ids"], json!([other]));
+    assert_eq!(second["skipped_sent"], json!([id]));
+    // Without the flag, a deliberate send again works and the reply is as it was.
+    let again = ok(
+        &r,
+        "review.send",
+        json!({"path": d, "agent": "a", "ids": [id]}),
+    );
+    assert_eq!(again["sent_ids"], json!([id]));
+    assert_eq!(again.get("skipped_sent"), None);
+    // Edited text has not been sent.
+    ok(
+        &r,
+        "review.edit",
+        json!({"path": d, "id": id, "text": "look again"}),
+    );
+    assert_eq!(
+        ok(&r, "review.send", guarded.clone())["sent_ids"],
+        json!([id])
+    );
+    assert_eq!(
+        code(
+            &r,
+            "review.send",
+            json!({"path": d, "agent": "a", "unsent_only": 1})
+        ),
+        "invalid_params"
+    );
+}
+
+#[test]
 fn a_note_goes_with_the_comments_and_is_never_cut() {
     let r = Runtime::new();
     let d = under_review("note");
