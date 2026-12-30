@@ -52,6 +52,9 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 toml = { version = "1", default-features = false, features = ["parse", "std"], optional = true }
 toml_edit = { version = "0.25", optional = true }
 
+[dev-dependencies]
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+
 # VT core and rasterising loops are unusable unoptimised.
 [profile.dev.package."*"]
 opt-level = 2

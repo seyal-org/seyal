@@ -33,3 +33,29 @@ A `hook` event's `data.argv` is the command the installed hook ran: `seyalctl ag
 <event>` (the daemon maps the payload) or `seyalctl agent report <state>` (an event the kind's
 profile lists as a plain state, such as `UserPromptSubmit` -> `working`). The replay runs the
 part after `seyalctl` and refuses anything else.
+
+## `cases.toml`: the support matrix
+
+`tests/agent_matrix.rs` replays every `<kind>/cases.toml` and generates `docs/agent-matrix.md` from them.
+
+```toml
+recorded_with = "example 1.2.3"
+
+[[case]]                         # one file recorded from the real program
+state = "approval"               # working approval input failed done background idle unknown
+file = "1.2.3-approval.txt"      # screen text, or a hook payload when `event` is set
+origin = "account"               # account | stub-model | no-account
+# event = "Stop"                 # the hook event that delivered this JSON payload
+# cursor = [18, 4]               # 1-based row, column: read it live in a pane (needed for `failed`)
+
+[limits.background]              # a state with no supporting case
+status = "none"                  # partial | blocked (could not be recorded) | none (no such signal)
+reason = "The program reports no background tasks"
+
+[actions.resume]                 # every orchestration action needs one
+status = "tested"                # tested | partial | blocked | none
+evidence = "agent_launch::a_test_name"   # a test, or a fixture in this folder; otherwise `reason`
+```
+
+A recording comes from the real program. `stub-model` means the program was real and its model was a local
+stand-in; hand-written screens or payloads are never a case. Mask names, paths, account details and tokens.
