@@ -1,0 +1,12 @@
+{
+  "session_id": "<ID>",
+  "transcript_path": "<HOME>/.factory/sessions/<WORKSPACE>/<ID>.jsonl",
+  "cwd": "<HOME>/work",
+  "permission_mode": "auto-low",
+  "message_id": "<ID>",
+  "stop_hook_active": false,
+  "tool_execution_count": 0,
+  "elapsed_time": 307,
+  "hook_event_name": "Stop",
+  "session_kind": "user"
+}

@@ -1,0 +1,10 @@
+{
+  "type": "tool_result",
+  "id": "<TOOL_ID>",
+  "messageId": "<MESSAGE_ID>",
+  "toolId": "Execute",
+  "isError": false,
+  "value": "Background process started (PID: <PID>)\nCommand: /bin/sleep 3\nOutput: <TEMP_LOG>\nStatus: Running in background\n\nThe command's result will be delivered automatically when it finishes. The command is stopped when this droid process exits.",
+  "timestamp": 1798652776863,
+  "session_id": "<ID>"
+}

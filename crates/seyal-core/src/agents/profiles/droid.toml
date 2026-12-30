@@ -1,7 +1,7 @@
 # Built-in profile for the `droid` kind (ADR-0006). Edit a copy in <config>/agents/droid.toml to override it.
 
 id = "droid"
-version = "2026.12.23.1"
+version = "2026.12.30.1"
 engine = 1
 display = "Droid"
 
@@ -9,5 +9,76 @@ order = 7
 
 [detect]
 
+
+drop_rules = ["sign-in-to"]
+
+[[detect.rules]]
+id = "factory-sign-in"
+state = "blocked"
+wait = "input"
+tail = 6
+contains = ["Please login with your Factory account to continue.", "Sign in to a Factory Custom Deployment"]
+last_line = ["Exit"]
+
 [launch]
 command = ["droid"]
+
+[mcp]
+register = ["droid", "mcp", "add", "{name}", "--", "{launch...}"]
+list = ["droid", "mcp", "list"]
+remove = ["droid", "mcp", "remove", "{name}"]
+
+[drivers.acp]
+command = ["droid", "acp"]
+
+[integration.hooks]
+settings = [".factory", "settings.json"]
+transcript_field = "transcript_path"
+
+[[integration.hooks.events]]
+event = "SessionStart"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "SessionEnd"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "UserPromptSubmit"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PreToolUse"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PostToolUse"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "Stop"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "UserPromptSubmit"
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "PostToolUse"
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "Stop"
+out = { state = "idle" }
+
+[transcript]
+roots = ["~/.factory/sessions"]
+
+[transcript.select]
+path = ["message", "role"]
+equals = "assistant"
+
+[transcript.text]
+path = ["message", "content"]
+item_types = ["text"]
+field = "text"

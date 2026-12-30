@@ -1,0 +1,8 @@
+{
+  "type": "error",
+  "source": "agent_loop",
+  "message": "BYOK Error: 400 Fixture provider rejected the request\n\nUpstream error: Fixture provider rejected the request\n\nTroubleshooting tips for custom models:\n1. Verify the \"provider\" type in your BYOK config matches your endpoint (use \"openai\" for GPT-4o/GPT-5+/o-series/Codex, \"anthropic\" for Claude, \"generic-chat-completion-api\" for other OpenAI-compatible APIs)\n2. Ensure your baseUrl is reachable and the API key is valid\n3. Check that the model name matches what your endpoint expects",
+  "error_code": "invalid_request",
+  "timestamp": 1798652246336,
+  "session_id": "<ID>"
+}

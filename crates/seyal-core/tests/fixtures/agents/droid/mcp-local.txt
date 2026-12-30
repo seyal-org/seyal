@@ -1,0 +1,14 @@
+% droid mcp add fixture-probe -- python3 mcp-probe.py
+Added stdio MCP server fixture-probe with command: python3 mcp-probe.py
+exit=0
+% droid mcp list
+Connecting to configured MCP servers to check status...
+SERVER         STATUS     SOURCE  TRANSPORT  TOOLS  PROTOCOL
+fixture-probe  connected  user    stdio          0  2025-11-25
+exit=0
+% droid mcp remove fixture-probe
+Removed MCP server fixture-probe
+exit=0
+% droid mcp list
+No MCP servers configured.
+exit=0
