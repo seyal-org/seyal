@@ -36,6 +36,8 @@ Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a term
 
 Click once in the text area to clear a Seyal drag selection, including when you click where the drag began. When the terminal program handles the mouse, a plain left click clears Seyal’s highlight in that pane and still reaches the program. Holding **Shift** while dragging also works when no program has the mouse: it extends the last selection, or starts one if there is nothing to extend.
 
+On macOS, **Settings → Terminal → Use Option as Alt** makes Option send Alt while a terminal pane has keyboard focus. Text fields such as the command palette still use macOS character composition. The setting takes effect while the window is open. (**Not in release 0.0.1-beta.6**.)
+
 ## Use the command palette
 
 Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands.

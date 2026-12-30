@@ -79,7 +79,7 @@ enum Msg {
     Eof,
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
     ChildExited(u32, Option<String>),
-    Key(KeyPress),
+    Key(KeyPress, bool),
     Paste(String),
     /// Paste text and submit (send Enter key) as one atomic operation.
     PasteAndSubmit(String, std::time::Duration),
@@ -136,7 +136,7 @@ impl Msg {
     fn writes_pty(&self) -> bool {
         matches!(
             self,
-            Self::Key(_)
+            Self::Key(..)
                 | Self::Paste(_)
                 | Self::PasteAndSubmit(..)
                 | Self::Raw(_)
@@ -150,7 +150,7 @@ impl Msg {
     fn may_move_viewport(&self) -> bool {
         matches!(
             self,
-            Self::Key(_)
+            Self::Key(..)
                 | Self::PasteAndSubmit(..)
                 | Self::Wheel(_)
                 | Self::Scroll(_)
@@ -825,6 +825,14 @@ impl Session {
     }
 
     pub fn key(&self, press: KeyPress) {
+        self.key_from_client(press, false, false);
+    }
+
+    pub(crate) fn key_from_client(&self, press: KeyPress, option_as_alt: bool, automated: bool) {
+        if automated {
+            self.send(Msg::Key(press, option_as_alt));
+            return;
+        }
         *self.human.locked() = Some(std::time::Instant::now());
         // Enter sends the line; Ctrl-C, Ctrl-D and Ctrl-U drop it. Only printable text adds to
         // it: Escape, arrows, Tab, modifiers and deleting leave what was known as it was.
@@ -844,11 +852,11 @@ impl Session {
             self.person_unsent
                 .store(false, std::sync::atomic::Ordering::Relaxed);
         }
-        self.send(Msg::Key(press));
+        self.send(Msg::Key(press, option_as_alt));
     }
     /// A key from automation: encoded like `key` but not counted as a person typing.
     pub fn key_automated(&self, press: KeyPress) {
-        self.send(Msg::Key(press));
+        self.key_from_client(press, false, true);
     }
     /// Time since a human last typed here; None if never. Automation uses this to avoid
     /// writing into a draft the person is composing.
@@ -1042,7 +1050,7 @@ impl Session {
         key: KeyPress,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Key(key), expected_screen, false)
+        self.try_submit(Msg::Key(key, false), expected_screen, false)
             .map(|_| ())
     }
 
@@ -1085,7 +1093,7 @@ impl Session {
             return Err(crate::runtime::err("busy", "terminal input queue is full"));
         }
         let leaves_draft =
-            matches!(&msg, Msg::Key(press) if press.key == crate::engine::api::Key::Escape);
+            matches!(&msg, Msg::Key(press, _) if press.key == crate::engine::api::Key::Escape);
         let sent = self
             .try_send_screen_update(msg, &mut shared)
             .map_err(|e| match e {

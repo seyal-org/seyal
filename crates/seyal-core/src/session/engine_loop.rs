@@ -124,8 +124,11 @@ pub(super) fn run(
                     eof = true; // publish now, not after a held-back repaint
                     dirty = true;
                 }
-                Msg::Key(k) => {
-                    if let Ok(b) = engine.encode_key(&k) {
+                Msg::Key(k, option_as_alt) => {
+                    engine.set_option_as_alt(option_as_alt);
+                    let encoded = engine.encode_key(&k);
+                    engine.set_option_as_alt(false);
+                    if let Ok(b) = encoded {
                         awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
                     }
                     // Typing returns the view to the live screen.
