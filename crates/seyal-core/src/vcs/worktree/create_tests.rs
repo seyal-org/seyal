@@ -290,20 +290,49 @@ fn a_persons_own_checkout_of_a_former_branch_takes_no_record() {
     assert!(provenance(&r.0, 1).is_null());
 }
 
-#[test]
-fn rollback_keeps_an_unfinished_checkout_containing_another_repositories_worktree() {
-    let outer = repo("wt-undo-outer");
-    let foreign = repo("wt-undo-foreign");
-    let made = create(&outer.0, &want("outer")).unwrap();
-    let inner = made.path.join("worktrees/foreign");
+fn nest_foreign_checkout(outer: &Path, foreign: &Path) -> PathBuf {
+    let inner = outer.join("worktrees/foreign");
     fs::create_dir_all(inner.parent().unwrap()).unwrap();
     git(
-        &foreign.0,
+        foreign,
         &["worktree", "add", "--detach", inner.to_str().unwrap()],
         None,
     )
     .unwrap();
     fs::write(inner.join("saved.txt"), "unfinished work").unwrap();
+    inner
+}
+
+#[test]
+fn worktree_remove_protects_a_nested_checkout_from_another_repository() {
+    let outer = repo("wt-remove-outer");
+    let foreign = repo("wt-remove-foreign");
+    let made = create(&outer.0, &want("outer")).unwrap();
+    let inner = nest_foreign_checkout(&made.path, &foreign.0);
+    for force in [false, true] {
+        let error = remove(&outer.0, "outer", force).unwrap_err();
+        assert!(error.starts_with("nested_worktree:"), "{error}");
+        assert_eq!(
+            fs::read_to_string(inner.join("saved.txt")).unwrap(),
+            "unfinished work"
+        );
+    }
+    git(
+        &foreign.0,
+        &["worktree", "remove", "--force", inner.to_str().unwrap()],
+        None,
+    )
+    .unwrap();
+    remove(&outer.0, "outer", false).unwrap();
+    assert!(!made.path.exists());
+}
+
+#[test]
+fn rollback_keeps_an_unfinished_checkout_containing_another_repositories_worktree() {
+    let outer = repo("wt-undo-outer");
+    let foreign = repo("wt-undo-foreign");
+    let made = create(&outer.0, &want("outer")).unwrap();
+    let inner = nest_foreign_checkout(&made.path, &foreign.0);
     let record_path = prov_file(&outer.0.join(".git"), "outer");
     let before = fs::read(&record_path).unwrap();
     let attempt = super::Attempt {
