@@ -6,13 +6,13 @@ use super::*;
 impl App {
     /// Agents that finished a turn and are idle again, from Core's unread alerts: they have no
     /// row of their own, so this is where "finished" is listed until it is seen.
-    pub(super) fn finished_turn_rows(&self) -> Vec<Value> {
-        let alerts = self.call("alert.list", json!({"unread": true, "limit": 50}));
+    pub(super) fn finished_turn_rows(&self) -> Option<Vec<Value>> {
+        let alerts = self.read_answer("alert.list", json!({"unread": true, "limit": 50}))?;
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
         let mut seen = std::collections::HashSet::new();
-        alerts["alerts"]
+        let rows = alerts["alerts"]
             .as_array()
             .into_iter()
             .flatten()
@@ -31,18 +31,19 @@ impl App {
                         "age_secs": a["at_ms"].as_u64().map(|at| now_ms.saturating_sub(at) / 1000)})
                 })
             })
-            .collect()
+            .collect();
+        Some(rows)
     }
 
     /// Gives each finished or failed agent row the key Core lets a person clear its pane's
     /// outcome by, and leaves out a row whose pane outcome was cleared or snoozed. Asks Core
     /// once, so news that arrived after the panes were last read is not filtered out.
-    pub(super) fn with_attention_keys(&self, rows: Vec<Value>) -> Vec<Value> {
+    pub(super) fn with_attention_keys(&self, rows: Vec<Value>) -> Option<Vec<Value>> {
         let outcome = |row: &Value| matches!(row["state"].as_str(), Some("done" | "failed"));
         if !rows.iter().any(outcome) {
-            return rows;
+            return Some(rows);
         }
-        let state = self.call("panel.state", json!({"processes": false}));
+        let state = self.read_answer("panel.state", json!({"processes": false}))?;
         let attention = |pane: &str| {
             state["rows"]
                 .as_array()
@@ -51,7 +52,8 @@ impl App {
                 .find(|r| r["pane"] == pane)
                 .map(|r| r["attention"].clone())
         };
-        rows.into_iter()
+        let kept = rows
+            .into_iter()
             .filter_map(|mut row| {
                 let a = row["pane"]
                     .as_str()
@@ -67,7 +69,8 @@ impl App {
                 }
                 Some(row)
             })
-            .collect()
+            .collect();
+        Some(kept)
     }
 
     /// Clears (`inbox.dismiss`) or snoozes (`inbox.snooze`, for as long as Core's
@@ -116,9 +119,9 @@ impl App {
 
     /// Agents on every workspace, grouped for the inbox: the ones waiting for a person, then the
     /// ones working, then the ones that finished or failed.
-    pub(in crate::app) fn bell_items(&self) -> Vec<Value> {
+    pub(in crate::app) fn bell_items(&self) -> Option<Vec<Value>> {
         let mut items: Vec<Value> = self
-            .call("agent.list", json!({}))
+            .read_answer("agent.list", json!({}))?
             .as_array()
             .into_iter()
             .flatten()
@@ -148,6 +151,6 @@ impl App {
             Some("working") => 1,
             _ => 2,
         });
-        items
+        Some(items)
     }
 }

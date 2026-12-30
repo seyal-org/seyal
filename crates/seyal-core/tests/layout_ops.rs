@@ -379,6 +379,13 @@ fn transfer_layout_modes_templates_and_session_names_preserve_ids() {
     let adjusted = rt.call("layout.get", json!({})).unwrap()["rects"][tab2.as_str()].clone();
     let master = &adjusted.as_array().unwrap()[0];
     assert!((master["rect"][2].as_f64().unwrap() - 0.7).abs() < 0.001);
+    rt.call("pane.rotate_split", json!({"pane":master["pane"]}))
+        .unwrap();
+    let rotated = rt.call("layout.get", json!({})).unwrap();
+    let rotated_master = &rotated["rects"][tab2.as_str()][0];
+    assert_eq!(rotated_master["pane"], master["pane"]);
+    assert_eq!(rotated_master["rect"][2], 1.0);
+    assert!((rotated_master["rect"][3].as_f64().unwrap() - 0.7).abs() < 0.001);
     rt.call("layout.master_stack", json!({"tab":tab2,"ratio":0.7}))
         .unwrap();
     assert_eq!(

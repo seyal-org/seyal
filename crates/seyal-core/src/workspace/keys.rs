@@ -356,6 +356,20 @@ impl Registry {
         }
     }
 
+    /// After a live handoff that did not happen, lifts a freeze this exact `reason` set. A change
+    /// held back meanwhile (or by a failed save) is written now; with none, the file is left as
+    /// it is, so an edit made to it on disk stays and no file appears that was not there.
+    pub(crate) fn thaw(&mut self, reason: &str) {
+        if self.frozen.as_deref() == Some(reason) {
+            self.frozen = None;
+            if self.change_dropped || self.write_error.is_some() {
+                self.change_dropped = false;
+                self.drop_reported = false;
+                self.save();
+            }
+        }
+    }
+
     pub(super) fn save(&mut self) {
         let Some(f) = &self.file else { return };
         if self.frozen.is_some() {
@@ -821,5 +835,39 @@ mod tests {
         assert!(normalize("ctrl+nope").is_err());
         assert!(normalize("hyper+k").is_err());
         assert_eq!(normalize("f3").unwrap(), "f3");
+    }
+
+    /// A handoff that did not happen leaves the file alone unless a change was held back.
+    #[cfg(feature = "runtime")]
+    #[test]
+    fn an_aborted_handoff_writes_bindings_only_when_one_was_held_back() {
+        let d = crate::test_support::unique_dir("keys-thaw");
+        let rt = Runtime::with_state(Some(d.join("layout.json")));
+        let file = d.join("keybindings.json");
+        let abort = || {
+            rt.release_state_lock();
+            rt.retake_state_lock();
+        };
+        abort();
+        assert!(!file.exists(), "no bindings: no file appears");
+        assert!(!d.join("usage.json").exists(), "no usage: no file appears");
+        let bind = |chord: &str| {
+            rt.call("keys.bind", json!({"chord": chord, "action": "pane.zoom"}))
+                .unwrap();
+        };
+        bind("ctrl+g z");
+        let edited = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("ctrl+g z", "ctrl+g y");
+        std::fs::write(&file, &edited).unwrap();
+        abort();
+        abort();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        // A change accepted while handed off is written when the handoff does not happen.
+        rt.release_state_lock();
+        bind("ctrl+g x");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        rt.retake_state_lock();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("ctrl+g x"));
     }
 }

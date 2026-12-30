@@ -563,6 +563,7 @@ impl Runtime {
         for (_, session) in sessions {
             session.activate_after_handoff();
         }
+        self.claim_pane_copies();
         crate::agents::live_adoption::sweep_unadopted_report_files(self, &adopted);
         self.recover_committed_pending_runs();
         self.adoption_pending

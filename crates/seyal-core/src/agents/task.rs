@@ -1361,10 +1361,15 @@ impl Runtime {
                     .is_some_and(|ext| ext.close_pending.is_some())
             {
                 t.status = status.into();
-                if let Some(w) = why
-                    && let Some(e) = t.ext.as_mut()
-                {
-                    e.close_note = Some(json!({"why": w}));
+                if let Some(e) = t.ext.as_mut() {
+                    if let Some(w) = why {
+                        e.close_note = Some(json!({"why": w}));
+                    }
+                    // A borrowed worker has no owned-pane closing steps. Its watcher can stop
+                    // on this transition, so persist both terminal status and eligibility.
+                    if t.kind != "task" && is_terminal(status) {
+                        e.finished = true;
+                    }
                 }
             }
         });

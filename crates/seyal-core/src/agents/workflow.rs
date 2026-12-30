@@ -423,10 +423,7 @@ impl Runtime {
         let (idx, agent, kind, wt, branch, baseline, status, session, error, verify, options) = a;
         // A verification belongs to the exact tree it ran against; any later change makes it stale.
         let verification = verify.as_ref().map(|v| {
-            let now = super::git_out(wt, &["status", "--porcelain"])
-                .ok()
-                .zip(super::git_out(wt, &["rev-parse", "HEAD"]).ok())
-                .map(|(s, h)| super::sha_hex(&[&h, &s]));
+            let now = super::tree_mark(wt);
             let mut v = v.clone();
             v["stale"] = json!(now.as_deref() != v["tree"].as_str());
             v
@@ -1088,20 +1085,14 @@ impl Runtime {
         if targets.is_empty() {
             return Err(err("nothing_to_verify", "no started attempts match"));
         }
-        let tree = |wt: &std::path::Path| {
-            super::git_out(wt, &["status", "--porcelain"])
-                .ok()
-                .zip(super::git_out(wt, &["rev-parse", "HEAD"]).ok())
-                .map(|(s, h)| super::sha_hex(&[&h, &s]))
-        };
         let mut results = vec![];
         for (idx, wt) in targets {
-            let before = tree(&wt);
+            let before = super::tree_mark(&wt);
             let started = self.call("job.start", json!({"argv": argv, "cwd": wt}))?;
             let job = started["job"].as_str().unwrap_or("").to_string();
             self.call("job.wait", json!({"job": job, "timeout_ms": timeout}))?;
             let j = self.call("job.get", json!({"job": job}))?;
-            let after = tree(&wt);
+            let after = super::tree_mark(&wt);
             let timed_out = j["state"] == "running";
             if timed_out {
                 let _ = self.call("job.cancel", json!({"job": job}));

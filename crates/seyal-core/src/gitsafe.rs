@@ -15,6 +15,8 @@
 
 use std::{
     collections::HashMap,
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::Command,
     sync::{LazyLock, Mutex},
@@ -30,6 +32,8 @@ mod runner;
 #[cfg(test)]
 use runner::SCAN_DEADLINE;
 use runner::{Run, before_deadline, run_bounded_out};
+mod scan;
+use scan::{MODULE_CONFIGS, config_scannable, module_configs, submodule_gitdirs};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Profile {
@@ -237,10 +241,15 @@ fn discover_until(dir: &Path, deadline: Option<std::time::Instant>) -> Result<Op
         Run::TimedOut => return Err(()),
         Run::Failed => return Ok(None),
         Run::Ok(b) => {
-            let t = String::from_utf8_lossy(&b).into_owned();
-            let mut l = t.lines();
-            match (l.next(), l.next()) {
-                (Some(a), Some(b)) => (PathBuf::from(a), PathBuf::from(b)),
+            let mut lines = b
+                .strip_suffix(b"\n")
+                .unwrap_or(&b)
+                .split(|&byte| byte == b'\n');
+            match (lines.next(), lines.next(), lines.next()) {
+                (Some(a), Some(b), None) if !a.is_empty() && !b.is_empty() => (
+                    PathBuf::from(OsStr::from_bytes(a)),
+                    PathBuf::from(OsStr::from_bytes(b)),
+                ),
                 _ => return Err(()),
             }
         }
@@ -254,8 +263,9 @@ fn discover_until(dir: &Path, deadline: Option<std::time::Instant>) -> Result<Op
         Run::TimedOut => return Err(()),
         Run::Failed => None,
         Run::Ok(b) => {
-            let t = String::from_utf8_lossy(&b).trim_end().to_string();
-            (!t.is_empty()).then(|| PathBuf::from(t))
+            // Git terminates its path with a newline. Trailing spaces belong to the checkout.
+            let path = b.strip_suffix(b"\n").unwrap_or(&b);
+            (!path.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(path)))
         }
     };
     Ok(Some(Layout { top, gd, common }))
@@ -291,53 +301,6 @@ fn run_config(c: Command, deadline: Option<std::time::Instant>) -> Option<Vec<u8
         Run::Ok(b) => Some(b),
         _ => None,
     }
-}
-
-/// Most directories looked at, and most configs kept, below `<common>/modules`.
-const MODULE_VISITS: usize = 8192;
-const MODULE_CONFIGS: usize = 1024;
-
-/// Config files of absorbed submodules (`<common>/modules/**/config`): git spawns `status` and
-/// `diff` inside a submodule, and that child reads the submodule's own config. `None` when there
-/// are more than the limits allow: the read is refused rather than partly scanned.
-fn module_configs(common: &Path, deadline: Option<std::time::Instant>) -> Option<Vec<PathBuf>> {
-    let mut out = vec![];
-    let mut visits = 0usize;
-    let mut todo = vec![(common.join("modules"), 0u8)];
-    while let Some((d, depth)) = todo.pop() {
-        if !before_deadline(deadline) {
-            return None;
-        }
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            // Only directories count: a flood of plain files cannot use the budget up.
-            if !e.file_type().is_ok_and(|t| t.is_dir()) {
-                continue;
-            }
-            visits += 1;
-            if visits > MODULE_VISITS {
-                return None;
-            }
-            let p = e.path();
-            if p.join("config").is_file() {
-                if out.len() >= MODULE_CONFIGS {
-                    return None;
-                }
-                out.push(p.join("config"));
-                // With `extensions.worktreeConfig` a git directory also reads this one.
-                out.push(p.join("config.worktree"));
-            }
-            if depth < 8 {
-                todo.push((p.join("modules"), depth + 1));
-                todo.push((p, depth + 1));
-            }
-        }
-    }
-    out.sort();
-    out.dedup();
-    Some(out)
 }
 
 /// How many times a linked worktree's admin directory was asked of git (tests: the answer is
@@ -440,77 +403,6 @@ fn git_common_of(
     Some(PathBuf::from(
         String::from_utf8_lossy(&b).trim_end_matches('\n'),
     ))
-}
-
-/// Most submodules followed, in total and in depth.
-const MAX_SUBMODULES: usize = 256;
-const MAX_SUBMODULE_DEPTH: u8 = 4;
-
-/// Where a submodule's git directory is, from the `.git` in its work tree: a directory (an
-/// embedded repository) or a file `gitdir: <path>` (a repository kept elsewhere).
-fn submodule_gitdir(sub_top: &Path) -> Option<PathBuf> {
-    let dot = sub_top.join(".git");
-    // `metadata` follows a link: a `.git` that is a link to a directory is that directory.
-    let m = std::fs::metadata(&dot).ok()?;
-    if m.is_dir() {
-        return Some(dot);
-    }
-    let t = std::fs::read_to_string(&dot).ok()?;
-    let p = PathBuf::from(t.lines().next()?.strip_prefix("gitdir:")?.trim());
-    Some(if p.is_absolute() { p } else { sub_top.join(p) })
-}
-
-/// The git directories of every submodule below `top` that has been set up, however it is kept
-/// (absorbed, embedded, behind a `.git` file, in a linked worktree), found through the gitlinks
-/// in the index, and the `.git` entries to watch (one that appears later changes the answer).
-/// `None` on a timeout or more submodules than the limits allow: the read is refused.
-fn submodule_gitdirs(
-    top: &Path,
-    depth: u8,
-    dirs: &mut Vec<PathBuf>,
-    watch: &mut Vec<PathBuf>,
-    deadline: Option<std::time::Instant>,
-) -> Option<()> {
-    if !before_deadline(deadline) {
-        return None;
-    }
-    let mut c = plain(top);
-    c.args(["ls-files", "--stage", "-z", "--full-name"]);
-    // Only the gitlinks are kept, however long the listing is; a failure refuses the read.
-    let bytes = match runner::run_bounded_filtered_until(
-        c,
-        Some(|r| r.starts_with(b"160000 ")),
-        deadline,
-    ) {
-        Run::Ok(b) => b,
-        Run::Failed | Run::TimedOut => return None,
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    for rec in text.split('\0').filter(|r| r.starts_with("160000 ")) {
-        if !before_deadline(deadline) {
-            return None;
-        }
-        let Some(path) = rec.split_once('\t').map(|x| x.1) else {
-            continue;
-        };
-        let sub_top = top.join(path);
-        watch.push(sub_top.join(".git"));
-        let Some(g) = submodule_gitdir(&sub_top) else {
-            continue;
-        };
-        if dirs.len() >= MAX_SUBMODULES {
-            return None;
-        }
-        if !dirs.contains(&g) {
-            dirs.push(g);
-        }
-        if depth >= MAX_SUBMODULE_DEPTH {
-            // Deeper than the scan goes: refused, not skipped.
-            return None;
-        }
-        submodule_gitdirs(&sub_top, depth + 1, dirs, watch, deadline)?;
-    }
-    Some(())
 }
 
 fn parse_config(
@@ -630,6 +522,11 @@ fn include_closure(
         ])
         .arg(&f);
         let bytes = run_config(c, deadline)?;
+        if !config_scannable(&bytes, false) {
+            // Something in an included file cannot be judged: fail closed.
+            out.unresolvable = true;
+            return None;
+        }
         let mut part = LocalConfig {
             entries: vec![],
             files: vec![],
@@ -699,6 +596,10 @@ fn local_config_until(
         out.bases.push(top);
     }
     let bytes = run_config(c, deadline)?;
+    if !config_scannable(&bytes, true) {
+        // An entry that cannot be judged or neutralised safely: refuse the read.
+        return None;
+    }
     if !parse_config(
         &String::from_utf8_lossy(&bytes),
         true,
@@ -747,6 +648,10 @@ fn local_config_until(
         for m in cfgs {
             if !out.files.contains(&m) {
                 out.files.push(m.clone());
+            }
+            // git would read a pipe or a device here; the scan never does: refused.
+            if std::fs::metadata(&m).is_ok_and(|x| !x.is_file() && !x.is_dir()) {
+                return None;
             }
             // The submodule's own config and everything it includes, unconditionally (its
             // `includeIf gitdir:` is judged in its own context, not the superproject's).
@@ -919,6 +824,41 @@ pub fn local_remote_runs_code(dir: &Path, remote: &str) -> Option<Vec<String>> {
     (!found.is_empty()).then_some(found)
 }
 
+/// Resolves a `core.hooksPath` to a directory the way git does for the common shapes: a leading
+/// `~/`, or a bare `~`, is the user's home; anything else is used as given, absolute or relative
+/// to the repository. `~user` is not expanded here (that needs a passwd lookup); git would expand
+/// it, so hooks under such a path are not covered by the fingerprint — a known residual gap.
+fn expand_hooks_path(p: &str, dir: &Path) -> PathBuf {
+    let home_rel = p.strip_prefix("~/").or_else(|| (p == "~").then_some(""));
+    if let Some(rest) = home_rel
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    let pb = PathBuf::from(p);
+    if pb.is_absolute() { pb } else { dir.join(pb) }
+}
+
+/// Reads a hook's bytes for the trust fingerprint. Unlike other repository-controlled reads this
+/// follows a symlink — git executes whatever the link points at — but only to a regular file,
+/// with the same size cap and non-blocking so a device or FIFO target cannot stall the scan.
+fn read_hook_bytes(path: &Path, cap: u64) -> Vec<u8> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(f) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return Vec::new();
+    };
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Vec::new();
+    }
+    let mut buf = Vec::new();
+    let _ = f.take(cap).read_to_end(&mut buf);
+    buf
+}
+
 /// Looks at a repository without running anything it defines.
 pub fn inspect(dir: &Path) -> Findings {
     let mut f = Findings::default();
@@ -949,8 +889,7 @@ pub fn inspect(dir: &Path) -> Findings {
     // repository ends up using, editing a hook in either withdraws trust).
     let mut hook_dirs: Vec<PathBuf> = vec![];
     if let Some(p) = &hooks_path {
-        let p = PathBuf::from(p);
-        hook_dirs.push(if p.is_absolute() { p } else { dir.join(p) });
+        hook_dirs.push(expand_hooks_path(p, dir));
     }
     if let Some(l) = &layout {
         let d = l.common.join("hooks");
@@ -977,7 +916,18 @@ pub fn inspect(dir: &Path) -> Findings {
                 continue;
             }
             h.update(format!("hook\0{name}\0"));
-            h.update(crate::private::read_regular(&e.path(), 8 << 20).unwrap_or_default());
+            // A hook may be a symlink (git follows it to run it). Bind the link target path into
+            // the hash so repointing the link withdraws trust, and read the resolved content
+            // (following the link) so editing the target file withdraws trust too. `read_regular`
+            // refuses to follow a link, which would otherwise hash an empty body for every
+            // symlinked hook and leave its edits invisible to the trust check.
+            if let Ok(target) = std::fs::read_link(e.path()) {
+                use std::os::unix::ffi::OsStrExt;
+                h.update(b"hooklink\0");
+                h.update(target.as_os_str().as_bytes());
+                h.update(b"\0");
+            }
+            h.update(read_hook_bytes(&e.path(), 8 << 20));
             if !f.hooks.contains(&name) {
                 f.hooks.push(name);
             }

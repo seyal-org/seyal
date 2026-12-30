@@ -20,6 +20,12 @@ use std::process::Stdio;
 use std::time::Duration;
 use std::time::Instant;
 
+/// How long a read action waits for the local control master to answer: it replies at once when
+/// it can, and no answer changes nothing.
+const READ_CHECK: Duration = Duration::from_secs(2);
+/// The same for an action that is about the connection itself.
+const ASK_BOUND: Duration = Duration::from_secs(8);
+
 impl Runtime {
     pub(crate) fn host(&self, id: &str) -> Result<Profile, ErrorBody> {
         self.rx()
@@ -218,18 +224,23 @@ impl Runtime {
     }
 
     pub(crate) fn master_alive(&self, p: &Profile) -> bool {
-        self.master_alive_unless(p, &|| false)
+        self.check_master(p, &|| false) == Some(true)
     }
 
-    /// [`Runtime::master_alive`], given up (and false) as soon as `stop` says so.
-    pub(crate) fn master_alive_unless(&self, p: &Profile, stop: &dyn Fn() -> bool) -> bool {
-        let Ok(Some(c)) = self.rx().ctl_path(p) else {
-            return false;
+    pub(super) fn check_master(&self, p: &Profile, stop: &dyn Fn() -> bool) -> Option<bool> {
+        self.master_state(p, ASK_BOUND, stop)
+    }
+
+    /// What `ssh -O check` says about the managed connection; `None` when it gave no answer
+    /// (timed out, stopped or could not run), which says nothing about the connection.
+    fn master_state(&self, p: &Profile, bound: Duration, stop: &dyn Fn() -> bool) -> Option<bool> {
+        let Some(c) = self.rx().ctl_path(p).ok()? else {
+            return Some(false);
         };
         // census: host.connect, host.status, host.check
         let mut cmd = crate::childenv::command(ssh::program());
         cmd.args(ssh::argv_check(p, &c, 5));
-        succeeds(cmd, stop)
+        ask(cmd, bound, stop)
     }
 
     /// `stop` is polled while ssh is waited for: when it says so, ssh is killed.
@@ -356,10 +367,47 @@ impl Runtime {
         }
     }
 
+    /// Checks a managed connection that is marked up. When ssh answers that it is gone, the host
+    /// is marked `connection_dropped` and the forwards it carried are dropped (they went with it,
+    /// so nothing is cancelled). The answer applies only to the connection that was checked: a
+    /// reconnect during the check is left alone, and no answer changes nothing.
+    pub(crate) fn drop_if_gone(&self, p: &Profile) {
+        let since = match self.rx().hosts.locked().conns.get(&p.id) {
+            Some(Conn::Up(t)) => *t,
+            _ => return,
+        };
+        if self.master_state(p, READ_CHECK, &|| false) != Some(false) {
+            return;
+        }
+        let why = "the managed connection ended";
+        let mut at = None;
+        self.note_fail_if(&p.id, Fail::Dropped, why, |h| {
+            let same = matches!(h.conns.get(&p.id), Some(Conn::Up(t)) if *t == since);
+            at = same.then(Instant::now);
+            same
+        });
+        if let Some(at) = at {
+            // Only those that existed then: a later reconnect's forwards are its own.
+            self.drop_forwards_where(&p.id, None, |x| x.created <= at);
+        }
+    }
+
     pub(crate) fn drop_forwards(&self, host_id: &str, p: Option<&Profile>) {
+        self.drop_forwards_where(host_id, p, |_| true);
+    }
+
+    fn drop_forwards_where(
+        &self,
+        host_id: &str,
+        p: Option<&Profile>,
+        which: impl Fn(&Fwd) -> bool,
+    ) {
         let gone: Vec<Fwd> = {
             let mut f = self.rx().fwd.locked();
-            let (g, keep): (Vec<_>, Vec<_>) = f.items.drain(..).partition(|x| x.host_id == host_id);
+            let (g, keep): (Vec<_>, Vec<_>) = f
+                .items
+                .drain(..)
+                .partition(|x| x.host_id == host_id && which(x));
             f.items = keep;
             g
         };
@@ -385,30 +433,29 @@ impl Runtime {
     }
 }
 
-/// Runs a short local question to ssh (`-O check`) and says whether it exited 0. Nothing is
-/// started once `stop` says so, and a run it reaches is killed.
-fn succeeds(mut c: std::process::Command, stop: &dyn Fn() -> bool) -> bool {
+/// Runs a short local question to ssh (`-O check`) and says whether it exited 0; `None` when it
+/// gave no answer within `bound`. Nothing is started once `stop` says so, and a run it reaches is
+/// killed.
+fn ask(mut c: std::process::Command, bound: Duration, stop: &dyn Fn() -> bool) -> Option<bool> {
     c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     crate::childenv::clean(&mut c);
     crate::childenv::own_group(&mut c);
     if stop() {
-        return false;
+        return None;
     }
-    let Ok(mut child) = c.spawn() else {
-        return false;
-    };
-    let end = Instant::now() + Duration::from_secs(8);
+    let mut child = c.spawn().ok()?;
+    let end = Instant::now() + bound;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
+            Ok(Some(status)) => return status.code().map(|code| code == 0),
             Ok(None) if Instant::now() < end && !stop() => {
                 std::thread::sleep(Duration::from_millis(10));
             }
             _ => {
                 crate::childenv::kill_group(&mut child);
-                return false;
+                return None;
             }
         }
     }
@@ -420,5 +467,5 @@ pub(crate) fn users_master_alive(p: &Profile, stop: &dyn Fn() -> bool) -> bool {
     // census: host.connect, host.check
     let mut users = crate::childenv::command(ssh::program());
     users.args(ssh::argv(p, None, 5, &["-O", "check"]));
-    succeeds(users, stop)
+    ask(users, ASK_BOUND, stop) == Some(true)
 }
