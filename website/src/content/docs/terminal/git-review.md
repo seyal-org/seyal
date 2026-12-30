@@ -44,52 +44,59 @@ If someone already had local edits when the task started, call `changes.begin` b
 
 ## Comment on a diff and send it to an agent
 
-**Not in release 2026.12.16.** You can comment on lines of the diff in **Changes**, collect the comments, and send them to a running agent. Comments belong to the focused pane's checkout.
+**Not in release 2026.12.16.** You can comment on lines of the diff in **Changes**, collect the comments, and send them all to a running agent at once. Comments belong to the focused pane's checkout.
 
-**Not in release 2026.12.16.** With the pointer, drag over the lines to comment on: press on a line number, on the **+** at the left edge or on the code, hold, move, and release. The range is highlighted while you drag, stays inside one `@@` block, and the list scrolls when you drag past its top or bottom. Releasing opens the comment form; **Esc** during the drag cancels it. To comment on one line, click its **+** or its number. A click on the code only selects the line, **Shift**+click takes a range, and the **+** inside a selected range comments on all of it. Click the `@@` line to select the whole block. In the side-by-side view a drag stays on the side it started on. A selection that includes added or unchanged lines refers to the new file; a selection of only removed lines refers to the old one. In the comment form, **Return** starts a new line; press **Tab** to reach **Comment**.
+### Open a file
 
-With the keyboard, give the Changes panel the keyboard (open it with its shortcut, then press an arrow key) and press **M** for a line cursor. Press **Up** and **Down** to move, **Shift**+**Up** or **Down** to take a range, and **Return** to comment; on the `@@` line this comments on the hunk, and on a line that already has a comment it opens the list there. Press **M** or **Esc** to leave. A click in the panel does not turn on these keys, so letters you type after a click still go to the terminal.
+**Not in release 2026.12.16.** **Changes** shows one thing at a time. With several changed files it lists them under folder headings, so two files with the same name sit under their own folders, with each file's added and removed lines (left out when the diff was cut short or the file is binary) and a dot and count for its comments. Click a file, or choose it with **Up** and **Down** and press **Return**, and it fills the panel: **‹ All files** goes back to the same row, **‹** and **›** (or **[** and **]**) step through the files, **⤢** opens the wide view and **O** opens the diff in a new pane that pages it (before this change **Return** did that). When only one file changed, it opens by itself.
 
-A dot marks a commented line. Once a checkout has comments, a strip at the foot of the panel counts them and offers **Comments** and **Send…**. In the line cursor, **L** opens the list and **S** sends. In the list, **Up** and **Down** choose a comment, **Return** edits it, **Space** resolves or reopens it, **Delete** pressed twice removes it, and **Esc** or **L** returns to the diff. With the pointer, click a comment to choose it, use its buttons, and click it again to show its line.
+### Write a comment
 
-**Send…** asks which running agent gets the comments; nothing is chosen for you. It sends the open comments that are not outdated and have not been sent since their last edit. An agent that has ended or waits for an approval cannot be chosen. The footer then says how many were sent, how many were left out, and whether some did not fit in one prompt (send again for the rest). If Core refuses, for example because you are typing in that agent's pane, the form stays open with the reason.
+**Not in release 2026.12.16.** Drag over the lines to comment on: press on a line number, on the **+** at the left edge or on the code, hold, move, and release. The range is highlighted while you drag, stays inside one block of changes, and the list scrolls when you drag past its top or bottom. **Esc** during the drag cancels it. For one line, click its **+** or its number. A click on the code only selects the line, **Shift**+click takes a range, and the **+** inside a selected range comments on all of it. Click a block's heading, such as **Lines 8–12 · fn mean**, to select the whole block. In the side-by-side view a drag stays on the side it started on. A selection that includes added or unchanged lines refers to the new file; a selection of only removed lines refers to the old one.
 
-As the code changes, each comment says where its lines are now:
+A box opens under the lines. **Return** starts a new line; **Cmd+Return** (**Ctrl+Return** on Linux) or **Add comment** adds it. **Tab** moves to **Cancel** and **Add comment**. **Esc** closes the box and keeps what you wrote: choose the same lines again to go on. **Cancel** throws it away. There is one unfinished comment per checkout; asking for another brings the unfinished one back first. While the box has the keys, what you type, paste or compose goes into it and never to a terminal; clicking a terminal gives the keys back.
 
-| State | Meaning |
+With the keyboard, open a file, press **M** for a line cursor, move with **Up** and **Down** (**Shift** takes a range) and press **Return**. On a block heading this comments on the block. Press **M** or **Esc** to leave.
+
+### Read, edit and track comments
+
+**Not in release 2026.12.16.** Each comment shows in full under its lines. Point at it (or reach it with the keyboard) for **Edit**, **Resolve** or **Reopen**, and **Delete** (pressed twice). Editing uses the same box, in place. A label appears only when something happened:
+
+| Label | Meaning |
 |---|---|
-| Current | The lines are where you commented. |
 | Moved | The same lines are now elsewhere in the file. |
-| Changed around it | The lines are unchanged, but the lines near them differ. |
-| Outdated | The lines themselves changed or are gone. It is not sent. |
+| Nearby code changed | The lines are unchanged, but the lines near them differ. |
+| Code changed since | The lines themselves changed or are gone. It is not sent. |
+| Sent to *agent* | It was sent and not edited since. |
+| Fixed by *agent* / Resolved | The agent, or you, marked it done. |
 
-A comment can also be **Resolved** (**Resolved by an agent** when an agent did it) and shows the agent it was **Sent to**. Comments are kept across restarts.
+Comments are kept across restarts. The foot of the panel counts them (after an agent's fixes, such as **2 fixed · 1 still open**). Click the count, or press **L** in the line cursor, to list the comments of every file; click one to go to its lines. In the list, **Up** and **Down** choose, **Return** goes there, **E** edits, **Space** resolves or reopens, **Delete** twice removes, and **Esc** or **L** goes back.
 
-### Add a note to the comments
+### Send the comments
 
-**Not in release 2026.12.16.** The send form has an optional **Message** box. What you type there goes to the agent once, ahead of the comments. It is limited to 2,000 characters; if the note leaves no room for any comment in one prompt, the form stays open and says so under the box.
+**Not in release 2026.12.16.** **Send 3…** at the foot of the panel (or **S** in the line cursor) opens a small sheet: how many comments go, **To**, an optional **Message**, **Cancel** and **Send**. **Cmd+Return** (**Ctrl+Return** on Linux) sends; **Esc** closes. Seyal chooses the agent for you only when it is the run you last sent to, or the only agent in this checkout that can take them; otherwise you choose. It sends the open comments that are not outdated and have not been sent since their last edit. An agent that has ended or waits for an approval cannot be chosen. The message goes once, ahead of the comments, and is limited to 2,000 characters. Afterwards the foot says how many were sent, left out, or did not fit in one prompt (send again for the rest). If Core refuses, for example because you are typing in that agent's pane, the sheet stays with the reason.
 
 ### Let the agent mark what it fixed
 
-**Not in release 2026.12.16.** The message also asks the agent to run one Seyal command when it has fixed a comment. An agent can only mark comments that were sent to its own run, and not ones you have edited since; you can always resolve, reopen or edit them yourself. A marked comment reads **Resolved by an agent**. Reopening a comment that was already sent makes it count as not sent, so **Send…** takes it again. Agents reached over the structured agent protocol, and agents in panes on another machine or in a cluster, are not asked. An agent that cannot run the command says so and carries on, so check the list rather than rely on it.
+**Not in release 2026.12.16.** The message also asks the agent to run one Seyal command when it has fixed a comment. An agent can only mark comments that were sent to its own run, and not ones you have edited since; you can always resolve, reopen or edit them yourself. A marked comment reads **Fixed by** and the agent's name. Reopening a comment that was already sent makes it count as not sent, so **Send** takes it again. Agents reached over the structured agent protocol, and agents in panes on another machine or in a cluster, are not asked. An agent that cannot run the command says so and carries on, so check the list rather than rely on it.
 
-A comment on removed lines whose diff base has since moved (you committed, or switched between **All** and **Since sent**) has no line to sit on. It stays in the list, labelled **Made on an earlier version**, and you can still edit and send it.
+A comment on removed lines whose diff base has since moved (you committed, or switched between **All changes** and **New since I sent**) has no line to sit on. It shows above the diff, labelled **Made on an earlier version**, and you can still edit and send it.
 
 ### See only what changed since you sent
 
-**Not in release 2026.12.16.** After you send comments, the Changes header offers **All** and **Since sent**. **Since sent** shows only what changed after that send, which is mostly the agent's turn, including edits made by anyone else in the checkout. You can comment and undo in this view too. It is kept across restarts, one starting point per checkout, replaced by your next send. When nothing has changed it says **Nothing changed since you sent**.
+**Not in release 2026.12.16.** After you send comments, **Changes** offers **All changes** and **New since I sent**. The second shows only what changed after that send, which is mostly the agent's turn, including edits made by anyone else in the checkout. You can comment and undo there too. It is kept across restarts, one starting point per checkout, replaced by your next send. When nothing has changed it says **Nothing changed since you sent**.
 
 ### Review in the wide view
 
-**Not in release 2026.12.16.** Press **Wide** above the diff, press **W** in the line cursor, or choose **Review Changes** in the command palette. The view opens over the terminal panes and the right panel. Your panes keep running and keep their sizes, and while the view is open nothing you type, paste or compose goes to a terminal. Press **Esc** or the close button to leave.
+**Not in release 2026.12.16.** Click **⤢** above an open file, press **W** in the line cursor, or choose **Review Changes** in the command palette. The view opens over the terminal panes and the right panel. Your panes keep running and keep their sizes, and while the view is open nothing you type, paste or compose goes to a terminal. Press **Esc** or the close button to leave.
 
-It lists the changed files (and files that only have comments) and shows each comment in full under its lines. **Unified** shows one column; **Split** shows the old lines beside the new ones and needs a wide window. **Send…** works as in the panel. In a narrow window the file list gives way to **‹** and **›** buttons.
+It lists the changed files (and files that only have comments) beside the diff. **Unified** shows one column; **Side by side** shows the old lines beside the new ones and needs a wide window. Dragging, the comment box and **Send** work as in the panel. In a narrow window the file list gives way to **‹** and **›** buttons.
 
-With the keyboard: **Up** and **Down** move the line cursor (**Shift** extends), **Left** and **Right** pick a side in Split, **Return** comments, **E** edits, **Space** resolves or reopens, **Delete** twice deletes, **L** goes to the next comment, **[** and **]** change file, **S** sends, **U** switches Unified and Split, **V** switches All and Since sent, **R** undoes the change under the cursor, **Z** puts the last one back.
+With the keyboard: **Up** and **Down** move the line cursor (**Shift** extends), **Left** and **Right** pick a side, **Return** comments, **E** edits, **Space** resolves or reopens, **Delete** twice deletes, **L** goes to the next comment, **[** and **]** change file, **S** sends, **U** switches Unified and Side by side, **V** switches All changes and New since I sent, **R** undoes the change under the cursor, **Z** puts the last one back.
 
 ### Undo one change
 
-**Not in release 2026.12.16.** Point at a `@@` line and click **Undo**, or press **R** in the line cursor or wide view. Seyal asks first, with **Cancel** focused, and names the file and lines. Only the working file changes: the commit history, the staged changes and branches stay as they are. A safety checkpoint is taken first, and the footer offers **Undo** to put the change back; from the keyboard press **Z** in the line cursor, the comment list or the wide view. Your next send clears that offer. If an agent is working in the checkout, Seyal asks a second time and names it.
+**Not in release 2026.12.16.** Point at a block heading and click **Undo change**, or press **R** in the line cursor or wide view. Seyal asks first, with **Cancel** focused, and names the file and lines. Only the working file changes: the commit history, the staged changes and branches stay as they are. A safety checkpoint is taken first, and the footer offers **Undo** to put the change back; from the keyboard press **Z** in the line cursor, the comment list or the wide view. Your next send clears that offer. If an agent is working in the checkout, Seyal asks a second time and names it.
 
 Undo is offered only for a modified file. It is refused, and nothing changes, when the file has changed since the diff was read, for binary files and symbolic links, for files git converts when storing them (line-ending settings or filter attributes), and for similar cases where the change cannot be reversed exactly. Added, deleted, renamed and mode-changed files cannot be undone this way; use git or a checkpoint. Scripts use `changes.revert_hunk`, which a person with full access can call; the default agent (MCP) profile cannot.
 
