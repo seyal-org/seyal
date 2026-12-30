@@ -297,6 +297,7 @@ fn comments_core_already_typed_are_not_typed_again_after_a_lost_reply() {
         ticket: 90,
         value: json!({"error":{"code":"unavailable","message":"lost"}}),
     });
+    app.panels.review.list_again = false;
     listing(
         &mut app,
         &path,
