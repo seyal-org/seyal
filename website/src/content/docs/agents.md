@@ -23,9 +23,10 @@ When one agent is ready for a second opinion, [hand off a review](/agents/coordi
 
 | How you use Seyal | Agents |
 | --- | --- |
-| Built-in screen rules | Claude Code, Codex and OpenCode |
+| Built-in screen rules | Claude Code, Codex, Gemini CLI, GitHub Copilot CLI and OpenCode |
 | Built-in launch commands | Amp, Claude Code, Codex, Droid, Gemini CLI, GitHub Copilot CLI, [IBM Bob Shell](/agents/integrations/#ibm-bob-shell), OpenCode and Pi |
-| Optional hooks and automatic MCP registration | Claude Code and Codex |
+| Optional hooks | Claude Code, Codex and IBM Bob Shell |
+| Automatic MCP registration | Claude Code and Codex |
 
 Discovery checks whether Seyal can find the program. Sign-in, screen recognition, hooks and structured execution need separate checks. See [agent integrations](/agents/integrations/) for their limits. To keep a profile out of the picker, set `hide_presets = true` under `[launch]` in its local profile.
 
@@ -79,7 +80,7 @@ Seyal classifies screens with manifest rules. A rule can match all of its `conta
 
 Blocked rules take precedence over working and idle rules. Within a state, a kind's rules take precedence over the shared `generic` rules. `agent.explain` identifies the matched rule. The shared `prompt-mark` rule reads a line containing only `>`, `❯` or `›` as an idle prompt.
 
-Built-in screen rules exist for Claude Code (including the folder-trust prompt), Codex and OpenCode, taken from recorded screens. An agent with no rule reads `unknown`, never idle: add rules for it with a manifest as below. A startup prompt that blocks the agent is `blocked`. `agent.get` and the `ready` result of `agent.start` with `wait_ready` show its text as `blocked_prompt`/`prompt`. Seyal never answers it; ask the person.
+Built-in screen rules exist for Claude Code (including the folder-trust prompt), Codex, Gemini CLI, GitHub Copilot CLI and OpenCode, taken from recorded screens. An agent with no rule reads `unknown`, never idle: add rules for it with a manifest as below. A startup prompt that blocks the agent is `blocked`. `agent.get` and the `ready` result of `agent.start` with `wait_ready` show its text as `blocked_prompt`/`prompt`. Seyal never answers it; ask the person.
 
 An incoming `generic` entry merges rules by ID and its explicit rules take precedence within each state. Set `drop_rules` to remove specific shared IDs before merging, or use `["*"]` to remove every shared rule. For any other kind, an incoming entry replaces its own rules. It can override a shared rule by reusing the ID or ignore it with `drop_rules`.
 

@@ -9,9 +9,9 @@ Seyal is for people who run several long-lived terminal tasks at once, such as a
 
 Terminal tabs end with their window, and it is hard to tell which of several panes is waiting on you. Seyal splits the two jobs apart. A **background service** owns the shells. The **window** is a native client of that service. Keep the service running to return to the same shells when you reopen the window.
 
-![Seyal with a tab of two split terminal panes in a demo project and the Changes panel](/images/release-2026-12-16/workspace-and-changes.png)
+![Seyal with a tab of two split terminal panes in a demo project and the Changes panel](/images/release-0-0-1-beta-6/workspace-and-changes.png)
 
-*A sample project in the development build (not release 2026.12.16) at commit 3c2cfb6a8: tabs and panes on the left, two split panes in the middle, and changed files with a diff on the right. Rendered offscreen by the scene runner; the sample is synthetic.*
+*A sample project: tabs and panes on the left, two split panes in the middle, and changed files with a diff on the right. Synthetic sample, rendered offscreen from commit 3c2cfb6a8, shortly before this release. Small details can differ.*
 
 ## What you can do
 
@@ -26,9 +26,9 @@ Terminal tabs end with their window, and it is hard to tell which of several pan
 - **Review changes.** Show changed files and a diff beside the terminal in a Git checkout. [Worktrees and diffs](/terminal/git-review/)
 - **Script it.** Call runtime actions with `seyal --ctl` or the local socket. MCP clients get access according to their grant. [CLI](/reference/cli/)
 
-![Seyal activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
+![Seyal activity view with one agent blocked, one working, and one finished](/images/release-0-0-1-beta-6/agent-activity.png)
 
-*Activity view of the development build (not release 2026.12.16) at commit 3c2cfb6a8, rendered offscreen by the scene runner with synthetic agents. It shows the interface, not a recording of a live agent.*
+*Activity view, rendered offscreen with synthetic agents from commit 3c2cfb6a8, shortly before this release. It shows the interface, not a recording of a live agent.*
 
 ## Limits to know before you install
 

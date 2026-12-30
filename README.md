@@ -37,7 +37,7 @@ For an accurate picture of what is released, tested, or still in development, se
 
 ## Install
 
-Seyal needs an Apple Silicon Mac. Releases are signed with an Apple Developer ID and notarized by Apple.
+Seyal needs an Apple Silicon Mac. Current releases are signed with an Apple Developer ID and notarized by Apple.
 
 ```sh
 brew install --cask seyal-org/tap/seyal        # stable

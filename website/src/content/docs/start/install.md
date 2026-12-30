@@ -3,7 +3,7 @@ title: "Install Seyal"
 description: "Install, verify, update, and remove the Apple Silicon desktop app."
 ---
 
-Seyal runs on Apple Silicon Macs. Releases are signed with an Apple Developer ID and notarized by Apple.
+Seyal runs on Apple Silicon Macs. Current releases are signed with an Apple Developer ID and notarized by Apple.
 
 There are two channels. **Stable** installs as Seyal and is the one for daily work. **Beta** installs as Seyal Beta, gets changes earlier, and can sit beside stable. The [releases page](https://github.com/seyal-org/seyal/releases) lists what is published in each channel. See [release status](/help/release-status/) for what has been verified and the current limits.
 
@@ -103,7 +103,7 @@ See [Update Seyal](/help/updates/).
 
 ## Roll back
 
-Rolling back means reinstalling an earlier archive from the [releases page](https://github.com/seyal-org/seyal/releases). The Homebrew tap carries only the current version. First run `seyal-beta --stop-all` for the beta, or `seyal --stop-all` for stable, to stop the background service and **end all your shells**.
+Rolling back means reinstalling an earlier archive from the [releases page](https://github.com/seyal-org/seyal/releases). The Homebrew tap carries only the current version. The first three betas were not notarized, so macOS blocks them. First run `seyal-beta --stop-all` for the beta, or `seyal --stop-all` for stable, to stop the background service and **end all your shells**.
 
 If a state file uses a schema newer than the older build supports, Seyal leaves it at its original path and freezes that store. Changes to the frozen store cannot persist. Corrupt files may be set aside. See [storage troubleshooting](/help/troubleshooting/).
 

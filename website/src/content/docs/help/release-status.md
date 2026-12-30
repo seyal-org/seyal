@@ -1,11 +1,11 @@
 ---
 title: Release status
-description: What the current Seyal release supports, what is experimental, what is not built, and the evidence behind each claim.
+description: What Seyal 0.0.1-beta.6 supports, what is experimental, what is not built, and the evidence behind each claim.
 ---
 
-This page covers release **0.0.1-beta.6** (tag `v0.0.1-beta.6`, commit `d6d7ae573`, macOS on Apple Silicon), published on December 30, 2026. The first stable release is prepared from the same features. A feature that exists is not the same as a feature that has been verified, so the tables separate them.
+This page covers release **0.0.1-beta.6** (tag `v0.0.1-beta.6`, commit `d6d7ae573`, macOS on Apple Silicon), published on December 30, 2026. The first stable release is cut from the same features; the [releases page](https://github.com/seyal-org/seyal/releases) shows what is published. A feature that exists is not the same as a feature that has been verified, so the tables separate them.
 
-Beta and stable releases are signed with an Apple Developer ID and notarized by Apple. Each one is published with a checksum, a dependency inventory (SBOM), third-party notices, a verification receipt and signed build provenance. See [how to verify a release](https://github.com/seyal-org/seyal/blob/main/docs/homebrew.md#verify-public-release-evidence).
+Current releases are signed with an Apple Developer ID and notarized by Apple. Each is published with a checksum, a dependency inventory (SBOM), third-party notices, a verification receipt and signed build provenance. See [how to verify a release](https://github.com/seyal-org/seyal/blob/main/docs/homebrew.md#verify-public-release-evidence).
 
 ## Supported
 

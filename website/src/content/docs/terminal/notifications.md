@@ -18,7 +18,7 @@ A long list scrolls by whole entries. An empty inbox says “You're all caught u
 
 Scroll to reach pending requests below the visible rows. Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up.
 
-![Seyal activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
+![Seyal activity view with one agent blocked, one working, and one finished](/images/release-0-0-1-beta-6/agent-activity.png)
 
 *Rendered offscreen at commit 3c2cfb6a8 from a test scene with synthetic agents. It shows the interface, not a live agent.*
 

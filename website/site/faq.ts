@@ -44,7 +44,7 @@ export const FAQ: readonly FaqItem[] = [
     id: 'agents-together',
     question: 'Can agents work together?',
     answer:
-      'Yes. An agent in one pane can give a task to another agent, wait for the result and send a follow-up. A worker can get its own Git worktree, so two agents do not write in the same folder. You see every worker in its pane and can take over. Seyal does not choose a lead for you and does not require one. This is experimental: see Release status for what was tried with real agents.',
+      'Yes. An agent in one pane can give a task to another agent, wait for the result and send a follow-up. A worker can get its own Git worktree, so two agents do not write in the same folder. By default each worker runs in a pane you can see and take over. Seyal does not choose a lead for you and does not require one. This is experimental: see Release status for what was tried with real agents.',
     sources: [doc('agents/coordination.md'), doc('agents.md'), doc('help/release-status.md')],
   },
   {

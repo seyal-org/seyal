@@ -5,7 +5,7 @@ description: Upgrade your installed app and prepare for runtime changes.
 
 ## Check for a newer release
 
-Press **Cmd+Shift+P** and choose **Check for Updates**. The window asks GitHub for the project’s latest release and tells you if it is newer than yours. The check does not see betas: GitHub’s latest release is always a stable one. If you use the beta, look at the [releases page](https://github.com/seyal-org/seyal/releases) or let Homebrew check.
+Press **Cmd+Shift+P** and choose **Check for Updates**. The window asks GitHub for the project’s latest release and tells you if it is newer than yours. The check does not see betas: GitHub’s latest release is always a stable one, so until the first stable release is published the check cannot find a release. If you use the beta, look at the [releases page](https://github.com/seyal-org/seyal/releases) or let Homebrew check.
 
 `update.release_source` changes the address, including for automatic checks when `update.auto_check = true`.
 
@@ -59,6 +59,6 @@ Older pane credentials do not have a runtime ownership marker. Seyal preserves u
 
 Key bindings and your own redaction patterns are saved in a versioned format. An older build reads the new key-binding file as empty and replaces it the next time a binding is saved. It cannot read the new privacy file, so it runs without your redaction patterns and replaces the file the next time they are changed. Before going back to an older build, run `state.rollback {"store":"keys"}` and `state.rollback {"store":"privacy"}`. This restores the files from before the upgrade and discards bindings and patterns added since.
 
-The token store uses schema 2 to preserve pane-credential ownership. Older builds freeze this file without rewriting it. Do not use `state.rollback {"store":"tokens"}` or restore the old backup over `tokens.json`. For a cold downgrade, keep the schema 2 file intact, use a separate state copy with the older build, and reissue the grants needed there; mixed-version live handoff is unavailable for this store.
+The token store uses schema 3 to preserve pane-credential ownership. Older builds freeze this file without rewriting it. Do not use `state.rollback {"store":"tokens"}` or restore the old backup over `tokens.json`. For a cold downgrade, keep the current file intact, use a separate state copy with the older build, and reissue the grants needed there; mixed-version live handoff is unavailable for this store.
 
 If you downgrade to a build that cannot read a newer saved-host format, the host list can be empty. Seyal leaves the newer store in place so you can see the saved hosts again when you return to a compatible build.

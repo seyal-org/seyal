@@ -50,7 +50,7 @@ seyal --ctl session.list
 seyal --ctl config path
 ```
 
-The first lists your live terminal sessions. The second prints the config file location, even if the file does not exist yet. If you installed the beta, the command is `seyal-beta`. Type it wherever these guides show `seyal`. On a manual install, use the full path from [Install Seyal](/start/install/#download-and-install).
+The first lists your live terminal sessions. The second prints the config file location, even if the file does not exist yet. If you installed the beta, the command is `seyal-beta`. Type it wherever these guides show `seyal`. On a manual install, use the full path from [Install Seyal](/start/install/#install-with-homebrew).
 
 ## 6. Optional: run a coding agent
 

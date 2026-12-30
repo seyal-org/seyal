@@ -40,14 +40,14 @@ An app update brings a newer window than the running service. What happens next 
 
 In a **stable** release on macOS, the service keeps running the old version until you restart it. You choose when: finish your work, choose **Quit Seyal and End All Shells**, and open Seyal again. The layout returns with fresh shells (`help/updates.md`). We preferred a plain step you control to an automatic one that can fail at a bad moment.
 
-**Beta** and development builds can also hand the running shells to a new service. The design is in the architecture decision record (`docs/adr/0004-live-handoff.md`):
+**Beta** and development builds can also hand the running shells to a new service. The window asks for this only when the old service is too old for it. Otherwise it keeps using the running service, and you restart it when you are ready. The design is in the architecture decision record (`docs/adr/0004-live-handoff.md`):
 
 1. The old service stops accepting work, takes a snapshot of its sessions and starts the new binary with a private socket pair.
 2. It passes each terminal's master descriptor to the new service with `SCM_RIGHTS`. The programs keep their process IDs because they never see their controlling terminal change.
 3. The new service adopts the descriptors, rebuilds each screen from a replay and takes over the listening socket.
 4. A verification step compares the snapshot with the running state: the process IDs are alive and unchanged, and the output generation is not behind.
 
-Handoff has limits (`help/updates.md`). Process IDs and visible screens survive. Full scrollback and mouse mode do not, and output in the instant of the transfer can be lost. Active jobs, pending approvals, drafts and unfinished agent work can delay it. If Seyal cannot transfer every running terminal, it refuses and leaves the old service serving.
+Handoff has limits (`help/updates.md`). Process IDs and visible screens survive. Full scrollback and mouse mode do not, and output in the instant of the transfer can be lost. Active jobs, pending approvals, drafts and unfinished agent work can delay it. If Seyal cannot transfer every running terminal, it refuses and leaves the old service serving. A failure after the terminals have moved can leave the service unreachable.
 
 ## Where to read more
 

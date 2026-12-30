@@ -47,9 +47,9 @@ Press **Cmd+?** in Seyal to see your effective bindings. See [all keyboard short
 Intel Macs, Linux desktop, and Windows have no supported desktop build. Seyal has no remote network transport yet. [See the evidence and current limits](/help/release-status/).
 :::
 
-![Seyal with a tab of two split terminal panes in a demo project and the Changes panel showing a Git diff](/images/release-2026-12-16/workspace-and-changes.png)
+![Seyal with a tab of two split terminal panes in a demo project and the Changes panel showing a Git diff](/images/release-0-0-1-beta-6/workspace-and-changes.png)
 
-*The development build (not release 2026.12.16) at commit 3c2cfb6a8: tabs and panes on the left, two split panes, and the Changes panel. A synthetic sample project, rendered offscreen by the scene runner at 3840×2160.*
+*Tabs and panes on the left, two split panes, and the Changes panel. A synthetic sample project, rendered offscreen by the scene runner on macOS from commit 3c2cfb6a8, shortly before this release. Small details can differ.*
 
 ## Start in five minutes
 

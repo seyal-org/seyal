@@ -49,7 +49,7 @@ test.describe('information pages without JavaScript', () => {
   test('changelog lists every tag of this build with its state', async ({ page }) => {
     await page.goto('/changelog/');
     for (const r of releases.releases) await expect(page.getByRole('heading', { name: new RegExp(r.tag) })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Release assurance/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Shareable agent teams/ })).toBeVisible();
   });
 
   test('faq shows every question and answer', async ({ page }) => {

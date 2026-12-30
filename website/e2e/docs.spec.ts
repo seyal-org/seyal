@@ -193,7 +193,7 @@ test.describe('blog', () => {
     await page.getByRole('link', { name: 'Why the window is only a client' }).click();
     await expect(page).toHaveURL(new RegExp(`${POST}$`));
     await expect(page.locator('h1')).toHaveText('Why the window is only a client');
-    await expect(page.locator('main').getByText(/^Checked against commit 9bdcb38be$/)).toBeVisible();
+    await expect(page.locator('main').getByText(/^Checked against commit d6d7ae573$/)).toBeVisible();
     const sources = page.getByRole('region', { name: 'Sources' }).getByRole('link');
     await expect(sources).toHaveCount(4);
     await expect(sources.first()).toHaveAttribute('href', /github\.com\/seyal-org\/seyal\/blob\/main\/docs\/service\.md$/);
@@ -203,7 +203,7 @@ test.describe('blog', () => {
     const xml = await feed.text();
     const ok = await page.evaluate((text) => {
       const doc = new DOMParser().parseFromString(text, 'application/xml');
-      return !doc.querySelector('parsererror') && doc.documentElement.localName === 'feed' && doc.getElementsByTagName('entry').length === 1;
+      return !doc.querySelector('parsererror') && doc.documentElement.localName === 'feed' && doc.getElementsByTagName('entry').length === 2;
     }, xml);
     expect(ok).toBe(true);
     await expect(page.locator('link[rel="alternate"][type="application/atom+xml"]')).toHaveAttribute('href', /\/blog\/feed\.xml$/);
