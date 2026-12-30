@@ -567,6 +567,14 @@ impl Runtime {
             .unwrap_or_else(Theme::seyal_dark))
     }
 
+    /// The colours a terminal has before a client sends its own (`None`: `term.theme` is `shell`,
+    /// or the chosen theme cannot be read).
+    pub(crate) fn start_theme(&self) -> Option<Theme> {
+        self.effective_choice(None)
+            .ok()
+            .and_then(|(theme, _)| theme)
+    }
+
     /// The colours in force and where they come from: the preview, (in auto mode) the saved theme
     /// for the reported appearance, an explicit theme file, else `term.theme`: a built-in, the
     /// theme followed from the user's terminal config or the system (`auto`), the window theme

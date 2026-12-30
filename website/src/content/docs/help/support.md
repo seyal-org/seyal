@@ -9,6 +9,22 @@ Use the [Seyal issue tracker](https://github.com/seyal-org/seyal/issues) for rep
 
 For a vulnerability, use the [private reporting instructions](https://github.com/seyal-org/seyal/blob/v2026.12.16/SECURITY.md).
 
+## Report wrong terminal colors
+
+If a pane turns black or stops matching your theme, collect a report while it still looks wrong. You do not need to restart Seyal or reproduce the problem. Keep a new pane with the right colors open for comparison, then run this from any shell:
+
+```sh
+seyal --ctl app.diagnostics > seyal-diagnostics.json
+```
+
+The report stays on your computer. Read it, remove anything you do not want to share, and attach it to your issue. These parts describe the colors:
+
+- `core.theme` has the theme a new pane would start with and where it comes from.
+- `core.terminals` has one entry per pane: the colors drawn, the theme's colors, whether the program set its own, and the last eight changes with their time and cause. It also says whether the program has the mouse and whether a selection is highlighted, which helps with selection problems.
+- `client.windows` has the colors each window gives its panes.
+
+These parts hold no terminal text, commands or environment variables. Panes appear by session ID. Other parts of the report include settings you changed, agent names and the evidence used to detect agent status, which can quote a few lines of an agent's screen. (**Not in release 2026.12.16**)
+
 ## Local data and privacy
 
 The default runtime state directory is `~/.local/state/seyal-next`. The default configuration file is `~/.config/seyal/config.toml`.

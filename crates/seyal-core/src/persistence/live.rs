@@ -348,9 +348,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             Some(current) => ("replay", current.text),
             None => ("replay", replay(&snap.screen)),
         };
-        if snap.bracketed_paste {
-            text.push_str("\x1b[?2004h");
-        }
+        // The program will not ask for these again: how it wants keys, pastes and the mouse
+        // sent, and the colours it chose.
+        text.push_str(
+            &s.carried_state()
+                .map_err(|_| bad("could not read the terminal modes of a live session"))?,
+        );
         session[field] = json!(text);
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);
@@ -891,7 +894,10 @@ impl Runtime {
     ) -> Result<(), ErrorBody> {
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
+        // The same colours a new terminal starts with: without them an adopted pane is drawn on
+        // the engine's own black until a client happens to send its theme.
         let start = crate::session::Start {
+            theme: self.start_theme(),
             cursor: Some(self.cursor_default()),
             ..Default::default()
         };
@@ -1157,6 +1163,61 @@ mod endpoint_tests {
             shown("\x1b[0 qBACK", "BACK"),
             (json!("underline"), json!(false))
         );
+        drop(ours);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    /// #667: a pane taken over by a new service is drawn in the configured theme, as a new pane
+    /// is, and a colour its own program sets still wins.
+    #[test]
+    fn an_adopted_session_starts_with_the_configured_theme() {
+        use std::os::unix::process::CommandExt;
+        let rt = Runtime::new();
+        rt.call(
+            "settings.set",
+            json!({"key": "term.theme", "value": "porcelain"}),
+        )
+        .unwrap();
+        let light = crate::engine::api::Theme::seyal_light();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let (theirs, mut ours) = UnixStream::pair().unwrap();
+        rt.adopt_session(
+            "s1",
+            theirs.into(),
+            i32::try_from(child.id()).unwrap(),
+            80,
+            24,
+            b"$ ",
+            0,
+            false,
+            SessMeta::default(),
+        )
+        .unwrap();
+        let session = rt.session("s1").unwrap();
+        session.activate_after_handoff();
+        let mut shown = |bytes: &str, marker: &str| {
+            ours.write_all(bytes.as_bytes()).unwrap();
+            let waited = rt
+                .call(
+                    "session.wait",
+                    json!({"session": "s1", "contains": marker, "timeout_ms": 30000}),
+                )
+                .unwrap();
+            assert_eq!(waited["matched"], true, "no {marker}: {}", waited["text"]);
+            session.snapshot().screen.background
+        };
+        assert_eq!(shown("FIRST", "FIRST"), light.background);
+        assert_eq!(
+            shown("\x1b]11;#102030\x07OWN", "OWN"),
+            crate::engine::api::Rgb(0x10, 0x20, 0x30)
+        );
+        assert_eq!(shown("\x1b]111\x07BACK", "BACK"), light.background);
         drop(ours);
         let _ = child.kill();
         let _ = child.wait();
