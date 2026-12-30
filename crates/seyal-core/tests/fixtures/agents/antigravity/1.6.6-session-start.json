@@ -1,0 +1,13 @@
+{
+  "artifactDirectoryPath": "<path>",
+  "conversationId": "<id>",
+  "cwd": "<path>",
+  "hookEventName": "SessionStart",
+  "lastUserInput": "antigravity-evidence-slow",
+  "modelName": "gemini-4-neon-high",
+  "rootConversationId": "<id>",
+  "transcriptPath": "<path>",
+  "workspacePaths": [
+    "<path>"
+  ]
+}

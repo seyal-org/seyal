@@ -1,0 +1,13 @@
+{
+  "id": "<event>",
+  "created": 1798652752109,
+  "type": "session.execution.started",
+  "durable": {
+    "aggregateID": "<session>",
+    "seq": 2,
+    "version": 1
+  },
+  "data": {
+    "sessionID": "<session>"
+  }
+}

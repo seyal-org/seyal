@@ -1,0 +1,10 @@
+      ▄▀▀▄        Antigravity CLI 1.6.6
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     <work>
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────
+> Plan mode: research & plan only (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                      plan · Gemini 4 Neon · high

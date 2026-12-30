@@ -1,0 +1,18 @@
+{
+  "artifactDirectoryPath": "<path>",
+  "continuationActive": false,
+  "conversationId": "<id>",
+  "cwd": "<path>",
+  "error": "generating and executing: Error 400, Message: The recording endpoint rejected this request., Status: INVALID_ARGUMENT, Details: []",
+  "executionNum": 0,
+  "fullyIdle": true,
+  "hookEventName": "Stop",
+  "lastUserInput": "antigravity-evidence-error",
+  "modelName": "gemini-4-neon-high",
+  "rootConversationId": "<id>",
+  "terminationReason": "ERROR",
+  "transcriptPath": "<path>",
+  "workspacePaths": [
+    "<path>"
+  ]
+}

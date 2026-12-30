@@ -1,0 +1,121 @@
+recorded_with = "opencode 2.5.1"
+
+[[case]]
+state = "working"
+file = "2.5.1-working-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "working"
+file = "2.5.1-working-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.5.1-approval-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "2.5.1-approval-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "2.5.1-question-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.5.1-idle-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "2.5.1-idle-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "2.5.1-unknown-120.txt"
+origin = "no-account"
+
+[[case]]
+state = "working"
+file = "2.5.1-started.json"
+origin = "stub-model"
+event = "session.execution.started"
+
+[[case]]
+state = "failed"
+file = "2.5.1-failed.json"
+origin = "stub-model"
+event = "session.execution.failed"
+
+[[case]]
+state = "done"
+file = "2.5.1-succeeded.json"
+origin = "stub-model"
+event = "session.execution.succeeded"
+
+[limits.background]
+status = "partial"
+reason = "The CLI reported a detached shell under data.info in experimental.job.updated. The hook engine expects a top-level array of tasks on an idle report."
+
+[actions.access]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.acp]
+status = "tested"
+evidence = "acp/acp-initialize.jsonl"
+
+[actions.answer]
+status = "partial"
+reason = "Enter allowed once and two Right keys then Enter rejected. The highlight is color-only, so the screen rule cannot safely bind those keys."
+
+[actions.handover]
+status = "tested"
+evidence = "2.5.1-handover.json"
+
+[actions.hooks]
+status = "partial"
+evidence = "2.5.1-pane-routing.json"
+reason = "The guarded plugin forwarded only from a private stdio server in both-mode testing. Seyal installation and dotted event dispatch still need engine support."
+
+[actions.mail]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.mcp]
+status = "partial"
+evidence = "2.5.1-mcp-list.txt"
+reason = "Registration writes the global entry. The list prefixes names with a status glyph that Seyal’s listing parser does not recognize, and OpenCode has no remove subcommand."
+
+[actions.reply]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.result]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.resume]
+status = "tested"
+evidence = "2.5.1-resume.txt"
+
+[actions.start]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.transcript]
+status = "partial"
+reason = "The isolated CLI exported a JSON object with info and messages. The transcript reader requires JSONL."
+
+[actions.wait]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "tested"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"

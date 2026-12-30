@@ -1,27 +1,46 @@
 # Built-in profile for the `opencode` kind (ADR-0006). Edit a copy in <config>/agents/opencode.toml to override it.
 
 id = "opencode"
-version = "2026.12.28.1"
+version = "2026.12.30.1"
 engine = 1
 display = "OpenCode"
 
 order = 4
 
 [detect]
+drop_rules = ["*"]
+
+[[detect.rules]]
+id = "permission"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["△ permission required", "allow once", "always allow", "reject", "⇆ select"]
+
+[[detect.rules]]
+id = "question"
+state = "blocked"
+wait = "input"
+tail = 18
+contains = ["┃  questions", "type your own answer", "↑↓ select  enter submit  esc dismiss"]
 
 # Rules from a recorded screen (tests/fixtures/screens).
 [[detect.rules]]
 id = "working-esc-interrupt"
 state = "working"
-contains = ["esc interrupt"]
+tail = 4
+contains = ["esc interrupt", "ctrl+p commands", "╹▀▀▀"]
 
 [[detect.rules]]
 id = "composer-idle"
 state = "idle"
+tail = 18
 contains = ["ctrl+p commands", "╹▀▀▀", "┃"]
 
 [launch]
-command = ["opencode"]
+# Use a private stdio server for pane-scoped hooks. Both modes share session history.
+command = ["opencode", "--standalone"]
+resume = ["opencode", "--standalone", "--session", "{session}"]
 
 [input]
 marks = ["┃"]
@@ -40,3 +59,79 @@ rule_fill_cells = 74
 footer_key = "ctrl+p"
 footer_caption = "commands"
 footer_right = 17
+
+[drivers.acp]
+command = ["opencode", "acp"]
+
+[mcp]
+register = ["opencode", "mcp", "add", "--global", "{name}", "--", "{launch...}"]
+list = ["opencode", "mcp", "list"]
+
+[integration]
+mechanism = "plugin-file"
+
+[integration.plugin]
+path = [".config", "opencode", "plugins", "seyal.js"]
+text = '''
+import { Plugin } from "@opencode/plugin"
+import { spawn } from "node:child_process"
+
+const types = [
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+]
+
+export default Plugin.define({
+  id: "seyal",
+  setup(ctx) {
+    const cli = process.env.SEYAL_CLI
+    // A managed server keeps the environment of the pane that started it.
+    // Accept only the private stdio server command used by OpenCode 2.5.1.
+    const args = process.argv.slice(2)
+    if (!cli || args.length !== 4 || args[0] !== "serve" ||
+        args[1] !== "--stdio" || args[2] !== "--port" || args[3] !== "0") return
+    const controller = new AbortController()
+    void (async () => {
+      for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {
+        try {
+          const child = spawn(cli, ["agent", "hook", "opencode", event.type], {
+            stdio: ["pipe", "ignore", "ignore"],
+            timeout: 1000,
+          })
+          child.on("error", () => {})
+          child.stdin.on("error", () => {})
+          child.stdin.end(JSON.stringify(event))
+        } catch {}
+      }
+    })().catch(() => {})
+    return () => controller.abort()
+  },
+})
+'''
+
+[integration.hooks]
+
+[[integration.hooks.events]]
+event = "session.execution.started"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "session.execution.succeeded"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "session.execution.failed"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "session.execution.started"
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "session.execution.succeeded"
+out = { state = "idle" }
+
+[[integration.hooks.rules]]
+event = "session.execution.failed"
+out = { state = "failed", fields = ["type"] }
