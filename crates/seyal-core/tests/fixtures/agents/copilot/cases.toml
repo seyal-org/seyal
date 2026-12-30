@@ -102,7 +102,7 @@ evidence = "1.0.129-approval-80.txt"
 
 [actions.handover]
 status = "tested"
-evidence = "1.0.129-idle-80.txt"
+evidence = "1.0.129-handover.json"
 
 [actions.hooks]
 status = "partial"
@@ -114,7 +114,7 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 
 [actions.mcp]
 status = "tested"
-evidence = "1.0.129-mcp.txt"
+evidence = "1.0.129-mcp-list.txt"
 
 [actions.reply]
 status = "tested"

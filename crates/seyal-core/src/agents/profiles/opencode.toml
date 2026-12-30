@@ -38,6 +38,7 @@ tail = 18
 contains = ["ctrl+p commands", "╹▀▀▀", "┃"]
 
 [launch]
+# Use a private stdio server for pane-scoped hooks. Both modes share session history.
 command = ["opencode", "--standalone"]
 resume = ["opencode", "--standalone", "--session", "{session}"]
 
@@ -63,7 +64,8 @@ footer_right = 17
 command = ["opencode", "acp"]
 
 [mcp]
-list = ["opencode", "mcp", "list", "--standalone"]
+register = ["opencode", "mcp", "add", "--global", "{name}", "--", "{launch...}"]
+list = ["opencode", "mcp", "list"]
 
 [integration]
 mechanism = "plugin-file"
@@ -84,7 +86,11 @@ export default Plugin.define({
   id: "seyal",
   setup(ctx) {
     const cli = process.env.SEYAL_CLI
-    if (!cli) return
+    // A managed server keeps the environment of the pane that started it.
+    // Accept only the private stdio server command used by OpenCode 2.5.1.
+    const args = process.argv.slice(2)
+    if (!cli || args.length !== 4 || args[0] !== "serve" ||
+        args[1] !== "--stdio" || args[2] !== "--port" || args[3] !== "0") return
     const controller = new AbortController()
     void (async () => {
       for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {

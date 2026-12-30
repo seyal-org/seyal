@@ -76,11 +76,12 @@ reason = "Enter allowed once and two Right keys then Enter rejected. The highlig
 
 [actions.handover]
 status = "tested"
-evidence = "2.5.1-idle-80.txt"
+evidence = "2.5.1-handover.json"
 
 [actions.hooks]
 status = "partial"
-reason = "The native plugin forwarded execution events to a recording command. Seyal installation and dotted event dispatch still need engine support."
+evidence = "2.5.1-pane-routing.json"
+reason = "The guarded plugin forwarded only from a private stdio server in both-mode testing. Seyal installation and dotted event dispatch still need engine support."
 
 [actions.mail]
 status = "tested"
@@ -88,7 +89,8 @@ evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every
 
 [actions.mcp]
 status = "partial"
-reason = "The isolated CLI listed configured servers. Add rejects --standalone, and the CLI exposes no removal subcommand."
+evidence = "2.5.1-mcp-list.txt"
+reason = "Registration writes the global entry. The list prefixes names with a status glyph that Seyal’s listing parser does not recognize, and OpenCode has no remove subcommand."
 
 [actions.reply]
 status = "tested"
