@@ -44,6 +44,15 @@ fn loaded() -> Loaded {
     }
 }
 
+fn empty_manifest() -> Loaded {
+    Loaded {
+        manifest: serde_json::from_str(r#"{"version":1}"#).unwrap(),
+        source: "test".into(),
+        sha256: String::new(),
+        loaded_ms: 0,
+    }
+}
+
 fn claude_suggestion_view(capture: &str) -> (String, Screen) {
     #[derive(Deserialize)]
     struct WireCell(String, u8, u8, u8, u8, u8, u8, u8);
@@ -431,8 +440,8 @@ drop_rules = ["*"]
 [[detect.rules]]
 id = "editor"
 state = "idle"
-tail = 5
-contains = ["❯", "for shortcuts"]
+tail = 8
+contains = ["❯", "────────"]
 [[detect.rules]]
 id = "failed"
 state = "failed"
@@ -447,11 +456,13 @@ plain_foreground = [95, 95, 95]
 [input.rendered_cursor]
 inverted_hint = true
 column = 2
-footer = "? for shortcuts"
-footer_rows = 1
+footer_rows = 0
+footer_rows_max = 4
+footer_indent = 2
 separators = ["─"]
 [input.failure]
-chrome = ["◐ medium · /effort", "─"]
+chrome = ["─"]
+optional_chrome = ["◐ medium · /effort", "○ low · /effort"]
 "#,
     )
     .unwrap();
@@ -473,7 +484,7 @@ chrome = ["◐ medium · /effort", "─"]
             &rule,
             "❯\u{a0}Send a message to try again",
             &rule,
-            "⏸ manual mode on · ? for shortcuts",
+            "  ⏸ manual mode on · ? for shortcuts",
         ],
         None,
         0,
@@ -496,6 +507,50 @@ chrome = ["◐ medium · /effort", "─"]
     assert_eq!(loaded.draft(kind, &view), Draft::Absent);
     assert_eq!(loaded.detect_live(kind, &view).state, "failed");
 
+    let mut ordinary_box = view.clone();
+    ordinary_box.rows[10][2].fg = foreground;
+    ordinary_box.rows[10][2].bg = background;
+    assert_eq!(loaded.detect_live(kind, &ordinary_box).state, "unknown");
+
+    let mut stale_box = view.clone();
+    stale_box
+        .rows
+        .extend((0..4).map(|_| screen(&["subsequent output"], None, 0).rows.remove(0)));
+    assert_eq!(loaded.detect_live(kind, &stale_box).state, "unknown");
+
+    let mut unrelated_footer = view.clone();
+    unrelated_footer
+        .rows
+        .push(screen(&["ordinary output"], None, 0).rows.remove(0));
+    assert_eq!(loaded.detect_live(kind, &unrelated_footer).state, "unknown");
+
+    let mut scrolled = view.clone();
+    scrolled.scroll.offset = 1;
+    assert_eq!(loaded.detect_live(kind, &scrolled).state, "unknown");
+
+    let mut absent_effort = view.clone();
+    absent_effort.rows[8]
+        .iter_mut()
+        .for_each(|cell| cell.text.clear());
+    absent_effort.rows.truncate(12);
+    assert_eq!(loaded.detect_live(kind, &absent_effort).state, "failed");
+
+    let mut varied_effort = view.clone();
+    varied_effort.rows[8] = screen(&["○ low · /effort"], None, 0).rows.remove(0);
+    varied_effort
+        .rows
+        .extend((0..3).map(|_| screen(&["  dynamic status"], None, 0).rows.remove(0)));
+    assert_eq!(loaded.detect_live(kind, &varied_effort).state, "failed");
+    varied_effort.rows[8][2].text = "unfamiliar".into();
+    assert_eq!(loaded.detect_live(kind, &varied_effort).state, "idle");
+
+    let mut multiline = view.clone();
+    multiline
+        .rows
+        .insert(11, screen(&["more draft text"], None, 0).rows.remove(0));
+    assert_eq!(loaded.draft(kind, &multiline), Draft::Present);
+    assert_eq!(loaded.detect_live(kind, &multiline).state, "unknown");
+
     let mut draft = view.clone();
     for cell in &mut draft.rows[10][3..] {
         cell.fg = foreground;
@@ -509,10 +564,168 @@ chrome = ["◐ medium · /effort", "─"]
     view.rows[10][2].text = " ".into();
     for cell in &mut view.rows[10][3..] {
         cell.text.clear();
+        cell.fg = foreground;
     }
     assert_eq!(loaded.detect_live(kind, &view).state, "failed");
     view.cursor = Some(Cursor { x: 2, y: 10 });
     assert_eq!(loaded.detect_live(kind, &view).state, "failed");
     view.rows[9][0].text = "newer output".into();
+    assert_eq!(loaded.detect_live(kind, &view).state, "idle");
+}
+
+#[test]
+fn enclosed_editor_requires_complete_live_geometry_and_unique_blank_cursor() {
+    let mut loaded = empty_manifest();
+    let kind = "boxed-fixture";
+    let top = format!("╭{} status ─╮", "─".repeat(25));
+    let bottom = format!("╰{} context ─╯", "─".repeat(24));
+    let body = format!("│{}│", " ".repeat(top.chars().count() - 2));
+    for markless in [true, false] {
+        let rows = if markless { 3 } else { 1 };
+        let x = if markless { 2 } else { 4 };
+        let profile = crate::agents::profile::parse(&format!(
+            r#"
+id = "{kind}"
+version = "1"
+engine = 1
+display = "Boxed fixture"
+[launch]
+command = ["editor"]
+[detect]
+drop_rules = ["*"]
+[[detect.rules]]
+id = "composer"
+state = "idle"
+tail = 5
+contains = ["╭─────", "╰─────"]
+[input]
+marks = [">"]
+[input.rendered_cursor]
+column = {x}
+footer_rows = 0
+footer_rows_max = 0
+separators = ["─"]
+[input.rendered_cursor.boxed]
+corners = ["╭", "╮", "╰", "╯"]
+side = "│"
+rows = {rows}
+markless = {markless}
+rail_labels = true
+"#
+        ))
+        .unwrap();
+        loaded.manifest.kinds.insert(kind.into(), profile.kind);
+
+        let mut lines = vec![top.as_str()];
+        lines.extend(std::iter::repeat_n(body.as_str(), rows));
+        lines.push(&bottom);
+        let mut view = screen(&lines, None, 0);
+        let foreground = Rgb(54, 65, 83);
+        let background = Rgb(255, 255, 255);
+        for cell in view.rows.iter_mut().flatten() {
+            cell.fg = foreground;
+            cell.bg = background;
+        }
+        if !markless {
+            view.rows[1][2].text = ">".into();
+        }
+        view.rows[1][x].fg = background;
+        view.rows[1][x].bg = foreground;
+        assert_eq!(loaded.detect_live(kind, &view).state, "idle");
+        assert_eq!(loaded.draft(kind, &view), Draft::Absent);
+
+        let mut draft = view.clone();
+        let inside = &mut draft.rows[rows][x + 1];
+        inside.text = "a".into();
+        inside.flags = seyal_protocol::screen::FAINT;
+        assert_eq!(loaded.detect_live(kind, &draft).state, "unknown");
+        assert_eq!(loaded.draft(kind, &draft), Draft::Present);
+
+        let mut ordinary = view.clone();
+        ordinary.rows[1][x].fg = foreground;
+        ordinary.rows[1][x].bg = background;
+        assert_eq!(loaded.detect_live(kind, &ordinary).state, "unknown");
+        assert_eq!(loaded.draft(kind, &ordinary), Draft::Unknown);
+
+        let mut double_cursor = view.clone();
+        double_cursor.rows[1][x + 2] = view.rows[1][x].clone();
+        assert_eq!(loaded.detect_live(kind, &double_cursor).state, "unknown");
+        double_cursor = view.clone();
+        double_cursor.rows[1][1] = view.rows[1][x].clone();
+        assert_eq!(loaded.detect_live(kind, &double_cursor).state, "unknown");
+
+        let mut stale = view.clone();
+        stale.rows.push(screen(&["output follows the editor"], None, 0).rows.remove(0));
+        assert_eq!(loaded.detect_live(kind, &stale).state, "unknown");
+        assert_eq!(loaded.draft(kind, &stale), Draft::Unknown);
+
+        let mut broken = view.clone();
+        broken.rows[rows][0].text = "!".into();
+        assert_eq!(loaded.detect_live(kind, &broken).state, "unknown");
+        assert_eq!(loaded.draft(kind, &broken), Draft::Unknown);
+
+        view.scroll.offset = 1;
+        assert_eq!(loaded.detect_live(kind, &view).state, "unknown");
+        assert_eq!(loaded.draft(kind, &view), Draft::Unknown);
+    }
+}
+
+#[test]
+fn a_numbered_notice_keeps_the_error_banner_adjacent_to_the_editor() {
+    let mut loaded = empty_manifest();
+    let kind = "failure-fixture";
+    let profile = crate::agents::profile::parse(
+        r#"
+id = "failure-fixture"
+version = "1"
+engine = 1
+display = "Failure fixture"
+[launch]
+command = ["editor"]
+[detect]
+drop_rules = ["*"]
+[[detect.rules]]
+id = "composer"
+state = "idle"
+tail = 3
+contains = ["❯", "────────"]
+[[detect.rules]]
+id = "transport-failure"
+state = "failed"
+tail = 2
+contains = ["transport failed:"]
+[input]
+marks = ["❯"]
+[input.failure]
+chrome = ["─"]
+notice_id_prefix = "Error ID:"
+"#,
+    )
+    .unwrap();
+    loaded.manifest.kinds.insert(kind.into(), profile.kind);
+    let rail = "─".repeat(58);
+    let mut view = screen(
+        &[
+            "Transport failed: synthetic error",
+            "Error ID: 10560801-3049-4351-8512-434956400001-1",
+            "",
+            &rail,
+            "❯ ",
+            &rail,
+        ],
+        Some((2, 4)),
+        0,
+    );
+    for cell in &mut view.rows[0] {
+        cell.fg = Rgb(180, 35, 60);
+    }
+    for cell in &mut view.rows[1] {
+        cell.fg = Rgb(91, 98, 122);
+    }
+    assert_eq!(loaded.detect_live(kind, &view).state, "failed");
+    let mut wrong = view.clone();
+    wrong.rows[1][10].text = "Z".into();
+    assert_eq!(loaded.detect_live(kind, &wrong).state, "idle");
+    view.rows[0].iter_mut().for_each(|c| c.fg = Rgb(54, 65, 83));
     assert_eq!(loaded.detect_live(kind, &view).state, "idle");
 }

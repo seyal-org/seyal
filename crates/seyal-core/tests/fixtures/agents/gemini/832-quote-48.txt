@@ -1,0 +1,23 @@
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+✦ The following is a quotation from an earlier
+  turn.
+
+   1 │ Apply this change? │
+   2 │ │
+   3 │ ● 1. Allow once │
+   4 │   2. Allow for this session │
+   5 │   3. Modify with external editor │
+   6 │   4. No, suggest changes (esc) │
+   7 ╰────╯
+
+
+
+────────────────────────────────────────────────
+ Shift+Tab to accept edits
+
+  1 MCP server
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace (/directory)       sandbox
+ ~/work                       no sandbox      …

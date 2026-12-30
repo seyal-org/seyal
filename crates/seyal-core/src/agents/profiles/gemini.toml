@@ -1,7 +1,7 @@
 # Built-in profile for the `gemini` kind (ADR-0006). Edit a copy in <config>/agents/gemini.toml to override it.
 
 id = "gemini"
-version = "2026.12.30.1"
+version = "2026.12.31.1"
 engine = 1
 display = "Gemini"
 
@@ -34,11 +34,41 @@ tail = 14
 contains = ["│ answer questions", "enter a custom value", "enter to select · ↑/↓ to navigate · esc to cancel"]
 
 [[detect.rules]]
-id = "shell-allow-once"
+id = "file-change-allow-once"
 state = "blocked"
 wait = "approval"
 tail = 7
-contains = ["allow execution of [shell]?", "│ ● 1. allow once", "│   2. allow for this session", "│   3. no, suggest changes (esc)"]
+contains = ["│ apply this change?", "│ ● 1. allow once", "│   2. allow for this session", "│   3. modify with external editor", "│   4. no, suggest changes (esc)", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "file-change-session-selected"
+state = "blocked"
+wait = "approval"
+tail = 7
+contains = ["│ apply this change?", "│   1. allow once", "│ ● 2. allow for this session", "│   3. modify with external editor", "│   4. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "file-change-external-editor-selected"
+state = "blocked"
+wait = "approval"
+tail = 7
+contains = ["│ apply this change?", "│   1. allow once", "│   2. allow for this session", "│ ● 3. modify with external editor", "│   4. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "file-change-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 7
+contains = ["│ apply this change?", "│   1. allow once", "│   2. allow for this session", "│   3. modify with external editor", "│ ● 4. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "shell-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 6
+contains = ["│ allow execution of [shell]?", "│ ● 1. allow once", "│   2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
 
@@ -46,8 +76,68 @@ deny_keys = ["Escape"]
 id = "shell-confirmation"
 state = "blocked"
 wait = "approval"
-tail = 7
-contains = ["│ allow execution of [shell]?", "allow once", "allow for this session", "no, suggest changes (esc)"]
+tail = 6
+contains = ["│ allow execution of [shell]?", "│   1. allow once", "│ ● 2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "shell-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 6
+contains = ["│ allow execution of [shell]?", "│   1. allow once", "│   2. allow for this session", "│ ● 3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "web-fetch-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 14
+contains = ["│ urls to fetch:", "│ do you want to proceed?", "│ ● 1. allow once", "│   2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "web-fetch-session-selected"
+state = "blocked"
+wait = "approval"
+tail = 14
+contains = ["│ urls to fetch:", "│ do you want to proceed?", "│   1. allow once", "│ ● 2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "web-fetch-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 14
+contains = ["│ urls to fetch:", "│ do you want to proceed?", "│   1. allow once", "│   2. allow for this session", "│ ● 3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "mcp-tool-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["│ allow execution of mcp tool", "expand mcp tool details", "│ ● 1. allow once", "│   2. allow tool for this session", "│   3. allow all server tools for this session", "│   4. no, suggest changes (esc)", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "mcp-tool-tool-session-selected"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["│ allow execution of mcp tool", "expand mcp tool details", "│   1. allow once", "│ ● 2. allow tool for this session", "│   3. allow all server tools for this session", "│   4. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "mcp-tool-server-session-selected"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["│ allow execution of mcp tool", "expand mcp tool details", "│   1. allow once", "│   2. allow tool for this session", "│ ● 3. allow all server tools for this session", "│   4. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "mcp-tool-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["│ allow execution of mcp tool", "expand mcp tool details", "│   1. allow once", "│   2. allow tool for this session", "│   3. allow all server tools for this session", "│ ● 4. no, suggest changes (esc)", "╰────"]
 
 [[detect.rules]]
 id = "working"

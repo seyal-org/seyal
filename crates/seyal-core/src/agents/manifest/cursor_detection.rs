@@ -95,6 +95,9 @@ impl Loaded {
                 )
                 .unwrap_or(detected);
         }
+        if profile.rendered_cursor.as_ref().is_some_and(|spec| spec.boxed.is_some()) {
+            return unknown();
+        }
         let Some(cursor) = screen.cursor else {
             if let Some(rule) = &detected.rule
                 && rule.state == "idle"
@@ -258,6 +261,31 @@ fn error_banner(
                 return None;
             }
         }
+        if rows.peek().is_some_and(|&row| {
+            let text = row_text(&screen.rows[row]);
+            spec.optional_chrome.iter().any(|part| part == text.trim())
+        }) {
+            rows.next();
+        }
+        if let Some(prefix) = &spec.notice_id_prefix {
+            while rows.peek().is_some_and(|&i| !row_has_content(&screen.rows[i])) {
+                rows.next();
+            }
+            let notice = &screen.rows[rows.next()?];
+            let mut ink = notice.iter().filter(|c| !c.text.trim().is_empty());
+            let color = ink.next()?.fg;
+            if error_colored(color)
+                || ink.any(|c| c.fg != color)
+                || rows.peek().is_none_or(|&i| !row_has_content(&screen.rows[i]))
+                || !row_text(notice)
+                    .trim()
+                    .strip_prefix(prefix)
+                    .is_some_and(|id| numbered_uuid(id.trim_start()))
+            {
+                return None;
+            }
+            notice_color = Some(color);
+        }
         if let Some(notice) = &spec.notice {
             while rows
                 .peek()
@@ -304,14 +332,28 @@ fn error_banner(
                     .iter()
                     .filter(|cell| !cell.text.trim().is_empty())
                     .all(|cell| {
-                        let Rgb(red, green, blue) = cell.fg;
-                        red > green && red > blue && notice_color != Some(cell.fg)
+                        error_colored(cell.fg) && notice_color != Some(cell.fg)
                     })
         })
         .map(|row| row_text(row).trim().to_owned())
         .collect::<Vec<_>>();
     banner.reverse();
     (!banner.is_empty()).then(|| banner.join("\n"))
+}
+
+fn error_colored(Rgb(red, green, blue): Rgb) -> bool {
+    red > green && red > blue
+}
+
+fn numbered_uuid(id: &str) -> bool {
+    let mut parts = id.split('-');
+    [8, 4, 4, 4, 12].into_iter().all(|len| {
+        parts.next().is_some_and(|part| {
+            part.len() == len && part.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+    }) && parts.next().is_some_and(|part| {
+        (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
+    }) && parts.next().is_none()
 }
 
 fn row_text(row: &seyal_protocol::screen::Row) -> String {
