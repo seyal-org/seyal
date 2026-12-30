@@ -76,9 +76,12 @@ impl App {
     pub(super) fn resolve_terminal_theme(&mut self, cursor_changed: bool) {
         let appearance = if self.os_dark { "dark" } else { "light" };
         let resolved = self.call("theme.resolve", json!({"appearance": appearance}));
-        self.theme_notice = resolved["error"]
+        let notice = resolved["error"]
             .as_str()
             .map(|error| format!("Theme: {}", crate::app::text_safe::clean(error)));
+        // An idle window draws again when the banner appears or goes.
+        self.force_dirty |= notice != self.theme_notice;
+        self.theme_notice = notice;
         self.theme_sync.unresolved = resolved["error"].is_string();
         let (theme, shell_palette) = if self.theme_sync.unresolved {
             self.theme_sync.fail(Instant::now());

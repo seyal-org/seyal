@@ -204,10 +204,10 @@ debt work/flow.rs pool
 debt work/flow.rs roots
 debt work/tools.rs access
 debt work/tools.rs runtime/lifecycle.rs
+debt session/tests.rs persistence
 
 # Catch-all directories are frozen: no file may be added to them. None exist any more; the line
 # stays so the rule (and its mutation test) keeps working if one is ever listed.
 frozen-dirs
 
 # Kernel files that import an adapter (the kernel routes to domains, never to adapters): none.
-debt session/tests.rs persistence

@@ -170,7 +170,6 @@ fn owner_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn handoff_ownership_checks_the_live_and_durable_grant_and_exact_session() {
