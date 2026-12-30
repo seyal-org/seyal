@@ -129,7 +129,16 @@ Session start and end events do not make a prompt ready. The profile can report 
 
 ## Use an ACP adapter from a profile
 
-**Unreleased.** Copy the full built-in profile for your agent to `<config>/agents/<kind>.toml`. Add the matching `[drivers.acp]` block below. If the block exists, update its command. A local profile replaces the complete built-in profile, so keep its launch and detection settings.
+**Unreleased.** To override an adapter command, copy the full built-in profile for your agent to `<config>/agents/<kind>.toml` and set `[drivers.acp].command`. A local profile replaces the complete built-in profile, so keep its launch and detection settings.
+
+**Not in release 0.0.1-beta.6.** The development profiles look for the community [Pi ACP adapter](https://github.com/svkozak/pi-acp) as `pi-acp` and the community [Amp ACP adapter](https://github.com/tao12345666333/amp-acp) as `amp-acp` on the service’s PATH. Install the adapter you want separately. Seyal never downloads either adapter.
+
+```sh
+npm install -g pi-acp@0.0.36
+npm install -g amp-acp@0.15.0
+```
+
+Select `driver: "acp"` and give the worker an absolute `cwd`. Pi uses the model provider configured in Pi. Development verification covered starting Pi, a prompt and permission denial, cancellation, and close against a loopback model. Amp’s adapter started and opened a session with CLI execution guarded. A signed-in Amp turn has yet to be verified. Follow the adapter’s authentication instructions before sending Amp work.
 
 For Codex, the [Codex ACP adapter](https://github.com/agentclientprotocol/codex-acp) documents this command:
 
@@ -152,7 +161,7 @@ For OpenCode, the development build was tested with OpenCode 2.5.1 and an existi
 command = ["opencode", "acp"]
 ```
 
-Select `driver: "acp"` for a structured run. Terminal launch remains the default. Sign in through the adapter before starting. You can use an absolute executable path or a wrapper in the command array. Seyal checks the adapter’s capabilities at connection time. It offers no client filesystem or terminal. The adapter and its tools retain their own local permissions.
+Select `driver: "acp"` for a structured run. Terminal launch remains the default. Configure the provider or sign in as required by the adapter. You can use an absolute executable path or a wrapper in the command array. Seyal checks the adapter’s capabilities at connection time. It offers no client filesystem or terminal. The adapter and its tools retain their own local permissions.
 
 ### Continue a structured session
 

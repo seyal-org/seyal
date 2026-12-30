@@ -127,9 +127,40 @@ state = "idle"
 file = "832-mcp-48.txt"
 origin = "stub-model"
 
-[limits.approval]
-status = "none"
-reason = "Pi 1.12.0 completed edit, write, bash, an outside-workspace read, a loopback fetch via bash, and a configured MCP call without a tool confirmation at 80 and 48 columns. Pi extensions can add confirmation UI. See 832-no-approval.json and the v1.12.0 security documentation."
+[[case]]
+state = "approval"
+file = "permission-example-80-yes.cells.json"
+origin = "stub-model"
+styled = true
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+file = "permission-example-80-no.cells.json"
+origin = "stub-model"
+styled = true
+answer = { approve = [], deny = [] }
+
+[[case]]
+state = "approval"
+file = "permission-example-48-yes.cells.json"
+origin = "stub-model"
+styled = true
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+file = "permission-example-48-no.cells.json"
+origin = "stub-model"
+styled = true
+answer = { approve = [], deny = [] }
+
+[[case]]
+state = "approval"
+file = "permission-example-quoted-yes-no.cells.json"
+origin = "stub-model"
+styled = true
+answer = { approve = [], deny = [] }
 
 [limits.done]
 status = "partial"
@@ -137,7 +168,7 @@ reason = "The installed extension emits agent_settled after either a successful 
 
 [limits.background]
 status = "none"
-reason = "No stock background-task report was available from the installed CLI or its settled event."
+reason = "A detached shell child was alive when stock Pi emitted agent_settled, with streaming off and no pending message. A custom extension reported its own child. That signal does not describe the pane’s background jobs."
 
 [actions.start]
 status = "tested"
@@ -152,8 +183,9 @@ status = "tested"
 evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
 
 [actions.answer]
-status = "none"
-reason = "The stock tools and configured MCP call completed without a permission prompt. Project trust is a separate startup decision. See 832-no-approval.json."
+status = "tested"
+evidence = "permission-example-escape.json"
+reason = "Stock Pi never asks for tool approval. Tested with the permission example Pi ships, enabled by the user. Enter and Escape are available only while Yes is selected."
 
 [actions.handover]
 status = "tested"
@@ -172,8 +204,9 @@ status = "tested"
 evidence = "transcript-read.json"
 
 [actions.acp]
-status = "none"
-reason = "The installed CLI exposes its own RPC mode. No ACP command was available."
+status = "tested"
+evidence = "acp-seyal-loopback.json"
+reason = "The separately installed community pi-acp adapter completed a loopback turn, permission denial, cancellation and close through Seyal."
 
 [actions.hooks]
 status = "tested"

@@ -4341,6 +4341,38 @@
     },
     {
      "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "dangerous command:",
+      "allow?yes→ no↑↓ navigate enter select",
+      "↑↓ navigate enter select escape/ctrl+c cancel"
+     ],
+     "deny_keys": [],
+     "id": "permission-example-no",
+     "state": "blocked",
+     "tail": 15,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "dangerous command:",
+      "allow?→ yesno↑↓ navigate enter select",
+      "↑↓ navigate enter select escape/ctrl+c cancel"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission-example-yes",
+     "state": "blocked",
+     "tail": 15,
+     "wait": "approval"
+    },
+    {
+     "approve_keys": [],
      "confidence": "medium",
      "contains": [
       " working ────────────"

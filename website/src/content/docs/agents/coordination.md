@@ -65,6 +65,8 @@ When calling `agent.start` or starting a new receiver with `agent.handover` from
 
 **Not in release 2026.12.16.** Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice.
 
+**Not in release 0.0.1-beta.6.** Stock Pi never asks for tool approval. Seyal recognizes the dialog tested with the [permission example Pi ships](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/examples/extensions/permission-gate.ts). To opt in, launch Pi with `pi --extension /path/to/permission-gate.ts`. Seyal leaves installation and activation of the extension to you. While **Yes** is selected, `agent.answer` sends Enter to approve this call or Escape to deny it. When **No** is selected, answer in Pi’s pane.
+
 **Unreleased.** An idle Claude Code pane can receive a handover while an unaccepted prompt suggestion is still visible. Your unsent text holds delivery even after you move the cursor back to the beginning. The handover shows that it is waiting on your draft.
 
 The receiving agent reports with `agent.result` from its own pane. Seyal retains up to 8 KiB of the redacted claim. A large `agent.handovers` list can shorten previews or show only task identities and status. For a row marked `truncated`, request the individual receipt with `seyal --ctl agent.handovers '{"task":"t1"}'`. Check delivery before resending work.

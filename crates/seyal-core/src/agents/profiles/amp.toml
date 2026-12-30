@@ -76,6 +76,9 @@ rail_labels = true
 command = ["amp"]
 resume = ["amp", "threads", "continue", "{session}"]
 
+[drivers.acp]
+command = ["amp-acp"]
+
 [mcp]
 register = ["amp", "mcp", "add", "{name}", "--", "{launch...}"]
 list = ["amp", "mcp", "list"]

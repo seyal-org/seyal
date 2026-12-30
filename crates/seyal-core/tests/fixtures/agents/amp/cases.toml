@@ -90,7 +90,7 @@ reason = "A completed reply is visible in the account replay. There is no record
 
 [limits.background]
 status = "none"
-reason = "No Amp-side signal confirms that background work is active."
+reason = "Amp documents running state for plugin-owned threads. No signed-in background turn was run, and the state of a separate thread does not describe the pane’s background jobs."
 
 [actions.start]
 status = "tested"
@@ -145,5 +145,6 @@ status = "blocked"
 reason = "No lifecycle plugin payload was available in the signed-in archive. The isolated pre-sign-in plugin probe produced no session payload."
 
 [actions.acp]
-status = "none"
-reason = "The installed CLI rejects amp acp as an unknown command."
+status = "blocked"
+evidence = "acp-seyal-guarded.json"
+reason = "Signed-in turn not run. The separately installed community amp-acp adapter passed initialize and session/new through Seyal with Amp CLI execution guarded."

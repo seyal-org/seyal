@@ -1,0 +1,54 @@
+{
+  "provider": "Pi 1.12.0 with its bundled permission-gate example and a loopback model",
+  "keyed_choice": "Yes",
+  "denial_observed": "Blocked by user",
+  "marker": "Absent after Escape at both widths",
+  "cases": [
+    {
+      "cols": 80,
+      "yes": {
+        "blocked": true,
+        "can_approve": true,
+        "can_deny": true,
+        "rule": "permission-example-yes"
+      },
+      "no": {
+        "blocked": true,
+        "can_approve": false,
+        "can_deny": false,
+        "rule": "permission-example-no"
+      },
+      "answer": {
+        "choice": "deny",
+        "keys": [
+          "Escape"
+        ],
+        "rule": "permission-example-yes",
+        "screen_changed": true
+      }
+    },
+    {
+      "cols": 48,
+      "yes": {
+        "blocked": true,
+        "can_approve": true,
+        "can_deny": true,
+        "rule": "permission-example-yes"
+      },
+      "no": {
+        "blocked": true,
+        "can_approve": false,
+        "can_deny": false,
+        "rule": "permission-example-no"
+      },
+      "answer": {
+        "choice": "deny",
+        "keys": [
+          "Escape"
+        ],
+        "rule": "permission-example-yes",
+        "screen_changed": true
+      }
+    }
+  ]
+}
