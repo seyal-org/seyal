@@ -1294,3 +1294,28 @@ fn styled_history_is_text_and_styles_with_the_columns_kept() {
     );
     assert!(!styled.contains("host.example"), "{styled:?}");
 }
+
+#[test]
+fn extending_with_nothing_to_extend_starts_a_selection_there() {
+    let mut e = VtEngine::new(20, 4).unwrap();
+    e.feed(b"hello world");
+    let drag = |e: &mut VtEngine, from: u16, to: u16| {
+        e.select(Select::Extend { x: from, y: 0 }).unwrap();
+        assert_eq!(selected(e), "", "a press alone selects nothing");
+        e.select(Select::Extend { x: to, y: 0 }).unwrap();
+        selected(e)
+    };
+    assert_eq!(drag(&mut e, 0, 4), "hello");
+    // After a program's click cleared the selection.
+    e.select(Select::Clear).unwrap();
+    assert_eq!(drag(&mut e, 10, 6), "world");
+    // The program switched screens, so the old start means nothing here, both ways.
+    e.feed(b"\x1b[?1049h\x1b[Hother text");
+    assert_eq!(drag(&mut e, 0, 4), "other");
+    e.feed(b"\x1b[?1049l");
+    e.select(Select::Clear).unwrap();
+    assert_eq!(drag(&mut e, 0, 4), "hello");
+    // An existing start is still extended.
+    e.select(Select::Extend { x: 10, y: 0 }).unwrap();
+    assert_eq!(selected(&mut e), "hello world");
+}
