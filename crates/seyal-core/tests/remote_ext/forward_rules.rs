@@ -405,3 +405,95 @@ fn revoking_a_grant_closes_the_forwards_it_opened_from_rules_and_keeps_the_perso
         "closed"
     );
 }
+
+/// The two read actions about forwards agree once a managed connection has ended, whichever is
+/// asked first.
+#[test]
+fn both_forward_reads_see_that_a_connection_has_ended() {
+    for (name, host, rules_first) in [
+        ("reads-rules", "rdrules.example", true),
+        ("reads-list", "rdlist.example", false),
+    ] {
+        let (r, _d) = rt_in(name);
+        let h = add(&r, "a", host, json!({}));
+        ok(&r, "host.connect", json!({"host_id": h}));
+        ok(
+            &r,
+            "forward.rule_add",
+            json!({"host_id": h, "kind": "local", "listen_port": free_port(),
+                "target_port": 3000, "auto_start": true}),
+        );
+        ok(&r, "host.connect", json!({"host_id": h}));
+        std::fs::remove_file(ctl_path_of(host)).unwrap();
+        let rules = || ok(&r, "forward.rule_list", json!({"host_id": h}));
+        let list = || ok(&r, "forward.list", json!({"host_id": h}));
+        let (rules, list) = if rules_first {
+            let a = rules();
+            (a, list())
+        } else {
+            let b = list();
+            (rules(), b)
+        };
+        assert_eq!(rules[0]["state"], "closed", "{rules}");
+        assert_eq!(list, json!([]));
+    }
+}
+
+/// Control connections that do not answer are asked all at once, so the listing is delayed by
+/// one bound and not by one per host.
+#[test]
+fn a_forward_list_does_not_wait_for_unanswering_hosts_one_after_another() {
+    let (r, _d) = rt_in("hungreads");
+    let hosts = ["hr1.example", "hr2.example", "hr3.example"];
+    for host in hosts {
+        let h = add(&r, host, host, json!({}));
+        ok(&r, "host.connect", json!({"host_id": h}));
+        ok(
+            &r,
+            "forward.open",
+            json!({"host_id": h, "direction": "local", "listen_port": free_port(),
+                "target_port": 3000}),
+        );
+        std::fs::write(fake_dir().join(format!("hang-{host}")), "").unwrap();
+    }
+    let t = std::time::Instant::now();
+    ok(&r, "forward.list", json!({}));
+    let took = t.elapsed();
+    for host in hosts {
+        std::fs::remove_file(fake_dir().join(format!("hang-{host}"))).unwrap();
+    }
+    assert!(took < Duration::from_secs(14), "{took:?}");
+}
+
+/// Where an exposed rule leads is the approve scope's to choose, as for adding one.
+#[test]
+fn a_grant_without_approve_cannot_retarget_an_exposed_rule() {
+    let (r, _d) = rt_in("exposed-edit");
+    let h = add(&r, "a", "exposed.example", json!({}));
+    let rule = ok(
+        &r,
+        "forward.rule_add",
+        json!({"host_id": h, "kind": "local", "listen_port": free_port(), "target_port": 3000,
+            "expose": true}),
+    );
+    let mut grant = access::Caller::full();
+    grant.scopes = vec!["read".into(), "control".into()];
+    grant.token = Some("tok-exposed".into());
+    let edit = |change: Value| {
+        let mut p = change;
+        p["host_id"] = json!(h);
+        p["rule_id"] = rule["rule_id"].clone();
+        access::with_caller(Some(grant.clone()), || r.call("forward.rule_edit", p))
+    };
+    for change in [
+        json!({"target_host": "10.0.0.9"}),
+        json!({"target_port": 22}),
+        json!({"listen_port": free_port()}),
+        json!({"kind": "dynamic"}),
+    ] {
+        let e = edit(change.clone()).expect_err("refused");
+        assert_eq!(e.code, "denied", "{change}");
+    }
+    edit(json!({"label": "web"})).expect("a label is free to change");
+    edit(json!({"expose": false, "target_port": 3001})).expect("narrowing is allowed");
+}

@@ -700,6 +700,16 @@ impl Runtime {
     }
 
     pub(crate) fn ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        let reply = self.ext_route(m, p);
+        if matches!(m, "agent.await" | "agent.handovers" | "agent.delegation")
+            && let Ok(reply) = &reply
+        {
+            self.note_results_read(reply);
+        }
+        reply
+    }
+
+    fn ext_route(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         // Read-only enumeration on a saved host goes through the host bridge (the same scopes,
         // argv quoting and blocked-host rules as `host.api`); the answer is the remote's own.
         if matches!(m, "agent.list" | "agent.get")
@@ -1052,31 +1062,32 @@ impl Runtime {
     }
 }
 
-/// The meaningful lines of a blocked screen, oldest-last: non-empty, non-separator, masked and
-/// bounded to 200 characters each. `limit` caps how many of the most recent are kept.
-pub(crate) fn prompt_lines(screen: &str, limit: usize) -> Vec<String> {
+/// Why a check's result is not bound to a tree, given the tree's fingerprint before and after the
+/// command ran. No fingerprint is never the same as another.
+pub(crate) fn void_reason(before: &Option<String>, after: &Option<String>) -> Option<&'static str> {
+    match (before, after) {
+        (Some(a), Some(b)) if a == b => None,
+        (Some(_), Some(_)) => Some("the worktree changed while the command ran"),
+        _ => Some("the worktree could not be fingerprinted, so this result is not bound to it"),
+    }
+}
+
+/// What a blocked agent is asking, for whoever must decide: the last lines of its screen
+/// (masked, bounded) and how to answer. It is never answered for the person.
+pub(crate) fn blocked_prompt(screen: &str, rule: Option<&str>) -> Value {
+    const LINES: usize = 14;
     let mut tail: Vec<String> = screen
         .lines()
         .rev()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.chars().all(|c| matches!(c, '─' | '━' | '-' | '═')))
-        .take(limit)
+        .take(LINES)
         .map(|l| manifest::redact(l).0.chars().take(200).collect())
         .collect();
     tail.reverse();
-    tail
-}
-
-/// How many lines of a blocked prompt are shown to the person (the digest that binds an answer
-/// covers more than this — see `shown_prompt`).
-pub(crate) const BLOCKED_PROMPT_LINES: usize = 14;
-
-/// What a blocked agent is asking, for whoever must decide: the last lines of its screen
-/// (masked, bounded) and how to answer. It is never answered for the person.
-pub(crate) fn blocked_prompt(screen: &str, rule: Option<&str>) -> Value {
     json!({
         "rule": rule,
-        "lines": prompt_lines(screen, BLOCKED_PROMPT_LINES),
+        "lines": tail,
         "answer": "Seyal never answers this for you: ask the person, or let them answer in the agent's own pane (agent.focus). agent.blocked lists what can be answered safely.",
     })
 }

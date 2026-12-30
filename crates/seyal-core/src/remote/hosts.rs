@@ -29,6 +29,9 @@ use crate::security::token;
 /// The version of the hosts store this build writes (`hosts.meta.json`).
 const STORE_VERSION: u64 = 2;
 const META_FILE: &str = "hosts.meta.json";
+/// The highest id mark taken from the meta file: far above any id issued, and far enough below
+/// the number's end that counting on from it cannot overflow.
+const MAX_ID_MARK: u64 = 1 << 53;
 
 pub(crate) enum Conn {
     Down,
@@ -158,11 +161,7 @@ impl State {
                 assigned = true;
             }
         }
-        let mut next = profiles
-            .iter()
-            .filter_map(|p| p.id.strip_prefix('h')?.parse::<u64>().ok())
-            .max()
-            .unwrap_or(0);
+        let mut next = profiles.iter().filter_map(id_number).max().unwrap_or(0);
         // Host ids are never reused: a grant can name a host id, so a freed id (a removed host)
         // must not later reach a newly-added host. The high-water mark in the meta file only ever
         // grows, so a restart continues past every id ever issued, not just the ones still present.
@@ -172,7 +171,7 @@ impl State {
             && let Ok(hw) = serde_json::from_slice::<Value>(&b)
             && let Some(hw) = hw["next_id"].as_u64()
         {
-            next = next.max(hw);
+            next = next.max(hw.min(MAX_ID_MARK));
         }
         let uid = current_uid();
         let ctl = ctl_base(uid).join(format!(
@@ -259,11 +258,18 @@ impl State {
         if let Ok(b) = serde_json::to_vec_pretty(&h.profiles) {
             // Durable (synced before the rename), like the other stores. The version marker goes
             // first: a build that cannot read it still finds `hosts.json` as it always was.
-            self.write_meta(d, h.next);
+            let marked = self.write_meta(d, h.next);
+            // Without the mark, `hosts.json` is written only while its own highest id still says
+            // how far ids have gone; otherwise a restart could issue a removed host's id again.
+            let held = h.profiles.iter().filter_map(id_number).max().unwrap_or(0);
             // Refuse a file the loader could not read back (over MAX_STATE_BYTES): keep the
             // previous, readable hosts.json rather than one that loads empty at the next start.
-            let r = crate::private::check_state_size(b.len())
-                .and_then(|()| crate::private::write_durable(&d.join("hosts.json"), &b));
+            let r = match &marked {
+                Err(_) if held < h.next => marked,
+                _ => crate::private::check_state_size(b.len())
+                    .and_then(|()| crate::private::write_durable(&d.join("hosts.json"), &b))
+                    .and(marked),
+            };
             *crate::sync::LockExt::locked(&self.hosts_write_error) =
                 r.err().map(|e| format!("{:?}", e.kind()));
         }
@@ -289,7 +295,7 @@ impl State {
     /// removed host never lowers it), so a freed id is never reissued. Deleting it undoes nothing
     /// else: `hosts.json` keeps the full profiles in the format older builds read (they recompute
     /// the next id from the present profiles, which can reuse a freed id — so the file is kept).
-    fn write_meta(&self, d: &Path, next: u64) {
+    fn write_meta(&self, d: &Path, next: u64) -> std::io::Result<()> {
         let f = d.join(META_FILE);
         let meta = serde_json::json!({
             "version": STORE_VERSION,
@@ -297,9 +303,8 @@ impl State {
             "machine_local": super::profile::MACHINE_LOCAL_FIELDS,
             "next_id": next,
         });
-        if let Ok(b) = serde_json::to_vec_pretty(&meta) {
-            let _ = crate::private::write_durable(&f, &b);
-        }
+        let b = serde_json::to_vec_pretty(&meta)?;
+        crate::private::write_durable(&f, &b)
     }
 
     /// Creates the private control directory (0700, ours) on first use. The shared parent
@@ -354,6 +359,26 @@ impl State {
         }
         Ok(Some(self.ctl_dir()?.join(format!("{}.sock", p.id))))
     }
+}
+
+/// The number of an `h<n>` host id.
+fn id_number(p: &Profile) -> Option<u64> {
+    p.id.strip_prefix('h')?.parse().ok()
+}
+
+/// Whether `name` is the temporary socket ssh leaves beside one of our control sockets when it is
+/// ended while setting it up: `h<n>[.t<n>].sock.<16 random letters and digits>`.
+fn temporary_socket(name: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    name.split_once(".sock.").is_some_and(|(stem, random)| {
+        let (host, test) = stem
+            .split_once(".t")
+            .map_or((stem, None), |(h, t)| (h, Some(t)));
+        host.strip_prefix('h').is_some_and(number)
+            && test.is_none_or(number)
+            && random.len() == 16
+            && random.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
 }
 
 /// The shared parent of the control directories: the per-user runtime directory when there is
@@ -439,7 +464,8 @@ fn reap_stale_masters(base: &Path, own: &Path) {
             }
             // Only our own control artefacts (sockets and their error logs) are removed; anything
             // else is left, so a directory we did not create stays.
-            if matches!(ext, Some("sock" | "err")) {
+            let name = f.file_name();
+            if matches!(ext, Some("sock" | "err")) || name.to_str().is_some_and(temporary_socket) {
                 let _ = std::fs::remove_file(&sock);
             }
         }
@@ -591,5 +617,86 @@ mod tests {
             "the foreign file is left untouched"
         );
         let _ = crate::test_support::remove_own(&base);
+    }
+
+    /// A dead daemon's directory that also holds ssh's temporary socket is removed; a live
+    /// daemon's directory and files of other names stay.
+    #[test]
+    fn a_temporary_control_socket_does_not_keep_a_dead_directory() {
+        let base = root("sweep-temporary");
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let put = |dir: &str, files: &[&str]| {
+            let d = base.join(dir);
+            std::fs::create_dir(&d).unwrap();
+            std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+            for f in files {
+                std::fs::write(d.join(f), b"").unwrap();
+            }
+            d
+        };
+        let ours = [
+            "h1.sock",
+            "h1.sock.Ab12Cd34Ef56Gh78",
+            "h12.t3.sock.0000000000000000",
+        ];
+        let dead = put("999999999-aaa", &ours);
+        let live = put(&format!("{}-bbb", std::process::id()), &ours);
+        let other = [
+            "h1.sock.backup",
+            "hx.sock.Ab12Cd34Ef56Gh78",
+            "h1.t.sock.Ab12Cd34Ef56Gh78",
+            "notes.sock.Ab12Cd34Ef56Gh78",
+            "h1.sock.Ab12Cd34Ef56Gh7_",
+        ];
+        let mixed = put("999999998-ccc", &other);
+        reap_stale_masters(&base, &base.join("own"));
+        assert!(!dead.exists());
+        assert_eq!(std::fs::read_dir(&live).unwrap().count(), ours.len());
+        assert_eq!(std::fs::read_dir(&mixed).unwrap().count(), other.len());
+        let _ = crate::test_support::remove_own(&base);
+    }
+
+    /// An id mark that cannot be written never lets a restart issue a removed host's id again,
+    /// and the failure is reported.
+    #[test]
+    fn a_failed_id_mark_write_does_not_let_an_id_be_issued_twice() {
+        let dir = root("mark-unwritable");
+        let profile = |n: u64| Profile {
+            id: format!("h{n}"),
+            label: format!("l{n}"),
+            host: "a.example".into(),
+            uid: format!("u{n}"),
+            ..Profile::default()
+        };
+        let state = State::new(Some(dir.clone()), None);
+        let mut h = crate::sync::LockExt::locked(&state.hosts);
+        h.profiles = vec![profile(1), profile(2)];
+        h.next = 2;
+        state.save_hosts(&h);
+        assert_eq!(state.unsaved(), None);
+        std::fs::remove_file(dir.join(META_FILE)).unwrap();
+        std::fs::create_dir(dir.join(META_FILE)).unwrap();
+        // Adding still saves: the file itself holds the highest id.
+        h.profiles.push(profile(3));
+        h.next = 3;
+        state.save_hosts(&h);
+        assert!(state.unsaved().is_some());
+        let reload = || {
+            let s = State::new(Some(dir.clone()), None);
+            let h = crate::sync::LockExt::locked(&s.hosts);
+            (h.profiles.len(), h.next)
+        };
+        assert_eq!(reload(), (3, 3));
+        // Removing the highest does not, until the mark can be written.
+        h.profiles.pop();
+        state.save_hosts(&h);
+        assert!(state.unsaved().is_some());
+        assert_eq!(reload(), (3, 3));
+        std::fs::remove_dir(dir.join(META_FILE)).unwrap();
+        state.save_hosts(&h);
+        assert_eq!(state.unsaved(), None);
+        assert_eq!(reload(), (2, 3));
+        drop(h);
+        let _ = crate::test_support::remove_own(&dir);
     }
 }

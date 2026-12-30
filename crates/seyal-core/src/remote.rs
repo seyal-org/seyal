@@ -210,7 +210,12 @@ pub fn write_file_run(host: &str, path: &str, data: &[u8], timeout: Duration) ->
 /// the link, not its target). An existing file keeps its mode: `mktemp` makes 0600, so the mode is
 /// copied onto the new file before it takes the place (GNU `stat -c`, else BSD `stat -f`).
 fn write_script(path: &str, len: usize) -> String {
-    let p = quote(path);
+    // A name starting with a dash is a name, not an option of the tools it is handed to.
+    let p = if path.starts_with('-') {
+        quote(&format!("./{path}"))
+    } else {
+        quote(path)
+    };
     format!(
         "p={p}; n={len}; if [ -h \"$p\" ]; then echo 'refusing to replace a symlink' >&2; exit 3; fi; \
          t=$(mktemp \"$p.XXXXXX\") || exit 1; cat > \"$t\"; \
@@ -331,6 +336,67 @@ mod tests {
         let o = run_script(full.len(), full);
         assert_eq!(o.status, Some(0), "a complete upload must succeed");
         assert_eq!(std::fs::read(&target).unwrap(), full);
+        let _ = crate::test_support::remove_own(&d);
+    }
+
+    /// The write script under every POSIX-style login shell present: a complete, empty or large
+    /// input replaces the target and keeps its mode; a short one changes nothing and leaves no
+    /// temporary file. Names with spaces, quotes or a leading dash are plain names.
+    #[test]
+    fn write_script_behaves_the_same_under_each_shell() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::test_support::unique_dir("sywsh");
+        std::fs::create_dir_all(&d).unwrap();
+        let large = vec![b'x'; 3 * 1024 * 1024 + 7];
+        let names = [
+            "plain.txt",
+            "with space.txt",
+            "it's \"quoted\" $(x) `y`.txt",
+            "-leading",
+            "--two dashes",
+        ];
+        let mut ran = 0;
+        for shell in ["sh", "dash", "bash", "zsh"] {
+            if Command::new(shell).args(["-c", "true"]).output().is_err() {
+                continue;
+            }
+            ran += 1;
+            for name in names {
+                let target = d.join(name);
+                let go = |len: usize, input: &[u8]| {
+                    let mut c = Command::new(shell);
+                    c.current_dir(&d).arg("-c").arg(write_script(name, len));
+                    run(c, Some(input), Duration::from_secs(20)).unwrap()
+                };
+                let at = format!("{shell} {name}");
+                let o = go(3, b"new");
+                assert_eq!(o.status, Some(0), "{at}: {}", o.stderr);
+                assert_eq!(std::fs::read(&target).unwrap(), b"new", "{at}");
+                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+                for (len, input) in [(100, &b"short"[..]), (1, &b""[..]), (large.len(), b"x")] {
+                    let o = go(len, input);
+                    assert_eq!(o.status, Some(4), "{at} {len}: {}", o.stderr);
+                    assert_eq!(std::fs::read(&target).unwrap(), b"new", "{at}");
+                }
+                for data in [&large[..], &b""[..]] {
+                    let o = go(data.len(), data);
+                    assert_eq!(o.status, Some(0), "{at}: {}", o.stderr);
+                    assert_eq!(std::fs::read(&target).unwrap(), data, "{at}");
+                    let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+                    assert_eq!(mode & 0o777, 0o640, "{at}");
+                }
+                std::fs::remove_file(&target).unwrap();
+                let left: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().collect();
+                assert!(left.is_empty(), "{at}: {left:?}");
+            }
+            // A directory that is not there: nothing is created and the failure is reported.
+            let mut c = Command::new(shell);
+            c.arg("-c")
+                .arg(write_script(d.join("no/such").to_str().unwrap(), 1));
+            let o = run(c, Some(b"x"), Duration::from_secs(20)).unwrap();
+            assert_ne!(o.status, Some(0), "{shell}");
+        }
+        assert!(ran > 0);
         let _ = crate::test_support::remove_own(&d);
     }
 

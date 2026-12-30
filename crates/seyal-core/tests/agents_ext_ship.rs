@@ -389,6 +389,65 @@ fn ship_commit_refuses_a_stale_plan_when_an_already_modified_file_changes() {
     );
 }
 
+fn big(p: &Path) {
+    std::fs::write(p, vec![b'x'; 9 << 20]).unwrap();
+}
+
+#[test]
+fn a_large_untracked_file_is_previewed_and_an_edit_to_it_is_still_caught() {
+    let r = rt();
+    let d = repo("big", &[("f.txt", "1\n")]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    big(&d.join("model.bin"));
+    let p = ok(&r, "ship.preview", json!({"path": d}));
+    std::fs::write(d.join("model.bin"), vec![b'y'; 9 << 20]).unwrap();
+    let confirm = &p["steps"]["commit"]["confirm"];
+    let args = json!({"plan": p["plan"], "confirm": confirm, "message": "m"});
+    assert_eq!(code(&r, "ship.commit", args), "stale_plan");
+}
+
+#[test]
+fn a_commit_that_was_made_is_never_reported_as_failed() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = rt();
+    let d = repo("hookbig", &[("f.txt", "1\n")]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(d.join("f.txt"), "2\n").unwrap();
+    std::fs::create_dir_all(d.join(".git/hooks")).unwrap();
+    let hook = d.join(".git/hooks/post-commit");
+    std::fs::write(&hook, "#!/bin/sh\nhead -c 9437184 /dev/zero > bundle.out\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ok(&r, "git.trust", json!({"path": d, "confirm": "trust"}));
+    let p = ok(&r, "ship.preview", json!({"path": d}));
+    let c = ok(
+        &r,
+        "ship.commit",
+        json!({"plan": p["plan"], "confirm": p["steps"]["commit"]["confirm"], "message": "m"}),
+    );
+    assert_eq!(c["commit"], git(&d, &["rev-parse", "HEAD"]));
+}
+
+#[test]
+fn a_verification_of_a_tree_that_cannot_be_fingerprinted_is_never_current() {
+    let r = rt();
+    let d = repo("fanbig", &[("a.txt", "base\n")]);
+    let f = ok(
+        &r,
+        "fan.start",
+        json!({"id": "fb", "repo": d, "prompt": "do it",
+            "attempts": [{"kind": "fake", "argv": ["sh", "-c", "sleep 60"]}]}),
+    );
+    big(&PathBuf::from(f["attempts"][0]["worktree"].as_str().unwrap()).join("model.bin"));
+    let v = ok(
+        &r,
+        "fan.verify",
+        json!({"id": "fb", "argv": ["sh", "-c", "echo changed > a.txt"]}),
+    );
+    assert!(v["results"][0]["verification"]["void"].is_string(), "{v}");
+    let s = ok(&r, "fan.status", json!({"id": "fb"}));
+    assert_eq!(s["attempts"][0]["verification"]["stale"], true, "{s}");
+}
+
 #[test]
 fn ship_binds_the_push_destination_not_the_fetch_url() {
     let r = rt();
@@ -419,6 +478,23 @@ fn ship_binds_the_push_destination_not_the_fetch_url() {
         json!({"dir": d, "step": "push", "revision": head, "remote": "origin", "branch": "feature"}),
     );
     assert_eq!(c["remote_url"], "https://push.example/o/r.git", "{c}");
+    // With several push destinations the preview names every one.
+    git(
+        &d,
+        &[
+            "remote",
+            "set-url",
+            "--add",
+            "--push",
+            "origin",
+            "https://two.example/o/r.git",
+        ],
+    );
+    let p = ok(&r, "ship.preview", json!({"path": d}));
+    assert_eq!(
+        p["remote"]["url"], "https://push.example/o/r.git, https://two.example/o/r.git",
+        "{p}"
+    );
 }
 
 #[test]
@@ -712,4 +788,67 @@ fn ship_preview_never_shows_remote_credentials_and_keeps_a_bounded_plan_store() 
     );
     assert!(!c.to_string().contains("ghp_SUPERSECRET123"), "{c}");
     assert!(c.to_string().contains("github.com/o/r.git"), "{c}");
+}
+
+/// A failed squash takes back what the merge wrote and nothing else: work done in the base
+/// checkout while it ran stays.
+#[test]
+fn a_failed_squash_merge_keeps_what_else_changed_in_the_base_checkout() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = rt();
+    let d = repo(
+        "squash-keep",
+        &[
+            ("f.txt", "base\n"),
+            ("other.txt", "other\n"),
+            ("gone.txt", "gone\n"),
+            ("shared.txt", "shared\n"),
+        ],
+    );
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(d.join("f.txt"), "base\nmore\n").unwrap();
+    std::fs::write(d.join("shared.txt"), "from the branch\n").unwrap();
+    std::fs::remove_file(d.join("gone.txt")).unwrap();
+    std::fs::create_dir(d.join("new")).unwrap();
+    std::fs::write(d.join("new/g.txt"), "g\n").unwrap();
+    git(&d, &["add", "-A"]);
+    git(&d, &["commit", "-qm", "feature"]);
+    git(&d, &["checkout", "-q", "main"]);
+    let base_head = git(&d, &["rev-parse", "HEAD"]);
+    std::fs::create_dir_all(d.join(".git/hooks")).unwrap();
+    let hook = d.join(".git/hooks/commit-msg");
+    // Edits an unrelated tracked file, one the merge wrote, and adds an untracked one.
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho edited >other.txt\necho kept >mine.txt\necho on-top >shared.txt\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let c = ok(
+        &r,
+        "ship.merge_check",
+        json!({"repo": d, "branch": "feature", "base": "main"}),
+    );
+    ok(&r, "git.trust", json!({"path": d, "confirm": "trust"}));
+    let e = r
+        .call(
+            "ship.merge",
+            json!({"repo": d, "branch": "feature", "base": "main", "strategy": "squash", "message": "squash it", "confirm": c["confirm"]}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "merge_failed", "{}", e.message);
+    assert_eq!(git(&d, &["rev-parse", "HEAD"]), base_head);
+    let read = |f: &str| std::fs::read_to_string(d.join(f)).ok();
+    assert_eq!(read("other.txt").as_deref(), Some("edited\n"));
+    assert_eq!(read("mine.txt").as_deref(), Some("kept\n"));
+    assert_eq!(read("shared.txt").as_deref(), Some("on-top\n"));
+    assert_eq!(read("f.txt").as_deref(), Some("base\n"));
+    assert_eq!(read("gone.txt").as_deref(), Some("gone\n"));
+    assert!(!d.join("new").exists());
+    assert_eq!(
+        git(&d, &["diff", "--cached", "--name-only"]),
+        "",
+        "nothing of the merge stays staged"
+    );
+    assert!(e.message.contains("shared.txt"), "{}", e.message);
 }

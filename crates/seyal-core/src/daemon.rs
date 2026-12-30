@@ -79,6 +79,7 @@ pub fn run(
         };
         eprintln!("handoff adopted");
         let shown = socket.clone();
+        let adopted = rt.clone();
         // Said once the socket is ours; the restore then runs while clients wait in the queue, so
         // a slow restore cannot outlast the predecessor's wait after the swap.
         let served = server::serve_takeover(
@@ -86,7 +87,8 @@ pub fn run(
             &socket,
             || {
                 eprintln!("seyald listening on {}", shown.display());
-                crate::persistence::live::serving(&mut conn)
+                crate::persistence::live::serving(&mut conn);
+                adopted.claim_pane_copies();
             },
             |rt| {
                 // A panic is recorded (core.health) and the service keeps serving: this process

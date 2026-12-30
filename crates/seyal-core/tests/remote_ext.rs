@@ -50,7 +50,7 @@ if [ "$interactive" = 1 ] && [ $# -eq 0 ]; then
 fi
 if [ -n "$op" ]; then
   case "$op" in
-    check) [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
+    check) [ -e "$D/hang-$host" ] && sleep 12; [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
     exit) rm -f "$ctl"; exit 0;;
     forward) [ -e "$ctl" ] || exit 255
       case "$fwd" in /*:/*) ln -sf "${fwd#*:}" "${fwd%%:*}";; esac; exit 0;;
@@ -1662,26 +1662,19 @@ fn a_grant_without_approve_cannot_plant_or_retarget_an_auto_start_rule() {
     );
 }
 
-/// Finding: a remote command that itself exits 255 is not an ssh failure — its output is kept and
-/// the host is not blocked (only ssh's own 255, which prints nothing on stdout, is a transport
-/// failure).
+/// Exit 255 is ssh's own too (a link lost after some output), so it is never recorded as done;
+/// it does not block the host, and the output received is quoted.
 #[test]
-fn a_remote_command_exit_255_keeps_its_output_and_does_not_block_the_host() {
+fn an_exit_255_after_output_is_uncertain_and_does_not_block_the_host() {
     let (r, _d) = rt_in("exit255");
     let h = add(&r, "x", "exit255.ok", json!({}));
     ok(&r, "host.connect", json!({"host_id": h}));
-    let o = ok(
-        &r,
-        "host.exec",
-        json!({"host_id": h, "command": "echo hi; exit 255"}),
-    );
-    assert_eq!(o["status"], 255);
-    assert_eq!(o["stdout"].as_str().unwrap().trim(), "hi");
-    assert_eq!(
-        ok(&r, "host.status", json!({"host_id": h}))["state"],
-        "connected",
-        "a remote exit 255 wrongly blocked the host"
-    );
+    let p = json!({"host_id": h, "command": "echo hi; exit 255", "idempotency_key": "k"});
+    let e = r.call("host.exec", p.clone()).unwrap_err();
+    assert_eq!(e.code, "outcome_uncertain");
+    assert!(e.message.contains("hi"), "{}", e.message);
+    assert_eq!(code(&r, "host.exec", p), "outcome_uncertain");
+    ok(&r, "host.exec", json!({"host_id": h, "command": "true"}));
 }
 
 /// Finding: forward.list reconciles with the live connections behind it — a managed connection

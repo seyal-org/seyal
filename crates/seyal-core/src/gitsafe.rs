@@ -26,6 +26,9 @@ use std::io::Read;
 
 use sha2::{Digest, Sha256};
 
+mod scan;
+use scan::{MODULE_CONFIGS, config_scannable, module_configs, submodule_gitdirs};
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Profile {
     Read,
@@ -311,7 +314,7 @@ fn run_bounded_filtered(mut c: Command, keep: Option<fn(&[u8]) -> bool>) -> Run 
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let (mut buf, mut rec, mut chunk) = (Vec::new(), Vec::new(), [0u8; 65536]);
-        let mut over = false;
+        let (mut over, mut cut) = (false, false);
         while let Ok(n) = out.read(&mut chunk) {
             if n == 0 {
                 break;
@@ -321,12 +324,19 @@ fn run_bounded_filtered(mut c: Command, keep: Option<fn(&[u8]) -> bool>) -> Run 
                     for &b in &chunk[..n] {
                         if b == 0 {
                             if f(&rec) {
-                                buf.extend_from_slice(&rec);
-                                buf.push(0);
+                                // Cut short, or past the cap: not the listing git has.
+                                over |= cut || buf.len() + rec.len() > OUT_CAP;
+                                if !over {
+                                    buf.extend_from_slice(&rec);
+                                    buf.push(0);
+                                }
                             }
                             rec.clear();
+                            cut = false;
                         } else if rec.len() < 8192 {
                             rec.push(b);
+                        } else {
+                            cut = true;
                         }
                     }
                 }
@@ -370,50 +380,6 @@ fn run_config(c: Command) -> Option<Vec<u8>> {
         Run::Ok(b) => Some(b),
         _ => None,
     }
-}
-
-/// Most directories looked at, and most configs kept, below `<common>/modules`.
-const MODULE_VISITS: usize = 8192;
-const MODULE_CONFIGS: usize = 1024;
-
-/// Config files of absorbed submodules (`<common>/modules/**/config`): git spawns `status` and
-/// `diff` inside a submodule, and that child reads the submodule's own config. `None` when there
-/// are more than the limits allow: the read is refused rather than partly scanned.
-fn module_configs(common: &Path) -> Option<Vec<PathBuf>> {
-    let mut out = vec![];
-    let mut visits = 0usize;
-    let mut todo = vec![(common.join("modules"), 0u8)];
-    while let Some((d, depth)) = todo.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            // Only directories count: a flood of plain files cannot use the budget up.
-            if !e.file_type().is_ok_and(|t| t.is_dir()) {
-                continue;
-            }
-            visits += 1;
-            if visits > MODULE_VISITS {
-                return None;
-            }
-            let p = e.path();
-            if p.join("config").is_file() {
-                if out.len() >= MODULE_CONFIGS {
-                    return None;
-                }
-                out.push(p.join("config"));
-                // With `extensions.worktreeConfig` a git directory also reads this one.
-                out.push(p.join("config.worktree"));
-            }
-            if depth < 8 {
-                todo.push((p.join("modules"), depth + 1));
-                todo.push((p, depth + 1));
-            }
-        }
-    }
-    out.sort();
-    out.dedup();
-    Some(out)
 }
 
 /// How many times a linked worktree's admin directory was asked of git (tests: the answer is
@@ -496,102 +462,6 @@ fn git_common_of(dir: &Path, gitdir: &Path, watch: &mut Vec<PathBuf>) -> Option<
     Some(PathBuf::from(
         String::from_utf8_lossy(&b).trim_end_matches('\n'),
     ))
-}
-
-/// Most submodules followed, in total and in depth.
-const MAX_SUBMODULES: usize = 256;
-const MAX_SUBMODULE_DEPTH: u8 = 4;
-
-/// Where a submodule's git directory is, from the `.git` in its work tree: a directory (an
-/// embedded repository) or a file `gitdir: <path>` (a repository kept elsewhere).
-fn submodule_gitdir(sub_top: &Path) -> Option<PathBuf> {
-    let dot = sub_top.join(".git");
-    // `metadata` follows a link: a `.git` that is a link to a directory is that directory.
-    let m = std::fs::metadata(&dot).ok()?;
-    if m.is_dir() {
-        return Some(dot);
-    }
-    // A submodule's `.git` is a tree a stranger may control: read it bounded and never through a
-    // FIFO or device (a link to `/dev/zero` would otherwise hang or exhaust memory).
-    let t = crate::private::read_regular(&dot, 4096).and_then(|b| String::from_utf8(b).ok())?;
-    let p = PathBuf::from(t.lines().next()?.strip_prefix("gitdir:")?.trim());
-    Some(if p.is_absolute() { p } else { sub_top.join(p) })
-}
-
-/// The git directories of every submodule below `top` that has been set up, however it is kept
-/// (absorbed, embedded, behind a `.git` file, in a linked worktree), found through the gitlinks
-/// in the index, and the `.git` entries to watch (one that appears later changes the answer).
-/// `None` on a timeout or more submodules than the limits allow: the read is refused.
-fn submodule_gitdirs(
-    top: &Path,
-    depth: u8,
-    dirs: &mut Vec<PathBuf>,
-    watch: &mut Vec<PathBuf>,
-) -> Option<()> {
-    let mut c = plain(top);
-    c.args(["ls-files", "--stage", "-z", "--full-name"]);
-    // Only the gitlinks are kept, however long the listing is; a failure refuses the read.
-    let bytes = match run_bounded_filtered(c, Some(|r| r.starts_with(b"160000 "))) {
-        Run::Ok(b) => b,
-        Run::Failed | Run::TimedOut => return None,
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    for rec in text.split('\0').filter(|r| r.starts_with("160000 ")) {
-        let Some(path) = rec.split_once('\t').map(|x| x.1) else {
-            continue;
-        };
-        let sub_top = top.join(path);
-        watch.push(sub_top.join(".git"));
-        let Some(g) = submodule_gitdir(&sub_top) else {
-            continue;
-        };
-        if dirs.len() >= MAX_SUBMODULES {
-            return None;
-        }
-        if !dirs.contains(&g) {
-            dirs.push(g);
-        }
-        if depth >= MAX_SUBMODULE_DEPTH {
-            // Deeper than the scan goes: refused, not skipped.
-            return None;
-        }
-        submodule_gitdirs(&sub_top, depth + 1, dirs, watch)?;
-    }
-    Some(())
-}
-
-/// Every config key in a `--list -z` listing must be valid UTF-8, or the read is refused.
-///
-/// A config section's subsection name can be any bytes (`[filter "\xff"]`). `--list` is decoded
-/// lossily elsewhere, so such a name becomes `filter.<U+FFFD>.clean`; the neutraliser would then
-/// set its override for that mangled key while the repository's real `clean`/`process` filter
-/// stays live and runs a program on a plain `status`/`diff`. A non-UTF-8 key also cannot be
-/// represented faithfully in a `GIT_CONFIG_KEY_n` override. We therefore fail closed on it rather
-/// than neutralise the wrong driver. Values (after the first `\n` of a record) may hold any bytes.
-fn config_keys_utf8(bytes: &[u8], with_scope: bool) -> bool {
-    let stride = if with_scope { 3 } else { 2 };
-    let fields: Vec<&[u8]> = bytes.split(|&b| b == 0).collect();
-    let mut i = 0;
-    while i + stride <= fields.len() {
-        // Only the attacker-controllable local/worktree scopes are neutralised by `parse_config`,
-        // so only those gate the refusal. A pathological non-UTF-8 key in the user's OWN
-        // global/system gitconfig must not fail-closed every repository they inspect.
-        let in_scope = if with_scope {
-            let scope = std::str::from_utf8(fields[i]).unwrap_or("");
-            scope == "local" || scope == "worktree"
-        } else {
-            true
-        };
-        if in_scope {
-            let rec = fields[i + stride - 1];
-            let key = rec.split(|&b| b == b'\n').next().unwrap_or(rec);
-            if std::str::from_utf8(key).is_err() {
-                return false;
-            }
-        }
-        i += stride;
-    }
-    true
 }
 
 fn parse_config(text: &str, with_scope: bool, dir: &Path, out: &mut LocalConfig) {
@@ -693,8 +563,8 @@ fn include_closure(dir: &Path, seeds: Vec<PathBuf>, out: &mut LocalConfig) -> Op
         ])
         .arg(&f);
         let bytes = run_config(c)?;
-        if !config_keys_utf8(&bytes, false) {
-            // A non-UTF-8 key in an included file: fail closed (see `config_keys_utf8`).
+        if !config_scannable(&bytes, false) {
+            // Something in an included file cannot be judged: fail closed.
             out.unresolvable = true;
             return None;
         }
@@ -748,9 +618,8 @@ fn local_config(dir: &Path, layout: &Option<Layout>) -> Option<LocalConfig> {
         out.bases.push(top);
     }
     let bytes = run_config(c)?;
-    if !config_keys_utf8(&bytes, true) {
-        // A non-UTF-8 config key cannot be neutralised safely: refuse the read (see
-        // `config_keys_utf8`).
+    if !config_scannable(&bytes, true) {
+        // An entry that cannot be judged or neutralised safely: refuse the read.
         return None;
     }
     parse_config(&String::from_utf8_lossy(&bytes), true, dir, &mut out);
@@ -793,6 +662,10 @@ fn local_config(dir: &Path, layout: &Option<Layout>) -> Option<LocalConfig> {
         for m in cfgs {
             if !out.files.contains(&m) {
                 out.files.push(m.clone());
+            }
+            // git would read a pipe or a device here; the scan never does: refused.
+            if std::fs::metadata(&m).is_ok_and(|x| !x.is_file() && !x.is_dir()) {
+                return None;
             }
             // The submodule's own config and everything it includes, unconditionally (its
             // `includeIf gitdir:` is judged in its own context, not the superproject's).

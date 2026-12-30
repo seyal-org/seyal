@@ -149,6 +149,8 @@ pub(crate) struct TeamState {
     pub next_task: u64,
     pub orch: task::OrchState,
     pub fans: HashMap<String, Fan>,
+    /// Tasks whose result the parent was not told of and has not read: their rows are kept.
+    pub unread_results: std::collections::BTreeSet<String>,
 }
 
 impl TeamState {
@@ -161,7 +163,13 @@ impl TeamState {
                 continue;
             }
             if t.child_session == session {
-                t.status = "closed".into();
+                // Closing the agent confirms a cancel that was waiting for it.
+                t.status = if t.status == "cancel_requested" {
+                    "cancelled"
+                } else {
+                    "closed"
+                }
+                .into();
                 out.as_child.push(json!({"task": id, "parent": t.parent}));
             } else if t.parent_session == session {
                 t.status = "parent_closed".into();
@@ -169,6 +177,10 @@ impl TeamState {
             }
         }
         self.mail.remove(name);
+        // A parent that is gone reads nothing more.
+        let tasks = &self.tasks;
+        self.unread_results
+            .retain(|id| tasks.get(id).is_none_or(|t| t.parent_session != session));
         out
     }
 
@@ -205,6 +217,9 @@ impl TeamState {
                 "cancel_requested"
             }
             .into();
+            // Marked like any other cancel, so a late report is read as one for a cancelled task.
+            t.ext.get_or_insert_with(Default::default).cancel =
+                Some(json!({"requested_ms": super::now_ms(), "confirmed": confirmed}));
         }
     }
 

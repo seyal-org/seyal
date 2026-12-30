@@ -42,8 +42,9 @@ pub fn visible_to(caller: &Caller, data: &Value) -> bool {
 
 /// One poll's batch within its budgets: at most `limit` (default and ceiling
 /// `MAX_EVENTS_PER_POLL`) events and `EVENT_BATCH_BYTES` serialized, always at least the first
-/// event (an event's own data is capped when it is emitted). The consumer's cursor then simply
-/// continues from the last event it received; nothing is dropped, only deferred.
+/// event (an event's own data is capped when it is emitted). The consumer's cursor then
+/// continues from the last event it received (a filtered answer says so in `resume_after`);
+/// nothing is dropped, only deferred.
 pub(crate) fn bound_batch(
     mut events: Vec<seyal_protocol::Event>,
     limit: Option<u64>,
@@ -89,12 +90,20 @@ pub fn poll_as(rt: &Arc<Runtime>, p: &Value, caller: &Caller) -> CallResult {
     let poll = match reason {
         Some(r) => EventPoll::gap(r, last, &rt.st.boot, filtered),
         None => {
-            let visible = events
+            let visible: Vec<_> = events
                 .into_iter()
                 .filter(|e| visible_to(caller, &e.data))
                 .collect();
+            let total = visible.len();
             let events = bound_batch(visible, p.get("limit").and_then(Value::as_u64));
-            EventPoll::events(events, last, &rt.st.boot, filtered)
+            let resume = if events.len() < total {
+                events.last().map_or(after, |e| e.seq)
+            } else {
+                last
+            };
+            let mut poll = EventPoll::events(events, last, &rt.st.boot, filtered);
+            poll.resume_after = filtered.then_some(resume);
+            poll
         }
     };
     Ok(poll.to_value())

@@ -76,6 +76,11 @@ pub struct EventPoll {
     /// The consumer's grant hides some events, so holes in `seq` are not gaps.
     #[serde(default)]
     pub filtered: bool,
+    /// Filtered answers only: every event the consumer may see up to this sequence is in
+    /// `events` or was delivered before, so it may resume from here. It is below `last_seq` when
+    /// the batch limit deferred visible events. Absent from older services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_after: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gap_reason: Option<GapReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,6 +96,7 @@ impl EventPoll {
             boot: Some(boot.to_string()),
             gap: false,
             filtered,
+            resume_after: None,
             gap_reason: None,
             resync: None,
         }
@@ -104,6 +110,7 @@ impl EventPoll {
             boot: Some(boot.to_string()),
             gap: true,
             filtered,
+            resume_after: None,
             gap_reason: Some(reason),
             resync: Some(Resync {
                 actions: vec!["layout.get".into(), "session.list".into()],
@@ -131,6 +138,7 @@ impl EventPoll {
                 boot: None,
                 gap: false,
                 filtered: false,
+                resume_after: None,
                 gap_reason: None,
                 resync: None,
             });
@@ -233,6 +241,12 @@ impl Cursor {
                 last_seq: poll.last_seq,
             });
         }
+        if let Some(seq) = poll.resume_after.filter(|r| *r > poll.last_seq) {
+            return Err(CursorError::BeyondLast {
+                seq,
+                last_seq: poll.last_seq,
+            });
+        }
         if let Some(w) = poll.events.windows(2).find(|w| w[1].seq <= w[0].seq) {
             return Err(CursorError::OutOfOrder {
                 prev: w[0].seq,
@@ -250,13 +264,16 @@ impl Cursor {
             self.last = e.seq;
             out.fresh.push(e.clone());
         }
-        // A restricted consumer is shown only some events; the service still numbers the hidden
-        // ones and reports the true `last_seq`. Advance past them so the next poll resumes beyond
-        // the hidden window instead of asking for it again — which the service answers at once,
-        // leaving the consumer spinning. Only `filtered` streams skip events legitimately; an
-        // unfiltered hole stays a gap and is never skipped silently.
-        if poll.filtered && poll.last_seq > self.last {
-            self.last = poll.last_seq;
+        // A restricted consumer is shown only some events, so the position may pass the hidden
+        // ones: up to `resume_after`, which stops short of visible events the batch deferred.
+        // An older service sends none; then only an empty answer (nothing visible is left, as a
+        // batch always holds at least one visible event) moves to `last_seq`. An unfiltered
+        // hole stays a gap and is never skipped.
+        if poll.filtered {
+            let to = poll
+                .resume_after
+                .or(poll.events.is_empty().then_some(poll.last_seq));
+            self.last = self.last.max(to.unwrap_or(0));
         }
         Ok(out)
     }
@@ -412,6 +429,32 @@ mod tests {
         };
         u.apply_poll(&poll(&[], 3)).unwrap();
         assert_eq!(u.last, 3);
+    }
+
+    #[test]
+    fn a_truncated_filtered_page_stops_at_its_resume_position() {
+        let mut c = Cursor::default();
+        let mut p = poll(&[1], 9);
+        p.filtered = true;
+        p.resume_after = Some(1);
+        c.apply_poll(&p).unwrap();
+        assert_eq!(c.last, 1);
+        // An older service sends no resume position: a page with events never passes them...
+        let mut c = Cursor::default();
+        p.resume_after = None;
+        c.apply_poll(&p).unwrap();
+        assert_eq!(c.last, 1);
+        // ...and an empty one moves to the end.
+        let mut p = EventPoll::events(vec![], 9, "b1", true);
+        c.apply_poll(&p).unwrap();
+        assert_eq!(c.last, 9);
+        // A resume position past the service's end is refused.
+        p.resume_after = Some(10);
+        let before = c.clone();
+        assert!(c.apply_poll(&p).is_err());
+        assert_eq!(c, before);
+        let wire = json!({"events": [], "last_seq": 9, "filtered": true, "resume_after": "9"});
+        assert!(EventPoll::from_wire(&wire, 0).is_err());
     }
 
     #[test]

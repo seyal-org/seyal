@@ -100,12 +100,12 @@ struct Scrolling {
     to: Option<String>,
 }
 
-/// The next font size for a zoom step; always within the setting's range.
+/// The next font size for a zoom step; always within the setting's range. (`reset` is not a
+/// step: it clears the setting.)
 pub(crate) fn zoomed_size(current: i64, step: &str) -> Result<i64, ErrorBody> {
     Ok(match step {
         "in" => current + 1,
         "out" => current - 1,
-        "reset" => FONT_DEFAULT,
         _ => return Err(err("invalid_params", "step is in, out or reset")),
     }
     .clamp(FONT_MIN, FONT_MAX))
@@ -202,23 +202,31 @@ impl Runtime {
         match m {
             "font.adjust" => {
                 let a: Zoom = params(p)?;
-                // Zoom from the size actually in use, which `font.resolve` reports: the explicit
-                // `term.font_size` setting, else the terminal config's `font-size`, else the
-                // default. Reading the setting alone ignored a config-set size, so a zoom in could
-                // shrink the text or jump it back to the default.
-                let current = self.call("font.resolve", json!({}))?["size"]
-                    .as_f64()
-                    .map(|n| n.round() as i64)
-                    .unwrap_or(FONT_DEFAULT)
-                    .clamp(FONT_MIN, FONT_MAX);
-                let size = zoomed_size(current, &a.step)?;
-                if size != current {
-                    self.call(
-                        "settings.set",
-                        json!({"key": "term.font_size", "value": size}),
-                    )?;
+                // The size in use is what `font.resolve` reports: the explicit `term.font_size`
+                // setting, else the terminal config's `font-size`, else the default.
+                let in_use = || -> Result<i64, ErrorBody> {
+                    Ok(self.call("font.resolve", json!({}))?["size"]
+                        .as_f64()
+                        .map_or(FONT_DEFAULT, |n| n.round() as i64))
+                };
+                let real = in_use()?;
+                if a.step == "reset" {
+                    self.call("settings.reset", json!({"key": "term.font_size"}))?;
+                    let size = in_use()?;
+                    return Ok(json!({"size": size, "changed": size != real}));
                 }
-                Ok(json!({"size": size, "changed": size != current}))
+                let current = real.clamp(FONT_MIN, FONT_MAX);
+                let size = zoomed_size(current, &a.step)?;
+                // A configured size outside the range is never moved the wrong way: a step
+                // further out of range changes nothing.
+                if size == current {
+                    return Ok(json!({"size": real, "changed": false}));
+                }
+                self.call(
+                    "settings.set",
+                    json!({"key": "term.font_size", "value": size}),
+                )?;
+                Ok(json!({"size": size, "changed": true}))
             }
             "tab.broadcast" => {
                 let a: Broadcast = params(p)?;
@@ -399,7 +407,6 @@ mod tests {
     fn zoom_steps_stay_in_range() {
         assert_eq!(zoomed_size(14, "in").unwrap(), 15);
         assert_eq!(zoomed_size(14, "out").unwrap(), 13);
-        assert_eq!(zoomed_size(30, "reset").unwrap(), 14);
         assert_eq!(zoomed_size(72, "in").unwrap(), 72);
         assert_eq!(zoomed_size(6, "out").unwrap(), 6);
         assert!(zoomed_size(14, "sideways").is_err());

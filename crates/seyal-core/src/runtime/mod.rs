@@ -25,6 +25,7 @@ mod call;
 #[cfg(test)]
 mod call_path_tests;
 pub mod capability;
+mod cwd_save;
 pub(crate) mod embedder;
 #[cfg(test)]
 mod f19_state_tests;
@@ -1142,57 +1143,6 @@ impl Runtime {
 
     pub fn last_seq(&self) -> u64 {
         self.log.locked().seq
-    }
-
-    /// Saves the layout when a shell has moved to another directory since it was last saved, so
-    /// a restart brings shells back where they were (directories are not layout changes).
-    pub(crate) fn save_if_cwd_changed(&self) {
-        if self.state_file.is_none() {
-            return;
-        }
-        // Take each pane's session handle under the locks, then release them before resolving any
-        // cwd on the filesystem: a hung mount must not be awaited holding the model or session
-        // lock. (`sessions` is tried against the order while the model lock is held, as `note_cwds`
-        // does, and only to clone the handles — no filesystem work runs under either lock.)
-        let handles: Vec<(String, Arc<Session>)> = {
-            let model = self.model.locked();
-            let Ok(sessions) = self.sessions.try_lock() else {
-                return;
-            };
-            model
-                .panes
-                .iter()
-                .filter_map(|p| {
-                    sessions
-                        .get(&p.session)
-                        .map(|s| (p.id.clone(), Arc::clone(s)))
-                })
-                .collect()
-        };
-        let resolved: Vec<(String, String)> = handles
-            .into_iter()
-            .filter_map(|(id, s)| crate::runtime::state::verified_cwd(&s).map(|c| (id, c)))
-            .collect();
-        // Re-acquire the model briefly: apply the freshly resolved cwds to the panes that still
-        // exist (matched by id, since the model may have changed while the lock was released) and
-        // decide whether anything moved.
-        let out = {
-            let mut model = self.model.locked();
-            let mut moved = false;
-            for (id, cwd) in &resolved {
-                if let Some(p) = model.panes.iter_mut().find(|p| &p.id == id)
-                    && p.cwd.as_deref() != Some(cwd.as_str())
-                {
-                    p.cwd = Some(cwd.clone());
-                    moved = true;
-                }
-            }
-            moved.then(|| model.clone())
-        };
-        if let Some(out) = out {
-            let ticket = self.save_ticket.fetch_add(1, Ordering::SeqCst) + 1;
-            self.write_layout(out, ticket);
-        }
     }
 
     /// Saves the layout. The model is copied under its lock and the lock is released before any

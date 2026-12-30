@@ -394,7 +394,7 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
                 let t = std::fs::read_to_string(&p).unwrap();
                 let rel = p.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
                 if t.contains("as_embedding(")
-                    || t.contains("as_embedding_keeping_grant(")
+                    || t.contains("with_context_step(")
                     || t.contains("with_caller(None")
                 {
                     widen.push(rel.clone());
@@ -419,7 +419,7 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
             "events/sched.rs",
             "grant_work.rs",
             // CONN-012: the pane/tab/workspace creation and focus of a kube pane action are the
-            // action's own steps, run after the caller was authorized for the context.
+            // action's own steps: a context-limited caller's pane list is not applied to them.
             "kube/mod.rs",
             "pane_new.rs"
         ],

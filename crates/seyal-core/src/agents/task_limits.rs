@@ -43,13 +43,28 @@ impl Runtime {
         // A tool in a pane is already held to children and depth (and asked about them once) by
         // the pane-spawn gate that wraps its call; asking again would spend one yes twice.
         let creates_limits = creates && crate::pane_spawn::origin().is_none();
+        // What the new task waits on and carries is held from the moment it has a place, so
+        // making room (now or for a later task) cannot forget it.
+        let names = |v: &serde_json::Value| -> Vec<String> {
+            v.as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .take(64)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let after = names(&p["after"]);
+        let results = names(&p["context"]["results"]);
         let place = |rt: &Runtime,
                      check: Option<(usize, usize, usize)>|
          -> Result<String, String> {
             let agents = rt.agents.locked();
             rt.x_team(|i| {
                 if i.tasks.len() >= super::orch::MAX_TASKS {
-                    super::task_table::evict_finished(i);
+                    let held: Vec<&String> = after.iter().chain(&results).collect();
+                    super::task_table::evict_keeping(i, &held);
                 }
                 if i.tasks.len() >= super::orch::MAX_TASKS {
                     return Err("busy: too many live tasks".to_string());
@@ -119,6 +134,8 @@ impl Runtime {
                         ext: Some(Box::new(TaskExt {
                             root: root.clone(),
                             created: creates,
+                            after: after.clone(),
+                            results: results.clone(),
                             ..Default::default()
                         })),
                     },

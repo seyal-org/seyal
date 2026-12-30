@@ -440,8 +440,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         ));
     }
     cleanup();
-    // The successor owns the state directory now; this process only exits.
+    // Committed: the successor owns the state directory and what the programs run from; this
+    // process only exits. (Every earlier return keeps both here.)
     relock.1 = false;
+    for (_, s) in &live {
+        s.give_up_held();
+    }
     let handed: Vec<Value> = sessions
         .iter()
         .map(|s| json!({"session": s["session"], "pid": s["pid"]}))
@@ -585,6 +589,20 @@ pub fn serving(conn: &mut UnixStream) {
 }
 
 impl Runtime {
+    /// Successor, once the handoff is committed: takes ownership of the private copies the
+    /// adopted programs run from. Not before, so that an aborted handoff leaves them with the
+    /// predecessor.
+    pub(crate) fn claim_pane_copies(&self) {
+        let sessions: Vec<_> = self.sessions.locked().values().cloned().collect();
+        for s in sessions {
+            if let Some(pid) = s.leader_pid()
+                && let Some(copy) = self.px().host.claim_pane_copy(pid)
+            {
+                copy.hand_to(&s);
+            }
+        }
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "one argument per adopted PTY field plus the metadata published with it"

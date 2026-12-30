@@ -224,19 +224,16 @@ fn a_write_that_failed_for_certain_or_never_left_is_not_uncertain_and_cannot_fil
 }
 
 #[test]
-fn a_remote_command_that_exits_255_with_output_is_its_result_not_an_ssh_failure() {
+fn an_exit_255_with_output_is_an_uncertain_outcome_that_quotes_the_output() {
     let (r, _d) = rt_in("exit255");
-    let o = r
+    let e = r
         .call(
             "remote.exec",
             json!({"host": "once.ok", "command": "echo hello; exit 255"}),
         )
-        .unwrap();
-    assert_eq!(
-        (o["status"].as_i64(), o["stdout"].as_str()),
-        (Some(255), Some("hello\n")),
-        "{o}"
-    );
+        .unwrap_err();
+    assert_eq!(e.code, "outcome_uncertain", "{}", e.message);
+    assert!(e.message.contains("hello"), "{}", e.message);
     // A remote exit code that is not 255 is unchanged.
     let o = r
         .call(

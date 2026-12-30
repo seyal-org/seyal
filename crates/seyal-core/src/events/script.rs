@@ -206,6 +206,25 @@ mod lane_tests {
         assert_eq!(sub_state(&rt, &id).0, 1);
     }
 
+    #[test]
+    fn an_idle_tick_writes_again_what_a_failed_save_left_behind() {
+        let dir = crate::test_support::unique_dir("subs-save-retry");
+        let rt = Runtime::with_state(Some(dir.join("state.json")));
+        rt.call(
+            "script.subscribe",
+            json!({"name": "w", "kinds": ["never.matches"], "action": "session.list", "max_fires": 100}),
+        )
+        .unwrap();
+        let file = dir.join("more/automation.json");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap(); // the next write cannot replace it
+        rt.emit("some.event", json!({}));
+        fire_subs(&rt, now_ms(), true);
+        std::fs::remove_dir(&file).unwrap();
+        fire_subs(&rt, now_ms(), true);
+        assert!(file.is_file(), "the failed save was not tried again");
+    }
+
     /// With a subscription alive but no new events, a tick must not rewrite (and fsync)
     /// automation.json: the scheduler used to do so twice a second for as long as any subscription
     /// existed.
@@ -703,7 +722,16 @@ pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
     }
     // Firing handlers persist their own cursor and counters from the pool worker; here we write
     // only if a main-thread change (a cursor advance or a removed subscription) needs it.
-    if dirty {
+    // A save that failed is tried again on the next tick, idle or not.
+    let unsaved = {
+        use crate::runtime::more_store::StoreFile;
+        rt.automation_file()
+            .store_status()
+            .locked()
+            .write_error
+            .is_some()
+    };
+    if dirty || unsaved {
         rt.automation_file().save();
     }
     fired

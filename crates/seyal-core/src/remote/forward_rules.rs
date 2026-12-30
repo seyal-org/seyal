@@ -196,8 +196,8 @@ fn routing_changed(old: &ForwardRule, new: &ForwardRule) -> bool {
         || old.expose != new.expose
 }
 
-/// The approve-scope gate for a rule (CONN-005): binding beyond loopback (`expose`), and adding or
-/// retargeting an *auto-start* rule, both act with the person's own authority — a non-loopback
+/// The approve-scope gate for a rule (CONN-005): adding or retargeting a rule that binds beyond
+/// loopback (`expose`), and adding or retargeting an *auto-start* rule, both act with the person's own authority — a non-loopback
 /// listener, and a rule that opens automatically on `host.connect` — so a grant without `approve`
 /// may not set them up. `old` is the rule before an edit (`None` for a fresh rule). A grant may
 /// still edit a benign field (label) of an existing auto-start rule, and turn a rule off.
@@ -208,10 +208,10 @@ fn need_approve_for(
     if crate::access::current().has("approve") {
         return Ok(());
     }
-    if new.expose && old.is_none_or(|o| !o.expose) {
+    if new.expose && old.is_none_or(|o| !o.expose || routing_changed(o, new)) {
         return Err(err(
             "denied",
-            "a rule with expose:true binds beyond loopback and needs the approve scope",
+            "adding or retargeting a rule with expose:true, which binds beyond loopback, needs the approve scope",
         ));
     }
     // An auto-start rule that is newly auto-start, or whose routing changed, is being planted or

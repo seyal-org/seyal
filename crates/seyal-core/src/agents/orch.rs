@@ -258,9 +258,16 @@ impl Runtime {
         let first = self.x_team(|i| match i.tasks.get_mut(id) {
             Some(t) if t.result.is_none() => {
                 t.result = Some((text.clone(), now_ms()));
-                if t.status == "running" || t.status == "cancel_requested" {
+                // A cancel that was asked for is never undone by the report. A task of its own
+                // is confirmed by its driver; a handover or delegation has none, so the report
+                // (its agent finished) is the confirmation.
+                if t.status == "running" {
                     t.status = "result_ready".into();
+                } else if t.status == "cancel_requested" && t.kind != "task" {
+                    t.status = "cancelled".into();
                 }
+                // Until the notice below is delivered, this row is the only copy.
+                i.unread_results.insert(id.to_string());
                 true
             }
             _ => false,
@@ -294,6 +301,7 @@ impl Runtime {
             body: &text,
         }) {
             Ok(mail) => {
+                self.x_team(|i| i.unread_results.remove(id));
                 Ok(json!({"task": id, "accepted": true, "delivered": mail, "source": "claimed"}))
             }
             Err(e) => {
@@ -307,6 +315,27 @@ impl Runtime {
                 )
             }
         }
+    }
+
+    /// A reply that carried a task's result to anyone but the agent that produced it: it was
+    /// read, so its row may be reclaimed like any other.
+    pub(crate) fn note_results_read(&self, reply: &Value) {
+        let reader = self.caller_agent().map(|c| c.name);
+        let rows = reply["done"]
+            .as_array()
+            .or_else(|| reply.as_array())
+            .map_or(std::slice::from_ref(reply), Vec::as_slice);
+        self.x_team(|i| {
+            for row in rows.iter().filter(|r| !r["result"].is_null()) {
+                if let Some(id) = row["task"].as_str()
+                    && i.tasks
+                        .get(id)
+                        .is_some_and(|t| reader.as_deref() != Some(t.child.as_str()))
+                {
+                    i.unread_results.remove(id);
+                }
+            }
+        });
     }
 
     fn x_children(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -508,5 +537,97 @@ impl Runtime {
         let until = (ms > 0).then(|| now_ms() + ms);
         self.x_per(name, &sid, |per| per.snoozed_until = until);
         Ok(json!({"agent": name, "snoozed_until_ms": until}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A notice that cannot be delivered leaves the result recorded and marked as not had; an
+    /// await by anyone but its author is the reading of it.
+    #[test]
+    fn a_result_whose_notice_failed_is_marked_until_the_parent_reads_it() {
+        let rt = Runtime::new();
+        for name in ["boss", "w"] {
+            rt.call(
+                "agent.start",
+                json!({"name": name, "kind": "fake", "argv": ["sleep", "60"], "placement": "tab"}),
+            )
+            .unwrap();
+        }
+        for _ in 0..64 {
+            rt.call("agent.mail_send", json!({"to": "boss", "body": "x"}))
+                .unwrap();
+        }
+        let task = rt
+            .call(
+                "agent.handover",
+                json!({"from": "boss", "to": "w", "task": "look"}),
+            )
+            .unwrap()["task"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let sid = rt.x_session("w").unwrap();
+        rt.x_per("w", &sid, |per| per.token = "syt_test".into());
+        let reply = rt
+            .call(
+                "agent.delegation_result",
+                json!({"task": task, "token": "syt_test", "result": "R"}),
+            )
+            .unwrap();
+        assert_eq!(reply["notify_error"], "mailbox_full", "{reply}");
+        let unread = || rt.x_team(|i| i.unread_results.contains(&task));
+        assert!(unread());
+        let got = rt
+            .call("agent.await", json!({"tasks": [task], "timeout_ms": 100}))
+            .unwrap();
+        assert_eq!(got["done"][0]["result"]["text"], "R", "{got}");
+        assert!(!unread());
+    }
+
+    /// A report that arrives after a cancel was asked for is recorded, and the task still ends
+    /// cancelled, never done.
+    #[test]
+    fn a_late_report_does_not_undo_a_cancel() {
+        let rt = Runtime::new();
+        for name in ["boss", "w"] {
+            rt.call(
+                "agent.start",
+                json!({"name": name, "kind": "fake", "argv": ["sleep", "60"], "placement": "tab"}),
+            )
+            .unwrap();
+        }
+        let sid = rt.x_session("w").unwrap();
+        for kind in ["task", "handover"] {
+            let task = rt
+                .call(
+                    "agent.handover",
+                    json!({"from": "boss", "to": "w", "task": kind}),
+                )
+                .unwrap()["task"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            rt.x_team(|i| {
+                let t = i.tasks.get_mut(&task).unwrap();
+                t.kind = kind;
+                t.status = "cancel_requested".into();
+            });
+            rt.x_per("w", &sid, |per| per.token = "syt_test".into());
+            rt.call(
+                "agent.delegation_result",
+                json!({"task": task, "token": "syt_test", "result": "R"}),
+            )
+            .unwrap();
+            let status = rt.x_team(|i| i.tasks[&task].status.clone());
+            let want = if kind == "task" {
+                "cancel_requested"
+            } else {
+                "cancelled"
+            };
+            assert!(status == want || status == "cancelled", "{kind}: {status}");
+        }
     }
 }

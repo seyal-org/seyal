@@ -13,7 +13,9 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::{manifest::redact, now_ms, req_str, sanitize, task_shape::Shape};
+use super::{
+    manifest::redact, now_ms, req_str, sanitize, task_borrowed::Dependency, task_shape::Shape,
+};
 use crate::runtime::{CallResult, Runtime, err};
 
 /// Statuses after which a task never changes again.
@@ -733,23 +735,11 @@ impl Runtime {
         if status == "waiting" {
             let mut all_done = true;
             for dep in &ext.after {
-                let dep_state = self.x_team(|i| {
-                    i.tasks
-                        .get(dep)
-                        .map(|t| (t.status.clone(), t.result.is_some()))
-                });
-                match dep_state {
-                    // Satisfied: `done`, a handover/delegation that reported (`result_ready`), or any
-                    // dep with a result. A delegation never reaches `done` (matching only it hung).
-                    Some((s, has_result)) if s == "done" || s == "result_ready" || has_result => {}
-                    // Ended without reporting: fail rather than wait forever on it.
-                    Some((s, _)) if is_terminal(&s) || s == "closed" || s == "parent_closed" => {
-                        self.set_status(id, "dependency_failed", Some(&format!("{dep} ended {s}")));
-                        return false;
-                    }
-                    Some(_) => all_done = false,
-                    None => {
-                        self.set_status(id, "dependency_failed", Some(&format!("{dep} is gone")));
+                match self.x_team(|i| Dependency::of(i.tasks.get(dep))) {
+                    Dependency::Met => {}
+                    Dependency::Waiting => all_done = false,
+                    Dependency::Failed(why) => {
+                        self.set_status(id, "dependency_failed", Some(&format!("{dep} {why}")));
                         return false;
                     }
                 }
@@ -1005,7 +995,7 @@ impl Runtime {
                     "timed_out": j["state"] == "running" && !interrupted,
                     "interrupted": interrupted.then_some("the task was cancelled or reached its deadline while the command ran"),
                     "output_tail": tail, "tree": before,
-                    "void": (before != after).then_some("the worktree changed while the command ran"),
+                    "void": super::void_reason(&before, &after),
                     "source": "observed"})
             }
             Err(e) => json!({"passed": null, "ran": false, "reason": e.message}),

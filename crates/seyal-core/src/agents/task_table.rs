@@ -55,8 +55,14 @@ pub(crate) fn cycle_in(
 }
 
 /// Makes room: forgets the oldest ended tasks (whose closing steps are done) once the table is
-/// full. Live tasks are never dropped.
+/// full. Live tasks are never dropped, nor a result its living parent has neither been told of
+/// nor read.
 pub(crate) fn evict_finished(i: &mut super::team::TeamState) {
+    evict_keeping(i, &[]);
+}
+
+/// `evict_finished`, also keeping `held`: tasks a call being placed is about to name.
+pub(super) fn evict_keeping(i: &mut super::team::TeamState, held: &[&String]) {
     if i.tasks.len() < super::orch::MAX_TASKS {
         return;
     }
@@ -89,6 +95,8 @@ pub(crate) fn evict_finished(i: &mut super::team::TeamState) {
         .iter()
         .filter(|(k, t)| {
             !named.contains(*k)
+                && !held.contains(k)
+                && !i.unread_results.contains(*k)
                 && (is_terminal(&t.status)
                     || matches!(
                         t.status.as_str(),
@@ -202,6 +210,57 @@ mod tests {
             !i.tasks.contains_key("h1"),
             "the oldest finished result_ready one was reclaimed"
         );
+    }
+
+    /// A result whose notice did not reach the parent is kept until it is read, and the table
+    /// still takes new tasks: everything else makes the room.
+    #[test]
+    fn a_result_the_parent_has_not_had_is_kept_until_it_is_read() {
+        let mut i = super::super::team::TeamState::default();
+        let max = super::super::orch::MAX_TASKS;
+        for n in 0..max {
+            i.tasks
+                .insert(format!("h{n}"), task("result_ready", n as u64, true));
+        }
+        i.unread_results.insert("h0".into());
+        evict_finished(&mut i);
+        assert!(i.tasks.len() < max && i.tasks.contains_key("h0"));
+        assert!(!i.tasks.contains_key("h1"));
+        // Read: it is an ordinary ended task again, and the oldest.
+        i.unread_results.remove("h0");
+        for n in max..2 * max {
+            if i.tasks.len() < max {
+                i.tasks
+                    .insert(format!("h{n}"), task("result_ready", n as u64, true));
+            }
+        }
+        evict_finished(&mut i);
+        assert!(!i.tasks.contains_key("h0"));
+    }
+
+    #[test]
+    fn making_room_for_a_task_keeps_what_it_is_about_to_name() {
+        let mut i = super::super::team::TeamState::default();
+        for n in 0..super::super::orch::MAX_TASKS {
+            i.tasks
+                .insert(format!("t{n}"), task("done", n as u64, true));
+        }
+        evict_keeping(&mut i, &[&"t0".to_string()]);
+        assert!(i.tasks.contains_key("t0") && !i.tasks.contains_key("t1"));
+    }
+
+    #[test]
+    fn a_cancel_by_the_agent_is_marked_and_closing_confirms_it() {
+        let mut i = super::super::team::TeamState::default();
+        let mut t = task("running", 0, false);
+        t.child_session = "s".into();
+        i.tasks.insert("t1".into(), t);
+        i.agent_cancelled("s", "t1", false);
+        let t = &i.tasks["t1"];
+        assert_eq!(t.status, "cancel_requested");
+        assert!(t.ext.as_ref().is_some_and(|e| e.cancel.is_some()));
+        i.agent_closed("c", "s");
+        assert_eq!(i.tasks["t1"].status, "cancelled");
     }
 
     #[test]

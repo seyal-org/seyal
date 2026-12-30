@@ -127,8 +127,11 @@ struct Tally {
     used: u64,
     /// Records under this key that carried no usable figure (the budget cannot see them).
     blind: u64,
-    /// Newest record timestamp seen for this key; the least recent key is evicted first.
+    /// Newest record timestamp seen for this key.
     last_ms: u64,
+    /// Ordinal of the latest record counted under this key; the least recently updated key is
+    /// evicted first, whatever time its records carry.
+    seq: u64,
 }
 
 /// Durable per-key token totals for budget accounting, kept apart from the bounded record window so
@@ -143,21 +146,29 @@ struct BudgetTotals {
 }
 
 impl BudgetTotals {
-    fn bump(map: &mut BTreeMap<String, Tally>, key: String, tokens: Option<u64>, ts_ms: u64) {
+    fn bump(
+        map: &mut BTreeMap<String, Tally>,
+        key: String,
+        tokens: Option<u64>,
+        ts_ms: u64,
+        seq: u64,
+    ) {
         let t = map.entry(key).or_default();
         match tokens {
             Some(n) => t.used = t.used.saturating_add(n),
             None => t.blind = t.blind.saturating_add(1),
         }
         t.last_ms = t.last_ms.max(ts_ms);
+        t.seq = seq;
     }
 
     /// Adds `rec`'s contribution under its day, run and team. Called for every recorded record,
-    /// including ones later dropped from the window, so the totals are the durable truth.
-    fn add(&mut self, rec: &Rec) {
+    /// including ones later dropped from the window, so the totals are the durable truth. `seq`
+    /// is the record's place among all ever recorded.
+    fn add(&mut self, rec: &Rec, seq: u64) {
         let tokens = rec.budget_tokens();
         let ts = rec.ts_ms;
-        Self::bump(&mut self.day, super::summary::day_of(ts), tokens, ts);
+        Self::bump(&mut self.day, super::summary::day_of(ts), tokens, ts, seq);
         while self.day.len() > MAX_BUDGET_DAYS {
             // The oldest UTC day sorts first; budgets only read the current day.
             let Some(k) = self.day.keys().next().cloned() else {
@@ -166,11 +177,11 @@ impl BudgetTotals {
             self.day.remove(&k);
         }
         if let Some(run) = rec.run.clone() {
-            Self::bump(&mut self.run, run, tokens, ts);
+            Self::bump(&mut self.run, run, tokens, ts, seq);
             Self::evict_least_recent(&mut self.run);
         }
         if let Some(team) = rec.team.clone() {
-            Self::bump(&mut self.team, team, tokens, ts);
+            Self::bump(&mut self.team, team, tokens, ts, seq);
             Self::evict_least_recent(&mut self.team);
         }
     }
@@ -179,7 +190,7 @@ impl BudgetTotals {
         while map.len() > MAX_BUDGET_KEYS {
             let Some(k) = map
                 .iter()
-                .min_by_key(|(_, t)| t.last_ms)
+                .min_by_key(|(_, t)| (t.seq, t.last_ms))
                 .map(|(k, _)| k.clone())
             else {
                 break;
@@ -211,8 +222,41 @@ struct Data {
     /// Set once the durable totals have been seeded from the record window of a store written
     /// before the totals existed; keeps a later start from re-seeding over accumulated history.
     totals_seeded: bool,
+    /// How many records had ever been added (kept and dropped) when the totals were last
+    /// brought up to date. An older build keeps this field and the totals as they were while it
+    /// appends records, so any beyond it are not counted yet.
+    totals_counted: Option<u64>,
     #[serde(flatten)]
     extra: Map<String, Value>,
+}
+
+impl Data {
+    /// Records ever added: those kept and those dropped from the window.
+    fn ever(&self) -> u64 {
+        self.dropped.saturating_add(self.records.len() as u64)
+    }
+
+    /// Brings the durable totals up to the records on file, counting each record once.
+    ///
+    /// A store written before the totals existed has none: they are seeded from the window that
+    /// remains (records already dropped cannot be recovered). One written since, and then added
+    /// to by an older build, has its newest records uncounted; records that build also dropped
+    /// from the window before this start are beyond recovery.
+    fn count_uncounted(&mut self) {
+        let ever = self.ever();
+        let new = match (self.totals_seeded, self.totals_counted) {
+            (false, _) => self.records.len() as u64,
+            (true, Some(counted)) => ever.saturating_sub(counted).min(self.records.len() as u64),
+            (true, None) => 0,
+        };
+        let first = self.records.len() - new as usize;
+        for (i, r) in self.records.iter().enumerate().skip(first) {
+            let seq = self.dropped.saturating_add(i as u64 + 1);
+            self.budget_totals.add(r, seq);
+        }
+        self.totals_seeded = true;
+        self.totals_counted = Some(ever);
+    }
 }
 
 /// A validated record to add.
@@ -245,18 +289,7 @@ impl Ledger {
             None => (None, StoreStatus::default()),
         };
         let mut data = data.unwrap_or_default();
-        // A store written before the durable totals existed carries records but no totals: seed
-        // them once from the window that remains (older, already-dropped records cannot be
-        // recovered, but from now on dropping never lowers a total). `totals_seeded` keeps a later
-        // start from seeding again over totals that have since accumulated dropped history.
-        if !data.totals_seeded {
-            let recs = std::mem::take(&mut data.records);
-            for r in &recs {
-                data.budget_totals.add(r);
-            }
-            data.records = recs;
-            data.totals_seeded = true;
-        }
+        data.count_uncounted();
         Ledger { data, file, status }
     }
 
@@ -299,13 +332,15 @@ impl Ledger {
         }
         // Durable budget total first: it must count this record whether or not the window below
         // later drops it.
-        self.data.budget_totals.add(&rec);
+        let seq = self.data.ever().saturating_add(1);
+        self.data.budget_totals.add(&rec, seq);
         self.data.records.push(rec.clone());
         let over = self.data.records.len().saturating_sub(MAX_RECORDS);
         if over > 0 {
             self.data.records.drain(..over);
             self.data.dropped = self.data.dropped.saturating_add(over as u64);
         }
+        self.data.totals_counted = Some(self.data.ever());
         let err = self.persist();
         (Added::Recorded(Box::new(rec)), err)
     }
@@ -373,13 +408,17 @@ impl Ledger {
         self.status.frozen.get_or_insert_with(|| reason.to_string());
     }
 
-    /// Lifts a freeze this exact `reason` set (a handoff that did not happen) and writes what
-    /// memory holds; leaves a freeze set for any other reason alone. Returns the write error, if
-    /// any.
+    /// Lifts a freeze this exact `reason` set (a handoff that did not happen); leaves a freeze
+    /// set for any other reason alone. A record held back meanwhile (or by a failed write) is
+    /// written now; with none the file is not touched. Returns the write error, if any.
     pub(super) fn thaw(&mut self, reason: &str) -> Option<String> {
         if self.status.frozen.as_deref() == Some(reason) {
             self.status.frozen = None;
-            return self.persist();
+            if self.status.change_dropped || self.status.write_error.is_some() {
+                self.status.change_dropped = false;
+                self.status.drop_reported = false;
+                return self.persist();
+            }
         }
         None
     }
@@ -451,6 +490,106 @@ mod budget_total_tests {
         let l = Ledger::load(Some(d.clone()));
         assert_eq!(l.budget_used("run", "r1", day), (30, 0));
         assert_eq!(l.budget_used("day", "x", day), (30, 0));
+    }
+
+    /// Rewrites `usage.json` as a build without the totals does: records are appended and the
+    /// window trimmed, every field it does not know is written back as it was.
+    fn older_build_adds(dir: &std::path::Path, recs: &[Rec], trimmed: usize) {
+        let file = dir.join(FILE);
+        let mut v = store_schema::open_as::<Value>(&file, STORE_SCHEMA, &|_, p| Some(p))
+            .0
+            .unwrap();
+        let list = v["records"].as_array_mut().unwrap();
+        list.extend(recs.iter().map(|r| serde_json::to_value(r).unwrap()));
+        list.drain(..trimmed);
+        v["dropped"] = (v["dropped"].as_u64().unwrap_or(0) + trimmed as u64).into();
+        store_schema::write_value(&file, STORE_SCHEMA, &v).unwrap();
+    }
+
+    /// Records an older build added are counted on the next start, once, also when that build
+    /// dropped old records from the window meanwhile.
+    #[test]
+    fn records_added_by_an_older_build_are_counted_once() {
+        let d = crate::test_support::unique_dir("usage-budget-older");
+        let day = 1_700_000_000_000u64;
+        {
+            let mut l = Ledger::load(Some(d.clone()));
+            for _ in 0..3 {
+                l.add(rec(10, day));
+            }
+        }
+        older_build_adds(&d, &[rec(100, day).rec, rec(100, day).rec], 0);
+        assert_eq!(
+            Ledger::load(Some(d.clone())).budget_used("run", "r1", day),
+            (230, 0)
+        );
+        // Nothing was written yet: a second start counts the same, not twice.
+        let mut l = Ledger::load(Some(d.clone()));
+        assert_eq!(l.budget_used("run", "r1", day), (230, 0));
+        l.add(rec(1, day));
+        drop(l);
+        assert_eq!(
+            Ledger::load(Some(d.clone())).budget_used("day", "x", day),
+            (231, 0)
+        );
+        older_build_adds(&d, &[rec(1000, day).rec], 4);
+        assert_eq!(
+            Ledger::load(Some(d.clone())).budget_used("run", "r1", day),
+            (1231, 0)
+        );
+    }
+
+    /// A new run whose first record carries an old time still counts when the table is full.
+    #[test]
+    fn a_late_record_for_a_new_run_is_not_evicted_at_once() {
+        let mut l = Ledger::load(None);
+        let day = 1_700_000_000_000u64;
+        let run = |name: String, ts: u64| {
+            let mut n = rec(10, ts);
+            n.rec.run = Some(name.clone());
+            n.rec.team = Some(name);
+            n
+        };
+        for i in 0..MAX_BUDGET_KEYS {
+            l.add(run(format!("k{i}"), day));
+        }
+        l.add(run("late".into(), day - 86_400_000));
+        l.add(run("late2".into(), day - 86_400_000));
+        for level in ["run", "team"] {
+            assert_eq!(l.budget_used(level, "late", day), (10, 0), "{level}");
+            assert_eq!(l.budget_used(level, "late2", day), (10, 0), "{level}");
+            // The least recently updated ones made room.
+            assert_eq!(l.budget_used(level, "k0", day), (0, 0), "{level}");
+            assert_eq!(l.budget_used(level, "k2", day), (10, 0), "{level}");
+        }
+    }
+
+    /// A handoff that did not happen writes only what was held back.
+    #[test]
+    fn thaw_writes_only_what_was_held_back() {
+        let d = crate::test_support::unique_dir("usage-thaw");
+        let day = 1_700_000_000_000u64;
+        let file = d.join(FILE);
+        let mut l = Ledger::load(Some(d.clone()));
+        l.freeze("away");
+        assert_eq!(l.thaw("away"), None);
+        assert!(!file.exists(), "nothing changed: no file appears");
+        l.add(rec(1, day));
+        let edited = std::fs::read_to_string(&file).unwrap() + "\n";
+        std::fs::write(&file, &edited).unwrap();
+        l.freeze("away");
+        assert_eq!(l.thaw("away"), None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        l.freeze("away");
+        l.add(rec(2, day));
+        assert_eq!(l.thaw("other"), None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        assert_eq!(l.thaw("away"), None);
+        drop(l);
+        assert_eq!(
+            Ledger::load(Some(d.clone())).budget_used("run", "r1", day),
+            (3, 0)
+        );
     }
 
     /// A record with no usable figure is counted as blind, not as zero tokens.

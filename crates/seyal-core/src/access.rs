@@ -496,7 +496,8 @@ impl Caller {
             return Err(err("denied", format!("{method} needs scope {scope}")));
         }
         self.family_check(method)?;
-        if !self.restricted() || OPEN.contains(&method) {
+        let step = STEP.with(|c| c.get()) == Some(method);
+        if !self.restricted() || OPEN.contains(&method) || step {
             return Ok(());
         }
         let Some(declared) = schema(method) else {
@@ -527,6 +528,7 @@ impl Caller {
 thread_local! {
     static CALLER: RefCell<Option<Caller>> = const { RefCell::new(None) };
     static IMPLIED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    static STEP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 /// Runs `f` where a grant's action allowlist also admits `method`: the one step an authorized
@@ -563,13 +565,35 @@ pub fn with_caller<T>(caller: Option<Caller>, f: impl FnOnce() -> T) -> T {
 }
 
 fn with_implied_cleared<T>(f: impl FnOnce() -> T) -> T {
-    struct Reset(Option<&'static str>);
+    struct Reset(Option<&'static str>, Option<&'static str>);
     impl Drop for Reset {
         fn drop(&mut self) {
             IMPLIED.with(|c| c.set(self.0));
+            STEP.with(|c| c.set(self.1));
         }
     }
-    let _reset = Reset(IMPLIED.with(|c| c.replace(None)));
+    let _reset = Reset(
+        IMPLIED.with(|c| c.replace(None)),
+        STEP.with(|c| c.replace(None)),
+    );
+    f()
+}
+
+/// Runs `f`, one `method` step of a kube action already authorized on its context, such as
+/// making the pane it runs in. A caller limited by kube context and by no pane or session names
+/// no pane, so its target lists are not applied to that one action inside `f`. Everything else
+/// still applies to the caller as it is: its action allowlist, scopes and grant, which also owns
+/// whatever `f` creates. Any other caller runs `f` unchanged.
+pub(crate) fn with_context_step<T>(method: &'static str, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<&'static str>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            STEP.with(|c| c.set(self.0));
+        }
+    }
+    let lift = ambient()
+        .is_some_and(|c| c.kube_contexts.is_some() && c.panes.is_none() && c.sessions.is_none());
+    let _reset = Reset(STEP.with(|c| c.replace(lift.then_some(method))));
     f()
 }
 
@@ -589,25 +613,6 @@ pub fn current() -> Caller {
 /// request implies, never to run something the caller asked for.
 pub fn as_embedding<T>(f: impl FnOnce() -> T) -> T {
     with_caller(None, f)
-}
-
-/// Runs `f` with the embedding application's authority (every scope, no target or action limits),
-/// but keeps the ambient caller's grant attributed to whatever `f` creates (as `approved_for`).
-/// Use it for a step the caller's own authorized request implies and that must bypass the target
-/// gate — for instance the pane/tab spawn of a kube pane action a context-limited grant asked for —
-/// while the session or forward it opens stays owned by that grant and ends when it is revoked. A
-/// person's call (no grant) runs exactly as [`as_embedding`].
-pub fn as_embedding_keeping_grant<T>(f: impl FnOnce() -> T) -> T {
-    match ambient().and_then(|c| c.grant().map(String::from)) {
-        None => with_caller(None, f),
-        Some(grant) => with_caller(
-            Some(Caller {
-                approved_for: Some(grant),
-                ..Caller::embedded()
-            }),
-            f,
-        ),
-    }
 }
 
 impl Caller {

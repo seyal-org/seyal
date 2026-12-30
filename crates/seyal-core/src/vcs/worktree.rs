@@ -51,39 +51,63 @@ fn read_prov(common: &Path, name: &str) -> Option<Value> {
     .ok()
 }
 
-/// The provenance record whose recorded path names `path`, found by scanning the worktree
-/// records rather than guessing a file name from the path's basename. Canonical paths are
-/// compared first; when a path no longer resolves (the checkout is gone) the stored and observed
-/// path strings are compared instead, so a pruned worktree is still matched.
-fn prov_by_path(common: &Path, path: &Path) -> Option<Value> {
-    let want = std::fs::canonicalize(path).ok();
-    let dir = common.join("seyal/worktrees");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .ok()?
+/// Every readable worktree record, with its file.
+fn records(common: &Path) -> Vec<(PathBuf, Value)> {
+    let Ok(dir) = std::fs::read_dir(common.join("seyal/worktrees")) else {
+        return vec![];
+    };
+    let mut out: Vec<(PathBuf, Value)> = dir
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+        .filter_map(|pf| {
+            let bytes = crate::private::read_regular(&pf, 1 << 20)?;
+            let v = serde_json::from_slice::<Value>(&bytes).ok()?;
+            Some((pf, v))
+        })
         .collect();
-    files.sort();
-    for pf in files {
-        let Some(bytes) = crate::private::read_regular(&pf, 1 << 20) else {
-            continue;
-        };
-        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
-            continue;
-        };
-        let Some(stored) = v["path"].as_str() else {
-            continue;
-        };
-        let matches = match (&want, std::fs::canonicalize(stored).ok()) {
-            (Some(w), Some(s)) => &s == w,
-            _ => Path::new(stored) == path,
-        };
-        if matches {
-            return Some(v);
-        }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Whether two paths name the same place. A path that no longer resolves (the checkout is gone)
+/// is compared as text.
+fn same_place(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a).ok(), std::fs::canonicalize(b).ok()) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
     }
-    None
+}
+
+/// The provenance record of the worktree at `path`, found by scanning the records rather than
+/// guessing a file name from the folder's name. The newest record of that path answers. If none
+/// names it (the worktree or the repository was moved), the record of a path that no longer
+/// exists and of the branch checked out here does, when there is exactly one.
+fn prov_by_path(common: &Path, path: &Path) -> Option<Value> {
+    let all = records(common);
+    let at = all
+        .iter()
+        .filter(|(_, v)| {
+            v["path"]
+                .as_str()
+                .is_some_and(|p| same_place(Path::new(p), path))
+        })
+        .max_by_key(|(_, v)| v["created_ms"].as_u64());
+    if let Some((_, v)) = at {
+        return Some(v.clone());
+    }
+    let branch = git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"], None).ok()?;
+    let mut moved = all.iter().filter(|(_, v)| {
+        v["branch"] == branch.as_str()
+            && v["path"].as_str().is_some_and(|p| {
+                std::fs::symlink_metadata(p)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            })
+    });
+    match (moved.next(), moved.next()) {
+        (Some((_, v)), None) => Some(v.clone()),
+        _ => None,
+    }
 }
 
 /// The baseline commit recorded for the worktree at `path`, found by matching its canonical path
@@ -304,6 +328,152 @@ fn ensure_excluded(top: &Path, common: &Path) -> R<()> {
     Ok(())
 }
 
+/// Failures tests can ask for at points that no filesystem arrangement can reach.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    /// `git worktree add` wrote the checkout and then reports failure, as a stopped git does.
+    AddStopped,
+    /// The final provenance record cannot be written.
+    FinalRecord,
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAULT: std::cell::Cell<Option<Fault>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn faulted(f: Fault) -> R<()> {
+    match FAULT.get() == Some(f) {
+        true => Err("injected failure".into()),
+        false => Ok(()),
+    }
+}
+
+/// One create or remove at a time per repository, so neither can undo the other's work. Held
+/// until the returned file is dropped.
+fn lock_records(common: &Path) -> R<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = common.join("seyal/worktrees");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join("lock"))
+        .map_err(|e| format!("worktree lock: {e}"))?;
+    rustix::fs::flock(&f, rustix::fs::FlockOperation::LockExclusive)
+        .map_err(|e| format!("worktree lock: {e}"))?;
+    Ok(f)
+}
+
+/// The worktree git has registered at `path`, if any: its branch and whether git still marks it
+/// as being set up.
+fn registered(top: &Path, path: &Path) -> R<Option<(Option<String>, bool)>> {
+    let out = git(top, &["worktree", "list", "--porcelain"], None)?;
+    let want = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Ok(out.split("\n\n").find_map(|block| {
+        let mut lines = block.lines();
+        let p = Path::new(lines.next()?.strip_prefix("worktree ")?);
+        (std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()) == want).then(|| {
+            let branch = block
+                .lines()
+                .find_map(|l| l.strip_prefix("branch refs/heads/"));
+            let setting_up = block.lines().any(|l| l == "locked initializing");
+            (branch.map(String::from), setting_up)
+        })
+    }))
+}
+
+/// Whether anything is at `path` other than an empty directory.
+fn has_content(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => std::fs::read_dir(path).map_or(true, |mut d| d.next().is_some()),
+        Ok(_) => true,
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Whether an existing record still stands for something on disk: a worktree git knows at its
+/// path, or what a stopped create left there. Any other record is stale and may be replaced.
+fn record_is_live(top: &Path, record: &Value) -> R<bool> {
+    let Some(path) = record["path"].as_str().map(Path::new) else {
+        return Ok(false);
+    };
+    Ok(has_content(path) && (record["incomplete"] == true || registered(top, path)?.is_some()))
+}
+
+/// What one create has done so far, so that a failure undoes that and nothing else.
+struct Attempt<'a> {
+    top: &'a Path,
+    path: &'a Path,
+    branch: &'a str,
+    record: PathBuf,
+    base_ref: String,
+    previous_record: Option<Vec<u8>>,
+    previous_base: Option<String>,
+    was_registered: bool,
+    was_empty_dir: bool,
+    /// The commit of the branch this attempt created.
+    new_branch: Option<String>,
+    /// `git worktree add` reported success.
+    added: bool,
+    /// The commit this attempt wrote to the baseline ref.
+    new_base: Option<String>,
+}
+
+impl Attempt<'_> {
+    /// Takes back what this attempt made and returns the error to report. A checkout that is not
+    /// clean, or that `add` did not finish, is kept with its record for `remove`.
+    fn undo(&self, name: &str, error: String) -> String {
+        let path = self.path.to_string_lossy();
+        let left = if self.added {
+            // Never forced: anything written there since is kept.
+            git(self.top, &["worktree", "remove", &path], None).is_err()
+        } else {
+            // A failed `add` cleans up after itself; a stopped one cannot. A registration that
+            // appeared during this attempt, on its branch, is what it left.
+            !self.was_registered
+                && registered(self.top, self.path).map_or(true, |w| {
+                    w.is_some_and(|(b, setting_up)| setting_up || b.as_deref() == Some(self.branch))
+                })
+        };
+        if left {
+            return format!(
+                "{error}; an unfinished checkout was left at {path}: remove worktree {name} with force, then retry"
+            );
+        }
+        let mut problems = vec![];
+        if self.was_empty_dir && !self.path.exists() {
+            problems.extend(std::fs::create_dir(self.path).err().map(|e| e.to_string()));
+        }
+        if let Some(at) = &self.new_branch {
+            let r = format!("refs/heads/{}", self.branch);
+            problems.extend(git(self.top, &["update-ref", "-d", &r, at], None).err());
+        }
+        if let Some(at) = &self.new_base {
+            let undone = match &self.previous_base {
+                Some(old) => git(self.top, &["update-ref", &self.base_ref, old, at], None),
+                None => git(self.top, &["update-ref", "-d", &self.base_ref, at], None),
+            };
+            problems.extend(undone.err());
+        }
+        let restored = match &self.previous_record {
+            Some(bytes) => crate::private::write_durable(&self.record, bytes),
+            None => std::fs::remove_file(&self.record),
+        };
+        problems.extend(restored.err().map(|e| e.to_string()));
+        if problems.is_empty() {
+            error
+        } else {
+            format!("{error}; cleaning up also failed: {}", problems.join("; "))
+        }
+    }
+}
+
 /// Creates a worktree. By default `<repo>/worktrees/<name>` on a new branch `seyal/<name>` from
 /// `base`. An explicit `branch` that already exists is used as it is (never reset, and `base`
 /// must not be given); an explicit `path` must be a new or empty absolute directory outside
@@ -381,50 +551,81 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
             "branch {branch} already exists and is used as it is; base cannot move it"
         ));
     }
-    // Record our intent BEFORE touching the working tree. If `worktree add` fails or times out
-    // after it has written part of the checkout, this record still marks the directory as Seyal's,
-    // so `remove` will clean it up (and a later `create` is not blocked forever by a half-made
-    // path). It is replaced with the full record once the checkout and baseline ref are in place.
+    let _lock = lock_records(&common)?;
     let pf = prov_file(&common, c.name);
-    if let Some(d) = pf.parent() {
-        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    if let Some(record) = read_prov(&common, c.name)
+        && record_is_live(&top, &record)?
+    {
+        return Err(format!(
+            "worktree_exists: {} is already recorded at {}; remove it or choose another name",
+            c.name,
+            record["path"].as_str().unwrap_or("")
+        ));
     }
+    let base_ref = format!("refs/seyal/base/{}", c.name);
+    let mut attempt = Attempt {
+        top: &top,
+        path: &path,
+        branch: &branch,
+        record: pf.clone(),
+        previous_record: crate::private::read_regular(&pf, 1 << 20),
+        previous_base: git(&top, &["rev-parse", "--verify", "--quiet", &base_ref], None).ok(),
+        base_ref,
+        was_registered: registered(&top, &path)?.is_some(),
+        was_empty_dir: path.is_dir() && !path.is_symlink() && !has_content(&path),
+        new_branch: None,
+        added: false,
+        new_base: None,
+    };
+    let start = match exists {
+        true => None,
+        false => Some(resolve(&top, c.base.unwrap_or("HEAD"))?),
+    };
+    // Record our intent BEFORE touching the working tree: if `worktree add` is stopped after it
+    // has written part of the checkout, this record still marks it as Seyal's, so `remove` will
+    // clean it up. It is replaced with the full record once the checkout and baseline ref are in
+    // place.
     let intent = json!({"name": c.name, "path": path, "branch": branch, "existing_branch": exists,
         "base": c.base, "incomplete": true, "created_ms": crate::platform::now_ms()});
     crate::private::write_durable(&pf, intent.to_string().as_bytes()).map_err(|e| e.to_string())?;
-    let baseline = {
-        let made: R<String> = if exists {
-            git(&top, &["worktree", "add", pstr, &branch], None)
-                .and_then(|_| resolve(&top, &branch))
-        } else {
-            match resolve(&top, c.base.unwrap_or("HEAD")) {
-                Ok(b) => git(&top, &["worktree", "add", "-b", &branch, pstr, &b], None).map(|_| b),
-                Err(e) => Err(e),
-            }
-        };
-        let done = made.and_then(|b| {
-            git(
-                &top,
-                &["update-ref", &format!("refs/seyal/base/{}", c.name), &b],
-                None,
-            )
-            .map(|_| b)
-        });
-        match done {
-            Ok(b) => b,
-            Err(e) => {
-                // Roll the half-made checkout and our intent record back so a retry starts clean.
-                let _ = git(&top, &["worktree", "remove", "--force", pstr], None);
-                let _ = git(&top, &["worktree", "prune"], None);
-                let _ = std::fs::remove_file(&pf);
-                return Err(e);
-            }
+    let made = (|| {
+        if let Some(b) = &start {
+            // Created on its own, and only if absent, so that it is known to be this attempt's.
+            let r = format!("refs/heads/{branch}");
+            git(&top, &["update-ref", &r, b, ""], None)?;
+            attempt.new_branch = Some(b.clone());
         }
-    };
+        git(&top, &["worktree", "add", pstr, &branch], None)?;
+        #[cfg(test)]
+        faulted(Fault::AddStopped)?;
+        attempt.added = true;
+        let b = match &start {
+            Some(b) => b.clone(),
+            None => resolve(&top, &branch)?,
+        };
+        git(&top, &["update-ref", &attempt.base_ref, &b], None)?;
+        attempt.new_base = Some(b.clone());
+        Ok(b)
+    })();
+    let baseline = made.map_err(|e| attempt.undo(c.name, e))?;
     let prov = json!({"name": c.name, "path": path, "branch": branch, "existing_branch": exists,
         "base": c.base, "baseline": baseline, "group": c.group.map(|g| clean_text(g, 48)),
         "by": c.by.map(|b| clean_text(b, 48)), "created_ms": crate::platform::now_ms()});
-    crate::private::write_durable(&pf, prov.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    let written =
+        crate::private::write_durable(&pf, prov.to_string().as_bytes()).map_err(|e| e.to_string());
+    #[cfg(test)]
+    let written = written.and(faulted(Fault::FinalRecord));
+    written.map_err(|e| attempt.undo(c.name, e))?;
+    // This checkout is now what is at `path`: other records naming it are stale.
+    for (other, v) in records(&common) {
+        if other != pf
+            && v["path"]
+                .as_str()
+                .is_some_and(|p| same_place(Path::new(p), &path))
+        {
+            let _ = std::fs::remove_file(other);
+        }
+    }
     Ok(Made {
         name: c.name.into(),
         path,
@@ -443,6 +644,7 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
     }
     let top = top_of(repo, &[])?;
     let common = common_dir(&top)?;
+    let _lock = lock_records(&common)?;
     let prov = read_prov(&common, name);
     let path = prov
         .as_ref()
@@ -488,7 +690,9 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
         for other in listing.lines().filter_map(|l| l.strip_prefix("worktree ")) {
             let other = PathBuf::from(other);
             let other_c = std::fs::canonicalize(&other).unwrap_or(other);
-            if other_c != canon && other_c.starts_with(&canon) {
+            // A registration whose folder is gone has nothing left to lose.
+            let there = other_c.try_exists().unwrap_or(true);
+            if there && other_c != canon && other_c.starts_with(&canon) {
                 return Err(format!(
                     "nested_worktree: {} contains another worktree ({}); remove the inner one first",
                     path.display(),
@@ -526,6 +730,10 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
     let mut args = vec!["worktree", "remove"];
     if force {
         args.push("--force");
+        // What a stopped create left is still locked by git, which takes a second `--force`.
+        if prov.as_ref().is_some_and(|p| p["incomplete"] == true) {
+            args.push("--force");
+        }
     }
     args.push(pstr);
     git(&top, &args, None)?;
@@ -745,24 +953,62 @@ fn parent_prefixes(rel: &str) -> Vec<String> {
     (1..parts.len()).map(|i| parts[..i].join("/")).collect()
 }
 
+/// Which of `paths` git ignores, asked in batches and narrowed down only where one is. A path
+/// git cannot judge (below a link) is not ignored itself; its parents are asked about on their
+/// own. Any other failure is returned.
+fn ignored_among<'a>(root: &Path, paths: &[&'a str]) -> R<std::collections::HashSet<&'a str>> {
+    let mut found = std::collections::HashSet::new();
+    let mut todo: Vec<&[&'a str]> = paths.chunks(500).collect();
+    while let Some(batch) = todo.pop() {
+        // `./` keeps a name that starts with `:` from reading as pathspec syntax.
+        let named: Vec<String> = batch.iter().map(|p| format!("./{p}")).collect();
+        // By the ignore rules alone, tracked or not.
+        let mut args = vec!["check-ignore", "--no-index", "--"];
+        args.extend(named.iter().map(String::as_str));
+        match git(root, &args, None) {
+            // Exit 1, with nothing to say: none of them is ignored.
+            Err(e) if e.is_empty() => {}
+            _ if batch.len() > 1 => {
+                let (a, b) = batch.split_at(batch.len() / 2);
+                todo.extend([a, b]);
+            }
+            Ok(_) => found.extend(batch.first().copied()),
+            Err(e) if e.contains("beyond a symbolic link") => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(found)
+}
+
 /// Of the files a restore would write, those whose write would overwrite or destroy an ignored
 /// file that exists now: the path itself exists (file or directory) and is ignored, or a parent
-/// component exists as an ignored non-directory that creating the write's directory would replace.
-fn excluded_write_conflicts(root: &Path, write: &[String]) -> Vec<String> {
-    let ignored =
-        |rel: &str| git(root, &["check-ignore", "-q", "--no-index", "--", rel], None).is_ok();
-    write
+/// component exists as an ignored non-directory that creating the write's directory would
+/// replace.
+fn excluded_write_conflicts(root: &Path, write: &[String]) -> R<Vec<String>> {
+    let there = |rel: &str| std::fs::symlink_metadata(root.join(rel));
+    let mut asked: std::collections::BTreeSet<String> = Default::default();
+    for f in write {
+        if there(f).is_ok() {
+            asked.insert(f.clone());
+        }
+        asked.extend(
+            parent_prefixes(f)
+                .into_iter()
+                .filter(|p| there(p).is_ok_and(|m| !m.is_dir())),
+        );
+    }
+    let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+    let ignored = ignored_among(root, &asked)?;
+    Ok(write
         .iter()
         .filter(|f| {
-            if std::fs::symlink_metadata(root.join(f)).is_ok() && ignored(f) {
-                return true;
-            }
-            parent_prefixes(f).iter().any(|p| {
-                std::fs::symlink_metadata(root.join(p)).is_ok_and(|m| !m.is_dir()) && ignored(p)
-            })
+            ignored.contains(f.as_str())
+                || parent_prefixes(f)
+                    .iter()
+                    .any(|p| ignored.contains(p.as_str()))
         })
         .cloned()
-        .collect()
+        .collect())
 }
 
 /// What restoring `id` would do, without doing it: files written, files removed, and ignored
@@ -771,7 +1017,8 @@ pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
     let root = crate::vcs::root_of(path).map_err(|e| e.to_string())?;
     let target = cp_commit(&root, id)?;
     crate::vcs::check_same_root(&root, &target).map_err(|e| e.to_string())?;
-    let target_tree = git(&root, &["rev-parse", &format!("{target}^{{tree}}")], None)?;
+    // The checkpoint's tree, with the entries this checkout leaves out kept as they are now.
+    let target_tree = crate::vcs::restored_tree(&root, &target)?;
     let current = snapshot_tree(&root)?;
     // `-z`: NUL-separated records with paths left unquoted, so a non-ASCII name is the same text
     // that exists on disk and the ignored-file check below actually matches it (quoted names
@@ -790,24 +1037,16 @@ pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
     )?;
     let mut fields = out.split('\0').filter(|s| !s.is_empty());
     let (mut write, mut remove) = (vec![], vec![]);
-    let mut rows = 0usize;
+    // Every path is examined, however many: a restore is never decided from a prefix.
     while let Some(status) = fields.next() {
         let Some(f) = fields.next() else { break };
-        rows += 1;
-        // Fail closed rather than examine only a prefix: a restore decided from a truncated list
-        // could overwrite or delete ignored files it never looked at.
-        if rows > MAX_FILES {
-            return Err(format!(
-                "too_many_changes: more than {MAX_FILES} files differ from checkpoint {id}; refusing to preview or restore without a full accounting"
-            ));
-        }
         if status.starts_with('D') {
             remove.push(f.to_string());
         } else {
             write.push(f.to_string());
         }
     }
-    let excluded_conflicts = excluded_write_conflicts(&root, &write);
+    let excluded_conflicts = excluded_write_conflicts(&root, &write)?;
     Ok(Preview {
         target_tree,
         write,
@@ -848,6 +1087,10 @@ pub fn restore_checked(
         failed,
     ))
 }
+
+#[cfg(test)]
+#[path = "worktree/create_tests.rs"]
+mod create_tests;
 
 #[cfg(test)]
 mod tests {

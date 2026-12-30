@@ -308,6 +308,30 @@ pub(crate) fn argv(_pid: u32) -> Option<Vec<String>> {
     None
 }
 
+/// When `pid` started, in the system's own units, to tell a process from a later one that was
+/// given the same id. `None` when it is gone or this system cannot say.
+#[cfg(target_os = "linux")]
+pub(crate) fn start_stamp(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, fields) = stat.rsplit_once(") ")?;
+    // The 22nd field of the line; the first one after the command name is the 3rd.
+    fields.split_whitespace().nth(19)?.parse().ok()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn start_stamp(pid: u32) -> Option<u64> {
+    let info = process_info::<{ size_of::<libc::proc_bsdinfo>() }>(pid, libc::PROC_PIDTBSDINFO)?;
+    let field = |at: usize| Some(u64::from_ne_bytes(info[at..at + 8].try_into().ok()?));
+    let secs = field(offset_of!(libc::proc_bsdinfo, pbi_start_tvsec))?;
+    let micros = field(offset_of!(libc::proc_bsdinfo, pbi_start_tvusec))?;
+    secs.checked_mul(1_000_000)?.checked_add(micros)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn start_stamp(_pid: u32) -> Option<u64> {
+    None
+}
+
 /// The terminal-session id of `pid`, from the system (no process started). `None` for a
 /// process that is gone or cannot be asked.
 pub(crate) fn session_of(pid: i32) -> Option<i32> {

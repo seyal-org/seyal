@@ -652,24 +652,23 @@ impl Runtime {
                 .and_then(|t| t.focus.clone());
             (ws.map(|w| w.id.clone()), focus)
         };
-        // The pane/tab/workspace creation is the kube action's own mechanism, not something the
-        // caller chose: the caller was already authorized for this kube action on its context at
-        // the gate. A context-limited grant or an approved call names no panes, so these
-        // pane-targeted nested calls would otherwise fail the target gate; run them as the runtime,
-        // exactly like pane.new and remote.open_session do for their spawn steps. The grant is kept
-        // attributed, so the session this opens is the grant's and ends when the grant is revoked.
-        crate::access::as_embedding_keeping_grant(|| match (focus, tab) {
+        // Making the pane is the kube action's own step: the caller was authorized for the
+        // context at the gate. It is still the caller's call, so its action list and grant hold.
+        let step = |method: &'static str, a: Value| {
+            crate::access::with_context_step(method, || self.call(method, a))
+        };
+        match (focus, tab) {
             (Some(pane), false) => {
                 let mut a = json!({"pane": pane, "dir": dir, "env": env});
                 if let Some(argv) = argv {
                     a["argv"] = json!(argv);
                 }
-                self.call("pane.split", a)
+                step("pane.split", a)
             }
             _ => {
                 let workspace = match workspace {
                     Some(w) => w,
-                    None => self.call("workspace.create", json!({"name": "main"}))?["workspace"]
+                    None => step("workspace.create", json!({"name": "main"}))?["workspace"]
                         .as_str()
                         .unwrap_or_default()
                         .to_owned(),
@@ -678,16 +677,17 @@ impl Runtime {
                 if let Some(argv) = argv {
                     a["argv"] = json!(argv);
                 }
-                self.call("tab.create", a)
+                step("tab.create", a)
             }
-        })
+        }
     }
 
-    /// Focuses a pane as a step of a kube action already authorized on its context: the caller may
-    /// be limited to a context (and so unable to address a pane directly), so this runs as the
-    /// runtime, like the pane-creation steps of [`Runtime::kube_spawn`].
+    /// Focuses a pane as a step of a kube action, under the same rule as making it
+    /// ([`crate::access::with_context_step`]).
     pub(crate) fn kube_focus(self: &Arc<Self>, pane: &str) -> CallResult {
-        crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": pane})))
+        crate::access::with_context_step("pane.focus", || {
+            self.call("pane.focus", json!({"pane": pane}))
+        })
     }
 }
 

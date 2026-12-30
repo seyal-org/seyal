@@ -98,6 +98,7 @@ vcs work
 vcs_api.rs work
 worktree_repos.rs work
 gitsafe.rs work
+gitsafe work
 gitsafe_tests.rs work
 # security: callers, scopes, approvals, secrets
 security security
@@ -124,6 +125,7 @@ remote remote
 browser.rs remote
 # kernel: action registry, dispatch, contract
 runtime/mod.rs kernel
+runtime/cwd_save.rs kernel
 runtime/call.rs kernel
 runtime/actions.rs kernel
 runtime/families.rs kernel

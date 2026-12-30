@@ -6,6 +6,7 @@ use super::ssh::Fail;
 use crate::remote::Output;
 use crate::remote::hosts::Conn;
 use crate::remote::hosts::dur;
+use crate::remote::hosts::exit_master;
 use crate::remote::hosts::fail_err;
 use crate::remote::ssh::Transport;
 use crate::remote::{copy, ports, profile, ssh, version};
@@ -137,7 +138,10 @@ impl Runtime {
                         format!("label {} is already used", prof.label),
                     ));
                 }
-                h.next += 1;
+                h.next = h
+                    .next
+                    .checked_add(1)
+                    .ok_or_else(|| err("invalid_state", "no host id is left to give"))?;
                 prof.id = format!("h{}", h.next);
                 h.profiles.push(prof.clone());
                 self.rx().save_hosts(&h);
@@ -152,12 +156,20 @@ impl Runtime {
                 Ok(v)
             }
             "host.edit" => {
-                let old = self.host(need(&p, "host_id")?)?;
-                let mut new = old.clone();
-                profile::patch(&mut new, &p).map_err(|e| err("invalid_params", e))?;
-                reject_grant_host_reconfig(&old, &new)?;
-                {
+                let id = need(&p, "host_id")?;
+                // Read, patched, checked and written under one lock: a check against an earlier
+                // copy would let a whole-profile write put back what someone else just changed.
+                let (old, new) = {
                     let mut h = self.rx().edit_hosts()?;
+                    let at = h
+                        .profiles
+                        .iter()
+                        .position(|x| x.id == id)
+                        .ok_or_else(|| err("not_found", format!("no host {id}")))?;
+                    let old = h.profiles[at].clone();
+                    let mut new = old.clone();
+                    profile::patch(&mut new, &p).map_err(|e| err("invalid_params", e))?;
+                    reject_grant_host_reconfig(&old, &new)?;
                     if h.profiles
                         .iter()
                         .any(|x| x.label == new.label && x.id != new.id)
@@ -167,23 +179,29 @@ impl Runtime {
                             format!("label {} is already used", new.label),
                         ));
                     }
-                    if let Some(x) = h.profiles.iter_mut().find(|x| x.id == new.id) {
-                        *x = new.clone();
-                    }
+                    h.profiles[at] = new.clone();
                     self.rx().save_hosts(&h);
-                }
+                    (old, new)
+                };
                 // A changed connection identity must drop the old machine's ssh master, whose
                 // control socket is named by the host id: left in place, the repointed profile
                 // would reuse it and run on the PREVIOUS machine. This includes the `failed` state
                 // (e.g. after a drop), which can still have a lingering master; only `down` never
-                // has one.
-                let dropped = profile::connection_changed(&old, &new)
-                    && matches!(
-                        self.rx().hosts.locked().conns.get(&old.id),
-                        Some(Conn::Up(_) | Conn::Failed { .. })
-                    );
+                // has one. A failed state stays, with its block on retries, unless the edit
+                // changes how the host is reached or signed in to.
+                let changed = profile::connection_changed(&old, &new);
+                let (dropped, close_only) = match self.rx().hosts.locked().conns.get(&old.id) {
+                    Some(Conn::Up(_)) => (changed, false),
+                    Some(Conn::Failed { .. }) => {
+                        let target = profile::target_changed(&old, &new);
+                        (target, changed && !target)
+                    }
+                    _ => (false, false),
+                };
                 if dropped {
                     self.disconnect(&old);
+                } else if close_only {
+                    self.close_master(&old);
                 }
                 let mut v = self.host_view(&new);
                 v["disconnected_for_edit"] = json!(dropped);
@@ -275,17 +293,11 @@ impl Runtime {
             }
             "host.status" => {
                 let prof = self.host(need(&p, "host_id")?)?;
-                let was_up = matches!(
-                    self.rx().hosts.locked().conns.get(&prof.id),
-                    Some(Conn::Up(_))
-                );
-                if prof.managed_control && was_up && !self.master_alive(&prof) {
-                    // The connection died under us: forwards are gone with it; close our records.
-                    self.drop_forwards(&prof.id, None);
+                if prof.managed_control {
                     // A connection that was up and is gone is a lost transport, not a clean
                     // disconnect: it stays a typed failure (`connection_dropped`) until the
                     // person reconnects, so a client cannot show it as merely saved.
-                    self.note_fail(&prof.id, Fail::Dropped, "the managed connection ended");
+                    self.drop_if_gone(&prof);
                 }
                 Ok(self.host_view(&prof))
             }
@@ -320,12 +332,17 @@ impl Runtime {
             "forward.rule_add"
             | "forward.rule_edit"
             | "forward.rule_remove"
-            | "forward.rule_list" => self.forward_rules_call(m, p),
+            | "forward.rule_list" => {
+                if m == "forward.rule_list" {
+                    self.reconcile_for_read(p["host_id"].as_str());
+                }
+                self.forward_rules_call(m, p)
+            }
             "forward.socket" => self.forward_socket(&p),
             "forward.list" => {
                 // Drop records of forwards whose managed connection has since ended (an idle
                 // timeout or an unobserved drop), so the listing matches what is really open.
-                self.reconcile_forwards(p["host_id"].as_str());
+                self.reconcile_for_read(p["host_id"].as_str());
                 let f = self.rx().fwd.locked();
                 let want = p["host_id"].as_str();
                 let mut out: Vec<Value> = f
@@ -867,6 +884,37 @@ impl Runtime {
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
+    }
+
+    /// Ends what the host's control connection carries, leaving its recorded state as it is.
+    fn close_master(&self, p: &Profile) {
+        self.drop_forwards(&p.id, Some(p));
+        if let Ok(Some(c)) = self.rx().ctl_path(p) {
+            let _ = exit_master(p, &c);
+            let _ = std::fs::remove_file(c);
+        }
+    }
+
+    /// The control check behind both forward reads: every host with forwards at once, so hosts
+    /// that do not answer delay the reply by one check's bound and not by one each.
+    fn reconcile_for_read(&self, want: Option<&str>) {
+        let Some(s) = self.rx_if_started() else {
+            return;
+        };
+        let ids: std::collections::BTreeSet<String> = s
+            .fwd
+            .locked()
+            .items
+            .iter()
+            .filter(|x| want.is_none_or(|w| x.host_id == w))
+            .map(|x| x.host_id.clone())
+            .collect();
+        std::thread::scope(|scope| {
+            for id in &ids {
+                // census: host.status
+                scope.spawn(move || self.reconcile_forwards(Some(id)));
+            }
+        });
     }
 
     fn remote_open_session(self: &Arc<Self>, p: Value) -> CallResult {

@@ -6,9 +6,9 @@ use super::ssh::Fail;
 use super::ssh::SshTransport;
 use crate::proto::ErrorBody;
 use crate::remote::Output;
+use crate::remote::host_calls::ssh_failure;
 use crate::remote::hosts::Conn;
 use crate::remote::hosts::exit_master;
-use crate::remote::hosts::fail_err;
 use crate::remote::ssh::{self, Transport};
 use crate::runtime::Runtime;
 use crate::runtime::err;
@@ -18,6 +18,10 @@ use serde_json::json;
 use std::process::Stdio;
 use std::time::Duration;
 use std::time::Instant;
+
+/// How long a read action waits for the local control master to answer: it replies at once when
+/// it can, and no answer changes nothing.
+const READ_CHECK: Duration = Duration::from_secs(2);
 
 impl Runtime {
     pub(crate) fn host(&self, id: &str) -> Result<Profile, ErrorBody> {
@@ -56,7 +60,24 @@ impl Runtime {
 
     /// Records an ssh failure on the host: auth failures stop further automatic attempts.
     pub(crate) fn note_fail(&self, id: &str, f: Fail, msg: &str) {
+        self.record_fail(id, f, msg, None);
+    }
+
+    /// `note_fail`; with `checked`, only while the host is still on the connection made at that
+    /// time, checked and applied in one step. Returns when it was applied.
+    fn record_fail(
+        &self,
+        id: &str,
+        f: Fail,
+        msg: &str,
+        checked: Option<Instant>,
+    ) -> Option<Instant> {
         let mut h = self.rx().hosts.locked();
+        if checked.is_some() && !matches!(h.conns.get(id), Some(Conn::Up(t)) if Some(*t) == checked)
+        {
+            return None;
+        }
+        let applied = Instant::now();
         // The same failure again is no news: a check may be repeated without announcing it twice.
         let (attempts, known) = match h.conns.get(id) {
             Some(Conn::Failed { attempts, fail, .. }) => (attempts + 1, *fail == f),
@@ -71,10 +92,10 @@ impl Runtime {
             },
         );
         drop(h);
-        if known {
-            return;
+        if !known {
+            self.emit("host.state", json!({"host_id": id, "state": Self::state_name(&Conn::Failed{fail:f,message:String::new(),attempts})}));
         }
-        self.emit("host.state", json!({"host_id": id, "state": Self::state_name(&Conn::Failed{fail:f,message:String::new(),attempts})}));
+        Some(applied)
     }
 
     pub(crate) fn state_name(c: &Conn) -> &'static str {
@@ -180,14 +201,17 @@ impl Runtime {
         // census: helper (its callers carry the action)
         let t = self.transport(p, to.as_secs())?;
         match t.run(cmd, input, to) {
-            // ssh's own failure is exit 255 with nothing on stdout; a remote command that itself
-            // exits 255 prints its output and is passed through (like `settle_ssh`), so its output
-            // is not dropped and the host is not blocked as if ssh had failed.
-            Ok(o) if o.status == Some(255) && o.stdout.is_empty() => {
-                let f = ssh::classify(&o.stderr);
+            // 255 is never taken as the command's own result, also after partial output: ssh
+            // uses it for a lost link too, so a keyed request must not be recorded as done.
+            Ok(o) if o.status == Some(255) => {
+                let (f, e) = ssh_failure(&o);
                 self.note_fail(&p.id, f, &o.stderr);
-                Err(fail_err(f, &o.stderr))
+                Err(e)
             }
+            Ok(o) if o.status.is_none() => Err(err(
+                "timeout",
+                "the command was killed or passed the output limit; it may still be running remotely",
+            )),
             Ok(o) => {
                 self.touch_host(&p.id);
                 Ok(o)
@@ -201,13 +225,20 @@ impl Runtime {
     }
 
     pub(crate) fn master_alive(&self, p: &Profile) -> bool {
-        let Ok(Some(c)) = self.rx().ctl_path(p) else {
-            return false;
+        self.master_state(p, Duration::from_secs(8)) == Some(true)
+    }
+
+    /// What `ssh -O check` says about the managed connection; `None` when it gave no answer
+    /// (timed out or could not run), which says nothing about the connection.
+    fn master_state(&self, p: &Profile, bound: Duration) -> Option<bool> {
+        let Some(c) = self.rx().ctl_path(p).ok()? else {
+            return Some(false);
         };
         // census: host.connect, host.status
         let mut cmd = crate::childenv::command(ssh::program());
         cmd.args(ssh::argv(p, Some(&c), 5, &["-O", "check"]));
-        matches!(crate::remote::run(cmd, None, Duration::from_secs(8)), Ok(o) if o.status == Some(0))
+        let out = crate::remote::run(cmd, None, bound).ok()?;
+        out.status.map(|code| code == 0)
     }
 
     pub(crate) fn start_master(&self, p: &Profile, to: Duration) -> Result<(), (Fail, String)> {
@@ -338,19 +369,45 @@ impl Runtime {
             if !prof.managed_control {
                 continue;
             }
-            let up = matches!(self.rx().hosts.locked().conns.get(&id), Some(Conn::Up(_)));
-            if up && !self.master_alive(&prof) {
-                // The connection is gone; its forwards went with it (no remote cancel needed).
-                self.drop_forwards(&id, None);
-                self.note_fail(&id, Fail::Dropped, "the managed connection ended");
-            }
+            self.drop_if_gone(&prof);
+        }
+    }
+
+    /// Checks a managed connection that is marked up. When ssh answers that it is gone, the host
+    /// is marked `connection_dropped` and the forwards it carried are dropped (they went with it,
+    /// so nothing is cancelled). The answer applies only to the connection that was checked: a
+    /// reconnect during the check is left alone, and no answer changes nothing.
+    pub(crate) fn drop_if_gone(&self, p: &Profile) {
+        let since = match self.rx().hosts.locked().conns.get(&p.id) {
+            Some(Conn::Up(t)) => *t,
+            _ => return,
+        };
+        if self.master_state(p, READ_CHECK) != Some(false) {
+            return;
+        }
+        let why = "the managed connection ended";
+        if let Some(at) = self.record_fail(&p.id, Fail::Dropped, why, Some(since)) {
+            // Only those that existed then: a later reconnect's forwards are its own.
+            self.drop_forwards_where(&p.id, None, |x| x.created <= at);
         }
     }
 
     pub(crate) fn drop_forwards(&self, host_id: &str, p: Option<&Profile>) {
+        self.drop_forwards_where(host_id, p, |_| true);
+    }
+
+    fn drop_forwards_where(
+        &self,
+        host_id: &str,
+        p: Option<&Profile>,
+        which: impl Fn(&Fwd) -> bool,
+    ) {
         let gone: Vec<Fwd> = {
             let mut f = self.rx().fwd.locked();
-            let (g, keep): (Vec<_>, Vec<_>) = f.items.drain(..).partition(|x| x.host_id == host_id);
+            let (g, keep): (Vec<_>, Vec<_>) = f
+                .items
+                .drain(..)
+                .partition(|x| x.host_id == host_id && which(x));
             f.items = keep;
             g
         };

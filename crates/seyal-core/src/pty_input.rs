@@ -42,16 +42,19 @@ impl InputGauge {
 
 impl Write for InputQueue {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        // Counted before it is queued: the writer may take it, and count it off, at once.
+        self.1.pending.fetch_add(1, Ordering::Relaxed);
         match self.0.try_send(buf.to_vec()) {
-            Ok(()) => {
-                self.1.pending.fetch_add(1, Ordering::Relaxed);
-                Ok(buf.len())
-            }
+            Ok(()) => Ok(buf.len()),
             Err(mpsc::TrySendError::Full(_)) => {
+                self.1.pending.fetch_sub(1, Ordering::Relaxed);
                 self.1.dropped.fetch_add(1, Ordering::Relaxed);
                 Err(std::io::ErrorKind::WouldBlock.into())
             }
-            Err(mpsc::TrySendError::Disconnected(_)) => Err(std::io::ErrorKind::BrokenPipe.into()),
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                self.1.pending.fetch_sub(1, Ordering::Relaxed);
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
         }
     }
 
@@ -120,5 +123,31 @@ mod tests {
         assert_eq!(gauge.dropped(), refused);
         assert!(!gauge.has_room(1));
         drop(release);
+    }
+
+    /// The writer may take a chunk the moment it is queued: the count is never below zero, which
+    /// would read as an overflow.
+    #[test]
+    fn the_queue_count_never_drops_below_zero_while_the_writer_races() {
+        let (mut queue, writer, gauge) = spawn_input_writer(Box::new(std::io::sink())).unwrap();
+        let watched = Arc::clone(&gauge);
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = Arc::clone(&done);
+        let watcher = thread::spawn(move || {
+            let mut most = 0;
+            while !stop.load(Ordering::Relaxed) {
+                most = most.max(watched.pending.load(Ordering::SeqCst));
+            }
+            most
+        });
+        for _ in 0..200_000 {
+            let _ = queue.write(b"x");
+        }
+        done.store(true, Ordering::Relaxed);
+        let most = watcher.join().unwrap();
+        drop(queue);
+        writer.join().unwrap();
+        assert!(most <= INPUT_QUEUE + 2, "count wrapped: {most}");
+        assert_eq!(gauge.pending.load(Ordering::SeqCst), 0);
     }
 }

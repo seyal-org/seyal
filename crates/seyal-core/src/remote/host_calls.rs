@@ -7,6 +7,7 @@ use crate::remote::Output;
 use crate::remote::hosts::Op;
 use crate::remote::hosts::dur;
 use crate::remote::quote;
+use crate::remote::ssh::Fail;
 use crate::remote::version;
 use crate::runtime::CallResult;
 use crate::runtime::Runtime;
@@ -133,10 +134,35 @@ pub(crate) fn narrow(c: &mut crate::client::Client, limits: &Value) -> Result<()
     Ok(())
 }
 
+/// Most of the received output quoted in the error for a run that ended in 255.
+const PARTIAL_MAX: usize = 1000;
+
+/// A run that ended in 255: its class and the error to answer. Output received means the session
+/// had started, so whatever stderr says, this is a dropped link and not a refused login or an
+/// unreachable host (which would block the host or free the key). The message quotes the start of
+/// that output, masked and bounded.
+pub(crate) fn ssh_failure(o: &Output) -> (Fail, ErrorBody) {
+    let mut f = super::ssh::classify(&o.stderr);
+    let started = !o.stdout.is_empty();
+    if started && matches!(f, Fail::Auth | Fail::HostKey | Fail::Network) {
+        f = Fail::Dropped;
+    }
+    let mut e = super::hosts::fail_err(f, &o.stderr);
+    if started {
+        let seen = crate::redact::redact(&String::from_utf8_lossy(&o.stdout));
+        e.message
+            .push_str("\nOutput received before it ended (may be incomplete):\n");
+        e.message
+            .push_str(&crate::redact::sanitize_text(&seen, PARTIAL_MAX, true));
+    }
+    (f, e)
+}
+
 /// What an ssh run of a state-changing request tells about its key. A spawn failure sent nothing;
-/// a timeout or a cancelled run may have run it; ssh's own exit 255 is classified (authentication,
-/// host key and unreachable host sent nothing; anything else may have). A remote command that
-/// itself exits 255 is told apart by its output: ssh's own failure prints nothing to stdout.
+/// a timeout or a cancelled or killed run may have run it; exit 255 is classified by
+/// [`ssh_failure`] (authentication, host key and unreachable host sent nothing; anything else,
+/// and any run that printed output, may have run). A remote command that itself exits 255 cannot
+/// be told from that, so its outcome is uncertain too.
 pub(crate) fn settle_ssh(res: Result<Output, String>) -> Result<Output, KeyedErr> {
     let o = match res {
         Ok(o) => o,
@@ -150,9 +176,8 @@ pub(crate) fn settle_ssh(res: Result<Output, String>) -> Result<Output, KeyedErr
             "timeout",
             "the command timed out or was killed; it may still be running remotely",
         ))),
-        Some(255) if o.stdout.is_empty() => {
-            let f = super::ssh::classify(&o.stderr);
-            let e = super::hosts::fail_err(f, &o.stderr);
+        Some(255) => {
+            let (_, e) = ssh_failure(&o);
             Err(if nothing_sent(&e.code) {
                 KeyedErr::Forget(e)
             } else {

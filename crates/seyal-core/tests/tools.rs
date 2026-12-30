@@ -504,3 +504,47 @@ fn the_capability_registry_describes_every_action_from_the_registry_and_observed
         "invalid_params"
     );
 }
+
+#[test]
+fn an_mcp_read_that_times_out_is_a_plain_timeout() {
+    // A tool declared read changes nothing, so nothing about its effect is unknown.
+    let d = dir("mcpreadtimeout");
+    let srv = script(&d, "hangcall", FAKE_MCP_HANG_CALL);
+    let r = rt();
+    ok(
+        &r,
+        "tool.register",
+        json!({"name":"q","kind":"mcp","argv":[srv],"allow":["echo"],"effect":"read","timeout_ms":1500}),
+    );
+    let e = r
+        .call(
+            "tool.call",
+            json!({"name":"q","tool":"echo","args":{"text":"hi"}}),
+        )
+        .expect_err("a call with no reply must fail");
+    assert_eq!(e.code, "timeout", "{}", e.message);
+    let _ = common::remove_own(&d);
+}
+
+#[test]
+fn a_result_keeps_ordinary_data_and_hides_secrets_in_text_and_parsed() {
+    let d = dir("clitypes");
+    let js = script(
+        &d,
+        "js",
+        "echo '{\"password\":\"hunter2\",\"next_page_token\":\"p2\",\"token_count\":42}'",
+    );
+    let r = rt();
+    ok(
+        &r,
+        "tool.register",
+        json!({"name":"p","kind":"cli","argv":[js],"output":"json","effect":"read","timeout_ms":20_000}),
+    );
+    let v = ok(&r, "tool.call", json!({"name":"p"}));
+    assert_eq!(
+        v["parsed"],
+        json!({"password":"[redacted]","next_page_token":"p2","token_count":42})
+    );
+    assert!(!v.to_string().contains("hunter2"), "{v}");
+    let _ = common::remove_own(&d);
+}

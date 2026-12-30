@@ -433,6 +433,27 @@ impl crate::runtime::Runtime {
         Ok(())
     }
 
+    /// The label of the saved host `id` itself: its own, else its group's.
+    fn saved_environment(&self, id: &str) -> Option<String> {
+        let prof = self.host(id).ok()?;
+        for_host(
+            &self.labels(),
+            prof.environment.as_deref(),
+            prof.group.as_deref(),
+        )
+    }
+
+    /// The label that decides for a command on the saved host `id`: a protected one of any saved
+    /// host for that machine, as for a typed destination, else its own.
+    fn machine_environment(&self, id: &str) -> Option<String> {
+        let prof = self.host(id).ok()?;
+        [super::ssh::destination(&prof), prof.host]
+            .iter()
+            .filter_map(|d| self.destination_environment(d))
+            .find(|name| self.label_protected(name))
+            .or_else(|| self.saved_environment(id))
+    }
+
     /// The protected-target check of one call, after the gate (`Runtime::call`): input to a
     /// protected pane and commands on a protected host need a grant that includes them.
     pub(crate) fn protected_gate(
@@ -460,15 +481,14 @@ impl crate::runtime::Runtime {
             };
         }
         let label = if HOST_COMMANDS.contains(&method) {
-            p["host_id"].as_str().and_then(|id| {
-                let h = self.rx().hosts.locked();
-                let prof = h.profiles.iter().find(|x| x.id == id)?;
-                for_host(
-                    &self.labels(),
-                    prof.environment.as_deref(),
-                    prof.group.as_deref(),
-                )
-            })
+            p["host_id"]
+                .as_str()
+                .and_then(|id| self.machine_environment(id))
+        } else if method == "host.remove" {
+            // The protected entry itself: removing another one opens nothing.
+            p["host_id"]
+                .as_str()
+                .and_then(|id| self.saved_environment(id))
         } else if CONTEXT_COMMANDS.contains(&method) {
             p["context"]
                 .as_str()

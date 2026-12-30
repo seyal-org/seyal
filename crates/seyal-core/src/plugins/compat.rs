@@ -650,21 +650,11 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     .argv
                     .clone()
             };
-            // Drop the copies of panes that have closed, then run the reviewed bytes from a fresh
-            // private copy (like every other plugin run path), never the live directory. The copy
-            // lives as long as the pane and is reaped when the pane is gone. Refuses on integrity
-            // failure, so a plugin whose files changed since review cannot run here.
-            let live: Vec<String> = rt
-                .model
-                .locked()
-                .panes
-                .iter()
-                .map(|p| p.id.clone())
-                .collect();
-            rt.px()
-                .host
-                .reap_pane_copies(|p| live.iter().any(|x| x == p));
-            let (copy_root, argv) = rt
+            // Run the reviewed bytes from a fresh private copy (like every other plugin run path),
+            // never the live directory. The new session owns the copy; dropped before that (a
+            // refusal, a failed spawn) it is removed. Refuses on integrity failure, so a plugin
+            // whose files changed since review cannot run here.
+            let (copy, argv) = rt
                 .px()
                 .host
                 .stage_pane_copy(plugin, &argv)
@@ -722,26 +712,12 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     }
                 })
             })();
-            let r = match spawn {
-                Ok(r) => r,
-                // Nothing opened: the private copy (if any) is not needed and is removed at once.
-                Err(e) => {
-                    if let Some(root) = &copy_root {
-                        let _ = std::fs::remove_dir_all(root);
-                    }
-                    return Err(e);
-                }
-            };
-            // A linked plugin's copy must outlive this call: the pane's process runs from it. Tie
-            // it to the new pane so it is reaped when that pane closes; if no pane id came back,
-            // drop it now. An inline plugin has no copy (it runs its approved argv directly).
-            if let Some(root) = copy_root {
-                match r["pane"].as_str() {
-                    Some(new_pane) => rt.px().host.keep_pane_copy(new_pane, root),
-                    None => {
-                        let _ = std::fs::remove_dir_all(&root);
-                    }
-                }
+            let r = spawn?;
+            // A session that has already ended keeps nothing: the copy is removed here.
+            if let Some(copy) = copy
+                && let Some(s) = r["session"].as_str().and_then(|id| rt.session(id))
+            {
+                copy.hand_to(&s);
             }
             // A plugin pane never takes the focus of a person who may be typing elsewhere.
             if let Some(h) = &held {

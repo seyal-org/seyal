@@ -7,8 +7,22 @@ if [[ -n $_seyal_uzd ]]; then ZDOTDIR=$_seyal_uzd; else unset ZDOTDIR; fi
 # there still wins), and move any history already written so nothing is lost.
 if [[ ${HISTFILE-} == "$_seyal_priv/"* ]]; then
   _seyal_hist=${ZDOTDIR:-$HOME}/.zsh_history
-  if [[ $HISTFILE != "$_seyal_hist" && -f $HISTFILE && ! -e $_seyal_hist ]]; then
-    command mv -- "$HISTFILE" "$_seyal_hist" 2>/dev/null
+  if [[ $HISTFILE != "$_seyal_hist" && -f $HISTFILE && ! -e $_seyal_hist && ! -L $_seyal_hist ]]; then
+    # Never replaces a file, even one created just now: `ln` and a no-clobber redirection both
+    # refuse an existing destination. The old file only goes once the destination holds it.
+    if [[ ! -L $HISTFILE ]] && command ln -- "$HISTFILE" "$_seyal_hist" 2>/dev/null; then
+      [[ $HISTFILE -ef $_seyal_hist ]] && command rm -f -- "$HISTFILE"
+    else
+      # No hard link (another file system, or HISTFILE is a link): copy, keep the old one.
+      # The copy is completed beside the destination first, so the destination is never partial,
+      # and only a file this shell created is removed.
+      ( emulate zsh; setopt no_clobber; umask 077
+        tmp=$_seyal_hist.seyal-$$
+        : >"$tmp" || exit
+        command cat -- "$HISTFILE" >>"$tmp" && command ln -- "$tmp" "$_seyal_hist" &&
+          [[ $tmp -ef $_seyal_hist ]] && command mv -f -- "$HISTFILE" "$HISTFILE.moved"
+        command rm -f -- "$tmp" ) 2>/dev/null
+    fi
   fi
   HISTFILE=$_seyal_hist
   unset _seyal_hist

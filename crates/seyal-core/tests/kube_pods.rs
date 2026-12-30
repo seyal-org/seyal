@@ -643,3 +643,250 @@ fn a_disposable_local_cluster_runs_the_shell_logs_and_forward_panes() {
     });
     let _ = common::remove_own(&dir);
 }
+
+/// The four actions that open a pane, on the context `dev`.
+fn pane_calls(tab: bool) -> [(&'static str, Value); 4] {
+    [
+        ("kube.open_pane", json!({"context": "dev", "tab": tab})),
+        (
+            "kube.exec_pane",
+            json!({"context": "dev", "pod": "web-0", "tab": tab}),
+        ),
+        (
+            "kube.logs_pane",
+            json!({"context": "dev", "pod": "web-0", "tab": tab}),
+        ),
+        (
+            "kube.port_forward",
+            json!({"context": "dev", "target": "web-0", "ports": [8080], "tab": tab}),
+        ),
+    ]
+}
+
+fn sessions(e: &Env) -> usize {
+    ok(&e.rt, "session.list", json!({}))
+        .as_array()
+        .unwrap()
+        .len()
+}
+
+fn started(e: &Env) -> usize {
+    pids(e, "exec").len() + pids(e, "logs").len() + pids(e, "port-forward").len()
+}
+
+fn connect(sock: &Path, admin: &mut Client, mut ask: Value) -> (Client, Value) {
+    if !ask["profile"].is_null() {
+        let preview = admin.call("token.issue", ask.clone()).unwrap();
+        ask["confirm"] = json!(true);
+        ask["digest"] = preview["digest"].clone();
+    }
+    let t = admin.call("token.issue", ask).unwrap();
+    let mut c = Client::connect(sock).unwrap();
+    c.call("core.auth", json!({"token": t["token"]})).unwrap();
+    (c, t)
+}
+
+fn dev_grant(extra: Value) -> Value {
+    let mut ask = json!({"label": "k", "kind": "agent", "subject": "k",
+        "scopes": ["read", "control"], "ttl_secs": 600, "kube_contexts": ["dev"]});
+    for (k, v) in extra.as_object().into_iter().flatten() {
+        ask[k] = v.clone();
+    }
+    ask
+}
+
+/// A grant whose action list leaves out pane creation stays refused when a pane action would
+/// create the pane for it: nothing is started, for every action and placement.
+#[test]
+fn a_grant_that_may_not_create_panes_gets_none_from_a_kube_action() {
+    for (name, with_pane) in [("noactions-pane", true), ("noactions-empty", false)] {
+        let e = env(name);
+        if with_pane {
+            ok(
+                &e.rt,
+                "pane.new",
+                json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+            );
+        }
+        let sock = start_daemon(&e);
+        let mut admin = Client::connect(&sock).unwrap();
+        let (mut agent, _) = connect(&sock, &mut admin, dev_grant(json!({"profile": "mcp"})));
+        let before = sessions(&e);
+        for tab in [false, true] {
+            for (m, p) in pane_calls(tab) {
+                let step = match (with_pane, tab) {
+                    (true, false) => "pane.split",
+                    (true, true) => "tab.create",
+                    (false, _) => "tab.create",
+                };
+                let got = agent.call(m, p).map_err(|e| e.to_string());
+                let want = format!("{step} is not among the actions this grant allows");
+                assert!(
+                    got.as_ref().is_err_and(|e| e.contains(&want)),
+                    "{name} {m} tab={tab}: {got:?}"
+                );
+            }
+        }
+        assert_eq!(sessions(&e), before);
+        assert_eq!(started(&e), 0, "{:?}", runs(&e));
+        let left = std::fs::read_dir(e.dir.join("state").join("kube"))
+            .map(|d| d.count())
+            .unwrap_or(0);
+        assert_eq!(left, 0, "no front file is left");
+        let _ = common::remove_own(&e.dir);
+    }
+}
+
+fn close_every_workspace(e: &Env) {
+    let listed = ok(&e.rt, "workspace.list", json!({}));
+    let all = listed
+        .as_array()
+        .or_else(|| listed["workspaces"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    for w in all {
+        let id = if w["id"].is_null() {
+            w["workspace"].clone()
+        } else {
+            w["id"].clone()
+        };
+        ok(
+            &e.rt,
+            "workspace.close",
+            json!({"workspace": id, "confirm": true}),
+        );
+    }
+}
+
+/// A grant limited only by context opens each pane in each placement, is refused other contexts,
+/// and once revoked can open nothing; the panes running a kube program for it end.
+#[test]
+fn a_context_limited_grant_opens_panes_on_its_context_until_revoked() {
+    for (name, with_pane, tab) in [
+        ("ctx-split", true, false),
+        ("ctx-tab", true, true),
+        ("ctx-empty", false, false),
+        ("ctx-workspace", false, false),
+    ] {
+        let e = env(name);
+        if name == "ctx-workspace" {
+            close_every_workspace(&e);
+        }
+        if with_pane {
+            ok(
+                &e.rt,
+                "pane.new",
+                json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+            );
+        }
+        let sock = start_daemon(&e);
+        let mut admin = Client::connect(&sock).unwrap();
+        let (mut agent, t) = connect(&sock, &mut admin, dev_grant(json!({})));
+        for (m, p) in pane_calls(tab) {
+            let made = agent
+                .call(m, p)
+                .unwrap_or_else(|e| panic!("{name} {m}: {e}"));
+            assert!(made["pane"].is_string(), "{made}");
+        }
+        wait_for("three programs", || started(&e) == 3);
+        let all: Vec<i32> = ["exec", "logs", "port-forward"]
+            .iter()
+            .flat_map(|v| pids(&e, v))
+            .collect();
+        let mut other = pane_calls(tab)[0].1.clone();
+        other["context"] = json!("prod");
+        let err = agent.call("kube.open_pane", other).unwrap_err().to_string();
+        assert!(err.starts_with("missing_scope"), "{err}");
+        // The limit still holds for a direct pane action.
+        let err = agent
+            .call("pane.split", json!({"pane": "p1", "dir": "right"}))
+            .unwrap_err()
+            .to_string();
+        assert!(err.starts_with("denied"), "{err}");
+        admin
+            .call("token.revoke", json!({"token_id": t["token_id"]}))
+            .unwrap();
+        for pid in all {
+            wait_gone("the grant's programs to end", pid);
+        }
+        let before = sessions(&e);
+        for (m, p) in pane_calls(tab) {
+            assert!(agent.call(m, p).is_err(), "{m} after revoke");
+        }
+        assert_eq!(sessions(&e), before);
+        let _ = common::remove_own(&e.dir);
+    }
+}
+
+/// A limit to particular panes is not lifted by also naming a context, and an expired grant
+/// opens nothing.
+#[test]
+fn a_pane_limit_and_an_expiry_still_apply_to_kube_actions() {
+    let e = env("limits");
+    ok(
+        &e.rt,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+    );
+    let sock = start_daemon(&e);
+    let mut admin = Client::connect(&sock).unwrap();
+    let (mut agent, _) = connect(
+        &sock,
+        &mut admin,
+        dev_grant(json!({"panes": ["not-this-one"]})),
+    );
+    for (m, p) in pane_calls(false) {
+        let err = agent.call(m, p).unwrap_err().to_string();
+        assert!(err.starts_with("denied"), "{m}: {err}");
+    }
+    let (mut short, _) = connect(&sock, &mut admin, dev_grant(json!({"ttl_secs": 1})));
+    thread::sleep(Duration::from_millis(2500));
+    for (m, p) in pane_calls(false) {
+        assert!(short.call(m, p).is_err(), "{m} after expiry");
+    }
+    assert_eq!(sessions(&e), 1);
+    assert_eq!(started(&e), 0);
+    let _ = common::remove_own(&e.dir);
+}
+
+/// A person's approval of one call on a context the grant lacks opens that pane.
+#[test]
+fn a_person_approved_kube_call_opens_its_pane() {
+    let e = env("approved");
+    ok(
+        &e.rt,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+    );
+    let sock = start_daemon(&e);
+    let mut admin = Client::connect(&sock).unwrap();
+    let (mut agent, _) = connect(
+        &sock,
+        &mut admin,
+        json!({"label": "k", "kind": "agent", "subject": "k",
+            "scopes": ["read", "control"], "ttl_secs": 600}),
+    );
+    let params = json!({"context": "prod", "pod": "web-0"});
+    let r = agent
+        .call(
+            "approval.request",
+            json!({"action": "kube.exec_pane", "params": params}),
+        )
+        .unwrap();
+    admin
+        .call(
+            "request.answer",
+            json!({"id": r["request"], "approve": true}),
+        )
+        .unwrap();
+    let ran = agent
+        .call(
+            "approval.run",
+            json!({"approval": r["approval"], "nonce": r["nonce"],
+                "action": "kube.exec_pane", "params": params}),
+        )
+        .unwrap();
+    assert!(ran.to_string().contains("\"pane\""), "{ran}");
+    wait_for("the program", || pids(&e, "exec").len() == 1);
+    let _ = common::remove_own(&e.dir);
+}

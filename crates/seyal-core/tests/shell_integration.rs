@@ -536,6 +536,109 @@ fn zsh_history_is_not_captured_by_seyals_private_zdotdir() {
     );
 }
 
+/// Sources `zshrc.zsh` with history pointing into the private directory, as after a global
+/// `/etc/zshrc`. `tools` are stand-ins found first on `PATH`; `$DEST` is the user's history file.
+fn migrate_history(zsh: &str, base: &Path, tools: &[(&str, &str)]) {
+    use std::os::unix::fs::PermissionsExt;
+    let (privd, user, bin) = (base.join("priv"), base.join("user"), base.join("bin"));
+    let _ = std::fs::remove_dir_all(&bin);
+    for d in [&privd, &user, &bin] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    for (name, body) in tools {
+        let tool = bin.join(name);
+        std::fs::write(&tool, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let script = "_seyal_priv=$1; _seyal_uzd=; HISTFILE=$1/.zsh_history; builtin source $2";
+    let out = Command::new(zsh)
+        .args(["-f", "-c", script, "zsh"])
+        .arg(&privd)
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shell/zshrc.zsh"))
+        .env("HOME", &user)
+        .env_remove("ZDOTDIR")
+        .env("DEST", user.join(".zsh_history"))
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn zsh_history_migration_never_replaces_a_file_and_never_loses_lines() {
+    let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+    else {
+        common::skipped("zsh is not installed");
+        return;
+    };
+    let read = |p: PathBuf| std::fs::read_to_string(p).ok();
+    let start = |name: &str| {
+        let base = tmp(name);
+        std::fs::create_dir_all(base.join("priv")).unwrap();
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        std::fs::write(base.join("priv/.zsh_history"), "old\n").unwrap();
+        base
+    };
+    let old = |b: &Path| read(b.join("priv/.zsh_history"));
+    let new = |b: &Path| read(b.join("user/.zsh_history"));
+
+    // Moved when there is nothing at the destination.
+    let b = start("zmv");
+    migrate_history(zsh, &b, &[]);
+    assert_eq!((old(&b), new(&b).as_deref()), (None, Some("old\n")));
+
+    // A history file another shell creates just before the move is kept, and so is the old one.
+    let b = start("zrace");
+    let tools = ["ln", "mv", "cat"].map(|t| {
+        let body = format!("[ -e \"$DEST\" ] || echo newer >\"$DEST\"\nexec /bin/{t} \"$@\"");
+        (t, body)
+    });
+    let tools: Vec<(&str, &str)> = tools.iter().map(|(t, b)| (*t, b.as_str())).collect();
+    migrate_history(zsh, &b, &tools);
+    assert_eq!(new(&b).as_deref(), Some("newer\n"));
+    assert_eq!(old(&b).as_deref(), Some("old\n"));
+
+    // A link to somewhere not there at the moment stays a link.
+    let b = start("zlink");
+    let dest = b.join("user/.zsh_history");
+    std::os::unix::fs::symlink(b.join("unmounted/history"), &dest).unwrap();
+    migrate_history(zsh, &b, &[]);
+    assert!(dest.is_symlink());
+    assert_eq!(old(&b).as_deref(), Some("old\n"));
+
+    // Where the old file cannot be linked into place (another file system), the lines are
+    // copied, private to the person, and the old file is kept under another name.
+    let across = "case $2 in */priv/*) exit 1;; esac\nexec /bin/ln \"$@\"";
+    let b = start("zxdev");
+    migrate_history(zsh, &b, &[("ln", across)]);
+    assert_eq!(new(&b).as_deref(), Some("old\n"));
+    assert_eq!(
+        read(b.join("priv/.zsh_history.moved")).as_deref(),
+        Some("old\n")
+    );
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(b.join("user/.zsh_history"))
+        .unwrap()
+        .permissions();
+    assert_eq!(mode.mode() & 0o777, 0o600);
+    let names = |b: &Path| std::fs::read_dir(b.join("user")).unwrap().count();
+    assert_eq!(names(&b), 1, "no working file is left");
+
+    // A copy that stops part way leaves the old file, no partial destination and no working
+    // file, so a later shell can still move it.
+    let b = start("zfail");
+    migrate_history(zsh, &b, &[("ln", across), ("cat", "printf ol; exit 1")]);
+    assert_eq!(old(&b).as_deref(), Some("old\n"));
+    assert_eq!((new(&b), names(&b)), (None, 0));
+    migrate_history(zsh, &b, &[]);
+    assert_eq!(new(&b).as_deref(), Some("old\n"));
+}
+
 #[test]
 fn zsh_runs_the_dotfiles_of_a_zdotdir_the_user_set_and_gives_it_back() {
     let _l = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());

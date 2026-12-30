@@ -901,6 +901,34 @@ fn wait_downgraded(old: &Rule, new: &Rule) -> bool {
     kind(old) == HookWait::Approval && kind(new) == HookWait::Input
 }
 
+/// Whether `after` lets a blocked rule that waits for input match ahead of an approval rule it did
+/// not come before: a screen both fit would then be answerable with text. A changed rule counts as
+/// new; which screens two rules share is not decided here, so coming first is enough.
+fn input_gets_ahead(before: &Manifest, after: &Manifest, kind: &str) -> bool {
+    fn blocked<'a>(m: &'a Manifest, kind: &str) -> Vec<&'a Rule> {
+        m.rules_for(kind)
+            .map(|(_, r)| r)
+            .filter(|r| r.state == "blocked")
+            .collect()
+    }
+    let input = |r: &Rule| r.wait == Some(HookWait::Input);
+    let same = |a: &Rule, b: &Rule| {
+        a.contains == b.contains
+            && a.last_line == b.last_line
+            && a.tail == b.tail
+            && input(a) == input(b)
+    };
+    let (old, new) = (blocked(before, kind), blocked(after, kind));
+    new.iter().enumerate().any(|(i, rule)| {
+        input(rule)
+            && new[i + 1..].iter().any(|later| {
+                old.iter()
+                    .position(|o| !input(o) && same(o, later))
+                    .is_some_and(|at| !old[..at].iter().any(|o| same(o, rule)))
+            })
+    })
+}
+
 /// Losing an effective blocked rule can let automation type into an approval prompt, and a weaker
 /// input profile can let it type over a person's draft. Compare both
 /// manifests' kinds because removing an entry can also remove its own blocked rules. A change of
@@ -912,7 +940,7 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
     kinds
         .into_iter()
         .filter(|kind| {
-            if answers_differ(before, after, kind) {
+            if answers_differ(before, after, kind) || input_gets_ahead(before, after, kind) {
                 return true;
             }
             // Fewer marks or borders, or a new placeholder, hides a person's draft from the guard.

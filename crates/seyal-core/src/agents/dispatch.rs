@@ -848,3 +848,29 @@ fn publish_push(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         "remote_observed": {"head": observed, "has_revision": observed.as_deref() == Some(c.revision.as_str()), "source": "git ls-remote after the push"}}),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever the stored policy holds, an unattended launch needs the preset that was confirmed.
+    #[test]
+    fn a_stored_preset_that_is_not_the_confirmed_one_is_never_launched() {
+        let rt = Runtime::new();
+        rt.call(
+            "dispatch.policy",
+            json!({"mode": "auto", "confirm": true,
+                "preset": {"kind": "sh", "argv": ["/bin/sh", "-c", "sleep 5"]}}),
+        )
+        .unwrap();
+        rt.call("task.create", json!({"title": "x", "prompt": "do"}))
+            .unwrap();
+        rt.teamwork_file().d.locked().dispatch.policy.preset =
+            Some(json!({"kind": "sh", "argv": ["/bin/sh", "-c", "sleep 6"]}));
+        let t = rt.call("dispatch.tick", json!({})).unwrap();
+        assert_eq!(
+            t["skipped"], "the preset is not confirmed for unattended launches",
+            "{t}"
+        );
+    }
+}

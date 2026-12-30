@@ -186,11 +186,17 @@ impl Runtime {
                     thread
                 };
                 let q = g.mail.entry(to.to_string()).or_default();
+                // Acknowledged mail stays readable until its room is needed, oldest first.
                 if q.len() >= MAILBOX_CAP {
-                    return Err(err(
-                        "mailbox_full",
-                        format!("{to} has {MAILBOX_CAP} messages; read or clear first"),
-                    ));
+                    let Some(oldest_seen) = q.iter().position(|m| m.seen) else {
+                        return Err(err(
+                            "mailbox_full",
+                            format!(
+                                "{to} has {MAILBOX_CAP} unacknowledged messages; read and acknowledge some first"
+                            ),
+                        ));
+                    };
+                    q.remove(oldest_seen);
                 }
                 q.push_back(Mail {
                     id,
@@ -375,15 +381,14 @@ impl Runtime {
             ));
         }
         let newly = self.x_team(|i| {
-            let Some(q) = i.mail.get_mut(name) else {
-                return 0;
-            };
-            // Acknowledged mail is removed, not merely flagged seen: the mailbox cap then bounds
-            // live (unacknowledged) depth, not the number of messages ever delivered. Without this
-            // an agent stops receiving mail for good after 64 messages in its lifetime.
-            let before = q.len();
-            q.retain(|m| !ids.contains(&m.id));
-            before - q.len()
+            let mut n = 0;
+            for m in i.mail.get_mut(name).into_iter().flatten() {
+                if !m.seen && ids.contains(&m.id) {
+                    m.seen = true;
+                    n += 1;
+                }
+            }
+            n
         });
         if newly > 0 {
             self.x_per(name, sid, |per| per.team().wake_budget = 5);
@@ -632,7 +637,8 @@ impl Runtime {
                 .ok()
                 .map(|(_, fp)| fp);
             let mut v = v.clone();
-            v["stale"] = json!(now.as_deref() != v["tree"].as_str());
+            // A tree that cannot be fingerprinted, then or now, is never taken as current.
+            v["stale"] = json!(now.is_none() || now.as_deref() != v["tree"].as_str());
             v
         });
         let state = if status == "pending" || status == "failed" {
@@ -1026,7 +1032,7 @@ impl Runtime {
             let v = json!({"argv": argv, "passed": j["state"] == "succeeded", "exit": j["exit"],
                 "job": job, "timed_out": timed_out, "source": "observed", "at_ms": now_ms(),
                 "tree": before,
-                "void": (before != after).then_some("the worktree changed while the command ran")});
+                "void": super::void_reason(&before, &after)});
             self.x_team(|i| {
                 if let Some(a) = i
                     .fans
@@ -1187,10 +1193,10 @@ mod tests {
         );
     }
 
-    /// The mailbox cap bounds *live* (unacknowledged) depth, not the number of messages ever
-    /// delivered: once acknowledged, mail is removed so delivery can continue.
+    /// Acknowledged mail stays readable and in its thread; when the box is full the oldest
+    /// acknowledged message makes room, and mail nobody acknowledged is never dropped.
     #[test]
-    fn acknowledging_mail_frees_the_mailbox_cap() {
+    fn a_full_mailbox_gives_up_only_acknowledged_mail_oldest_first() {
         let rt = Runtime::new();
         rt.call(
             "agent.start",
@@ -1199,17 +1205,32 @@ mod tests {
         .unwrap();
         let sid = rt.x_session("m").unwrap();
         let send = || rt.call("agent.mail_send", json!({"to": "m", "body": "x"}));
-        let mut ids = vec![];
-        for _ in 0..MAILBOX_CAP {
-            ids.push(send().unwrap()["id"].as_u64().unwrap());
-        }
-        // Full: the next delivery is refused.
+        let held = |unread_only: bool| -> Vec<(u64, bool)> {
+            rt.x_team(|t| {
+                t.mail["m"]
+                    .iter()
+                    .filter(|m| !unread_only || !m.seen)
+                    .map(|m| (m.id, m.seen))
+                    .collect()
+            })
+        };
+        let ids: Vec<u64> = (0..MAILBOX_CAP)
+            .map(|_| send().unwrap()["id"].as_u64().unwrap())
+            .collect();
         assert_eq!(send().unwrap_err().code, "mailbox_full");
-        // Acknowledging removes them, so the mailbox has room again.
-        assert_eq!(rt.mail_mark("m", &sid, &ids).unwrap(), MAILBOX_CAP);
-        assert!(
-            send().is_ok(),
-            "delivery resumes once acknowledged mail is cleared"
-        );
+        assert_eq!(rt.mail_mark("m", &sid, &ids[1..3]).unwrap(), 2);
+        assert_eq!(rt.mail_mark("m", &sid, &ids[1..3]).unwrap(), 0, "a repeat");
+        let read = rt
+            .call("agent.mail_read", json!({"agent": "m", "limit": 3}))
+            .unwrap();
+        assert_eq!(read["messages"][1]["was_seen"], true, "{read}");
+        send().unwrap();
+        assert_eq!(held(false).len(), MAILBOX_CAP, "bounded");
+        assert!(!held(false).iter().any(|(id, _)| *id == ids[1]));
+        assert!(held(false).contains(&(ids[2], true)));
+        assert!(held(false).contains(&(ids[0], false)), "unread mail went");
+        send().unwrap();
+        assert_eq!(send().unwrap_err().code, "mailbox_full");
+        assert_eq!(held(true).len(), MAILBOX_CAP);
     }
 }

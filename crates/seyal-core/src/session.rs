@@ -272,9 +272,17 @@ pub struct Session {
     /// peer classification (`LEFTOVERS_SETTLED`), or how many reads of the process table failed.
     /// Per session, so a later child reusing this one's pid is never taken for it.
     leftovers: std::sync::atomic::AtomicU8,
+    /// What must last as long as the session (files its program runs from), dropped with it.
+    held: std::sync::OnceLock<Box<dyn Held>>,
 }
 
 const LEFTOVERS_SETTLED: u8 = u8::MAX;
+
+/// Something a session owns for as long as its program may run.
+pub(crate) trait Held: Send + Sync {
+    /// Ownership has moved to another service: dropping this must leave it in place.
+    fn give_up(&self);
+}
 
 /// A copy of the screen and the generation it belongs to.
 pub struct Snapshot {
@@ -538,6 +546,7 @@ impl Session {
             writer_thread: Some(writer_thread),
             input_gauge,
             login_shell,
+            held: Default::default(),
             leftovers: std::sync::atomic::AtomicU8::new(0),
         })
     }
@@ -687,6 +696,18 @@ impl Session {
         let child = self.child.locked().process_id();
         let tty = self.pty.locked().tty_name();
         (child, tty)
+    }
+
+    /// Keeps `value` until this session is dropped (the first one given).
+    pub(crate) fn hold(&self, value: Box<dyn Held>) {
+        let _ = self.held.set(value);
+    }
+
+    /// Another service has taken the running program over: what it needs stays behind.
+    pub(crate) fn give_up_held(&self) {
+        if let Some(h) = self.held.get() {
+            h.give_up();
+        }
     }
 
     /// The child's pid (it leads the session's terminal session), with the child lock only.

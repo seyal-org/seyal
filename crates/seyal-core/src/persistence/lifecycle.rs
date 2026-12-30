@@ -69,6 +69,17 @@ pub(crate) fn layout_outcome(s: &crate::persistence::persist::Status) -> Value {
     json!({"outcome": outcome, "reason": reason, "set_aside": set_aside})
 }
 
+/// Removes the one-shot restore record unless the stop that wrote it went through.
+struct Unrecord(Option<std::path::PathBuf>);
+
+impl Drop for Unrecord {
+    fn drop(&mut self) {
+        if let Some(marker) = &self.0 {
+            let _ = std::fs::remove_file(marker);
+        }
+    }
+}
+
 impl Runtime {
     /// Saved panes whose shell could not be started, by [`Runtime::cold_restore`] or by
     /// `pane.restore`, and that still have none. A pane given a shell since, or closed, is no
@@ -472,20 +483,30 @@ impl Runtime {
                         return Err(err("busy", format!("not idle: {}", why.join("; "))));
                     }
                 }
-                if a.restore == Some(false) {
-                    // One-shot: suppress restore at the NEXT start only (STATE-010; `--no-restore`
-                    // "do not recreate the saved layout at the next start"). Leave the persisted
-                    // `core.restore` setting alone — turning it off here would disable restore for
-                    // every later start too. A marker in the state directory is consumed by the
-                    // next `cold_restore`. If the marker cannot be written, restore (the safe
-                    // default) simply happens next start; `core.health.write_failures` shows it.
-                    if let Some(d) = self.st.dir.as_ref() {
-                        let r = crate::private::write_durable(
-                            &d.join(crate::runtime::RESTORE_SKIP),
-                            b"",
-                        );
-                        self.st.note_side_write(crate::runtime::RESTORE_SKIP, &r);
+                // One-shot: suppress restore at the NEXT start only (STATE-010; `--no-restore`
+                // "do not recreate the saved layout at the next start"), leaving the persisted
+                // `core.restore` setting alone. Recorded before anything is stopped, so a stop
+                // never succeeds without it. Nothing after this returns an error, the shutdown hook
+                // cannot fail and always ends the process, and a panic on the way takes the record
+                // back. A discard removes the layout itself and needs no record.
+                let mut unrecord = Unrecord(None);
+                if a.restore == Some(false)
+                    && !a.discard
+                    && let Some(d) = self.st.dir.as_ref()
+                {
+                    let marker = d.join(crate::runtime::RESTORE_SKIP);
+                    if let Err(e) = crate::private::write_durable(&marker, b"") {
+                        // A partly durable record must not affect a later start.
+                        let _ = std::fs::remove_file(&marker);
+                        return Err(err(
+                            "io",
+                            format!(
+                                "could not record that the next start should not restore ({:?}); nothing was stopped",
+                                e.kind()
+                            ),
+                        ));
                     }
+                    unrecord.0 = Some(marker);
                 }
                 if a.discard {
                     // Frozen first, under the layout write lock: a save still waiting for it sees
@@ -513,6 +534,7 @@ impl Runtime {
                 if let Some(h) = hook.as_ref() {
                     h();
                 }
+                unrecord.0 = None;
                 Ok(
                     json!({"stopping": true, "restart": a.restart, "discarded": a.discard,
                     "requests_withdrawn": withdrawn,
@@ -1037,6 +1059,50 @@ mod tests {
             assert!(!layout.exists(), "{method}: the layout file was recreated");
             assert!(rt.st.persist.locked().frozen.is_some());
         }
+    }
+
+    /// `restore:false` is kept or the call fails with nothing stopped.
+    #[test]
+    fn a_stop_that_cannot_record_restore_false_fails_and_stops_nothing() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = crate::test_support::unique_dir("stop-no-restore");
+        let rt = Runtime::with_state(Some(dir.join("layout.json")));
+        let stopped = std::sync::Arc::new(AtomicBool::new(false));
+        let s2 = stopped.clone();
+        rt.set_shutdown_hook(move || s2.store(true, Ordering::SeqCst));
+        // A folder where the note belongs makes it impossible to write.
+        let marker = dir.join(crate::runtime::RESTORE_SKIP);
+        std::fs::create_dir_all(marker.join("x")).unwrap();
+        for params in [
+            json!({"restore": false}),
+            json!({"restore": false, "restart": true}),
+        ] {
+            let e = rt.call("core.stop", params).unwrap_err();
+            assert_eq!(e.code, "io", "{e:?}");
+            assert!(!stopped.load(Ordering::SeqCst));
+        }
+        // A discard leaves nothing to restore, so it needs no note.
+        std::fs::remove_dir_all(&marker).unwrap();
+        rt.call(
+            "core.stop",
+            json!({"restore": false, "discard": true, "confirm": "discard"}),
+        )
+        .unwrap();
+        assert!(stopped.load(Ordering::SeqCst));
+        assert!(!marker.exists(), "no note is left to affect a later start");
+    }
+
+    /// A stop that does not go through leaves nothing to affect a later start.
+    #[test]
+    fn a_stop_cut_short_takes_back_its_restore_false_record() {
+        let dir = crate::test_support::unique_dir("stop-cut-short");
+        let rt = Runtime::with_state(Some(dir.join("layout.json")));
+        rt.set_shutdown_hook(|| panic!("the stop could not be started"));
+        let cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            rt.call("core.stop", json!({"restore": false}))
+        }));
+        assert!(!matches!(cut, Ok(Ok(_))), "{cut:?}");
+        assert!(!dir.join(crate::runtime::RESTORE_SKIP).exists());
     }
 
     #[test]

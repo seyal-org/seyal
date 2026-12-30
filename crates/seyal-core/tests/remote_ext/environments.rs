@@ -600,3 +600,29 @@ fn a_typed_ssh_protects_by_machine_and_only_saved_protected_ones() {
     );
     assert_eq!(paste(&session)["protected"], Value::Null);
 }
+
+/// A protected machine stays protected from a grant by saved-host id too: another saved host for
+/// it does not open it, and the protected one cannot be removed. A person is not limited.
+#[test]
+fn a_protected_machine_is_protected_under_every_saved_host_for_it() {
+    let (r, _d) = rt_in("protid");
+    let db = add(&r, "db", "protid.example", json!({"environment": "prod"}));
+    let grant = agent(&r, false);
+    let as_grant = |m: &str, p: Value| {
+        access::with_caller(Some(grant.clone()), || r.call(m, p)).map_err(|e| e.code)
+    };
+    let refused = Err("protected_target".to_string());
+    let second = as_grant(
+        "host.add",
+        json!({"label": "db2", "host": "protid.example", "user": "other"}),
+    )
+    .expect("adding is allowed")["host_id"]
+        .clone();
+    let run = |id: &Value| json!({"host_id": id, "command": "echo hi"});
+    assert_eq!(as_grant("host.exec", run(&second)), refused);
+    assert_eq!(as_grant("host.remove", json!({"host_id": db})), refused);
+    // Its own unprotected entry is the grant's to remove.
+    as_grant("host.remove", json!({"host_id": second})).expect("removed");
+    ok(&r, "host.exec", run(&json!(db)));
+    ok(&r, "host.remove", json!({"host_id": db}));
+}

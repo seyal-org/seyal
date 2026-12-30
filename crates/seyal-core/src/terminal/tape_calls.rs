@@ -9,11 +9,14 @@ use serde_json::{Value, json};
 
 use crate::sync::LockExt;
 use crate::{
-    engine::api::Scroll,
+    engine::api::{Screen, Scroll},
     runtime::scripting::tape_opts,
     runtime::{CallResult, Runtime, err, need, screen_text},
     terminal::{copymode, tape},
 };
+
+/// Most kept lines read to find an anchor whose line moved.
+const ANCHOR_SEARCH_LINES: u64 = 20_000;
 
 impl Runtime {
     pub(crate) fn tape_call(self: &Arc<Self>, m: &str, p: &Value) -> CallResult {
@@ -230,6 +233,77 @@ impl Runtime {
 
     // ---- copy mode ------------------------------------------------------------------------------
 
+    /// Puts the selection anchor where its text is in this view of the screen.
+    fn settle_anchor(
+        s: &crate::session::Session,
+        screen: &Screen,
+        g: &[Vec<String>],
+        c: &mut copymode::CopyMode,
+    ) {
+        c.anchor = None;
+        let Some(held) = c.held.as_mut() else {
+            return;
+        };
+        // Set on the other screen: not shown, and kept for the way back.
+        if held.alt != screen.alt_screen {
+            return;
+        }
+        let (rows, cols) = (g.len(), g.first().map_or(0, |r| r.len()));
+        let top = screen.scroll.history.saturating_sub(screen.scroll.offset);
+        let matches = |line: u64, text: &str| {
+            line.checked_sub(top)
+                .and_then(|r| g.get(usize::try_from(r).ok()?))
+                .map(|r| copymode::row_text(r) == text)
+        };
+        let in_view = matches(held.line, &held.text) == Some(true)
+            && held.line.checked_sub(1).is_none_or(|l| {
+                held.above
+                    .as_ref()
+                    .is_none_or(|a| matches(l, a) != Some(false))
+            });
+        if !in_view && !Self::find_anchor(s, screen.scroll.history, rows, held) {
+            c.held = None;
+            return;
+        }
+        let block = c.sel == copymode::Sel::Rect;
+        c.anchor = c.held.as_ref().map(|h| h.project(top, rows, cols, block));
+    }
+
+    /// Reads the kept lines and moves `held` to where its text is. `false`: its line left the
+    /// scrollback (or was erased from it), so there is nothing to select from. A line still on
+    /// the live screen may simply have been redrawn: it keeps its place.
+    fn find_anchor(
+        s: &crate::session::Session,
+        history: u64,
+        rows: usize,
+        held: &mut copymode::Held,
+    ) -> bool {
+        let total = history + rows as u64;
+        let here = (held.line + 1).min(total);
+        let end = (held.line + 1 + rows as u64).min(total);
+        // Usually it has not moved: look at its own place (and the line above) before reading
+        // far around it.
+        for (end, span) in [(here, 2), (end, ANCHOR_SEARCH_LINES)] {
+            let start = end.saturating_sub(span);
+            let (back, count) = (total - end, end - start);
+            // Not answered in time: leave the anchor as it is.
+            let Ok(Some((text, now))) = s.history_text(back, count as usize, false, false) else {
+                return true;
+            };
+            // Counted from what was actually read: more output may have arrived since.
+            let start = now.saturating_sub(back).saturating_sub(count);
+            let lines: Vec<&str> = text.split('\n').collect();
+            match held.find(&lines, start) {
+                Some(line) if line == held.line || span == ANCHOR_SEARCH_LINES => {
+                    held.line = line;
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        held.line >= history && held.line < total
+    }
+
     pub(crate) fn mode_view(
         &self,
         id: &str,
@@ -271,7 +345,9 @@ impl Runtime {
             return Ok(v);
         }
         let c = modes.get_mut(&key).ok_or_else(no_mode)?;
-        // Clamp to the current screen (it may have resized or scrolled since).
+        // Place the anchor and clamp to the current screen (it may have resized or scrolled
+        // since).
+        Self::settle_anchor(&s, &snap.screen, &g, c);
         c.clamp_to(&g);
         match m {
             "copymode.move" => {
@@ -284,7 +360,6 @@ impl Runtime {
                 let (page, hist) = (g.len() as i32, i32::MAX / 4);
                 if mv.scroll != 0 {
                     let sc = mv.scroll;
-                    let before_offset = snap.screen.scroll.offset;
                     s.scroll(if sc <= -hist {
                         Scroll::Top
                     } else if sc >= hist {
@@ -298,33 +373,75 @@ impl Runtime {
                     s.wait_change(before, Duration::from_millis(300));
                     let after = s.snapshot();
                     let g2 = copymode::grid(&after.screen);
-                    // Scrolling up raises the offset and pushes existing content down, so the
-                    // anchor must move by the same amount to stay on the text it was set on.
-                    let delta = after.screen.scroll.offset as i64 - before_offset as i64;
-                    c.shift_anchor(delta, g2.len());
+                    Self::settle_anchor(&s, &after.screen, &g2, c);
                     return Ok(self.mode_view(id, &g2, c, scrolled));
                 }
-                let g2 = copymode::grid(&s.snapshot().screen);
+                let now = s.snapshot();
+                let g2 = copymode::grid(&now.screen);
+                Self::settle_anchor(&s, &now.screen, &g2, c);
                 Ok(self.mode_view(id, &g2, c, scrolled))
             }
             "copymode.select" => {
-                match need(p, "mode")? {
-                    "off" => c.anchor = None,
-                    "char" => (c.sel, c.anchor) = (copymode::Sel::Char, Some((c.row, c.col))),
-                    "line" => (c.sel, c.anchor) = (copymode::Sel::Line, Some((c.row, c.col))),
-                    "rect" => (c.sel, c.anchor) = (copymode::Sel::Rect, Some((c.row, c.col))),
+                let sel = match need(p, "mode")? {
+                    "off" => None,
+                    "char" => Some(copymode::Sel::Char),
+                    "line" => Some(copymode::Sel::Line),
+                    "rect" => Some(copymode::Sel::Rect),
                     o => {
                         return Err(err(
                             "invalid_params",
                             format!("mode {o}: use char, line, rect or off"),
                         ));
                     }
-                }
+                };
+                let top = snap
+                    .screen
+                    .scroll
+                    .history
+                    .saturating_sub(snap.screen.scroll.offset);
+                c.held = sel.map(|sel| {
+                    c.sel = sel;
+                    copymode::Held::at(&g, top, c.row, c.col, snap.screen.alt_screen)
+                });
+                c.anchor = sel.map(|_| (c.row, c.col));
                 Ok(self.mode_view(id, &g, c, 0))
             }
             "copymode.swap_ends" => {
-                c.swap_ends();
-                Ok(self.mode_view(id, &g, c, 0))
+                let shown = c.anchor.is_some();
+                let Some(held) = c.held.clone().filter(|_| shown) else {
+                    return Ok(self.mode_view(id, &g, c, 0));
+                };
+                let scroll = &snap.screen.scroll;
+                let top = scroll.history.saturating_sub(scroll.offset);
+                c.held = Some(copymode::Held::at(
+                    &g,
+                    top,
+                    c.row,
+                    c.col,
+                    snap.screen.alt_screen,
+                ));
+                // Bring the old anchor into view: the cursor goes there.
+                let last = top + g.len().saturating_sub(1) as u64;
+                let by = if held.line < top {
+                    -((top - held.line) as i64)
+                } else {
+                    held.line.saturating_sub(last) as i64
+                };
+                let by = by.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+                if by != 0 {
+                    s.scroll(Scroll::Lines(by));
+                    s.wait_change(snap.generation, Duration::from_millis(300));
+                }
+                let now = s.snapshot();
+                let g2 = copymode::grid(&now.screen);
+                let top = now
+                    .screen
+                    .scroll
+                    .history
+                    .saturating_sub(now.screen.scroll.offset);
+                (c.row, c.col) = held.project(top, g2.len(), g2.first().map_or(0, Vec::len), true);
+                Self::settle_anchor(&s, &now.screen, &g2, c);
+                Ok(self.mode_view(id, &g2, c, by))
             }
             "copymode.search" => {
                 let found = c.search(

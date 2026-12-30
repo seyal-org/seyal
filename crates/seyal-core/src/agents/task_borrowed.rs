@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use super::{task::is_terminal, team::Task};
 use crate::runtime::Runtime;
 
 /// Longest result text an await returns for one of these tasks.
@@ -37,6 +38,39 @@ fn outcome(
         ("queued", ..) => "queued",
         _ if delivery == "queued" => "queued",
         _ => "working",
+    }
+}
+
+/// What a task that waits on another (`after`) does about it now.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Dependency {
+    Met,
+    Waiting,
+    /// Why it can never be met.
+    Failed(String),
+}
+
+impl Dependency {
+    /// An ordinary task must reach `done` (its verification is over by then). A handover or
+    /// delegation never does: its report is its end, unless a cancel was asked for. One that
+    /// ended any other way fails, whatever is reported later.
+    pub(super) fn of(t: Option<&Task>) -> Dependency {
+        let Some(t) = t else {
+            return Dependency::Failed("is gone".into());
+        };
+        let status = t.status.as_str();
+        let ended = || Dependency::Failed(format!("ended {status}"));
+        let reported = borrowed(t.kind) && t.result.is_some();
+        let cancelled = t.ext.as_ref().is_some_and(|e| e.cancel.is_some());
+        match status {
+            "done" => Dependency::Met,
+            s if is_terminal(s) => ended(),
+            _ if reported && cancelled => Dependency::Failed("ended cancelled".into()),
+            _ if reported => Dependency::Met,
+            // An ordinary task that had reported still becomes `done` at its own next look.
+            "closed" | "parent_closed" if t.result.is_none() => ended(),
+            _ => Dependency::Waiting,
+        }
     }
 }
 
@@ -100,5 +134,81 @@ impl Runtime {
                 "a person answers it: agent.blocked {{agent:{child}}}, then agent.answer"
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::task::TaskExt;
+    use super::*;
+
+    fn task(kind: &'static str, status: &str, result: bool, cancel: bool) -> Task {
+        Task {
+            parent: "p".into(),
+            child: "c".into(),
+            parent_session: String::new(),
+            child_session: String::new(),
+            depth: 1,
+            status: status.into(),
+            result: result.then(|| ("r".into(), 0)),
+            created_ms: 0,
+            summary: String::new(),
+            delivery: String::new(),
+            kind,
+            ext: Some(Box::new(TaskExt {
+                cancel: cancel.then(|| json!({})),
+                ..Default::default()
+            })),
+        }
+    }
+
+    #[test]
+    fn what_a_dependent_does_for_every_status() {
+        let of = |k, s, r, c| Dependency::of(Some(&task(k, s, r, c)));
+        let failed = |d| matches!(d, Dependency::Failed(_));
+        for kind in ["task", "handover", "delegate"] {
+            for reported in [false, true] {
+                assert_eq!(of(kind, "done", reported, false), Dependency::Met);
+                for s in [
+                    "undelivered",
+                    "orphaned",
+                    "cancelled",
+                    "deadline",
+                    "dependency_failed",
+                ] {
+                    assert!(failed(of(kind, s, reported, false)), "{kind} {s}");
+                }
+            }
+            for s in [
+                "reserving",
+                "waiting",
+                "queued",
+                "running",
+                "blocked",
+                "needs_attention",
+                "cancel_requested",
+                "result_ready",
+                "closed",
+                "parent_closed",
+            ] {
+                let closed = matches!(s, "closed" | "parent_closed");
+                let silent = of(kind, s, false, false);
+                if closed {
+                    assert!(failed(silent), "{kind} {s}");
+                } else {
+                    assert_eq!(silent, Dependency::Waiting, "{kind} {s}");
+                }
+                let expect = if borrowed(kind) {
+                    Dependency::Met
+                } else {
+                    Dependency::Waiting
+                };
+                assert_eq!(of(kind, s, true, false), expect, "{kind} {s}");
+                if borrowed(kind) {
+                    assert!(failed(of(kind, s, true, true)), "{kind} {s} cancelled");
+                }
+            }
+        }
+        assert!(failed(Dependency::of(None)));
     }
 }

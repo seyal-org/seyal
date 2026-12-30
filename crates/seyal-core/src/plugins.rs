@@ -490,12 +490,12 @@ pub fn dispatch(rt: &Runtime, ev: &Event) {
 /// admission as an event hook (counted in before it starts, bounded, rate and breaker); a refused
 /// or failed one is logged and the next still runs. Nothing here can fail the activation.
 fn run_startup(rt: &Arc<Runtime>, name: &str) {
-    let hooks: Vec<StartupHook> = {
+    let (hooks, request): (Vec<StartupHook>, String) = {
         let pl = rt.px().table.locked();
         pl.items
             .iter()
             .find(|s| s.active && s.manifest.name == name)
-            .map(|s| s.manifest.startup.clone())
+            .map(|s| (s.manifest.startup.clone(), s.request.clone()))
             .unwrap_or_default()
     };
     if hooks.is_empty() {
@@ -513,7 +513,8 @@ fn run_startup(rt: &Arc<Runtime>, name: &str) {
         for h in hooks {
             // The plugin can be disabled, removed or unlinked while its startup hooks run: stop at
             // once rather than keep starting them. A linked plugin that has lost its link, or a
-            // plugin no longer active, is no longer runnable; an inline (directory-less) plugin
+            // plugin no longer active, or active as another revision (approved by another
+            // request), is no longer runnable; an inline (directory-less) plugin
             // runs its approved argv, so it is runnable while still active even though unlinked.
             let active = rt2
                 .px()
@@ -521,7 +522,7 @@ fn run_startup(rt: &Arc<Runtime>, name: &str) {
                 .locked()
                 .items
                 .iter()
-                .any(|s| s.active && s.manifest.name == name);
+                .any(|s| s.active && s.manifest.name == name && s.request == request);
             if !active || !(host.is_linked(&name) || host.is_inline(&name)) {
                 break;
             }
@@ -587,6 +588,9 @@ impl Runtime {
                 let was_active = pl.items.iter().any(|s| s.active && s.manifest.name == a.manifest.name);
                 pl.items.retain(|s| s.manifest.name != a.manifest.name);
                 pl.items.push(Staged { manifest: a.manifest.clone(), request: request.clone(), active: false });
+                // What an earlier revision was activated as says nothing about this one: a run
+                // of it still waiting to start is refused.
+                self.px().host.forget_inline(&a.manifest.name);
                 drop(pl);
                 if was_active {
                     self.emit("plugin.deactivated", json!({"name": a.manifest.name, "reason": "restaged"}));
@@ -605,6 +609,7 @@ impl Runtime {
                     Ok((s.manifest.clone(), s.request.clone()))
                 };
                 let (manifest, request) = approved_request(&self.px().table.locked())?;
+                let linked = self.px().host.is_linked(&a.name);
                 // Bytes first: a plugin whose files changed since review neither migrates nor runs.
                 self.px().host.verify(&a.name).map_err(|(c, m)| err(c, m))?;
                 // Migrating stored state runs plugin code, so it happens only after approval and
@@ -617,15 +622,25 @@ impl Runtime {
                 if again != request {
                     return Err(err("conflict", "the plugin was re-staged during activation"));
                 }
-                let started = pl
-                    .items
-                    .iter_mut()
-                    .find(|s| s.manifest.name == a.name)
-                    .is_some_and(|s| !std::mem::replace(&mut s.active, true));
+                let mut started = false;
+                if let Some(s) = pl.items.iter_mut().find(|s| s.manifest.name == a.name && !s.active) {
+                    // How it runs (from its verified copy, or as an inline plugin) is recorded
+                    // before it shows as active, under the same lock: nothing sees it active and
+                    // is told it is neither.
+                    let host = &self.px().host;
+                    host.note_activated(&a.name);
+                    // A linked plugin unlinked meanwhile must not become an inline one, which
+                    // would run its program from the directory.
+                    if linked && host.is_inline(&a.name) {
+                        host.forget_inline(&a.name);
+                        return Err(err("conflict", "the plugin was unlinked during activation"));
+                    }
+                    s.active = true;
+                    started = true;
+                }
                 drop(pl);
                 // Asked again while it runs: nothing to record or announce.
                 if started {
-                    self.px().host.note_activated(&a.name);
                     self.emit("plugin.activated", json!({"name": a.name}));
                     run_startup(self, &a.name);
                 }
@@ -641,8 +656,8 @@ impl Runtime {
                 if pl.items.len() == n {
                     return Err(err("not_found", format!("no plugin {}", a.name)));
                 }
-                drop(pl);
                 self.px().host.forget_inline(&a.name);
+                drop(pl);
                 if was_active {
                     self.emit("plugin.deactivated", json!({"name": a.name, "reason": "removed"}));
                 }
@@ -818,5 +833,54 @@ mod tests {
         let mut many = m;
         many.startup = vec![many.startup[0].clone(); MAX_STARTUP + 1];
         assert!(validate(&many).is_err());
+    }
+
+    /// An inline plugin is never seen active without being runnable, a new revision is not
+    /// runnable until it is approved and activated, and a removed one is not runnable.
+    #[cfg(feature = "runtime")]
+    #[test]
+    fn an_active_inline_plugin_is_always_recorded_as_one() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let rt = Runtime::new();
+        let manifest = json!({"name": "p", "version": "1",
+            "panes": [{"name": "w", "description": "w", "argv": ["/bin/true"]}]});
+        let stage = || {
+            rt.call("plugin.stage", json!({"manifest": manifest}))
+                .unwrap()
+        };
+        let (stop, gap) = (AtomicBool::new(false), AtomicBool::new(false));
+        /// Stops the watching thread however the test ends.
+        struct Stop<'a>(&'a AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        std::thread::scope(|sc| {
+            sc.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    // Not a waiting lock: the watcher must look the moment the lock is free.
+                    if let Ok(pl) = rt.px().table.try_lock()
+                        && pl.items.iter().any(|s| s.active)
+                        && !rt.px().host.is_inline("p")
+                    {
+                        gap.store(true, Ordering::Relaxed);
+                    }
+                    std::hint::spin_loop();
+                }
+            });
+            let _stop = Stop(&stop);
+            for _ in 0..400 {
+                let request = stage()["request"].clone();
+                assert!(!rt.px().host.is_inline("p"), "staged again: not yet");
+                rt.call("request.answer", json!({"id": request, "approve": true}))
+                    .unwrap();
+                rt.call("plugin.activate", json!({"name": "p"})).unwrap();
+                assert!(rt.px().host.is_inline("p"));
+            }
+        });
+        assert!(!gap.load(Ordering::Relaxed), "active but not runnable");
+        rt.call("plugin.remove", json!({"name": "p"})).unwrap();
+        assert!(!rt.px().host.is_inline("p"));
     }
 }

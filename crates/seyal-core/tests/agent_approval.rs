@@ -1171,3 +1171,212 @@ fn a_prompt_that_stopped_changing_is_routed_again_with_its_own_text() {
     );
     wait_text(&rt, "settles", "GOT:y");
 }
+
+/// Fifteen lines of output under a status line that the program keeps rewriting in place: the
+/// status line is above what a person is shown for the prompt.
+const HEADER: &str =
+    "printf 'elapsed 0 s\\n'; i=1; while [ $i -le 15 ]; do echo \"ctx $i\"; i=$((i+1)); done;";
+const TICKING: &str = "(n=0; while :; do n=$((n+1)); printf '\\0337\\033[1;1Helapsed %s s\\033[K\\0338' $n; sleep 1; done) &";
+
+fn sent(rt: &Arc<Runtime>, name: &str) -> usize {
+    decisions(rt, name)
+        .iter()
+        .filter(|d| d["outcome"] == "sent")
+        .count()
+}
+fn auto_fixture() -> (Arc<Runtime>, Client) {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let digest = load_auto_rule(&rt);
+    set_rules(
+        &rt,
+        json!([{"rule": "auto-ask", "digest": digest, "decision": "approve"}]),
+    );
+    let sock = tmp_sock(rt.clone());
+    let (_pane, c) = orchestrator(&rt, &sock);
+    (rt, c)
+}
+
+#[test]
+fn a_status_line_above_the_prompt_neither_withdraws_nor_repeats_the_request() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    let script = format!(
+        "{HEADER} printf 'Bash: ls\\nDo you want to proceed? (y/n) '; {TICKING} read a; echo GOT:$a; sleep 120"
+    );
+    start_child(&mut c, "tick", "gemini", &script);
+    let first = until("request", || pending_for(&rt, "tick").pop());
+    wait_text(&rt, "tick", "elapsed 3 s");
+    assert_eq!(
+        all_requests(&rt, "tick").len(),
+        1,
+        "one prompt, one request"
+    );
+    let b = ok(&rt, "agent.blocked", json!({"agent": "tick"}));
+    assert_eq!(b["prompt_digest"], first["review"]["digest"]);
+    ok(
+        &rt,
+        "request.answer",
+        json!({"id": first["id"], "approve": true}),
+    );
+    wait_text(&rt, "tick", "GOT:y");
+}
+
+#[test]
+fn the_digest_from_agent_blocked_still_answers_while_a_status_line_ticks() {
+    let rt = Runtime::new();
+    let script = format!(
+        "{HEADER} printf 'Bash: ls\\nDo you want to proceed? (y/n) '; {TICKING} read a; echo GOT:$a; sleep 120"
+    );
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "top", "kind": "gemini", "argv": ["/bin/sh", "-c", script], "placement": "tab"}),
+    );
+    let b = until("blocked", || {
+        let b = ok(&rt, "agent.blocked", json!({"agent": "top"}));
+        (b["rule"]["id"] == "yn-prompt").then_some(b)
+    });
+    wait_text(&rt, "top", "elapsed 3 s");
+    ok(
+        &rt,
+        "agent.answer",
+        json!({"agent": "top", "fingerprint": b["fingerprint"],
+            "digest": b["prompt_digest"], "choice": "approve"}),
+    );
+    wait_text(&rt, "top", "GOT:y");
+}
+
+#[test]
+fn keys_are_typed_once_while_the_answered_prompt_stays_under_a_changing_screen() {
+    let (rt, mut c) = auto_fixture();
+    // The program takes the answer and works on for a while before it redraws and asks anew.
+    let script = format!(
+        "stty -echo; {HEADER} printf 'Bash: ls\\nAllow? (yes/no)\\n'; {TICKING} read a; sleep 5; kill %1 2>/dev/null; printf '\\033[2J\\033[Hfirst=%s\\nsecond question\\n' $a; read b; echo SECOND:$b; sleep 100"
+    );
+    start_child(&mut c, "twice", "pi", &script);
+    wait_text(&rt, "twice", "first=y");
+    thread::sleep(Duration::from_secs(3));
+    assert_eq!(sent(&rt, "twice"), 1);
+    assert!(!screen(&rt, "twice").contains("SECOND:"));
+}
+
+#[test]
+fn an_identical_prompt_asked_again_gets_its_own_decision() {
+    let (rt, mut c) = auto_fixture();
+    for (name, script) in [
+        // The answers are echoed.
+        (
+            "again-echo",
+            "for n in 1 2; do printf 'Allow? (yes/no)\\n'; read a; echo GOT:$a; done; sleep 100",
+        ),
+        // No echo and no output between them.
+        (
+            "again-quiet",
+            "stty -echo; printf 'Allow? (yes/no)\\n'; read a; printf 'Allow? (yes/no)\\n'; read b; echo GOT:$a; echo GOT:$b; sleep 100",
+        ),
+    ] {
+        start_child(&mut c, name, "pi", script);
+        until(&format!("{name} answered twice"), || {
+            (screen(&rt, name).matches("GOT:y").count() == 2).then_some(())
+        });
+        assert_eq!(sent(&rt, name), 2, "{name}");
+    }
+}
+
+#[test]
+fn a_limited_grant_is_charged_once_for_a_prompt_under_a_changing_screen() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let digest = load_auto_rule(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (pane, mut c) = orchestrator(&rt, &sock);
+    let g = ok(
+        &rt,
+        "agent.grant",
+        json!({"session": pane["session"], "rules": [format!("auto-ask:{digest}")],
+            "kinds": ["pi"], "expires_secs": 60, "max_uses": 3}),
+    );
+    let script = format!(
+        "stty -echo; {HEADER} printf 'Bash: ls\\nAllow? (yes/no)\\n'; {TICKING} read a; sleep 100"
+    );
+    start_child(&mut c, "charged", "pi", &script);
+    wait_text(&rt, "charged", "elapsed 5 s");
+    let left = ok(&rt, "agent.approvals", json!({}))["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["grant"] == g["grant"])
+        .unwrap()["uses_left"]
+        .clone();
+    assert_eq!(left, 2);
+    assert_eq!(sent(&rt, "charged"), 1);
+}
+
+/// A busy program that reads its answer late, under a changing line: the keys wait in the
+/// terminal, so typing them again would answer whatever it asks next.
+#[test]
+fn a_prompt_no_rule_covers_that_follows_a_typed_answer_stays_unanswered() {
+    let (rt, mut c) = auto_fixture();
+    let script = format!(
+        "stty -echo; {HEADER} {TICKING} printf 'Bash: ls\\nAllow? (yes/no)'; sleep 6; read a; echo FIRST:$a; printf 'Delete the project? (y/n) '; read b; echo SECOND:$b; sleep 60"
+    );
+    start_child(&mut c, "next", "pi", &script);
+    wait_text(&rt, "next", "FIRST:y");
+    until("a person is asked about the new prompt", || {
+        pending_for(&rt, "next").into_iter().find(|r| {
+            r["detail"]
+                .as_str()
+                .is_some_and(|d| d.contains("Delete the project?"))
+        })
+    });
+    thread::sleep(Duration::from_secs(4));
+    assert_eq!(sent(&rt, "next"), 1, "{:?}", decisions(&rt, "next"));
+    assert!(!screen(&rt, "next").contains("SECOND:"));
+}
+
+/// A rule that waits for input and would match ahead of an approval rule makes its screen one
+/// that may be answered with text, so loading such a rule, new or changed, needs the approve
+/// scope. Other manifests, and reloading what is already loaded, need no more than before.
+#[test]
+fn a_text_answered_rule_ahead_of_an_approval_rule_needs_approve() {
+    let rt = Runtime::new();
+    let mut grant = seyal_core::access::Caller::full();
+    grant.scopes = ["read", "input", "task", "control"]
+        .map(String::from)
+        .to_vec();
+    grant.token = Some("tok-rules".into());
+    let load = |who: Option<&seyal_core::access::Caller>, rules: Value| {
+        let m = json!({"version": 1, "kinds": {"generic": {"rules": rules}}});
+        seyal_core::access::with_caller(who.cloned(), || {
+            rt.call("agent.manifest_load", json!({"json": m.to_string()}))
+        })
+        .map(|_| ())
+        .map_err(|e| e.code)
+    };
+    let rule = |id: &str, state: &str, mark: &str, wait: Option<&str>| {
+        let mut r = json!({"id": id, "state": state, "contains": [mark]});
+        if let Some(w) = wait {
+            r["wait"] = json!(w);
+        }
+        r
+    };
+    let grant = Some(&grant);
+
+    // Ordinary rules load as before: another state, and a further approval rule.
+    for r in [
+        rule("w", "working", "compiling now", None),
+        rule("i", "idle", "ready>", Some("input")),
+        rule("a", "blocked", "allow this?", None),
+    ] {
+        assert_eq!(load(grant, json!([r])), Ok(()), "{r}");
+    }
+    let question = json!([rule("q", "blocked", "(y/n)", Some("input"))]);
+    assert_eq!(load(grant, question.clone()), Err("denied".into()));
+    assert_eq!(load(None, question.clone()), Ok(()));
+    assert_eq!(load(grant, question), Ok(()), "unchanged");
+    let changed = json!([rule("q", "blocked", "proceed", Some("input"))]);
+    assert_eq!(load(grant, changed), Err("denied".into()));
+}
