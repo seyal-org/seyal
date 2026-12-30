@@ -81,10 +81,21 @@ pub(in crate::app) enum Control {
 pub(in crate::app) struct Composer {
     pub place: Place,
     pub editor: TextEdit,
+    /// The checkout it was opened in.
+    pub repo: String,
     /// Shown; closed with text in it, it waits for its place to be chosen again.
     pub open: bool,
-    /// It has the keys.
+    /// It has the keys. Only what the person does takes them or gives them back: Escape, a
+    /// press elsewhere, adding, Cancel, or going to another tab, pane or workspace.
     pub focused: bool,
+    /// The diff lines it was opened on, to find them again after a change.
+    pub quote: Vec<(DiffKind, String)>,
+    /// Its place is gone (the code or the comment): it cannot be added as it is.
+    pub stale: bool,
+    /// The request on its way, while `busy`.
+    pub ticket: Option<u64>,
+    /// The person was told it is not on screen.
+    pub told_hidden: bool,
     pub control: Control,
     pub busy: bool,
     pub error: Option<String>,
@@ -97,8 +108,13 @@ impl Composer {
         Self {
             place,
             editor: TextEdit::new(text, true, super::review::MAX_COMMENT_BYTES),
+            repo: String::new(),
             open: true,
             focused: true,
+            quote: Vec::new(),
+            stale: false,
+            ticket: None,
+            told_hidden: false,
             control: Control::Text,
             busy: false,
             error: None,

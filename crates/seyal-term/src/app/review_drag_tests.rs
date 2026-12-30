@@ -305,13 +305,7 @@ fn escape_cancels_and_puts_the_selection_back() {
 #[test]
 fn a_change_under_the_drag_ends_it_without_opening_anything() {
     type Change = fn(&mut App);
-    let changes: [(&str, Change); 6] = [
-        ("refresh", |app| {
-            app.review_reading(
-                REPO,
-                &json!({"tree":"ee".repeat(20),"base":"cd".repeat(20)}),
-            );
-        }),
+    let changes: [(&str, Change); 5] = [
         ("diff", |app| {
             app.panels.changes.diff = DIFF.replace("+TWO", "+two")
         }),
@@ -545,4 +539,22 @@ fn escape_and_a_file_step_end_a_drag_in_the_wide_view_and_the_edge_scrolls_it() 
     app.left_release();
     assert_eq!(app.review_drag_tick(at + SCROLL_EVERY * 2), None);
     assert!(app.panels.review.composer.is_some());
+}
+
+#[test]
+fn an_edit_of_another_file_does_not_end_the_drag_and_the_release_names_the_new_tree() {
+    let mut app = app_with(DIFF);
+    let (a, b) = (
+        panel_point(&app, 4, At::Number),
+        panel_point(&app, 6, At::Number),
+    );
+    down(&mut app, a);
+    move_to(&mut app, b);
+    let tree = "ee".repeat(20);
+    app.panels.changes.diff = DIFF.replace("+B\n", "+B2\n");
+    app.review_reading(REPO, &json!({"tree":tree,"base":"cd".repeat(20)}));
+    assert!(app.review_drag_tick(Instant::now()).is_none());
+    assert!(app.panels.review.drag.is_some());
+    app.left_release();
+    assert_eq!(box_params(&app)["tree"], tree);
 }

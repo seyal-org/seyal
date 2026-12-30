@@ -972,6 +972,8 @@ impl App {
             self.end_sidebar_drag(false);
             self.end_right_drag(false);
             self.review_drag_cancel();
+            self.composer_release();
+            self.form_release();
         }
         self.publish_window_state();
         self.cursor_visible = true;

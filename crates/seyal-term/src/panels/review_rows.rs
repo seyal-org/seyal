@@ -163,7 +163,7 @@ fn composing<'a>(state: &'a PanelsState, path: &str) -> Option<&'a Composer> {
         .review
         .composer
         .as_ref()
-        .filter(|c| c.open && c.place.file() == path)
+        .filter(|c| c.open && c.place.file() == path && c.repo == state.review.repo)
 }
 
 /// The rows of the file `path`: comments that name no line of this diff first, then the diff
@@ -188,7 +188,13 @@ pub(in crate::app) fn rows(
     let width = card_text_width(width, inset);
     let mut under: Vec<(usize, &Comment)> = Vec::new();
     let mut loose = Vec::new();
-    for c in state.review.comments.iter().filter(|c| c.file == path) {
+    let ours = state.review_bound();
+    for c in state
+        .review
+        .comments
+        .iter()
+        .filter(|c| ours && c.file == path)
+    {
         match (0..lines.len()).rfind(|&i| marks(c, path, lines[i].0, nos[i])) {
             Some(i) => under.push((i, c)),
             None => loose.push(c),
@@ -203,12 +209,14 @@ pub(in crate::app) fn rows(
         })),
         Place::Edit { .. } => None,
     });
+    // The comment being rewritten is gone: the box stays, at the top.
+    let orphaned = editing.is_some_and(|id| !state.review.comments.iter().any(|c| c.id == id));
     let mut out = Vec::new();
     if state.changes.files.is_empty() && state.review.show_since {
         out.push(Row::Note("Nothing changed since you sent"));
     }
     // Its lines are gone from this diff: the box is still here.
-    if new_at == Some(None) {
+    if new_at == Some(None) || orphaned {
         out.push(Row::Compose);
     }
     if !loose.is_empty() {

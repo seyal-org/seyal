@@ -24,6 +24,7 @@ impl From<&winit::event::KeyEvent> for KeyInput {
 
 impl App {
     pub(super) fn switch_relative(&mut self, workspace_delta: i32, tab_delta: i32) {
+        self.release_review_keys();
         let Some(workspaces) = self.last_layout["model"]["workspaces"].as_array() else {
             return;
         };

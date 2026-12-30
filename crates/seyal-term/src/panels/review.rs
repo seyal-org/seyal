@@ -487,13 +487,14 @@ pub(in crate::app) struct ReviewState {
     pub composer: Option<composer::Composer>,
     /// The Send sheet, while it is up.
     pub sheet: Option<sheet::SendSheet>,
+    /// The send Core has not answered yet. Kept apart from the sheet, which may be closed.
+    pub sending: Option<Sending>,
     /// An input method's unfinished text, shown in the box while it has the keys.
     pub preedit: String,
     /// Identifies the list request, agent reading and form call whose answer is wanted.
     pub ticket: u64,
     pub list_ticket: u64,
     pub agents_ticket: u64,
-    pub form_ticket: u64,
     /// A list request is on its way; another reading asked meanwhile.
     pub listing: bool,
     pub list_again: bool,
@@ -508,6 +509,15 @@ pub(in crate::app) struct ReviewState {
     /// The wide review view.
     pub view: ViewState,
 }
+
+/// A `review.send` on its way.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Sending {
+    pub ticket: u64,
+    pub repo: String,
+}
+
+pub(in crate::app) const SENDING: &str = "Sending\u{2026}";
 
 /// The starting point the last send recorded.
 #[derive(Clone, Debug, PartialEq)]
@@ -532,12 +542,17 @@ impl ReviewState {
     /// Starts over for another checkout; tickets keep counting so no old answer matches.
     pub(in crate::app) fn reset(&mut self, repo: &str) {
         let ticket = self.ticket;
-        // Set just before by the window: the box kept for this checkout.
+        // What the person is writing or waiting for outlives a change of checkout: the box
+        // (put aside just before by the window when it had no keys), the sheet and the send.
         let composer = self.composer.take();
+        let sheet = self.sheet.take();
+        let sending = self.sending.take();
         *self = Self {
             repo: repo.to_owned(),
             ticket,
             composer,
+            sheet,
+            sending,
             ..Self::default()
         };
     }
@@ -572,6 +587,9 @@ impl ReviewState {
 
     /// The footer's words.
     pub(in crate::app) fn summary(&self) -> String {
+        if self.sending_here() {
+            return SENDING.into();
+        }
         if let Some(status) = &self.status {
             return status.clone();
         }
@@ -606,7 +624,7 @@ impl ReviewState {
     pub(in crate::app) fn summary_fit(&self, width: f32) -> String {
         let whole = self.summary();
         let fits = |words: &str| kit::text_width(words, 11.5) <= width;
-        if fits(&whole) || self.status.is_some() || self.off {
+        if fits(&whole) || self.status.is_some() || self.off || self.sending_here() {
             return whole;
         }
         let open = self
@@ -628,9 +646,14 @@ impl ReviewState {
         short.into_iter().find(|w| fits(w)).unwrap_or(whole)
     }
 
-    /// What the Send buttons offer: nothing while the sheet is already up.
+    /// A send of this checkout has not been answered.
+    pub(in crate::app) fn sending_here(&self) -> bool {
+        self.sending.as_ref().is_some_and(|s| s.repo == self.repo)
+    }
+
+    /// What the Send buttons offer: nothing while the sheet is up or a send is on its way.
     pub(in crate::app) fn send_offered(&self) -> usize {
-        if self.sheet.is_some() {
+        if self.sheet.is_some() || self.sending_here() {
             0
         } else {
             self.sendable()
@@ -718,8 +741,6 @@ impl PanelsState {
         let rows = self.selected_file().map_or_else(Vec::new, |f| {
             rows::rows(self, &f.path, false, area[2], PANEL_INSET)
         });
-        let mut rows = rows;
-        rows.retain(|r| *r != rows::Row::Note(rows::LOOSE));
         let strip = rows::strip(self, &rows, area[2], PANEL_INSET);
         (area, rows, strip)
     }
@@ -1288,7 +1309,8 @@ pub(in crate::app) fn accessible_review(state: &PanelsState) -> Vec<AccessiblePa
         rows.push((A11Y_HEAD, "Show all changes".to_owned(), !on));
         rows.push((A11Y_HEAD + 1, "Show changes since you sent".to_owned(), on));
     }
-    if state.review_here() && state.selected_file().is_some() {
+    // An open file's head has its own Expand.
+    if state.review_here() && state.selected_file().is_some() && !state.split_changes() {
         rows.push((A11Y_HEAD + 2, "Open the wide review view".to_owned(), false));
     }
     if here && review.undo.is_some() {

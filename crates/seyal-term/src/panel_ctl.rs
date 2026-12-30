@@ -904,28 +904,69 @@ impl App {
         if current != Some(repo.as_str()) {
             return;
         }
+        let reading = parse_changes(&repo, &value);
+        // A read that fails in passing changes nothing under what is being written.
+        if reading.error.is_some()
+            && self.composer_owns()
+            && reading.repo == self.panels.changes.repo
+        {
+            return;
+        }
         self.review_reading(&repo, &value);
-        self.take_changes(parse_changes(&repo, &value));
+        self.take_changes(reading);
     }
 
     /// Shows a new reading, keeping the selected and the open file by path.
     pub(in crate::app) fn take_changes(&mut self, changes: super::panels::Changes) {
         let before = self.panel_plan();
+        let same = self.panels.changes.repo == changes.repo;
         let kept = self.panels.selected_file().map(|f| f.path.clone());
         if changes == self.panels.changes {
             return;
         }
-        let same = self.panels.changes.repo == changes.repo;
+        // The file on screen stays the one on screen when others arrive beside it, and comes
+        // back after a reading that failed in passing.
+        let open = self.panels.file_open || self.panels.shown_file().is_some();
+        if changes.error.is_some() && same {
+            if let Some(path) = &kept {
+                self.panels.lost_file = Some((path.clone(), open, self.panels.diff_first));
+            }
+        }
+        let lost = (same && changes.error.is_none())
+            .then(|| self.panels.lost_file.take())
+            .flatten();
+        let (kept, open) = match &lost {
+            Some((path, open, _)) => (Some(path.clone()), *open),
+            None => (kept, open),
+        };
+        // The box being written in holds its file on screen.
+        let written = self
+            .panels
+            .review
+            .composer
+            .as_ref()
+            .filter(|c| c.open && c.focused && c.repo == changes.repo)
+            .map(|c| c.place.file().to_owned());
+        let held = written.filter(|path| changes.files.iter().any(|f| f.path == *path));
+        let writing = held.is_some();
+        let kept = held.or(kept);
         let found = kept.and_then(|path| changes.files.iter().position(|f| f.path == path));
         // The open file went away: back to the list.
-        self.panels.file_open &= same && found.is_some();
+        self.panels.file_open = same && found.is_some() && (open || writing);
         self.panels.selected = found.unwrap_or(0);
         if self.panels.changes.diff != changes.diff {
             self.force_dirty = true;
         }
         self.panels.changes = changes;
+        if let Some((_, _, at)) = lost
+            && found.is_some()
+        {
+            self.panels.diff_first = at;
+        }
         self.clamp_panel_scroll();
         self.panels_resized(before);
+        self.composer_reanchor();
+        self.composer_check_shown();
     }
 
     fn load_files(&mut self, dir: String) {

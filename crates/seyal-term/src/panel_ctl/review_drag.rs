@@ -53,7 +53,6 @@ impl App {
             tab: self.tab.clone(),
             pane: self.focused.clone(),
             repo: self.panels.review.repo.clone(),
-            tree: self.panels.review.tree.clone(),
             path,
             split,
             lines,

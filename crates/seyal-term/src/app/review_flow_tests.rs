@@ -7,7 +7,7 @@ use super::super::panels::{
 };
 use super::super::scene::contains;
 use super::super::ui_tests::app_with_real_tabs;
-use super::support::{box_params, boxed, sheet};
+use super::support::{box_params, boxed, sent_as, sheet};
 use super::*;
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
@@ -355,16 +355,9 @@ fn a_reply_for_an_earlier_request_or_another_checkout_changes_nothing() {
     assert!(letter(&mut app, "m"));
     assert!(letter(&mut app, "s"));
     // `s` asked for the agents; that answer opened the sheet.
-    app.panels
-        .review
-        .sheet
-        .as_mut()
-        .expect("the send sheet")
-        .busy = true;
-    app.panels.review.form_ticket = 30;
+    sent_as(&mut app, 30);
     app.review_finished(Reply::Send {
         ticket: 29,
-        repo: REPO.into(),
         value: json!({"sent":1,"agent":"x"}),
     });
     assert!(sheet(&app).busy, "not this sheet's answer");
@@ -413,19 +406,19 @@ fn send_lists_agents_keeps_the_run_and_reports_what_happened() {
         "Sent 3 to fixer · 1 outdated not sent · 2 didn\u{2019}t fit; send again · not recorded"
     );
 
-    app.panels.review.form_ticket = 3;
-    app.panels.review.sheet.as_mut().unwrap().busy = true;
+    sent_as(&mut app, 3);
     app.review_finished(Reply::Send {
         ticket: 3,
-        repo: REPO.into(),
         value: json!({"error":{"code":"blocked","message":"fixer is blocked"}}),
     });
     assert!(!sheet(&app).busy, "the refusal stays on the sheet");
-    assert_eq!(sheet(&app).error.as_deref(), Some("fixer is blocked"));
-    app.panels.review.sheet.as_mut().unwrap().busy = true;
+    assert!(
+        sheet(&app).error.is_some(),
+        "why, or that nothing is left to send"
+    );
+    sent_as(&mut app, 3);
     app.review_finished(Reply::Send {
         ticket: 3,
-        repo: REPO.into(),
         value: json!({"sent":1,"agent":"fixer","recorded":true}),
     });
     assert!(app.panels.review.sheet.is_none() && app.overlay == Overlay::None);

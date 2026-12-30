@@ -35,17 +35,9 @@ pub(super) enum Reply {
         value: Value,
     },
     /// What the comment box sent.
-    Composer {
-        ticket: u64,
-        repo: String,
-        value: Value,
-    },
+    Composer { ticket: u64, value: Value },
     /// What `review.send` answered.
-    Send {
-        ticket: u64,
-        repo: String,
-        value: Value,
-    },
+    Send { ticket: u64, value: Value },
 }
 
 fn failure(value: &Value) -> Option<(String, String)> {
@@ -85,15 +77,23 @@ pub(super) fn send_summary(value: &Value) -> String {
 pub(super) fn agent_choices(agents: &Value, repo: &str) -> Vec<Choice> {
     agent_rows(agents, repo)
         .into_iter()
-        .map(|(_, choice)| choice)
+        .map(|row| row.choice)
         .collect()
 }
 
+/// One running agent as the Send sheet lists it.
+pub(super) struct AgentRow {
+    /// It works in this checkout.
+    pub here: bool,
+    pub exited: bool,
+    pub choice: Choice,
+}
+
 /// [`agent_choices`], each with whether it works in `repo`.
-pub(super) fn agent_rows(agents: &Value, repo: &str) -> Vec<(bool, Choice)> {
+pub(super) fn agent_rows(agents: &Value, repo: &str) -> Vec<AgentRow> {
     let inside =
         |path: &str| path == repo || path.strip_prefix(repo).is_some_and(|r| r.starts_with('/'));
-    let mut rows: Vec<(bool, Choice)> = agents
+    let mut rows: Vec<AgentRow> = agents
         .as_array()
         .into_iter()
         .flatten()
@@ -108,7 +108,12 @@ pub(super) fn agent_rows(agents: &Value, repo: &str) -> Vec<(bool, Choice)> {
                 .as_str()
                 .or_else(|| a["home"]["path"].as_str())
                 .unwrap_or("");
-            let here = a["home"]["repo"].as_str() == Some(repo) || (!cwd.is_empty() && inside(cwd));
+            // Core's home repository decides when it names one (a worktree nested in this
+            // checkout is its own); the folder only when it does not.
+            let here = match a["home"]["repo"].as_str() {
+                Some(home) => home == repo,
+                None => !cwd.is_empty() && inside(cwd),
+            };
             let mut choice = Choice::new(
                 json!({"agent": name, "run_id": a["run_id"]}).to_string(),
                 panels::plain(&name, 48),
@@ -122,7 +127,8 @@ pub(super) fn agent_rows(agents: &Value, repo: &str) -> Vec<(bool, Choice)> {
             if !cwd.is_empty() {
                 detail.push(panels::plain(&super::tabstrip::tilde_path(cwd), 200));
             }
-            let refused = if a["process"]["exited"] == true {
+            let exited = a["process"]["exited"] == true;
+            let refused = if exited {
                 Some("Exited")
             } else if a["approval_pending"] == true {
                 Some("Waiting for an approval")
@@ -134,10 +140,14 @@ pub(super) fn agent_rows(agents: &Value, repo: &str) -> Vec<(bool, Choice)> {
                 choice.disabled = true;
             }
             choice.detail = Some(detail.join(" · "));
-            Some((here, choice))
+            Some(AgentRow {
+                here,
+                exited,
+                choice,
+            })
         })
         .collect();
-    rows.sort_by_key(|(here, _)| !here);
+    rows.sort_by_key(|row| !row.here);
     rows
 }
 
@@ -211,22 +221,14 @@ impl App {
                     None => self.open_send_sheet(&value),
                 }
             }
-            Reply::Composer {
-                ticket,
-                repo,
-                value,
-            } => {
+            Reply::Composer { ticket, value } => {
                 let why = failure(&value).map(|(_, message)| message);
-                self.composer_answered(ticket, &repo, why);
+                self.composer_answered(ticket, why);
             }
-            Reply::Send {
-                ticket,
-                repo,
-                value,
-            } => {
+            Reply::Send { ticket, value } => {
                 let why = failure(&value).map(|(_, message)| message);
                 let summary = send_summary(&value);
-                self.sheet_answered(ticket, &repo, why, summary);
+                self.sheet_answered(ticket, why, summary);
             }
             Reply::Reverted {
                 repo,
@@ -285,6 +287,8 @@ impl App {
             }
             self.force_dirty = true;
         }
+        self.composer_check_comment();
+        self.sheet_narrow();
         if reread {
             self.review_reread();
         }

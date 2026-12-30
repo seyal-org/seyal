@@ -60,3 +60,13 @@ pub(super) fn click_rect(app: &mut App, rect: [f32; 4]) {
 pub(super) fn sheet(app: &App) -> &SendSheet {
     app.panels.review.sheet.as_ref().expect("the send sheet")
 }
+
+/// Says a send is on its way under `ticket`, from the sheet when one is up.
+pub(super) fn sent_as(app: &mut App, ticket: u64) {
+    let repo = app.panels.review.repo.clone();
+    if let Some(sheet) = app.panels.review.sheet.as_mut() {
+        sheet.busy = true;
+        sheet.ticket = Some(ticket);
+    }
+    app.panels.review.sending = Some(crate::app::panels::Sending { ticket, repo });
+}

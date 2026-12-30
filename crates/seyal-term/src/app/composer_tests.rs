@@ -170,6 +170,17 @@ fn every_editing_command_edits_the_box_and_nothing_else() {
                 if cfg!(target_os = "macos") && mods.super_key() && key == letter("q") {
                     continue;
                 }
+                // Previous and next tab outside macOS, box or no box.
+                if !cfg!(target_os = "macos")
+                    && mods.control_key()
+                    && matches!(key, WinitKey::Named(NamedKey::PageUp | NamedKey::PageDown))
+                {
+                    assert_eq!(
+                        composer_takes(false, mods, &key, None, None, true),
+                        Take::Pass
+                    );
+                    continue;
+                }
                 let Some(command) = edit_command(&key, mods, true, Platform::current()) else {
                     continue;
                 };
@@ -442,7 +453,8 @@ fn escape_keeps_a_draft_another_place_brings_it_back_and_cancel_drops_it() {
         ("keep me", "Comment on line 2")
     );
     assert!(c.open);
-    // Another checkout and back.
+    // Another checkout and back, after going there on purpose.
+    app.release_review_keys();
     app.review_reading("/elsewhere", &json!({"tree":"ee".repeat(20)}));
     assert!(app.panels.review.composer.is_none());
     app.review_reading(REPO, &json!({"tree":"ab".repeat(20)}));

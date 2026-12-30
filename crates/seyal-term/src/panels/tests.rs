@@ -618,7 +618,7 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
         let texts = texts_of(&scene);
         for want in [
             "\u{2039} All files",
-            "1 of 2",
+            "2 of 2",
             "pane_header.rs",
             "src/app",
             "Lines 1\u{2013}2",

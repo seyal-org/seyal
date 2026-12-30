@@ -361,16 +361,6 @@ pub(super) fn diff(
     if !split {
         diff_head(scene, layout, state, file, tray, pointer, colors);
     }
-    if lines.is_empty() {
-        text(
-            scene,
-            [body[0] + 10.0, area[1], body[2] - 20.0, DIFF_LINE],
-            "No text diff for this file",
-            11.5,
-            t3(colors),
-            TextStyle::default(),
-        );
-    }
     review_draw::hint(scene, layout, state, tray, colors);
     let marks = review_draw::Rows::new(state, &lines);
     let left = marks.as_ref().map_or(10.0, review_draw::Rows::text_left);

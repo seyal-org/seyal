@@ -197,7 +197,7 @@ pub(in crate::app) fn empty_words(
     } else if state.review.show_since {
         (
             "Nothing changed since you sent",
-            "Choose All to see every change.".into(),
+            "Choose All changes to see every change.".into(),
         )
     } else {
         (

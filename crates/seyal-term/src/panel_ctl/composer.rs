@@ -7,7 +7,9 @@ use crate::app::form_pointer::click_unit;
 use crate::app::keyboard::KeyInput;
 use crate::app::keys;
 use crate::app::panels::review_composer::{Composer, Control, Place};
-use crate::app::panels::{CardHit, panel_layout, review_card, review_model};
+use crate::app::panels::{
+    CardHit, DiffKind, panel_layout, review_card, review_model, review_target_side,
+};
 use crate::app::review_flow::Reply;
 use crate::app::scene::{Point, Rect, contains};
 use crate::app::text_edit::{EditCommand, EditLayout, Platform, Unit, edit_command};
@@ -73,6 +75,13 @@ pub(in crate::app) fn composer_takes(
             return Take::Tab(mods.shift_key());
         }
         _ => {}
+    }
+    // Ctrl+PageUp and Ctrl+PageDown stay previous and next tab outside macOS.
+    if !mac
+        && mods.control_key()
+        && matches!(key, WinitKey::Named(NamedKey::PageUp | NamedKey::PageDown))
+    {
+        return Take::Pass;
     }
     // The terminal's own copy chord copies the box's text while the box has the keys.
     if !mac
@@ -143,19 +152,73 @@ impl App {
     fn composer_shown(&self) -> Option<bool> {
         let composer = self.panels.review.composer.as_ref().filter(|c| c.open)?;
         let (view, path) = self.composer_surface()?;
-        (composer.place.file() == path).then_some(view)
+        (composer.place.file() == path && composer.repo == self.panels.review.repo).then_some(view)
     }
 
-    /// The box or the Send sheet has the keys.
-    pub(in crate::app) fn composer_focused(&self) -> bool {
-        self.sheet_shown()
+    /// The person is writing: the sheet is up, or the box has the keys. This says nothing about
+    /// what happens to be drawn.
+    pub(in crate::app) fn composer_owns(&self) -> bool {
+        self.panels.review.sheet.is_some()
             || self
                 .panels
                 .review
                 .composer
                 .as_ref()
-                .is_some_and(|c| c.focused)
-                && self.composer_shown().is_some()
+                .is_some_and(|c| c.open && c.focused)
+    }
+
+    /// Whether keys, pasted and composed text are the box's or the sheet's now. A dialog on top
+    /// takes them for itself; a pane never does.
+    pub(in crate::app) fn composer_focused(&self) -> bool {
+        let closing = matches!(self.popover_transition, Some((_, false)));
+        let here = closing
+            || matches!(self.overlay, Overlay::None | Overlay::ReviewView)
+            || (self.overlay == Overlay::Attention && !self.attention_focused);
+        here && self.composer_owns()
+    }
+
+    /// The person went elsewhere: the keys go with them. The box keeps its text for its place
+    /// and the sheet closes.
+    pub(in crate::app) fn release_review_keys(&mut self) {
+        if self.panels.review.sheet.is_some() {
+            self.sheet_close();
+        }
+        let repo = self.panels.review.repo.clone();
+        let Some(composer) = self.panels.review.composer.as_mut() else {
+            return;
+        };
+        if !composer.focused {
+            return;
+        }
+        composer.focused = false;
+        self.composer_pointer.drag = None;
+        self.panels.review.preedit.clear();
+        // Held through a change of checkout: now it goes back to its own.
+        if composer.repo != repo
+            && let Some(composer) = self.panels.review.composer.take()
+        {
+            self.composer_keep(composer);
+            if let Some(at) = self.composer_drafts.iter().position(|c| c.repo == repo) {
+                self.panels.review.composer = Some(self.composer_drafts.remove(at));
+            }
+        }
+        self.force_dirty = true;
+    }
+
+    /// Says once that the box is still open when something took it off screen.
+    pub(in crate::app) fn composer_check_shown(&mut self) {
+        if self.panels.review.sheet.is_some() || !self.composer_owns() {
+            return;
+        }
+        let shown = self.composer_shown().is_some();
+        let Some(composer) = self.panels.review.composer.as_mut() else {
+            return;
+        };
+        let tell = !shown && !composer.told_hidden;
+        composer.told_hidden = !shown;
+        if tell {
+            self.confirm("Still writing your comment. Esc closes it and keeps the draft");
+        }
     }
 
     /// The row the box is in and how far its card starts in.
@@ -230,27 +293,52 @@ impl App {
     pub(in crate::app) fn open_composer(&mut self, place: Place, text: &str) {
         let listed =
             |app: &Self, file: &str| app.panels.changes.files.iter().any(|f| f.path == file);
+        let repo = self.panels.review.repo.clone();
         let draft = self
             .panels
             .review
             .composer
             .as_ref()
-            .filter(|c| !c.editor.text().trim().is_empty() || c.busy)
+            .filter(|c| c.repo == repo && (!c.editor.text().trim().is_empty() || c.busy))
             .map(|c| (c.place.same(&place), c.place.file().to_owned()));
+        let quote = self.composer_quote(&place);
         let mut say = None;
         match draft {
-            Some((true, _)) => {}
+            // The same lines: what was typed, on the code as it is now.
+            Some((true, _)) => {
+                if let Some(composer) = self.panels.review.composer.as_mut() {
+                    composer.place = place;
+                    composer.quote = quote;
+                    composer.stale = false;
+                    composer.error = None;
+                }
+            }
             Some((false, file)) if listed(self, &file) => {
                 say = Some("Add or cancel your unfinished comment first");
                 self.composer_go_to(&file);
             }
-            // The file it was for is gone: its text comes along.
-            Some((false, _)) => {
+            // The file it was for is gone: its text comes along to new lines, and is set aside
+            // while another comment is rewritten.
+            Some((false, _)) if matches!(place, Place::New { .. }) => {
                 if let Some(composer) = self.panels.review.composer.as_mut() {
                     composer.place = place;
+                    composer.quote = quote;
+                    composer.stale = false;
                 }
             }
-            None => self.panels.review.composer = Some(Composer::new(place, text)),
+            other => {
+                if other.is_some() {
+                    self.composer_aside = self.panels.review.composer.take();
+                } else if let Some(left) = self.panels.review.composer.take()
+                    && !left.editor.text().trim().is_empty()
+                {
+                    self.composer_keep(left);
+                }
+                let mut composer = Composer::new(place, text);
+                composer.repo = repo;
+                composer.quote = quote;
+                self.panels.review.composer = Some(composer);
+            }
         }
         let Some(composer) = self.panels.review.composer.as_mut() else {
             return;
@@ -258,6 +346,7 @@ impl App {
         composer.open = true;
         composer.focused = true;
         composer.control = Control::Text;
+        composer.told_hidden = false;
         let title = composer.title();
         self.panels.review.status = None;
         if self.overlay == Overlay::None {
@@ -270,6 +359,119 @@ impl App {
         self.composer_scroll_to();
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// The diff lines a new comment is about.
+    fn composer_quote(&self, place: &Place) -> Vec<(DiffKind, String)> {
+        let Place::New {
+            file,
+            new_side,
+            line,
+            end_line,
+            ..
+        } = place
+        else {
+            return Vec::new();
+        };
+        let (lines, nos) = self.panels.review_rows_of(file);
+        let number = |i: usize| if *new_side { nos[i].new } else { nos[i].old };
+        let at: Vec<usize> = (0..lines.len())
+            .filter(|&i| number(i).is_some_and(|n| n >= *line && n <= *end_line))
+            .collect();
+        match (at.first(), at.last()) {
+            (Some(&a), Some(&b)) => lines[a..=b].to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A new reading is on screen: the box's lines are found again, or it says they changed.
+    pub(in crate::app) fn composer_reanchor(&mut self) {
+        let tree = self.panels.review.tree.clone();
+        let base = self.panels.review.base.clone();
+        let repo = self.panels.review.repo.clone();
+        let Some(composer) = self
+            .panels
+            .review
+            .composer
+            .as_ref()
+            .filter(|c| c.repo == repo && !c.busy && !tree.is_empty())
+        else {
+            return;
+        };
+        let Place::New {
+            file,
+            new_side,
+            params,
+            ..
+        } = composer.place.clone()
+        else {
+            return;
+        };
+        if params.get("tree") == Some(&json!(tree)) {
+            return;
+        }
+        let (lines, nos) = self.panels.review_rows_of(&file);
+        let quote = composer.quote.clone();
+        let found = (!quote.is_empty())
+            .then(|| lines.windows(quote.len()).position(|w| w == quote))
+            .flatten();
+        let target = found.and_then(|at| {
+            let right = Some(new_side);
+            review_target_side(&lines, &nos, at, at + quote.len() - 1, right)
+        });
+        let Some(composer) = self.panels.review.composer.as_mut() else {
+            return;
+        };
+        match target {
+            Some(target) => {
+                if let Place::New {
+                    line,
+                    end_line,
+                    new_side,
+                    params,
+                    ..
+                } = &mut composer.place
+                {
+                    (*line, *end_line, *new_side) = (target.line, target.end_line, target.new_side);
+                    params.insert("tree".into(), json!(tree));
+                    params.insert("base".into(), json!(base));
+                    params.insert("line".into(), json!(target.line));
+                    params.insert("end_line".into(), json!(target.end_line));
+                    if composer.stale {
+                        composer.stale = false;
+                        composer.error = None;
+                    }
+                }
+            }
+            None => {
+                composer.stale = true;
+                composer.error = Some("The code changed. Select the lines again.".into());
+            }
+        }
+    }
+
+    /// The comments were read again: a box rewriting one that is gone says so.
+    pub(in crate::app) fn composer_check_comment(&mut self) {
+        let repo = self.panels.review.repo.clone();
+        let comments = &self.panels.review.comments;
+        if let Some(composer) = self.panels.review.composer.as_mut()
+            && composer.repo == repo
+            && let Place::Edit { id, .. } = composer.place
+            && !comments.iter().any(|c| c.id == id)
+        {
+            composer.stale = true;
+            composer.error = Some("This comment was deleted. Copy your text, then Cancel.".into());
+        }
+    }
+
+    /// A draft set aside for its checkout.
+    fn composer_keep(&mut self, mut composer: Composer) {
+        composer.focused = false;
+        self.composer_drafts.retain(|c| c.repo != composer.repo);
+        self.composer_drafts.push(composer);
+        if self.composer_drafts.len() > MAX_DRAFTS {
+            self.composer_drafts.remove(0);
+        }
     }
 
     fn composer_go_to(&mut self, file: &str) {
@@ -291,6 +493,7 @@ impl App {
 
     /// Closes the box; what was typed waits for its place.
     pub(in crate::app) fn composer_close(&mut self) {
+        self.release_review_keys();
         let Some(composer) = self.panels.review.composer.as_mut() else {
             return;
         };
@@ -309,7 +512,23 @@ impl App {
         self.composer_done();
     }
 
+    /// The draft that made way for a rewrite comes back, closed.
+    fn composer_restore_aside(&mut self) {
+        if self.panels.review.composer.is_none()
+            && let Some(mut draft) = self.composer_aside.take()
+        {
+            draft.open = false;
+            draft.focused = false;
+            if draft.repo == self.panels.review.repo {
+                self.panels.review.composer = Some(draft);
+            } else {
+                self.composer_keep(draft);
+            }
+        }
+    }
+
     fn composer_done(&mut self) {
+        self.composer_restore_aside();
         self.composer_pointer.drag = None;
         self.panels.review.preedit.clear();
         self.panels.review.select = None;
@@ -319,10 +538,17 @@ impl App {
     }
 
     pub(in crate::app) fn composer_submit(&mut self) {
+        let ticket = self.panels.review.next_ticket();
         let Some(composer) = self.panels.review.composer.as_mut() else {
             return;
         };
         if composer.busy {
+            return;
+        }
+        // Its place is gone: the reason is already in the box.
+        if composer.stale {
+            let why = composer.error.clone().unwrap_or_default();
+            self.announce(format!("Error. {why}"));
             return;
         }
         let text = composer.editor.text().to_owned();
@@ -332,70 +558,85 @@ impl App {
             self.force_dirty = true;
             return;
         }
+        let repo = composer.repo.clone();
         let (method, mut params) = match &composer.place {
             Place::New { params, .. } => ("review.comment", params.clone()),
             Place::Edit { id, .. } => {
                 let mut params = serde_json::Map::new();
-                params.insert("path".into(), json!(self.panels.review.repo));
+                params.insert("path".into(), json!(repo));
                 params.insert("id".into(), json!(id));
                 ("review.edit", params)
             }
         };
         params.insert("text".into(), json!(text));
         composer.busy = true;
+        composer.ticket = Some(ticket);
         composer.error = None;
-        let ticket = self.panels.review.next_ticket();
-        self.panels.review.form_ticket = ticket;
-        let repo = self.panels.review.repo.clone();
         self.force_dirty = true;
         self.review_call(method, Value::Object(params), move |value| {
-            Reply::Composer {
-                ticket,
-                repo,
-                value,
-            }
+            Reply::Composer { ticket, value }
         });
     }
 
-    /// Core's answer to what the box sent.
-    pub(in crate::app) fn composer_answered(
-        &mut self,
-        ticket: u64,
-        repo: &str,
-        failure: Option<String>,
-    ) {
-        let current = ticket == self.panels.review.form_ticket && repo == self.panels.review.repo;
-        let composer = self.panels.review.composer.as_mut().filter(|c| c.busy);
-        match (current, composer, failure) {
-            (true, Some(composer), Some(message)) => {
-                composer.busy = false;
-                composer.error = Some(message.clone());
-                self.announce(format!("Error. {message}"));
+    /// Core's answer to what the box sent, wherever that box is by now.
+    pub(in crate::app) fn composer_answered(&mut self, ticket: u64, failure: Option<String>) {
+        let sent = |c: &Composer| c.ticket == Some(ticket);
+        if self.panels.review.composer.as_ref().is_some_and(sent) {
+            match &failure {
+                Some(message) => {
+                    if let Some(composer) = self.panels.review.composer.as_mut() {
+                        composer.busy = false;
+                        composer.ticket = None;
+                        composer.error = Some(message.clone());
+                    }
+                    self.announce(format!("Error. {message}"));
+                }
+                None => self.composer_cancel(),
             }
-            (true, Some(_), None) => self.composer_cancel(),
-            (_, _, Some(message)) => self.failed("Comment not saved", &message),
-            _ => {}
+        } else if let Some(at) = self.composer_drafts.iter().position(sent) {
+            match &failure {
+                Some(message) => {
+                    let draft = &mut self.composer_drafts[at];
+                    draft.busy = false;
+                    draft.ticket = None;
+                    draft.error = Some(message.clone());
+                    self.failed("Comment not saved", message);
+                }
+                // Added: the copy set aside is not a draft any more.
+                None => {
+                    self.composer_drafts.remove(at);
+                }
+            }
+        } else if self.composer_aside.as_ref().is_some_and(sent) {
+            if failure.is_none() {
+                self.composer_aside = None;
+            }
+        } else if let Some(message) = &failure {
+            self.failed("Comment not saved", message);
         }
         self.force_dirty = true;
         self.review_refresh();
     }
 
-    /// The box kept for another checkout, set aside and brought back with it.
+    /// The box of the checkout being left is set aside, unless the person is writing in it;
+    /// the one kept for the next checkout comes back.
     pub(in crate::app) fn composer_change_checkout(&mut self, repo: &str) {
-        let left = self.panels.review.repo.clone();
-        if let Some(mut composer) = self.panels.review.composer.take()
-            && !composer.editor.text().trim().is_empty()
+        if self
+            .panels
+            .review
+            .composer
+            .as_ref()
+            .is_some_and(|c| c.open && c.focused)
         {
-            composer.focused = false;
-            composer.busy = false;
-            self.composer_drafts.retain(|(r, _)| *r != left);
-            self.composer_drafts.push((left, composer));
-            if self.composer_drafts.len() > MAX_DRAFTS {
-                self.composer_drafts.remove(0);
-            }
+            return;
         }
-        if let Some(at) = self.composer_drafts.iter().position(|(r, _)| r == repo) {
-            self.panels.review.composer = Some(self.composer_drafts.remove(at).1);
+        if let Some(composer) = self.panels.review.composer.take()
+            && (!composer.editor.text().trim().is_empty() || composer.busy)
+        {
+            self.composer_keep(composer);
+        }
+        if let Some(at) = self.composer_drafts.iter().position(|c| c.repo == repo) {
+            self.panels.review.composer = Some(self.composer_drafts.remove(at));
         }
     }
 
@@ -411,7 +652,7 @@ impl App {
             return false;
         }
         // Over the box, the sheet has the keys.
-        let sheet = self.sheet_shown();
+        let sheet = self.panels.review.sheet.is_some();
         let control = match self.panels.review.composer.as_ref() {
             _ if sheet => Control::Text,
             Some(composer) => composer.control,
@@ -439,6 +680,7 @@ impl App {
             return true;
         }
         match take {
+            // Another tab, workspace or the settings: deliberate, and run as ever.
             Take::Pass => return false,
             Take::Swallow => {}
             Take::Close => self.composer_close(),
@@ -491,7 +733,7 @@ impl App {
 
     pub(in crate::app) fn composer_text(&mut self, text: &str) {
         self.panels.review.preedit.clear();
-        if self.sheet_shown() {
+        if self.panels.review.sheet.is_some() {
             self.sheet_insert(text);
             self.force_dirty = true;
             return self.sync();
@@ -501,7 +743,7 @@ impl App {
     }
 
     pub(in crate::app) fn composer_paste(&mut self) {
-        if self.sheet_shown() {
+        if self.panels.review.sheet.is_some() {
             self.sheet_edit(EditCommand::Paste);
             self.force_dirty = true;
             return self.sync();
@@ -514,7 +756,7 @@ impl App {
 
     /// The box's selected text, for the Copy menu item.
     pub(in crate::app) fn composer_selection(&self) -> Option<String> {
-        if self.sheet_shown() {
+        if self.panels.review.sheet.is_some() {
             let held = self.panels.review.sheet.as_ref()?;
             return held.message.selected_text().map(str::to_owned);
         }
@@ -580,13 +822,7 @@ impl App {
         let pointer = self.logical_pointer();
         let parts = self.composer_parts().filter(|p| contains(p.card, pointer));
         let Some(parts) = parts else {
-            if let Some(composer) = self.panels.review.composer.as_mut()
-                && composer.focused
-            {
-                composer.focused = false;
-                self.panels.review.preedit.clear();
-                self.force_dirty = true;
-            }
+            self.release_review_keys();
             return false;
         };
         if self.overlay == Overlay::None {

@@ -452,10 +452,7 @@ impl App {
             _ => match letter {
                 "l" if keyed => self.panels.review.mode = ReviewMode::Normal,
                 "s" if keyed => self.review_send(),
-                "e" if keyed => {
-                    self.review_jump(sel);
-                    self.review_edit(sel);
-                }
+                "e" if keyed => self.review_edit_there(sel),
                 "z" if keyed && self.panels.review.undo.is_some() => self.review_undo_last(),
                 _ => return false,
             },
@@ -467,6 +464,32 @@ impl App {
 
     fn review_comment(&self, index: usize) -> Option<Comment> {
         self.panels.review.comments.get(index).cloned()
+    }
+
+    /// Edit from the list: to the comment's lines first, so the box is where it can be seen. A
+    /// file with no changes now has no place in the panel, so the wide view shows it.
+    fn review_edit_there(&mut self, index: usize) {
+        let Some(comment) = self.review_comment(index) else {
+            return;
+        };
+        if self
+            .panels
+            .changes
+            .files
+            .iter()
+            .any(|f| f.path == comment.file)
+        {
+            self.review_jump(index);
+            self.review_edit(index);
+            return;
+        }
+        self.panels.review.mode = ReviewMode::Normal;
+        self.review_open_view();
+        let files = crate::app::panels::review_view::files(&self.panels);
+        if let Some(at) = files.iter().position(|f| f.path == comment.file) {
+            self.view_select_file(at);
+            self.review_edit(index);
+        }
     }
 
     pub(in crate::app) fn review_edit(&mut self, index: usize) {
@@ -657,7 +680,7 @@ impl App {
             ReviewHit::Sheet(hit) => self.sheet_act(hit),
             ReviewHit::Edit(index) => {
                 self.review_keep_row(index);
-                self.review_edit(index);
+                self.review_edit_there(index);
             }
             ReviewHit::Resolve(index) => {
                 self.review_keep_row(index);

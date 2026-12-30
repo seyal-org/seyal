@@ -118,9 +118,9 @@ fn resting_on_a_cut_off_name_shows_its_whole_path() {
         crate::app::panels::changes_cut_name(&layout, &app.panels, [list[0] + 40.0, y])
             .map(|(path, _)| path)
     };
-    // The folder heading, then the long name, then the short one.
-    assert_eq!(cut(&app, list[1] + 24.0 + 15.0), Some(long.clone()));
-    assert_eq!(cut(&app, list[1] + 24.0 + 45.0), None);
+    // The file in no folder leads, then the folder and its long name.
+    assert_eq!(cut(&app, list[1] + 15.0), None);
+    assert_eq!(cut(&app, list[1] + 30.0 + 24.0 + 15.0), Some(long.clone()));
     app.open_changed_file(0);
     let body = panel_layout(rect, &app.panels).body;
     let layout = panel_layout(rect, &app.panels);

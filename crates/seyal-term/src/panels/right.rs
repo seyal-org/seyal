@@ -784,6 +784,7 @@ pub(in crate::app) fn draw_right(
             rect[0] + 6.0,
             rect[2] - 12.0,
             super::review::sheet::At::Above(bottom),
+            (rect[1] + 4.0, rect[1] + rect[3] - 4.0),
         );
         draw_changes(scene, &layout, state, pointer, colors);
         scene.start_overlay();
@@ -1005,7 +1006,7 @@ fn draw_changes(
         } else if state.review.show_since {
             (
                 "Nothing changed since you sent",
-                "Choose All to see every change.",
+                "Choose All changes to see every change.",
             )
         } else {
             ("No changes", "Everything here matches the last commit.")

@@ -93,6 +93,8 @@ pub(in crate::app) fn items(files: &[ChangedFile]) -> Vec<Item> {
             })
             .push(Item::File { index, name });
     }
+    // Files in no folder lead, so none looks like part of the folder above it.
+    order.sort_by_key(|group| !group.is_empty());
     let mut out = Vec::new();
     for group in order {
         if !group.is_empty() {
@@ -398,7 +400,7 @@ pub(in crate::app) fn changes_hit(
 
 // ---------------------------------------------------------- accessibility
 
-const A11Y_SPLIT: u64 = 0x7B00_0000;
+const A11Y_SPLIT: u64 = 0x7C00_0000;
 const A11Y_FILE_ROWS: u64 = A11Y_SPLIT + 0x10;
 
 pub(in crate::app) fn accessible_hit(node: u64) -> Option<ChangesHit> {

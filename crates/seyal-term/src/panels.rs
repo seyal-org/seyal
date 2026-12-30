@@ -1109,6 +1109,8 @@ pub(super) struct PanelsState {
     pub diff_first: usize,
     /// The selected changed file fills the panel (the list shows otherwise).
     pub file_open: bool,
+    /// The file, whether it was open and its scroll, when a reading of this checkout failed.
+    pub lost_file: Option<(String, bool, usize)>,
     pub files: FilesView,
     pub focus: Option<PanelFocus>,
     /// The keyboard has moved the selection since the panel took focus: only then is a focus
@@ -1186,6 +1188,7 @@ impl PanelsState {
             first: 0,
             diff_first: 0,
             file_open: false,
+            lost_file: None,
             files: FilesView::default(),
             focus: None,
             keyboard_focus: false,
@@ -1461,12 +1464,12 @@ pub(super) use review::sheet as review_sheet;
 pub(super) use review::{
     Anchor as ReviewAnchor, Comment, Drag as ReviewDrag, DragBefore as ReviewDragBefore,
     DragContext as ReviewDragContext, DragOrigin as ReviewDragOrigin, Mode as ReviewMode,
-    OFF_NOTE as REVIEW_OFF_NOTE, ReviewHit, ReviewState, SCROLL_EVERY, Target as ReviewTarget,
-    accessible_hit as review_node, accessible_review, commentable, hunk_range,
-    hunk_rows as review_hunk_rows, hunk_undoable, line_numbers, list_area as review_list_area,
-    list_rows as review_list_rows, marks as review_marks, parse_comments, parse_since, review_hit,
-    row_of as review_row_of, row_words, target as review_target, target_side as review_target_side,
-    view as review_view, within_hunk,
+    OFF_NOTE as REVIEW_OFF_NOTE, ReviewHit, ReviewState, SCROLL_EVERY, SENDING, Sending,
+    Target as ReviewTarget, accessible_hit as review_node, accessible_review, commentable,
+    hunk_range, hunk_rows as review_hunk_rows, hunk_undoable, line_numbers,
+    list_area as review_list_area, list_rows as review_list_rows, marks as review_marks,
+    parse_comments, parse_since, review_hit, row_of as review_row_of, row_words,
+    target as review_target, target_side as review_target_side, view as review_view, within_hunk,
 };
 #[path = "panels/accessibility.rs"]
 mod accessible;

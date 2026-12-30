@@ -30,18 +30,18 @@ fn same_names_sit_under_their_own_folders_with_deeper_files_joined() {
     assert_eq!(
         shown,
         [
+            "README.md",
             "[.agents/skills/s]",
             "SKILL.md",
             "references/commands.md",
             "[.claude/skills/s]",
             "SKILL.md",
             "references/commands.md",
-            "README.md",
             "[src]",
             "lib.rs",
         ]
     );
-    assert_eq!(order(&items(&list)), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(order(&items(&list)), [4, 0, 1, 2, 3, 5]);
 }
 
 #[test]

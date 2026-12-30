@@ -80,6 +80,8 @@ impl App {
             selection_to_finish: None,
             composer_pointer: Default::default(),
             composer_drafts: Vec::new(),
+            composer_aside: None,
+            send_messages: Vec::new(),
             mouse_drag: None,
             pane_drag: None,
             last_row_click: None,

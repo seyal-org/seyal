@@ -9,10 +9,12 @@ use crate::app::text_edit::{Draw, EditLayout, TextEdit};
 use crate::app::{kit, tokens};
 use std::cell::Cell;
 
-/// Agents listed at once.
+/// Agents and message lines shown at once when there is room.
 const MOST_AGENTS: usize = 5;
 const OPTION: f32 = 28.0;
 const MESSAGE_LINES: usize = 3;
+/// The card without its agent rows, message lines and error line.
+const FIXED: f32 = 12.0 + 20.0 + 26.0 + 32.0 + 26.0 + 12.0 + 10.0 + 28.0 + 12.0;
 pub(in crate::app) const CHOOSE: &str = "Choose an agent";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,7 +38,13 @@ pub(in crate::app) struct SendSheet {
     pub listing: Option<usize>,
     pub message: TextEdit,
     pub focus: Focus,
+    /// The checkout whose comments it sends.
+    pub repo: String,
+    /// The send it made, while unanswered.
+    pub ticket: Option<u64>,
     pub busy: bool,
+    /// A send failed: what was sent is being read again before another.
+    pub stale: bool,
     pub error: Option<String>,
     pub window: Cell<usize>,
 }
@@ -69,10 +77,18 @@ impl SendSheet {
             } else {
                 Focus::To
             },
+            repo: String::new(),
+            ticket: None,
             busy: false,
+            stale: false,
             error,
             window: Cell::new(0),
         }
+    }
+
+    /// Whether Send can be pressed.
+    pub(in crate::app) fn ready(&self) -> bool {
+        !self.busy && !self.stale && !self.ids.is_empty() && self.picked.is_some()
     }
 
     pub(in crate::app) fn title(&self) -> String {
@@ -87,7 +103,12 @@ impl SendSheet {
             .map_or_else(|| CHOOSE.to_owned(), |c| c.label.clone())
     }
 
-    pub(in crate::app) fn layout(&self, width: f32, preedit: &str) -> (EditLayout, usize) {
+    pub(in crate::app) fn layout(
+        &self,
+        width: f32,
+        lines: usize,
+        preedit: &str,
+    ) -> (EditLayout, usize) {
         let mut text = self.message.text().to_owned();
         let mut caret = self.message.caret();
         if self.focus == Focus::Message && !preedit.is_empty() {
@@ -100,30 +121,42 @@ impl SendSheet {
             super::composer::LINE,
             super::composer::FACE,
         );
-        layout.page_rows = MESSAGE_LINES;
+        layout.page_rows = lines;
         let line = layout.line_of(caret, self.message.upstream());
-        let first = layout.first_visible(self.window.get(), line, MESSAGE_LINES);
+        let first = layout.first_visible(self.window.get(), line, lines);
         self.window.set(first);
         (layout, first)
     }
 
-    /// The agent rows that show while listing.
-    fn listed(&self) -> std::ops::Range<usize> {
+    /// The agent rows and message lines that fit a card at most `most` tall: the agents give
+    /// way first, then the message, and title, Send and Cancel always stay.
+    fn fitted(&self, most: f32) -> (usize, usize) {
+        let error = if self.error.is_some() { 20.0 } else { 0.0 };
+        let line = super::composer::LINE;
+        let room = most - FIXED - error;
+        let listed = self
+            .listing
+            .map_or(0, |_| self.choices.len().min(MOST_AGENTS));
+        let agents = (((room - MESSAGE_LINES as f32 * line) / OPTION)
+            .floor()
+            .max(0.0) as usize)
+            .min(listed)
+            .max(listed.min(1));
+        let lines =
+            (((room - agents as f32 * OPTION) / line).floor().max(1.0) as usize).min(MESSAGE_LINES);
+        (agents, lines)
+    }
+
+    /// The agent rows that show: `shown` of them, the keys' row among them.
+    fn listed(&self, shown: usize) -> std::ops::Range<usize> {
         let Some(at) = self.listing else {
             return 0..0;
         };
         let count = self.choices.len();
         let first = (at + 1)
-            .saturating_sub(MOST_AGENTS)
-            .min(count.saturating_sub(MOST_AGENTS));
-        first..(first + MOST_AGENTS).min(count)
-    }
-
-    pub(in crate::app) fn height(&self) -> f32 {
-        let list = self.listed().len() as f32 * OPTION;
-        let error = if self.error.is_some() { 20.0 } else { 0.0 };
-        let text = MESSAGE_LINES as f32 * super::composer::LINE + 12.0;
-        12.0 + 20.0 + 26.0 + 32.0 + list + 26.0 + text + error + 10.0 + 28.0 + 12.0
+            .saturating_sub(shown)
+            .min(count.saturating_sub(shown));
+        first..(first + shown).min(count)
     }
 }
 
@@ -136,6 +169,8 @@ pub(in crate::app) struct Parts {
     pub options: Vec<(Rect, usize)>,
     pub message_label: Rect,
     pub area: Rect,
+    /// The message lines that show.
+    pub lines: usize,
     pub text: Rect,
     pub error: Rect,
     pub cancel: Rect,
@@ -143,13 +178,24 @@ pub(in crate::app) struct Parts {
 }
 
 /// The sheet's parts for a card `width` wide whose bottom is `bottom` (the side panel, above its
-/// footer) or whose top is `top` (the wide view, under its button).
-pub(in crate::app) fn parts(sheet: &SendSheet, x: f32, width: f32, at: At) -> Parts {
-    let h = sheet.height();
+/// footer) or whose top is `top` (the wide view, under its button), kept between the heights of
+/// `within`.
+pub(in crate::app) fn parts(
+    sheet: &SendSheet,
+    x: f32,
+    width: f32,
+    at: At,
+    within: (f32, f32),
+) -> Parts {
+    let (least_y, most_y) = within;
+    let (agents, lines) = sheet.fitted(most_y - least_y);
+    let error_h = if sheet.error.is_some() { 20.0 } else { 0.0 };
+    let h = FIXED + error_h + agents as f32 * OPTION + lines as f32 * super::composer::LINE;
     let y = match at {
         At::Above(bottom) => bottom - h,
         At::Below(top) => top,
     };
+    let y = y.min(most_y - h).max(least_y);
     let inner = width - 24.0;
     let mut row = y + 12.0;
     let title = [x + 12.0, row, inner, 18.0];
@@ -159,7 +205,7 @@ pub(in crate::app) fn parts(sheet: &SendSheet, x: f32, width: f32, at: At) -> Pa
     let to = [x + 12.0, row, inner, 28.0];
     row += 32.0;
     let options = sheet
-        .listed()
+        .listed(agents)
         .map(|i| {
             let r = [x + 12.0, row, inner, OPTION];
             row += OPTION;
@@ -169,10 +215,9 @@ pub(in crate::app) fn parts(sheet: &SendSheet, x: f32, width: f32, at: At) -> Pa
     row += 6.0;
     let message_label = [x + 12.0, row, inner, 16.0];
     row += 20.0;
-    let box_h = MESSAGE_LINES as f32 * super::composer::LINE + 12.0;
+    let box_h = lines as f32 * super::composer::LINE + 12.0;
     let area = [x + 12.0, row, inner, box_h];
     row += box_h;
-    let error_h = if sheet.error.is_some() { 20.0 } else { 0.0 };
     let error = [x + 12.0, row + 2.0, inner, error_h];
     row += error_h + 10.0;
     let send_w = kit::button_width("Send", None, true);
@@ -186,6 +231,7 @@ pub(in crate::app) fn parts(sheet: &SendSheet, x: f32, width: f32, at: At) -> Pa
         options,
         message_label,
         area,
+        lines,
         text: [area[0] + 8.0, area[1] + 6.0, area[2] - 16.0, box_h - 12.0],
         error,
         cancel: [send[0] - 8.0 - cancel_w, row, cancel_w, 28.0],
@@ -357,7 +403,7 @@ pub(in crate::app) fn draw(
     );
     let in_text = sheet.focus == Focus::Message;
     boxed(scene, parts.area, in_text, colors);
-    let (layout, first) = sheet.layout(parts.text[2], preedit);
+    let (layout, first) = sheet.layout(parts.text[2], parts.lines, preedit);
     let composing = in_text && !preedit.is_empty();
     let caret = sheet.message.caret() + if composing { preedit.len() } else { 0 };
     layout.draw(
@@ -366,7 +412,7 @@ pub(in crate::app) fn draw(
             rect: parts.text,
             clip: parts.text,
             first,
-            rows: MESSAGE_LINES,
+            rows: parts.lines,
             scroll_x: 0.0,
             selection: sheet.message.selection().filter(|_| in_text && !composing),
             caret: in_text.then(|| (caret, sheet.message.upstream())),
@@ -384,7 +430,16 @@ pub(in crate::app) fn draw(
             kit::ButtonKind::Secondary,
             Focus::Cancel,
         ),
-        (parts.send, "Send", kit::ButtonKind::Primary, Focus::Send),
+        (
+            parts.send,
+            if sheet.busy {
+                "Sending\u{2026}"
+            } else {
+                "Send"
+            },
+            kit::ButtonKind::Primary,
+            Focus::Send,
+        ),
     ] {
         kit::pill_button(
             scene,
@@ -393,7 +448,7 @@ pub(in crate::app) fn draw(
             kind,
             kit::ButtonState {
                 hot: contains(r, pointer),
-                disabled: focus == Focus::Send && (sheet.picked.is_none() || sheet.busy),
+                disabled: focus == Focus::Send && !sheet.ready(),
                 ..kit::ButtonState::default()
             },
             None,

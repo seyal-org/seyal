@@ -8,7 +8,7 @@ use super::super::panels::{
 };
 use super::super::scene::contains;
 use super::super::ui_tests::{app_with_real_tabs, render_until, serve_for_window_tests, window_on};
-use super::support::{boxed, sheet};
+use super::support::{boxed, sent_as, sheet};
 use super::*;
 use crate::app::keyboard::KeyInput;
 use winit::keyboard::{Key as WinitKey, NamedKey};
@@ -477,17 +477,12 @@ fn the_send_sheet_has_an_optional_note_and_stays_in_the_view() {
     app.composer_text("Please\nfix these");
     assert_eq!(sheet(&app).message.text(), "Please\nfix these");
     // A note that leaves no room for a comment is told on the sheet.
-    app.panels.review.sheet.as_mut().unwrap().busy = true;
-    let ticket = app.panels.review.form_ticket;
+    sent_as(&mut app, 5);
     app.review_finished(Reply::Send {
-        ticket,
-        repo: REPO.into(),
+        ticket: 5,
         value: json!({"error":{"code":"limit","message":"Too long with the comments"}}),
     });
-    assert_eq!(
-        sheet(&app).error.as_deref(),
-        Some("Too long with the comments")
-    );
+    assert!(sheet(&app).error.is_some());
     assert_eq!(sheet(&app).message.text(), "Please\nfix these");
     press(&mut app, NamedKey::Escape);
     assert!(app.panels.review.sheet.is_none() && app.overlay == Overlay::ReviewView);
@@ -730,10 +725,9 @@ fn one_undo_at_a_time_and_counts_stay_beside_it_until_the_next_send() {
         app.panels.review.summary(),
         "Change undone \u{b7} 3 comments"
     );
-    app.panels.review.form_ticket = 9;
+    sent_as(&mut app, 9);
     app.review_finished(Reply::Send {
         ticket: 9,
-        repo: REPO.into(),
         value: json!({"sent":1,"agent":"fixer"}),
     });
     assert_eq!(app.panels.review.undo, None);

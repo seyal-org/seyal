@@ -25,7 +25,6 @@ pub(in crate::app) struct Context {
     pub tab: String,
     pub pane: String,
     pub repo: String,
-    pub tree: String,
     pub path: String,
     pub split: bool,
     pub lines: Vec<(DiffKind, String)>,
