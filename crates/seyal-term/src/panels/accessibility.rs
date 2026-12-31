@@ -48,7 +48,8 @@ pub(in crate::app) fn goto_actions(
     out
 }
 
-pub(in crate::app) const A11Y_RUN_PANEL: u64 = 0x7000_9000;
+/// Beyond the capped reply rows and their truncation notice.
+pub(in crate::app) const A11Y_RUN_PANEL: u64 = 0x7000_B000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum RunControl {

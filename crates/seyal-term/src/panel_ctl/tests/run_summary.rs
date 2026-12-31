@@ -221,7 +221,16 @@ fn accessible_run_controls_activate_and_reject_disabled_and_stale_targets() {
             })
             .unwrap_or_else(|| panic!("missing {name}"))
     };
+    let assert_unique = |tree: &accesskit::TreeUpdate| {
+        let ids = tree
+            .nodes
+            .iter()
+            .map(|(id, _)| id)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(ids.len(), tree.nodes.len());
+    };
     let summary = tree(&mut app);
+    assert_unique(&summary);
     assert_eq!(find(&summary, "Summary, current view").1, Role::Tab);
     assert!(!find(&summary, "Summary, current view").2);
     let disabled = find(&summary, "Changes, nothing recorded");
@@ -254,4 +263,11 @@ fn accessible_run_controls_activate_and_reject_disabled_and_stale_targets() {
     assert!(app.activate_accessible_activity(link.0));
     assert_eq!(app.panels.run_evidence.as_ref().unwrap().view, RunView::Now);
     assert!(!app.activate_accessible_activity(link.0));
+
+    let run = app.panels.run_evidence.as_mut().unwrap();
+    run.view = RunView::Reply;
+    run.reply_text = Some("recorded line\n".repeat(4500));
+    let reply = tree(&mut app);
+    assert!(reply.nodes.len() > 4096);
+    assert_unique(&reply);
 }

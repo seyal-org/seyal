@@ -46,6 +46,8 @@ const MAX_TABS: usize = 0x3fff;
 // The navigation list has its own range below the pane IDs (which start at 1 << 32).
 const A11Y_ACTIVITY: u64 = 0x7900_0000;
 const A11Y_ACTIVITY_TARGETS: u64 = A11Y_ACTIVITY + 0x1000;
+/// Run controls have their own range below the pane IDs.
+const A11Y_RUN_CONTROLS: u64 = 0x7e00_0000;
 pub(super) const A11Y_NAVIGATION: u64 = 0x7100_0000;
 pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
 /// Node ids of the palette's form.
@@ -1297,7 +1299,7 @@ impl AccessibilityIds {
             *control = state;
             return *id;
         }
-        let id = 0x2_0000_0000 + self.next_run_control;
+        let id = A11Y_RUN_CONTROLS + self.next_run_control;
         self.next_run_control += 1;
         self.run_controls.push((id, state));
         id
