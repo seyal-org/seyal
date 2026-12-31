@@ -654,12 +654,16 @@ fn review6_amp_ordinary_queue_accepts_a_prompt() {
     let item = screen.rows.len() - 6;
     set_queue_row(&mut screen.rows[item], "2. Fix the failing tests");
     screen.rows.drain(..item - 1);
+    assert_prompt_delivered(&screen, "2. Fix the failing tests");
+}
+
+fn assert_prompt_delivered(screen: &Screen, evidence: &str) {
     let (runtime, session, work) = draw_in_pane(
-        &screen,
+        screen,
         24,
         "stty -echo; while [ ! -f draw ]; do sleep .03; done; cat frame; IFS= read -r prompt; printf '%s' \"$prompt\" > received; exec sleep 30",
     );
-    let view = await_frame(&runtime, "2. Fix the failing tests");
+    let view = await_frame(&runtime, evidence);
     assert_eq!(view["state"], "working", "{view}");
     runtime
         .call(
@@ -701,6 +705,11 @@ fn review6_amp_dialog_evidence_crosses_queue_wraps_but_not_unrelated_output() {
     let rule = wrapped.rule.unwrap();
     assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
     screen.wrapped[item] = false;
+    let aligned = manifest.detect_live("amp", &screen);
+    assert_eq!(aligned.state, "blocked");
+    let rule = aligned.rule.unwrap();
+    assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+    screen.rows[top].rotate_left(2);
     assert_eq!(manifest.detect_live("amp", &screen).state, "working");
 }
 
@@ -769,4 +778,260 @@ fn review6_amp_wrapped_approval_item_preserves_the_separator() {
     assert_eq!(found.state, "blocked");
     let rule = found.rule.unwrap();
     assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+}
+
+fn extend_composer(screen: &mut Screen, sides: usize) {
+    let lower = screen.rows.len() - 1;
+    let side = screen.rows[lower - 1].clone();
+    screen
+        .rows
+        .splice(lower..lower, std::iter::repeat_n(side, sides - 3));
+}
+
+#[test]
+fn review7_amp_damaged_tall_composer_retains_approval() {
+    let manifest = Store::default().active;
+    for file in QUEUE_SCREENS {
+        for extra in [1, 2, 4] {
+            let mut screen = recorded_queue(file);
+            extend_composer(&mut screen, 3 + extra);
+            let lower = screen.rows.len() - 1;
+            for glyph in ["", "╭"] {
+                screen.rows[lower - 1][0].text = glyph.into();
+                let found = manifest.detect_live("amp", &screen);
+                assert_eq!(
+                    found.state, "blocked",
+                    "{file}, {extra} extra rows, edge={glyph:?}"
+                );
+                let rule = found.rule.unwrap();
+                assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn review7_amp_approval_item_survives_a_misleading_wrap_flag() {
+    let mut screen = running_queue(QUEUE_SCREENS[0], 1, 6);
+    let mut unrelated = screen.rows[0].clone();
+    set_queue_row(&mut unrelated, "Older unrelated text");
+    screen.rows.insert(0, unrelated);
+    screen.wrapped = vec![false; screen.rows.len()];
+    screen.wrapped[0] = true;
+    let found = Store::default().active.detect_live("amp", &screen);
+    assert_eq!(found.state, "blocked");
+    let rule = found.rule.unwrap();
+    assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+}
+
+#[test]
+fn review7_amp_cursor_does_not_reopen_an_old_queue() {
+    let mut screen = recorded_queue(QUEUE_SCREENS[0]);
+    let old_bottom = screen.rows.len() - 1;
+    let mut unrelated = vec![Cell::default(); usize::from(screen.cols)];
+    for (cell, ch) in unrelated.iter_mut().zip("New pane output".chars()) {
+        cell.text = ch.to_string();
+    }
+    screen.rows.push(unrelated);
+    let mut idle = recorded_queue("animated-welcome-idle-80.cells.json");
+    // Keep a genuine composer at the cursor but remove the old running rail
+    // as independent evidence for the ordinary working rule.
+    screen.rows[old_bottom] = idle.rows.last().unwrap().clone();
+    screen.rows.extend(idle.rows.drain(idle.rows.len() - 5..));
+    screen.cursor = Some(seyal_protocol::screen::Cursor {
+        x: 2,
+        y: old_bottom as u16,
+    });
+    let manifest = Store::default().active;
+    let mut control = screen.clone();
+    for row in &mut control.rows[..old_bottom - 4] {
+        row.fill(Cell::default());
+    }
+    // A cursor reported in the wrong frame can leave the idle status
+    // unconfirmed, independently of the historical queue.
+    let without_old_queue = manifest.detect_live("amp", &control).state;
+    assert_ne!(without_old_queue, "blocked");
+    assert_eq!(
+        manifest.detect_live("amp", &screen).state,
+        without_old_queue
+    );
+    screen.cursor = None;
+    assert_eq!(manifest.detect_live("amp", &screen).state, "idle");
+}
+
+#[test]
+fn review7_amp_unflagged_wrap_can_complete_an_approval_label() {
+    let mut screen = running_queue(QUEUE_SCREENS[0], 1, 6);
+    let mut continuation = screen.rows[0].clone();
+    set_queue_row(&mut screen.rows[0], "2. Approval");
+    set_queue_row(&mut continuation, "Required");
+    screen.rows.insert(1, continuation);
+    let found = Store::default().active.detect_live("amp", &screen);
+    assert_eq!(found.state, "blocked");
+    let rule = found.rule.unwrap();
+    assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+}
+
+#[test]
+fn review7_amp_height_wrap_and_cursor_table() {
+    let manifest = Store::default().active;
+    for file in QUEUE_SCREENS {
+        let source = recorded_queue(file);
+        let header = source.rows.len() - 7;
+        for height in 3..=12 {
+            for damaged in [false, true] {
+                for layout in [
+                    "exact",
+                    "damaged-header",
+                    "unflagged-item",
+                    "footer",
+                    "options",
+                ] {
+                    let mut screen = source.clone();
+                    match layout {
+                        "exact" => {}
+                        "damaged-header" => {
+                            set_queue_row(&mut screen.rows[header], "Up nex? (1)");
+                            set_queue_row(&mut screen.rows[header + 1], "2. Fix the failing tests");
+                        }
+                        "unflagged-item" => {
+                            screen.rows.drain(..=header);
+                            let mut continuation = screen.rows[0].clone();
+                            set_queue_row(&mut screen.rows[0], "2. Approval");
+                            set_queue_row(&mut continuation, "Required");
+                            screen.rows.insert(1, continuation);
+                        }
+                        "footer" => {
+                            screen.rows.drain(header..header + 2);
+                            screen.rows.drain(..header - 1);
+                            // A misleading wrap can point from the real footer to an older ordinary item.
+                            let mut older = source.rows[header + 1].clone();
+                            set_queue_row(&mut older, "2. Ordinary output");
+                            screen.rows.insert(0, older);
+                        }
+                        "options" => {
+                            let left = header - 6;
+                            let right = usize::from(screen.cols) - 1;
+                            screen.rows[header - 1][1..right].fill(Cell::default());
+                            screen.rows.drain(header..header + 2);
+                            screen.rows.drain(..left);
+                        }
+                        _ => unreachable!(),
+                    }
+                    extend_composer(&mut screen, height);
+                    let bottom = screen.rows.len() - 1;
+                    if damaged {
+                        let right = usize::from(screen.cols) - 1;
+                        for (index, row) in screen.rows[bottom - height - 1..=bottom]
+                            .iter_mut()
+                            .enumerate()
+                        {
+                            row[if index % 2 == 0 { 0 } else { right }] = Cell::default();
+                        }
+                    }
+                    for cursor in [
+                        None,
+                        Some(seyal_protocol::screen::Cursor {
+                            x: 2,
+                            y: (bottom - 1) as u16,
+                        }),
+                    ] {
+                        screen.cursor = cursor;
+                        for baseline in [false, true] {
+                            for toggle in 0..=bottom + 1 {
+                                screen.wrapped = vec![baseline; bottom + 1];
+                                if toggle <= bottom {
+                                    screen.wrapped[toggle] = !baseline;
+                                }
+                                let found = manifest.detect_live("amp", &screen);
+                                let label = format!(
+                                    "{file} {layout}, height={height}, damaged={damaged}, cursor={cursor:?}, flags={baseline}, toggle={toggle}"
+                                );
+                                assert_eq!(found.state, "blocked", "{label}");
+                                let rule = found.rule.unwrap();
+                                assert_eq!(rule.wait, Some(HookWait::Approval), "{label}");
+                                let keys = layout == "exact" && !damaged;
+                                assert_eq!(
+                                    rule.approve_keys,
+                                    if keys { &["Enter"][..] } else { &[] },
+                                    "{label}"
+                                );
+                                assert_eq!(
+                                    rule.deny_keys,
+                                    if keys { &["Escape"][..] } else { &[] },
+                                    "{label}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn review7_amp_only_twelve_unrecognised_rows_may_separate_a_dialog() {
+    let manifest = Store::default().active;
+    for file in QUEUE_SCREENS {
+        for output in ["2. Ordinary item", "Up next (incomplete)"] {
+            for length in [12, 13] {
+                let mut screen = recorded_queue(file);
+                let composer = screen.rows.len() - 5;
+                let mut ordinary = screen.rows[composer - 1].clone();
+                set_queue_row(&mut ordinary, output);
+                screen.rows.splice(
+                    composer - 2..composer,
+                    std::iter::repeat_n(ordinary, length),
+                );
+                let found = manifest.detect_live("amp", &screen);
+                assert_eq!(
+                    found.state,
+                    if length == 12 { "blocked" } else { "working" },
+                    "{file}, {length} rows reading {output:?}"
+                );
+                let rule = found.rule.unwrap();
+                assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn review7_amp_ordinary_output_accepts_prompts_at_several_indents() {
+    let source = recorded_queue(QUEUE_SCREENS[0]);
+    let composer = source.rows.len() - 5;
+    for (indent, text) in [
+        (0, "Ordinary output"),
+        (1, "2. Fix the failing tests"),
+        (2, "Ordinary output"),
+        (4, "2. Fix the failing tests"),
+        (12, "Ordinary output"),
+    ] {
+        let mut screen = source.clone();
+        screen.rows.drain(..composer);
+        let mut row = vec![Cell::default(); usize::from(screen.cols)];
+        for (cell, ch) in row[indent..].iter_mut().zip(text.chars()) {
+            cell.text = ch.to_string();
+        }
+        screen.rows.insert(0, row);
+        assert_prompt_delivered(&screen, text);
+    }
+}
+
+#[test]
+fn review7_amp_dialog_does_not_cross_an_unrelated_pipe() {
+    let mut screen = recorded_queue(QUEUE_SCREENS[0]);
+    let header = screen.rows.len() - 7;
+    screen.rows.drain(header..header + 2);
+    let footer = header - 1;
+    let right = usize::from(screen.cols) - 1;
+    screen.rows[footer][1..right].fill(Cell::default());
+    let mut unrelated = vec![Cell::default(); usize::from(screen.cols)];
+    for (cell, ch) in unrelated.iter_mut().zip("Ordinary output │".chars()) {
+        cell.text = ch.into();
+    }
+    screen.rows.insert(footer, unrelated);
+    let found = Store::default().active.detect_live("amp", &screen);
+    assert_eq!(found.state, "working");
 }

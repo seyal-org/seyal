@@ -79,6 +79,25 @@ impl Loaded {
         )
     }
 
+    fn detect_cursor_rules(
+        &self,
+        kind: &str,
+        text: &str,
+        viewport: Option<Viewport<'_>>,
+    ) -> Detection {
+        self.detect_states_where(
+            kind,
+            text,
+            &["blocked", "working", "idle"],
+            |rule| {
+                rule.footer_count
+                    .as_ref()
+                    .is_none_or(|footer| footer.queue_rows.is_none())
+            },
+            viewport,
+        )
+    }
+
     fn detect_states_where(
         &self,
         kind: &str,
@@ -275,7 +294,7 @@ impl Loaded {
             (y < screen.rows.len() && y != last_content).then(|| {
                 let cursor_start = y.saturating_sub(199);
                 if cursor_start >= start && y <= last_content {
-                    self.detect_screen_rules(
+                    self.detect_cursor_rules(
                         kind,
                         &physical[cursor_start - start..=y - start].join("\n"),
                         Some(Viewport::new(screen, cursor_start, y)),
@@ -285,7 +304,7 @@ impl Loaded {
                         .iter()
                         .map(|row| row_text(row))
                         .collect::<Vec<_>>();
-                    self.detect_screen_rules(
+                    self.detect_cursor_rules(
                         kind,
                         &rows.join("\n"),
                         Some(Viewport::new(screen, cursor_start, y)),
@@ -427,7 +446,7 @@ impl Loaded {
             if cursor_start == y && start == y && y == last_content && logical_line == window {
                 detected.clone()
             } else {
-                self.detect_screen_rules(kind, &logical_line, None)
+                self.detect_cursor_rules(kind, &logical_line, None)
             };
         let cursor_detection = idle_at(cursor_detection, Some(cursor_start));
         let detected = idle_at(detected, Some(cursor_start));

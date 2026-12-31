@@ -10,6 +10,7 @@ use super::{
 
 const MAX_EDITOR_ROWS: usize = 12;
 const MAX_QUEUE_ROWS: u8 = 8;
+const MAX_UNRECOGNISED_ROWS: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FooterCount {
@@ -114,105 +115,161 @@ impl FooterCount {
         let Some(boxed) = &spec.boxed else {
             return false;
         };
-        let (mut row, left) = screen.composer_anchor(boxed);
+        let Some((mut row, Span { left, right })) = screen.composer_anchor(boxed) else {
+            return false;
+        };
         let queue_column = left + usize::from(spec.column);
         let header = self.prefix.to_lowercase();
+        let suffix = self.suffix.to_lowercase();
+        let valid_header = |line: &str| {
+            line.strip_prefix(&header)
+                .and_then(|count| count.strip_suffix(&suffix))
+                .and_then(positive_number)
+                .is_some()
+        };
+        let menu = self.menu_footer.to_lowercase();
         let item_prefix = self
             .item_prefix
             .as_ref()
             .map(|prefix| prefix.to_lowercase());
-
+        let proof = |head, line: &str| {
+            let indent = screen.indent(head);
+            (indent == Some(left) && line.contains(&menu))
+                || (indent == Some(queue_column) && approval_item(line, item_prefix.as_deref()))
+        };
+        let [_, _, sw, se] = boxed.corners;
+        let lower_rail = |i| {
+            screen.cells(i).is_some_and(|cells| {
+                cells
+                    .get(left)
+                    .is_some_and(|cell| cell.text.starts_with(sw))
+                    || (screen
+                        .edge_style(i, right)
+                        .is_some_and(|cell| cell.text.starts_with(se))
+                        && cells
+                            .get(left + 1)
+                            .is_some_and(|cell| spec.separators.contains(&cell.text)))
+            })
+        };
+        let option_edge = |i| {
+            screen.indent(i) == Some(left)
+                && screen
+                    .text(i)
+                    .is_some_and(|line| line.starts_with(boxed.side))
+        };
+        let mut unknown = 0;
+        // Newer indented rows may be the rest of an item that Amp wrapped itself.
+        let mut continuation_start = row;
         while let Some(line) = screen.text(row) {
+            if proof(row, line) {
+                return true;
+            }
             if line.is_empty() {
                 row += 1;
                 continue;
             }
-            let head = screen.wrap_head(row);
-            let Some(cells) = screen
-                .cells(head)
-                .and_then(|cells| cells.get(queue_column..))
-            else {
+            if lower_rail(row) || option_edge(row) {
                 break;
-            };
-            // Read at the queue column so damage to the indentation does not hide a
-            // dialog above the queue. Only an aligned item is evidence in its own right.
-            let mut queue_line = row_text(cells).to_lowercase();
-            for continuation in (row..head).rev() {
-                if let Some(text) = screen.raw(continuation) {
-                    queue_line.push_str(text);
-                }
             }
-            let queue_line = queue_line.trim_end();
-            if queue_line.starts_with(&header) {
-                row = head + 1;
-                continue;
-            }
-            let item = queue_line
-                .split_once(". ")
-                .filter(|(number, _)| positive_number(number).is_some());
-            if let Some((_, summary)) = item {
-                if screen.indent(head) == Some(queue_column)
-                    && item_prefix
-                        .as_ref()
-                        .is_some_and(|prefix| summary.trim_start().starts_with(prefix))
-                {
+
+            let head = screen.wrap_head(row);
+            let mut wrapped_queue = false;
+            if head > row && head - row <= MAX_UNRECOGNISED_ROWS - unknown {
+                let joined = screen.join_wrapped(row, head);
+                if proof(head, joined.trim()) {
                     return true;
                 }
-                row = head + 1;
-                continue;
+                if option_edge(head) {
+                    break;
+                }
+                wrapped_queue = screen.indent(head) == Some(queue_column)
+                    && (valid_header(joined.trim()) || numbered_summary(joined.trim()).is_some());
             }
-            // A damaged ordinal is still part of the queue, but cannot prove an approval.
-            if item_prefix
-                .as_ref()
-                .is_some_and(|prefix| damaged_ordinal(queue_line, prefix))
+
+            let indent = screen.indent(row);
+            let numbered = numbered_summary(line).is_some();
+            if indent == Some(queue_column) && continuation_start < row && number_head(line) {
+                let joined = screen.rows[continuation_start..=row]
+                    .iter()
+                    .rev()
+                    .map(|line| line.trim())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if approval_item(&joined, item_prefix.as_deref()) {
+                    return true;
+                }
+            }
+
+            let known_header = indent == Some(queue_column) && valid_header(line);
+            // The known queue can survive a stray cell in its left padding. Unrelated
+            // rows starting to the left of the queue still end the scan.
+            let damaged_padding = indent.is_some_and(|i| i < queue_column)
+                && screen
+                    .cells(row)
+                    .and_then(|cells| cells.get(queue_column..))
+                    .is_some_and(|cells| {
+                        let text = row_text(cells).to_lowercase();
+                        valid_header(text.trim_end())
+                            || approval_item(text.trim_end(), item_prefix.as_deref())
+                    });
+            if !wrapped_queue && !damaged_padding && indent.is_none_or(|i| i < queue_column) {
+                break;
+            }
+            if !known_header {
+                if unknown == MAX_UNRECOGNISED_ROWS {
+                    return false;
+                }
+                unknown += 1;
+            }
+            row += 1;
+            if numbered
+                || known_header
+                || damaged_padding
+                || indent.is_some_and(|i| i < queue_column)
             {
-                row = head + 1;
-                continue;
+                continuation_start = row;
             }
-            break;
         }
 
-        let menu = self.menu_footer.to_lowercase();
-        if screen.indent(row) == Some(left)
-            && screen.text(row).is_some_and(|line| line.contains(&menu))
-        {
-            return true;
-        }
-        // A worn or cut-off lower rail can precede the option rows.
-        let [_, _, sw, se] = boxed.corners;
-        let lower_rail = screen.cells(row).is_some_and(|cells| {
-            cells
-                .get(left)
-                .is_some_and(|cell| cell.text.starts_with(sw))
-                || (screen.text(row).is_some_and(|line| line.ends_with(se))
-                    && cells
-                        .get(left + 1)
-                        .is_some_and(|cell| spec.separators.contains(&cell.text)))
-        });
-        if lower_rail {
-            row += 1;
-        }
         let options: Vec<_> = markers
             .iter()
             .filter_map(|marker| marker.strip_prefix(boxed.side))
             .map(|label| option_label(label).to_lowercase())
             .collect();
         let mut matched = None;
-        let mut in_dialog = lower_rail;
+        let mut in_dialog = false;
         while let Some(line) = screen.text(row) {
-            let aligned = (screen.indent(row) == Some(left))
-                .then(|| line.strip_prefix(boxed.side))
+            if proof(row, line) {
+                return true;
+            }
+            let physical = option_edge(row)
+                .then(|| matching_option(line, boxed.side, &options))
                 .flatten();
-            if let Some(content) = aligned {
-                in_dialog = true;
-                let label = option_label(content.strip_suffix(boxed.side).unwrap_or(content));
-                if let Some(option) = options.iter().find(|option| option.as_str() == label) {
-                    if matched.is_some_and(|earlier| earlier != option) {
-                        return true;
-                    }
-                    matched = Some(option);
+            let head = screen.wrap_head(row);
+            let joined = (physical.is_none() && head > row).then(|| screen.join_wrapped(row, head));
+            if joined.as_ref().is_some_and(|line| proof(head, line.trim())) {
+                return true;
+            }
+            let mut wrapped_option = false;
+            let option = physical.or_else(|| {
+                if !option_edge(head) {
+                    return None;
                 }
-            } else if !in_dialog || !line.ends_with(boxed.side) {
+                let joined = joined.as_ref()?;
+                wrapped_option = true;
+                matching_option(joined.trim(), boxed.side, &options)
+            });
+            if option.is_some_and(|option| matched.is_some_and(|earlier| earlier != option)) {
+                return true;
+            }
+            matched = matched.or(option);
+            if lower_rail(row) || option_edge(row) || wrapped_option {
+                in_dialog = true;
+            } else if !in_dialog
+                || !screen
+                    .edge_style(row, right)
+                    .is_some_and(|cell| is_glyph(cell, boxed.side))
+            {
                 break;
             }
             row += 1;
@@ -389,24 +446,37 @@ fn option_label(text: &str) -> &str {
         .trim_end()
 }
 
-fn damaged_ordinal(line: &str, label: &str) -> bool {
-    let Some((lead, _)) = line.split_once(label) else {
-        return false;
-    };
-    let Some(digits) = lead.len().checked_sub(2).filter(|&n| n > 0) else {
-        return false;
-    };
-    let bytes = lead.as_bytes();
-    bytes[..digits]
+fn is_glyph(cell: &Cell, glyph: char) -> bool {
+    let mut text = cell.text.chars();
+    text.next() == Some(glyph) && text.next().is_none()
+}
+
+fn matching_option<'a>(text: &str, side: char, options: &'a [String]) -> Option<&'a str> {
+    let content = text.strip_prefix(side)?;
+    let label = option_label(content.strip_suffix(side).unwrap_or(content));
+    options
         .iter()
-        .filter(|byte| !byte.is_ascii_digit())
-        .count()
-        + bytes[digits..]
-            .iter()
-            .zip(b". ")
-            .filter(|(a, b)| a != b)
-            .count()
-        == 1
+        .find(|option| option.as_str() == label)
+        .map(String::as_str)
+}
+
+fn number_head(line: &str) -> bool {
+    line.split_once('.').is_some_and(|(number, summary)| {
+        positive_number(number).is_some()
+            && (summary.is_empty() || summary.starts_with(char::is_whitespace))
+    })
+}
+
+fn numbered_summary(line: &str) -> Option<&str> {
+    let (number, summary) = line.split_once(". ")?;
+    positive_number(number)?;
+    Some(summary.trim_start())
+}
+
+fn approval_item(line: &str, prefix: Option<&str>) -> bool {
+    numbered_summary(line)
+        .zip(prefix)
+        .is_some_and(|(summary, prefix)| summary.starts_with(prefix))
 }
 
 fn starts_with_label(text: &str, label: &str) -> bool {
@@ -489,19 +559,40 @@ impl Tail<'_> {
         self.cells(row)?.get(col)
     }
 
-    /// Use frame geometry for the scan origin only. A damaged frame retains its
-    /// nominal footprint at the bottom of the viewport and the native left column.
-    fn composer_anchor(&self, boxed: &BoxedComposer) -> (usize, usize) {
+    /// Locate the bottom composer's top by either physical edge. This position
+    /// is for the approval hold only; answer keys still require the whole frame.
+    fn composer_anchor(&self, boxed: &BoxedComposer) -> Option<(usize, Span)> {
         let [nw, ne, sw, se] = boxed.corners;
-        if let Some(lower) = self.span(0, sw, se) {
-            let sides = (1..self.rows.len())
-                .take_while(|&i| self.span(i, boxed.side, boxed.side) == Some(lower))
-                .count();
-            if sides >= usize::from(boxed.rows) && self.span(sides + 1, nw, ne) == Some(lower) {
-                return (sides + 2, lower.left);
+        let span = self.span(0, sw, se).or_else(|| {
+            Some(Span {
+                left: 0,
+                right: self.cells(0)?.len().checked_sub(1)?,
+            })
+        })?;
+        let Span { left, right } = span;
+        let edge_is = |i, x, glyph| {
+            self.edge_style(i, x)
+                .is_some_and(|cell| is_glyph(cell, glyph))
+        };
+        let mut tentative_top = None;
+        for row in 0..=MAX_EDITOR_ROWS + 1 {
+            let side = edge_is(row, left, boxed.side) || edge_is(row, right, boxed.side);
+            if row > 0 && (edge_is(row, left, nw) || edge_is(row, right, ne)) {
+                if !side {
+                    return Some((row + 1, span));
+                }
+                // A side cell may have become a corner, or a corner a side
+                // cell. Prefer the actual top if it still survives above.
+                tentative_top = Some(row + 1);
+            } else if !side && !(row == 0 && (edge_is(row, left, sw) || edge_is(row, right, se))) {
+                break;
             }
         }
-        (usize::from(boxed.rows) + 2, 0)
+        Some((tentative_top.unwrap_or(usize::from(boxed.rows) + 2), span))
+    }
+
+    fn join_wrapped(&self, row: usize, head: usize) -> String {
+        self.rows[row..=head].iter().rev().copied().collect()
     }
 
     fn wrap_head(&self, mut i: usize) -> usize {
