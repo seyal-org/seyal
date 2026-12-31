@@ -92,8 +92,8 @@ pub(super) fn pane_approval_finished(
                     State::Idle if guard.recognized => {
                         matches!(report.state, State::Idle | State::Done | State::Failed)
                     }
-                    // An auto-approved command can emit a permission hook without a dialog.
-                    State::Idle => own_idle && report.state == State::Idle,
+                    // A command can emit a permission hook without opening a dialog, then fail.
+                    State::Idle => own_idle && matches!(report.state, State::Idle | State::Failed),
                     State::Failed => report.state == State::Failed,
                     _ => false,
                 }
@@ -216,6 +216,7 @@ mod tests {
             State::Failed,
             false
         ));
-        assert!(!evaluate(guard, &failure, &screen, State::Idle, true));
+        assert!(evaluate(guard, &failure, &screen, State::Idle, true));
+        assert!(!evaluate(guard, &failure, &screen, State::Idle, false));
     }
 }

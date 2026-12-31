@@ -243,7 +243,7 @@ origin = "account"
 status = "tested"
 evidence = "acp-permission-turn.json"
 replay = "recorded_acp_permission_turns_replay_through_seyal"
-origin = "account"
+origin = "stub-model"
 reason = "Droid 1.42.0 used a signed-in account and a local stand-in model. The same session approved one tool request, denied another, and closed."
 
 [[case]]
@@ -289,55 +289,55 @@ styled = true
 [[case]]
 state = "approval"
 file = "command-approval-first-80.cells.json"
-origin = "account"
+origin = "stub-model"
 styled = true
 answer = { approve = ["Enter"], deny = ["Escape"] }
 
 [[case]]
 state = "approval"
 file = "command-approval-second-80.cells.json"
-origin = "account"
+origin = "stub-model"
 styled = true
 answer = { approve = [], deny = ["Escape"] }
 
 [[case]]
 state = "working"
 file = "byok-streaming-0-80.cells.json"
-origin = "account"
+origin = "stub-model"
 styled = true
 
 [[case]]
 state = "working"
 file = "byok-streaming-1-80.cells.json"
-origin = "account"
+origin = "stub-model"
 styled = true
 
 [[case]]
 state = "working"
 file = "byok-streaming-2-80.cells.json"
-origin = "account"
+origin = "stub-model"
 styled = true
 
 [[case]]
 state = "working"
 file = "byok-streaming-3-80.cells.json"
-origin = "account"
+origin = "stub-model"
 styled = true
 
 [[case]]
 state = "working"
 file = "byok-streaming-4-80.cells.json"
-origin = "account"
+origin = "stub-model"
 styled = true
 
 [[case]]
 state = "idle"
 file = "byok-settled-80.cells.json"
-origin = "account"
+origin = "stub-model"
 styled = true
 
 [[case]]
 state = "failed"
 file = "byok-error-80.cells.json"
-origin = "account"
+origin = "stub-model"
 styled = true

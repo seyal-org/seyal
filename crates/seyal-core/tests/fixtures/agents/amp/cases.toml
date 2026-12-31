@@ -30,17 +30,17 @@ origin = "no-account"
 
 [[case]]
 state = "approval"
-file = "account-approval-80.txt"
+file = "queue-shell-80.cells.json"
 origin = "account"
 
 [[case]]
 state = "approval"
-file = "account-approval-create-80.txt"
+file = "queue-create-80.cells.json"
 origin = "account"
 
 [[case]]
 state = "approval"
-file = "account-approval-create-48.txt"
+file = "queue-create-48.cells.json"
 origin = "account"
 
 [[case]]

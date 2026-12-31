@@ -268,6 +268,7 @@
       "Escape"
      ],
      "footer_count": {
+      "item_prefix": "Approval Required",
       "menu_footer": "Enter select · Esc cancel",
       "offset": 0,
       "prefix": "Up next (",
@@ -276,7 +277,7 @@
      },
      "id": "running-allow-once-selected",
      "last_line_contains": [
-      "╰ ≈ Running T"
+      "Running T"
      ],
      "state": "blocked",
      "tail": 48,
@@ -295,6 +296,7 @@
      ],
      "deny_keys": [],
      "footer_count": {
+      "item_prefix": "Approval Required",
       "menu_footer": "Enter select · Esc cancel",
       "offset": 0,
       "prefix": "Up next (",
@@ -303,7 +305,7 @@
      },
      "id": "running-tool-permission",
      "last_line_contains": [
-      "╰ ≈ Running T"
+      "Running T"
      ],
      "state": "blocked",
      "tail": 48,
@@ -343,12 +345,16 @@
      "approve_keys": [],
      "confidence": "medium",
      "contains": [
-      "╰ ≈ Running Tools",
       "╭──────",
       "│"
      ],
      "deny_keys": [],
      "id": "running-tools",
+     "last_line_contains": [
+      "╰ ≈ Running T",
+      "╰ ≋ Running T",
+      "╰ ∼ Running T"
+     ],
      "state": "working",
      "tail": 6
     },

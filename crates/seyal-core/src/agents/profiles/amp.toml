@@ -56,8 +56,8 @@ contains = ["Approval Required", "Allow Once", "Reject with feedback", "Allow Al
 id = "running-allow-once-selected"
 state = "blocked"
 wait = "approval"
-last_line_contains = ["╰ ≈ Running T"]
-footer_count = { queue_rows = 8, menu_footer = "Enter select · Esc cancel", prefix = "Up next (", suffix = ")" }
+last_line_contains = ["Running T"]
+footer_count = { queue_rows = 8, item_prefix = "Approval Required", menu_footer = "Enter select · Esc cancel", prefix = "Up next (", suffix = ")" }
 tail = 48
 contains = ["Approval Required", "│ ‣ Allow Once", "│   Reject with feedback", "│   Allow All for This Session", "│   Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
 approve_keys = ["Enter"]
@@ -67,8 +67,8 @@ deny_keys = ["Escape"]
 id = "running-tool-permission"
 state = "blocked"
 wait = "approval"
-last_line_contains = ["╰ ≈ Running T"]
-footer_count = { queue_rows = 8, menu_footer = "Enter select · Esc cancel", prefix = "Up next (", suffix = ")" }
+last_line_contains = ["Running T"]
+footer_count = { queue_rows = 8, item_prefix = "Approval Required", menu_footer = "Enter select · Esc cancel", prefix = "Up next (", suffix = ")" }
 tail = 48
 contains = ["Approval Required", "Allow Once", "Reject with feedback", "Allow All for This Session", "Allow All for Every Session", "↑/↓/j/k move · Enter select · Esc cancel"]
 
@@ -90,7 +90,8 @@ contains = ["╰ ≋ Connecting", "╭──────", "│"]
 id = "running-tools"
 state = "working"
 tail = 6
-contains = ["╰ ≈ Running Tools", "╭──────", "│"]
+last_line_contains = ["╰ ≈ Running T", "╰ ≋ Running T", "╰ ∼ Running T"]
+contains = ["╭──────", "│"]
 
 [[detect.rules]]
 id = "composer-idle"

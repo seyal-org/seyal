@@ -29,6 +29,8 @@ mod replay_mcp;
 mod replay_settlement;
 #[path = "agent_matrix/replay_transcript.rs"]
 mod replay_transcript;
+#[path = "agent_matrix/review4_amp.rs"]
+mod review4_amp;
 
 use std::{
     collections::BTreeMap,
@@ -702,10 +704,11 @@ fn review_running_and_idle_rails_do_not_arm_a_quoted_approval() {
     ))
     .unwrap()
     .text();
-    for positive in [&dialog, &running] {
-        let found = manifest.detect(kind, positive);
-        assert_eq!(found.rule.unwrap().approve_keys, ["Enter"]);
-    }
+    let found = manifest.detect(kind, &dialog);
+    assert_eq!(found.rule.unwrap().approve_keys, ["Enter"]);
+    let screen = review4_amp::recorded_queue("queue-shell-80.cells.json");
+    let found = manifest.detect_live(kind, &screen);
+    assert_eq!(found.rule.unwrap().approve_keys, ["Enter"]);
     let working_box = running.trim_end().lines().rev().take(5).collect::<Vec<_>>();
     let working_box = working_box.into_iter().rev().collect::<Vec<_>>().join("\n");
     let idle_box = idle.trim_end().lines().rev().take(5).collect::<Vec<_>>();
@@ -737,51 +740,18 @@ fn review_running_and_idle_rails_do_not_arm_a_quoted_approval() {
 fn synthetic_running_approval_queue_tracks_composer_and_fails_closed() {
     let manifest = Store::default().active;
     let kind = "amp";
-    for (cols, file, size, taller) in [
-        (80, "account-approval-80.txt", 2, false),
-        (80, "account-approval-80.txt", 3, true),
-        (48, "account-approval-create-48.txt", 3, true),
+    for (file, size, taller) in [
+        ("queue-shell-80.cells.json", 2, false),
+        ("queue-shell-80.cells.json", 3, true),
+        ("queue-create-48.cells.json", 3, true),
     ] {
-        let capture = std::fs::read_to_string(dir(kind).join(file)).unwrap();
-        let mut rows: Vec<_> = capture.trim_end().lines().map(str::to_owned).collect();
-        let queue = rows
-            .iter()
-            .position(|row| row.trim_start().starts_with("Up next ("))
-            .unwrap();
-        rows[queue] = format!("  Up next ({size})");
-        rows.splice(
-            queue + 2..queue + 2,
-            (3..=size + 1).map(|index| format!("  {index}. Approval Required")),
-        );
+        let mut screen = review4_amp::running_queue(file, size, 48);
         if taller {
-            let draft_line = |text: &str| format!("│  {text:<width$}│", width = cols - 4);
-            let lower = rows.len() - 1;
-            rows.splice(
-                lower..lower,
-                [
-                    draft_line("first draft line"),
-                    draft_line("second draft line"),
-                ],
-            );
+            let lower = screen.rows.len() - 1;
+            let draft = screen.rows[lower - 1].clone();
+            screen.rows.splice(lower..lower, [draft.clone(), draft]);
         }
-        let screen = |lines: &[String]| Screen {
-            cols: cols as u16,
-            rows: lines
-                .iter()
-                .map(|line| {
-                    line.chars()
-                        .map(|c| Cell {
-                            text: c.to_string(),
-                            ..Cell::default()
-                        })
-                        .chain(std::iter::repeat_with(Cell::default))
-                        .take(cols)
-                        .collect()
-                })
-                .collect(),
-            ..Screen::default()
-        };
-        let found = manifest.detect_live(kind, &screen(&rows));
+        let found = manifest.detect_live(kind, &screen);
         assert_eq!(
             found.state, "blocked",
             "{file}, queue={size}, taller={taller}"
@@ -790,8 +760,9 @@ fn synthetic_running_approval_queue_tracks_composer_and_fails_closed() {
         assert_eq!(rule.approve_keys, ["Enter"]);
         assert_eq!(rule.deny_keys, ["Escape"]);
 
-        rows[queue] = "  Up next (incomplete)".into();
-        let found = manifest.detect_live(kind, &screen(&rows));
+        let header = screen.rows.len() - if taller { 7 } else { 5 } - size - 1;
+        review4_amp::set_queue_row(&mut screen.rows[header], "Up next (incomplete)");
+        let found = manifest.detect_live(kind, &screen);
         assert_eq!(found.state, "blocked");
         let rule = found.rule.unwrap();
         assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());

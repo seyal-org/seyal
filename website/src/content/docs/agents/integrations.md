@@ -41,6 +41,8 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 
 Restart Amp or run its **Reload Configuration** command to load its plugin. The plugin reports the focused thread's ID and turn status. Reading that thread with `thread.transcript` runs `amp threads export` on demand using your Amp sign-in.
 
+**Not in release 0.0.1-beta.6.** If Amp's approval queue is too long or the dialog and queue are only partly visible, Seyal holds managed prompts and leaves the decision to the person at the pane.
+
 A managed task can use a provider hook reply only when the active profile declares submit/stop correlation and the submitted bytes include that task's unique Core ID. The hook helper sends a digest of the provider's prompt text, never the raw prompt. Core matches the provider session and turn key to that exact task generation, then uses the reply only after independent settlement. Manual prompts and older unstructured hook profiles remain unbound; hook replies never settle a turn or clear approval and input guards. Without a qualified reply, task reply text is unavailable; unbound transcript or screen tails are not used as a task result. See [coordinate agents](/agents/coordination/).
 
 The hooks of Claude Code and Codex also name the file where the agent keeps its conversation (the `transcript_path` field of the hook's JSON). Seyal keeps that name privately, never shows it, and uses it to answer `thread.transcript` ([read an agent's transcript](/agents/coordination/#read-an-agents-transcript)).

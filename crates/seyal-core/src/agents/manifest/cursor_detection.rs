@@ -1,9 +1,10 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::{
-    Draft, Loaded, MAX_TAIL, Rule, collapse, cursor_line, redact, rule_hits, sha_hex, wrapped_rows,
+    Draft, Loaded, MAX_TAIL, Rule, collapse, cursor_line, footer::matching_rule_keys, redact,
+    sha_hex, wrapped_rows,
 };
-use seyal_protocol::screen::{Rgb, Screen, WIDE};
+use seyal_protocol::screen::{Rgb, Row, Screen, WIDE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ComposerBlock {
@@ -40,7 +41,7 @@ impl Loaded {
     /// outranks idle, and within a state the kind's rules come first. Returns the matching rule so
     /// it can be explained.
     pub fn detect(&self, kind: &str, text: &str) -> Detection {
-        let detected = self.detect_screen_rules(kind, text);
+        let detected = self.detect_screen_rules(kind, text, None);
         if matches!(detected.state, "blocked" | "working") {
             return detected;
         }
@@ -62,12 +63,8 @@ impl Loaded {
         detected
     }
 
-    fn detect_screen_rules(&self, kind: &str, text: &str) -> Detection {
-        self.detect_states(kind, text, &["blocked", "working", "idle"])
-    }
-
-    fn detect_states(&self, kind: &str, text: &str, states: &[&'static str]) -> Detection {
-        self.detect_states_where(kind, text, states, |_| true)
+    fn detect_screen_rules(&self, kind: &str, text: &str, cells: Option<&[Row]>) -> Detection {
+        self.detect_states_where(kind, text, &["blocked", "working", "idle"], |_| true, cells)
     }
 
     fn detect_states_where(
@@ -76,6 +73,7 @@ impl Loaded {
         text: &str,
         states: &[&'static str],
         allowed: impl Fn(&Rule) -> bool,
+        cells: Option<&[Row]>,
     ) -> Detection {
         // Newest line first, lower-cased once; each distinct tail is joined once.
         let lines: Vec<&str> = text.lines().rev().take(MAX_TAIL).collect();
@@ -103,16 +101,13 @@ impl Loaded {
                 };
                 let last_at = low[..n].iter().position(|l| !l.trim().is_empty());
                 let last = last_at.map(|i| low[i].trim());
-                if !rule_hits(rule, (&joined[at].1, &joined[at].2, &joined[at].3), last) {
-                    continue;
-                }
-                let Some(has_keys) = rule.footer_count.as_ref().map_or(Some(true), |footer| {
-                    footer.match_tail(
-                        &joined[at].1,
-                        input.get_or_init(|| self.manifest.input_for(kind)),
-                        &rule.contains,
-                    )
-                }) else {
+                let Some(has_keys) = matching_rule_keys(
+                    rule,
+                    (&joined[at].1, &joined[at].2, &joined[at].3),
+                    last,
+                    || input.get_or_init(|| self.manifest.input_for(kind)),
+                    cells,
+                ) else {
                     continue;
                 };
                 // The rows the rule matched on; a marker wrapped over rows is on none alone, so
@@ -255,7 +250,8 @@ impl Loaded {
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n");
-        let detected = self.detect_screen_rules(kind, &window);
+        let detected =
+            self.detect_screen_rules(kind, &window, Some(&screen.rows[start..=last_content]));
         if matches!(detected.state, "blocked" | "working") {
             return detected;
         }
@@ -267,13 +263,18 @@ impl Loaded {
                     self.detect_screen_rules(
                         kind,
                         &physical[cursor_start - start..=y - start].join("\n"),
+                        Some(&screen.rows[cursor_start..=y]),
                     )
                 } else {
                     let rows = screen.rows[cursor_start..=y]
                         .iter()
                         .map(row_text)
                         .collect::<Vec<_>>();
-                    self.detect_screen_rules(kind, &rows.join("\n"))
+                    self.detect_screen_rules(
+                        kind,
+                        &rows.join("\n"),
+                        Some(&screen.rows[cursor_start..=y]),
+                    )
                 }
             })
         });
@@ -301,7 +302,7 @@ impl Loaded {
                 })
             };
             if detected.rule.as_ref().is_some_and(|rule| !allowed(rule)) {
-                self.detect_states_where(kind, &window, &["idle"], allowed)
+                self.detect_states_where(kind, &window, &["idle"], allowed, None)
             } else {
                 detected
             }
@@ -411,7 +412,7 @@ impl Loaded {
             if cursor_start == y && start == y && y == last_content && logical_line == window {
                 detected.clone()
             } else {
-                self.detect_screen_rules(kind, &logical_line)
+                self.detect_screen_rules(kind, &logical_line, None)
             };
         let cursor_detection = idle_at(cursor_detection, Some(cursor_start));
         let detected = idle_at(detected, Some(cursor_start));
@@ -426,7 +427,7 @@ impl Loaded {
                 .map(row_text)
                 .collect::<Vec<_>>()
                 .join("\n");
-            self.detect_states_where(kind, &frame, &["idle"], |rule| rule.wait.is_none())
+            self.detect_states_where(kind, &frame, &["idle"], |rule| rule.wait.is_none(), None)
         } else {
             detected
         };
@@ -507,20 +508,25 @@ impl Loaded {
             return None;
         }
         let observe = |banner: String, bound: Option<&str>| {
-            let failure = self.detect_states_where(kind, &banner, &["failed"], |rule| {
-                bound.map_or_else(
-                    || {
-                        layout.is_none_or(|layout| {
-                            layout
-                                .plain_notice
-                                .iter()
-                                .chain(&layout.plain_notices)
-                                .all(|notice| notice.rule.as_deref() != Some(rule.id.as_str()))
-                        })
+            let failure =
+                self.detect_states_where(
+                    kind,
+                    &banner,
+                    &["failed"],
+                    |rule| {
+                        bound.map_or_else(
+                            || {
+                                layout.is_none_or(|layout| {
+                                    layout.plain_notice.iter().chain(&layout.plain_notices).all(
+                                        |notice| notice.rule.as_deref() != Some(rule.id.as_str()),
+                                    )
+                                })
+                            },
+                            |id| rule.id == id,
+                        )
                     },
-                    |id| rule.id == id,
-                )
-            });
+                    None,
+                );
             failure.rule.as_ref()?;
             Some(Detection {
                 evidence: vec![super::redact(&super::collapse(&banner)).0],

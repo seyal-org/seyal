@@ -47,7 +47,12 @@ mod live_review;
 mod painted_suggestion;
 use live_review::{exec_changed, weakened_blocking};
 mod styled_selection;
+mod transcript_profile;
 pub use input::{Draft, InputProfile, cursor_line, input_line, read_draft};
+pub use transcript_profile::{
+    TranscriptOutcomeProfile, TranscriptProfile, TranscriptReplyProfile, TranscriptSelect,
+    TranscriptText,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
@@ -396,78 +401,6 @@ pub struct LegacyHooks {
     pub events: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remove: Vec<String>,
-}
-
-/// Which lines of a provider transcript are assistant messages: the value at `path` (object
-/// keys, outermost first) equals `equals`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TranscriptSelect {
-    pub path: Vec<String>,
-    pub equals: String,
-}
-
-/// Where the text of a selected line is: the value at `path` is either a string or a list of
-/// items; an item whose `type` is one of `item_types` contributes its string `field`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TranscriptText {
-    pub path: Vec<String>,
-    pub item_types: Vec<String>,
-    pub field: String,
-}
-
-/// Optional exact turn identity carried on transcript lines. A reply can be inferred only when
-/// the line's provider session and turn key equal an independently accepted HookJoin identity.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TranscriptReplyProfile {
-    pub session_path: Vec<String>,
-    pub turn_path: Vec<String>,
-}
-
-/// A transcript outcome linked to its provider settlement hook.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TranscriptOutcomeProfile {
-    pub event: String,
-    pub anchor_field: String,
-    pub record: TranscriptSelect,
-    /// A newer turn-start record makes the preceding outcome obsolete.
-    pub started: TranscriptSelect,
-    /// Identifies a hook receipt and its event when tracing an answerless rejection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hook_event: Option<Vec<String>>,
-    pub anchor_id: Vec<String>,
-    pub anchor_parent: Vec<String>,
-    pub answer_id: Vec<String>,
-    pub turn_id: Vec<String>,
-    pub reason: Vec<String>,
-    pub completed: String,
-    pub failed: Vec<String>,
-    pub completed_when: TranscriptSelect,
-}
-
-/// How `thread.transcript` reads a provider file or invokes a provider export on demand.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TranscriptProfile {
-    /// Allowed directories for a file source. `~` is the home directory.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub roots: Vec<String>,
-    /// Export argv ending with the bound provider session as one argument.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub command: Vec<String>,
-    /// JSON document path to its messages. Absent selects JSONL.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub messages_path: Option<Vec<String>>,
-    /// Identity in the document or first JSONL record. Files without it use their basename.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_path: Option<Vec<String>>,
-    /// Exact path relative to a file root, with a whole `{session}` directory component.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_file: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<TranscriptOutcomeProfile>,
-    pub select: TranscriptSelect,
-    pub text: TranscriptText,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reply: Option<TranscriptReplyProfile>,
 }
 
 /// Where a kind reads instructions: `skill_dir` (a folder holding `SKILL.md`) or `managed_block`
@@ -1050,7 +983,10 @@ impl Manifest {
                             rule.id
                         ));
                     }
-                    for part in [&count.menu_footer, &count.prefix, &count.suffix] {
+                    for part in [&count.menu_footer, &count.prefix, &count.suffix]
+                        .into_iter()
+                        .chain(count.item_prefix.as_ref())
+                    {
                         if part.is_empty() || part.trim() != part {
                             return Err(format!(
                                 "{k}/{}: footer_count strings must be nonempty and trimmed",
@@ -1403,9 +1339,12 @@ pub fn redact(s: &str) -> (String, usize) {
 /// lower-cased, trimmed last non-empty line. The one matcher for detection and for counting how
 /// many rules match (an ambiguous screen is never answered automatically).
 fn rule_hits(rule: &Rule, tail: (&str, &str, &str), last: Option<&str>) -> bool {
-    markers_hit(&rule.contains, tail)
-        && (rule.last_line.is_empty()
-            || last.is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())))
+    markers_hit(&rule.contains, tail) && rule_last_hits(rule, last)
+}
+
+fn rule_last_hits(rule: &Rule, last: Option<&str>) -> bool {
+    (rule.last_line.is_empty()
+        || last.is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())))
         && (rule.last_line_contains.is_empty()
             || last.is_some_and(|line| {
                 rule.last_line_contains
@@ -1477,16 +1416,14 @@ impl Loaded {
                 let joined = low[..n].join("\n");
                 let last = low[..n].iter().map(|l| l.trim()).find(|l| !l.is_empty());
                 let rows: Vec<String> = low[..n].iter().rev().map(|l| collapse(l)).collect();
-                rule_hits(rule, (&joined, &rows.join(""), &rows.join(" ")), last)
-                    && rule.footer_count.as_ref().is_none_or(|footer| {
-                        footer
-                            .match_tail(
-                                &joined,
-                                input.get_or_init(|| self.manifest.input_for(kind)),
-                                &rule.contains,
-                            )
-                            .is_some()
-                    })
+                footer::matching_rule_keys(
+                    rule,
+                    (&joined, &rows.join(""), &rows.join(" ")),
+                    last,
+                    || input.get_or_init(|| self.manifest.input_for(kind)),
+                    None,
+                )
+                .is_some()
             })
             .count()
     }

@@ -14,7 +14,7 @@
 | opencode | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M | ✔ M | ✔ N |
 | amp | ✔ A | ✔ A | ✔ A/N | ◐ | ✔ A | ✖ | ✔ A | ✔ A |
 | pi | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✖ | ✔ M | ✔ M/N |
-| droid | ✔ A/M | ✔ A | ✔ A/N | ✔ A/M | ✔ M | ✔ A | ✔ A | ✔ A/M |
+| droid | ✔ A/M | ✔ A/M | ✔ A/N | ✔ A/M | ✔ M | ✔ A | ✔ A/M | ✔ A/M |
 | copilot | ✔ M | ✔ M | ✔ M/N | ✔ M | ✔ M | ✔ M | ✔ M/N | ✔ M/N |
 | bob | ✖ | ✖ | ◐ | ✖ | ✖ | ✖ | ✖ | ✖ |
 | antigravity | ✔ A/M | ✔ A/M | ✔ A/M/N | ✔ A/M | ✔ M | ✔ A/M | ✔ A/M | ✔ A/N |
@@ -29,7 +29,7 @@
 | opencode | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M | L M | L M | L M |
 | amp | L A | ✔ A | S | ✔ A | ✔ A | ✔ A | S | ✔ A | ◐ | ✔ A | ✔ N | L A | L A | L A |
 | pi | L M | ✔ M · L M | S | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
-| droid | L A | ✔ A | L A | ✔ A · L A | ✔ A · L A | L A | L A | ✔ A · L A | ✔ A · L A | ✔ A | ✔ N | L A | L A | L A |
+| droid | L A | ✔ A | L M | ✔ A · L M | ✔ A · L M | L M | L M | ✔ A · L M | ✔ M · L M | ✔ A | ✔ N | L M | L M | L M |
 | copilot | L M | ✔ M · L M | L M | ✔ M · L M | ✔ M · L M | L M | L M | ✔ M · L M | ✔ M · L M | ✔ M · L M | ✔ M · L N | L M | L M | L M |
 | bob | S | ✖ | S | ✖ | ✖ | S | S | ✖ | ◐ | ✖ | ✔ N | S | S | S |
 | antigravity | L A | ✔ A | L A | ✔ M · L A | ✔ M · L A | L A | L A | ✔ A | ✔ M | ✔ M | ✔ M | L A | S | L A |
@@ -133,16 +133,16 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **pi, access** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/access.json`.
 - **droid, start** passed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-no-plan.cells.json`.
 - **droid, wait** failed (A). CLI `1.42.0`, Seyal `85c8d9c1`, evidence `account-live-85c8d9c1.md`.
-- **droid, wait** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/states.json`. Signed-in CLI with a local stand-in model. Working, idle, failed and recovery, with and without the hooks. Background, input and done were not part of this run.
-- **droid, answer** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/answer.json`. Signed-in CLI with a local stand-in model. One command allowed once, one denied. Both returned to the composer and accepted the next prompt.
-- **droid, handover** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/handover.json`. Signed-in CLI with a local stand-in model.
-- **droid, result** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/handover.json`. Signed-in CLI with a local stand-in model. The result was claimed by the agent and reached result_ready.
-- **droid, reply** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/reply.json`. Signed-in CLI with a local stand-in model.
-- **droid, transcript** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/transcript.json`. Signed-in CLI with a local stand-in model. The test service ran with a private home, so its manifest named the session folder explicitly.
-- **droid, mail** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/mail.json`. Signed-in CLI with a local stand-in model.
-- **droid, worktree** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/worktree.json`. Signed-in CLI with a local stand-in model. The task ran to its result in the new checkout.
-- **droid, access** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/access.json`. Signed-in CLI with a local stand-in model. In a new folder Droid first asks the person to trust it, so the reader's task waits. In a trusted folder it was delivered.
-- **droid, acp** passed (A). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/acp.json`. Signed-in CLI with a local stand-in model.
+- **droid, wait** passed (M). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/states.json`. Signed-in CLI with a local stand-in model. Working, idle, failed and recovery, with and without the hooks. Background, input and done were not part of this run.
+- **droid, answer** passed (M). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/answer.json`. Signed-in CLI with a local stand-in model. One command allowed once, one denied. Both returned to the composer and accepted the next prompt.
+- **droid, handover** passed (M). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/handover.json`. Signed-in CLI with a local stand-in model.
+- **droid, result** passed (M). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/handover.json`. Signed-in CLI with a local stand-in model. The result was claimed by the agent and reached result_ready.
+- **droid, reply** passed (M). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/reply.json`. Signed-in CLI with a local stand-in model.
+- **droid, transcript** passed (M). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/transcript.json`. Signed-in CLI with a local stand-in model. The test service ran with a private home, so its manifest named the session folder explicitly.
+- **droid, mail** passed (M). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/mail.json`. Signed-in CLI with a local stand-in model.
+- **droid, worktree** passed (M). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/worktree.json`. Signed-in CLI with a local stand-in model. The initial response records separate checkouts. The completed repeat reached result_ready with the claimed result “handed” and returned to idle.
+- **droid, access** passed (M). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/access.json`. Signed-in CLI with a local stand-in model. In a new folder Droid first asks the person to trust it, so the reader's task waits. In a trusted folder it was delivered.
+- **droid, acp** passed (M). CLI `1.42.0`, Seyal `dacb8d0da69b51baa076505776ad6a088f4f32ac`, evidence `live/acp.json`. Signed-in CLI with a local stand-in model.
 - **copilot, start** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
 - **copilot, wait** passed (M). CLI `1.0.129`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
 - **copilot, wait** passed (M). CLI `1.0.129`, Seyal `c3ffd51f9a53461b144323cdbf4aae3714920472`, evidence `live/wait-tail.json`.

@@ -17,7 +17,11 @@ while [ ! -f draw ]; do sleep 0.03; done
 cat menu
 "$1" agent hook droid Notification < notification > notification.out 2>&1
 printf '%s' "$?" > notification.status
-dd bs=1 count=1 of=key 2>/dev/null
+if [ "$3" = self-allowed ]; then
+    while [ ! -f return-composer ]; do sleep 0.03; done
+else
+    dd bs=1 count=1 of=key 2>/dev/null
+fi
 stty icanon icrnl
 printf '\033[2J\033[H'
 cat composer
@@ -45,6 +49,15 @@ fn wait_for<T>(mut read: impl FnMut() -> Option<T>) -> Option<T> {
 
 #[test]
 fn recorded_droid_denial_releases_managed_and_pane_escape() {
+    replay_rejection(&["managed-escape", "pane-escape"]);
+}
+
+#[test]
+fn an_unrecognized_droid_guard_releases_on_a_failed_stop_at_its_idle_composer() {
+    replay_rejection(&["self-allowed"]);
+}
+
+fn replay_rejection(modes: &[&str]) {
     let runtime = Runtime::new();
     let socket = common::unique_socket("droid-rejection");
     let (service, endpoint) = (Arc::clone(&runtime), socket.clone());
@@ -71,7 +84,8 @@ fn recorded_droid_denial_releases_managed_and_pane_escape() {
     let transcripts = common::root().join("h/.factory/sessions");
     fs::create_dir_all(&transcripts).unwrap();
     let mut failures = Vec::new();
-    for name in ["managed-escape", "pane-escape"] {
+    for &name in modes {
+        let self_allowed = name == "self-allowed";
         let work = common::unique_dir(name);
         let transcript = transcripts.join(format!(
             "{}.jsonl",
@@ -100,14 +114,21 @@ fn recorded_droid_denial_releases_managed_and_pane_escape() {
         }
         file.flush().unwrap();
 
-        fs::write(work.join("menu"), menu.ansi()).unwrap();
+        // The no-dialog scenario combines two real screens with the same native hook
+        // receipts. A gate models the client's own choice without sending an answer.
+        let before = if self_allowed {
+            frame("byok-streaming-0-80.cells.json").ansi()
+        } else {
+            menu.ansi()
+        };
+        fs::write(work.join("menu"), before).unwrap();
         fs::write(work.join("composer"), composer.ansi()).unwrap();
         fs::write(work.join("notification"), notification.to_string()).unwrap();
         fs::write(work.join("stop"), stop.to_string()).unwrap();
         let launched = call(
             "agent.start",
             json!({"kind":"droid","name":name,"placement":"tab","cwd":work,
-                "argv":["/bin/sh","-c",PANE,"fixture",env!("CARGO_BIN_EXE_seyalctl"),socket]}),
+                "argv":["/bin/sh","-c",PANE,"fixture",env!("CARGO_BIN_EXE_seyalctl"),socket,name]}),
         );
         let session = &launched["session"];
         call(
@@ -121,8 +142,11 @@ fn recorded_droid_denial_releases_managed_and_pane_escape() {
             (view["approval_pending"] == true
                 && view["report"]["state"] == "blocked"
                 && view["report"]["via"] == "pane"
-                && menu["can_deny"] == true
-                && menu["fingerprint"].is_string())
+                && if self_allowed {
+                    menu["prompt_detected"] == false && menu["can_deny"] == false
+                } else {
+                    menu["can_deny"] == true && menu["fingerprint"].is_string()
+                })
             .then_some(menu)
         })
         .unwrap_or_else(|| {
@@ -131,7 +155,9 @@ fn recorded_droid_denial_releases_managed_and_pane_escape() {
                 fs::read_to_string(work.join("notification.out")).unwrap_or_default()
             )
         });
-        if name == "managed-escape" {
+        if self_allowed {
+            fs::write(work.join("return-composer"), []).unwrap();
+        } else if name == "managed-escape" {
             let answered = call(
                 "agent.answer",
                 json!({"agent":name,"choice":"deny",
@@ -154,7 +180,11 @@ fn recorded_droid_denial_releases_managed_and_pane_escape() {
                 .then_some(())
         })
         .expect("the native composer returned");
-        assert_eq!(fs::read(work.join("key")).unwrap(), [27], "{name}");
+        if self_allowed {
+            assert!(!work.join("key").exists());
+        } else {
+            assert_eq!(fs::read(work.join("key")).unwrap(), [27], "{name}");
+        }
         fs::write(work.join("run-stop"), []).unwrap();
         let status = wait_for(|| {
             fs::read_to_string(work.join("stop.status"))
