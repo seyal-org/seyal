@@ -428,10 +428,17 @@ impl App {
         let beside_card = self.panel_unobstructed()
             && (self.geometry().right_panel)
                 .is_some_and(|rect| contains(rect, self.logical_pointer()));
+        let point = self.logical_pointer();
         if self.overlay != Overlay::None && !beside_card {
+            // A press away from the panel and the card leaves the panel, as it does with no card.
+            if self.panel_unobstructed()
+                && !self.on_request_card(point)
+                && self.panels.focus.take().is_some()
+            {
+                self.force_dirty = true;
+            }
             return false;
         }
-        let point = self.logical_pointer();
         let geometry = self.geometry();
         if let Some(rect) = geometry.left_panel
             && contains(rect, point)

@@ -178,16 +178,17 @@ fn a_line_is_pressed_and_the_sheet_used_beside_an_unfocused_card() {
     typed_stays_here(&mut app, "the sheet");
 }
 
-#[test]
-fn the_panel_keeps_its_keys_beside_an_unfocused_card() {
-    let mut app = app_with();
-    tall(&mut app);
-    listing(&mut app, REPO, one_comment());
-    card(&mut app, false);
+/// Presses the comment count beside an unfocused card: the list opens and has the keys.
+fn list_beside_card(app: &mut App) {
+    tall(app);
+    listing(app, REPO, one_comment());
+    card(app, false);
     let rect = app.geometry().right_panel.expect("panel");
     let layout = panel_layout(rect, &app.panels);
     let count = (0..rect[3] as i32)
-        .flat_map(|y| (0..rect[2] as i32).step_by(3).map(move |x| (x, y)))
+        .rev()
+        .step_by(4)
+        .flat_map(|y| (0..rect[2] as i32).step_by(6).map(move |x| (x, y)))
         .map(|(x, y)| [rect[0] + x as f32, rect[1] + y as f32])
         .find(|&p| {
             !app.card_contains(p)
@@ -197,14 +198,48 @@ fn the_panel_keeps_its_keys_beside_an_unfocused_card() {
                 )
         })
         .expect("the comment count");
-    click_rect(&mut app, [count[0] + 1.0, count[1] + 2.0, 1.0, 1.0]);
+    click_rect(app, [count[0], count[1], 0.5, 0.5]);
     assert!(app.panels.review.listed(), "the list opened");
     settle();
+}
+
+#[test]
+fn the_panel_keeps_its_keys_beside_an_unfocused_card() {
+    let mut app = app_with();
+    list_beside_card(&mut app);
     let before = screen(&app);
     named(&mut app, NamedKey::Enter);
     settle();
     assert_eq!(screen(&app), before, "Return went to the pane");
     assert!(!app.panels.review.listed(), "Return opened the comment");
+}
+
+#[test]
+fn a_press_on_the_terminal_beside_an_unfocused_card_gives_it_the_keys_back() {
+    let mut app = app_with();
+    list_beside_card(&mut app);
+    // The arrow puts the list under the keyboard, where letters and Backspace act on comments.
+    named(&mut app, NamedKey::ArrowDown);
+    let [_, _, w, h] = app.geometry().viewport;
+    let at = [w * 0.4, h * 0.6];
+    assert!(!app.card_contains(at) && app.pane_at(at).is_some());
+    click_rect(&mut app, [at[0], at[1], 1.0, 1.0]);
+    assert!(app.panels.focus.is_none(), "the panel let go");
+    type_words(&mut app, "lesx");
+    // The echo comes back in its own time.
+    for _ in 0..40 {
+        if screen(&app).contains("lesx") {
+            break;
+        }
+        settle();
+    }
+    assert!(screen(&app).contains("lesx"), "{}", screen(&app));
+    named(&mut app, NamedKey::Backspace);
+    named(&mut app, NamedKey::Backspace);
+    named(&mut app, NamedKey::Enter);
+    settle();
+    assert!(app.panels.review.listed(), "Return stayed out of the list");
+    assert_eq!(app.panels.review.comments.len(), 1);
 }
 
 #[test]
