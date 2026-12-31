@@ -1,6 +1,7 @@
 //! Process identity and working directories supplied by the OS, and allocator tuning for a
 //! service process.
 
+use std::io;
 #[cfg(target_os = "macos")]
 use std::mem::{offset_of, size_of};
 use std::path::PathBuf;
@@ -343,16 +344,41 @@ pub(crate) fn argv(_pid: u32) -> Option<Vec<String>> {
     None
 }
 
-/// The terminal-session id of `pid`, from the system (no process started). `None` for a
-/// process that is gone or cannot be asked.
+/// The session id of `pid` (no process started). `Ok(None)` when the session's leader is outside
+/// this PID namespace: the kernel reports 0, which names no session here and must never be taken
+/// for a match. `Err` when the process is gone or cannot be asked.
+///
+/// These three use `nix` because the `rustix` wrappers assume the result is never 0: they panic
+/// in a debug build and are undefined behaviour in a release build.
+pub(crate) fn session_id(pid: i32) -> io::Result<Option<i32>> {
+    Ok(known_id(nix::unistd::getsid(Some(positive(pid)?))?))
+}
+
+/// The process group of `pid`; see [`session_id`].
+pub(crate) fn group_id(pid: i32) -> io::Result<Option<i32>> {
+    Ok(known_id(nix::unistd::getpgid(Some(positive(pid)?))?))
+}
+
+/// The process group of this process; see [`session_id`].
+pub(crate) fn own_group_id() -> Option<i32> {
+    known_id(nix::unistd::getpgrp())
+}
+
+/// The system reads pid 0 as "the caller", which is never what a lookup by pid means.
+fn positive(pid: i32) -> io::Result<nix::unistd::Pid> {
+    (pid > 0)
+        .then(|| nix::unistd::Pid::from_raw(pid))
+        .ok_or_else(|| io::ErrorKind::InvalidInput.into())
+}
+
+fn known_id(id: nix::unistd::Pid) -> Option<i32> {
+    Some(id.as_raw()).filter(|id| *id > 0)
+}
+
+/// The terminal-session id of `pid`, from the system. `None` for a process that is gone or cannot
+/// be asked, and for a session that cannot be named here.
 pub(crate) fn session_of(pid: i32) -> Option<i32> {
-    let pid = rustix::process::Pid::from_raw(pid)?;
-    Some(
-        rustix::process::getsid(Some(pid))
-            .ok()?
-            .as_raw_nonzero()
-            .get(),
-    )
+    session_id(pid).ok().flatten()
 }
 
 /// Every process id this one can see, or `None` when the process table cannot be read here.
@@ -572,5 +598,18 @@ mod tests {
             [("SEYAL_ENV_PROBE".to_owned(), "probe-value".to_owned())]
         );
         assert!(environment(u32::MAX >> 1, &["HOME"]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+
+    #[test]
+    fn a_zero_id_is_unknown() {
+        assert_eq!(known_id(nix::unistd::Pid::from_raw(0)), None);
+        assert_eq!(known_id(nix::unistd::Pid::from_raw(7)), Some(7));
+        // Never the system's "the caller".
+        assert!(session_id(0).is_err() && group_id(0).is_err());
     }
 }

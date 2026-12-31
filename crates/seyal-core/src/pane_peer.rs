@@ -133,13 +133,17 @@ struct Root {
     session_only: bool,
 }
 
+/// A process's session and process group. A part is `None` when the system cannot name it in this
+/// PID namespace: it matches no pane or job.
+type Ids = (Option<i32>, Option<i32>);
+
 impl Root {
-    fn holds(&self, pid: i32, sid: i32, pgid: i32) -> bool {
+    fn holds(&self, pid: i32, (sid, pgid): Ids) -> bool {
         self.pid > 0
             && if self.session_only {
-                sid == self.pid
+                sid == Some(self.pid)
             } else {
-                pid == self.pid || sid == self.pid || pgid == self.pid
+                pid == self.pid || sid == Some(self.pid) || pgid == Some(self.pid)
             }
     }
 }
@@ -163,7 +167,11 @@ fn outside_cache() -> &'static Outside {
     C.get_or_init(Default::default)
 }
 
-fn known_outside(pid: i32, sid: i32, pgid: i32) -> bool {
+/// Never true with an unknown id: the cache tells a reused pid from the old one by both.
+fn known_outside(pid: i32, ids: Ids) -> bool {
+    let (Some(sid), Some(pgid)) = ids else {
+        return false;
+    };
     outside_cache()
         .locked()
         .get(&pid)
@@ -176,19 +184,17 @@ fn remember_outside(pids: &[i32]) {
         c.clear();
     }
     for pid in pids {
-        if let Some((s, g)) = session_and_group(*pid) {
+        if let Some((Some(s), Some(g))) = session_and_group(*pid) {
             c.insert(*pid, (s, g, std::time::Instant::now()));
         }
     }
 }
 
-/// The session and process group of `pid`, from the system (safe calls, no process started).
+/// The session and process group of `pid`, from the system (no process started).
 /// None when the process is gone.
-fn session_and_group(pid: i32) -> Option<(i32, i32)> {
-    let p = rustix::process::Pid::from_raw(pid)?;
-    let s = rustix::process::getsid(Some(p)).ok()?;
-    let g = rustix::process::getpgid(Some(p)).ok()?;
-    Some((s.as_raw_nonzero().get(), g.as_raw_nonzero().get()))
+fn session_and_group(pid: i32) -> Option<Ids> {
+    use crate::platform::process::{group_id, session_id};
+    Some((session_id(pid).ok()?, group_id(pid).ok()?))
 }
 
 /// Programs Core is starting whose process is not yet a root: a pane shell runs from the moment
@@ -317,14 +323,14 @@ fn place(rt: &Arc<Runtime>, peer: Option<u32>) -> Placed {
             Placed::Outside(vec![])
         };
     };
-    let Some((sid, pgid)) = session_and_group(peer) else {
+    let Some(ids) = session_and_group(peer) else {
         return Placed::At(Origin::Unplaced);
     };
     // Same session or group as a pane shell or a job: inside, with no process started.
-    if let Some(r) = by_group(&roots, peer, sid, pgid) {
+    if let Some(r) = by_group(&roots, peer, ids) {
         return Placed::At(r.origin.clone());
     }
-    if known_outside(peer, sid, pgid) {
+    if known_outside(peer, ids) {
         return Placed::KnownOutside;
     }
     match walk(&roots, peer, &mut probe, &mut session_and_group) {
@@ -335,8 +341,8 @@ fn place(rt: &Arc<Runtime>, peer: Option<u32>) -> Placed {
 }
 
 /// The root whose program `pid` is, or whose session or process group it is in.
-fn by_group(roots: &[Root], pid: i32, sid: i32, pgid: i32) -> Option<&Root> {
-    roots.iter().find(|r| r.holds(pid, sid, pgid))
+fn by_group(roots: &[Root], pid: i32, ids: Ids) -> Option<&Root> {
+    roots.iter().find(|r| r.holds(pid, ids))
 }
 
 fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
@@ -467,19 +473,19 @@ fn walk(
     roots: &[Root],
     peer: i32,
     probe: &mut dyn FnMut(i32) -> Probe,
-    ids: &mut dyn FnMut(i32) -> Option<(i32, i32)>,
+    ids: &mut dyn FnMut(i32) -> Option<Ids>,
 ) -> (Walk, Vec<i32>) {
     let mut seen = vec![];
     let mut cur = peer;
     for _ in 0..MAX_DEPTH {
         if cur != peer
-            && let Some((s, g)) = ids(cur)
+            && let Some(found) = ids(cur)
         {
             // A root before the cache: a reused pid must not hide the pane it is now in.
-            if let Some(r) = by_group(roots, cur, s, g) {
+            if let Some(r) = by_group(roots, cur, found) {
                 return (Walk::Inside(r.origin.clone()), seen);
             }
-            if known_outside(cur, s, g) {
+            if known_outside(cur, found) {
                 return (Walk::Outside, seen);
             }
         }
@@ -550,11 +556,11 @@ mod tests {
             ..pane(100, None)
         };
         // A background job the shell left behind keeps the shell's session id.
-        assert!(root.holds(400, 100, 400));
+        assert!(root.holds(400, (Some(100), Some(400))));
         // Once that session is empty the pid may be anyone's: neither the pid nor a group of
         // that number matches.
-        assert!(!root.holds(100, 900, 900));
-        assert!(!root.holds(500, 900, 100));
+        assert!(!root.holds(100, (Some(900), Some(900))));
+        assert!(!root.holds(500, (Some(900), Some(100))));
         let t = rows("100 1 100 ??\n500 100 100 ??\n");
         assert!(place(&t, std::slice::from_ref(&root), 500).is_none());
         assert!(place(&t, &[pane(100, None)], 500).is_some());
@@ -596,6 +602,91 @@ mod tests {
         assert_eq!(place(&t, &[pane(5, None)], 10), Some(Origin::Unplaced));
         // The peer already exited: it cannot be shown to be outside, so it is capped.
         assert_eq!(place(&t, &[pane(5, None)], 99), Some(Origin::Unplaced));
+    }
+
+    #[test]
+    fn an_unknown_session_or_group_matches_nothing() {
+        let unknown = (None, None);
+        // No root owns "unknown": only a root's own pid still places a process.
+        for session_only in [false, true] {
+            let root = Root {
+                session_only,
+                ..pane(100, None)
+            };
+            assert!(!root.holds(400, unknown));
+            assert!(!pane(-1, None).holds(400, unknown));
+        }
+        // One part unknown does not hide a match on the other.
+        assert!(pane(100, None).holds(400, (None, Some(100))));
+        assert!(pane(100, None).holds(400, (Some(100), None)));
+        // The outside cache never answers for it: a reused pid could not be told apart.
+        assert!(!known_outside(400, unknown));
+    }
+
+    /// Runs itself again in a new PID namespace, where the system reports 0 for the session and
+    /// group it inherited. Skips where namespaces cannot be created (and off Linux).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_client_whose_session_leader_is_outside_the_pid_namespace_is_placed() {
+        const INNER: &str = "SEYAL_TEST_IN_PID_NAMESPACE";
+        const NAME: &str = "pane_peer::tests::a_client_whose_session_leader_is_outside_the_pid_namespace_is_placed";
+        let unshare = || {
+            let mut c = std::process::Command::new("unshare");
+            c.args([
+                "--user",
+                "--map-root-user",
+                "--pid",
+                "--fork",
+                "--mount-proc",
+            ]);
+            c
+        };
+        if std::env::var_os(INNER).is_none() {
+            if !unshare().arg("true").status().is_ok_and(|s| s.success()) {
+                crate::test_support::skipped("cannot create a PID namespace (unshare)");
+                return;
+            }
+            let out = unshare()
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(INNER, "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && text.contains("1 passed"),
+                "{text}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+        // A client that keeps the session and group it was born with, both from outside.
+        let mut client = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let peer = client.id();
+        assert_eq!(
+            session_and_group(i32::try_from(peer).unwrap()),
+            Some((None, None))
+        );
+        let rt = Runtime::new();
+        let created = rt
+            .call(
+                "pane.new",
+                serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+            )
+            .unwrap();
+        assert_eq!(classify(&rt, Some(peer)), None);
+        // The pane's own shell is still recognised.
+        let session = rt.session(created["session"].as_str().unwrap()).unwrap();
+        assert!(matches!(
+            classify(&rt, session.process_identity().0),
+            Some(Origin::Pane { .. })
+        ));
+        client.kill().unwrap();
+        client.wait().unwrap();
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 
     #[test]
@@ -711,7 +802,7 @@ mod tests {
             }),
             None => Probe::Gone,
         };
-        let mut ids = |pid: i32| (pid == 200).then_some((100, 200));
+        let mut ids = |pid: i32| (pid == 200).then_some((Some(100), Some(200)));
         // Even with 200 remembered as outside (a reused pid), the pane comes first.
         outside_cache()
             .locked()

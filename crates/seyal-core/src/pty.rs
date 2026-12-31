@@ -418,9 +418,8 @@ mod adopted {
             // The handed-over child leads its own terminal session. A pid reused since the last
             // check (50 ms) would also have to lead a new session of that same id: possible in
             // principle, negligible in practice.
-            let leads_own_session = rustix::process::Pid::from_raw(self.pid)
-                .and_then(|pid| rustix::process::getsid(Some(pid)).ok())
-                .is_some_and(|sid| sid.as_raw_nonzero().get() == self.pid);
+            let leads_own_session =
+                crate::platform::process::session_of(self.pid) == Some(self.pid);
             if leads_own_session {
                 crate::platform::sys::signal(self.pid, rustix::process::Signal::KILL)?;
             }
