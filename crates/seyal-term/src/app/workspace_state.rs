@@ -50,11 +50,13 @@ impl App {
     }
 
     pub(super) fn activate_tab(&mut self, id: &str) {
+        self.release_review_keys();
         self.focus_tab(id.to_owned(), None);
         self.set_overlay(Overlay::None);
     }
 
     pub(super) fn new_tab(&mut self) {
+        self.release_review_keys();
         let mut params = json!({"workspace":self.workspace});
         if self.snapshot_mode {
             params["argv"] = json!(["/bin/sh", "-i"]);

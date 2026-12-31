@@ -215,7 +215,8 @@ pub fn intercept(rt: &Arc<Runtime>, m: &str) -> Option<CallResult> {
         || m.starts_with("integration.")
         || m.starts_with("dispatch.")
         || m.starts_with("fan.")
-        || matches!(m, "review.comment" | "review.list" | "review.send")
+        || (m.starts_with("review.")
+            && !matches!(m, "review.decide" | "review.link" | "review.summary"))
         || m.starts_with("gate.");
     (agentish && rt.more.core.d.locked().integ.disabled)
         .then(|| Err(err("disabled", "agent features are disabled (agents.mode {enabled:true}); terminals and jobs still work")))

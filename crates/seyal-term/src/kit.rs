@@ -1070,6 +1070,19 @@ pub(super) fn segmented(
     size: SegSize,
     colors: ChromeColors,
 ) -> Vec<UiRect> {
+    segmented_sized(scene, rect, labels, None, selected, size, colors)
+}
+
+/// [`segmented`] with the items as wide as `widths` says, instead of equal.
+pub(super) fn segmented_sized(
+    scene: &mut UiScene,
+    rect: UiRect,
+    labels: &[&str],
+    widths: Option<&[f32]>,
+    selected: usize,
+    size: SegSize,
+    colors: ChromeColors,
+) -> Vec<UiRect> {
     let (pad, tray_radius, radius, gap) = match size {
         SegSize::Standard => (2.0, 9.0, 7.0, 0.0),
         SegSize::Sidebar => (3.0, 11.0, 8.0, 2.0),
@@ -1085,7 +1098,9 @@ pub(super) fn segmented(
     let mut x = inner[0];
     let mut items = Vec::with_capacity(labels.len());
     for (i, text) in labels.iter().enumerate() {
-        let w = (inner[2] - gap * (n - 1.0)) / n;
+        let w = widths
+            .and_then(|w| w.get(i).copied())
+            .unwrap_or((inner[2] - gap * (n - 1.0)) / n);
         let item = [x, inner[1], w, inner[3]];
         x += w + gap;
         let on = i == selected;

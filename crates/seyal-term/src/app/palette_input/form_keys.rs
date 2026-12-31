@@ -2,6 +2,7 @@ use super::super::*;
 use super::SEARCH_QUERY_CHARS;
 use super::form::{Control, FormKey, Outcome};
 use super::palette_rows;
+use crate::app::text_edit::{Platform, alt_shortcut};
 
 impl App {
     /// Whether Cmd (macOS) or Ctrl (elsewhere) is held: a shortcut, never text.
@@ -27,6 +28,10 @@ impl App {
     /// Feeds one key to the form. A held Cmd or Ctrl makes a shortcut: V pastes, A selects the
     /// field, and nothing types a letter.
     pub(crate) fn form_key(&mut self, key: &WinitKey) {
+        // A text field takes its editing keys first (app/form_pointer.rs).
+        if self.form_edit_key(key) {
+            return;
+        }
         let shift = self.modifiers.shift_key();
         let key = if self.chord_held() {
             match key {
@@ -42,6 +47,7 @@ impl App {
                 _ => return,
             }
         } else {
+            let types = !alt_shortcut(self.modifiers, Platform::current());
             match key {
                 WinitKey::Named(NamedKey::Escape) => FormKey::Escape,
                 WinitKey::Named(NamedKey::Enter) if self.modifiers.alt_key() => FormKey::AltEnter,
@@ -55,8 +61,8 @@ impl App {
                 WinitKey::Named(NamedKey::ArrowUp) => FormKey::Up,
                 WinitKey::Named(NamedKey::ArrowDown) => FormKey::Down,
                 WinitKey::Named(NamedKey::Backspace) => FormKey::Backspace,
-                WinitKey::Named(NamedKey::Space) => FormKey::Space,
-                WinitKey::Character(text) => FormKey::Text(text.to_string()),
+                WinitKey::Named(NamedKey::Space) if types => FormKey::Space,
+                WinitKey::Character(text) if types => FormKey::Text(text.to_string()),
                 _ => return,
             }
         };
@@ -222,7 +228,7 @@ impl App {
                             None if matches!(form.fields[at].control, Control::Toggle) => {
                                 form.toggle(at)
                             }
-                            None => form.focus_field(at),
+                            None => self.form_press(at, pointer),
                         }
                     }
                 }

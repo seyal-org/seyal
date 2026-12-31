@@ -49,6 +49,9 @@ mod orch;
 pub(crate) mod places;
 pub mod profile;
 mod profile_store;
+pub(crate) mod review;
+mod review_anchor;
+mod review_send;
 pub(crate) mod runs;
 pub(crate) mod ship;
 pub(crate) mod spawn;
@@ -158,6 +161,10 @@ pub(crate) const NAMES: &[&str] = &[
     "review.comment",
     "review.list",
     "review.send",
+    "review.edit",
+    "review.resolve",
+    "review.fixed",
+    "review.delete",
     "ship.preview",
     "ship.commit",
     "ship.push",
