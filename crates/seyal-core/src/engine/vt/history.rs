@@ -1,6 +1,6 @@
 //! Private cell ownership for text displayed by History and Reconnect.
 
-use super::{Coordinate, GridRef, Point, Terminal, VtEngine};
+use super::{Coordinate, GridRef, Mode, Point, Terminal, VtEngine};
 use crate::engine::api::{
     BOLD, Cell, Engine, ITALIC, Result, Rgb, STRIKE, Screen, UNDERLINE, WIDE,
 };
@@ -117,10 +117,16 @@ impl VtEngine {
             let cell = self.terminal.grid_ref(at).ok()?;
             with_cell_link(&cell, source).flatten()
         });
-        Ok(Replay {
-            marked: replay.contains(TEMPLATE),
-            text: replay,
-        })
+        let marked = replay.contains(TEMPLATE);
+        // The rows only come out again if characters join into cells as they did here. A new
+        // terminal joins them (mode 2027), so say otherwise around the redraw.
+        let text = if matches!(self.terminal.mode(Mode::GRAPHEME_CLUSTER), Ok(false)) {
+            let mode = Mode::GRAPHEME_CLUSTER.value();
+            format!("\x1b[?{mode}l{replay}\x1b[?{mode}h")
+        } else {
+            replay
+        };
+        Ok(Replay { marked, text })
     }
 }
 

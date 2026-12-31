@@ -56,9 +56,11 @@ impl VtEngine {
     /// VT that puts a new terminal showing the same screen into the same input modes and colours.
     pub(crate) fn carried_state(&self) -> String {
         let mut out = String::new();
-        // On in a new terminal, so its off state has to be said too.
-        if matches!(self.terminal.mode(Mode::ALT_SCROLL), Ok(false)) {
-            out.push_str(&format!("\x1b[?{}l", Mode::ALT_SCROLL.value()));
+        // On in a new terminal, so their off state has to be said too.
+        for mode in [Mode::ALT_SCROLL, Mode::GRAPHEME_CLUSTER] {
+            if matches!(self.terminal.mode(mode), Ok(false)) {
+                out.push_str(&format!("\x1b[?{}l", mode.value()));
+            }
         }
         for mode in INPUT_MODES {
             if matches!(self.terminal.mode(mode), Ok(true)) {
