@@ -1054,7 +1054,7 @@ impl Runtime {
         self.end_session_inner(id, false);
     }
 
-    fn end_session_inner(&self, id: &str, detached_only: bool) {
+    pub(super) fn end_session_inner(&self, id: &str, detached_only: bool) {
         if !detached_only {
             self.packs.on_session_end(self, id);
         }
@@ -1358,27 +1358,6 @@ impl Runtime {
         drop(sessions);
     }
 
-    /// Drops the undo entries of panes that were closed out of `tabs`, which no longer exist, and
-    /// ends their kept sessions. Without this a later `pane.reopen` would fail on the missing tab
-    /// and hold back older entries until they expire.
-    pub(super) fn forget_undo_in_tabs(&self, tabs: &[String]) {
-        let gone = {
-            let mut queue = self.undo_closed.locked();
-            let mut ids = Vec::new();
-            queue.retain(|c| {
-                let drop = tabs.contains(&c.tab);
-                if drop {
-                    ids.push(c.pane.session.clone());
-                }
-                !drop
-            });
-            ids
-        };
-        for id in &gone {
-            self.end_session(id);
-        }
-    }
-
     /// Drops any undo entry whose pane holds `session`, WITHOUT ending the session: used when the
     /// session has been made visible again (`pane.attach`) so the undo timer cannot reclaim a now
     /// on-screen session.
@@ -1386,27 +1365,6 @@ impl Runtime {
         self.undo_closed
             .locked()
             .retain(|c| c.pane.session != session);
-    }
-
-    pub(super) fn expire_closed(&self) {
-        let now = Instant::now();
-        let expired = {
-            let mut queue = self.undo_closed.locked();
-            let mut ids = Vec::new();
-            let mut keep = VecDeque::new();
-            while let Some(closed) = queue.pop_front() {
-                if closed.expires <= now {
-                    ids.push(closed.pane.session);
-                } else {
-                    keep.push_back(closed);
-                }
-            }
-            *queue = keep;
-            ids
-        };
-        for id in expired {
-            self.end_session_inner(&id, true);
-        }
     }
 
     /// The live session behind an id: for in-process clients that render it (the terminal).

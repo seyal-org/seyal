@@ -773,6 +773,7 @@ const SITES: &[Site] = &[
             "session.type_text",
             "session.wait",
             "settings.set",
+            "tab.close",
             "tape.record_start",
             "tape.record_stop",
             "token.issue",

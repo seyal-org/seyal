@@ -414,6 +414,19 @@
     },
     {
      "approve_keys": [],
+     "confidence": "high",
+     "contains": [],
+     "deny_keys": [],
+     "id": "question-dialog",
+     "last_line": [
+      "↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"
+     ],
+     "state": "blocked",
+     "tail": 25,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
      "confidence": "medium",
      "contains": [
       "❯",
