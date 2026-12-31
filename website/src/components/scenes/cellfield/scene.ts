@@ -50,18 +50,15 @@ export class Buf {
   }
 }
 
-/** Colour of each script: Tamil (where the name comes from) amber, the others cycle through the blue/green hues. */
+/** Colour of each script: every language takes the next hue in turn. Starting at green keeps it shared, so no one language is the odd colour out. */
 export function tint(scripts: Script[]): void {
   scripts.forEach((sc, i) => {
-    sc.col = sc.origin ? ([C.amber[0], C.amber[1], C.amber[2]] as const) : (HUES[i % 4] as Rgb as [number, number, number]);
+    sc.col = HUES[(i + 1) % HUES.length] as Rgb as [number, number, number];
   });
 }
 
-/** Tamil first, then the rest in list order. */
-export const scriptOrder = (scripts: readonly Script[]): number[] => {
-  const t = scripts.findIndex((s) => s.origin);
-  return [t, ...scripts.map((_, i) => i).filter((i) => i !== t)].filter((i) => i >= 0);
-};
+/** The scripts in list order. */
+export const scriptOrder = (scripts: readonly Script[]): number[] => scripts.map((_, i) => i);
 
 export type HeroInput = {
   mask: Mask;
@@ -109,7 +106,7 @@ export function paintHero(b: Buf, q: number, X: HeroInput): HeroResult {
   const R = X.radius;
   // The lens: one script, read whole across the circle, so it looks like a magnifier and not noise. The script
   // changes every few cells the pointer travels.
-  const lensSc = hp ? (S[order[(Math.floor((X.tick | 0) / 7) * 3) % n] ?? 0] ?? null) : null;
+  const lensSc = hp ? (S[order[Math.floor((X.tick | 0) / 7) % n] ?? 0] ?? null) : null;
   const lensGlyph = (sc: Script, x: number, y: number, hx: number, hy: number): number => {
     const len = sc.map.length;
     return sc.map[(((x - hx + y * 3 - hy * 3) % len) + len) % len] ?? 0;
@@ -144,7 +141,7 @@ export function paintHero(b: Buf, q: number, X: HeroInput): HeroResult {
       const sc = hot > 0 && lensSc && hp ? lensSc : S[order[si] ?? 0];
       if (!sc) continue;
       const edge = !(on(x - 1, y) && on(x + 1, y) && on(x, y - 1) && on(x, y + 1));
-      const body = mix(mix(C.panel, C.acc, (sil ? 0.7 : 0.46) + hot * 0.2), sc.col, 0.22 + (sc.origin ? 0.12 : 0) + hot * 0.2);
+      const body = mix(mix(C.panel, C.acc, (sil ? 0.7 : 0.46) + hot * 0.2), sc.col, 0.22 + hot * 0.2);
       const bg = edge ? mix(body, C.t1, sil ? 0.5 : 0.3) : body;
       // Silhouette: the glyph is only a hint a little lighter than the block, so the letter shape stays the signal.
       const fg = sil ? mix(body, C.t1, 0.28 + hot * 0.5) : mix(mix(sc.col, C.t1, 0.72), C.t1, hot * 0.7);

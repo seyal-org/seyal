@@ -1,4 +1,5 @@
-import { BUILD_COMMANDS, DOWNLOAD_SOURCES, ISSUE_26_URL, RELEASES_URL, installOptions } from '@site/download.ts';
+import { BUILD_COMMANDS, DOWNLOAD_SOURCES, PROVENANCE_GUIDE, RELEASES_URL, installOptions } from '@site/download.ts';
+import { DISCUSSIONS_URL, REPORT_URL } from '@site/nav.ts';
 import type { DownloadState, Release } from '@site/releases-schema.ts';
 import Link from 'next/link';
 import { Inline } from './Inline';
@@ -25,19 +26,12 @@ export function DownloadBody({ state, releases }: { state: DownloadState; releas
           <div className={`${styles.card} ${styles.copy}`}>
             <StateChip tone="neutral">Not yet released</StateChip>
             <h2 id="not-yet">
-              No public release yet.<span>The first beta waits on signing.</span>
+              No public release yet.<span>This build lists none.</span>
             </h2>
-            <p>
-              The first public beta waits on developer signing, notarization and build provenance (issue #26). The December 16
-              download was withdrawn.
-            </p>
-            <p>To follow progress, watch the releases page or the issue. Nothing there can be installed yet.</p>
+            <p>To follow progress, watch the releases page. You can build Seyal from source today.</p>
             <div className={styles.btns}>
               <a className={`${styles.btn} ${styles.pri}`} href={RELEASES_URL}>
                 Follow releases
-              </a>
-              <a className={styles.btn} href={ISSUE_26_URL}>
-                Follow issue #26
               </a>
               <Link prefetch={false} className={styles.btn} href="/docs/help/release-status/">
                 Read release status
@@ -58,20 +52,31 @@ export function DownloadBody({ state, releases }: { state: DownloadState; releas
               </h2>
               {o.channel === 'beta' && (
                 <p className={styles.callout}>
-                  This beta is ad-hoc signed and not notarized. macOS blocks it on first launch; read the release notes before installing.
+                  A beta is an early build for feedback. It installs as <code>Seyal Beta.app</code> with the command{' '}
+                  <code>seyal-beta</code>, and keeps its own service, settings and layout beside the stable app.
                 </p>
               )}
+              <div className={styles.btns}>
+                <a className={`${styles.btn} ${i === 0 ? styles.pri : ''}`.trim()} href={o.zipUrl}>
+                  {o.channel === 'stable' ? 'Download Seyal' : 'Download Seyal Beta'} (ZIP)
+                </a>
+                <a className={styles.btn} href={o.checksumUrl}>
+                  Checksum
+                </a>
+                <a className={styles.btn} href={o.releaseUrl}>
+                  Release notes
+                </a>
+              </div>
               <p>
-                App ZIP and <code>SHA256SUMS</code> from the{' '}
-                <a href={o.releaseUrl}>{o.tag} release page</a>. Verify before you move <code>Seyal.app</code> to{' '}
-                <code>/Applications</code>.
+                Open the ZIP and move <code>{o.app}</code> to <code>/Applications</code>. Or install with Homebrew:
               </p>
-              <pre className={styles.code}>{o.verify}</pre>
-              <p>Or with Homebrew:</p>
               <pre className={styles.code}>{o.cask}</pre>
+              <p>To check the ZIP first, download the checksum into the same folder and run:</p>
+              <pre className={styles.code}>{o.verify}</pre>
               <p className={styles.callout}>
-                A checksum is not notarization or provenance. It shows your file is the published one, not who built it. Public
-                signing, notarization and provenance are tracked in <a href={ISSUE_26_URL}>issue #26</a>.
+                Releases are signed with an Apple Developer ID and notarized by Apple. A checksum only shows that your file is
+                the published one. To check who built it and from which commit,{' '}
+                <a href={PROVENANCE_GUIDE}>verify the build provenance</a>.
               </p>
               <Sources paths={[DOWNLOAD_SOURCES.install]} />
             </section>
@@ -110,7 +115,8 @@ export function DownloadBody({ state, releases }: { state: DownloadState; releas
         <div className={`${styles.card} ${styles.panel}`}>
           <h2 className={styles.h3}>Update</h2>
           <p>
-            Seyal checks for a newer release only when you ask, and it never downloads or installs anything. Before restarting
+            Seyal checks for a newer release when you ask, or once a day if you turn that on. It never downloads or installs
+            anything. Before restarting
             the service, save your work and read how session restore behaves.
           </p>
           <Sources paths={[DOWNLOAD_SOURCES.updates]} />
@@ -118,11 +124,28 @@ export function DownloadBody({ state, releases }: { state: DownloadState; releas
         <div className={`${styles.card} ${styles.panel}`}>
           <h2 className={styles.h3}>Uninstall</h2>
           <p>
-            Run <code>seyal --stop-all</code>. It ends all shells. Then remove the app. Settings stay in{' '}
-            <code>~/.config/seyal/config.toml</code> and state stays in <code>~/.local/state/seyal-next</code> until you delete
-            them.
+            Run <code>seyal --stop-all</code> (<code>seyal-beta --stop-all</code> for the beta). It ends all shells. Then remove
+            the app. Settings stay in <code>~/.config/seyal/config.toml</code> and state stays in{' '}
+            <code>~/.local/state/seyal-next</code> until you delete them. The beta uses <code>seyal-beta</code> in both paths.
           </p>
           <Sources paths={[DOWNLOAD_SOURCES.install, DOWNLOAD_SOURCES.support]} />
+        </div>
+      </section>
+      <section className={`${styles.card} ${styles.panel}`} aria-labelledby="help">
+        <h2 id="help" className={styles.h3}>
+          Something not working?
+        </h2>
+        <p>
+          Tell us what happened. The{' '}
+          <Link prefetch={false} href="/docs/help/troubleshooting/">troubleshooting guide</Link> has quick fixes.
+        </p>
+        <div className={styles.btns}>
+          <a className={styles.btn} href={REPORT_URL}>
+            Report a problem
+          </a>
+          <a className={styles.btn} href={DISCUSSIONS_URL}>
+            Ask a question
+          </a>
         </div>
       </section>
       <section className={`${styles.card} ${styles.panel}`} aria-labelledby="headless">

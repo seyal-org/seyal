@@ -1,9 +1,11 @@
 import type { LangEntry } from './langs.ts';
 
-// Only the brand spelling and its Tamil source word appear in a public build.
-// The remaining proposed transliterations stay in langs.ts for later native-speaker review.
-// Tamil Lexicon, p. 1604: https://protamil.com/tamil-dictionaries/chennai-univercity-tamil-lexicon-dictionary/tamil-lexicon-dictionary-1604.html
+// The spellings of the name that the public hero shows. Every language is an equal: same order rule, same
+// colours, no language singled out. The list grows towards the full set in langs.ts as spellings are confirmed.
 export const PUBLIC_LANGS: readonly LangEntry[] = [
   { code: 'en', language: 'English', script: 'Latin', text: 'Seyal', lang: 'en', reviewed: false },
-  { code: 'ta', language: 'Tamil', script: 'Tamil', text: 'செயல்', lang: 'ta', reviewed: false, origin: true },
+  { code: 'ta', language: 'Tamil', script: 'Tamil', text: 'செயல்', lang: 'ta', reviewed: false },
+  { code: 'ml', language: 'Malayalam', script: 'Malayalam', text: 'സെയൽ', lang: 'ml', reviewed: true },
+  { code: 'hi', language: 'Hindi', script: 'Devanagari', text: 'सेयल', lang: 'hi', reviewed: true },
+  { code: 'kn', language: 'Kannada', script: 'Kannada', text: 'ಸೆಯಲ್', lang: 'kn', reviewed: true },
 ];

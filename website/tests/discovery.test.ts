@@ -126,7 +126,7 @@ describe('Markdown twins of the pages', () => {
     expect(beta).toContain('v2027.01.05');
   });
   it('faq answers are the page answers', () => {
-    expect(rawPage('faq', none)).toContain('Not yet. The December 16 download was withdrawn.');
+    expect(rawPage('faq', none)).toContain('This build of the site lists no public release.');
     expect(rawPage('faq', ctx([rel('v2027.01.05', 'beta')]))).toContain('Yes. The Download page lists the current release');
   });
   it('privacy follows the analytics setting', () => {

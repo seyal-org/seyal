@@ -37,13 +37,16 @@ describe('Download page by state', () => {
   });
   it('renders the beta channel only for prerelease-available', () => {
     const out = html(FIXTURES.beta);
-    expect(out).toContain('macOS blocks it on first launch');
-    expect(out.indexOf('macOS blocks it on first launch')).toBeLessThan(out.indexOf('brew install --cask'));
+    expect(out).toContain('Seyal Beta.app');
+    expect(out).toContain('notarized by Apple');
+    expect(out).not.toMatch(/ad-hoc|not notarized/);
     expect(out).toContain('brew install --cask seyal-org/tap/seyal@beta');
     expect(out).not.toContain('install --cask seyal-org/tap/seyal<');
     expect(out).toContain('shasum -a 256 -c SHA256SUMS');
-    expect(out).toContain('A checksum is not notarization or provenance');
+    expect(out).toContain('verify the build provenance');
     expect(out).toContain('/releases/tag/v2027.01.05');
+    expect(out).toContain('/releases/download/v2027.01.05/Seyal-2027.01.05-darwin-arm64.app.zip');
+    expect(out).toContain('/releases/download/v2027.01.05/SHA256SUMS');
     expect(out).not.toContain('No public release yet.');
     expect(out).not.toContain('Build from source');
   });
@@ -71,7 +74,7 @@ describe('Changelog', () => {
   it('shows the no-releases state', () => {
     const out = renderToStaticMarkup(<ChangelogBody releases={[]} />);
     expect(out).toContain('No releases yet.');
-    expect(out).toContain('Release assurance');
+    expect(out).toContain('Shareable agent teams');
     expect(out).not.toMatch(INSTALL_LIKE);
   });
   it('lists states without notes for drafts and withdrawn tags', () => {

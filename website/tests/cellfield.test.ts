@@ -2,10 +2,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { LANGS } from '@site/langs.ts';
+import { PUBLIC_LANGS } from '@site/public-langs.ts';
 import { ATLAS_MAX, atlasFits, atlasKey, BASE, BASE_INDEX, GAP, graphemes, isMissingGlyph, planUnits, TOFU_PROBES, WORD_MODE, type Script } from '@/components/scenes/cellfield/atlas';
 import { PHONE_MAX_WIDTH, TABLET_MAX_WIDTH, decideMode, dprCap, heroProfile } from '@/components/scenes/cellfield/decide';
 import { fitWord, inkBounds, MASK_THRESHOLD, sampleCoverage } from '@/components/scenes/cellfield/mask';
 import { Buf, paintHero, PROMPT, scriptOrder, tint } from '@/components/scenes/cellfield/scene';
+import { HUES } from '@/components/scenes/cellfield/palette';
 
 describe('fallback decision', () => {
   it('falls back without WebGL2 or after a context loss', () => {
@@ -35,13 +37,14 @@ describe('atlas planning', () => {
   const fixed = (w: number) => () => w;
   it('splits Latin and Indic names into grapheme clusters', () => {
     expect(graphemes('Seyal')).toEqual(['S', 'e', 'y', 'a', 'l']);
-    // Tamil: consonant + vowel sign stays together, and the virama cluster too.
+    // Consonant + vowel sign stays together, and the virama cluster too.
     const ta = graphemes('செயல்');
     expect(ta.join('')).toBe('செயல்');
     expect(ta.length).toBeLessThan(Array.from('செயல்').length);
   });
   it('keeps joined scripts whole', () => {
     expect(WORD_MODE.has('Arabic')).toBe(true);
+    expect(planUnits({ text: 'सेयल', script: 'Devanagari' }, fixed(28), 8)).toEqual([{ t: 'सेयल', tiles: 4 }]);
     expect(planUnits({ text: 'سيال', script: 'Arabic' }, fixed(10), 8)).toEqual([{ t: 'سيال', tiles: 2 }]);
     expect(planUnits({ text: 'เซยัล', script: 'Thai' }, fixed(8), 8)).toHaveLength(1);
   });
@@ -126,9 +129,13 @@ describe('hero scene', () => {
   const mask = sampleCoverage(new Uint8Array(1), 1, 1, 1, 1, 1, 1);
   const input = { mask: { ...mask, cols, rows, cov, start: new Int16Array(cols * rows).fill(4) }, scripts, order: scriptOrder(scripts), cw: 8, ch: 13, radius: 8, silhouette: false, hp: null, tick: 0 };
 
-  it('orders Tamil first and tints it amber', () => {
-    expect(scripts[scriptOrder(scripts)[0] ?? 0]?.code).toBe('ta');
-    expect(scripts.find((s) => s.code === 'ta')?.col).toEqual([255, 178, 70]);
+  it('treats every language alike: list order, hues in turn', () => {
+    expect(scriptOrder(scripts)).toEqual(scripts.map((_, i) => i));
+    scripts.forEach((s, i) => expect(s.col, s.code).toEqual(HUES[(i + 1) % HUES.length]));
+  });
+  it('gives no published language a colour of its own', () => {
+    const published = PUBLIC_LANGS.map((l, i) => ({ code: l.code, hue: (i + 1) % HUES.length }));
+    expect(published.filter((p) => p.hue === 1).length).not.toBe(1);
   });
   it('shows only the prompt at q=0 and fills every letter cell at q=1', () => {
     const b = new Buf(cols, rows);
@@ -163,6 +170,18 @@ describe('hero scene', () => {
     // inside the lens the backdrop lights up and reads one script
     const lens = (10 * cols + 12) * 4;
     expect(hot.bg[lens]).not.toBe(plain.bg[lens]);
+  });
+  it.each([3, 5])('cycles through all %i available scripts in list order', (count) => {
+    const available = PUBLIC_LANGS.slice(0, count).map(({ code }) => scripts.find((script) => script.code === code)!);
+    const b = new Buf(cols, rows);
+    const hovered = (tick: number) => paintHero(b, 1, {
+      ...input, scripts: available, order: scriptOrder(available), hp: [10, 1], tick,
+    }).hovered;
+    for (const [index, script] of available.entries()) {
+      expect(hovered(index * 7)?.code).toBe(script.code);
+      expect(hovered(index * 7 + 6)?.code).toBe(script.code);
+    }
+    expect(hovered(count * 7)?.code).toBe(available[0]?.code);
   });
   it('silhouette mode: letter cells are solid and the backdrop is sparser', () => {
     const sil = { ...input, silhouette: true };

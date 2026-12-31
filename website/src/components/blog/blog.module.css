@@ -1,7 +1,7 @@
 .wrap {
   max-width: 46rem;
   margin: 0 auto;
-  padding: 28px var(--pad) 64px;
+  padding: 28px var(--gutter) 64px;
 }
 
 .wrap > h1 {
@@ -68,34 +68,7 @@
 }
 
 .byline {
-  margin: 12px 0 4px;
+  margin: 12px 0 24px;
   font-size: 0.9rem;
   color: var(--text-secondary);
-}
-
-.pin {
-  margin: 0 0 24px;
-  font-size: 0.9rem;
-  color: var(--text-secondary);
-}
-
-.sources {
-  margin-top: 40px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
-
-.sources h2 {
-  font-size: 1.05rem;
-  margin: 0 0 8px;
-}
-
-.sources ul {
-  margin: 0;
-  padding-inline-start: 1.2rem;
-}
-
-.sources li {
-  margin: 4px 0;
-  overflow-wrap: anywhere;
 }

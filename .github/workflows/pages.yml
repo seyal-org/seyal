@@ -17,7 +17,7 @@ concurrency:
 jobs:
   deploy:
     if: >-
-      github.ref == 'refs/heads/main' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/v1.0.0') &&
       inputs.release_tag != '' &&
       vars.CLOUDFLARE_PRODUCTION_READY == '1'
     runs-on: ubuntu-latest

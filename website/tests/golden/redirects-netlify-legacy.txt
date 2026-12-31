@@ -20,6 +20,7 @@
 /seyal/help/support/ /seyal/docs/help/support/ 301!
 /seyal/help/troubleshooting/ /seyal/docs/help/troubleshooting/ 301!
 /seyal/help/updates/ /seyal/docs/help/updates/ 301!
+/seyal/reference/actions/ /seyal/docs/reference/actions/ 301!
 /seyal/reference/cli/ /seyal/docs/reference/cli/ 301!
 /seyal/reference/headless/ /seyal/docs/reference/headless/ 301!
 /seyal/reference/jobs/ /seyal/docs/reference/jobs/ 301!
@@ -38,5 +39,6 @@
 /seyal/terminal/notifications/ /seyal/docs/terminal/notifications/ 301!
 /seyal/terminal/session-state/ /seyal/docs/terminal/session-state/ 301!
 /seyal/terminal/tasks/ /seyal/docs/terminal/tasks/ 301!
+/seyal/terminal/terminal-output/ /seyal/docs/terminal/terminal-output/ 301!
 /seyal/terminal/test-in-a-worktree/ /seyal/docs/terminal/test-in-a-worktree/ 301!
 /seyal/terminal/workflows/ /seyal/docs/terminal/workflows/ 301!

@@ -89,12 +89,14 @@ set -eu
 tag=v0.0.0-beta.0 # example only; replace with the actual published tag
 zip="Seyal-${tag#v}-darwin-arm64.app.zip"
 commit=$(gh api "repos/seyal-org/seyal/commits/$tag" --jq .sha)
+ref=refs/heads/main # v1.0.0 was built from refs/heads/release/v1.0.0
+[ "$tag" != v1.0.0 ] || ref=refs/heads/release/v1.0.0
 printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$'
 shasum -a 256 -c SHA256SUMS
 for f in "$zip" SBOM.cdx.json THIRD_PARTY_NOTICES.txt RELEASE-VERIFICATION.json; do
   gh attestation verify "$f" --repo seyal-org/seyal --bundle PROVENANCE.sigstore.json \
     --signer-workflow seyal-org/seyal/.github/workflows/release.yml \
-    --source-digest "$commit" --source-ref refs/heads/main --deny-self-hosted-runners
+    --source-digest "$commit" --source-ref "$ref" --deny-self-hosted-runners
 done
 )
 ```

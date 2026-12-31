@@ -84,7 +84,7 @@ describe('feature registry', () => {
         expect(rows, `${f.id}: a ${st ?? 'missing'} chip must not rest on an Experimental row`).not.toContain('Experimental');
       }
     }
-    expect(status).toContain('the v2026.12.16 github download has been withdrawn');
+    expect(status).toContain('signed with an apple developer id and notarized by apple');
   });
 
   it('keeps unmeasured adjectives, competitor-style comparisons and install lines out of the copy', () => {

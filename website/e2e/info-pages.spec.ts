@@ -38,18 +38,18 @@ test.describe('information pages without JavaScript', () => {
     await expect(page.getByText(/brew install|SHA256SUMS|shasum/)).toHaveCount(0);
   });
 
-  test('public beta warns about first launch before the install command', async ({ page }) => {
+  test('public beta names its app and command beside the install command', async ({ page }) => {
     test.skip(!isPublic, 'no public release exists in this build');
     await page.goto('/download/');
     const beta = page.locator('section').filter({ has: page.getByRole('heading', { name: /Beta v/ }) }).first();
-    await expect(beta.getByText(/macOS blocks it on first launch/)).toBeVisible();
+    await expect(beta.getByText(/early build for feedback/)).toBeVisible();
     await expect(beta.getByText(/brew install --cask/)).toBeVisible();
   });
 
   test('changelog lists every tag of this build with its state', async ({ page }) => {
     await page.goto('/changelog/');
     for (const r of releases.releases) await expect(page.getByRole('heading', { name: new RegExp(r.tag) })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Release assurance/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Shareable agent teams/ })).toBeVisible();
   });
 
   test('faq shows every question and answer', async ({ page }) => {
@@ -65,9 +65,9 @@ test.describe('information pages without JavaScript', () => {
     await expect(page.getByRole('link', { name: 'Repository security policy' })).toBeVisible();
   });
 
-  test('about names the licence and the name origin', async ({ page }) => {
+  test('about names the licence and the meaning of the name', async ({ page }) => {
     await page.goto('/about/');
-    await expect(page.getByText('Seyal is Tamil for action')).toBeVisible();
+    await expect(page.getByText('Seyal means action')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Apache License 2.0' })).toBeVisible();
   });
 });
