@@ -1,3 +1,5 @@
+#[path = "app/a11y_text.rs"]
+mod a11y_text;
 #[path = "app/accessibility.rs"]
 mod accessibility;
 #[cfg(test)]
@@ -53,6 +55,8 @@ mod dispatch;
 mod dragpos;
 #[path = "dropfiles.rs"]
 mod dropfiles;
+#[path = "app/editor_keys.rs"]
+mod editor_keys;
 #[path = "app/events.rs"]
 mod events;
 #[path = "failed_marks.rs"]
@@ -63,6 +67,11 @@ mod folder_picker;
 mod form;
 #[path = "form_build.rs"]
 mod form_build;
+#[cfg(test)]
+#[path = "app/form_edit_tests.rs"]
+mod form_edit_tests;
+#[path = "app/form_pointer.rs"]
+mod form_pointer;
 #[path = "gpu.rs"]
 mod gpu;
 #[path = "health_banner.rs"]
@@ -92,6 +101,8 @@ mod layout_boot;
 mod links;
 #[path = "macos_menu.rs"]
 mod macos_menu;
+#[path = "text_edit.rs"]
+mod text_edit;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
 #[cfg(test)]
@@ -236,6 +247,7 @@ mod restore_notice;
 mod restore_notice_tests;
 #[path = "restore_offer.rs"]
 mod restore_offer;
+mod review_flow;
 #[path = "row_actions.rs"]
 mod row_actions;
 #[path = "app/row_actions_flow.rs"]
@@ -435,6 +447,8 @@ enum Overlay {
     QuickConnect,
     /// The Connections view, over the pane area (`cx`).
     ConnectionsView,
+    /// The wide review view over the panes.
+    ReviewView,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
@@ -471,6 +485,8 @@ enum UserEvent {
     AgentsReady(Value, Value),
     /// The changes of a repository, read off the UI thread.
     PanelChanges(u64, String, Value),
+    /// An answer to a review call made off the UI thread.
+    Review(review_flow::Reply),
     PanelState(Value),
     /// Bounded run detail, timeline, and maintenance work returned by the service worker.
     RunIo(panel_ctl::RunIoReply),
@@ -581,6 +597,12 @@ struct App {
     /// The pane whose selection the pointer is making, from press to release, whatever the unit
     /// (cell, word or line): on release Core copies it when `term.copy_on_release` is on.
     selection_to_finish: Option<String>,
+    composer_pointer: panel_ctl::review::composer::ComposerPointer,
+    composer_drafts: Vec<panels::review_composer::Composer>,
+    /// The message of a cancelled Send, per checkout.
+    send_messages: Vec<(String, String)>,
+    /// A draft that made way while another comment is rewritten.
+    composer_aside: Option<panels::review_composer::Composer>,
     mouse_drag: Option<(String, CoreMouseButton)>,
     pane_drag: Option<String>,
     /// The last sidebar row body that was clicked, to treat a double click as one toggle.
@@ -778,6 +800,7 @@ struct App {
     /// What a paste into the palette reads in tests: no test touches the system clipboard.
     #[cfg(test)]
     fake_clipboard: Option<String>,
+    form_pointer: form_pointer::FormPointer,
     prep_seq: u64,
     prep_tx: std::sync::mpsc::Sender<(u64, Value)>,
     prep_rx: std::sync::mpsc::Receiver<(u64, Value)>,

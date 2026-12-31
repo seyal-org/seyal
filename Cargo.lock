@@ -2935,6 +2935,7 @@ dependencies = [
  "sha2",
  "swash",
  "tray-icon",
+ "unicode-segmentation",
  "ureq",
  "wgpu",
  "winit",

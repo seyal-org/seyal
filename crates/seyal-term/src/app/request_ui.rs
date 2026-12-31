@@ -119,7 +119,11 @@ impl App {
     /// A request is first in line and nothing is open: show it. With toasts off it still shows,
     /// but never takes the keyboard (`takes_focus`): something you must decide is not hidden.
     pub(super) fn open_attention_if_allowed(&mut self) {
-        if self.overlay != Overlay::None || self.eligible_request().is_none() {
+        // Never over what the person is writing; the bell still shows the request.
+        if self.overlay != Overlay::None
+            || self.eligible_request().is_none()
+            || self.composer_owns()
+        {
             return;
         }
         let focus = takes_focus(

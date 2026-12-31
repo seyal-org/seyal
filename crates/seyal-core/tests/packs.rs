@@ -296,6 +296,23 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "agent?, run_id?, force?",
     ),
     ("ship.preview", "remote?}", "remote?, run_id?}"),
+    // Review comments: on a diff tree, over line ranges, listed and sent repository-wide.
+    ("review.comment", "checkpoint,", "checkpoint?,"),
+    (
+        "review.comment",
+        "agent?}",
+        "agent?, tree?:string, base?:string, end_line?:int, side?:new|old}",
+    ),
+    (
+        "review.list",
+        "checkpoint}",
+        "checkpoint?, offset?:int, limit?:int}",
+    ),
+    (
+        "review.send",
+        "checkpoint, agent, ids?}",
+        "checkpoint?, agent, ids?, run_id?:string, holder?:string, message?:string, unsent_only?:bool}",
+    ),
     (
         "privacy.delete",
         "attachments], confirm:'delete'}",
