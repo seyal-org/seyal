@@ -117,6 +117,7 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **amp, mail** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/mail.json`.
 - **amp, worktree** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/worktree.json`. The task was delivered in its own checkout. The account's low balance stopped the turn before a reply.
 - **amp, access** passed (A). CLI `0.0.1798646444-g22e454`, Seyal `4142a629c220d6f484c2fcf16c0104996f3db972`, evidence `live/access.json`. The second writer was refused and the reader's task was delivered. The turn had no credit to finish.
+- **amp, acp** partial (A). CLI `0.0.1798646444-g22e454`, Seyal `030c098b6a288df9311d3bf007b1baead2cdeb8d`, evidence `live/acp.json`. The reply and tool call reached Seyal. Amp rejected the command under an ask rule and no permission request was sent. The low balance then failed the turn.
 - **pi, start** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/start.json`.
 - **pi, wait** partial (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/wait.json`.
 - **pi, answer** passed (M). CLI `1.12.0`, Seyal `2174687be01d00181fba82720b40c91ec0df725b`, evidence `live/answer.json`.
@@ -215,7 +216,7 @@ Shell stand-in actions use `agent_every_kind::start_wait_mail_worktree_and_acces
 - **amp, handover** ✔ `recorded_idle_composers_take_the_handover_over_the_pty` replays `account-live-handover.json`.
 - **amp, result** ✔ `recorded_idle_composers_take_the_handover_over_the_pty` replays `account-live-handover.json`.
 - **amp, transcript** ✔ `recorded_provider_transcripts_are_read_through_the_bundled_profiles` replays `account-export-reply.json`.
-- **amp, acp** ◐ The community adapter initialized and opened a session, but the prompt hit the guard against starting the signed-in CLI. No permission request was observed.
+- **amp, acp** ◐ A signed-in local turn streamed a reply and a tool call through the community adapter. Amp rejected the command itself under an ask rule, and the adapter sent no permission request. The low balance then failed the turn.
 - **amp, hooks** ✔ `recorded_hook_payloads_reach_agent_state_through_seyalctl` replays `account-hook-agent-error.json`.
 - **amp, mcp** ✔ `recorded_mcp_listings_drive_registration_and_removal` replays `mcp-local.txt`.
 - **pi, resume** ✔ `recorded_native_resume_reopens_history_in_a_new_pane` replays `review-resumed.txt`.

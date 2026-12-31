@@ -281,11 +281,8 @@ impl Loaded {
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n");
-        let detected = self.detect_screen_rules(
-            kind,
-            &window,
-            Some(Viewport::new(screen, start, last_content)),
-        );
+        let detected =
+            self.detect_screen_rules(kind, &window, Some(Viewport::new(screen, last_content)));
         if matches!(detected.state, "blocked" | "working") {
             return detected;
         }
@@ -297,18 +294,14 @@ impl Loaded {
                     self.detect_cursor_rules(
                         kind,
                         &physical[cursor_start - start..=y - start].join("\n"),
-                        Some(Viewport::new(screen, cursor_start, y)),
+                        Some(Viewport::new(screen, y)),
                     )
                 } else {
                     let rows = screen.rows[cursor_start..=y]
                         .iter()
                         .map(|row| row_text(row))
                         .collect::<Vec<_>>();
-                    self.detect_cursor_rules(
-                        kind,
-                        &rows.join("\n"),
-                        Some(Viewport::new(screen, cursor_start, y)),
-                    )
+                    self.detect_cursor_rules(kind, &rows.join("\n"), Some(Viewport::new(screen, y)))
                 }
             })
         });

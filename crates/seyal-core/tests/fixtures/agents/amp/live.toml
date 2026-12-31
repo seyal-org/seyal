@@ -66,3 +66,12 @@ outcome = "passed"
 evidence = "live/access.json"
 origin = "account"
 limitation = "The second writer was refused and the reader's task was delivered. The turn had no credit to finish."
+
+[[record]]
+action = "acp"
+cli_version = "0.0.1798646444-g22e454"
+seyal_commit = "030c098b6a288df9311d3bf007b1baead2cdeb8d"
+outcome = "partial"
+evidence = "live/acp.json"
+origin = "account"
+limitation = "The reply and tool call reached Seyal. Amp rejected the command under an ask rule and no permission request was sent. The low balance then failed the turn."

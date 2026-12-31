@@ -660,7 +660,7 @@ fn review6_amp_ordinary_queue_accepts_a_prompt() {
 fn assert_prompt_delivered(screen: &Screen, evidence: &str) {
     let (runtime, session, work) = draw_in_pane(
         screen,
-        24,
+        screen.rows.len().max(24),
         "stty -echo; while [ ! -f draw ]; do sleep .03; done; cat frame; IFS= read -r prompt; printf '%s' \"$prompt\" > received; exec sleep 30",
     );
     let view = await_frame(&runtime, evidence);
@@ -866,10 +866,18 @@ fn review7_amp_unflagged_wrap_can_complete_an_approval_label() {
     set_queue_row(&mut screen.rows[0], "2. Approval");
     set_queue_row(&mut continuation, "Required");
     screen.rows.insert(1, continuation);
-    let found = Store::default().active.detect_live("amp", &screen);
-    assert_eq!(found.state, "blocked");
-    let rule = found.rule.unwrap();
-    assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+    let mut ordinary = screen.rows[0].clone();
+    set_queue_row(&mut ordinary, "1. Ordinary work");
+    screen.rows.insert(0, ordinary);
+    screen.wrapped = vec![false; screen.rows.len()];
+    let manifest = Store::default().active;
+    for wraps in [false, true] {
+        screen.wrapped[0] = wraps;
+        let found = manifest.detect_live("amp", &screen);
+        assert_eq!(found.state, "blocked", "older item wrap={wraps}");
+        let rule = found.rule.unwrap();
+        assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+    }
 }
 
 #[test]
@@ -974,7 +982,7 @@ fn review7_amp_height_wrap_and_cursor_table() {
 fn review7_amp_only_twelve_unrecognised_rows_may_separate_a_dialog() {
     let manifest = Store::default().active;
     for file in QUEUE_SCREENS {
-        for output in ["2. Ordinary item", "Up next (incomplete)"] {
+        for output in ["2. Ordinary item", "Up next (incomplete)", "More item text"] {
             for length in [12, 13] {
                 let mut screen = recorded_queue(file);
                 let composer = screen.rows.len() - 5;
@@ -982,18 +990,87 @@ fn review7_amp_only_twelve_unrecognised_rows_may_separate_a_dialog() {
                 set_queue_row(&mut ordinary, output);
                 screen.rows.splice(
                     composer - 2..composer,
-                    std::iter::repeat_n(ordinary, length),
+                    std::iter::repeat_n(ordinary.clone(), length),
                 );
+                if output == "More item text" {
+                    set_queue_row(&mut ordinary, "2. Ordinary item");
+                    screen.rows.insert(composer - 2, ordinary);
+                }
                 let found = manifest.detect_live("amp", &screen);
                 assert_eq!(
                     found.state,
-                    if length == 12 { "blocked" } else { "working" },
+                    if length == 12 || output != "Up next (incomplete)" {
+                        "blocked"
+                    } else {
+                        "working"
+                    },
                     "{file}, {length} rows reading {output:?}"
                 );
                 let rule = found.rule.unwrap();
                 assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+                if output == "Up next (incomplete)" {
+                    screen.rows.drain(..composer - 2);
+                    let mut approval = screen.rows[0].clone();
+                    set_queue_row(&mut approval, "2. Approval Required");
+                    screen.rows.insert(0, approval);
+                    let found = manifest.detect_live("amp", &screen);
+                    assert_eq!(
+                        found.state,
+                        if length == 12 { "blocked" } else { "working" },
+                        "{file}, {length} unrecognized headers after an approval item"
+                    );
+                }
             }
         }
+    }
+}
+
+#[test]
+fn review8_amp_large_drafts_keep_the_approval_hold() {
+    let manifest = Store::default().active;
+    for sides in [13, 16, 20, 30] {
+        for text in ["", "draft text"] {
+            for damaged in [false, true] {
+                let mut screen = running_queue(QUEUE_SCREENS[0], 1, 24);
+                extend_composer(&mut screen, sides);
+                let row = screen.rows.len() - 2;
+                for (cell, ch) in screen.rows[row][2..].iter_mut().zip(text.chars()) {
+                    cell.text = ch.into();
+                }
+                if damaged {
+                    screen.rows[row][0].text.clear();
+                }
+                assert_prompt_refused(&screen, screen.rows.len(), "2. Approval Required");
+                let detected = manifest.detect_live("amp", &screen);
+                let rule = detected.rule.unwrap();
+                assert_eq!(rule.wait, Some(HookWait::Approval), "{sides} rows");
+                assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn review8_amp_approval_before_a_long_ordinary_queue_refuses_a_prompt() {
+    for length in [13, 16, 20] {
+        let mut screen = running_queue(QUEUE_SCREENS[0], length + 1, 50);
+        let first = screen.rows.len() - 5 - length - 1;
+        // Keep the queue and composer so the item is the only approval evidence.
+        screen.rows.drain(..first - 1);
+        for (i, row) in screen.rows[2..=length + 1].iter_mut().enumerate() {
+            set_queue_row(row, &format!("{}. Ordinary work", i + 3));
+        }
+        let newest = format!("{}. Ordinary work", length + 2);
+        assert_prompt_refused(&screen, screen.rows.len().max(24), &newest);
+        if length == 20 {
+            let mut tall = screen.clone();
+            extend_composer(&mut tall, 30);
+            assert_prompt_refused(&tall, tall.rows.len(), &newest);
+        }
+        set_queue_row(&mut screen.rows[0], &format!("Up next ({length})"));
+        set_queue_row(&mut screen.rows[1], "2. Ordinary work");
+        screen.rows.remove(length + 1);
+        assert_prompt_delivered(&screen, &format!("{}. Ordinary work", length + 1));
     }
 }
 

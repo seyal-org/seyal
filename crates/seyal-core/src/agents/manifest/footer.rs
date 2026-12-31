@@ -92,15 +92,31 @@ impl FooterCount {
             viewport,
             skipped: first,
         };
-        let approval = viewport.is_some() && self.approval_above_composer(&screen, input, markers);
-        let exact = last_matches
-            .then(|| self.match_queued_menu(&screen, input, markers))
-            .flatten();
-        if viewport.is_some() {
-            approval.then_some(exact == Some(true))
+        let exact = || {
+            last_matches
+                .then(|| self.match_queued_menu(&screen, input, markers))
+                .flatten()
+        };
+        let Some(viewport) = viewport else {
+            return exact();
+        };
+        let approval = if viewport.rows.len() > rows.len() {
+            let full: Vec<_> = viewport
+                .rows
+                .iter()
+                .rev()
+                .map(|row| row_text(row).to_lowercase())
+                .collect();
+            let full: Vec<_> = full.iter().map(String::as_str).collect();
+            let live = Tail {
+                rows: &full[first..],
+                ..screen
+            };
+            self.approval_above_composer(&live, input, markers)
         } else {
-            exact
-        }
+            self.approval_above_composer(&screen, input, markers)
+        };
+        approval.then(|| exact() == Some(true))
     }
 
     fn approval_above_composer(
@@ -158,11 +174,13 @@ impl FooterCount {
                     .is_some_and(|line| line.starts_with(boxed.side))
         };
         let mut unknown = 0;
-        // Newer indented rows may be the rest of an item that Amp wrapped itself.
+        let mut pending = 0;
+        // Charge newer indented rows only if there is no numbered head for them.
         let mut continuation_start = row;
         while let Some(line) = screen.text(row) {
+            let indent = screen.indent(row);
             if proof(row, line) {
-                return true;
+                return indent == Some(queue_column) || unknown + pending <= MAX_UNRECOGNISED_ROWS;
             }
             if line.is_empty() {
                 row += 1;
@@ -172,23 +190,10 @@ impl FooterCount {
                 break;
             }
 
-            let head = screen.wrap_head(row);
-            let mut wrapped_queue = false;
-            if head > row && head - row <= MAX_UNRECOGNISED_ROWS - unknown {
-                let joined = screen.join_wrapped(row, head);
-                if proof(head, joined.trim()) {
-                    return true;
-                }
-                if option_edge(head) {
-                    break;
-                }
-                wrapped_queue = screen.indent(head) == Some(queue_column)
-                    && (valid_header(joined.trim()) || numbered_summary(joined.trim()).is_some());
-            }
-
-            let indent = screen.indent(row);
-            let numbered = numbered_summary(line).is_some();
-            if indent == Some(queue_column) && continuation_start < row && number_head(line) {
+            let numbered = number_head(line);
+            let queue_item = indent == Some(queue_column) && numbered;
+            let queue_header = indent == Some(queue_column) && line.starts_with(&header);
+            if queue_item && continuation_start < row {
                 let joined = screen.rows[continuation_start..=row]
                     .iter()
                     .rev()
@@ -200,7 +205,31 @@ impl FooterCount {
                 }
             }
 
-            let known_header = indent == Some(queue_column) && valid_header(line);
+            let head = screen.wrap_head(row);
+            let mut wrapped_queue = false;
+            if head > row && !queue_item && !queue_header {
+                let joined = screen.join_wrapped(row, head);
+                let joined = joined.trim();
+                let aligned = screen.indent(head) == Some(queue_column);
+                if aligned && number_head(joined) {
+                    if approval_item(joined, item_prefix.as_deref()) {
+                        return true;
+                    }
+                    row += 1;
+                    continue;
+                }
+                if unknown + pending + head - row <= MAX_UNRECOGNISED_ROWS {
+                    if proof(head, joined) {
+                        return true;
+                    }
+                    if option_edge(head) {
+                        break;
+                    }
+                    wrapped_queue = aligned && valid_header(joined);
+                }
+            }
+
+            let known_header = queue_header && valid_header(line);
             // The known queue can survive a stray cell in its left padding. Unrelated
             // rows starting to the left of the queue still end the scan.
             let damaged_padding = indent.is_some_and(|i| i < queue_column)
@@ -215,20 +244,23 @@ impl FooterCount {
             if !wrapped_queue && !damaged_padding && indent.is_none_or(|i| i < queue_column) {
                 break;
             }
-            if !known_header {
-                if unknown == MAX_UNRECOGNISED_ROWS {
+            if queue_item {
+                pending = 0;
+                continuation_start = row + 1;
+            } else if numbered || queue_header || damaged_padding || wrapped_queue {
+                unknown += pending + usize::from(!known_header);
+                pending = 0;
+                continuation_start = row + 1;
+                if unknown > MAX_UNRECOGNISED_ROWS {
                     return false;
                 }
-                unknown += 1;
+            } else {
+                pending += 1;
             }
             row += 1;
-            if numbered
-                || known_header
-                || damaged_padding
-                || indent.is_some_and(|i| i < queue_column)
-            {
-                continuation_start = row;
-            }
+        }
+        if unknown + pending > MAX_UNRECOGNISED_ROWS {
+            return false;
         }
 
         let options: Vec<_> = markers
@@ -497,7 +529,7 @@ struct Span {
     right: usize,
 }
 
-/// The cell rows and soft-wrap flags for a bounded live viewport.
+/// The visible cell rows and soft-wrap flags up to the last relevant row.
 #[derive(Clone, Copy)]
 pub(super) struct Viewport<'a> {
     rows: &'a [Row],
@@ -505,10 +537,10 @@ pub(super) struct Viewport<'a> {
 }
 
 impl<'a> Viewport<'a> {
-    pub(super) fn new(screen: &'a Screen, start: usize, end: usize) -> Self {
+    pub(super) fn new(screen: &'a Screen, end: usize) -> Self {
         Self {
-            rows: &screen.rows[start..=end],
-            wrapped: screen.wrapped.get(start..).unwrap_or_default(),
+            rows: &screen.rows[..=end],
+            wrapped: &screen.wrapped,
         }
     }
 }
@@ -575,7 +607,7 @@ impl Tail<'_> {
                 .is_some_and(|cell| is_glyph(cell, glyph))
         };
         let mut tentative_top = None;
-        for row in 0..=MAX_EDITOR_ROWS + 1 {
+        for row in 0..self.rows.len() {
             let side = edge_is(row, left, boxed.side) || edge_is(row, right, boxed.side);
             if row > 0 && (edge_is(row, left, nw) || edge_is(row, right, ne)) {
                 if !side {

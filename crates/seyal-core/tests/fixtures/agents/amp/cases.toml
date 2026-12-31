@@ -188,8 +188,8 @@ origin = "account"
 
 [actions.acp]
 status = "partial"
-evidence = "acp-gated-turn.json"
-reason = "The community adapter initialized and opened a session, but the prompt hit the guard against starting the signed-in CLI. No permission request was observed."
+evidence = "live/acp.json"
+reason = "A signed-in local turn streamed a reply and a tool call through the community adapter. Amp rejected the command itself under an ask rule, and the adapter sent no permission request. The low balance then failed the turn."
 
 [limits.failed]
 status = "partial"
