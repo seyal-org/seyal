@@ -40,7 +40,7 @@ Use the config file for custom key sequences, file-based overrides and advanced 
 
 | In the file | What it does |
 | --- | --- |
-| `[keys]` | Add file-based bindings and custom sequences. Sequences are not installed by default. The [prefix preset](/start/keyboard/#inspect-and-customize) replaces the previous preset and installs sequences for the first prefix. Add explicit bindings for any additional prefixes you use. Use `"none"` to disable a registry default and **Cmd+?** to check your bindings. |
+| `[keys]` | Add file-based bindings and custom sequences. Sequences are not installed by default. The [prefix preset](/start/keyboard/#inspect-and-customize) replaces the previous preset and installs sequences for the first prefix. Add explicit bindings for any additional prefixes you use. Use `"none"` to disable a registry default and **Keyboard Shortcuts…** in the palette to check your bindings. |
 | `[actions."pane.split"]` | Rename a command in the palette, hide or show it, add search words, and set how its form asks for details. |
 | `[workspace_colors]` | Give a workspace a color by its exact name. Right-click a workspace and use a swatch or **Custom Color…** in the workspace menu. |
 | Test runners | Programs such as `cargo test`, `go test`, `npm test`, `pytest`, `jest` and `vitest` get a flask tile, and the sidebar names `cargo test` rather than `cargo`. This also works when the pane launches the test command directly. Add your own in `ui.process_icons`, for example `test #2fa36b make+check` (a `+` joins a program and its subcommand). |

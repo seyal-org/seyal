@@ -39,7 +39,6 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Jump to the next blocked agent or pane with a pending request | Cmd+J |
 | Dismiss the newest pop-up | Cmd+Shift+Backspace |
 | Open pending requests | Cmd+Shift+A |
-| Inspect effective shortcuts | Cmd+? |
 
 ## Terminal
 
@@ -120,4 +119,4 @@ The Keymap uses palette titles with keys on the right. Search Panes lists all pa
 
 ## Inspect and customize
 
-Press **Cmd+?** to see the effective bindings. Prefix sequences such as **Ctrl+B**, then **D**, are not installed by default. To add them, search the palette for and choose the prefix preset under **Keyboard Shortcut Style…**. It installs sequences for the first configured prefix and replaces any previous preset, including Modal. Add explicit bindings for any additional prefixes you still use. See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/main/docs/term-keys.md) for other defaults and platform differences.
+Choose **Keyboard Shortcuts…** in the palette (**Cmd+Shift+P**) to see the effective bindings. Prefix sequences such as **Ctrl+B**, then **D**, are not installed by default. To add them, search the palette for and choose the prefix preset under **Keyboard Shortcut Style…**. It installs sequences for the first configured prefix and replaces any previous preset, including Modal. Add explicit bindings for any additional prefixes you still use. See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/main/docs/term-keys.md) for other defaults and platform differences.

@@ -80,11 +80,6 @@ Select a run and press **Enter** to open its saved details, even when the run ha
 | **K** | Show task receipts and pending approvals. Select one and press **Enter** to open its exact record or approval card |
 | **C** | Show recorded Git changes. With several recorded worktrees, **Left** and **Right** switch between them |
 | **R** | Scan live Git evidence. Seyal never scans it on its own. The view names the recorded worktree and says when evidence may be stale or its writer was not verified |
-
-On a selected run in Activity:
-
-| Key | What it does |
-| --- | --- |
 | **E** | Copy the run’s Markdown export to the clipboard. An incomplete export is not copied |
 | **Space** | Pin or unpin the run |
 | **Delete** | Preview pruning. Confirm the preview on the card to apply it. Pruning removes retained run records only, not worktrees or branches |

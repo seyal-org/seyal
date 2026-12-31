@@ -41,7 +41,7 @@ With the mouse, double-click selects a word and triple-click selects a line. See
 
 ## Pick a link, path or hash
 
-Press **Cmd+Shift+H** to list the web addresses, file paths and commit hashes visible in your panes. Choose one with the arrow keys and press **Enter** to copy it, or press **1** to **9**. Press **O** to open a selected web address. **Esc** closes the list.
+Press **Cmd+Shift+H** to list the web addresses, file paths and commit hashes visible in your panes. A path is listed only when it starts with `/`, `./`, `../` or `~/`. Choose one with the arrow keys and press **Enter** to copy it, or press **1** to **9**. Press **O** to open a selected web address. **Esc** closes the list.
 
 You can also [click links in the output](/terminal/workflows/#follow-links-in-terminal-output).
 
@@ -79,7 +79,7 @@ seyal --ctl capture.list
 seyal --ctl capture.stop '{"session":"SESSION_ID"}'
 ```
 
-Only your account can read the file. `redact` masks likely secrets line by line, but it can miss some, so read the file before you share it. A recording stops growing at 8 MiB unless you set `max_bytes`. If the folder is not allowed, the command answers `path is outside the authorized roots`.
+Only your account can read the file. It holds the raw output, including color and cursor codes. Recording to a file that already exists is refused unless you add `"overwrite":true`. `redact` masks likely secrets line by line, but it can miss some, so read the file before you share it. A recording stops growing at 8 MiB unless you set `max_bytes`. If the folder is not allowed, the command answers `path is outside the authorized roots`.
 
 To copy only what is on screen now, use `pane.capture`. It returns plain text, ANSI, HTML, SVG or PNG.
 
@@ -91,7 +91,7 @@ To keep scrollback across restarts, see [saved terminal history](/help/support/#
 
 ## Keep text you paste often
 
-Save a snippet under a name and paste it into any session. Seyal asks for `"confirm":true` before it pastes several lines into a program that would run them one by one.
+Keep a snippet under a name and paste it into any session. Snippets last until the background service stops. Seyal asks for `"confirm":true` before it pastes several lines into a program that would run them one by one.
 
 ```sh
 seyal --ctl buffer.set '{"name":"deploy","text":"make deploy ENV=staging"}'
