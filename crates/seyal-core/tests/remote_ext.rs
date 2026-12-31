@@ -1047,7 +1047,9 @@ fn every_ssh_run_is_hardened_including_the_legacy_remote_actions() {
 #[test]
 fn a_key_still_in_flight_is_never_started_twice() {
     let (r, d) = rt_in("inflight");
-    let h = add(&r, "slow", "slow.ok", json!({}));
+    // Not `slow.*`: the fake ssh holds those until released, which outlasts the connect limit on a
+    // loaded machine. Here only the command is slow.
+    let h = add(&r, "slow", "inflight.ok", json!({}));
     ok(&r, "host.connect", json!({"host_id": h}));
     let (begun, side) = (d.join("begun"), d.join("side"));
     let cmd = format!(
@@ -1580,10 +1582,16 @@ fn ctl_path_of(host: &str) -> PathBuf {
 fn a_reconnect_reopens_auto_start_forwards_after_a_silent_drop() {
     let (r, _d) = rt_in("reconn-auto");
     let h = add(&r, "as", "reconn.ok", json!({}));
+    // A port that is free now: a fixed one can be taken by any connection on the machine.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     ok(
         &r,
         "forward.rule_add",
-        json!({"host_id": h, "kind": "local", "listen_port": 48560, "target_port": 3000, "auto_start": true}),
+        json!({"host_id": h, "kind": "local", "listen_port": port, "target_port": 3000, "auto_start": true}),
     );
     let c1 = ok(&r, "host.connect", json!({"host_id": h}));
     assert_eq!(c1["forwards"].as_array().unwrap().len(), 1, "{c1}");

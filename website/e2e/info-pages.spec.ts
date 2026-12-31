@@ -65,9 +65,9 @@ test.describe('information pages without JavaScript', () => {
     await expect(page.getByRole('link', { name: 'Repository security policy' })).toBeVisible();
   });
 
-  test('about names the licence and the name origin', async ({ page }) => {
+  test('about names the licence and the meaning of the name', async ({ page }) => {
     await page.goto('/about/');
-    await expect(page.getByText('Seyal is Tamil for action')).toBeVisible();
+    await expect(page.getByText('Seyal means action')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Apache License 2.0' })).toBeVisible();
   });
 });

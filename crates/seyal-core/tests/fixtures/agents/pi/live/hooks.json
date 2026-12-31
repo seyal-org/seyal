@@ -1,0 +1,67 @@
+{
+  "action": "hooks",
+  "outcome": "passed",
+  "recording": {
+    "action": "hooks",
+    "outcome": "passed",
+    "seyal_commit": "<hex-1>",
+    "states": [
+      {
+        "approval_pending": false,
+        "detection": {
+          "inferred": true,
+          "rule": "composer"
+        },
+        "lifecycle_source": "observed",
+        "lifecycle_state": "idle",
+        "observed_provider_session": "<uuid>",
+        "pane": "p16",
+        "person_draft": false,
+        "report": {
+          "seq": 0,
+          "stale": false,
+          "state": "idle",
+          "via": "pane",
+          "wait": null
+        },
+        "session": "s8",
+        "source": "reported",
+        "state": "idle",
+        "submission": {
+          "generation": 4,
+          "session": "s8"
+        },
+        "submission_settled": true,
+        "wait": null
+      },
+      {
+        "approval_pending": false,
+        "detection": {
+          "inferred": true,
+          "rule": "composer"
+        },
+        "lifecycle_source": "observed",
+        "lifecycle_state": "idle",
+        "observed_provider_session": "<uuid>",
+        "pane": "p20",
+        "person_draft": false,
+        "report": {
+          "seq": 0,
+          "stale": false,
+          "state": "idle",
+          "via": "pane",
+          "wait": null
+        },
+        "session": "s10",
+        "source": "reported",
+        "state": "idle",
+        "submission": null,
+        "submission_settled": false,
+        "wait": null
+      }
+    ],
+    "distinct_native_sessions": false,
+    "native_reply_matches": true,
+    "detail": "Right-pane replies=True; distinct native session IDs=True; both hook authorities pane=True"
+  }
+}

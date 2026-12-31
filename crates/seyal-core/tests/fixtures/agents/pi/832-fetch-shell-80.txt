@@ -1,0 +1,24 @@
+ read ~/outside/readme.txt
+
+
+ Local fixture turn complete.
+
+
+ P-FETCH
+
+
+
+ $ curl --fail --silent http://127.0.0.1:9000/fixture-resource
+
+ Local fixture resource.
+
+ Took 0.0s
+
+
+ Local fixture turn complete.
+
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+~/work
+2.6%/128k (auto)                                                  evidence-model

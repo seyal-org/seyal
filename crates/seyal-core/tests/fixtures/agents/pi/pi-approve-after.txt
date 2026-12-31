@@ -1,0 +1,30 @@
+
+ C14-GATE
+
+
+
+ $ printf '%s\n' sudo > c14-approved-marker.txt
+
+ (no output)
+
+ Took 0.0s
+
+
+ C14 approved command completed.
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+/[redacted]
+1.1%/128k (auto)                                        (fixture) evidence-model

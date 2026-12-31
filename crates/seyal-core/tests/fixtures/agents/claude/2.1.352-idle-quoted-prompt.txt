@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ quoteme
+
+⏺ Notes on prompts that people quote.
+  I was thinking about the question: Do you want to proceed? (y/n)
+  Press enter to continue, esc to interrupt, or allow this once.
+  Ask for permission to run it; yes, and don't ask again for next time.
+  Please sign in to your account; login: required; enter your password.
+
+✻ Baked for 2s · done 11:42 PM
+
+
+
+
+                                                            ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents

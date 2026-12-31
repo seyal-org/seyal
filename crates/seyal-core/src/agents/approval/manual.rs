@@ -7,18 +7,26 @@ use serde_json::json;
 use super::{Choice, Phase, Route, ScreenRule, stale_request, store::tail_lines, who};
 use crate::runtime::{Runtime, err};
 
+#[derive(Debug)]
+pub(in crate::agents) struct ManualClaim {
+    pub(in crate::agents) digest: String,
+    pub(in crate::agents) lines: Vec<String>,
+    pub(in crate::agents) request: Option<String>,
+    pub(in crate::agents) serial: Option<u64>,
+}
+
 impl Runtime {
     /// An explicit `agent.answer` is a decision for the prompt the answerer saw (`digest` when they
     /// name it). It claims the route like any other path, so it cannot double an answer already
     /// given, and is recorded with the lines that were shown. A prompt that is not routed (the
     /// agent has no ancestor) is only recorded.
-    pub(crate) fn route_claim_manual(
+    pub(in crate::agents) fn route_claim_manual(
         self: &Arc<Self>,
         session: &str,
         text: &str,
         rule: &ScreenRule,
         want_digest: Option<&str>,
-    ) -> Result<(String, Vec<String>, Option<String>), crate::proto::ErrorBody> {
+    ) -> Result<ManualClaim, crate::proto::ErrorBody> {
         let (lines, digest) = self.shown_prompt(text, rule);
         if want_digest.is_some_and(|d| d != digest) {
             return Err(err(
@@ -60,23 +68,44 @@ impl Runtime {
                     }
                     r.phase = Phase::Claimed;
                     r.sent_at = Some(Instant::now());
-                    Ok(((r.lines.clone(), r.request.clone()), None))
+                    Ok(((r.lines.clone(), r.request.clone(), Some(r.serial)), None))
                 }
                 _ if routed => {
-                    let old = routes.insert(
-                        session.to_string(),
-                        Route::new(&digest, &rule.id, lines.clone(), None, Phase::Claimed, None),
-                    );
-                    let stale = stale_request(old);
-                    Ok(((lines.clone(), None), stale))
+                    let route = Route::new(&digest, &rule.id, lines.clone(), None, Phase::Claimed, None);
+                    let serial = route.serial;
+                    let stale = stale_request(routes.insert(session.to_string(), route));
+                    Ok(((lines.clone(), None, Some(serial)), stale))
                 }
-                _ => Ok(((lines.clone(), None), None)),
+                _ => Ok(((lines.clone(), None, None), None)),
             }
         })?;
         if let Some(id) = stale {
             self.withdraw_request(&id, "prompt_changed");
         }
-        Ok((digest, out.0, out.1))
+        Ok(ManualClaim {
+            digest,
+            lines: out.0,
+            request: out.1,
+            serial: out.2,
+        })
+    }
+
+    /// Reopen a manual claim when the terminal rejected the key before admitting it.
+    pub(in crate::agents) fn route_release_manual(&self, session: &str, claim: Option<u64>) {
+        self.x_inner(|i| {
+            if let Some(route) = i.approvals.routes.get_mut(session)
+                && Some(route.serial) == claim
+                && route.phase == Phase::Claimed
+            {
+                if route.request.is_none() && route.decision.is_none() {
+                    // This claim predated routing. Let the supervisor create its first request.
+                    i.approvals.routes.remove(session);
+                } else {
+                    route.phase = Phase::Open;
+                    route.sent_at = None;
+                }
+            }
+        });
     }
 
     /// After the keys of `agent.answer` went out.

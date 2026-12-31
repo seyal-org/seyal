@@ -1,0 +1,28 @@
+
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ 832fullquote
+
+⏺ Here is a quoted example of the entire permission question.
+
+   Do you want to make this edit to price-calculation-fixture.py?
+   ❯ 1. Yes
+     2. Yes, and switch to accept edits (auto-approve file edits and common file
+        commands) for this session (shift+tab)
+     3. No
+   ↑ 19 more lines
+   tab to amend · esc to cancel
+
+✻ Sautéed for 3s · done 12:07 AM
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

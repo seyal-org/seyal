@@ -1,0 +1,21 @@
+{
+  "action": "start",
+  "outcome": "passed",
+  "recording": {
+    "action": "start",
+    "outcome": "passed",
+    "seyal_commit": "<hex-1>",
+    "native_version": "2.5.1",
+    "kind": "opencode",
+    "read_by_kind": true,
+    "standalone": {
+      "native": "opencode",
+      "argument": "--standalone",
+      "observed": true,
+      "kernel_variant": "private dynamic loopback with pre-existing and shared ports excluded"
+    },
+    "private_mtimes_unchanged": true,
+    "shipped_pi_example_sha256": null,
+    "detail": "Native kind start"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "action": "transcript",
+  "outcome": "passed",
+  "recording": {
+    "outcome": "passed",
+    "reason": "Thread API returned known provider assistant text",
+    "transcript": {
+      "available": true,
+      "source": "transcript",
+      "truncated": false
+    },
+    "entry_count": 14,
+    "known_fixture_text_observed": true,
+    "action": "transcript",
+    "seyal_commit": "<hex-1>"
+  }
+}

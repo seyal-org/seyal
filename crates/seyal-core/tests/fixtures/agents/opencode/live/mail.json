@@ -1,0 +1,39 @@
+{
+  "action": "mail",
+  "outcome": "passed",
+  "recording": {
+    "action": "mail",
+    "outcome": "passed",
+    "seyal_commit": "<hex-1>",
+    "sender_mail": [
+      {
+        "body": "Verified live handover marker",
+        "from": "handoff-worker",
+        "kind": "result",
+        "thread": "t1",
+        "verified_sender": true
+      }
+    ],
+    "worker_mail": [
+      {
+        "body": "isolated live mail marker",
+        "from": "client",
+        "kind": "message",
+        "thread": "m2",
+        "verified_sender": false
+      }
+    ],
+    "send": {
+      "from": "client",
+      "id": 2,
+      "thread": "m2",
+      "to": "handoff-worker",
+      "verified_sender": false,
+      "wake": {
+        "mode": "hook",
+        "reason": "hook_event_only",
+        "woken": false
+      }
+    }
+  }
+}

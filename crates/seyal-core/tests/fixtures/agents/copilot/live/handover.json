@@ -1,0 +1,22 @@
+{
+  "action": "handover",
+  "outcome": "passed",
+  "recording": {
+    "action": "handover",
+    "seyal_commit": "<hex-1>",
+    "kind": "copilot",
+    "cli_version": "1.0.129",
+    "outcome": "passed",
+    "admitted": {
+      "from": "live-lead",
+      "to": "live-worker",
+      "task": "t1",
+      "delivery": "queued"
+    },
+    "settled": {
+      "status": "done",
+      "task": "t1",
+      "result_pending_settlement": false
+    }
+  }
+}

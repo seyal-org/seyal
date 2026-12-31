@@ -529,16 +529,14 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
             .iter()
             .find(|s| s["key"] == want["key"])
             .unwrap_or_else(|| panic!("setting {} was removed", want["key"]));
-        // `activity.ignore` now ships a default list of language-server binaries (data a
-        // person's own value replaces); the baseline keeps the old empty default.
-        if want["key"] == "activity.ignore" {
-            assert_eq!(
-                got["default"],
-                "rust-analyzer,gopls,clangd,lua-language-server"
-            );
-            continue;
-        }
-        assert_eq!(got["default"], want["default"], "{}", want["key"]);
+        // Keep the historical defaults in the snapshot and assert the two intentional changes:
+        // Activity ships a default ignore list, and agent-specific pane variables live in profiles.
+        let default = match want["key"].as_str() {
+            Some("activity.ignore") => json!("rust-analyzer,gopls,clangd,lua-language-server"),
+            Some("terminal.pane_env") => json!("TERM_PROGRAM=ghostty"),
+            _ => want["default"].clone(),
+        };
+        assert_eq!(got["default"], default, "{}", want["key"]);
     }
     let added: Vec<&str> = settings
         .as_array()

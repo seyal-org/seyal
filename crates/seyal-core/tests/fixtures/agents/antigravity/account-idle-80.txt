@@ -1,0 +1,19 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.6
+     ▀▀▀▀▀▀       [redacted]               (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /[redacted]
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Use your shell tool to run exactly this command and nothing else: touch
+  approval-probe.txt
+
+● Ran (touch approval-probe.txt) (ctrl+o to expand)
+
+  Ran touch approval-probe.txt (exit code 0), creating approval-probe.txt.
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                             Gemini Helium · high

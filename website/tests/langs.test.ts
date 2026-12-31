@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LANGS } from '@site/langs.ts';
+import { PUBLIC_LANGS } from '@site/public-langs.ts';
 import { langsSchema, parseLangs, RTL_SCRIPTS } from '@site/langs-schema.ts';
 
 describe('langs data', () => {
@@ -24,8 +25,10 @@ describe('langs data', () => {
     expect(LANGS.some((e) => e.code === 'bn' || /bengali|bangla/i.test(e.language) || e.script === 'Bengali')).toBe(false);
   });
 
-  it('marks Tamil as the only origin', () => {
-    expect(LANGS.filter((e) => e.origin).map((e) => e.code)).toEqual(['ta']);
+  it('publishes a subset of the full set, spelled the same way', () => {
+    expect(PUBLIC_LANGS.map((e) => e.code)).toEqual(['en', 'ta', 'ml', 'hi', 'kn']);
+    expect(() => parseLangs(PUBLIC_LANGS)).not.toThrow();
+    for (const e of PUBLIC_LANGS) expect(LANGS.find((l) => l.code === e.code)?.text, e.code).toBe(e.text);
   });
 
   it('knows the right-to-left scripts it lists', () => {

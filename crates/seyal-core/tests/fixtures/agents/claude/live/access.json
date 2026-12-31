@@ -1,0 +1,17 @@
+{
+  "action": "access",
+  "outcome": "passed",
+  "recording": {
+    "outcome": "passed",
+    "reason": "A native read assignment was admitted while a competing writer was refused.",
+    "start_by_kind": true,
+    "existing_writer": true,
+    "second_writer": "shared_writer",
+    "read_granted": true,
+    "native_kind": "claude",
+    "source_unchanged": true,
+    "action": "access",
+    "cli_version": "2.1.352 (Claude Code)",
+    "candidate": "<hex-1>"
+  }
+}

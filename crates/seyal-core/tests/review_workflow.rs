@@ -92,7 +92,7 @@ fn recorder(r: &Arc<Runtime>, name: &str, out: &Path, bracketed: bool) {
         ""
     };
     let script = format!(
-        "{mode}: > '{0}'; echo READY; exec cat > '{0}'",
+        "{mode}stty -icanon min 1 time 0; : > '{0}'; echo READY; exec cat > '{0}'",
         out.display()
     );
     start(r, name, &script);
@@ -648,7 +648,12 @@ fn a_reused_name_is_stale_and_refusals_record_nothing() {
     );
     assert_eq!(code(&r, "review.send", send("typing")), "human_active");
     unsent(&r);
-    assert!(read(&dir.join("second")).is_empty() && read(&dir.join("typing")).is_empty());
+    assert!(read(&dir.join("second")).is_empty());
+    let typed = until("the recorder to read the person's key", || {
+        let typed = read(&dir.join("typing"));
+        (!typed.is_empty()).then_some(typed)
+    });
+    assert_eq!(typed, "x");
 
     ok(&r, "agents.mode", json!({"enabled": false}));
     for action in [

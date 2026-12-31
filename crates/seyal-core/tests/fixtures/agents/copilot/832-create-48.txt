@@ -1,0 +1,28 @@
+  Current   Sessions   Issues  →
+
+                                               ┃
+╭──────────────────────────────────────────────╮
+│ Create file                                  │
+│ ──────────────────────────────────────────── │
+│ created-narrow.py +24 -0                     │
+│ /[redacted] │
+│ [redacted] │
+│ -for-recording-very-long-file-paths/nested-d │
+│ ↓ 50 more lines below · pgdn/space to scroll │
+│                                              │
+│                                              │
+│ Do you want to create <recording-path> │
+│ [redacted] │
+│ [redacted] │
+│ ng-file-paths/nested-directory-for-multiline │
+│ -edit-preview/created-narrow.py?             │
+│                                              │
+│ ❯ 1. Yes                                     │
+│   2. Yes, and don't ask again for file       │
+│   operations when in this directory (~/work) │
+│   3. No, and tell Copilot what to do         │
+│   differently (Esc to stop)                  │
+│                                              │
+│ ↑/↓ to navigate · pgup/pgdn to scroll ·      │
+│ enter to select · esc to cancel              │
+╰──────────────────────────────────────────────╯
