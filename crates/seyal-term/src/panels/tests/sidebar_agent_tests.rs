@@ -341,7 +341,7 @@ fn one_codex_agent_and_eight_processes_use_one_sidebar_row() {
     let rect = [0.0, 0.0, 260.0, 700.0];
     assert_eq!(state.sidebar_view(rect).agents.rows.len(), 1);
     let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
-    for word in ["Agents", "1", "Codex", "View activity"] {
+    for word in ["Agents", "1", "Codex"] {
         assert!(words.iter().any(|text| text == word), "{word}: {words:?}");
     }
     assert!(words.iter().any(|text| text.contains("1 subagent")));
@@ -496,9 +496,8 @@ fn an_agent_row_keeps_its_details_and_has_no_redundant_button_on_hover() {
 }
 
 #[test]
-fn every_agent_state_has_a_distinct_icon_at_the_minimum_width_and_an_accessible_word() {
+fn agent_rows_have_an_accessible_state_without_a_trailing_icon() {
     use crate::app::agent_ui::Dot;
-    use crate::app::{appearance::Appearance, gpu::Motion};
     let mut state = agents_across_tabs();
     state.activity = parse_activity(&json!({"activity":{"agents":[
         {"agent":"a","kind":"claude","state":"idle","pane":"p1","tab":"t1","workspace":"w1"},
@@ -517,8 +516,6 @@ fn every_agent_state_has_a_distinct_icon_at_the_minimum_width_and_an_accessible_
         (Dot::Idle, "Idle"),
         (Dot::Unknown, "Unknown"),
     ];
-    let colors = Appearance::default().colors(false, false);
-    let mut glyphs = Vec::new();
     for (dot, word) in cases {
         for agent in &mut state.activity.agents {
             agent.dot = dot;
@@ -535,24 +532,22 @@ fn every_agent_state_has_a_distinct_icon_at_the_minimum_width_and_an_accessible_
         assert!(accessible.contains(word), "{accessible:?}");
         for pointer in [[-1.0, -1.0], [deepest[0] + 60.0, deepest[1] + 10.0]] {
             let scene = drawn_sidebar(&state, rect, pointer);
-            assert!(!words_of(&scene).iter().any(|w| w == word));
-            let [x, y, w, _] = deepest;
+            let [x, y, w, h] = deepest;
+            assert!(
+                !scene
+                    .texts()
+                    .iter()
+                    .any(|text| { (y..y + h).contains(&text.rect[1]) && text.text == word })
+            );
+            let title = scene
+                .texts()
+                .into_iter()
+                .find(|text| text.rect[1] == y + 6.0)
+                .expect("the agent title is shown");
+            assert_eq!(title.rect[0] + title.rect[2], x + w - 8.0);
             let badge = [x + w - 8.0 - 22.0, y + 4.0, 22.0, 22.0];
-            assert!(scene.shapes().iter().any(|shape| shape.rect == badge));
+            assert!(!scene.shapes().iter().any(|shape| shape.rect == badge));
         }
-        let mut scene = UiScene::default();
-        super::agents::draw_status_icon(&mut scene, [0.0, 0.0], dot, Motion::Pulse, colors);
-        let shapes = scene.shapes();
-        assert!(shapes.iter().any(|shape| shape.motion == Motion::Pulse));
-        let glyph: Vec<_> = shapes[1..]
-            .iter()
-            .map(|shape| (shape.rect, shape.segment))
-            .collect();
-        assert!(
-            !glyphs.contains(&glyph),
-            "{word} should have its own silhouette"
-        );
-        glyphs.push(glyph);
     }
 }
 
@@ -595,7 +590,7 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
         );
         assert!(
             words_of(&scene).iter().any(|text| text == word),
-            "the tab row draws {word}"
+            "the tab row draws the word {word}"
         );
     }
     // A tab holding several agents reads the most urgent one's word, and a plain tab has none.
@@ -708,4 +703,81 @@ fn a_tab_is_spoken_with_its_full_background_wording_and_count() {
     assert_eq!(Status::AwaitingInput.tag(), "Needs you");
     // The short tag is for the visible pill only.
     assert_eq!(Status::Background(Some(3)).tag(), "Background");
+}
+
+#[test]
+fn the_agent_in_the_focused_pane_is_the_one_marked_in_the_list() {
+    let mut state = agents_across_tabs();
+    let marked = |state: &PanelsState| -> Vec<String> {
+        state
+            .activity
+            .agents
+            .iter()
+            .filter(|a| state.agent_is_in_focused_pane(a))
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    assert!(marked(&state).is_empty(), "no pane has focus");
+    let mut rows = state.rows.clone();
+    rows[2].focused = true;
+    state.replace_pane_rows(rows);
+    assert_eq!(marked(&state), ["codex-3333"]);
+    let mut rows = state.rows.clone();
+    rows[2].focused = false;
+    rows[1].focused = true;
+    state.replace_pane_rows(rows);
+    assert_eq!(marked(&state), ["claude-2222"], "focus moves the mark");
+}
+
+#[test]
+fn two_agents_in_one_focused_pane_mark_only_the_one_the_pane_names() {
+    let mut state = agents_across_tabs();
+    let agent = |name: &str| {
+        json!({"agent": name, "kind": "claude", "state": "working", "pane": "p1", "tab": "t1",
+            "workspace": "w1", "parent": Value::Null, "subagents": []})
+    };
+    state.activity = parse_activity(&json!({"activity":{
+        "agents":[agent("lead"), agent("helper")], "background":[],
+        "active":{"workspace":"w1","tab":"t1"}}}));
+    let marked = |state: &PanelsState| -> Vec<String> {
+        state
+            .activity
+            .agents
+            .iter()
+            .filter(|a| state.agent_is_in_focused_pane(a))
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    let mut rows = state.rows.clone();
+    rows[0].focused = true;
+    state.replace_pane_rows(rows.clone());
+    assert_eq!(
+        marked(&state),
+        ["lead", "helper"],
+        "an unnamed pane marks the pane's agents"
+    );
+    rows[0].agent = Some(AgentChip {
+        name: "helper".into(),
+        kind: None,
+        state: "working".into(),
+        source: "claimed".into(),
+        message: None,
+        run_id: None,
+        parent_run_id: None,
+        root_run_id: None,
+        driver: None,
+        task_id: None,
+        task_status: None,
+        task_parent: None,
+        task_thread: None,
+    });
+    state.replace_pane_rows(rows.clone());
+    assert_eq!(marked(&state), ["helper"]);
+    rows[0].agent.as_mut().unwrap().name = "not-listed".into();
+    state.replace_pane_rows(rows);
+    assert_eq!(
+        marked(&state),
+        ["lead", "helper"],
+        "an unlisted name falls back to the pane"
+    );
 }

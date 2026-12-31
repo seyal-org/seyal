@@ -445,6 +445,7 @@ fn agent_row_title_cleans_only_the_terminal_title_substitution() {
 
     for (terminal_title, task) in [
         (format!("⠏ Build recovery | {folder}"), "Build recovery"),
+        ("[ ! ] Build recovery".to_owned(), "Build recovery"),
         (
             "✳ Build recovery | details".to_owned(),
             "Build recovery | details",

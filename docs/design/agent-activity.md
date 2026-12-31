@@ -1,7 +1,7 @@
 # Agent activity in the sidebar
 
 **Goal.** The sidebar lists tracked agents across workspaces and indents child agents under their
-recorded parent. **View activity** opens the right panel, where **Processes & jobs** lists running
+recorded parent. **Cmd+Option+0** on macOS or **Ctrl+Alt+0** on Linux opens the right panel, where **Processes & jobs** lists running
 terminal work and managed jobs.
 
 ## Options

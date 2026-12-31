@@ -281,6 +281,69 @@ impl Model {
         Ok(ids)
     }
 
+    /// Puts a closed tab back with its panes and shows it. `kept_empty` is the empty tab the close
+    /// left behind: it is refilled in place, and only while it is still that empty tab.
+    pub fn restore_closed_tab(
+        &mut self,
+        workspace: &str,
+        index: usize,
+        tab: Tab,
+        kept_empty: Option<&Tab>,
+        panes: Vec<Pane>,
+    ) -> R<()> {
+        if panes
+            .iter()
+            .any(|p| self.panes.iter().any(|q| q.id == p.id))
+        {
+            return Err(LayoutError::Invalid("pane ID is already in use".into()));
+        }
+        // Every pane the layout names comes back, and no other: a layout that points at a pane the
+        // model does not have would break the tab.
+        let mut named = Vec::new();
+        if let Some(root) = &tab.root {
+            root.panes(&mut named);
+        }
+        let mut given: Vec<&String> = panes.iter().map(|p| &p.id).collect();
+        named.sort();
+        given.sort();
+        if named.iter().ne(given.iter().copied()) {
+            return Err(LayoutError::Invalid(
+                "the closed tab's panes do not match its layout".into(),
+            ));
+        }
+        let wi = self
+            .workspaces
+            .iter()
+            .position(|w| w.id == workspace)
+            .ok_or_else(|| LayoutError::NotFound(format!("no workspace {workspace}")))?;
+        let tabs = &mut self.workspaces[wi].tabs;
+        let at = if let Some(expected) = kept_empty {
+            let at = tabs
+                .iter()
+                .position(|t| t.id == tab.id)
+                .ok_or_else(|| LayoutError::NotFound(format!("no tab {}", tab.id)))?;
+            if &tabs[at] != expected {
+                return Err(LayoutError::Invalid(
+                    "tab changed since it was closed".into(),
+                ));
+            }
+            tabs[at] = tab;
+            at
+        } else {
+            if tabs.iter().any(|t| t.id == tab.id) {
+                return Err(LayoutError::Invalid("tab ID is already in use".into()));
+            }
+            let at = index.min(tabs.len());
+            tabs.insert(at, tab);
+            at
+        };
+        self.workspaces[wi].active_tab = at;
+        self.active_workspace = wi;
+        self.panes.extend(panes);
+        self.remember_active_tab();
+        Ok(())
+    }
+
     pub fn close_other_tabs(&mut self, keep_id: &str) -> R<Vec<String>> {
         let wi = self
             .workspaces
