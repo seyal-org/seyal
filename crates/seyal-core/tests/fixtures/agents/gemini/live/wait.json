@@ -1,0 +1,246 @@
+{
+  "action": "wait",
+  "outcome": "passed",
+  "recording": {
+    "action": "wait",
+    "seyal_commit": "<hex-1>",
+    "kind": "gemini",
+    "cli_version": "0.74.1",
+    "outcome": "passed",
+    "public_wait": {
+      "satisfied": true,
+      "already_matched": true,
+      "timed_out": false
+    },
+    "idle": {
+      "state": "idle",
+      "lifecycle_state": "idle",
+      "approval_pending": false,
+      "submission_settled": false,
+      "pane": "p2",
+      "session": "s1",
+      "wait": null,
+      "report": {},
+      "detector": "composer",
+      "generation": null
+    },
+    "working": {
+      "state": "unknown",
+      "lifecycle_state": "working",
+      "approval_pending": false,
+      "submission_settled": false,
+      "pane": "p2",
+      "session": "s1",
+      "wait": null,
+      "report": {},
+      "detector": "composer",
+      "generation": 1
+    },
+    "approval": {
+      "state": "blocked",
+      "lifecycle_state": "blocked",
+      "approval_pending": false,
+      "submission_settled": false,
+      "pane": "p2",
+      "session": "s1",
+      "wait": "approval",
+      "report": {
+        "state": "idle",
+        "via": "pane",
+        "stale": false
+      },
+      "detector": "shell-redirection-allow-once",
+      "generation": 1
+    },
+    "question": {
+      "waiting": {
+        "state": "blocked",
+        "lifecycle_state": "blocked",
+        "approval_pending": false,
+        "submission_settled": false,
+        "pane": "p2",
+        "session": "s1",
+        "wait": "input",
+        "report": {
+          "state": "idle",
+          "via": "pane",
+          "stale": true
+        },
+        "detector": "answer-questions",
+        "generation": 2
+      },
+      "selection": [
+        "│     → Blue                                                               │"
+      ],
+      "settled": {
+        "state": "idle",
+        "lifecycle_state": "idle",
+        "approval_pending": false,
+        "submission_settled": true,
+        "pane": "p2",
+        "session": "s1",
+        "wait": null,
+        "report": {
+          "state": "idle",
+          "via": "pane",
+          "stale": false
+        },
+        "detector": "composer",
+        "generation": 2
+      }
+    },
+    "background": {
+      "outcome": "passed",
+      "footer": [
+        "│ ✓  Shell /bin/sleep 22                                                   │"
+      ],
+      "samples": [
+        {
+          "lifecycle": "working",
+          "state": "unknown",
+          "approval_pending": false,
+          "wait": null,
+          "can_approve": false,
+          "native_background_footer": false
+        },
+        {
+          "lifecycle": "blocked",
+          "state": "blocked",
+          "approval_pending": false,
+          "wait": "approval",
+          "can_approve": true,
+          "native_background_footer": false
+        },
+        {
+          "lifecycle": "unknown",
+          "state": "unknown",
+          "approval_pending": false,
+          "wait": null,
+          "can_approve": false,
+          "native_background_footer": false
+        },
+        {
+          "lifecycle": "unknown",
+          "state": "idle",
+          "approval_pending": false,
+          "wait": null,
+          "can_approve": false,
+          "native_background_footer": false
+        },
+        {
+          "lifecycle": "idle",
+          "state": "idle",
+          "approval_pending": false,
+          "wait": "background",
+          "can_approve": false,
+          "native_background_footer": false
+        }
+      ],
+      "explicit_approval_keys": [
+        "Enter"
+      ],
+      "interactive_menu_seen": true,
+      "settled": {
+        "state": "idle",
+        "lifecycle_state": "idle",
+        "approval_pending": false,
+        "submission_settled": true,
+        "pane": "p2",
+        "session": "s1",
+        "wait": "background",
+        "report": {
+          "state": "idle",
+          "via": "pane",
+          "stale": false
+        },
+        "detector": "composer-background-process",
+        "generation": 1
+      }
+    },
+    "http_400": {
+      "managed": {
+        "outcome": "passed",
+        "observed": {
+          "state": "failed",
+          "lifecycle_state": "failed",
+          "approval_pending": false,
+          "submission_settled": false,
+          "pane": "p2",
+          "session": "s1",
+          "wait": "error",
+          "report": {
+            "state": "idle",
+            "via": "pane",
+            "stale": false
+          },
+          "detector": "api-error",
+          "generation": 3
+        },
+        "response_codes": [
+          400
+        ]
+      },
+      "typed": {
+        "outcome": "passed",
+        "observed": {
+          "state": "failed",
+          "lifecycle_state": "failed",
+          "approval_pending": false,
+          "submission_settled": false,
+          "pane": "p2",
+          "session": "s1",
+          "wait": "error",
+          "report": {
+            "state": "idle",
+            "via": "pane",
+            "stale": false
+          },
+          "detector": "api-error",
+          "generation": 4
+        },
+        "response_codes": [
+          400
+        ]
+      }
+    },
+    "recovery": {
+      "managed": {
+        "state": "idle",
+        "lifecycle_state": "idle",
+        "approval_pending": false,
+        "submission_settled": false,
+        "pane": "p2",
+        "session": "s1",
+        "wait": null,
+        "report": {
+          "state": "idle",
+          "via": "pane",
+          "stale": false
+        },
+        "detector": "composer",
+        "generation": 4
+      },
+      "typed": {
+        "state": "idle",
+        "lifecycle_state": "idle",
+        "approval_pending": false,
+        "submission_settled": false,
+        "pane": "p2",
+        "session": "s1",
+        "wait": null,
+        "report": {
+          "state": "idle",
+          "via": "pane",
+          "stale": false
+        },
+        "detector": "composer",
+        "generation": 5
+      }
+    },
+    "unseen": {
+      "before": true,
+      "state": "idle",
+      "after_ack": false
+    }
+  }
+}

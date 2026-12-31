@@ -1,0 +1,15 @@
+{
+  "artifactDirectoryPath": "<path>",
+  "conversationId": "<id>",
+  "cwd": "<path>",
+  "hookEventName": "PreInvocation",
+  "initialNumSteps": 216,
+  "invocationNum": 0,
+  "lastUserInput": "antigravity-evidence-slow streamed",
+  "modelName": "gemini-4-neon-high",
+  "rootConversationId": "<id>",
+  "transcriptPath": "<path>",
+  "workspacePaths": [
+    "<path>"
+  ]
+}

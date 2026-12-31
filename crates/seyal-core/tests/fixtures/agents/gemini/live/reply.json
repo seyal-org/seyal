@@ -1,0 +1,19 @@
+{
+  "action": "reply",
+  "outcome": "passed",
+  "recording": {
+    "action": "reply",
+    "seyal_commit": "<hex-1>",
+    "kind": "gemini",
+    "cli_version": "0.74.1",
+    "outcome": "passed",
+    "await_status": "done",
+    "reply": {
+      "generation": 6,
+      "source": "result",
+      "task": "t1",
+      "text": "live fixture handover result",
+      "untrusted": true
+    }
+  }
+}

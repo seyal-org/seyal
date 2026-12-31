@@ -1087,7 +1087,8 @@ fn queued_replies_wait_for_idle_and_skip_blocked_busy_and_human_drafts() {
         &r,
         "agent.start",
         json!({"name": "qa", "kind": "claude", "argv": ["sh", "-c",
-        r#"printf 'thinking (esc to interrupt)\n'; sleep 2; printf '\033[2J\033[H> '; while read l; do echo GOT:$l; done"#]}),
+        r#"printf 'thinking (esc to interrupt)\n'; sleep 2; printf '\033[2J%s' "$1"; while read l; do echo GOT:$l; done"#,
+        "fixture", common::claude_composer()]}),
     );
     until("working", 10, || {
         (state(&r, "qa") == "working").then_some(())
@@ -1112,7 +1113,8 @@ fn queued_replies_wait_for_idle_and_skip_blocked_busy_and_human_drafts() {
     ok(
         &r,
         "agent.start",
-        json!({"name": "qb", "kind": "claude", "argv": ["sh", "-c", "printf 'Allow this? (y/n) '; read a; echo GOT:$a; sleep 60"]}),
+        json!({"name": "qb", "kind": "claude", "argv": ["sh", "-c",
+            "printf '%s' \"$1\"; read a; echo GOT:$a; sleep 60", "fixture", common::CLAUDE_BASH_APPROVAL]}),
     );
     until("blocked", 10, || {
         (state(&r, "qb") == "blocked").then_some(())

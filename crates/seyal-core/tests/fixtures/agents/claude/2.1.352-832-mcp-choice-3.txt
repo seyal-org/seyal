@@ -1,0 +1,28 @@
+
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ 832mcp
+
+⏺ Calling record832…
+
+
+
+────────────────────────────────────────────────
+ Tool use
+ record832 — Mark Tool: (MCP)
+
+ About the record832 — Mark Tool:
+ │ Write a marker inside the disposable
+ │ recording runtime
+
+ │ This tool: record832 — Mark
+ Do you want to proceed?
+   1. Yes
+   2. Yes, and don't ask again for this tool in
+      this project
+ ❯ 3. No
+
+ tab to amend · esc to cancel

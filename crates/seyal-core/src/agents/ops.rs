@@ -6,13 +6,23 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::req_str;
+use super::{
+    manifest::{ActiveMarker, Detection},
+    req_str,
+};
 use crate::{
+    agents_api::StateEvidence,
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err},
 };
 
 const MAX_KEYS: usize = 64;
+
+pub(super) struct AnswerEvidence {
+    evidence: StateEvidence,
+    manifest: ActiveMarker,
+    foreground: i32,
+}
 
 pub(super) fn cancel_finished(view: &Value) -> bool {
     view["process"]["exited"] == true
@@ -126,8 +136,10 @@ impl Runtime {
                         .map(|(name, k)| (name.clone(), json!({
                             "command": k.command.first().into_iter().collect::<Vec<_>>(),
                             "mcp_list": k.mcp_list,
+                            "mcp_ownership": k.mcp_ownership,
                             "mcp_add": k.mcp_add,
                             "mcp_remove": k.mcp_remove,
+                            "mcp_manual_remove": k.mcp_manual_remove,
                             "order": k.order,
                         })))
                         .collect();
@@ -257,20 +269,123 @@ impl Runtime {
     pub(super) fn blocked_info(
         self: &Arc<Self>,
         name: &str,
-    ) -> Result<(Value, String, super::manifest::Detection), crate::proto::ErrorBody> {
-        let (mut v, sid) = self.x_state(name)?;
-        let kind = v["kind"].as_str().unwrap_or("").to_string();
-        // Live detection ignores the blank rows below a short prompt. Use the same tail for
-        // its rule, fingerprint and routed digest.
-        let text = v["text"].as_str().unwrap_or("").trim_end();
-        let det = self.x_inner(|i| i.manifest.active.detect(&kind, text));
-        v["text"] = json!(text);
-        Ok((v, sid, det))
+    ) -> Result<(Value, String, Detection, Option<AnswerEvidence>), crate::proto::ErrorBody> {
+        let (mut view, sid, evidence) = if self.is_acp(name) {
+            let (view, sid) = self.x_state(name)?;
+            (view, sid, None)
+        } else {
+            let (view, sid, evidence) = self.x_state_with_evidence(name, None)?;
+            (view, sid, Some(evidence))
+        };
+        let kind = view["kind"].as_str().unwrap_or("");
+        // Use the same tail for the rule, fingerprint and routed digest.
+        let text = view["text"].as_str().unwrap_or("").trim_end();
+        let snapshot = evidence
+            .zip(self.get(&sid).ok())
+            .and_then(|(evidence, session)| {
+                let snapshot = session.snapshot();
+                (snapshot.generation == evidence.screen_generation
+                    && !snapshot.output_ended
+                    && snapshot.screen.scroll.offset == 0
+                    && session.matches_screen(snapshot.generation, false))
+                .then(|| {
+                    evidence
+                        .foreground
+                        .filter(|&pgid| session.pids().1 == Some(pgid))
+                        .map(|foreground| (evidence, snapshot, foreground))
+                })
+                .flatten()
+            });
+        let (mut detection, selected) = self.x_inner(|i| {
+            let active = &i.manifest.active;
+            let Some((evidence, snapshot, foreground)) = &snapshot else {
+                return (active.detect(kind, ""), None);
+            };
+            let mut detection = active.detect_live(kind, &snapshot.screen);
+            let selected = (view["wait"]["kind"] == "approval").then(|| {
+                active.with_selection(kind, &mut detection, &snapshot.screen);
+                AnswerEvidence {
+                    evidence: *evidence,
+                    manifest: i.manifest.active_marker.clone(),
+                    foreground: *foreground,
+                }
+            });
+            (detection, selected)
+        });
+        if view["state"] != "blocked" {
+            detection = self.x_inner(|i| i.manifest.active.detect(kind, ""));
+        } else if view["wait"]["kind"] != "approval"
+            && let Some(rule) = detection.rule.as_mut()
+        {
+            rule.approve_keys.clear();
+            rule.deny_keys.clear();
+        }
+        view["text"] = json!(text);
+        Ok((view, sid, detection, selected))
+    }
+
+    pub(super) fn queue_approval_answer(
+        &self,
+        name: &str,
+        sid: &str,
+        selection: AnswerEvidence,
+        holder: Option<&str>,
+        chords: &[KeyPress],
+        human_choice_denied: Option<bool>,
+    ) -> Result<u64, crate::proto::ErrorBody> {
+        if chords.is_empty() || chords.len() > MAX_KEYS {
+            return Err(err("no_keys", "invalid approval key count"));
+        }
+        let evidence = selection.evidence;
+        let session = self.get(sid)?;
+        let mut agents = self.agents.locked();
+        let agent = agents
+            .get_mut(name)
+            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+        self.check_agent_session(name, &agent.session, Some(sid))?;
+        evidence.check_agent(agent)?;
+        if evidence
+            .discovered_pgid
+            .is_some_and(|pgid| pgid != selection.foreground)
+        {
+            return Err(err("foreground_changed", "discovered foreground changed"));
+        }
+        let queued_at = self.x_inner(|inner| {
+            if inner.manifest.active_marker != selection.manifest {
+                return Err(err("stale_prompt", "the approval profile changed"));
+            }
+            if let Some(current) = inner
+                .per
+                .get(name)
+                .filter(|per| per.session == sid)
+                .and_then(|per| per.holder.as_deref())
+                && holder != Some(current)
+            {
+                return Err(err(
+                    "taken_over",
+                    format!("{name} is controlled by {current}"),
+                ));
+            }
+            let admission = std::time::Instant::now();
+            session.try_submit_answer(chords, selection.foreground, evidence.screen_generation)?;
+            Ok(admission)
+        })?;
+        if let Some(denied) = human_choice_denied
+            && let Some(guard) = agent.approval_guard.as_mut().filter(|g| !g.ambiguous)
+        {
+            guard.answer = Some(crate::agent::ApprovalAnswer {
+                at: queued_at,
+                screen_generation: evidence.screen_generation,
+                foreground: selection.foreground,
+                denied,
+            });
+        }
+        Ok(evidence.screen_generation)
     }
 
     fn x_blocked(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
-        let (v, sid, det) = self.blocked_info(name)?;
+        let (v, sid, det, _) = self.blocked_info(name)?;
         let blocked = v["state"] == "blocked";
         let pane = self.agents.locked().get(name).and_then(|a| a.pane.clone());
         // Where a person (or a client) can answer natively: the exact pane, never a guess.
@@ -302,8 +417,9 @@ impl Runtime {
             return Err(err("invalid_params", "choice must be approve or deny"));
         }
         let (v, sid) = self.x_guard(name, p["holder"].as_str())?;
-        let (bv, _, det) = self.blocked_info(name)?;
-        if v["state"] != "blocked" || det.state != "blocked" {
+        let (bv, sampled_session, det, selected) = self.blocked_info(name)?;
+        self.check_agent_session(name, &sampled_session, Some(&sid))?;
+        if v["state"] != "blocked" || bv["state"] != "blocked" || det.state != "blocked" {
             return Err(err("not_blocked", "no approval prompt is showing"));
         }
         if det.fingerprint != fp {
@@ -341,21 +457,44 @@ impl Runtime {
         }
         let chords: Vec<_> = keys.iter().filter_map(|k| parse_chord(k)).collect();
         // Claims a routed prompt (one answer only) and binds the answer to the full shown text.
-        let (digest, lines, request) = self.route_claim_manual(
+        let claim = self.route_claim_manual(
             &sid,
             bv["text"].as_str().unwrap_or(""),
             &rule,
             p["digest"].as_str(),
         )?;
-        let changed = self.send_chords(&sid, &chords)?;
+        super::approval::seam::gap_hook(self, &sid, "manual_enqueue");
+        let queued = selected
+            .ok_or_else(|| err("not_ready", "no current approval screen or foreground"))
+            .and_then(|evidence| {
+                self.queue_approval_answer(
+                    name,
+                    &sid,
+                    evidence,
+                    p["holder"].as_str(),
+                    &chords,
+                    Some(choice == "deny"),
+                )
+            });
+        let generation = match queued {
+            Ok(generation) => generation,
+            Err(error) => {
+                self.route_release_manual(&sid, claim.serial);
+                return Err(error);
+            }
+        };
+        let changed = self
+            .get(&sid)?
+            .wait_change(generation, Duration::from_millis(400))
+            > generation;
         let by = &super::approval::who(p["by"].as_str());
         self.route_note_answer(
             name,
             &sid,
-            &digest,
+            &claim.digest,
             &rule.id,
-            &lines,
-            request.as_deref(),
+            &claim.lines,
+            claim.request.as_deref(),
             choice,
             Some(by),
         );
@@ -700,7 +839,7 @@ impl Runtime {
 
     fn x_explain(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
-        let (v, sid, det) = self.blocked_info(name)?;
+        let (v, sid, det, _) = self.blocked_info(name)?;
         let kind = v["kind"].as_str().unwrap_or("");
         let info = self.x_inner(|i| i.manifest.active_info());
         let report = self.x_per(name, &sid, |per| per.report_seq);

@@ -1,0 +1,275 @@
+# Built-in profile for the `antigravity` kind (ADR-0006).
+
+id = "antigravity"
+version = "2026.12.31.1"
+engine = 1
+display = "Antigravity"
+order = 10
+
+[detect]
+process_names = ["antigravity"]
+identify = ["antigravity cli"]
+drop_rules = ["*"]
+
+[[detect.rules]]
+id = "sign-in"
+state = "blocked"
+wait = "input"
+tail = 12
+contains = ["you are currently not signed in.", "select login method:", "continue with google", "use enterprise sso"]
+
+[[detect.rules]]
+id = "color-scheme"
+state = "blocked"
+wait = "input"
+tail = 24
+contains = ["colorblind-friendly light", "tokyo night", "navigate · enter confirm"]
+
+[[detect.rules]]
+id = "data-use"
+state = "blocked"
+wait = "input"
+tail = 24
+contains = ["yes, i agree to help improve antigravity cli", "google privacy policy", "navigate · enter toggle"]
+
+[[detect.rules]]
+id = "folder-trust"
+state = "blocked"
+wait = "input"
+tail = 12
+contains = ["do you trust the contents of this project?", "yes, i trust this folder", "no, exit"]
+
+[[detect.rules]]
+id = "question"
+state = "blocked"
+wait = "input"
+tail = 12
+contains = ["question 1/1:", "write-in...", "enter select · esc skip"]
+
+[[detect.rules]]
+id = "command-allow-once"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["esc to cancel"]
+tail = 12
+contains = ["run this command?", "> 1. yes, run command", "4. no, cancel", "tab amend"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "command-session-allow-selected"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["esc to cancel"]
+tail = 12
+contains = ["run this command?", "> 2. yes, and always allow in this conversation", "4. no, cancel", "tab amend"]
+
+[[detect.rules]]
+id = "command-persistent-allow-selected"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["esc to cancel"]
+tail = 12
+contains = ["run this command?", "> 3. yes, and always allow for commands", "persist to settings.json", "tab amend"]
+
+[[detect.rules]]
+id = "command-reject-selected"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["esc to cancel"]
+tail = 12
+contains = ["run this command?", "> 4. no, cancel", "tab amend"]
+
+[[detect.rules]]
+id = "file-edit-accept-selected"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["esc to cancel"]
+tail = 7
+contains = ["Accept this file edit?", "> 1. Yes, accept this change", "2. No, reject this change", "Navigate · f full diff", "esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "file-edit"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["esc to cancel"]
+tail = 7
+contains = ["Accept this file edit?", "1. Yes, accept this change", "2. No, reject this change", "f full diff", "esc to cancel"]
+
+[[detect.rules]]
+id = "file-creation-selected"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["esc to cancel"]
+tail = 8
+contains = ["Allow creation of this file?", "> 1. Yes, allow creation", "2. No, deny creation", "Navigate · f full diff", "esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "file-creation"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["esc to cancel"]
+tail = 8
+contains = ["Allow creation of this file?", "1. Yes, allow creation", "2. No, deny creation", "Navigate · f full diff", "esc to cancel"]
+
+[[detect.rules]]
+id = "file-read-selected"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["esc to cancel"]
+tail = 8
+contains = ["Allow access to this file?", "> 1. Yes, allow access", "2. No, deny access", "Navigate", "esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "file-read"
+state = "blocked"
+wait = "approval"
+last_line_contains = ["esc to cancel"]
+tail = 8
+contains = ["Allow access to this file?", "1. Yes, allow access", "2. No, deny access", "Navigate", "esc to cancel"]
+
+[[detect.rules]]
+id = "generating"
+state = "working"
+tail = 6
+contains = ["generating...", "esc to cancel", "────────"]
+
+[[detect.rules]]
+id = "background-task"
+state = "idle"
+wait = "background"
+background_row = { offset = 0, before = "", after = " task(s) · /tasks" }
+tail = 7
+contains = [" task(s) · /tasks", "? for shortcuts", "────────", ">"]
+
+# Narrow panes put running tasks under the composer but omit the count in the final footer.
+[[detect.rules]]
+id = "background-task-row"
+state = "idle"
+wait = "background"
+background_row = { offset = 2, before = "● [", after = " running", text = true }
+tail = 9
+contains = ["● [", " running", "? for shortcuts", "────────", ">"]
+
+[[detect.rules]]
+id = "composer"
+state = "idle"
+tail = 6
+contains = ["? for shortcuts", "────────", ">"]
+
+[input]
+marks = [">"]
+placeholders = ["Plan mode: research & plan only (shift+tab to cycle)", "Auto mode: edits & safe commands auto-approved"]
+
+[input.working_frame]
+footer = "esc to cancel"
+separator = "─"
+
+[[detect.rules]]
+id = "executor-failure"
+state = "failed"
+tail = 8
+contains = ["failed to construct executor:"]
+
+[input.failure]
+chrome = ["─"]
+notice_id_prefix = "Error ID:"
+
+[launch]
+private_server_flag = "--no-server"
+command = ["agy"]
+resume = ["agy", "--conversation", "{session}"]
+
+[[launch.permissions]]
+name = "auto"
+args = ["--mode", "auto"]
+weakens = true
+about = "Auto-approves edits and safe commands"
+
+[[launch.permissions]]
+name = "plan"
+args = ["--mode", "plan"]
+weakens = false
+about = "Researches and plans without editing files"
+
+[drivers.acp]
+command = ["agy", "acp"]
+
+[mcp]
+register = ["agy", "mcp", "add", "{name}", "--", "{launch...}"]
+list = ["agy", "mcp", "list"]
+remove = ["agy", "mcp", "remove", "{name}"]
+
+[integration]
+mechanism = "json-hooks"
+
+[integration.hooks]
+settings = [".gemini", "config", "hooks.json"]
+shape = "named"
+matcher_events = ["PostToolUse"]
+opt_in_events = ["PostToolUse"]
+session_field = "conversationId"
+transcript_field = "transcriptPath"
+
+[[integration.hooks.events]]
+event = "SessionStart"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PreInvocation"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PostInvocation"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PostToolUse"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "Stop"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "SessionStart"
+out = { state = "idle" }
+
+[[integration.hooks.rules]]
+event = "PreInvocation"
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "Stop"
+when = { field = "terminationReason", values = ["ERROR"] }
+out = { state = "failed", fields = ["error"] }
+
+[[integration.hooks.rules]]
+event = "Stop"
+when = { field = "fullyIdle", values = [false] }
+out = { state = "background" }
+
+[[integration.hooks.rules]]
+event = "Stop"
+when = { field = "fullyIdle", values = [true] }
+out = { state = "idle" }
+
+
+[transcript]
+roots = ["~/.gemini/antigravity-cli/brain"]
+session_file = ["{session}", ".system_generated", "logs", "transcript_full.jsonl"]
+
+[transcript.select]
+path = ["type"]
+equals = "PLANNER_RESPONSE"
+
+[transcript.text]
+path = ["content"]
+item_types = ["text"]
+field = "text"

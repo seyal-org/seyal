@@ -1,0 +1,31 @@
+{
+  "action": "mail",
+  "outcome": "passed",
+  "recording": {
+    "action": "mail",
+    "seyal_commit": "<hex-1>",
+    "kind": "gemini",
+    "cli_version": "0.74.1",
+    "outcome": "passed",
+    "sender_receipt": [
+      {
+        "kind": "result",
+        "body": "live fixture handover result",
+        "from": "live-worker",
+        "thread": "t1",
+        "verified_sender": true,
+        "untrusted": true
+      }
+    ],
+    "worker_receipt": [
+      {
+        "kind": "notice",
+        "body": "isolated owner mail marker",
+        "from": "client",
+        "thread": "m2",
+        "verified_sender": false,
+        "untrusted": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+ "age_ms": 3160,
+ "delivered": {
+  "delivered": true,
+  "ready_evidence": "rule:composer-idle",
+  "reason": null
+ },
+ "delivery": "delivered",
+ "depth": 1,
+ "from": "boss",
+ "inferred": null,
+ "needs_attention": null,
+ "outcome_age_ms": null,
+ "result": {
+  "at_ms": 1798671539163,
+  "source": "claimed",
+  "text": "handed",
+  "untrusted": true
+ },
+ "result_pending_settlement": false,
+ "status": "result_ready",
+ "summary": "Reply with exactly the single word handed as the result of this task. Use the agent result command you were given. Chang",
+ "task": "t6",
+ "timed_out": false,
+ "to": "l-droid"
+}

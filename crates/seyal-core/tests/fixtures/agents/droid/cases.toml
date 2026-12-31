@@ -1,0 +1,343 @@
+recorded_with = "droid 1.42.0"
+evidence_note = "The BYOK streaming, settlement, high-impact command approval, and request-error cases were captured signed in with a custom model on loopback."
+
+[[case]]
+state = "input"
+file = "sign-in-80.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "sign-in-120.txt"
+origin = "no-account"
+
+[[case]]
+state = "working"
+file = "hook-UserPromptSubmit.json"
+origin = "stub-model"
+event = "UserPromptSubmit"
+
+[[case]]
+state = "unknown"
+file = "hook-Stop.json"
+origin = "stub-model"
+event = "Stop"
+
+[[case]]
+state = "working"
+file = "hook-PostToolUse.json"
+origin = "stub-model"
+event = "PostToolUse"
+
+[[case]]
+state = "unknown"
+file = "hook-SessionStart.json"
+origin = "stub-model"
+event = "SessionStart"
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval-create-narrow.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval-create.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval-edit-narrow.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval-edit-short.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval-edit.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+origin = "account"
+file = "approval.cells.json"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+file = "account-approval-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-48.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-short-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-create-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-create-48.txt"
+origin = "account"
+
+[[case]]
+state = "input"
+file = "account-input-trust-80.txt"
+origin = "account"
+
+[[case]]
+state = "input"
+file = "account-input-question-80.txt"
+origin = "account"
+
+[[case]]
+state = "working"
+file = "account-working-80.txt"
+origin = "account"
+
+[[case]]
+state = "idle"
+file = "account-after-approve-80.txt"
+origin = "account"
+
+[[case]]
+state = "idle"
+file = "account-after-deny-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-hook-permission.json"
+origin = "account"
+event = "Notification"
+
+[[case]]
+state = "input"
+file = "account-hook-question.json"
+origin = "account"
+event = "Notification"
+
+[[case]]
+state = "unknown"
+file = "account-hook-stop.json"
+origin = "account"
+event = "Stop"
+
+[[case]]
+state = "working"
+file = "account-hook-submit.json"
+origin = "account"
+event = "UserPromptSubmit"
+
+[[case]]
+state = "idle"
+file = "boxed-idle-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "background"
+file = "boxed-idle-cleared-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "idle"
+file = "boxed-resume-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "unknown"
+file = "boxed-draft-80.cells.json"
+origin = "account"
+styled = true
+
+[actions.start]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.wait]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.result]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.reply]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.mail]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.access]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.answer]
+status = "tested"
+evidence = "approval-edit.cells.json"
+replay = "recorded_approval_choices_write_exact_pty_bytes"
+origin = "account"
+
+[actions.handover]
+status = "tested"
+evidence = "boxed-idle-80.cells.json"
+replay = "recorded_idle_composers_take_the_handover_over_the_pty"
+origin = "account"
+
+[actions.mcp]
+status = "tested"
+evidence = "mcp-local.txt"
+replay = "recorded_mcp_listings_drive_registration_and_removal"
+origin = "no-account"
+
+[actions.resume]
+status = "tested"
+evidence = "account-resume-80.txt"
+replay = "recorded_native_resume_reopens_history_in_a_new_pane"
+origin = "account"
+
+[actions.transcript]
+status = "tested"
+evidence = "account-transcript-reply.jsonl"
+replay = "recorded_provider_transcripts_are_read_through_the_bundled_profiles"
+origin = "account"
+reason = "The replay prepends a synthetic session identity header to the recorded assistant-message excerpt."
+
+[actions.hooks]
+status = "tested"
+evidence = "account-hook-permission.json"
+replay = "recorded_hook_payloads_reach_agent_state_through_seyalctl"
+origin = "account"
+
+[actions.acp]
+status = "tested"
+evidence = "acp-permission-turn.json"
+replay = "recorded_acp_permission_turns_replay_through_seyal"
+origin = "stub-model"
+reason = "Droid 1.42.0 used a signed-in account and a local stand-in model. The same session approved one tool request, denied another, and closed."
+
+[[case]]
+state = "done"
+file = "outcomes/completed-stop.json"
+origin = "stub-model"
+event = "Stop"
+transcript = "outcomes/completed.jsonl"
+
+[[case]]
+state = "failed"
+file = "outcomes/model_request_rejected-stop.json"
+origin = "stub-model"
+event = "Stop"
+transcript = "outcomes/model_request_rejected.jsonl"
+
+[[case]]
+state = "failed"
+file = "outcomes/permission_rejected-stop.json"
+origin = "stub-model"
+event = "Stop"
+transcript = "outcomes/permission_rejected.jsonl"
+
+[[case]]
+state = "idle"
+file = "boxed-rotating-hint.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "failed"
+file = "account-off-failed-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "failed"
+file = "account-no-subscription.cells.json"
+origin = "account"
+styled = true
+
+# Signed-in Droid with its own custom model on loopback.
+[[case]]
+state = "approval"
+file = "command-approval-first-80.cells.json"
+origin = "stub-model"
+styled = true
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+[[case]]
+state = "approval"
+file = "command-approval-second-80.cells.json"
+origin = "stub-model"
+styled = true
+answer = { approve = [], deny = ["Escape"] }
+
+[[case]]
+state = "working"
+file = "byok-streaming-0-80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "working"
+file = "byok-streaming-1-80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "working"
+file = "byok-streaming-2-80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "working"
+file = "byok-streaming-3-80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "working"
+file = "byok-streaming-4-80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "idle"
+file = "byok-settled-80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "failed"
+file = "byok-error-80.cells.json"
+origin = "stub-model"
+styled = true

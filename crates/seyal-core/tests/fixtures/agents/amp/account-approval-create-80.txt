@@ -1,0 +1,24 @@
+╭─ Approval Required ──────────────────────────────────────────────────────────╮
+│                                                                              │
+│ Apply Patch:                                                                 │
+│   Patchtext:                                                                 │
+│     *** Begin Patch                                                          │
+│     *** Add File: new-file.txt                                               │
+│     +hello                                                                   │
+│     *** End Patch                                                            │
+│                                                                              │
+│ Matches user permissions rule 0: ask '*'                                     │
+│                                                                              │
+│ ‣ Allow Once                                                                 │
+│   Reject with feedback                                                       │
+│   Allow All for This Session                                                 │
+│   Allow All for Every Session                                                │
+│                                                                              │
+╰─────────────────────────────────── ↑/↓/j/k move · Enter select · Esc cancel ─╯
+  Up next (1)
+  2. Approval Required  Apply Patch: Patchtext: Begin Patch Add File: new-fil…
+╭──────────────────────────────────────────────── ••••• ─ gpt-5.6 terra · low ─╮
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰ ≈ Running Tools ──── permissions: on (deprecat… ─ [redacted]              (m─╯

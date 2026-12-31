@@ -118,10 +118,12 @@ pub(crate) struct AgentStateView {
     /// cannot settle it; the live view must show no new work or question.
     submission_settled: bool,
     approval_guarded: bool,
+    composer_deadline: Option<Instant>,
 }
 
 type ReportIdentity = (Instant, u64, bool);
 
+mod approval_release;
 mod blocked_input;
 mod prompt;
 mod start;
@@ -130,8 +132,8 @@ mod wait;
 pub(crate) use prompt::SubmissionText;
 use state_evidence::{
     AgentReports, ApprovalAnswerEvidence, approval_answered_on_screen,
-    approval_terminal_matches_guard, capture_report_screen, live_screen_fingerprint,
-    report_identity, report_in_force, session_exit_failure,
+    approval_terminal_matches_guard, capture_report_screen, explicit_approval_finished,
+    live_screen_fingerprint, report_identity, report_in_force, session_exit_failure,
 };
 pub(crate) use state_evidence::{StateEvidence, turn_ended};
 
@@ -319,10 +321,7 @@ impl Runtime {
             .rule
             .as_ref()
             .and_then(|rule| rule.wait)
-            .map(|wait| match wait {
-                crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
-                crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
-            });
+            .map(crate::agents::manifest::HookWait::kind);
         (
             detection.observed(),
             detection.rule.map(|rule| rule.id),
@@ -391,15 +390,41 @@ impl Runtime {
             turn,
         } = self.agent_reports(name, expected)?;
         let session = self.get(&sid)?;
+        let foreground = session.pids().1;
         let snap = session.snapshot();
-        if discovered_pgid.is_some_and(|pgid| session.pids().1 != Some(pgid)) {
+        if discovered_pgid.is_some_and(|pgid| foreground != Some(pgid)) {
             return Err(err("foreground_changed", "discovered foreground changed"));
         }
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
         let input_echo = turn.is_echo(&text);
-        let (mut raw_observed, mut rule, screen_wait, mut detail) = if input_echo {
-            (State::Unknown, None, None, None)
+        let wait::ScreenObservation {
+            state: mut raw_observed,
+            mut rule,
+            wait: screen_wait,
+            mut detail,
+            composer,
+            own_idle,
+        } = if input_echo {
+            let composer = self.x_inner(|inner| {
+                inner
+                    .manifest
+                    .active
+                    .manifest
+                    .settles_on_composer(&kind)
+                    .then(|| state_evidence::ComposerSample {
+                        manifest: inner.manifest.active_marker.clone(),
+                        block: None,
+                    })
+            });
+            wait::ScreenObservation {
+                state: State::Unknown,
+                rule: None,
+                wait: None,
+                detail: None,
+                composer,
+                own_idle: None,
+            }
         } else {
             self.observe_agent_live_screen_cached(
                 name,
@@ -412,9 +437,9 @@ impl Runtime {
         };
         let shell_back = session.shell_at_prompt();
         if raw_observed == State::Failed
-            && (generation == 0
-                || shell_back
-                || reported_work.is_none_or(|work| work.awaits_live_output(&text, &snap)))
+            && (shell_back
+                || (generation != 0 && reported_work.is_none())
+                || reported_work.is_some_and(|work| work.awaits_live_output(&text, &snap)))
         {
             // The banner can survive in the viewport from a prior turn. Its underlying empty
             // composer still supplies readiness evidence under the usual submit barrier.
@@ -423,7 +448,33 @@ impl Runtime {
             detail = None;
         }
         let settle_window = self.settle_window();
-        let observed = settle_idle(raw_observed, session.quiet_for(), settle_window);
+        let mut evidence = StateEvidence {
+            occupant,
+            generation,
+            hint: report.as_ref().map(report_identity),
+            correlated: submission_report.as_ref().map(report_identity),
+            approval_guard,
+            discovered_pgid,
+            foreground,
+            idle_report_deadline: None,
+            screen_generation: snap.generation,
+            composer: None,
+        };
+        let (composer_epoch, composer_deadline) = if let Some(mut sample) = composer {
+            if snap.exited {
+                sample.block = None;
+            }
+            evidence.sample_composer_idle(self, name, &session, sample, now, settle_window)?
+        } else {
+            (None, None)
+        };
+        let observed = if composer_deadline.is_some() {
+            State::Unknown
+        } else if evidence.composer.is_some() {
+            State::Idle
+        } else {
+            settle_idle(raw_observed, session.quiet_for(), settle_window)
+        };
         let live_observed = if snap.screen.scroll.offset == 0 {
             observed
         } else {
@@ -434,16 +485,6 @@ impl Runtime {
             work.fresh_output(live_observed, &text, &snap)
                 .map(|at| (work, at))
         });
-        let mut evidence = StateEvidence {
-            occupant,
-            generation,
-            hint: report.as_ref().map(report_identity),
-            correlated: submission_report.as_ref().map(report_identity),
-            approval_guard,
-            discovered_pgid,
-            idle_report_deadline: None,
-            screen_generation: snap.generation,
-        };
         let (report, ended) =
             report_in_force(shell_back, report, live_observed, snap.generation, now);
         let (submission_report, submission_ended) = report_in_force(
@@ -463,15 +504,25 @@ impl Runtime {
                 || (!turn.confirmed_end()
                     && (input_echo
                         || (!shell_back
-                            && reported_work
-                                .is_some_and(|work| work.awaits_live_output(&text, &snap))))),
+                            && reported_work.is_some_and(|work| {
+                                work.awaits_idle_evidence(&text, &snap, composer_epoch)
+                            })))),
             lim,
         );
         if (action_state, action_source) == (State::Idle, Source::Reported) {
             evidence.idle_report_deadline =
                 submission_report.as_ref().map(|report| report.at + lim.ttl);
         }
-        let (st, src) = resolve_at(report.as_ref(), observed, snap.exited, lim, now);
+        let require_settled_composer = |(state, source)| {
+            if state == State::Idle && composer_deadline.is_some() {
+                (State::Unknown, Source::Observed)
+            } else {
+                (state, source)
+            }
+        };
+        let (action_state, action_source) = require_settled_composer((action_state, action_source));
+        let (st, src) =
+            require_settled_composer(resolve_at(report.as_ref(), observed, snap.exited, lim, now));
         // An agent process that ended non-zero while it was working or blocked failed. The last
         // state seen decides, and `Failed` counts, so every later look gives the same answer.
         let failed_exit = if snap.exited {
@@ -489,7 +540,7 @@ impl Runtime {
         } else {
             None
         };
-        let (st, src) = if failed_exit.is_some() {
+        let (mut st, mut src) = if failed_exit.is_some() {
             (State::Failed, Source::Observed)
         } else {
             (st, src)
@@ -499,7 +550,7 @@ impl Runtime {
         } else {
             (action_state, action_source)
         };
-        let wait = if snap.exited {
+        let mut wait = if snap.exited {
             failed_exit
         } else if src == Source::Observed
             && let Some(detail) = detail
@@ -520,9 +571,15 @@ impl Runtime {
                 background: None,
             })
         } else {
-            wait_for(report.as_ref(), st, src, now, lim, screen_wait)
+            wait_for(
+                report.as_ref(),
+                st,
+                src,
+                now,
+                lim,
+                screen_wait.filter(|_| live_observed == st),
+            )
         };
-        let kind = wait.as_ref().map(|w| w.kind);
         let mut a = self.agents.locked();
         let ag = a
             .get_mut(name)
@@ -542,14 +599,29 @@ impl Runtime {
             && let Some(mut guard) = approval_guard
             && !guard.ambiguous
         {
-            guard.screen = live_screen_fingerprint(&snap.screen);
+            let screen = live_screen_fingerprint(&snap.screen);
+            if guard.answer.is_some_and(|answer| {
+                snap.generation > answer.screen_generation && screen != guard.screen
+            }) {
+                guard.answer = None;
+            }
+            guard.screen = screen;
             guard.screen_gen = snap.generation;
             guard.recognized = true;
+            guard.cancel_baseline = approval_release::cancellation_sample(
+                self,
+                &ag.kind,
+                &snap.screen,
+                foreground,
+                false,
+            );
             ag.approval_guard = Some(guard);
             approval_guard = Some(guard);
             evidence.approval_guard = Some(guard);
         }
-        if action_state == State::Idle && !session.matches_screen(snap.generation, snap.exited) {
+        if action_state == State::Idle
+            && !evidence.matches_screen(self, &session, &ag.kind, snap.exited)
+        {
             return Err(err(
                 "screen_changed",
                 "terminal changed during state sampling",
@@ -562,6 +634,7 @@ impl Runtime {
         if shell_back {
             ag.transcript = None;
             ag.provider_session = None;
+            ag.observed_provider_session = None;
         }
         if ended && let Some(report) = ag.report.as_mut() {
             report.set_aside = true;
@@ -571,9 +644,63 @@ impl Runtime {
             report.set_aside = true;
             evidence.correlated = Some(report_identity(report));
         }
-        // Release only on qualified same-occupant output or confirmed shell return.
-        let approval_answered =
-            approval_guard
+        let background_report = report
+            .as_ref()
+            .and_then(|r| r.wait.as_ref())
+            .is_some_and(|wait| wait.kind == crate::agent::WaitKind::Background);
+        // A pane can finish an explicitly answered turn before any sample saw it working.
+        let explicit_terminal = approval_guard.is_some_and(|guard| {
+            generation == guard.generation
+                && matches!(live_observed, State::Idle | State::Done | State::Failed)
+                && (!background_report || (guard.recognized && live_observed == State::Idle))
+                && !snap.output_ended
+                && explicit_approval_finished(
+                    guard,
+                    report.as_ref(),
+                    session.pids().1,
+                    snap.generation,
+                    snap.output_at,
+                    now,
+                    lim,
+                )
+        });
+        let approval_screen = approval_release::ApprovalScreen {
+            screen: &snap.screen,
+            generation: snap.generation,
+            output_at: snap.output_at,
+            observed: live_observed,
+        };
+        let native_cancel = !snap.output_ended
+            && approval_guard.is_some_and(|guard| {
+                approval_release::native_approval_cancelled(
+                    self,
+                    &ag.kind,
+                    session.pids().1,
+                    guard,
+                    &approval_screen,
+                    generation,
+                )
+            });
+        let pane_terminal = matches!(live_observed, State::Idle | State::Failed)
+            && !snap.output_ended
+            && approval_guard.is_some_and(|guard| {
+                let own_idle = own_idle.as_ref().is_some_and(|marker| {
+                    self.x_inner(|inner| &inner.manifest.active_marker == marker)
+                });
+                approval_release::pane_approval_finished(
+                    guard,
+                    report.as_ref(),
+                    &approval_screen,
+                    generation,
+                    now,
+                    lim,
+                    own_idle,
+                )
+            });
+        let approval_answered = explicit_terminal
+            || native_cancel
+            || pane_terminal
+            || approval_guard
                 .filter(|guard| !guard.ambiguous)
                 .is_some_and(|guard| {
                     let confirmed_idle = approval_terminal_matches_guard(
@@ -601,14 +728,51 @@ impl Runtime {
                         },
                     )
                 });
-        if approval_answered && session.matches_screen(snap.generation, snap.exited) {
+        if approval_answered && evidence.matches_screen(self, &session, &ag.kind, snap.exited) {
             ag.approval_guard = None;
             evidence.approval_guard = None;
+            if native_cancel && let Some(guard) = approval_guard {
+                let exact = |report: &&mut Report| report.id == guard.report_id;
+                if let Some(report) = ag.report.as_mut().filter(exact) {
+                    report.set_aside = true;
+                    evidence.hint = Some(report_identity(report));
+                }
+                if let Some(report) = ag.submission_report.as_mut().filter(exact) {
+                    report.set_aside = true;
+                    evidence.correlated = Some(report_identity(report));
+                }
+                (st, src) = (State::Idle, Source::Observed);
+                (action_state, action_source) = (st, src);
+                wait = None;
+            }
+            let native_turn_ended = (explicit_terminal || pane_terminal) && !turn.submitted_by_core;
+            if native_cancel || pane_terminal || native_turn_ended {
+                // Keep the work baseline that proves a live failure belongs to this turn.
+                if live_observed != State::Failed {
+                    ag.reported_work = None;
+                }
+                ag.awaiting_reported_idle = false;
+            }
+            if pane_terminal
+                && (background_report || screen_wait == Some(crate::agent::WaitKind::Background))
+                && report
+                    .as_ref()
+                    .is_some_and(|report| report.state == State::Idle)
+            {
+                (action_state, action_source) = (State::Idle, Source::Reported);
+            }
+            if native_turn_ended && let Some(report) = &report {
+                (action_state, action_source) = (report.state, Source::Reported);
+            }
         }
         if ag.approval_guard.is_some() && !snap.exited {
             action_state = State::Blocked;
             action_source = Source::Reported;
         }
+        if action_state != State::Idle {
+            evidence.composer = None;
+        }
+        let kind = wait.as_ref().map(|w| w.kind);
         // A report is settled only when the live sample bears it out.
         let live = snap.screen.scroll.offset == 0;
         let decision = ag.turn_record.reduce(crate::agent::turn::Sample {
@@ -706,6 +870,7 @@ impl Runtime {
             self.emit("agent.state", event);
         }
         Ok(AgentStateView {
+            composer_deadline,
             state: st,
             source: src,
             text,
@@ -722,193 +887,10 @@ impl Runtime {
         })
     }
 
-    /// What the pane header's status reads of each agent in a pane, and nothing else: the
-    /// report's state, freshness and wait kind, and whether its process exited. Unlike
-    /// `agent_json` it observes no screen and emits nothing, so a periodic caller stays cheap.
-    /// Yields `(pane, session, view)` with the view shaped as `panel_api::process::status` reads.
-    pub(crate) fn agent_status_views(&self) -> Vec<(String, String, Value)> {
-        let limits = self.report_limits();
-        let now = Instant::now();
-        // Ordered by agent name, as `agent.list` is, so two agents on one pane resolve the same
-        // way the panel row does (the later name wins).
-        let mut ordered: Vec<(String, (String, String, Value))> = self
-            .agents
-            .locked()
-            .values()
-            .filter_map(|ag| {
-                let report = match &ag.report {
-                    Some(r) => json!({"state": r.state, "stale": !r.is_fresh(now, limits),
-                        "wait": {"kind": r.wait.as_ref().map(|w| w.to_json(0)["kind"].clone())}}),
-                    None => Value::Null,
-                };
-                Some((
-                    ag.name.clone(),
-                    (ag.pane.clone()?, ag.session.clone(), report),
-                ))
-            })
-            .collect();
-        ordered.sort_by(|a, b| a.0.cmp(&b.0));
-        ordered
-            .into_iter()
-            .map(|(_, held)| held)
-            .map(|(pane, session, report)| {
-                let exited = self.session(&session).is_none_or(|s| s.has_exited());
-                let view = json!({"process": {"exited": exited}, "report": report});
-                (pane, session, view)
-            })
-            .collect()
-    }
-
-    pub(crate) fn agent_json_with_evidence(
-        &self,
-        name: &str,
-        with_text: bool,
-        expected: Option<&str>,
-    ) -> Result<(Value, StateEvidence), crate::proto::ErrorBody> {
-        self.agent_json_with_evidence_projection(name, with_text, expected, true)
-    }
-
-    pub(crate) fn agent_json_with_evidence_projection(
-        &self,
-        name: &str,
-        with_text: bool,
-        expected: Option<&str>,
-        include_places: bool,
-    ) -> Result<(Value, StateEvidence), crate::proto::ErrorBody> {
-        let AgentStateView {
-            state: st,
-            source: src,
-            text,
-            session: sid,
-            wait,
-            report_ended: ended,
-            exited,
-            lifecycle: (action_state, action_source),
-            rule,
-            evidence,
-            submission_settled,
-            ..
-        } = self.sample_agent_state(name, expected)?;
-        // Read the composer once for the draft and interrupted submission indicators.
-        let input = self.input_draft(name, &sid).ok();
-        let person_draft = input.as_ref().map(|(draft, text, unsent)| {
-            blocked_input::screen_draft_present(*draft, text, *unsent)
-        });
-        let a = self.agents.locked();
-        let ag = a
-            .get(name)
-            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
-        self.check_agent_session(name, &ag.session, Some(&sid))?;
-        if ag.discovered_pgid.is_some_and(|pgid| {
-            self.get(&sid)
-                .ok()
-                .is_none_or(|session| session.pids().1 != Some(pgid))
-        }) {
-            return Err(err("foreground_changed", "discovered foreground changed"));
-        }
-        evidence.check_agent(ag)?;
-        let mut v = if include_places {
-            self.agent_view_identity(ag)
-        } else {
-            self.agent_view_identity_for_list(ag)
-        };
-        v["person_draft"] = json!(person_draft);
-        v["state"] = json!(st);
-        v["source"] = json!(src);
-        if let Some(rule) = rule.filter(|_| !exited) {
-            v["detection"] = json!({"rule": rule, "inferred": true});
-        }
-        v["lifecycle_state"] = json!(action_state);
-        v["lifecycle_source"] = json!(action_source);
-        if action_state.to_string_lower() == "blocked" && !exited {
-            let mut prompt = crate::agents::blocked_prompt(&text, v["detection"]["rule"].as_str());
-            // The configured secrets are masked as well as the patterns the manifest knows.
-            if let Some(lines) = prompt["lines"].as_array_mut() {
-                for l in lines {
-                    if let Some(t) = l.as_str() {
-                        *l = json!(self.redact_text(t));
-                    }
-                }
-            }
-            v["blocked_prompt"] = prompt;
-        }
-        v["submission_settled"] = json!(submission_settled);
-        if !exited
-            && !submission_settled
-            && !matches!(st, State::Failed | State::Blocked)
-            && ag.submission_generation != 0
-            && !ag.turn_record.activity()
-            && ag
-                .reported_work
-                .is_some_and(|work| work.has_waited(START_WINDOW))
-            && input.as_ref().is_some_and(|(draft, _, unsent)| {
-                *draft == crate::agents::manifest::Draft::Present && !unsent
-            })
-        {
-            v["submission_input_pending"] = json!(true);
-        }
-        v["submission"] =
-            json!(
-                (ag.submission_generation != 0).then(|| crate::agent::Submission {
-                    session: sid.clone(),
-                    generation: ag.submission_generation,
-                })
-            );
-        if let Some(pn) = &ag.pane {
-            if let Some((ws, tab, tab_name, n)) = self.tab_of_pane_id(pn) {
-                v["workspace"] = json!(ws);
-                v["tab"] = json!({"id": tab, "name": tab_name, "panes": n});
-            }
-            v["pane_parent"] = json!(self.x_inner(|i| i.pane_parent.get(pn).cloned()));
-        }
-        v["wait"] = wait.clone().unwrap_or(Value::Null);
-        v["indicator"] = crate::activity::indicator_with_wait(
-            self,
-            st.to_string_lower(),
-            wait.as_ref().and_then(|w| w["kind"].as_str()),
-        );
-        v["muted"] = json!(self.alerts.locked().is_muted(&ag.name));
-        // Evidence behind the state, kept apart: a report that has aged out no longer decides
-        // the state (the screen does) but is shown as stale, and the process is judged separately.
-        // A pending approval or question stays fresh past the TTL (see `Report::is_fresh`).
-        v["report"] = match &ag.report {
-            Some(r) => {
-                json!({"state": r.state, "seq": r.seq, "id": r.id, "via": r.via, "age_secs": r.at.elapsed().as_secs(),
-                "stale": ended || !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": report_ttl().as_secs(),
-                "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))})
-            }
-            None => Value::Null,
-        };
-        // From the same snapshot as the state: a process that exits while this view is built
-        // shows on the next look, never as `exited` beside a state that predates the exit.
-        v["process"] = json!({ "exited": exited });
-        if with_text {
-            v["text"] = json!(text);
-        }
-        Ok((v, evidence))
-    }
-
-    /// The screen text of an `agent.get` view as a caller may see it (HNB-03): withheld for an
-    /// agent marked private (as `agent.read` refuses it), masked like every other read otherwise.
-    /// Internal sampling never goes through here, so state detection still sees the raw screen.
-    pub(crate) fn guard_screen_text(&self, name: &str, v: &mut Value) {
-        let Some(text) = v["text"].as_str().map(str::to_owned) else {
-            return;
-        };
-        let sid = self.agents.locked().get(name).map(|a| a.session.clone());
-        let private = sid.is_some_and(|sid| self.x_per(name, &sid, |per| per.private));
-        if private {
-            v.as_object_mut().map(|o| o.remove("text"));
-            v["text_withheld"] = json!("private");
-        } else {
-            v["text"] = json!(self.redact_text(&text));
-        }
-    }
-
     pub(crate) fn apply_agent_report(
         self: &Arc<Self>,
         p: Value,
-        occupant: Option<crate::pane_env::PaneReportOccupant<'_>>,
+        occupant: Option<crate::agents::transcript::outcome::PaneReportOccupant<'_>>,
     ) -> CallResult {
         let a: Rep = params(p)?;
         if self.is_acp(&a.agent) {
@@ -943,6 +925,12 @@ impl Runtime {
                 && (pane_token_session.as_deref() == Some(*session)
                     || crate::access::acts_for_person(&crate::access::current()))
         });
+        // Read hook ownership before locking the agent registry because the pane's kind may
+        // change between intake and commit.
+        let hook_kinds = occupant
+            .as_ref()
+            .and_then(|(_, _, _, identity)| identity.as_ref())
+            .map(|_| self.x_inner(|i| i.manifest.active.manifest.hook_profile_kinds()));
         let mut ag = self.agents.locked();
         let x = if let Some((pane, session, created, _)) = &occupant {
             // A pane report may have resolved its provisional label just before an explicit
@@ -976,6 +964,17 @@ impl Runtime {
             && (x.pane.as_deref() != Some(pane) || x.session != *session || x.created != *created)
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
+        }
+        if let Some((_, _, _, Some(identity))) = &occupant
+            && x.kind != identity.kind
+            && hook_kinds
+                .as_ref()
+                .is_some_and(|kinds| kinds.contains(&x.kind))
+        {
+            return Ok(json!({"applied":false,"ignored_reason":"hook_kind_mismatch"}));
+        }
+        if !self.outcome_is_current(x, occupant.as_ref()) {
+            return Ok(json!({"applied": false, "reason": "stale transcript outcome"}));
         }
         let correlated = submission.is_some();
         if let Some(submission) = &submission
@@ -1080,13 +1079,65 @@ impl Runtime {
         {
             return Ok(json!({"applied": false, "reason": "stale seq"}));
         }
-        // Only the unscoped control action can supply the identity. A pane report
-        // forwards state and can name a file but cannot choose the provider session.
+        // A direct control action can change the binding. An authenticated hook from this
+        // pane and kind can establish it once, and cannot replace a different session.
         if let Some(ps) = a.provider_session {
-            if x.provider_session.as_deref() != Some(&ps) {
-                x.transcript = None;
+            if !crate::access::acts_for_person(&crate::access::current()) {
+                return Err(err(
+                    "denied",
+                    "only control can bind a provider session directly",
+                ));
             }
-            x.provider_session = Some(ps);
+            if x.transcript_session() != Some(&ps) {
+                self.clear_hook_join(&x.name, &x.session);
+            }
+            x.bind_control_session(ps);
+        }
+        if let Some((_, _, _, Some(identity))) = occupant.as_ref()
+            && x.kind == identity.kind
+        {
+            let mut matches_control = true;
+            if own_pane && identity.malformed_session {
+                matches_control = false;
+                x.observed_provider_session = None;
+                x.transcript = None;
+                self.clear_hook_join(&x.name, &x.session);
+            } else if own_pane && let Some(reported) = &identity.session {
+                if let Some(control) = &x.provider_session {
+                    matches_control = reported == control;
+                    if matches_control {
+                        x.observed_provider_session.clone_from(&identity.session);
+                    } else {
+                        x.observed_provider_session = None;
+                        x.transcript = None;
+                        self.clear_hook_join(&x.name, &x.session);
+                    }
+                } else if x.observed_provider_session.as_deref() != Some(reported) {
+                    if x.observed_provider_session.is_some() {
+                        self.clear_hook_join(&x.name, &x.session);
+                    }
+                    x.transcript = None;
+                    x.observed_provider_session.clone_from(&identity.session);
+                }
+            }
+            if matches_control
+                && let Some(named) = &identity.transcript
+                && x.transcript_session().is_some_and(|id| {
+                    let own_session = own_pane && identity.session.as_deref() == Some(id);
+                    match identity.header_bound {
+                        // Some providers flush after reporting. Keep an initial candidate
+                        // for the on-demand header check, and keep a prior path if the new
+                        // header could not be checked.
+                        Some(verified) => own_session && (verified || x.transcript.is_none()),
+                        None => {
+                            (x.provider_session.is_some() || own_session)
+                                && crate::agents::transcript::belongs_to_session(named, id)
+                        }
+                    }
+                })
+            {
+                x.transcript = Some(named.clone());
+            }
         }
         // A pane's current occupant can report an initial reply before any managed
         // submission exists. Once a turn is submitted, only its stamp can publish a reply.
@@ -1119,14 +1170,6 @@ impl Runtime {
             work_screen,
             approval_screen,
         );
-        if let Some((_, _, _, Some(named))) = occupant
-            && x.kind == named.kind
-            && x.provider_session
-                .as_deref()
-                .is_some_and(|id| crate::agents::transcript::belongs_to_session(&named, id))
-        {
-            x.transcript = Some(named);
-        }
         if let Some(text) = &reply {
             crate::agents::integ::thread_push(self, x, "reported", "reply", text);
         }
@@ -1173,7 +1216,7 @@ impl Runtime {
 
     pub(crate) fn agent_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
-            "agent.start" => self.start_agent_pty(p, None),
+            "agent.start" => self.start_agent_pty(p, None, None),
             "agent.list" => {
                 let page: crate::paging::Page = params(p.clone())?;
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();

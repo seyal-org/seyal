@@ -1,0 +1,28 @@
+› 832shell-create
+
+
+    ▸ Running python3 832-change.py create repea
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Create one disposable fixture file
+
+  $ python3 832-change.py create
+  repeated-directory-name-for-wrapping/another
+  -long-directory-for-wrapping/price-calculati
+  on-fixture.py
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that
+     start with `python3 832-change.py create
+     repeated-directory-name-for-wrapping/
+     another-long-directory-for-wrapping/price-
+     calculation-fixture.py` (p)
+  3. No, and tell Codex what to do differently
+     (esc)
+
+  Press enter to confirm or esc to cancel

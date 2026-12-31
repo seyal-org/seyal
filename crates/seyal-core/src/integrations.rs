@@ -9,9 +9,11 @@ use std::{
 
 use crate::agents::mcp_registration::{
     NAME, current_launch_forms, list_registrations, mcp_binary, missing_registered_program,
-    names_entry, other_install_program,
+    names_entry, other_install_program, ownership::Receipt,
 };
-pub use crate::agents::mcp_registration::{Outcome, Removal, app_launch, unregister_in};
+pub use crate::agents::mcp_registration::{
+    Outcome, Removal, app_launch, manual_removal, unregister_in,
+};
 use crate::{agent_path, agents::manifest::Manifest, server};
 
 /// Instructions a client adds to the agent's context when it connects (MCP `instructions`), so
@@ -144,7 +146,7 @@ fn register_with(
     } else {
         vec![]
     };
-    cmd.extend(launch);
+    cmd.extend_from_slice(&launch);
     if dry_run {
         return (Outcome::Registered, cmd);
     }
@@ -152,6 +154,10 @@ fn register_with(
         return (Outcome::NotInstalled, vec![]);
     };
     let path = agent_path::child_path(command_path);
+    let receipt = match Receipt::open(km, &executable) {
+        Ok(receipt) => receipt,
+        Err(why) => return (Outcome::Failed(why.to_string()), cmd),
+    };
     let listed = match list_registrations(&executable, &km.mcp_list, path.as_deref()) {
         Ok(listed) => listed,
         Err(outcome) => return (outcome, vec![]),
@@ -177,6 +183,16 @@ fn register_with(
         }
         return (Outcome::AlreadyRegistered, vec![]);
     }
+    if let Some(receipt) = &receipt
+        && let Err(error) = receipt.clear()
+    {
+        return (
+            Outcome::Failed(format!(
+                "could not clear the MCP ownership receipt: {error}"
+            )),
+            cmd,
+        );
+    }
     let mut reg = agent_path::command(&executable, path.as_deref());
     reg.args(&cmd[1..]);
     match crate::childenv::run_output(reg, crate::childenv::LOCAL_TIMEOUT, 1 << 20) {
@@ -195,7 +211,26 @@ fn register_with(
             )),
             cmd,
         ),
-        Ok(o) if o.success() && o.complete => (Outcome::Registered, cmd),
+        Ok(o) if o.success() && o.complete => {
+            if let Some((receipt, source)) = receipt.as_ref().zip(km.mcp_ownership.as_ref()) {
+                let verification = list_registrations(&executable, &km.mcp_list, path.as_deref())
+                    .map_err(|outcome| format!("{outcome:?}"))
+                    .and_then(|listed| {
+                        receipt
+                            .record(source, &listed, &launch)
+                            .map_err(|e| e.to_string())
+                    });
+                if let Err(why) = verification {
+                    return (
+                        Outcome::Failed(format!(
+                            "{program} may have registered {NAME}; could not save its ownership receipt: {why}"
+                        )),
+                        cmd,
+                    );
+                }
+            }
+            (Outcome::Registered, cmd)
+        }
         Ok(o) => (
             Outcome::Failed(String::from_utf8_lossy(&o.stderr).trim().to_string()),
             cmd,

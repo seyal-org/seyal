@@ -1,0 +1,171 @@
+{
+  "action": "wait",
+  "outcome": "partial",
+  "recording": {
+    "seyal_commit": "c3ffd51f9a53461b144323cdbf4aae3714920472",
+    "model_exec_session": {
+      "outcome": "partial",
+      "reason": "The approval guard cleared while the approved command stayed active. The model tool result carried a running execution session ID. The idle pane and native /ps list gave no running-command indication, and the observed lifecycle hooks supplied none.",
+      "pty": {
+        "command": "/bin/sleep 40",
+        "before_slash_command": {
+          "state": "idle",
+          "lifecycle_state": "idle",
+          "lifecycle_source": "observed",
+          "approval_pending": false,
+          "wait": null
+        },
+        "command_alive_before_slash": true,
+        "slash_menu": [
+          "› /ps  list background terminals"
+        ],
+        "slash_result": [
+          {
+            "same_command_alive": true,
+            "screen": [
+              "• No background terminals running."
+            ]
+          },
+          {
+            "same_command_alive": true,
+            "screen": [
+              "• No background terminals running."
+            ]
+          },
+          {
+            "same_command_alive": true,
+            "screen": [
+              "• No background terminals running."
+            ]
+          }
+        ],
+        "tool_result": [
+          "Process running with session ID <exec-session>"
+        ],
+        "hooks": {
+          "PermissionRequest": {
+            "received": true,
+            "field_paths": [
+              "cwd",
+              "hook_event_name",
+              "model",
+              "permission_mode",
+              "session_id",
+              "tool_input.command",
+              "tool_input.description",
+              "tool_input.sandbox_permissions",
+              "tool_name",
+              "transcript_path",
+              "turn_id"
+            ],
+            "running_marker_fields": [],
+            "running_field_names": [
+              "session_id"
+            ]
+          },
+          "PostToolUse": {
+            "received": false
+          },
+          "Stop": {
+            "received": true,
+            "field_paths": [
+              "cwd",
+              "hook_event_name",
+              "last_assistant_message",
+              "model",
+              "permission_mode",
+              "session_id",
+              "stop_hook_active",
+              "transcript_path",
+              "turn_id"
+            ],
+            "running_marker_fields": [],
+            "running_field_names": [
+              "session_id"
+            ]
+          }
+        }
+      },
+      "default": {
+        "command": "/bin/sleep 40",
+        "before_slash_command": {
+          "state": "idle",
+          "lifecycle_state": "idle",
+          "lifecycle_source": "observed",
+          "approval_pending": false,
+          "wait": null
+        },
+        "command_alive_before_slash": true,
+        "slash_menu": [
+          "› /ps  list background terminals"
+        ],
+        "slash_result": [
+          {
+            "same_command_alive": true,
+            "screen": [
+              "• No background terminals running."
+            ]
+          },
+          {
+            "same_command_alive": true,
+            "screen": [
+              "• No background terminals running."
+            ]
+          },
+          {
+            "same_command_alive": true,
+            "screen": [
+              "• No background terminals running."
+            ]
+          }
+        ],
+        "tool_result": [
+          "Process running with session ID <exec-session>"
+        ],
+        "hooks": {
+          "PermissionRequest": {
+            "received": true,
+            "field_paths": [
+              "cwd",
+              "hook_event_name",
+              "model",
+              "permission_mode",
+              "session_id",
+              "tool_input.command",
+              "tool_input.description",
+              "tool_input.sandbox_permissions",
+              "tool_name",
+              "transcript_path",
+              "turn_id"
+            ],
+            "running_marker_fields": [],
+            "running_field_names": [
+              "session_id"
+            ]
+          },
+          "PostToolUse": {
+            "received": false
+          },
+          "Stop": {
+            "received": true,
+            "field_paths": [
+              "cwd",
+              "hook_event_name",
+              "last_assistant_message",
+              "model",
+              "permission_mode",
+              "session_id",
+              "stop_hook_active",
+              "transcript_path",
+              "turn_id"
+            ],
+            "running_marker_fields": [],
+            "running_field_names": [
+              "session_id"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

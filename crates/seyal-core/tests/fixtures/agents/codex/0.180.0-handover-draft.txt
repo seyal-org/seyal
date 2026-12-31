@@ -1,0 +1,24 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› say hi
+
+
+• Hello from the local stand-in model.
+
+  Worked for <1s • 11:44 PM
+
+
+
+
+
+
+
+
+
+› Unsent draft for evidence
+
+  stub-model default · ~/work · say hi
+                                                       ⚠ 1 warning · f2 to view
