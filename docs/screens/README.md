@@ -94,6 +94,10 @@ Scripts accept key steps written as chords (`"Cmd+Shift+]"`, `"Cmd+Alt+I"`), `En
 
 These are offscreen captures from the real renderer on Apple M5 Pro Metal. Full screen, file drops and the real key-event path are not captured; the key table and gesture rules are unit-tested.
 
+## Code review comments
+
+[`review/capture.sh`](review/capture.sh) scripts the file list, the drag, the comment box, the send sheet, the comment list and the wide view in dark and light on a synthetic repository and a synthetic agent, through the window's own keys, pointer and Core's `review.*` actions. The committed images are at scale 2 (`SEYAL_SHOT_SCALE=2`), software-rendered on Linux: file list ([dark](review/file-list-dark.png), [light](review/file-list-light.png)), open file ([dark](review/file-open-dark.png), [light](review/file-open-light.png)), drag selection ([dark](review/drag-dark.png), [light](review/drag-light.png)), comment box ([dark](review/composer-dark.png), [light](review/composer-light.png)), comments under their lines ([dark](review/comments-dark.png), [light](review/comments-light.png)), send sheet ([dark](review/send-sheet-dark.png), [light](review/send-sheet-light.png)), after the send, with the agent's fix ([dark](review/after-send-dark.png), [light](review/after-send-light.png)), comment list ([dark](review/comment-list-dark.png), [light](review/comment-list-light.png)), wide view comment box ([dark](review/wide-composer-dark.png), [light](review/wide-composer-light.png)), side by side ([dark](review/wide-side-by-side-dark.png), [light](review/wide-side-by-side-light.png)), list in a narrow window ([dark](review/narrow-list-dark.png), [light](review/narrow-list-light.png)), wide view in a narrow window ([dark](review/narrow-wide-dark.png), [light](review/narrow-wide-light.png)). Set `SEYAL_SHOT_OUT` to write them elsewhere. (**Not in release 0.0.1-beta.6**)
+
 ## Panels (captures in `panels/`, made by `panels/capture.sh`; behaviour in [../panels.md](../panels.md))
 
 | Feature | Capture |

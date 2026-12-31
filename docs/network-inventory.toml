@@ -56,10 +56,10 @@ id = "ssh"
 kind = "program"
 where = ["crates/seyal-core/src/remote.rs", "crates/seyal-core/src/remote/calls.rs", "crates/seyal-core/src/remote/conn.rs", "crates/seyal-core/src/remote/hosts.rs", "crates/seyal-core/src/remote/forwards.rs", "crates/seyal-core/src/remote/ssh.rs"]
 finds = ["spawn:ssh_program()", "spawn:ssh::program()", "spawn:program()"]
-purpose = "Your system ssh client, for saved hosts, remote commands and files, and port forwards"
+purpose = "Your system ssh client, for saved hosts, remote commands and files, and port forwards. Core also runs it unattended in the background (the `seyal-grant-end` thread) to end work a grant started on another machine when that grant is revoked or expires (`seyalctl token.revoke` over ssh)"
 trigger = "user action"
 default = "off"
-data_sent = "What you or an agent send to the host you named; Seyal adds nothing. A forward is a listener opened by ssh on this machine's loopback, on all interfaces only if `expose` is asked for (needs the approve permission)"
+data_sent = "What you or an agent send to the host you named; Seyal adds nothing. A forward is a listener opened by ssh on this machine's loopback, on all interfaces only if `expose` is asked for (needs the approve permission). The background grant-ending call sends only a `token.revoke` for the grant's id on that machine"
 data_kept = "Saved host entries, connection state and a record of remote actions (for an ssh line you typed in Quick Connect, only its destination, not the line), locally. With `connections.remember_typed` on, the hosts you typed (user, host, port, jump host, key and config file paths) in `typed-hosts.json`"
 turn_off = "Turn the Remote pack off (`packs.remote`), or do not connect"
 pack = "remote"
@@ -129,6 +129,20 @@ data_kept = "Bounded local activity, permission and run records under your histo
 turn_off = "Use the terminal driver or remove the adapter from the agent profile"
 pack = "core"
 
+# The scanner matches the names of configuration keys (`remote.<name>.push`); nothing is run.
+[[entry]]
+id = "git (config scan)"
+kind = "program"
+where = ["crates/seyal-core/src/gitsafe/scan.rs"]
+finds = ["git-net:fetch", "git-net:push"]
+purpose = "Read a repository's Git configuration and submodule list to find settings that would run a program"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing leaves the machine"
+data_kept = "Nothing"
+turn_off = "Always on, as part of reading a repository"
+pack = "core"
+
 # The scanner also matches the literal name of the adapter's reported push field.
 # That branch consumes a claim. Neither evidence path invokes a publishing command.
 [[entry]]
@@ -173,13 +187,13 @@ pack = "teamwork"
 [[entry]]
 id = "git (local reads)"
 kind = "program"
-where = ["crates/seyal-core/src/vcs.rs", "crates/seyal-core/src/work_api.rs", "crates/seyal-core/src/agents/mod.rs", "crates/seyal-core/src/agents/ship.rs", "crates/seyal-core/src/gitsafe.rs", "crates/seyal-core/src/gitsafe/runner.rs"]
+where = ["crates/seyal-core/src/vcs.rs", "crates/seyal-core/src/vcs/hunk.rs", "crates/seyal-core/src/work_api.rs", "crates/seyal-core/src/agents/mod.rs", "crates/seyal-core/src/agents/review.rs", "crates/seyal-core/src/agents/ship.rs", "crates/seyal-core/src/gitsafe.rs", "crates/seyal-core/src/gitsafe/runner.rs"]
 finds = ["spawn:git-Read", "spawn:git_bin()", "spawn:program", "spawn:\"sh\"", "git-net:fetch", "git-net:pull", "git-net:ls-remote"]
 purpose = "Read repository state (status, diff, worktrees, checkpoints). Remote-talking subcommands are forced to the plain transport with no lazy fetching, hooks or filters from the repository"
 trigger = "user action"
 default = "off"
 data_sent = "Nothing leaves the machine"
-data_kept = "Checkpoints and review records, locally"
+data_kept = "Checkpoints, review records and review comments with a short quote of the code, and one snapshot per checkout of the files as they were at the last review send, locally"
 turn_off = "Turn the Review pack off (`packs.review`)"
 pack = "review"
 

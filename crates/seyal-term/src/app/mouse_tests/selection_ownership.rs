@@ -1,10 +1,22 @@
 use super::*;
 
-#[test]
-fn a_reporting_drag_clears_the_same_panes_terminal_selection() {
+/// A window whose shell already has the size of its pane. The first frame resizes it, and lines
+/// cleared before that can come back above the text a test then points at.
+fn fitted_window() -> (App, String, String) {
     let mut app = window();
     let pane = app.views[0].pane.clone();
     let session = view(&app, &pane).session;
+    wait_for(&mut app, "the shell at the size of its pane", |a| {
+        let size = a.rt.screen(&session).map(|(s, _)| (s.cols, s.rows.len()));
+        let given = a.pane_sizes.get(&pane);
+        given.is_some_and(|(cols, rows)| size == Some((*cols, usize::from(*rows))))
+    });
+    (app, pane, session)
+}
+
+#[test]
+fn a_reporting_drag_clears_the_same_panes_terminal_selection() {
+    let (mut app, pane, session) = fitted_window();
     let mut clipboard = crate::clipboard::FakeClipboard {
         text: None,
         image: None,
@@ -52,9 +64,7 @@ fn a_reporting_drag_clears_the_same_panes_terminal_selection() {
 /// when the program has just let the mouse go. The drag selects then too.
 #[test]
 fn a_shift_drag_selects_when_there_is_nothing_to_extend() {
-    let mut app = window();
-    let pane = app.views[0].pane.clone();
-    let session = view(&app, &pane).session;
+    let (mut app, pane, session) = fitted_window();
     type_line(
         &mut app,
         "stty -echo; printf '\\033[2J\\033[Hselection-fixture\\r\\n'; cat",

@@ -363,6 +363,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
 /// agent the caller may already type into) or `task` (the caller's own jobs, schedules and claims).
 const LOW_SCOPE_REVIEWED: Reviewed = &[
     (
+        "input scope: only the agent in that session's pane, proven by the pane's own credential, and only the resolved mark of comments review.send gave it; it writes no text and cannot reopen",
+        &["review.fixed"],
+    ),
+    (
         "input scope: this one-use secret challenge is returned only to the directly launched process proven by the local socket peer and records no public state",
         &["agent.screen_reply_challenge"],
     ),
@@ -755,18 +759,23 @@ const SITES: &[Site] = &[
         complete: Some(&[
             "capture.start",
             "copymode.enter",
+            "pane.attach",
             "pane.close",
             "pane.detach",
             "pane.reopen",
+            "pane.split",
             "pane.terminate",
             "session.close",
             "session.list",
             "session.resume",
             "session.screen",
             "session.send_text",
+            "session.type_text",
             "session.wait",
             "settings.set",
+            "tab.close",
             "tape.record_start",
+            "tape.record_stop",
             "token.issue",
             "token.list",
             "workspace.close",

@@ -38,3 +38,5 @@ Seyal announces a plugin's life on the event stream (and to other plugins' hooks
 ### Plugin panes and focus
 
 Opening a plugin's pane (`plugin.pane`) never moves your focus or switches your tab: if you are typing in a pane, you keep typing there. The plugin pane is open beside it; focus it yourself when you want it. Keys typed into the plugin pane go only to the plugin, never to the pane that opened it.
+
+**Unreleased.** If `plugin.cleanup` or `plugin.unlink` with `purge_state` reports that a plugin pane still uses its files, end that pane's session and retry the cleanup.

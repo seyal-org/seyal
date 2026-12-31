@@ -383,6 +383,106 @@ fn closing_a_workspace_with_kept_closed_sessions_prunes_the_last_metadata_refere
 }
 
 #[test]
+fn an_engine_panic_does_not_auto_close_a_still_running_login_shell() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"mux.close_on_exit","value":"always"}),
+    )
+    .unwrap();
+    let created = rt.call("pane.new", json!({})).unwrap();
+    let session = created["session"].as_str().unwrap().to_string();
+    let pane = created["pane"].as_str().unwrap().to_string();
+    let s = rt.session(&session).expect("live session");
+    // Simulate an engine-thread panic (SYS-05): the session reads as exited with code 0, yet the
+    // child shell is still running.
+    s.inject_engine_fault("engine panicked in test");
+    assert!(s.has_exited());
+    assert_eq!(s.exit_info(), Some((0, None)), "clean-looking exit 0");
+    // The auto-close sweep (even in `always`) must leave the pane: closing it would kill the live
+    // shell and drop the fault record.
+    let snapshot: Vec<(String, std::sync::Arc<crate::session::Session>)> = rt
+        .sessions
+        .locked()
+        .iter()
+        .map(|(k, v)| (k.clone(), std::sync::Arc::clone(v)))
+        .collect();
+    rt.close_exited_panes(&snapshot, &mut std::collections::HashSet::new());
+    assert!(
+        rt.model.locked().panes.iter().any(|p| p.id == pane),
+        "the panicked shell's pane must stay open"
+    );
+    assert!(
+        rt.session(&session).is_some(),
+        "the session is kept so the fault stays recorded"
+    );
+    assert_eq!(
+        rt.session(&session).unwrap().engine_fault().as_deref(),
+        Some("engine panicked in test")
+    );
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
+fn attaching_a_closed_pane_session_forgets_its_undo_entry() {
+    let rt = Runtime::new();
+    let a = rt
+        .call("pane.new", json!({"argv":["/bin/sh", "-c", "sleep 30"]}))
+        .unwrap();
+    let a_pane = a["pane"].as_str().unwrap().to_string();
+    let a_session = a["session"].as_str().unwrap().to_string();
+    // A second pane so closing the first leaves the tab non-empty (the session is then kept under
+    // an undo entry rather than ended).
+    let b = rt
+        .call("pane.split", json!({"pane": &a_pane, "dir":"right"}))
+        .unwrap();
+    let b_pane = b["pane"].as_str().unwrap().to_string();
+    rt.call("pane.close", json!({"pane": &a_pane, "confirm": true}))
+        .unwrap();
+    assert!(
+        rt.undo_closed
+            .locked()
+            .iter()
+            .any(|c| c.pane.session == a_session),
+        "pane.close keeps the session under an undo entry"
+    );
+    assert!(rt.session(&a_session).is_some());
+    let mut already_expired = rt.undo_closed.locked().back().unwrap().clone();
+    already_expired.expires = Instant::now();
+    // Bring the still-alive session back into a new pane.
+    rt.call(
+        "pane.attach",
+        json!({"session": &a_session, "pane": &b_pane, "dir":"down"}),
+    )
+    .unwrap();
+    // The undo entry must be gone, so its timer cannot reclaim the now-visible session.
+    assert!(
+        !rt.undo_closed
+            .locked()
+            .iter()
+            .any(|c| c.pane.session == a_session),
+        "attach must forget the undo entry for the re-attached session"
+    );
+    // The expiry sweep may already have taken custody of the entry before attachment.
+    // Exercise its final decision even though attach cleared the real undo list.
+    rt.undo_closed.locked().push_back(already_expired);
+    rt.expire_closed();
+    assert!(
+        rt.session(&a_session).is_some(),
+        "the re-attached session survives undo expiry"
+    );
+    assert!(
+        rt.model
+            .locked()
+            .panes
+            .iter()
+            .any(|p| p.session == a_session),
+        "its pane is still present"
+    );
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
 fn full_legacy_token_store_does_not_block_cold_restore_or_explicit_reissue() {
     let dir = crate::test_support::unique_dir("full-legacy-cold-restore");
     let rt = Runtime::with_state(Some(dir.join("layout.json")));
@@ -611,6 +711,95 @@ fn the_default_cursor_never_overrides_a_shape_the_program_chose_first() {
     let _ = rt.shutdown(Duration::from_secs(1));
 }
 
+#[test]
+fn send_text_surfaces_a_full_input_queue_instead_of_dropping_it() {
+    // SYS-02: when the program is not reading, typed input is refused with `busy` so the caller
+    // knows it was not delivered, rather than the queue dropping it and the action reporting ok.
+    let rt = Runtime::new();
+    let gate = crate::test_support::unique_dir("pty-accepted-input").join("count");
+    let script = r#"
+        stty raw -echo
+        printf 'PTY_READY\n'
+        while [ ! -f "$1" ]; do sleep 0.02; done
+        IFS= read -r expected < "$1"
+        count=$(dd bs=1 count="$expected" 2>/dev/null | wc -c | tr -d ' ')
+        printf 'PTY_RECEIVED:%s\n' "$count"
+        exec sleep 30
+    "#;
+    let made = rt
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", script, "pty-accepted-input", gate]}),
+        )
+        .unwrap();
+    let sid = made["session"].as_str().unwrap().to_string();
+    let wait_for = |marker: &str| {
+        let waited = rt
+            .call(
+                "session.wait",
+                json!({"session": sid, "contains": marker, "timeout_ms": 30000}),
+            )
+            .unwrap();
+        assert_eq!(waited["matched"], true, "no {marker}: {}", waited["text"]);
+    };
+    wait_for("PTY_READY");
+    let big = "x".repeat(8192);
+    let limit = crate::pty_input::INPUT_QUEUE * 2;
+    let mut accepted = 0;
+    for _ in 0..limit {
+        match rt.call("session.send_text", json!({"session": sid, "text": big})) {
+            Ok(_) => accepted += 1,
+            Err(e) => {
+                assert_eq!(
+                    e.code, "busy",
+                    "unexpected error: {} / {}",
+                    e.code, e.message
+                );
+                break;
+            }
+        }
+    }
+    assert!(
+        accepted > 0 && accepted < limit,
+        "accepted {accepted} chunks"
+    );
+    rt.call("tape.record_start", json!({"session": sid}))
+        .unwrap();
+    let raw = rt
+        .call("session.send_text", json!({"session": sid, "text": "raw"}))
+        .unwrap_err();
+    assert_eq!(raw.code, "busy");
+    let rejected = rt
+        .call(
+            "session.type_text",
+            json!({"session": sid, "text": "draft"}),
+        )
+        .unwrap_err();
+    assert_eq!(rejected.code, "busy");
+    let tape = rt
+        .call("tape.record_stop", json!({"session": sid}))
+        .unwrap();
+    assert_eq!(tape["steps"], 0, "{tape}");
+    let session = rt.session(&sid).unwrap();
+    assert!(!session.person_unsent(), "rejected text left a draft");
+    assert!(
+        session.human_idle().is_none(),
+        "rejected text marked human input"
+    );
+    let expected = accepted * big.len();
+    crate::private::write(&gate, format!("{expected}\n").as_bytes()).unwrap();
+    wait_for(&format!("PTY_RECEIVED:{expected}"));
+    assert_eq!(session.input_dropped(), 0);
+    rt.call(
+        "session.type_text",
+        json!({"session": sid, "text": "draft"}),
+    )
+    .unwrap();
+    assert!(session.person_unsent());
+    assert!(session.human_idle().is_some());
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
 /// Closes the session a start publishes at the first moment anything else could: right after the
 /// publication lets go of its locks, before the action that started it goes on. Returns the id
 /// and whether a pane showed it by then.
@@ -741,4 +930,94 @@ fn a_start_whose_pane_is_refused_publishes_no_session_and_ends_its_program() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
+fn a_closed_tab_comes_back_whole_with_the_pane_reopen_action() {
+    let rt = Runtime::new();
+    let first = rt
+        .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": "w1", "name": "gone", "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap();
+    let tab_id = tab["tab"].as_str().unwrap().to_string();
+    let session = tab["session"].as_str().unwrap().to_string();
+    let pane = tab["pane"].as_str().unwrap().to_string();
+    let tabs = |rt: &Runtime| {
+        rt.model
+            .locked()
+            .workspaces
+            .iter()
+            .flat_map(|w| w.tabs.iter().map(|t| t.id.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert!(tabs(&rt).contains(&tab_id));
+
+    rt.call("tab.close", json!({"tab": tab_id, "confirm": true}))
+        .unwrap();
+    assert!(!tabs(&rt).contains(&tab_id));
+    assert!(
+        rt.session(&session).is_some(),
+        "the closed tab's shell is kept for the undo window"
+    );
+
+    let back = rt.call("pane.reopen", json!({})).unwrap();
+    assert_eq!(back["tab"], tab_id.as_str());
+    assert!(tabs(&rt).contains(&tab_id));
+    assert!(rt.model.locked().panes.iter().any(|p| p.id == pane));
+    assert!(rt.undo_closed.locked().is_empty());
+    assert!(rt.session(first["session"].as_str().unwrap()).is_some());
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn a_closed_tab_ends_when_the_undo_window_is_off() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key": "mux.undo_close_secs", "value": 0}),
+    )
+    .unwrap();
+    rt.call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": "w1", "name": "gone", "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap();
+    let session = tab["session"].as_str().unwrap().to_string();
+    rt.call("tab.close", json!({"tab": tab["tab"], "confirm": true}))
+        .unwrap();
+    assert!(rt.undo_closed.locked().is_empty());
+    assert!(rt.call("pane.reopen", json!({})).is_err());
+    assert!(!rt.sessions.locked().contains_key(&session));
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn closing_the_only_pane_of_a_tab_and_the_emptied_tab_can_be_reopened() {
+    let rt = Runtime::new();
+    rt.call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": "w1", "name": "solo", "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap();
+    rt.call("pane.close", json!({"pane": tab["pane"], "confirm": true}))
+        .unwrap();
+    // The window removes a tab that closing left empty.
+    rt.call("tab.close", json!({"tab": tab["tab"], "confirm": true}))
+        .unwrap();
+    let back = rt.call("pane.reopen", json!({})).unwrap();
+    assert_eq!(back["pane"], tab["pane"]);
+    assert_eq!(back["tab"], tab["tab"]);
+    assert!(rt.model.locked().panes.iter().any(|p| p.id == tab["pane"]));
+    let _ = rt.shutdown(Duration::from_secs(5));
 }

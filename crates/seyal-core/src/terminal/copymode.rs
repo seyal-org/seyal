@@ -15,8 +15,83 @@ pub(crate) enum Sel {
 pub(crate) struct CopyMode {
     pub row: usize,
     pub col: usize,
+    /// Where the anchor shows in the current view (clamped to its edge when scrolled away).
     pub anchor: Option<(usize, usize)>,
+    /// Where the anchor really is: `anchor` is derived from it for every call.
+    pub held: Option<Held>,
     pub sel: Sel,
+}
+
+/// A selection anchor on a piece of text: a line counted from the oldest line kept, not a place
+/// in the view, so scrolling and new output leave it where it was set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub line: u64,
+    pub col: usize,
+    /// Set on the full-screen (alternate) screen; it means nothing on the other one.
+    pub alt: bool,
+    /// The anchored line's text, and the one above it: how the line is found again once old
+    /// lines were dropped from the scrollback or rows re-wrapped.
+    pub text: String,
+    pub above: Option<String>,
+}
+
+/// One row of the grid as a line of text.
+pub(crate) fn row_text(row: &[String]) -> String {
+    row.concat().trim_end().to_string()
+}
+
+impl Held {
+    /// The anchor at view cell (`row`, `col`), with `top` the line shown first.
+    pub(crate) fn at(g: &[Vec<String>], top: u64, row: usize, col: usize, alt: bool) -> Held {
+        let line = |r: usize| g.get(r).map(|l| row_text(l));
+        Held {
+            line: top + row as u64,
+            col,
+            alt,
+            text: line(row).unwrap_or_default(),
+            above: row.checked_sub(1).and_then(line),
+        }
+    }
+
+    /// The view cell standing for this anchor in a `rows` x `cols` view starting at line `top`.
+    /// Outside the view it is the nearest edge: the lines shown between it and the cursor are
+    /// wholly selected (a block selection keeps its column).
+    pub(crate) fn project(
+        &self,
+        top: u64,
+        rows: usize,
+        cols: usize,
+        block: bool,
+    ) -> (usize, usize) {
+        let (last_row, last_col) = (rows.saturating_sub(1), cols.saturating_sub(1));
+        let col = self.col.min(last_col);
+        match self.line.checked_sub(top) {
+            None => (0, if block { col } else { 0 }),
+            Some(r) if r > last_row as u64 => (last_row, if block { col } else { last_col }),
+            Some(r) => (r as usize, col),
+        }
+    }
+
+    /// Where the anchored text is now among `lines`, the first of which is line `start`: at the
+    /// same place, else the nearest one before it (dropped history moves lines up), else after.
+    /// The line above must match too.
+    pub(crate) fn find(&self, lines: &[&str], start: u64) -> Option<u64> {
+        let hit = |i: usize| {
+            lines.get(i).is_some_and(|l| l.trim_end() == self.text)
+                && self.above.as_ref().is_none_or(|a| {
+                    i.checked_sub(1)
+                        .is_none_or(|j| lines[j].trim_end() == a.as_str())
+                })
+        };
+        let here = usize::try_from(self.line.saturating_sub(start)).unwrap_or(usize::MAX);
+        let before = (0..lines.len().min(here.saturating_add(1))).rev();
+        let after = here.saturating_add(1)..lines.len();
+        before
+            .chain(after)
+            .find(|&i| hit(i))
+            .map(|i| start + i as u64)
+    }
 }
 
 /// The screen as columns of text: blank cells are " ", wide-glyph spacers are "".
@@ -70,6 +145,7 @@ impl CopyMode {
             row,
             col,
             anchor: None,
+            held: None,
             sel: Sel::Char,
         }
     }
@@ -205,13 +281,6 @@ impl CopyMode {
         self.row = self.row.min(g.len().saturating_sub(1));
         if self.anchor.is_some_and(|(r, _)| r >= g.len()) {
             self.anchor = None;
-        }
-    }
-
-    pub(crate) fn swap_ends(&mut self) {
-        if let Some(a) = self.anchor {
-            self.anchor = Some((self.row, self.col));
-            (self.row, self.col) = a;
         }
     }
 
@@ -363,6 +432,39 @@ mod tests {
     }
 
     #[test]
+    fn a_held_anchor_is_clamped_only_for_the_view() {
+        let gr = g(&["one", "two", "three"]);
+        let held = Held::at(&gr, 10, 1, 2, false);
+        assert_eq!((held.line, held.text.as_str()), (11, "two"));
+        assert_eq!(held.above.as_deref(), Some("one"));
+        assert_eq!(held.project(10, 3, 5, false), (1, 2));
+        assert_eq!(held.project(9, 3, 5, false), (2, 2));
+        // Scrolled away: the nearest edge, the whole of the lines shown; a block keeps its column.
+        assert_eq!(held.project(20, 3, 5, false), (0, 0));
+        assert_eq!(held.project(20, 3, 5, true), (0, 2));
+        assert_eq!(held.project(0, 3, 5, false), (2, 4));
+        assert_eq!(held.project(0, 3, 5, true), (2, 2));
+        // And back: nothing was lost.
+        assert_eq!(held.project(10, 3, 5, false), (1, 2));
+    }
+
+    #[test]
+    fn a_held_anchor_is_found_again_by_its_text() {
+        let held = Held {
+            line: 5,
+            col: 0,
+            alt: false,
+            text: "b".into(),
+            above: Some("a".into()),
+        };
+        // Older lines dropped: it moved up, and a lookalike without the line above is passed by.
+        assert_eq!(held.find(&["a", "b", "x", "b", "y"], 2), Some(3));
+        assert_eq!(held.find(&["x", "y", "z", "w", "v", "a", "b"], 0), Some(6));
+        assert_eq!(held.find(&["x", "b"], 0), None);
+        assert_eq!(held.find(&[], 0), None);
+    }
+
+    #[test]
     fn selections_swap_search_and_yank() {
         let gr = g(&["alpha beta", "gamma delta", "eps"]);
         let mut m = CopyMode::new(0, 6);
@@ -374,8 +476,7 @@ mod tests {
         assert_eq!(m.text(&gr, false), "alpha beta\ngamma delta");
         m.sel = Sel::Rect;
         assert_eq!(m.text(&gr, false), "a b\na d");
-        m.swap_ends();
-        assert_eq!((m.row, m.col), (0, 6));
+        (m.row, m.col) = (0, 6);
         m.anchor = None;
         assert_eq!(m.text(&gr, true), "beta");
         assert!(m.search(&gr, "delta", false));

@@ -9,7 +9,10 @@ window side; both have tests).
 |---|---|---|
 | Sidebar: with tabs placed in the sidebar, the default view lists the active workspace’s tabs. Expand any multi-pane tab to see its panes. Click **+** in the header to open a new tab. | `layout.get`, `panel.state`, `tab.create`, `tab.activate`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
 | Host chip in the sidebar footer (a tile on the rail): names this Mac or the focused pane's location and opens the Connections view. ⇧⌘K opens Quick Connect. The right panel is unchanged (Changes, Files, Activity). A pane's own host chip opens a short menu for a saved or typed host, and a saved-host pane whose ssh failed shows a card under its output. Opening either surface contacts no machine. | `connections.show`, `host.list`, `host.typed_list`, `remote.open_session`, `remote.open_typed`, `remote.reopen_session`, `kube.contexts`, `kube.open_pane`, `panel.state` | ⌘⇧K Quick Connect, ⌘⌥⇧K Connections / Ctrl+Shift+K, Ctrl+Alt+Shift+K |
-| Right panel, Changes: status letters (A M D R), the selected file's diff (bounded, printable text only, added/removed lines tinted); Enter or a second click opens the diff in a **new pane** that pages it (`q` closes it) | `changes.get`, `diff.view` | ⌘⇧G / Ctrl+Shift+G |
+| Right panel, Changes: one thing at a time. Several changed files list under folder headings with +/− line counts (none when the diff is cut or the file is binary) and comment counts; a file fills the panel with ‹ All files, previous/next, Expand and its folder, and is kept by path across refreshes; a single changed file opens directly. Diff text is bounded, printable only, added/removed tinted. **O** opens the diff in a **new pane** that pages it (`q` closes it); Enter opens the file in the panel (in release 0.0.1-beta.6, Enter or a second click opens the pane; **the split view is not in release 0.0.1-beta.6**). A retained run's and an agent's repositories keep their list over diff. | `changes.get`, `diff.view` | ⌘⇧G / Ctrl+Shift+G; Enter, [ ], O, Esc |
+| Changes, review comments: drag over diff lines (from a line number, the `+` or the code; Esc cancels), or click a `+` or number for one line; a box opens under the lines (Cmd/Ctrl+Enter adds, Esc keeps a draft per checkout, Cancel drops it). Comments show in full under their lines with a chip only when the code moved or changed, it was sent or it was fixed; Edit / Resolve / Delete on hover, selection or keyboard. Footer: the count (opens all comments across files; a click goes there) and **Send N…**, a sheet with agent, message, Cancel, Send; the agent is preselected only when it is the run last sent to (and it can take them) or the only agent still running in the checkout (by Core's home repository, else its folder); never while the last one waits for an approval. One send per checkout is in flight and the buttons say Sending…; after a failed send nothing is sent again until the comments were read anew, and a send never repeats a comment already typed (`unsent_only`). A request card that has not taken the keys leaves the panel in use around it. A file whose name cannot be given back to Core shows escaped and is read only: no comment, undo or pane. The box and the sheet own keys, paste, IME and pointer while focused. No timers or animation. Not offered in an agent's repositories view; a retained run's recorded diff takes no new comments. (**Not in release 0.0.1-beta.6**) | `review.comment`, `review.list`, `review.edit`, `review.resolve`, `review.delete`, `review.send`, `agent.list` | M, then L / S (**Not in release 0.0.1-beta.6**) |
+| Changes, review round 2: **All changes** / **New since I sent** once something was sent; **⤢** in an open file's head; block headings read as lines and function ("Lines 8–12 · fn mean"), with **Undo change** on a hovered or cursor heading of a modified file, asked first; an Undo in the footer after an undo. (**Not in release 0.0.1-beta.6**) | `changes.get` (`begin`), `review.list` (`since`), `changes.revert_hunk` | W, R, Z in the line cursor (**Not in release 0.0.1-beta.6**) |
+| Review view: over the panes and the right panel, right of the sidebar; file list, unified or side-by-side diff (side by side from 760 pt of diff width), the same comment cards, comment box and send sheet. It takes the keyboard, paste and composed text whole and never changes a pane's size. Comments on no line of the diff are grouped at the top. No syntax highlighting; long lines are cut. No timers or animation. (**Not in release 0.0.1-beta.6**) | as above, plus `review.*`, `agent.list` | palette **Review Changes** / **Send Review Comments** (**Not in release 0.0.1-beta.6**) |
 | Right panel, Activity: agents and background work across the runtime, including jobs without a pane. Click a row or press Enter to jump when it has a pane location. | `agent.list`, `panel.state`, `pane.reveal` | ⌘⌥0 / Ctrl+Alt+0 |
 | Right panel, Files: the pane's folder; Enter opens a folder or **types the file's quoted name** into the terminal (never runs it); Backspace/← goes up | `files.list`, `session.insert_path` | ⌘⇧O / Ctrl+Shift+O |
 | Show or hide panels | `panel.toggle {panel: sidebar\|right\|changes\|files\|activity\|compact, on?}`. The `ui.right_panel_width` setting sets the right panel width. | the keys above; the top-bar buttons; × in the panel |
@@ -20,7 +23,7 @@ window side; both have tests).
   workspaces themselves are in the title-bar dropdown (right-click a workspace there to rename it, change
   its colour, close it, copy its ID or reveal its folder). Each tab row has a process tile, the tab name,
   `path · program` (the tilde path, its start elided so the folder stays visible) and, for a verified
-  agent state, a chip with the state in words. The active tab is the raised lens. A tab with more than
+  agent state, a status badge. Hover a tab to read its panes’ states. The active tab is the raised lens. A tab with more than
   one pane shows a disclosure chevron and its panes nested below it as small rows, the focused pane
   carrying the lens (`ui.sidebar_mode = panes`; `tabs` lists only tabs); a tab with one pane has no
   chevron and no rows. With `ui.sidebar_mode = workspaces` (Settings: **Workspaces & tabs**) the header
@@ -60,7 +63,7 @@ window side; both have tests).
   never other empty ones, and never the last workspace. Other unrestricted callers (CLI, MCP) get the
   same behaviour by passing the parameter; callers limited to panes or sessions, and pane tokens,
   may not pass it (denied); without it an empty tab stays. A workspace closed this
-  way cannot be reopened: the toast says so and `pane.reopen` does not bring it back. Closing the
+  way cannot be reopened (a closed tab can): the toast says so and `pane.reopen` does not bring it back. Closing the
   last pane anywhere closes the window. `tab.close` keeps following `mux.last_tab_behavior`.
 - **Sidebar depth and placement.** Press Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and search for
   **Sidebar: Tabs Only** or **Sidebar: Tabs and Panes**, and **Tabs: In the Sidebar** or **Tabs: In the
@@ -68,7 +71,7 @@ window side; both have tests).
   workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
   hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar.
 - **Agents.** The visible sidebar lists every agent in every workspace and tab (up to `activity.max_items`, 100 by default, needing-you first),
-  including agents started by another agent and agents Seyal only observes, in any state. An agent row shows its task name with a state icon, then its agent kind, workspace, branch and folder when known. Hover the row for the full title, state in words, agent identity, workspace, tab, pane, and working location, plus available program, branch, subagent and reported details. The icon animates during work or a background wait. Other states animate briefly when they appear or change, and reduced motion keeps the icons still. Click the row to open its workspace, tab and pane. Tab rows in the sidebar show the tab's state in words on their first line, then program, branch and last folder. The rail and title-bar tabs show the state as a dot and include its wording in the accessible name. Accessible names distinguish "Approval" from "Needs input", and background waits include the count when known. A row is
+  including agents started by another agent and agents Seyal only observes, in any state. An agent row shows its task name followed by its agent kind, workspace, branch and folder when known. Hover the row for the full title, state in words, agent identity, workspace, tab, pane, and working location, plus available program, branch, subagent and reported details. Click the row to open its workspace, tab and pane. The agent in the focused pane sits in the same raised card as the active tab, in the list and on the rail; when several agents share the pane, only the one the pane row names is raised (by name, falling back to the pane when it names none or an unlisted one). Tab rows in the sidebar show the tab's state in words at the right end of their first line, then program, branch and last folder; the word stays in the accessible name. An agent's own spinner mark at the start of its terminal title (such as `◐` or `✳`) is not shown. The rail and title-bar tabs show the state as a dot and include its wording in the accessible name. Accessible names distinguish "Approval" from "Needs input", and background waits include the count when known. A row is
   named by the agent's own name, else the title of its pane. An agent that another agent started
   is indented under it (by the real parent link, never by name) and stays a row of its own.
   Subagents reported through an agent's hooks appear as a count on that agent's row.
@@ -76,8 +79,8 @@ window side; both have tests).
   to fold it and drag the divider above the open section to resize it. Seyal remembers the height
   (`ui.agents_height`) and folded state. With `ui.tabs = titlebar`, the section fills the sidebar.
   On the rail, agents are small tiles and **+N** counts agents that do not fit.
-  **View activity** in the expanded section opens the right-side **Activity** panel through
-  `panel.toggle` with `panel: "activity", on: true`. Its **Processes & jobs** section lists running
+  Open the right-side **Activity** panel with Cmd+Option+0 on macOS or Ctrl+Alt+0 on Linux.
+  Its **Processes & jobs** section lists running
   terminal work and managed jobs. It shows the agent's name for processes Core attributes to an
   agent and can jump to the associated pane. The Activity shortcut also works with the sidebar
   collapsed or hidden.
@@ -154,7 +157,10 @@ window side; both have tests).
   keyboard back to the terminal. Rows have accessible names ("Modified src/main.rs", "Panes: seyal, branch
   main, agent claude working, observed").
 - **Folders you may browse.** `files.*` only reads inside the roots set with `files.roots` (empty by
-  default). A folder outside them shows "not allowed for browsing"; Enter adds exactly that folder.
+  default). Opening the Files panel on a pane that runs on this machine, whose folder the process
+  table vouches for, adds that pane's own folder (and its repository); a folder reported only by the
+  shell (OSC 7), or one that belongs to a pane on another machine, is never added on its own. A
+  folder outside the roots shows "not allowed for browsing"; Enter adds exactly that folder.
 - **Cost.** Everything is read when something changes (focus, layout, agent state) and otherwise every
   3 s while the panels are on screen and the window is focused (10 s while the right panel is hidden).
   Changes are read off the UI thread, and only when the focused terminal printed something since the last

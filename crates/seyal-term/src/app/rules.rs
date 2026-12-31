@@ -1,7 +1,7 @@
 //! Rules every surface of the window keeps about keys and launches. One statement of each, here.
 //!
 //! - **A repeat of a held key** never starts, saves, removes, opens or confirms anything. It may
-//!   move, scroll and edit text: [`repeats`].
+//!   move, scroll and edit text: [`repeats`], and [`repeats_in_text`] where an editor has them.
 //! - **A key acts only on what the person has had time to see.** A card, row or button that
 //!   appeared or changed by itself waits [`SETTLED`]: [`Moved`] for a lit row or button of a
 //!   surface that is up, [`Drawn`] with [`seen_long_enough`] for a surface that appeared.
@@ -18,6 +18,8 @@ use std::{
 use serde_json::{Value, json};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
+use super::text_edit::{EditCommand, Platform, edit_command};
+
 /// How long what appeared by itself is shown, with nothing typed, before a key acts on it.
 pub(crate) const SETTLED: Duration = Duration::from_millis(500);
 
@@ -30,6 +32,31 @@ pub(crate) fn repeats(key: &Key, modifiers: ModifiersState) -> bool {
             c.as_str() != " " && !(modifiers.super_key() || modifiers.control_key())
         }
         _ => true,
+    }
+}
+
+/// [`repeats`] where a text editor has the keys: it also takes Space, Return where it breaks a
+/// line, and undo and redo. A held chord never sends, copies, cuts or pastes.
+pub(crate) fn repeats_in_text(
+    key: &Key,
+    modifiers: ModifiersState,
+    multiline: bool,
+    platform: Platform,
+) -> bool {
+    use EditCommand as C;
+    if let Some(command) = edit_command(key, modifiers, multiline, platform) {
+        return matches!(
+            command,
+            C::Move(_) | C::Extend(_) | C::Delete(_) | C::Undo | C::Redo
+        );
+    }
+    let chord = modifiers.super_key() || modifiers.control_key();
+    match key {
+        Key::Named(NamedKey::Enter) => multiline && !chord && !modifiers.alt_key(),
+        Key::Named(NamedKey::Space) => !chord,
+        // AltGr arrives as Control with Alt on some systems and types a character.
+        Key::Character(_) => !chord || (modifiers.control_key() && modifiers.alt_key()),
+        _ => repeats(key, modifiers),
     }
 }
 

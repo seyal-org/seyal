@@ -72,6 +72,35 @@ impl Runtime {
         d
     }
 
+    /// The pane of the agent leading others in `tab`: one with a child there and no parent there.
+    pub(crate) fn lead_pane(&self, tab: &str) -> Option<String> {
+        let panes: Vec<(String, String)> = {
+            let m = self.model.locked();
+            let mut ids = Vec::new();
+            m.tab_ref(tab).ok()?.root.as_ref()?.panes(&mut ids);
+            ids.into_iter()
+                .filter_map(|id| {
+                    let session = m.panes.iter().find(|p| p.id == id)?.session.clone();
+                    Some((id, session))
+                })
+                .collect()
+        };
+        let agents = self.agents.locked();
+        let here: Vec<_> = panes
+            .iter()
+            .filter_map(|(pane, session)| {
+                let (name, a) = agents.iter().find(|(_, a)| a.session == *session)?;
+                Some((pane, name, a.parent.as_deref()))
+            })
+            .collect();
+        let among = |who: &str| here.iter().any(|(_, name, _)| *name == who);
+        here.iter()
+            .find(|(_, name, parent)| {
+                !parent.is_some_and(among) && here.iter().any(|(_, _, p)| *p == Some(name.as_str()))
+            })
+            .map(|(pane, _, _)| (*pane).clone())
+    }
+
     /// Refuses a new child under `parent` past the depth or fan-out limit.
     pub(super) fn check_spawn_limits(&self, parent: &str) -> Result<(), crate::proto::ErrorBody> {
         if self.depth_of(parent) + 1 > MAX_DEPTH {

@@ -48,12 +48,13 @@ impl Session {
     /// threads are joined when the last reference is dropped.
     /// SIGHUP to the child without waiting for it (CNC-03); `terminate` follows for survivors.
     pub(crate) fn hangup(&self) {
-        if let Some(pid) = self
-            .child
-            .locked()
-            .process_id()
-            .and_then(|pid| i32::try_from(pid).ok())
-        {
+        // Check and signal under the one child mutex: a child already reaped must not be
+        // signalled, because its pid may have been given to another process.
+        let mut child = self.child.locked();
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        if let Some(pid) = child.process_id().and_then(|pid| i32::try_from(pid).ok()) {
             let _ = crate::platform::sys::signal(pid, rustix::process::Signal::HUP);
         }
     }

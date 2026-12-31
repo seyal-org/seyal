@@ -130,6 +130,9 @@ impl Runtime {
         if caller.trust != crate::access::Trust::Embedded || self.action_scope(method).is_some() {
             self.gate(&caller, method, &p)?;
             self.refuse_blocked_input(&caller, method, &p)?;
+            // A managed caller must not write over or submit a person's unsent draft through a
+            // bulk session-input action, as `agent.keys` is already refused (#374).
+            self.refuse_person_draft(method, &p)?;
         }
         // CONN-004: input to a protected pane, or a command on a protected host, needs a grant
         // that includes protected targets (people and approved calls are not grants).
@@ -295,19 +298,15 @@ impl Runtime {
             "session.send_text" => {
                 let a: Text = params(p)?;
                 self.guard_session_input(&a.session)?;
-                self.get(&a.session)?.write_raw(a.text.into_bytes());
+                self.get(&a.session)?.try_write_text(a.text, false)?;
                 Ok(Value::Null)
             }
             "session.type_text" => {
                 let a: Text = params(p)?;
                 self.guard_session_input(&a.session)?;
-                let s = self.get(&a.session)?;
                 // A token or grant is automation: its text is not a person typing.
-                if automated_caller() {
-                    s.write_raw(a.text.into_bytes());
-                } else {
-                    s.type_text(a.text);
-                }
+                self.get(&a.session)?
+                    .try_write_text(a.text, !automated_caller())?;
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }

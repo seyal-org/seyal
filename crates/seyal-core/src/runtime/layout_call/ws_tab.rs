@@ -257,7 +257,7 @@ impl Runtime {
                         tabs,
                     )
                 };
-                self.forget_undo_in_tabs(&tabs);
+                self.forget_undo_in_tabs(&tabs, Some(&a.workspace));
                 if !a.keep_sessions {
                     for s in &sessions {
                         self.end_session(s);
@@ -386,9 +386,16 @@ impl Runtime {
                     .get("mux.last_tab_behavior")
                     .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_else(|| "keep_empty".into());
-                let (ids, sessions, kept_empty) = {
+                let retention = self
+                    .settings
+                    .locked()
+                    .get("mux.undo_close_secs")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(10)
+                    .min(300);
+                let (ids, sessions, kept_empty, mut undo, place) = {
                     let mut m = self.model.locked();
-                    let (wi, _) = m
+                    let (wi, ti) = m
                         .workspaces
                         .iter()
                         .enumerate()
@@ -397,11 +404,14 @@ impl Runtime {
                         })
                         .ok_or_else(|| err("not_found", format!("no tab {}", a.tab)))?;
                     let last = m.workspaces[wi].tabs.len() == 1;
+                    let before = m.workspaces[wi].tabs[ti].clone();
+                    let workspace = m.workspaces[wi].id.clone();
                     let map = m
                         .panes
                         .iter()
                         .map(|p| (p.id.clone(), p.session.clone()))
                         .collect::<HashMap<_, _>>();
+                    let gone = m.panes.clone();
                     let ids = if last && behavior == "keep_empty" {
                         m.clear_tab(&a.tab)
                     } else {
@@ -412,20 +422,57 @@ impl Runtime {
                         .iter()
                         .filter_map(|id| map.get(id).cloned())
                         .collect::<Vec<_>>();
-                    (ids, sessions, last && behavior == "keep_empty")
+                    let kept = last && behavior == "keep_empty";
+                    let after = kept
+                        .then(|| {
+                            m.workspaces[wi]
+                                .tabs
+                                .iter()
+                                .find(|t| t.id == a.tab)
+                                .cloned()
+                        })
+                        .flatten();
+                    let info = ClosedTab {
+                        workspace,
+                        index: ti,
+                        kept_empty: after.clone(),
+                        group: crate::runtime::closed_tabs::next_group(),
+                    };
+                    // One expiry for the whole group, so it is never expired in part.
+                    let expires = Instant::now() + Duration::from_secs(retention);
+                    let place = info.clone();
+                    let entries = ids
+                        .iter()
+                        .filter_map(|id| gone.iter().find(|p| &p.id == id).cloned())
+                        .map(|pane| ClosedPane {
+                            pane,
+                            tab: a.tab.clone(),
+                            before: before.clone(),
+                            after: after.clone().unwrap_or_else(|| before.clone()),
+                            expires,
+                            tab_info: Some(info.clone()),
+                        })
+                        .collect::<Vec<_>>();
+                    (ids, sessions, kept, entries, place)
                 };
-                for id in &sessions {
-                    self.end_session(id);
+                if undo.is_empty() && !kept_empty {
+                    // The tab was already empty: its panes were closed one by one and the window
+                    // removes the empty tab. Their undo entries become the closed tab's.
+                    undo = self.take_closed_panes_of_tab(&a.tab, &place);
                 }
                 if !kept_empty {
                     // The tab is gone: undo entries that point at it could never be restored.
-                    self.forget_undo_in_tabs(std::slice::from_ref(&a.tab));
+                    self.forget_undo_in_tabs(std::slice::from_ref(&a.tab), None);
                 }
-                let mut q = self.undo_closed.locked();
-                q.retain(|c| !sessions.contains(&c.pane.session));
-                drop(q);
-                for id in &sessions {
-                    self.prune_session_meta(id);
+                if retention == 0 || undo.is_empty() {
+                    for id in &sessions {
+                        self.end_session(id);
+                    }
+                    for id in &sessions {
+                        self.prune_session_meta(id);
+                    }
+                } else {
+                    self.keep_closed_tab(undo);
                 }
                 json!({"closed_panes":ids,"kept_empty_tab":kept_empty})
             }

@@ -179,7 +179,6 @@ impl App {
             ],
             NavigationTarget::TabTray => vec![MoveTabsToSidebar],
             NavigationTarget::Agent(_) => vec![ShowAgentChanges],
-            NavigationTarget::ViewActivity => return,
         };
         self.panels.workspace_menu = Some(SidebarMenu {
             target,
@@ -424,10 +423,21 @@ impl App {
 
     /// A press inside a panel. True when the panel took it.
     pub(in crate::app) fn panel_click_at_pointer(&mut self) -> bool {
-        if self.overlay != Overlay::None {
+        // Around a card without the keys, the changes panel is still pressed.
+        let beside_card = self.panel_unobstructed()
+            && (self.geometry().right_panel)
+                .is_some_and(|rect| contains(rect, self.logical_pointer()));
+        let point = self.logical_pointer();
+        if self.overlay != Overlay::None && !beside_card {
+            // A press away from the panel and the card leaves the panel, as it does with no card.
+            if self.panel_unobstructed()
+                && !self.on_request_card(point)
+                && self.panels.focus.take().is_some()
+            {
+                self.force_dirty = true;
+            }
             return false;
         }
-        let point = self.logical_pointer();
         let geometry = self.geometry();
         if let Some(rect) = geometry.left_panel
             && contains(rect, point)
@@ -475,7 +485,6 @@ impl App {
                 }
                 Some(SidebarHit::NewTab) => self.new_tab(),
                 Some(SidebarHit::Agent(item)) => self.activate_agent_item(item),
-                Some(SidebarHit::ViewActivity) => self.set_panel("activity", true, true),
                 Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
                 Some(SidebarHit::AgentsDivider) => {}
                 Some(SidebarHit::Host) => self.open_connections_at_focus(),
@@ -494,6 +503,9 @@ impl App {
             let layout = panel_layout(rect, &self.panels);
             self.panels.focus = Some(PanelFocus::Right);
             self.panels.keyboard_focus = false;
+            if self.changes_click(&layout, point) || self.review_click(&layout, point) {
+                return true;
+            }
             match right_hit(&layout, point, self.panels.run_evidence.is_some()) {
                 Some(RightHit::Tab(RightMode::Changes)) => {
                     self.clear_run_detail_for_context_change();
@@ -584,6 +596,7 @@ impl App {
                 } else {
                     self.panels.selected = index;
                     self.panels.diff_first = 0;
+                    self.panels.review.file_changed();
                 }
             }
             RightMode::Activity => {}
@@ -604,7 +617,13 @@ impl App {
 
     /// The wheel over a panel scrolls it. True when the pointer was over one.
     pub(in crate::app) fn panel_wheel(&mut self, lines: i32) -> bool {
+        if self.review_wheel(lines) {
+            return true;
+        }
         let point = self.logical_pointer();
+        if self.changes_wheel(lines, point) {
+            return true;
+        }
         let geometry = self.geometry();
         let step = |first: usize, len: usize, visible: usize| {
             (first as i64 + i64::from(lines)).clamp(0, len.saturating_sub(visible) as i64) as usize
@@ -629,10 +648,7 @@ impl App {
         {
             let layout = panel_layout(rect, &self.panels);
             if contains(layout.body, point) {
-                let lines = self.panels.selected_file().map_or(0, |f| {
-                    super::panels::diff_lines(&self.panels.changes.diff, &f.path).len()
-                });
-                self.panels.diff_first = step(self.panels.diff_first, lines, layout.diff_rows());
+                self.panel_scroll(lines as isize);
             } else if self.panels.run_evidence.is_some()
                 && self.panels.content_mode() == RightMode::Activity
             {
@@ -679,11 +695,14 @@ impl App {
             (Some(PanelFocus::Right), _, Some(rect)) => {
                 let layout = panel_layout(rect, &self.panels);
                 match self.panels.mode {
+                    // The split list keeps its own selection (`changes_wheel`).
+                    RightMode::Changes if self.panels.split_changes() => {}
                     RightMode::Changes => {
                         let lit =
                             within(self.panels.selected, self.panels.first, layout.list_rows());
                         if lit != self.panels.selected {
                             (self.panels.selected, self.panels.diff_first) = (lit, 0);
+                            self.panels.review.file_changed();
                         }
                     }
                     RightMode::Files => {
@@ -730,8 +749,11 @@ impl App {
             self.panels.focus = None;
             return false;
         }
-        if self.overlay != Overlay::None {
+        if !self.panel_unobstructed() {
             return false;
+        }
+        if focus == PanelFocus::Right && (self.review_key(key) || self.changes_key(key)) {
+            return true;
         }
         if focus == PanelFocus::Right
             && self.panels.run_evidence.is_some()
@@ -998,8 +1020,12 @@ impl App {
                     self.panels.sidebar_sel = move_to(self.panels.sidebar_sel)
                 }
                 (_, RightMode::Changes) => {
-                    self.panels.selected = move_to(self.panels.selected);
+                    let from = self.panels.selected;
+                    self.panels.selected = move_to(from);
                     self.panels.diff_first = 0;
+                    if self.panels.selected != from {
+                        self.panels.review.file_changed();
+                    }
                     if self.panels.run_evidence.is_some() {
                         self.remember_selected_run_target();
                     }
