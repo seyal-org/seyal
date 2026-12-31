@@ -303,10 +303,32 @@ class Seyal:
         return frame, [((l + at["x"]) / scale, (t + at["y"]) / scale, (r + at["x"]) / scale, (b + at["y"]) / scale)
                        for l, t, r, b in boxes]
 
+    def wait_size(self, session):
+        """The window sends a shown terminal its size from a worker: wait until it stops changing."""
+        seen = []
+
+        def settled():
+            read = self.ctl("session.read", {"session": session})
+            seen.append((read["cols"], read["rows"]))
+            time.sleep(0.5)
+            return seen[-1] in seen[-3:-2]
+        wait_for("a settled terminal size", settled)
+
+    def diagnose(self):
+        """What a failed run leaves to read, since its files are deleted with it."""
+        print("window.list:", self.try_ctl("window.list"))
+        for session in (self.try_ctl("session.list") or []):
+            read = self.try_ctl("session.read", {"session": session["session"]}) or {}
+            print(f"{session['session']} {read.get('cols')}x{read.get('rows')}:", repr(read.get("text", ""))[-600:])
+        for log in self.root.rglob("*.log"):
+            print(f"--- {log.relative_to(self.root)}")
+            print(log.read_text(errors="replace")[-3000:])
+
     def marked_tab(self, before, after, *args):
         """A shown tab with the marked line, printed once the window has given the terminal its size."""
         tab, session = self.tab(f"read start; {before}{MARKED}; {after}", *args)
         self.show(tab, session)
+        self.wait_size(session)
         self.ctl("session.send_text", {"session": session, "text": "\n"})
         self.wait_text(session, "next line")
         return tab, session
@@ -399,9 +421,10 @@ def check_keys(seyal, window_pid, hid):
     print("ok: every Ctrl+letter arrived once, and Cmd+H and Cmd+M left the window alone")
 
     def full_screen():
-        return osa(f"return JSON.stringify(se.processes.whose({{unixId: {window_pid}}})[0]"
-                   ".windows[0].attributes.byName('AXFullScreen').value());")
-    assert full_screen() is False
+        # None while macOS moves the window to or from its own Space.
+        return osa(f"try {{ return JSON.stringify(se.processes.whose({{unixId: {window_pid}}})[0]"
+                   ".windows[0].attributes.byName('AXFullScreen').value()); } catch (e) { return 'null'; }")
+    wait_for("a window that is not full screen", lambda: full_screen() is False)
     for wanted in (True, False):
         hid.key(LETTERS["f"], CTRL | CMD)
         wait_for(f"full screen: {wanted}", lambda: full_screen() is wanted)
@@ -422,8 +445,7 @@ def check_selection(seyal, hid, tab, session, where, flags=0):
         subprocess.run(["pbcopy"], input=b"not copied", check=True, timeout=10)
         hid.drag(a, b, flags)
         hid.key(LETTERS["c"], CMD)
-        wait_for("a copy", lambda: clipboard() != "not copied", 10)
-        copied = clipboard()
+        copied = wait_for("a copy", lambda: {"not copied": ""}.get(text := clipboard(), text), 10)
         assert copied == LONG, f"{where}, {name}: copied {copied!r}"
     print(f"ok: a drag either way copied the whole wrapped line and no more {where}")
 
@@ -483,45 +505,55 @@ def main():
         stack.callback(lambda: run(seyal.bin, "--stop-all", env=seyal.env, check=False))
         stack.callback(lambda: [subprocess.run(["kill", str(pid)]) for pid in switcher_pids()])
 
-        with (root / "old.log").open("w") as log:
-            older = subprocess.Popen([older_app(seyal.app, root / "old"), "--service"], env=seyal.env, cwd=root,
-                                     stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        wait_for("the older service", lambda: seyal.try_ctl("core.info"))
-        seyal.ctl("settings.set", {"key": "term.theme", "value": "porcelain"})
-        seyal.workspace = seyal.ctl("workspace.create", {"name": "Work", "cwd": str(root)})["workspace"]
-        _, shell = seyal.tab("exec /bin/sh")
-        shell_pid = seyal.shell_pid(shell, "FIRST")
-        print("older service in Launch Services:", [a for a in launch_services() if a[1].startswith(APP_ID)])
+        try:
+            with (root / "old.log").open("w") as log:
+                older = subprocess.Popen([older_app(seyal.app, root / "old"), "--service"], env=seyal.env, cwd=root,
+                                         stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            wait_for("the older service", lambda: seyal.try_ctl("core.info"))
+            seyal.ctl("settings.set", {"key": "term.theme", "value": "porcelain"})
+            seyal.workspace = seyal.ctl("workspace.create", {"name": "Work", "cwd": str(root)})["workspace"]
+            shell_tab, shell = seyal.tab("exec /bin/sh")
+            shell_pid = seyal.shell_pid(shell, "FIRST")
+            registered = [a for a in launch_services() if a[1].startswith(APP_ID)]
+            print("older service in Launch Services:", registered)
+            if not registered:
+                print("note: the stand-in never registered, so this run does not show a handoff removing an entry")
 
-        service = hand_off(seyal, exe=str(seyal.helper))
-        older.wait(timeout=20)
-        assert_no_dock_entry(service, "for a service handed off from an older one")
-        assert seyal.shell_pid(shell, "HANDED") == shell_pid
+            service = hand_off(seyal, exe=str(seyal.helper))
+            older.wait(timeout=20)
+            assert_no_dock_entry(service, "for a service handed off from an older one")
+            assert seyal.shell_pid(shell, "HANDED") == shell_pid
 
-        window = seyal.open_window()
-        assert seyal.service_pid() == service != window
-        check_menus(window)
-        check_keys(seyal, window, hid)
-        service = check_panes_after_handoff(seyal, hid)
+            window = seyal.open_window()
+            assert seyal.service_pid() == service != window
+            check_menus(window)
+            check_keys(seyal, window, hid)
+            service = check_panes_after_handoff(seyal, hid)
 
-        # Quit with the menu, as a person does. The service raises a system notification meanwhile.
-        osa(f"""const app = se.processes.whose({{unixId: {window}}})[0];
-            const quit = app.menuBars[0].menuBarItems[1].menus[0].menuItems.byName('Quit Seyal Dev');
-            if (!quit.exists()) throw new Error('no Quit item');
-            try {{ quit.click(); }} catch (e) {{}}  // the app may be gone before it answers
-            return 'true';""")
-        wait_for("the window to quit", lambda: not switcher_pids())
-        seyal.ctl("settings.set", {"key": "notify.channel", "value": "system"})
-        seyal.ctl("request.create", {"kind": "approve", "title": "Check of the background service"})
-        assert_no_dock_entry(service, "after quitting the window")
+            # Quit with the menu, as a person does. The service raises a system notification meanwhile.
+            osa(f"""const app = se.processes.whose({{unixId: {window}}})[0];
+                const quit = app.menuBars[0].menuBarItems[1].menus[0].menuItems.byName('Quit Seyal Dev');
+                if (!quit.exists()) throw new Error('no Quit item');
+                try {{ quit.click(); }} catch (e) {{}}  // the app may be gone before it answers
+                return 'true';""")
+            wait_for("the window to quit", lambda: not switcher_pids())
+            seyal.ctl("settings.set", {"key": "notify.channel", "value": "system"})
+            seyal.ctl("request.create", {"kind": "approve", "title": "Check of the background service"})
+            assert_no_dock_entry(service, "after quitting the window")
 
-        again = seyal.open_window()
-        assert again != window
-        assert seyal.service_pid() == service, "reopening started another service"
-        assert seyal.shell_pid(shell, "REOPENED") == shell_pid
-        print("ok: reopening the app opened a window on the same service and shell")
-        sessions = {s["session"] for s in seyal.ctl("session.list")}
-        assert shell in sessions, sessions
+            again = seyal.open_window()
+            assert again != window
+            assert seyal.service_pid() == service, "reopening started another service"
+            wait_for("the new window", lambda: any(
+                w["focused"] and w["id"] == f"window-{again}" for w in seyal.ctl("window.list")))
+            seyal.show(shell_tab, shell)
+            assert seyal.shell_pid(shell, "REOPENED") == shell_pid
+            print("ok: reopening the app opened a window on the same service and shell")
+            sessions = {s["session"] for s in seyal.ctl("session.list")}
+            assert shell in sessions, sessions
+        except BaseException:
+            seyal.diagnose()
+            raise
     print("The bundled app passed.")
 
 

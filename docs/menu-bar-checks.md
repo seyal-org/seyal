@@ -43,7 +43,8 @@ hand on a real window, with a throwaway `SEYAL_STATE_DIR` and `HOME` if you do n
 ## Items macOS adds
 
 What Seyal does with each item macOS puts in its menus, and why (#373). The first inventory was taken on
-macOS 27.2.1 (26B131).
+macOS 27.2.1 (26B131). The shortcuts below are from that run: the hosted macOS 26 runner lists Enter Full Screen,
+Start Dictation and Emoji & Symbols as Globe chords (Globe with F, D and E) instead.
 
 | Item | Menu | Shortcut | Decision | Reason |
 | --- | --- | --- | --- | --- |
