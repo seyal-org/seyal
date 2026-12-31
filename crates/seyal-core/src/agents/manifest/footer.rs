@@ -1,10 +1,11 @@
 //! Approval queue evidence below a menu and above the active composer. Rows are newest first.
 
 use serde::{Deserialize, Serialize};
-use seyal_protocol::screen::{Cell, FAINT, Row, WIDE};
+use seyal_protocol::screen::{Cell, FAINT, Row, Screen, WIDE};
 
 use super::{
-    InputProfile, Rule, collapse, input::BoxedComposer, markers_hit, rule_hits, rule_last_hits,
+    InputProfile, Rule, collapse, cursor_detection::row_text, input::BoxedComposer, markers_hit,
+    rule_hits, rule_last_hits,
 };
 
 const MAX_EDITOR_ROWS: usize = 12;
@@ -31,7 +32,7 @@ pub(super) fn matching_rule_keys<'a>(
     tail: (&str, &str, &str),
     last: Option<&str>,
     input: impl FnOnce() -> &'a InputProfile,
-    cells: Option<&[Row]>,
+    viewport: Option<Viewport<'_>>,
 ) -> Option<bool> {
     if let Some(footer) = &rule.footer_count {
         if footer.queue_rows.is_some() {
@@ -39,12 +40,12 @@ pub(super) fn matching_rule_keys<'a>(
                 tail.0,
                 input(),
                 &rule.contains,
-                cells,
+                viewport,
                 rule_last_hits(rule, last),
             );
         }
         return rule_hits(rule, tail, last)
-            .then(|| footer.match_tail(tail.0, cells))
+            .then(|| footer.match_tail(tail.0, viewport))
             .flatten();
     }
     rule_hits(rule, tail, last).then_some(true)
@@ -59,7 +60,7 @@ impl FooterCount {
     }
 
     /// None is no current menu, false is a nearby menu with insufficient evidence for keys.
-    fn match_tail(&self, tail: &str, cells: Option<&[Row]>) -> Option<bool> {
+    fn match_tail(&self, tail: &str, viewport: Option<Viewport<'_>>) -> Option<bool> {
         let menu = self.menu_footer.to_lowercase();
         let prefix = self.prefix.to_lowercase();
         let suffix = self.suffix.to_lowercase();
@@ -68,7 +69,7 @@ impl FooterCount {
         let first = rows.iter().position(|line| !line.trim().is_empty())?;
         let screen = Tail {
             rows: &rows[first..],
-            cells,
+            viewport,
             skipped: first,
         };
         let at = usize::from(self.offset);
@@ -80,90 +81,143 @@ impl FooterCount {
         tail: &str,
         input: &InputProfile,
         markers: &[String],
-        cells: Option<&[Row]>,
+        viewport: Option<Viewport<'_>>,
         last_matches: bool,
     ) -> Option<bool> {
         let rows: Vec<_> = tail.lines().collect();
         let first = rows.iter().position(|line| !line.trim().is_empty())?;
         let screen = Tail {
             rows: &rows[first..],
-            cells,
+            viewport,
             skipped: first,
         };
-        // A native queue holds input even when repainting or clipping prevents
-        // us from proving which key would answer the menu.
-        let native = cells.is_some() && self.native_queue_visible(&screen, input);
+        let approval = viewport.is_some() && self.approval_above_composer(&screen, input, markers);
         let exact = last_matches
             .then(|| self.match_queued_menu(&screen, input, markers))
             .flatten();
-        if cells.is_some() {
-            (native || exact == Some(true)).then_some(exact == Some(true))
+        if viewport.is_some() {
+            approval.then_some(exact == Some(true))
         } else {
             exact
         }
     }
 
-    fn native_queue_visible(&self, screen: &Tail<'_>, input: &InputProfile) -> bool {
-        let spec = input.rendered_cursor.as_ref();
-        let column = spec.map_or(0, |spec| usize::from(spec.column));
-        let boxed = spec.and_then(|spec| spec.boxed.as_ref());
-        let style = boxed.and_then(|boxed| screen.frame_style(boxed));
-        let prefix = self.prefix.to_lowercase();
-        let suffix = self.suffix.to_lowercase();
+    fn approval_above_composer(
+        &self,
+        screen: &Tail<'_>,
+        input: &InputProfile,
+        markers: &[String],
+    ) -> bool {
+        let Some(spec) = &input.rendered_cursor else {
+            return false;
+        };
+        let Some(boxed) = &spec.boxed else {
+            return false;
+        };
+        let (mut row, left) = screen.composer_anchor(boxed);
+        let queue_column = left + usize::from(spec.column);
+        let header = self.prefix.to_lowercase();
         let item_prefix = self
             .item_prefix
             .as_ref()
             .map(|prefix| prefix.to_lowercase());
-        let is_item = |i| {
-            let Some(line) = screen.text(i) else {
-                return false;
-            };
-            if line
-                .strip_prefix(&prefix)
-                .and_then(|n| n.strip_suffix(&suffix))
-                .and_then(positive_number)
-                .is_some()
-            {
-                return screen.faint_row(i, column, style, None);
+
+        while let Some(line) = screen.text(row) {
+            if line.is_empty() {
+                row += 1;
+                continue;
             }
-            let Some((ordinal, summary)) = line.split_once(". ") else {
-                return false;
+            let head = screen.wrap_head(row);
+            let Some(cells) = screen
+                .cells(head)
+                .and_then(|cells| cells.get(queue_column..))
+            else {
+                break;
             };
-            positive_number(ordinal).is_some()
-                && item_prefix.as_ref().is_some_and(|prefix| {
-                    starts_with_label(summary.trim_start(), prefix)
-                        && screen.label_colors_agree(
-                            i,
-                            line.chars().count() - summary.trim_start().chars().count(),
-                            prefix.chars().count(),
-                            style,
-                        )
-                })
-                && screen.faint_row(i, column, style, Some(ordinal.len() + 2))
-        };
+            // Read at the queue column so damage to the indentation does not hide a
+            // dialog above the queue. Only an aligned item is evidence in its own right.
+            let mut queue_line = row_text(cells).to_lowercase();
+            for continuation in (row..head).rev() {
+                if let Some(text) = screen.raw(continuation) {
+                    queue_line.push_str(text);
+                }
+            }
+            let queue_line = queue_line.trim_end();
+            if queue_line.starts_with(&header) {
+                row = head + 1;
+                continue;
+            }
+            let item = queue_line
+                .split_once(". ")
+                .filter(|(number, _)| positive_number(number).is_some());
+            if let Some((_, summary)) = item {
+                if screen.indent(head) == Some(queue_column)
+                    && item_prefix
+                        .as_ref()
+                        .is_some_and(|prefix| summary.trim_start().starts_with(prefix))
+                {
+                    return true;
+                }
+                row = head + 1;
+                continue;
+            }
+            // A damaged ordinal is still part of the queue, but cannot prove an approval.
+            if item_prefix
+                .as_ref()
+                .is_some_and(|prefix| damaged_ordinal(queue_line, prefix))
+            {
+                row = head + 1;
+                continue;
+            }
+            break;
+        }
+
         let menu = self.menu_footer.to_lowercase();
-        (1..screen.rows.len()).any(|i| {
-            is_item(i)
-                && !boxed
-                    .filter(|boxed| screen.has_left_frame(boxed))
-                    .is_some_and(|boxed| {
-                        let [_, _, sw, se] = boxed.corners;
-                        let Some(indent) = screen.indent(i).filter(|&indent| indent > column)
-                        else {
-                            return false;
-                        };
-                        // A complete shifted copy of the menu has its queue shifted
-                        // by the same amount. An indented row on its own is evidence.
-                        let footer = (i + 1..screen.rows.len())
-                            .find(|&j| screen.indent(j) != Some(indent) || !is_item(j));
-                        footer.is_some_and(|j| {
-                            screen
-                                .span(j, sw, se)
-                                .is_some_and(|span| span.left == indent - column)
-                                && screen.text(j).is_some_and(|line| line.contains(&menu))
-                        })
-                    })
-        })
+        if screen.indent(row) == Some(left)
+            && screen.text(row).is_some_and(|line| line.contains(&menu))
+        {
+            return true;
+        }
+        // A worn or cut-off lower rail can precede the option rows.
+        let [_, _, sw, se] = boxed.corners;
+        let lower_rail = screen.cells(row).is_some_and(|cells| {
+            cells
+                .get(left)
+                .is_some_and(|cell| cell.text.starts_with(sw))
+                || (screen.text(row).is_some_and(|line| line.ends_with(se))
+                    && cells
+                        .get(left + 1)
+                        .is_some_and(|cell| spec.separators.contains(&cell.text)))
+        });
+        if lower_rail {
+            row += 1;
+        }
+        let options: Vec<_> = markers
+            .iter()
+            .filter_map(|marker| marker.strip_prefix(boxed.side))
+            .map(|label| option_label(label).to_lowercase())
+            .collect();
+        let mut matched = None;
+        let mut in_dialog = lower_rail;
+        while let Some(line) = screen.text(row) {
+            let aligned = (screen.indent(row) == Some(left))
+                .then(|| line.strip_prefix(boxed.side))
+                .flatten();
+            if let Some(content) = aligned {
+                in_dialog = true;
+                let label = option_label(content.strip_suffix(boxed.side).unwrap_or(content));
+                if let Some(option) = options.iter().find(|option| option.as_str() == label) {
+                    if matched.is_some_and(|earlier| earlier != option) {
+                        return true;
+                    }
+                    matched = Some(option);
+                }
+            } else if !in_dialog || !line.ends_with(boxed.side) {
+                break;
+            }
+            row += 1;
+        }
+        false
     }
 
     fn match_queued_menu(
@@ -278,7 +332,7 @@ impl FooterCount {
             });
         let queue_exact = queue_complete
             && summaries_match
-            && (screen.cells.is_none()
+            && (screen.viewport.is_none()
                 || (native_queue && screen.faint_row(at, queue_column, composer_style, None)));
         Some(
             composer_exact
@@ -330,6 +384,31 @@ fn menu_options_match(
         })
 }
 
+fn option_label(text: &str) -> &str {
+    text.trim_start_matches(|ch: char| !ch.is_alphanumeric())
+        .trim_end()
+}
+
+fn damaged_ordinal(line: &str, label: &str) -> bool {
+    let Some((lead, _)) = line.split_once(label) else {
+        return false;
+    };
+    let Some(digits) = lead.len().checked_sub(2).filter(|&n| n > 0) else {
+        return false;
+    };
+    let bytes = lead.as_bytes();
+    bytes[..digits]
+        .iter()
+        .filter(|byte| !byte.is_ascii_digit())
+        .count()
+        + bytes[digits..]
+            .iter()
+            .zip(b". ")
+            .filter(|(a, b)| a != b)
+            .count()
+        == 1
+}
+
 fn starts_with_label(text: &str, label: &str) -> bool {
     text.strip_prefix(label)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
@@ -348,9 +427,25 @@ struct Span {
     right: usize,
 }
 
+/// The cell rows and soft-wrap flags for a bounded live viewport.
+#[derive(Clone, Copy)]
+pub(super) struct Viewport<'a> {
+    rows: &'a [Row],
+    wrapped: &'a [bool],
+}
+
+impl<'a> Viewport<'a> {
+    pub(super) fn new(screen: &'a Screen, start: usize, end: usize) -> Self {
+        Self {
+            rows: &screen.rows[start..=end],
+            wrapped: screen.wrapped.get(start..).unwrap_or_default(),
+        }
+    }
+}
+
 struct Tail<'a> {
     rows: &'a [&'a str],
-    cells: Option<&'a [Row]>,
+    viewport: Option<Viewport<'a>>,
     skipped: usize,
 }
 
@@ -364,7 +459,7 @@ impl Tail<'_> {
     }
 
     fn cells(&self, i: usize) -> Option<&[Cell]> {
-        let rows = self.cells?;
+        let rows = self.viewport?.rows;
         let row = rows.len().checked_sub(i + self.skipped + 1)?;
         Some(&rows[row])
     }
@@ -394,36 +489,35 @@ impl Tail<'_> {
         self.cells(row)?.get(col)
     }
 
-    fn frame_style(&self, boxed: &BoxedComposer) -> Option<&Cell> {
-        let candidates: Vec<_> = (0..usize::from(boxed.rows) + 2)
-            .filter_map(|i| self.cells(i))
-            .flat_map(|row| {
-                [
-                    row.first(),
-                    row.iter().rfind(|cell| !cell.text.trim().is_empty()),
-                ]
-            })
-            .flatten()
-            .filter(|cell| frame_cell(cell, boxed))
-            .collect();
-        let votes = |reference: &Cell| {
-            candidates
-                .iter()
-                .filter(|cell| same_style(cell, reference))
-                .count()
-        };
-        candidates
-            .iter()
-            .copied()
-            .max_by_key(|cell| votes(cell))
-            .filter(|cell| votes(cell) >= 2)
+    /// Use frame geometry for the scan origin only. A damaged frame retains its
+    /// nominal footprint at the bottom of the viewport and the native left column.
+    fn composer_anchor(&self, boxed: &BoxedComposer) -> (usize, usize) {
+        let [nw, ne, sw, se] = boxed.corners;
+        if let Some(lower) = self.span(0, sw, se) {
+            let sides = (1..self.rows.len())
+                .take_while(|&i| self.span(i, boxed.side, boxed.side) == Some(lower))
+                .count();
+            if sides >= usize::from(boxed.rows) && self.span(sides + 1, nw, ne) == Some(lower) {
+                return (sides + 2, lower.left);
+            }
+        }
+        (usize::from(boxed.rows) + 2, 0)
     }
 
-    fn has_left_frame(&self, boxed: &BoxedComposer) -> bool {
-        (0..usize::from(boxed.rows) + 2).any(|i| {
-            self.edge_style(i, 0)
-                .is_some_and(|cell| frame_cell(cell, boxed))
-        })
+    fn wrap_head(&self, mut i: usize) -> usize {
+        let Some(viewport) = self.viewport else {
+            return i;
+        };
+        while i + 1 < self.rows.len() {
+            let Some(older) = viewport.rows.len().checked_sub(i + self.skipped + 2) else {
+                break;
+            };
+            if viewport.wrapped.get(older) != Some(&true) {
+                break;
+            }
+            i += 1;
+        }
+        i
     }
 
     fn edge_pair(&self, row: usize, span: Span, style: Option<&Cell>) -> bool {
@@ -510,25 +604,6 @@ impl Tail<'_> {
         })
     }
 
-    fn label_colors_agree(
-        &self,
-        i: usize,
-        offset: usize,
-        width: usize,
-        style: Option<&Cell>,
-    ) -> bool {
-        style.is_none_or(|style| {
-            self.indent(i)
-                .zip(self.cells(i))
-                .and_then(|(indent, row)| row.get(indent + offset..indent + offset + width))
-                .is_some_and(|label| {
-                    let visible = label.iter().filter(|cell| !cell.text.trim().is_empty());
-                    let total = visible.clone().count();
-                    visible.filter(|cell| same_colors(cell, style)).count() > total / 2
-                })
-        })
-    }
-
     fn faint_row(
         &self,
         i: usize,
@@ -558,13 +633,4 @@ fn same_style(cell: &Cell, reference: &Cell) -> bool {
 
 fn same_colors(cell: &Cell, reference: &Cell) -> bool {
     cell.fg == reference.fg && cell.bg == reference.bg
-}
-
-fn frame_cell(cell: &Cell, boxed: &BoxedComposer) -> bool {
-    let mut chars = cell.text.chars();
-    cell.flags == 0
-        && chars
-            .next()
-            .is_some_and(|ch| ch == boxed.side || boxed.corners.contains(&ch))
-        && chars.next().is_none()
 }

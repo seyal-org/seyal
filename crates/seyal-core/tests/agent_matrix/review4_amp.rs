@@ -206,7 +206,11 @@ fn review4_amp_prompt_cannot_type_through_an_overflowing_queue() {
     }
 }
 
-fn assert_prompt_refused(screen: &Screen, height: usize, last: &str) {
+fn draw_in_pane(
+    screen: &Screen,
+    height: usize,
+    script: &str,
+) -> (std::sync::Arc<Runtime>, String, std::path::PathBuf) {
     let rows: Vec<_> = screen
         .rows
         .iter()
@@ -225,11 +229,13 @@ fn assert_prompt_refused(screen: &Screen, height: usize, last: &str) {
     let frame = work.join("frame");
     std::fs::write(&frame, recorded.ansi()).unwrap();
     let runtime = Runtime::new();
-    let started = runtime.call(
-        "agent.start",
-        json!({"name":"overflow","kind":"amp","placement":"tab","cwd":work,
-               "argv":["/bin/sh","-c","while [ ! -f draw ]; do sleep .03; done; cat frame; exec sleep 30"]}),
-    ).unwrap();
+    let started = runtime
+        .call(
+            "agent.start",
+            json!({"name":"overflow","kind":"amp","placement":"tab","cwd":work,
+               "argv":["/bin/sh","-c",script]}),
+        )
+        .unwrap();
     runtime
         .call(
             "session.resize",
@@ -237,6 +243,14 @@ fn assert_prompt_refused(screen: &Screen, height: usize, last: &str) {
         )
         .unwrap();
     std::fs::write(work.join("draw"), []).unwrap();
+    (
+        runtime,
+        started["session"].as_str().unwrap().to_owned(),
+        work,
+    )
+}
+
+fn await_frame(runtime: &std::sync::Arc<Runtime>, last: &str) -> serde_json::Value {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
     loop {
         let view = runtime
@@ -246,13 +260,22 @@ fn assert_prompt_refused(screen: &Screen, height: usize, last: &str) {
             .as_str()
             .is_some_and(|text| text.contains(last) && text.contains("Running Tools"))
         {
-            assert_eq!(view["state"], "blocked", "{view}");
-            assert_eq!(view["wait"]["kind"], "approval", "{view}");
-            break;
+            return view;
         }
         assert!(std::time::Instant::now() < deadline, "{view}");
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
+}
+
+fn assert_prompt_refused(screen: &Screen, height: usize, last: &str) {
+    let (runtime, session, _) = draw_in_pane(
+        screen,
+        height,
+        "while [ ! -f draw ]; do sleep .03; done; cat frame; exec sleep 30",
+    );
+    let view = await_frame(&runtime, last);
+    assert_eq!(view["state"], "blocked", "{view}");
+    assert_eq!(view["wait"]["kind"], "approval", "{view}");
     for force in [false, true] {
         let rejected = runtime
             .call(
@@ -263,7 +286,7 @@ fn assert_prompt_refused(screen: &Screen, height: usize, last: &str) {
         assert_eq!(rejected.code, "blocked");
     }
     runtime
-        .call("session.close", json!({"session":started["session"]}))
+        .call("session.close", json!({"session":session}))
         .unwrap();
 }
 
@@ -330,7 +353,13 @@ fn review5_amp_retains_approval_with_damaged_or_clipped_frames() {
         set_queue_row(&mut cropped.rows[0], "1. Approval Required");
         cropped.rows[0].rotate_right(2);
         cropped.rows[0][..2].fill(Cell::default());
-        check(&cropped, "six rows, indented native item", &mut failures);
+        let found = manifest.detect_live("amp", &cropped);
+        assert_eq!(
+            found.state, "working",
+            "{file}, six rows with indented item"
+        );
+        let rule = found.rule.unwrap();
+        assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
         let text = cropped
             .rows
             .iter()
@@ -426,7 +455,7 @@ fn review5_amp_single_cell_damage_and_every_crop_hold_input() {
 }
 
 #[test]
-fn review5_amp_recoloured_quote_stays_working() {
+fn review5_amp_recoloured_menu_requires_exact_columns_and_style_for_keys() {
     let mut screen = recorded_queue(QUEUE_SCREENS[0]);
     let composer = screen.rows.len() - 5;
     for row in &mut screen.rows[..composer] {
@@ -435,14 +464,18 @@ fn review5_amp_recoloured_quote_stays_working() {
         }
     }
     let manifest = Store::default().active;
-    let found = manifest.detect_live("amp", &screen);
-    assert_eq!(found.state, "working", "{:?}", found.rule);
-    // Even if a quote preserves the faint ordinal's colour, its label must
-    // belong to the same native frame.
-    screen.rows[composer - 1][2].fg.0 ^= 1;
-    screen.rows[composer - 1][3].fg.0 ^= 1;
-    let found = manifest.detect_live("amp", &screen);
-    assert_eq!(found.state, "working", "{:?}", found.rule);
+    for ordinal_cells in [false, true] {
+        if ordinal_cells {
+            screen.rows[composer - 1][2].fg.0 ^= 1;
+            screen.rows[composer - 1][3].fg.0 ^= 1;
+        }
+        let found = manifest.detect_live("amp", &screen);
+        assert_eq!(found.state, "blocked", "{:?}", found.rule);
+        let rule = found.rule.unwrap();
+        assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+    }
+    indent_evidence(&mut screen, composer, 1);
+    assert_eq!(manifest.detect_live("amp", &screen).state, "working");
 }
 
 #[test]
@@ -450,4 +483,290 @@ fn review5_amp_prompt_cannot_type_through_a_damaged_frame() {
     let mut screen = recorded_queue(QUEUE_SCREENS[0]);
     screen.rows.last_mut().unwrap()[0] = Cell::default();
     assert_prompt_refused(&screen, 24, "2. Approval Required");
+}
+
+#[test]
+fn review6_amp_uses_dialog_or_approval_item_evidence() {
+    let manifest = Store::default().active;
+    let mut failures = Vec::new();
+    for file in QUEUE_SCREENS {
+        let screen = recorded_queue(file);
+        let composer = screen.rows.len() - 5;
+        let header = composer - 2;
+
+        let mut dialog_only = screen.clone();
+        dialog_only.rows.drain(header..composer);
+        let mut ordinary_queue = screen.clone();
+        set_queue_row(
+            &mut ordinary_queue.rows[header + 1],
+            "2. Fix the failing tests",
+        );
+        ordinary_queue.rows.drain(..header);
+        let mut unstyled_approval = screen.clone();
+        unstyled_approval.rows.drain(..=header);
+        for cell in &mut unstyled_approval.rows[0] {
+            cell.flags &= !FAINT;
+            cell.fg.0 ^= 1;
+        }
+        for (name, case, expected) in [
+            ("dialog without a queue", dialog_only, "blocked"),
+            (
+                "header and ordinary item without a dialog",
+                ordinary_queue,
+                "working",
+            ),
+            (
+                "normal-colored approval item without a dialog",
+                unstyled_approval,
+                "blocked",
+            ),
+        ] {
+            let got = manifest.detect_live("amp", &case);
+            if got.state != expected {
+                failures.push(format!(
+                    "{file}: {name} expected {expected}, got {}",
+                    got.state
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Item {
+    Approval,
+    Ordinary,
+    Absent,
+}
+
+fn indent_evidence(screen: &mut Screen, composer: usize, indent: usize) {
+    screen.cols += indent as u16;
+    for (i, row) in screen.rows.iter_mut().enumerate() {
+        let padding = std::iter::repeat_n(Cell::default(), indent);
+        if i < composer {
+            row.splice(..0, padding);
+        } else {
+            row.extend(padding);
+        }
+    }
+}
+
+#[test]
+fn review6_amp_state_table() {
+    let manifest = Store::default().active;
+    let mut cases = 0;
+    for file in QUEUE_SCREENS {
+        let capture = recorded_queue(file);
+        let top = capture.rows.len() - 5;
+        let header = top - 2;
+        for dialog in [false, true] {
+            for item in [Item::Approval, Item::Ordinary, Item::Absent] {
+                for has_header in [false, true] {
+                    for faint in [false, true] {
+                        for same_color in [false, true] {
+                            for intact in [false, true] {
+                                for indent in [0, 1, 4] {
+                                    let mut screen = capture.clone();
+                                    let mut evidence = Vec::new();
+                                    if dialog {
+                                        evidence.extend_from_slice(&screen.rows[..header]);
+                                    }
+                                    if has_header {
+                                        evidence.push(screen.rows[header].clone());
+                                    }
+                                    match item {
+                                        Item::Approval => {
+                                            evidence.push(screen.rows[header + 1].clone())
+                                        }
+                                        Item::Ordinary => {
+                                            let mut row = screen.rows[header + 1].clone();
+                                            set_queue_row(&mut row, "2. Fix the failing tests");
+                                            evidence.push(row);
+                                        }
+                                        Item::Absent => {}
+                                    }
+                                    for cell in evidence.iter_mut().flatten() {
+                                        if !faint {
+                                            cell.flags &= !FAINT;
+                                        }
+                                        if !same_color {
+                                            cell.fg.0 ^= 1;
+                                        }
+                                    }
+                                    let composer = evidence.len();
+                                    evidence.extend_from_slice(&screen.rows[top..]);
+                                    screen.rows = evidence;
+                                    if !intact {
+                                        screen.rows[composer + 2][0] = Cell::default();
+                                    }
+                                    indent_evidence(&mut screen, composer, indent);
+
+                                    let expected_state =
+                                        if indent == 0 && (dialog || item == Item::Approval) {
+                                            "blocked"
+                                        } else {
+                                            "working"
+                                        };
+                                    let expected_keys = dialog
+                                        && item == Item::Approval
+                                        && has_header
+                                        && faint
+                                        && same_color
+                                        && intact
+                                        && indent == 0;
+                                    let label = format!(
+                                        "{file} dialog={dialog} item={item:?} header={has_header} faint={faint} same_color={same_color} intact={intact} indent={indent}"
+                                    );
+                                    let found = manifest.detect_live("amp", &screen);
+                                    assert_eq!(found.state, expected_state, "{label}");
+                                    let rule = found.rule.unwrap();
+                                    assert_eq!(
+                                        rule.wait,
+                                        (expected_state == "blocked").then_some(HookWait::Approval),
+                                        "{label}"
+                                    );
+                                    assert_eq!(
+                                        rule.approve_keys,
+                                        if expected_keys { &["Enter"][..] } else { &[] },
+                                        "{label}"
+                                    );
+                                    assert_eq!(
+                                        rule.deny_keys,
+                                        if expected_keys { &["Escape"][..] } else { &[] },
+                                        "{label}"
+                                    );
+                                    cases += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 864);
+}
+
+#[test]
+fn review6_amp_ordinary_queue_accepts_a_prompt() {
+    let mut screen = recorded_queue(QUEUE_SCREENS[0]);
+    let item = screen.rows.len() - 6;
+    set_queue_row(&mut screen.rows[item], "2. Fix the failing tests");
+    screen.rows.drain(..item - 1);
+    let (runtime, session, work) = draw_in_pane(
+        &screen,
+        24,
+        "stty -echo; while [ ! -f draw ]; do sleep .03; done; cat frame; IFS= read -r prompt; printf '%s' \"$prompt\" > received; exec sleep 30",
+    );
+    let view = await_frame(&runtime, "2. Fix the failing tests");
+    assert_eq!(view["state"], "working", "{view}");
+    runtime
+        .call(
+            "agent.prompt",
+            json!({"agent":"overflow","text":"ordinary work"}),
+        )
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    loop {
+        if std::fs::read_to_string(work.join("received")).is_ok_and(|text| text == "ordinary work")
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "prompt bytes never reached the pane"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    runtime
+        .call("session.close", json!({"session":session}))
+        .unwrap();
+}
+
+#[test]
+fn review6_amp_dialog_evidence_crosses_queue_wraps_but_not_unrelated_output() {
+    let mut screen = recorded_queue(QUEUE_SCREENS[0]);
+    let top = screen.rows.len() - 5;
+    let item = top - 1;
+    set_queue_row(&mut screen.rows[item], "2. Fix the failing tests");
+    let mut continuation = screen.rows[item].clone();
+    set_queue_row(&mut continuation, "diagnostic text continuing that item");
+    screen.rows.insert(top, continuation);
+    screen.wrapped = vec![false; screen.rows.len()];
+    screen.wrapped[item] = true;
+    let manifest = Store::default().active;
+    let wrapped = manifest.detect_live("amp", &screen);
+    assert_eq!(wrapped.state, "blocked");
+    let rule = wrapped.rule.unwrap();
+    assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+    screen.wrapped[item] = false;
+    assert_eq!(manifest.detect_live("amp", &screen).state, "working");
+}
+
+#[test]
+fn review6_amp_two_aligned_options_establish_approval_without_footer_text() {
+    let manifest = Store::default().active;
+    for file in QUEUE_SCREENS {
+        let mut screen = recorded_queue(file);
+        let composer = screen.rows.len() - 5;
+        let footer = composer - 3;
+        let right = usize::from(screen.cols) - 1;
+        screen.rows.drain(composer - 2..composer);
+        screen.rows[footer][1..right].fill(Cell::default());
+        let options: Vec<_> = screen.rows[..footer]
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| {
+                let text = row
+                    .iter()
+                    .map(|cell| cell.text.as_str())
+                    .collect::<String>();
+                [
+                    "Allow Once",
+                    "Reject with feedback",
+                    "Allow All for This Session",
+                    "Allow All for Every Session",
+                ]
+                .iter()
+                .any(|name| text.contains(name))
+                .then_some(index)
+            })
+            .collect();
+        assert_eq!(options.len(), 4);
+        screen.rows[options[0]][1..right].fill(Cell::default());
+        // A missing left rail cannot count as a label or hide the intact rows above it.
+        screen.rows[options[3]][0] = Cell::default();
+        let found = manifest.detect_live("amp", &screen);
+        assert_eq!(found.state, "blocked", "{file}");
+        let rule = found.rule.unwrap();
+        assert!(
+            rule.approve_keys.is_empty() && rule.deny_keys.is_empty(),
+            "{file}"
+        );
+        screen.rows[options[2]][1..right].fill(Cell::default());
+        assert_eq!(
+            manifest.detect_live("amp", &screen).state,
+            "working",
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn review6_amp_wrapped_approval_item_preserves_the_separator() {
+    let mut screen = running_queue(QUEUE_SCREENS[0], 1, 6);
+    set_queue_row(&mut screen.rows[0], "2. Approval");
+    screen.rows[0].truncate("  2. Approval".len());
+    let mut continuation = vec![Cell::default(); usize::from(screen.cols)];
+    for (cell, glyph) in continuation.iter_mut().zip(" Required".chars()) {
+        cell.text = glyph.to_string();
+    }
+    screen.rows.insert(1, continuation);
+    screen.wrapped = vec![false; screen.rows.len()];
+    screen.wrapped[0] = true;
+    let found = Store::default().active.detect_live("amp", &screen);
+    assert_eq!(found.state, "blocked");
+    let rule = found.rule.unwrap();
+    assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
 }

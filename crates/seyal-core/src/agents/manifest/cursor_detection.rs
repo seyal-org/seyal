@@ -1,10 +1,11 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::{
-    Draft, Loaded, MAX_TAIL, Rule, collapse, cursor_line, footer::matching_rule_keys, redact,
-    sha_hex, wrapped_rows,
+    Draft, Loaded, MAX_TAIL, Rule, collapse, cursor_line,
+    footer::{Viewport, matching_rule_keys},
+    redact, sha_hex, wrapped_rows,
 };
-use seyal_protocol::screen::{Rgb, Row, Screen, WIDE};
+use seyal_protocol::screen::{Rgb, Screen, WIDE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ComposerBlock {
@@ -63,8 +64,19 @@ impl Loaded {
         detected
     }
 
-    fn detect_screen_rules(&self, kind: &str, text: &str, cells: Option<&[Row]>) -> Detection {
-        self.detect_states_where(kind, text, &["blocked", "working", "idle"], |_| true, cells)
+    fn detect_screen_rules(
+        &self,
+        kind: &str,
+        text: &str,
+        viewport: Option<Viewport<'_>>,
+    ) -> Detection {
+        self.detect_states_where(
+            kind,
+            text,
+            &["blocked", "working", "idle"],
+            |_| true,
+            viewport,
+        )
     }
 
     fn detect_states_where(
@@ -73,7 +85,7 @@ impl Loaded {
         text: &str,
         states: &[&'static str],
         allowed: impl Fn(&Rule) -> bool,
-        cells: Option<&[Row]>,
+        viewport: Option<Viewport<'_>>,
     ) -> Detection {
         // Newest line first, lower-cased once; each distinct tail is joined once.
         let lines: Vec<&str> = text.lines().rev().take(MAX_TAIL).collect();
@@ -106,7 +118,7 @@ impl Loaded {
                     (&joined[at].1, &joined[at].2, &joined[at].3),
                     last,
                     || input.get_or_init(|| self.manifest.input_for(kind)),
-                    cells,
+                    viewport,
                 ) else {
                     continue;
                 };
@@ -243,15 +255,18 @@ impl Loaded {
         let start = last_content.saturating_sub(199);
         let physical: Vec<String> = screen.rows[start..=last_content]
             .iter()
-            .map(row_text)
+            .map(|row| row_text(row))
             .collect();
         let window = physical
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n");
-        let detected =
-            self.detect_screen_rules(kind, &window, Some(&screen.rows[start..=last_content]));
+        let detected = self.detect_screen_rules(
+            kind,
+            &window,
+            Some(Viewport::new(screen, start, last_content)),
+        );
         if matches!(detected.state, "blocked" | "working") {
             return detected;
         }
@@ -263,17 +278,17 @@ impl Loaded {
                     self.detect_screen_rules(
                         kind,
                         &physical[cursor_start - start..=y - start].join("\n"),
-                        Some(&screen.rows[cursor_start..=y]),
+                        Some(Viewport::new(screen, cursor_start, y)),
                     )
                 } else {
                     let rows = screen.rows[cursor_start..=y]
                         .iter()
-                        .map(row_text)
+                        .map(|row| row_text(row))
                         .collect::<Vec<_>>();
                     self.detect_screen_rules(
                         kind,
                         &rows.join("\n"),
-                        Some(&screen.rows[cursor_start..=y]),
+                        Some(Viewport::new(screen, cursor_start, y)),
                     )
                 }
             })
@@ -404,7 +419,7 @@ impl Loaded {
         } else {
             screen.rows[cursor_start..=y]
                 .iter()
-                .map(row_text)
+                .map(|row| row_text(row))
                 .collect::<Vec<_>>()
                 .join("")
         };
@@ -424,7 +439,7 @@ impl Loaded {
             // A verified placeholder gives us the exact local bounds for the idle rule.
             let frame = screen.rows[y - 1..=y + 4]
                 .iter()
-                .map(row_text)
+                .map(|row| row_text(row))
                 .collect::<Vec<_>>()
                 .join("\n");
             self.detect_states_where(kind, &frame, &["idle"], |rule| rule.wait.is_none(), None)
@@ -608,7 +623,7 @@ fn native_failure_bullet(row: &seyal_protocol::screen::Row, left_edge: bool) -> 
 fn plain_notice_text(screen: &Screen, first: usize, end: usize) -> String {
     screen.rows[first..=end]
         .iter()
-        .map(row_text)
+        .map(|row| row_text(row))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -827,7 +842,7 @@ fn background_row(
         })
 }
 
-pub(super) fn row_text(row: &seyal_protocol::screen::Row) -> String {
+pub(super) fn row_text(row: &[seyal_protocol::screen::Cell]) -> String {
     let mut text = String::new();
     let mut skip_spacer = false;
     for cell in row {
