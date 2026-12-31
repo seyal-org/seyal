@@ -11,6 +11,9 @@ use crate::{
     runtime::{CallResult, Runtime, err, str_arg},
 };
 
+mod config;
+pub(crate) mod ownership;
+
 /// The registration name: a development build registers beside the released app, never over it.
 pub(crate) const NAME: &str = seyal_client::channel::DIR;
 
@@ -31,12 +34,40 @@ pub(crate) fn mcp_binary() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
-/// Whether a listing line is the entry named exactly [`NAME`]: the name, then `:` or a space or
-/// the end. Another server whose name only starts with it (`seyal-other`) is not ours (BIN-04).
+/// The text after an exact registration name, with an optional status glyph before the name.
+fn entry_suffix(line: &str) -> Option<&str> {
+    static STATUS: std::sync::LazyLock<Result<regex::Regex, regex::Error>> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^\p{S}+\s+"));
+    let line = line.trim_start();
+    let line = STATUS
+        .as_ref()
+        .ok()
+        .and_then(|pattern| pattern.find(line))
+        .map_or(line, |prefix| &line[prefix.end()..]);
+    let rest = line.strip_prefix(NAME)?;
+    (rest.is_empty() || rest.starts_with(|c: char| c == ':' || c.is_whitespace())).then_some(rest)
+}
+
 pub(crate) fn names_entry(line: &str) -> bool {
-    line.trim_start().strip_prefix(NAME).is_some_and(|rest| {
-        rest.is_empty() || rest.starts_with(|c: char| c == ':' || c.is_whitespace())
-    })
+    entry_suffix(line).is_some()
+}
+
+pub fn manual_removal(manifest: &Manifest, kind: &str) -> String {
+    let guidance = manifest.kinds.get(kind).and_then(|recipe| {
+        recipe
+            .mcp_manual_remove
+            .as_ref()
+            .map(|hint| hint.replace("{name}", NAME))
+            .or_else(|| {
+                recipe.command.first().map(|program| {
+                    format!("See `{program} mcp --help` for managing the `{NAME}` entry.")
+                })
+            })
+    });
+    let guidance = guidance.unwrap_or_else(|| {
+        format!("Remove the `{NAME}` entry from the agent's MCP configuration.")
+    });
+    format!("The profile declares no mcp_remove form. {guidance}")
 }
 
 /// The program path a registration listing line names when that path no longer exists. A line
@@ -60,15 +91,25 @@ pub(crate) fn missing_registered_program(line: &str, current: Option<&str>) -> O
 /// MCP server: the explicit launch, the canonical `seyal-mcp`, and the canonical `seyal-term --mcp`
 /// (what the app registers, see [`app_launch`]).
 pub(crate) fn current_launch_forms(launch: &[String]) -> Vec<String> {
-    let mut forms = vec![launch.join(" ")];
+    current_launch_argv(launch)
+        .into_iter()
+        .map(|argv| argv.join(" "))
+        .collect()
+}
+
+fn current_launch_argv(launch: &[String]) -> Vec<Vec<String>> {
+    let mut forms: Vec<_> = (!launch.is_empty())
+        .then(|| launch.to_vec())
+        .into_iter()
+        .collect();
     if let Some(p) = mcp_binary() {
-        forms.push(p.to_string_lossy().into_owned());
+        forms.push(vec![p.to_string_lossy().into_owned()]);
     }
     if let Ok(exe) = std::env::current_exe()
         && let Ok(real) = std::fs::canonicalize(exe)
         && let Ok(l) = app_launch(&real.with_file_name("seyal-term"))
     {
-        forms.push(l.join(" "));
+        forms.push(l);
     }
     forms
 }
@@ -124,7 +165,16 @@ pub(crate) fn list_registrations(
     list.args(args);
     let program = executable.display();
     match crate::childenv::run_output(list, crate::childenv::LOCAL_TIMEOUT, 1 << 20) {
-        Ok(o) if o.success() && o.complete => Ok(String::from_utf8_lossy(&o.stdout).to_string()),
+        Ok(o) if o.success() && o.complete => {
+            let mut listing = String::from_utf8_lossy(&o.stdout).into_owned();
+            if !o.stderr.is_empty() {
+                if !listing.is_empty() && !listing.ends_with('\n') {
+                    listing.push('\n');
+                }
+                listing.push_str(&String::from_utf8_lossy(&o.stderr));
+            }
+            Ok(listing)
+        }
         Ok(o) if o.timed_out => Err(Outcome::Failed(format!(
             "{program} mcp list did not finish within {} s",
             crate::childenv::LOCAL_TIMEOUT.as_secs()
@@ -142,6 +192,8 @@ pub(crate) fn list_registrations(
 pub enum Removal {
     /// The command that would run; nothing was run.
     Preview,
+    /// The user configuration change that confirmation would apply.
+    ConfigPreview(String),
     Removed,
     /// There is no `seyal` registration to remove.
     NotRegistered,
@@ -158,7 +210,7 @@ pub enum Removal {
 impl Removal {
     pub fn name(&self) -> &'static str {
         match self {
-            Removal::Preview => "preview",
+            Removal::Preview | Removal::ConfigPreview(_) => "preview",
             Removal::Removed => "removed",
             Removal::NotRegistered => "not_registered",
             Removal::NotInstalled => "not_installed",
@@ -167,12 +219,19 @@ impl Removal {
             Removal::Failed(_) => "failed",
         }
     }
+
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Removal::ConfigPreview(note) | Removal::Failed(note) => Some(note),
+            _ => None,
+        }
+    }
 }
 
 /// Whether a listing line's program is this install's, or is gone. The program must read as an
 /// absolute path; anything else cannot be told apart and is left alone.
 fn ours_or_gone(line: &str, forms: &[String]) -> bool {
-    let after = line.trim_start().strip_prefix(NAME).unwrap_or_default();
+    let after = entry_suffix(line).unwrap_or_default();
     let after = after.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
     after.starts_with('/')
         && (missing_registered_program(line, None).is_some()
@@ -198,6 +257,15 @@ fn unregister_on_path(
     preview: bool,
     command_path: &str,
 ) -> (Removal, Vec<String>) {
+    if let Some(recipe) = manifest
+        .kinds
+        .get(agent)
+        .and_then(|k| k.mcp_remove_config.as_ref())
+    {
+        let result =
+            config::run(recipe, preview).unwrap_or_else(|error| Removal::Failed(error.message));
+        return (result, vec![]);
+    }
     let Some(km) = manifest
         .kinds
         .get(agent)
@@ -216,16 +284,26 @@ fn unregister_on_path(
         return (Removal::NotInstalled, vec![]);
     };
     let path = agent_path::child_path(command_path);
-    let entry = || match list_registrations(&executable, &km.mcp_list, path.as_deref()) {
-        Ok(listed) => Ok(listed.lines().find(|l| names_entry(l)).map(str::to_string)),
+    let receipt = match ownership::Receipt::open(km, &executable) {
+        Ok(receipt) => receipt,
+        Err(why) if !any_install => return (Removal::Failed(why.to_string()), cmd),
+        Err(_) => None,
+    };
+    let list = || match list_registrations(&executable, &km.mcp_list, path.as_deref()) {
+        Ok(listed) => Ok(listed),
         Err(Outcome::NotInstalled) => Err(Removal::NotInstalled),
         Err(Outcome::Failed(why)) => Err(Removal::Failed(why)),
         Err(other) => Err(Removal::Failed(format!("{other:?}"))),
     };
-    let line = match entry() {
-        Ok(Some(line)) => line,
-        Ok(None) => return (Removal::NotRegistered, vec![]),
+    let listed = match list() {
+        Ok(listed) => listed,
         Err(removal) => return (removal, vec![]),
+    };
+    let Some(line) = listed.lines().find(|line| names_entry(line)) else {
+        return (
+            forget_receipt(receipt.as_ref(), Removal::NotRegistered),
+            vec![],
+        );
     };
     let launch: Vec<String> = mcp_binary()
         .map(|p| p.to_string_lossy().into_owned())
@@ -233,7 +311,14 @@ fn unregister_on_path(
         .collect();
     let mut forms = current_launch_forms(&launch);
     forms.retain(|f| !f.is_empty());
-    if !any_install && !ours_or_gone(&line, &forms) {
+    let owned = if let Some(source) = &km.mcp_ownership {
+        receipt
+            .as_ref()
+            .is_some_and(|receipt| receipt.matches(source, &listed))
+    } else {
+        ours_or_gone(line, &forms)
+    };
+    if !any_install && !owned {
         return (Removal::OtherInstall, cmd);
     }
     let mut remove = agent_path::command(&executable, path.as_deref());
@@ -248,9 +333,11 @@ fn unregister_on_path(
             Removal::Failed(String::from_utf8_lossy(&o.stderr).trim().to_string())
         }
         // The listing, not the exit status, says whether the entry is gone.
-        Ok(_) => match entry() {
-            Ok(None) => Removal::Removed,
-            Ok(Some(_)) => Removal::Failed(format!(
+        Ok(_) => match list() {
+            Ok(listed) if !listed.lines().any(names_entry) => {
+                forget_receipt(receipt.as_ref(), Removal::Removed)
+            }
+            Ok(_) => Removal::Failed(format!(
                 "{NAME} is still listed by {program}, perhaps registered in another scope"
             )),
             Err(removal) => removal,
@@ -258,6 +345,15 @@ fn unregister_on_path(
         Err(e) => Removal::Failed(e.to_string()),
     };
     (outcome, cmd)
+}
+
+fn forget_receipt(receipt: Option<&ownership::Receipt>, result: Removal) -> Removal {
+    match receipt.map(ownership::Receipt::clear).transpose() {
+        Ok(_) => result,
+        Err(error) => Removal::Failed(format!(
+            "could not clear the MCP ownership receipt: {error}"
+        )),
+    }
 }
 
 pub(crate) fn unregister(rt: &Runtime, p: &Value) -> CallResult {
@@ -280,8 +376,11 @@ pub(crate) fn unregister(rt: &Runtime, p: &Value) -> CallResult {
     );
     let mut out = json!({"kind": kind, "outcome": removal.name(), "command": command,
         "removable": removal != Removal::NotRemovable});
-    if let Removal::Failed(why) = &removal {
+    if let Some(why) = removal.detail() {
         out["why"] = json!(crate::redact::scrub(why, &[]));
+    }
+    if removal == Removal::NotRemovable {
+        out["why"] = json!(crate::redact::scrub(&manual_removal(&manifest, kind), &[]));
     }
     // The app registers again at its next start while this stays on; nothing is changed here.
     let auto = rt

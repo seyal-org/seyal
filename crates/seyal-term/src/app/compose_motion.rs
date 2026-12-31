@@ -51,6 +51,15 @@ pub(super) fn draw_focus_halo_over(
 }
 
 impl App {
+    /// A frame whose approval text the renderer had to cut did not show the request in full:
+    /// forget it, so it cannot be answered from that frame (the refusal text explains where to
+    /// read it).
+    pub(super) fn note_frame_clipped(&self, clipped: bool) {
+        if clipped {
+            *self.drawn_approval.borrow_mut() = None;
+        }
+    }
+
     /// The focus ring around the focused card when a tab has more than one pane. It glides
     /// (spring, `motion::MID`) from the card that had focus, on its own layer over the cards, so
     /// no terminal content moves; without motion, or on another tab, it snaps. Returns where it

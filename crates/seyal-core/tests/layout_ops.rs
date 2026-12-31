@@ -1053,7 +1053,7 @@ fn closing_a_workspace_forgets_the_undo_entries_of_its_vanished_tabs() {
 }
 
 #[test]
-fn closing_a_tab_forgets_the_undo_entries_that_pointed_at_it() {
+fn reopening_a_tab_preserves_older_undo_entries_and_discards_stale_splits() {
     let rt = Runtime::new();
     let (older, older_kept) = workspace_with_pane(&rt, "older");
     let split = rt
@@ -1076,7 +1076,10 @@ fn closing_a_tab_forgets_the_undo_entries_that_pointed_at_it() {
     rt.call("tab.close", json!({"tab":tab["tab"],"confirm":true}))
         .unwrap();
     let reopened = rt.call("pane.reopen", json!({})).unwrap();
-    assert_eq!(reopened["pane"], split, "{reopened}");
+    assert_eq!(reopened["pane"], tab["pane"], "{reopened}");
+    assert_eq!(reopened["panes"], json!([tab["pane"]]), "{reopened}");
+    let older_reopened = rt.call("pane.reopen", json!({})).unwrap();
+    assert_eq!(older_reopened["pane"], split, "{older_reopened}");
 }
 
 #[test]

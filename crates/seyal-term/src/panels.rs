@@ -46,7 +46,7 @@ pub(super) const SEPARATOR: &str = " \u{b7} ";
 #[path = "panels/bell.rs"]
 mod bell;
 pub(super) use agents::{
-    AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, VIEW_ACTIVITY, draw_agents, rail_more_tile,
+    AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, draw_agents, rail_more_tile,
 };
 #[cfg(test)]
 #[path = "panels/tests.rs"]
@@ -151,7 +151,7 @@ impl CardPad {
 /// The least room the terminal keeps, in points.
 pub(super) const MIN_TERMINAL: f32 = 320.0;
 /// The narrowest full sidebar (below it the sidebar is the rail): the "Agents"
-/// header with its count and chevron, a tab row with its chip, and the host footer fit in it.
+/// header with its count and chevron, a tab row with its status badge, and the host footer fit in it.
 pub(super) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 
 /// Lays the panels out in a window. The settings are wanted widths, never rewritten: the layout
@@ -1409,24 +1409,6 @@ impl PanelsState {
             RightMode::Changes => self.changes_rows(),
             RightMode::Files => self.files.row_count(),
             RightMode::Activity => self.act_rows().len(),
-        }
-    }
-
-    /// Run detail occupies the Activity tab; only its explicit Git Changes view uses the
-    /// two-column Changes geometry while the tab itself remains Activity.
-    pub(super) fn segment_mode(&self) -> RightMode {
-        if self.run_evidence.is_some() {
-            RightMode::Activity
-        } else {
-            self.mode
-        }
-    }
-
-    pub(super) fn content_mode(&self) -> RightMode {
-        match self.run_evidence.as_ref() {
-            Some(run) if run.view == RunView::Changes && run.git_loaded => RightMode::Changes,
-            Some(_) => RightMode::Activity,
-            None => self.mode,
         }
     }
 

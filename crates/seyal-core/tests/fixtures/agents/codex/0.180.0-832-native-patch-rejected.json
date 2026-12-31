@@ -1,0 +1,10 @@
+{
+  "type": "custom_tool_call_output",
+  "id": "ctco_00000000-0000-0000-0000-000000000000",
+  "call_id": "call_recorded",
+  "output": "unsupported custom tool call: apply_patch",
+  "internal_chat_message_metadata_passthrough": {
+    "turn_id": "00000000-0000-0000-0000-000000000000",
+    "create_time": 1798655484.382753
+  }
+}

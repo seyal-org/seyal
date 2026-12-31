@@ -71,6 +71,8 @@ themes.rs workspace
 userconfig.rs workspace
 userconfig_edit.rs workspace
 runtime/layout_call workspace
+runtime/closed_tabs.rs workspace
+runtime/closed_tabs_tests.rs workspace
 runtime/sessions.rs workspace
 runtime/reopen_pane.rs workspace
 runtime/sessions_tests.rs workspace
@@ -193,7 +195,6 @@ debt agents/meta.rs terminal
 debt agents/ops.rs engine
 debt plugins/compat.rs orch_skill
 debt agents_api.rs engine
-debt agents_api.rs pane_env
 debt agents_api/state_evidence.rs engine
 debt agents_api/state_evidence.rs session
 debt persistence/lifecycle.rs pane_env

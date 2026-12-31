@@ -170,7 +170,7 @@ const about = (): string =>
     BUILT_WITH.flatMap((b) => [`## ${b.title}`, '', b.body, '']),
     '## The name',
     '',
-    `Seyal is Tamil for ${NAME_ORIGIN.meaning} (${NAME_ORIGIN.tamil}). ${NAME_ORIGIN.reading}`,
+    `Seyal means ${NAME_ORIGIN.meaning}. ${NAME_ORIGIN.reading}`,
     '',
     '## For agents',
     '',

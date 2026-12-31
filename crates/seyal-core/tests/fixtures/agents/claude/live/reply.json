@@ -1,0 +1,26 @@
+{
+  "action": "reply",
+  "outcome": "passed",
+  "recording": {
+    "outcome": "passed",
+    "reason": "Exact untrusted reply returned after task settlement",
+    "task": "t1",
+    "finished": [
+      {
+        "status": "done",
+        "task": "t1",
+        "result_pending_settlement": false
+      }
+    ],
+    "reply": {
+      "text": "live fixture result",
+      "task": "t1",
+      "source": "result",
+      "availability": "unknown",
+      "untrusted": true
+    },
+    "progress": [],
+    "action": "reply",
+    "seyal_commit": "<hex-1>"
+  }
+}

@@ -190,11 +190,22 @@ fn local_path(
     if !path.is_absolute() {
         return Err("the path has no absolute base");
     }
-    std::fs::metadata(&path).map_err(|err| match err.kind() {
-        std::io::ErrorKind::NotFound => "the file does not exist",
-        _ => "the file is unavailable",
-    })?;
-    Ok(path)
+    match std::fs::metadata(&path) {
+        Ok(_) => Ok(path),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                let bare = crate::runtime::strip_location(name);
+                if bare != name {
+                    let candidate = path.with_file_name(bare);
+                    if std::fs::metadata(&candidate).is_ok() {
+                        return Ok(candidate);
+                    }
+                }
+            }
+            Err("the file does not exist")
+        }
+        Err(_) => Err("the file is unavailable"),
+    }
 }
 
 /// `file://` address for a path, percent-encoding what a link may not carry.
@@ -364,17 +375,20 @@ impl Runtime {
                                         && m.kube.is_none()
                                         && m.kube_job.is_none()
                                 });
-                            return Ok(
-                                match local_path(text, local, || {
-                                    crate::runtime::state::verified_cwd(&session)
-                                }) {
-                                    Ok(path) => link_answer(&file_url(&path), kind, &spans),
-                                    Err(reason) => {
-                                        json!({"url": null, "kind": kind, "valid": false,
+                            let resolved = local_path(text, local, || {
+                                crate::runtime::state::verified_cwd(&session)
+                            });
+                            // A bare `a/b.rs` is only a guess: no such file means it is not a link.
+                            if hint["source"] == "bare" && resolved.is_err() {
+                                continue;
+                            }
+                            return Ok(match resolved {
+                                Ok(path) => link_answer(&file_url(&path), kind, &spans),
+                                Err(reason) => {
+                                    json!({"url": null, "kind": kind, "valid": false,
                                     "scheme": "file", "reason": reason, "spans": spans})
-                                    }
-                                },
-                            );
+                                }
+                            });
                         }
                         _ => {}
                     }
@@ -476,6 +490,28 @@ mod tests {
         assert!(scroll_of(&s(None, None, None)).is_err());
         assert!(scroll_of(&s(Some(1), Some(1), None)).is_err());
         assert!(scroll_of(&s(None, None, Some("middle"))).is_err());
+    }
+
+    #[test]
+    fn a_path_with_an_editor_location_names_the_file() {
+        let dir = std::env::temp_dir().join(format!("seyal-loc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.rs");
+        std::fs::write(&file, "x").unwrap();
+        let base = file.display().to_string();
+        for suffix in [":12", ":12:3", "#L12", "#L12-L20"] {
+            let got = local_path(&format!("{base}{suffix}"), true, || None).unwrap();
+            assert_eq!(got, file, "{suffix}");
+        }
+        for suffix in ["x:12", "#License", "#L", "#L12/details", "#L12-tail"] {
+            assert!(local_path(&format!("{base}{suffix}"), true, || None).is_err());
+        }
+        let literal = dir.join("a.rs#L12");
+        std::fs::write(&literal, "literal").unwrap();
+        assert_eq!(
+            local_path(literal.to_str().unwrap(), true, || None),
+            Ok(literal)
+        );
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! subtree spawning. A scoped detached child gets read and input for its session.
 //! Core revokes these credentials when a session closes or the daemon restarts.
 
-use crate::sync::LockExt;
+use crate::{agents::transcript::outcome::PaneHookIdentity, sync::LockExt};
 use std::{
     ffi::{OsStr, OsString},
     sync::Arc,
@@ -21,13 +21,11 @@ pub(crate) const SUBJECT: &str = crate::security::token::PANE_SUBJECT_PREFIX;
 pub(crate) const INTEGRATION_VAR: &str = "SEYAL_SHELL_INTEGRATION";
 const TOKEN_TTL_SECS: u64 = 30 * 24 * 3600;
 
-/// Default of `terminal.pane_env`. Claude Code shows an image preview only when the terminal's
-/// name is on its list; `CLAUDE_CODE_FORCE_TERMINAL_IMAGES` is its own switch for the rest, which
-/// Seyal can draw. Codex picks its image support from `TERM_PROGRAM` alone (its notification method has a
-/// setting, `auto` by default); Seyal draws Kitty graphics (including virtual placements) and raises OSC 9
-/// notifications, which is what it expects of `ghostty`.
-pub(crate) const DEFAULT_PANE_ENV: &str =
-    "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty";
+/// Default of `terminal.pane_env`. Some agents pick their image and notification support from
+/// `TERM_PROGRAM` alone; Seyal draws Kitty graphics (including virtual placements) and raises OSC 9
+/// notifications, which is what such a program expects of `ghostty`. An agent's own variables are
+/// not here: its profile declares them (`launch.pane_env`) and they join this list.
+pub(crate) const DEFAULT_PANE_ENV: &str = "TERM_PROGRAM=ghostty";
 
 /// `NAME=value` pairs from the setting, comma or newline separated. A malformed entry, a name
 /// that is not a plain identifier and any name on the safety floor (`childenv::is_refused_env_name`:
@@ -36,19 +34,7 @@ pub(crate) const DEFAULT_PANE_ENV: &str =
 /// user's own list (`env.refused_names`), which adds to the floor.
 fn parse_pane_env(text: &str, extra: &[String]) -> Vec<(String, String)> {
     text.split([',', '\n'])
-        .filter_map(|entry| {
-            let (name, value) = entry.split_once('=')?;
-            let (name, value) = (name.trim(), value.trim());
-            let plain = name
-                .chars()
-                .enumerate()
-                .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
-            (plain
-                && !name.is_empty()
-                && !crate::childenv::is_refused_env_name_with(name, extra)
-                && !value.contains('\0'))
-            .then(|| (name.to_string(), value.to_string()))
-        })
+        .filter_map(|entry| crate::childenv::parse_env_entry(entry, extra))
         .collect()
 }
 
@@ -121,6 +107,7 @@ fn add_pane_agent(
             reported_work: None,
             completion_emitted: false,
             provider_session: None,
+            observed_provider_session: None,
             transcript: None,
             created: now,
             state_since: now,
@@ -135,13 +122,6 @@ fn add_pane_agent(
     );
     name
 }
-
-pub(crate) type PaneReportOccupant<'a> = (
-    &'a str,
-    &'a str,
-    std::time::Instant,
-    Option<crate::agent::TranscriptRef>,
-);
 
 impl Runtime {
     /// The pane's own approval arrived after a record retired. Protect exactly that
@@ -352,7 +332,9 @@ impl Runtime {
         crate::childenv::parse_refused_extra(&text).0
     }
 
-    /// Adds the variables of `terminal.pane_env` that the pane's own environment does not set.
+    /// Adds the variables of `terminal.pane_env`, then those of the active agent profiles
+    /// (`launch.pane_env`, by kind name), that the pane's own environment does not set. The
+    /// setting wins a name clash with a profile.
     fn apply_pane_env(&self, env: &mut Vec<(String, String)>) {
         let setting = self
             .settings
@@ -361,7 +343,25 @@ impl Runtime {
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_else(|| DEFAULT_PANE_ENV.into());
         let extra = self.refused_env_extra();
-        for (name, value) in parse_pane_env(&setting, &extra) {
+        let mut profiles: Vec<(String, Vec<String>)> = self.x_inner(|i| {
+            i.manifest
+                .active
+                .manifest
+                .kinds
+                .iter()
+                .filter(|(_, k)| !k.pane_env.is_empty())
+                .map(|(name, k)| (name.clone(), k.pane_env.clone()))
+                .collect()
+        });
+        profiles.sort();
+        let from_profiles = profiles
+            .iter()
+            .flat_map(|(_, entries)| entries)
+            .filter_map(|entry| crate::childenv::parse_env_entry(entry, &extra));
+        for (name, value) in parse_pane_env(&setting, &extra)
+            .into_iter()
+            .chain(from_profiles)
+        {
             if !env.iter().any(|(k, _)| *k == name) {
                 env.push((name, value));
             }
@@ -585,6 +585,9 @@ impl Runtime {
             /// Asks which payload fields the profile reads for this event; nothing is applied.
             #[serde(default)]
             needs: bool,
+            /// The hook command withheld its payload after its local ancestry check.
+            #[serde(default)]
+            ancestry_suppressed: bool,
             revision: Option<String>,
         }
         #[derive(Deserialize)]
@@ -601,6 +604,24 @@ impl Runtime {
             hook: Option<Hook>,
         }
         let mut a: Rep = params(p)?;
+        let report_session = || {
+            let session = self
+                .model
+                .locked()
+                .panes
+                .iter()
+                .find(|x| x.id == a.pane)
+                .map(|x| x.session.clone())
+                .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+            if let Some(caller) = crate::access::ambient()
+                && let Some(sessions) = caller.sessions
+                && !sessions.contains(&session)
+            {
+                return Err(err("denied", "pane session changed"));
+            }
+            Ok(session)
+        };
+        let mut hooked_session = None;
         let supplied_wait = a.details.wait.take();
         let mut mapped_wait = None;
         let mut hook_correlation: Option<(
@@ -610,16 +631,32 @@ impl Runtime {
             Value,
             String,
         )> = None;
-        // The transcript path this report names: only the field the kind's hook profile names
-        // (`hooks.transcript_field`) in the hook payload, through this pane-authenticated call.
-        let mut transcript: Option<(String, String)> = None;
+        // Only a declared, mapped provider hook can carry this identity.
+        let mut hook_identity = None;
         if let Some(h) = a.hook.take() {
-            let profile = self
+            if h.ancestry_suppressed {
+                let Some(session) = self.caller_pane_token_session() else {
+                    return Err(err(
+                        "denied",
+                        "hook diagnostics require the pane's own connection",
+                    ));
+                };
+                self.note_ignored_hook(&a.pane, &session, "client_ancestry_guard");
+                return Ok(json!({"applied":false,"ignored_reason":"client_ancestry_guard"}));
+            }
+            let (profile, marker, hook_kinds) = self
                 .x_inner(|i| {
                     i.manifest
                         .active
                         .kind(&h.kind)
                         .and_then(|k| k.hooks.clone())
+                        .map(|profile| {
+                            (
+                                profile,
+                                i.manifest.active_marker.clone(),
+                                i.manifest.active.manifest.hook_profile_kinds(),
+                            )
+                        })
                 })
                 .ok_or_else(|| {
                     if h.revision.is_some() {
@@ -652,6 +689,62 @@ impl Runtime {
             if h.needs {
                 return Ok(crate::hooks::needs_answer(&profile, &h.event));
             }
+            let session = report_session()?;
+            let kind_mismatch = self.agents.locked().values().any(|agent| {
+                agent.session == session
+                    && agent.pane.as_deref() == Some(a.pane.as_str())
+                    && agent.kind != h.kind
+                    && hook_kinds.contains(&agent.kind)
+            });
+            if kind_mismatch {
+                self.note_ignored_hook(&a.pane, &session, "hook_kind_mismatch");
+                return Ok(json!({"applied":false,"ignored_reason":"hook_kind_mismatch"}));
+            }
+            if let Some(peer) = crate::runtime::state::socket_peer()
+                && let Some(own_session) = self.caller_pane_token_session()
+            {
+                if own_session != session {
+                    return Err(err("denied", "pane session changed"));
+                }
+                let shell = self
+                    .get(&session)
+                    .ok()
+                    .and_then(|pane| pane.leader_pid())
+                    .and_then(|pid| u32::try_from(pid).ok());
+                let rejection = match shell {
+                    Some(shell) => {
+                        let manifest = self.x_inner(|inner| {
+                            (inner.manifest.active_marker == marker)
+                                .then(|| inner.manifest.active.manifest.clone())
+                        });
+                        let Some(manifest) = manifest else {
+                            return Err(err(
+                                "hook_profile_changed",
+                                "the hook profile changed during intake",
+                            ));
+                        };
+                        crate::hooks::ancestry::pane_hook_rejection(&manifest, &h.kind, peer, shell)
+                    }
+                    None => Some(crate::hooks::ancestry::HookRejection::Unattributable),
+                };
+                if let Some(rejection) = rejection {
+                    let reason = rejection.reason();
+                    self.note_ignored_hook(&a.pane, &session, reason);
+                    return Ok(json!({"applied":false,
+                        "reason":"hook process is not attributable to the pane agent",
+                        "ignored_reason":reason}));
+                }
+            }
+            if self.x_inner(|inner| inner.manifest.active_marker != marker) {
+                return Err(err(
+                    "hook_profile_changed",
+                    "the hook profile changed during intake",
+                ));
+            }
+            if report_session()? != session {
+                return Ok(json!({"applied":false,"reason":"pane occupant changed"}));
+            }
+            hooked_session = Some(session);
             // Only the fields the event's rules read, wherever they are in the payload: a cap on
             // the other fields can never hide one.
             let fields = Value::Object(crate::hooks::bound_named(
@@ -685,13 +778,39 @@ impl Runtime {
                 }
                 self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &receipt_fields);
             }
-            if let Some(path) = crate::hooks::transcript_field_value(&profile, &fields) {
-                transcript = Some((h.kind.clone(), path));
+            if let Some(queued) = self
+                .queue_transcript_outcome(&a.pane, &h.kind, &h.event, &h.fields, &fields, &profile)
+            {
+                return queued;
             }
             // An unmapped event changes nothing.
             let Some(m) = crate::hooks::map_event(&profile, &h.event, &fields) else {
                 return Ok(json!({"applied": false, "mapped": false}));
             };
+            let session_field = profile
+                .session_field
+                .as_deref()
+                .and_then(|field| fields.get(field))
+                .filter(|value| !value.is_null());
+            let provider_session = session_field
+                .and_then(Value::as_str)
+                .filter(|id| crate::agents::launch::resume_id_ok(id))
+                .map(str::to_owned);
+            let malformed_session = session_field.is_some() && provider_session.is_none();
+            let transcript = crate::hooks::transcript_field_value(&profile, &fields).map(|path| {
+                crate::agent::TranscriptRef {
+                    kind: h.kind.clone(),
+                    path,
+                }
+            });
+            hook_identity = Some(PaneHookIdentity {
+                kind: h.kind,
+                session: provider_session,
+                malformed_session,
+                transcript,
+                header_bound: None,
+                outcome_guard: None,
+            });
             a.state = json!(m.state);
             mapped_wait = Some(m.wait.map(params).transpose()?);
             a.reply = if profile
@@ -709,19 +828,9 @@ impl Runtime {
         if let Some(wait) = &supplied_wait {
             wait.validate(state)?;
         }
-        let session = self
-            .model
-            .locked()
-            .panes
-            .iter()
-            .find(|x| x.id == a.pane)
-            .map(|x| x.session.clone())
-            .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
-        if let Some(caller) = crate::access::ambient()
-            && let Some(sessions) = caller.sessions
-            && !sessions.contains(&session)
-        {
-            return Err(err("denied", "pane session changed"));
+        let session = report_session()?;
+        if hooked_session.is_some_and(|sampled| sampled != session) {
+            return Ok(json!({"applied":false,"reason":"pane occupant changed"}));
         }
         let (name, created) = if a.details.submission.is_some() {
             let agents = self.agents.locked();
@@ -743,8 +852,51 @@ impl Runtime {
         if let Some(checkpoint) = self.pane_report_after_identity.locked().clone() {
             checkpoint();
         }
-        let transcript = transcript.map(|(kind, path)| crate::agent::TranscriptRef { kind, path });
-        if let Some((kind, event, c, fields, revision)) = hook_correlation {
+        // Verify a named header before taking the report commit locks. The read checks it again
+        // on the descriptor that supplies the messages in case the file changed in the meantime.
+        if let Some(identity) = &mut hook_identity {
+            let profile = self.x_inner(|i| {
+                i.manifest
+                    .active
+                    .kind(&identity.kind)
+                    .and_then(|k| k.transcript.clone())
+            });
+            if let Some(profile) = profile.filter(|p| {
+                p.command.is_empty() && (p.session_path.is_some() || p.session_file.is_some())
+            }) {
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                identity.header_bound = Some(
+                    self.caller_pane_token_session().as_deref() == Some(&session)
+                        && identity
+                            .session
+                            .as_deref()
+                            .zip(identity.transcript.as_ref())
+                            .is_some_and(|(id, named)| {
+                                crate::agents::transcript::valid_session_header(
+                                    &named.path,
+                                    &profile,
+                                    home.as_deref(),
+                                    id,
+                                )
+                            }),
+                );
+            }
+        }
+        let mut report = json!({"agent": name, "state": state, "message": a.message, "seq": a.seq, "reply": a.reply});
+        if let Some(wait) = mapped_wait.unwrap_or(supplied_wait) {
+            report["wait"] = json!(wait);
+        }
+        if let Some(submission) = a.details.submission {
+            report["submission"] = json!(submission);
+        }
+        let mut result =
+            self.apply_agent_report(report, Some((&a.pane, &session, created, hook_identity)))?;
+        if result["applied"] == true
+            && let Some((kind, event, c, fields, revision)) = hook_correlation
+            && self.agents.locked().get(&name).is_some_and(|agent| {
+                agent.created == created && agent.session == session && agent.kind == kind
+            })
+        {
             let provider_session = fields[&c.session_field].as_str().unwrap_or("");
             let key = fields[&c.submit_key_field].as_str().unwrap_or("");
             let event_binding = crate::agents::hook_join::HookJoinEvent {
@@ -764,20 +916,10 @@ impl Runtime {
                 self.accept_hook_join_stop(event_binding, reply);
             }
         }
-        let mut report = json!({"agent": name, "state": state, "message": a.message, "seq": a.seq, "reply": a.reply});
-        if let Some(wait) = mapped_wait.unwrap_or(supplied_wait) {
-            report["wait"] = json!(wait);
+        if result.get("agent").is_none() {
+            result["agent"] = json!(name);
         }
-        if let Some(submission) = a.details.submission {
-            report["submission"] = json!(submission);
-        }
-        self.apply_agent_report(report, Some((&a.pane, &session, created, transcript)))
-            .map(|mut r| {
-                if r.get("agent").is_none() {
-                    r["agent"] = json!(name);
-                }
-                r
-            })
+        Ok(result)
     }
 }
 
@@ -803,6 +945,171 @@ mod refused_names_tests {
 #[cfg(test)]
 mod report_race_tests {
     use super::*;
+
+    #[test]
+    fn a_custom_wrapper_without_hooks_accepts_its_clis_hook() {
+        let rt = Runtime::new();
+        let manifest = json!({"version":1,"kinds":{"wrapper":{"command":["wrapper"]}}});
+        rt.call("agent.manifest_load", json!({"json":manifest.to_string()}))
+            .unwrap();
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"wrapper","kind":"wrapper","placement":"tab","argv":["/bin/sleep","20"]
+                }),
+            )
+            .unwrap();
+        let result = rt
+            .call(
+                "pane.report",
+                json!({
+                    "pane":started["pane"],"hook":{"kind":"gemini","event":"AfterAgent"}
+                }),
+            )
+            .unwrap();
+        rt.call("session.close", json!({"session":started["session"]}))
+            .unwrap();
+        assert_eq!(result["applied"], true, "{result}");
+    }
+
+    #[test]
+    fn nested_process_cannot_replace_the_panes_hook_state_or_session() {
+        use crate::access::{Caller, with_caller};
+        use crate::runtime::state::{SocketPeer, with_socket_peer};
+        use std::time::{Duration, Instant};
+
+        let rt = Runtime::new();
+        let config = json!({"version":1,"kinds":{"fixture":{"process_names":["bash"],"hooks":{
+            "settings":[".fixture","hooks.json"],"session_field":"sid","transcript_field":"path",
+            "events":[{"event":"Begin","report":"hook"},{"event":"Stop","report":"hook"}],
+            "rules":[{"event":"Begin","out":{"state":"working"}},
+                     {"event":"Stop","out":{"state":"failed","fields":["reason"]}}]
+        }}}});
+        rt.call("agent.manifest_load", json!({"json":config.to_string()}))
+            .unwrap();
+        // Two Bash instances in the pane's real process tree. Keeping the nested shell waiting
+        // avoids an exec optimisation that would otherwise remove it from the chain.
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"fixture","kind":"fixture","placement":"tab","argv":["/bin/bash","-c",
+                        r#"/bin/bash -c 'printf "nested:%s\n" "$$"; sleep 30; :' & wait"#]
+                }),
+            )
+            .unwrap();
+        let sid = started["session"].as_str().unwrap();
+        let pane = started["pane"].as_str().unwrap();
+        let session = rt.get(sid).unwrap();
+        let leader = u32::try_from(session.leader_pid().unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let child = loop {
+            let snap = session.snapshot();
+            let text = crate::runtime::screen_text(&snap.screen);
+            if let Some(pid) = text.lines().find_map(|line| {
+                line.strip_prefix("nested:")
+                    .and_then(|p| p.trim().parse::<u32>().ok())
+            }) {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "nested process did not start");
+            session.wait_change(snap.generation, Duration::from_millis(50));
+        };
+        assert_eq!(crate::platform::process::parent(child), Some(leader));
+        let caller = Caller {
+            scopes: vec!["read".into(), "input".into()],
+            panes: Some(vec![pane.to_owned()]),
+            sessions: Some(vec![sid.to_owned()]),
+            ..Caller::full()
+        };
+        let report = |pid: u32, event: &str, provider: &str, path: &str| {
+            let start = crate::platform::process::start_identity(pid).unwrap();
+            with_socket_peer(Some(SocketPeer { pid, start }), || {
+                with_caller(Some(caller.clone()), || {
+                    rt.call(
+                        "pane.report",
+                        json!({"pane":pane,"hook":{"kind":"fixture","event":event,
+                    "fields":{"sid":provider,"path":path}}}),
+                    )
+                    .unwrap()
+                })
+            })
+        };
+        assert_eq!(
+            report(
+                leader,
+                "Begin",
+                "outer-thread",
+                "/synthetic/outer-thread.jsonl"
+            )["applied"],
+            true
+        );
+        let before = rt.agents.locked()["fixture"].report.as_ref().unwrap().id;
+        assert_eq!(
+            report(
+                child,
+                "Stop",
+                "nested-thread",
+                "/synthetic/nested-thread.jsonl"
+            )["applied"],
+            false
+        );
+        let dropped = report(
+            child,
+            "Stop",
+            "nested-thread",
+            "/synthetic/nested-thread.jsonl",
+        );
+        assert_eq!(dropped["ignored_reason"], "nested_agent");
+        let suppressed = with_caller(Some(caller.clone()), || {
+            rt.call(
+                "pane.report",
+                json!({"pane":pane, "hook":{
+                    "kind":"fixture","event":"Stop","ancestry_suppressed":true
+                }}),
+            )
+            .unwrap()
+        });
+        assert_eq!(suppressed["ignored_reason"], "client_ancestry_guard");
+        let view = rt.call("agent.get", json!({"agent":"fixture"})).unwrap();
+        assert_eq!(
+            view["diagnostics"]["ignored_reports"],
+            json!({"nested_agent":2,"client_ancestry_guard":1})
+        );
+        {
+            let agents = rt.agents.locked();
+            let agent = &agents["fixture"];
+            assert_eq!(agent.report.as_ref().unwrap().id, before);
+            assert_eq!(
+                agent.observed_provider_session.as_deref(),
+                Some("outer-thread")
+            );
+            assert_eq!(
+                agent.transcript.as_ref().map(|t| t.path.as_str()),
+                Some("/synthetic/outer-thread.jsonl")
+            );
+        }
+        for provider in ["cleared-thread", "resumed-thread"] {
+            let path = format!("/synthetic/{provider}.jsonl");
+            assert_eq!(
+                report(leader, "Begin", provider, path.as_str())["applied"],
+                true
+            );
+            let agents = rt.agents.locked();
+            assert_eq!(
+                agents["fixture"].observed_provider_session.as_deref(),
+                Some(provider)
+            );
+            assert_eq!(
+                agents["fixture"]
+                    .transcript
+                    .as_ref()
+                    .map(|t| t.path.as_str()),
+                Some(path.as_str())
+            );
+        }
+    }
 
     #[test]
     fn an_approval_still_protects_its_pane_if_the_old_record_retires() {

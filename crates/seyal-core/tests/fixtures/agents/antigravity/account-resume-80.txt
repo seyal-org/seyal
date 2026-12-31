@@ -1,0 +1,24 @@
+  Do nothing else.
+
+? Do you prefer red or blue?
+> Red
+
+  Noted — you prefer Red.
+
+────────────────────────────────────────────────────────────
+> Start the shell command "sleep 90" in the background with your shell tool, do
+  not wait for it, and then reply: started.
+
+○ Thought for 3.1s (Initial hypothesis suggests executing the sleep utility...)
+● Ran (sleep 90) (ctrl+o to expand)
+
+  started.
+
+
+ ┃ Auto is now the default agent mode
+ ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                      auto · Gemini Helium · high

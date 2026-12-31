@@ -1,0 +1,19 @@
+{
+ "cli_version": "0.0.1798646444-g22e454",
+ "seyal_commit": "4142a629c220d6f484c2fcf16c0104996f3db972",
+ "response": {
+  "writer": {
+   "task": "t29",
+   "to": "w1-amp-74021",
+   "error": null
+  },
+  "second_writer": "shared_writer: another task may write in this folder; retry with access:\"read\", worktree:true, or share:true",
+  "reader": {
+   "task": "t30",
+   "delivery": "delivered",
+   "error": null
+  },
+  "reader_kind": "amp",
+  "ready_state": "idle"
+ }
+}

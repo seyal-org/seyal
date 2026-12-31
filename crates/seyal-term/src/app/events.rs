@@ -724,13 +724,6 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         if self
-            .agent_icon_wake
-            .is_some_and(|end| end <= Instant::now())
-        {
-            self.agent_icon_wake = None;
-            self.force_dirty = true;
-        }
-        if self
             .pending_key_sequence
             .as_ref()
             .is_some_and(|(_, at)| key_sequence_expired(*at, Instant::now()))
@@ -932,7 +925,6 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self
                 .needs_pulse_tick(now)
                 .map_or(next, |wake| next.min(wake));
-            let next = self.agent_icon_wake.map_or(next, |wake| next.min(wake));
             #[cfg(target_os = "macos")]
             let next = self.option_as_alt_retry.map_or(next, |due| next.min(due));
             let next = drag_due.map_or(next, |due| next.min(due));

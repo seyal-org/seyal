@@ -1,0 +1,3 @@
+Antigravity ACP, coordinator run, 2026-12-31.
+Signed in before the check. initialize and session/new succeeded.
+A prompt completed on that ACP session. Identifiers and account details omitted.

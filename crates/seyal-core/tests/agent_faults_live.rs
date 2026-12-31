@@ -561,12 +561,12 @@ fn f_c2_a_task_id_that_was_issued_is_not_issued_again_after_a_live_update() {
     let mut c = Client::connect(&sock).unwrap();
     start_standin(&mut c, "lead");
     start_standin(&mut c, "w1");
+    let worker_token = printed(&mut c, "w1", "TOK=");
     let first = hand(&mut c, "lead", "w1", "alpha job");
     assert_eq!(first, "t1");
     let refused = c.call("handoff.live", json!({})).unwrap_err();
     assert!(refused.to_string().contains("busy"), "{refused}");
     assert!(c.call("agent.get", json!({"agent": "w1"})).is_ok());
-    let worker_token = printed(&mut c, "w1", "TOK=");
     c.call(
         "agent.result",
         json!({"task": first, "result": "alpha done", "token": worker_token}),

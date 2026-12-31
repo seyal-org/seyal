@@ -1,13 +1,15 @@
 # Built-in profile for the `gemini` kind (ADR-0006). Edit a copy in <config>/agents/gemini.toml to override it.
 
 id = "gemini"
-version = "2026.12.23.1"
+version = "2026.12.31.1"
 engine = 1
 display = "Gemini"
 
 order = 3
 
 [detect]
+# The bootstrap re-runs the same script and arguments in a child with this marker set.
+hook_relaunch_env = "GEMINI_CLI_NO_RELAUNCH"
 process_names = ["gemini", "gemini-cli"]
 identify = ["gemini cli v"]
 drop_rules = ["*"]
@@ -15,38 +17,182 @@ drop_rules = ["*"]
 [[detect.rules]]
 id = "folder-trust"
 state = "blocked"
-tail = 11
-contains = ["do you trust the files in this folder?", "don't trust"]
+wait = "input"
+tail = 15
+contains = ["do you trust the files in this folder?", "trust folder (", "trust parent folder (", "3. don't trust"]
 
 [[detect.rules]]
-id = "shell-allow-once"
+id = "authentication-choice"
 state = "blocked"
+wait = "input"
+tail = 17
+contains = ["how would you like to authenticate for this project?", "sign in with google", "use gemini api key", "(use enter to select)"]
+
+[[detect.rules]]
+id = "answer-questions"
+state = "blocked"
+wait = "input"
+tail = 14
+contains = ["│ answer questions", "enter a custom value", "enter to select · ↑/↓ to navigate · esc to cancel"]
+
+[[detect.rules]]
+id = "file-change-allow-once"
+state = "blocked"
+wait = "approval"
 tail = 7
-contains = ["allow execution of [shell]?", "│ ● 1. allow once", "│   2. allow for this session", "│   3. no, suggest changes (esc)"]
+contains = ["│ apply this change?", "│ ● 1. allow once", "│   2. allow for this session", "│   3. modify with external editor", "│   4. no, suggest changes (esc)", "╰────"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
 
 [[detect.rules]]
-id = "execution-confirmation"
+id = "file-change-session-selected"
 state = "blocked"
-tail = 12
-contains = ["allow execution of", "allow once"]
+wait = "approval"
+tail = 7
+contains = ["│ apply this change?", "│   1. allow once", "│ ● 2. allow for this session", "│   3. modify with external editor", "│   4. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "file-change-external-editor-selected"
+state = "blocked"
+wait = "approval"
+tail = 7
+contains = ["│ apply this change?", "│   1. allow once", "│   2. allow for this session", "│ ● 3. modify with external editor", "│   4. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "file-change-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 7
+contains = ["│ apply this change?", "│   1. allow once", "│   2. allow for this session", "│   3. modify with external editor", "│ ● 4. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "shell-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 6
+contains = ["│ allow execution of [shell]?", "│ ● 1. allow once", "│   2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "shell-confirmation"
+state = "blocked"
+wait = "approval"
+tail = 6
+contains = ["│ allow execution of [shell]?", "│   1. allow once", "│ ● 2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "shell-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 6
+contains = ["│ allow execution of [shell]?", "│   1. allow once", "│   2. allow for this session", "│ ● 3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "shell-redirection-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 8
+contains = ["│ allow execution of [shell]?", "│ redirection detected.", "│ ● 1. allow once", "│   2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "shell-redirection-confirmation"
+state = "blocked"
+wait = "approval"
+tail = 8
+contains = ["│ allow execution of [shell]?", "│ redirection detected.", "│   1. allow once", "│ ● 2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "shell-redirection-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 8
+contains = ["│ allow execution of [shell]?", "│ redirection detected.", "│   1. allow once", "│   2. allow for this session", "│ ● 3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "web-fetch-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 14
+contains = ["│ urls to fetch:", "│ do you want to proceed?", "│ ● 1. allow once", "│   2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "web-fetch-session-selected"
+state = "blocked"
+wait = "approval"
+tail = 14
+contains = ["│ urls to fetch:", "│ do you want to proceed?", "│   1. allow once", "│ ● 2. allow for this session", "│   3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "web-fetch-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 14
+contains = ["│ urls to fetch:", "│ do you want to proceed?", "│   1. allow once", "│   2. allow for this session", "│ ● 3. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "mcp-tool-allow-once"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["│ allow execution of mcp tool", "expand mcp tool details", "│ ● 1. allow once", "│   2. allow tool for this session", "│   3. allow all server tools for this session", "│   4. no, suggest changes (esc)", "╰────"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "mcp-tool-tool-session-selected"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["│ allow execution of mcp tool", "expand mcp tool details", "│   1. allow once", "│ ● 2. allow tool for this session", "│   3. allow all server tools for this session", "│   4. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "mcp-tool-server-session-selected"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["│ allow execution of mcp tool", "expand mcp tool details", "│   1. allow once", "│   2. allow tool for this session", "│ ● 3. allow all server tools for this session", "│   4. no, suggest changes (esc)", "╰────"]
+
+[[detect.rules]]
+id = "mcp-tool-reject-selected"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["│ allow execution of mcp tool", "expand mcp tool details", "│   1. allow once", "│   2. allow tool for this session", "│   3. allow all server tools for this session", "│ ● 4. no, suggest changes (esc)", "╰────"]
 
 [[detect.rules]]
 id = "working"
 state = "working"
 tail = 12
-contains = ["(esc to cancel,"]
+contains = ["(esc to cancel,", "? for shortcuts", "type your message or @path/to/file", "workspace (/directory)"]
+
+[[detect.rules]]
+id = "composer-background-process"
+state = "idle"
+wait = "background"
+background_row = { offset = -2, before = "", after = " background process", alternate_after = [" background processes"] }
+tail = 7
+contains = [" background process", "type your message or @path/to/file", "workspace (/directory)"]
+
+[[detect.rules]]
+id = "api-error"
+state = "failed"
+tail = 4
+contains = ["✕ [api error:"]
 
 [[detect.rules]]
 id = "composer"
 state = "idle"
 tail = 7
-contains = ["type your message or @path/to/file", "workspace (/directory)", "sandbox", "/model"]
+contains = ["type your message or @path/to/file", "workspace (/directory)"]
 
 [input]
 paste_submit_delay_ms = 75
-marks = [">"]
+marks = [">", "*"]
 placeholders = ["Type your message or @path/to/file"]
 
 [input.rendered_cursor]
@@ -54,6 +200,55 @@ column = 3
 footer = "workspace (/directory)"
 footer_rows = 2
 separators = ["─", "▄", "▀"]
+[input.failure]
+chrome = ["? for shortcuts", "─", "Shift+Tab to accept edits", "▄"]
+notice = 'ℹ This request failed. Press F12 for diagnostics, or run /settings and change "Error Verbosity" to full for full details.'
 
 [launch]
 command = ["gemini"]
+
+resume = ["gemini", "--resume", "{session}"]
+model_args = ["--model", "{value}"]
+default_permission = "default"
+
+[[launch.permissions]]
+name = "default"
+args = ["--approval-mode", "default"]
+weakens = false
+
+[drivers.acp]
+command = ["gemini", "--acp"]
+
+[mcp]
+register = ["gemini", "mcp", "add", "--scope", "user", "{name}", "{launch...}"]
+list = ["gemini", "mcp", "list"]
+remove = ["gemini", "mcp", "remove", "--scope", "user", "{name}"]
+
+[integration]
+mechanism = "json-hooks"
+
+[integration.hooks]
+settings = [".gemini", "settings.json"]
+transcript_field = "transcript_path"
+session_field = "session_id"
+
+[[integration.hooks.events]]
+event = "AfterAgent"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "AfterAgent"
+out = { state = "idle" }
+
+[transcript]
+session_path = ["sessionId"]
+roots = ["~/.gemini/tmp"]
+
+[transcript.select]
+path = ["type"]
+equals = "gemini"
+
+[transcript.text]
+path = ["content"]
+item_types = ["text"]
+field = "text"

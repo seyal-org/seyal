@@ -839,7 +839,8 @@ fn a_queued_reply_echoed_with_a_work_word_is_not_work() {
     let sid = ok(
         &r,
         "agent.start",
-        json!({"name": "queued", "kind": "claude", "argv": ["/bin/sh", "-c", NO_ECHO]}),
+        json!({"name": "queued", "kind": "claude", "argv": ["/bin/sh", "-c",
+            "stty -echo; printf '%s' \"$1\"; cat >/dev/null", "fixture", common::claude_composer()]}),
     )["session"]
         .as_str()
         .unwrap()
@@ -860,10 +861,12 @@ fn a_queued_reply_echoed_with_a_work_word_is_not_work() {
             .then_some(())
     });
     let after = r.last_seq();
-    session.inject_output(format!("\x1b[2J\x1b[H> {text}").into_bytes());
+    // Append the wrapper’s echo to the existing frame so the pre-submit screen
+    // still anchors the sampled reply.
+    session.inject_output(format!("\x1b[24;41H{text}").into_bytes());
     let echo = sample_work(&r, "queued");
     assert_eq!(echo["lifecycle_state"], "working", "{echo}");
-    session.inject_output(PROMPT_FRAME.to_vec());
+    session.inject_output(format!("\x1b[2J\x1b[H{}", common::claude_composer()).into_bytes());
     assert_echo_was_not_work(&r, "queued", after);
 }
 

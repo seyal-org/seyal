@@ -9,6 +9,8 @@ An MCP-compatible client can call Seyal actions through a stdio server. Start th
 
 At startup, the desktop attempts to register the server with installed clients when `integrations.auto_register` is on, which is the default. It uses the active agent manifest, matching `seyalctl setup`; if that manifest is unavailable or invalid, it stops without using bundled profiles. It also checks that `mcp.grant` is on.
 
+**Not in release 0.0.1-beta.6.** Startup registration can run the installed agent CLI's MCP list command, which may contact its account service or configured servers. Set `integrations.auto_register` to `false` to stop startup registration.
+
 [Beta and Dev builds](/start/install/#run-channels-side-by-side) use manual setup so starting a preview build leaves your provider settings alone.
 Use the channel's command with `--ctl setup` or register its bundled executable with
 `--mcp` under `seyal-dev` or `seyal-beta`.
@@ -21,21 +23,25 @@ With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable wi
 seyalctl setup --dry-run
 ```
 
-With the daemon running and `mcp.grant` enabled, run `seyalctl setup` to register installed clients that have registration forms in the active manifest, or `seyalctl setup codex` to register only Codex. An agent kind is registered through the `mcp_list` and `mcp_add` forms in its manifest entry (built in for Claude and Codex), and unregistered through `mcp_remove`, so a kind you add with `agent.manifest_load` can declare its own; a kind without them is reported as not registrable, never guessed. Each installed agent gets its own result, and a failure for one is shown by name even when another registered. `seyalctl setup` also fails when the stored `seyal` registration names a different program that still exists (for example an older install) and tells you to remove it; the app's start-up registration stays silent about that.
+With the daemon running and `mcp.grant` enabled, run `seyalctl setup` to register installed clients that have registration forms in the active manifest, or `seyalctl setup codex` to register only Codex. An agent kind is registered through the `mcp_list` and `mcp_add` forms in its manifest entry (supplied by bundled profiles that declare MCP registration), and unregistered through `mcp_remove`, so a kind you add with `agent.manifest_load` can declare its own; a kind without them is reported as not registrable, never guessed. Each installed agent gets its own result, and a failure for one is shown by name even when another registered. `seyalctl setup` also fails when the stored `seyal` registration names a different program that still exists (for example an older install) and tells you to remove it; the app's start-up registration stays silent about that.
 
 See [Agent integrations](/agents/integrations/) for the individual agent setup paths.
 
 ## Remove the registration
 
-`seyalctl setup --remove` removes the `seyal` server from each agent that has a remove form, and `seyalctl setup codex --remove` removes it from one. Add `--dry-run` to see the commands without running anything.
+`seyalctl setup --remove` removes the Seyal server from agents whose profiles declare removal. Specify a kind, as in `seyalctl setup codex --remove`, to remove one registration. Add `--dry-run` to preview the command. **Not in release 0.0.1-beta.6.** Profiles that remove registrations by editing a config file show that edit in the preview.
 
 ```sh
 seyalctl setup --remove --dry-run
 ```
 
-Removing needs the running service and `mcp.grant` enabled, the same consent as registering. Run it from a terminal outside Seyal: a program in a pane does not have the `approve` scope. While `mcp.grant` is off the shared profile grants nothing, and you can run the command from the preview yourself.
+Removing needs the running service, `mcp.grant` enabled, and the `approve` scope. Run setup from a terminal outside Seyal.
 
-Each agent is reported as `removed`, `not_registered`, `not_installed`, `not_removable` (its manifest entry has no `mcp_remove` form), `other_install` or `failed`. `other_install` means the registration starts another Seyal install or a program Seyal cannot identify; it is kept unless you add `--any-install`.
+For OpenCode 2.5.1, `seyalctl setup opencode --remove` edits the global `opencode.json` or `opencode.jsonc` under `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`). It removes the entry whose local command exactly matches this Seyal installation and preserves other settings and comments. The first edit keeps a private `.before-seyal` copy beside the configuration file. If both files contain the entry, resolve the duplicate in OpenCode's configuration first.
+
+**Not in release 0.0.1-beta.6.** For Copilot and Pi, ordinary removal uses the private ownership record saved when Seyal registered the server and verifies the current entry against that record. Existing entries without a record and entries with a changed command return `other_install`.
+
+Each agent is reported as `removed`, `not_registered`, `not_installed`, `not_removable`, `other_install` or `failed`. `--any-install` can override `other_install` for CLI removal commands. File-based removal requires an exact match to this installation.
 
 The app registers again at its next start while `integrations.auto_register` and `mcp.grant` are both on. To stay unregistered, turn automatic registration off first, then remove. Seyal does not change either setting for you.
 
@@ -43,7 +49,7 @@ The app registers again at its next start while `integrations.auto_register` and
 seyalctl settings.set '{"key":"integrations.auto_register","value":false}'
 ```
 
-The same operation is the `integration.unregister` action. It only previews the command unless you pass `"confirm":true`.
+The `integration.unregister` action previews the removal. Pass `"confirm":true` to apply it.
 
 ## Grant access
 

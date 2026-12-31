@@ -1,0 +1,127 @@
+[
+  {
+    "offset_ms": -3984,
+    "hook_event": "UserPromptSubmit"
+  },
+  {
+    "offset_ms": -3852,
+    "hook_event": "PermissionRequest"
+  },
+  {
+    "offset_ms": -37,
+    "state": "blocked",
+    "lifecycle_state": "blocked",
+    "wait": "approval",
+    "approval_pending": true,
+    "report": "blocked"
+  },
+  {
+    "offset_ms": 0,
+    "action": "agent.answer",
+    "choice": "approve"
+  },
+  {
+    "offset_ms": 130,
+    "hook_event": "PostToolUse"
+  },
+  {
+    "offset_ms": 145,
+    "state": "blocked",
+    "lifecycle_state": "blocked",
+    "wait": "approval",
+    "approval_pending": true,
+    "report": "blocked"
+  },
+  {
+    "offset_ms": 549,
+    "state": "blocked",
+    "lifecycle_state": "blocked",
+    "wait": "approval",
+    "approval_pending": true,
+    "report": "blocked"
+  },
+  {
+    "offset_ms": 587,
+    "hook_event": "Stop"
+  },
+  {
+    "offset_ms": 950,
+    "state": "idle",
+    "lifecycle_state": "blocked",
+    "wait": null,
+    "approval_pending": true,
+    "report": "idle"
+  },
+  {
+    "offset_ms": 1348,
+    "state": "idle",
+    "lifecycle_state": "blocked",
+    "wait": null,
+    "approval_pending": true,
+    "report": "idle"
+  },
+  {
+    "offset_ms": 1747,
+    "state": "idle",
+    "lifecycle_state": "blocked",
+    "wait": null,
+    "approval_pending": true,
+    "report": "idle"
+  },
+  {
+    "offset_ms": 2152,
+    "state": "idle",
+    "lifecycle_state": "blocked",
+    "wait": null,
+    "approval_pending": true,
+    "report": "idle"
+  },
+  {
+    "offset_ms": 2550,
+    "state": "idle",
+    "lifecycle_state": "blocked",
+    "wait": null,
+    "approval_pending": true,
+    "report": "idle"
+  },
+  {
+    "offset_ms": 2949,
+    "state": "idle",
+    "lifecycle_state": "blocked",
+    "wait": null,
+    "approval_pending": true,
+    "report": "idle"
+  },
+  {
+    "offset_ms": 3348,
+    "state": "idle",
+    "lifecycle_state": "blocked",
+    "wait": null,
+    "approval_pending": true,
+    "report": "idle"
+  },
+  {
+    "offset_ms": 3750,
+    "state": "idle",
+    "lifecycle_state": "blocked",
+    "wait": null,
+    "approval_pending": true,
+    "report": "idle"
+  },
+  {
+    "offset_ms": 4155,
+    "state": "idle",
+    "lifecycle_state": "blocked",
+    "wait": null,
+    "approval_pending": true,
+    "report": "idle"
+  },
+  {
+    "offset_ms": 4562,
+    "state": "idle",
+    "lifecycle_state": "blocked",
+    "wait": null,
+    "approval_pending": true,
+    "report": "idle"
+  }
+]

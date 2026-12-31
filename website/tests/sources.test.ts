@@ -87,7 +87,7 @@ describe('download page text', () => {
 });
 
 describe('about', () => {
-  it('names the origin as Tamil for action', () => {
+  it('gives the meaning of the name', () => {
     expect(NAME_ORIGIN.meaning).toBe('action');
     expect(NAME_ORIGIN.romanised).toBe('seyal');
   });

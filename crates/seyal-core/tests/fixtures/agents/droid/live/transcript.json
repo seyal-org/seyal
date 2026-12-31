@@ -1,0 +1,16 @@
+{
+ "cli_version": "1.42.0",
+ "seyal_commit": "dacb8d0da69b51baa076505776ad6a088f4f32ac",
+ "response": {
+  "agent": "l-droid",
+  "available": true,
+  "entries": [
+   {
+    "text": "ok"
+   }
+  ],
+  "note": "a claim from the provider's file",
+  "source": "transcript",
+  "truncated": false
+ }
+}

@@ -1,0 +1,24 @@
+❯ Handover from fixture-parent (task t1).
+
+  Task:
+  recordhandover
+
+  When finished, report back to fixture-parent: $SEYAL_CLI agent result --task
+  t1 "<what you did, in a few lines>"
+
+  Reporting the fixture task result to its own Seyal parent
+  ⎿  $ "$SEYAL_CLI" agent result --task t1 "live fixture result"
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Report the fixture task result to its own Seyal parent
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ "$SEYAL_CLI" agent result --task t1 "live fixture result"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ A variable in this command can't be checked before it runs
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ tab to amend · esc to cancel

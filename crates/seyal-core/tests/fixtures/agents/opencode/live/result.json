@@ -1,0 +1,16 @@
+{
+  "action": "result",
+  "outcome": "passed",
+  "recording": {
+    "action": "result",
+    "outcome": "passed",
+    "seyal_commit": "<hex-1>",
+    "turn_result": {
+      "at_ms": 1798670481264,
+      "source": "claimed",
+      "text": "Verified live handover marker",
+      "untrusted": true
+    },
+    "settled_result_checked": true
+  }
+}

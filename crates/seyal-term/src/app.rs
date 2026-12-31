@@ -875,8 +875,6 @@ struct App {
     signal_budget: std::cell::Cell<u8>,
     /// Whether the composed frame holds any motion, so the loop wakes only while it does.
     signal_animating: std::cell::Cell<bool>,
-    /// Next settling frame for an animated agent icon in the expanded sidebar.
-    agent_icon_wake: Option<Instant>,
     clock_epoch: Instant,
     last_signal_frame: Instant,
     transition: Option<(Instant, HashMap<String, [f32; 4]>)>,

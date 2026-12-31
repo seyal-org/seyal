@@ -79,7 +79,11 @@ read -r hold
                 json!({"session": pane["session"], "path": path, "overwrite": true}),
             )
             .unwrap_err();
-        assert_eq!(capture.kind(), Some(seyal_protocol::ErrorCode::Denied));
+        assert_eq!(
+            capture.kind(),
+            Some(seyal_protocol::ErrorCode::Denied),
+            "{capture:?}"
+        );
         assert!(
             capture.to_string().contains("Seyal's own stores"),
             "{capture}"

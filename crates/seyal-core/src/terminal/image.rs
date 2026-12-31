@@ -21,7 +21,7 @@ fn hex(c: Rgb) -> String {
 fn esc(out: &mut String, t: &str) {
     for ch in t.chars() {
         match ch {
-            '&' => out.push_str("&amp;"),
+            '&' => out.push_str("&#38;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),

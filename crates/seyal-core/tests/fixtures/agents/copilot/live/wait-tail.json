@@ -1,0 +1,60 @@
+{
+  "action": "wait",
+  "outcome": "passed",
+  "recording": {
+    "seyal_commit": "c3ffd51f9a53461b144323cdbf4aae3714920472",
+    "foreground_self_approval": {
+      "outcome": "passed",
+      "reason": "Copilot allowed the foreground tool without rendering an approval menu. The loopback model received the successful result before sending its final reply. The original generation settled with the approval guard cleared and accepted another prompt.",
+      "permission": {
+        "hookName": "permissionRequest",
+        "toolName": "bash",
+        "toolInput": {
+          "command": "sleep 2"
+        }
+      },
+      "stop_reason": "end_turn",
+      "native_tool_result": "successful native foreground tool result preceded final model reply",
+      "pending": {
+        "state": "blocked",
+        "lifecycle": "blocked",
+        "lifecycle_source": "reported",
+        "approval_pending": true,
+        "person_draft": false,
+        "wait": "approval",
+        "report": "blocked",
+        "report_via": "pane",
+        "generation": 1,
+        "can_approve": false,
+        "gate_reason": null
+      },
+      "released": {
+        "state": "idle",
+        "lifecycle": "idle",
+        "lifecycle_source": "observed",
+        "approval_pending": false,
+        "person_draft": false,
+        "wait": null,
+        "report": "idle",
+        "report_via": "pane",
+        "generation": 1,
+        "can_approve": false,
+        "gate_reason": null
+      },
+      "fresh_submission": {
+        "state": "idle",
+        "lifecycle": "unknown",
+        "lifecycle_source": "observed",
+        "approval_pending": false,
+        "person_draft": false,
+        "wait": null,
+        "report": "idle",
+        "report_via": "pane",
+        "generation": 2,
+        "can_approve": false,
+        "gate_reason": null
+      },
+      "fresh_model_reply": "Local live fixture reply live-tail-recover."
+    }
+  }
+}

@@ -190,7 +190,7 @@ impl Lifecycle {
         name: &str,
         f: impl FnOnce(Arc<Lifecycle>) + Send + 'static,
     ) {
-        let _ = self.try_spawn(name, f);
+        self.try_spawn(name, f);
     }
 
     /// [`Lifecycle::spawn`] for a caller that needs to know whether the thread started: false
@@ -210,15 +210,14 @@ impl Lifecycle {
         // join; dropping their handles keeps the list bounded however many are started.
         threads.retain(|(_, h)| !h.is_finished());
         let me = self.clone();
-        match std::thread::Builder::new()
+        if let Ok(handle) = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || f(me))
         {
-            Ok(handle) => {
-                threads.push((name.into(), handle));
-                true
-            }
-            Err(_) => false,
+            threads.push((name.into(), handle));
+            true
+        } else {
+            false
         }
     }
 

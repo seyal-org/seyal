@@ -1,0 +1,28 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› 832quote
+
+
+• Would you like to run the following command?
+  › 1. Yes, proceed (y)
+  Press enter to confirm or esc to cancel
+
+  Worked for <1s • 12:00 AM
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  stub-model default · ~/work · 832quote
+  ← for agents · ? for shortcuts                       ⚠ 1 warning · f2 to view

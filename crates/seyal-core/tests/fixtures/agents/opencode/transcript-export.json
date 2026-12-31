@@ -1,0 +1,16 @@
+{
+  "info": {
+    "id": "<session>"
+  },
+  "messages": [
+    {
+      "type": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Recorded local reply."
+        }
+      ]
+    }
+  ]
+}

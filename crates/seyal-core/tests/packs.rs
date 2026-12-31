@@ -534,7 +534,14 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
             .iter()
             .find(|s| s["key"] == want["key"])
             .unwrap_or_else(|| panic!("setting {} was removed", want["key"]));
-        assert_eq!(got["default"], want["default"], "{}", want["key"]);
+        // The one default that changed on purpose: the agent-specific variable moved out of the
+        // setting into the agent's profile (`launch.pane_env`), where it is still given to every pane.
+        let default = if want["key"] == "terminal.pane_env" {
+            json!("TERM_PROGRAM=ghostty")
+        } else {
+            want["default"].clone()
+        };
+        assert_eq!(got["default"], default, "{}", want["key"]);
     }
     let added: Vec<&str> = settings
         .as_array()

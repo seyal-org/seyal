@@ -1,0 +1,99 @@
+{
+  "action": "acp",
+  "outcome": "passed",
+  "recording": {
+    "action": "acp",
+    "outcome": "passed",
+    "seyal_commit": "<hex-1>",
+    "allow": {
+      "outcome": "passed",
+      "detail": "Native ACP decision applied and exact local marker effect confirmed",
+      "private_child": null,
+      "option_kind": "allow_once",
+      "option_matches_recorded_file": true,
+      "state_edges": [
+        {
+          "approval_pending": false,
+          "lifecycle_source": "acp",
+          "lifecycle_state": "working",
+          "observed_provider_session": null,
+          "pane": null,
+          "session": "<native-id-3>",
+          "source": "acp",
+          "state": "working",
+          "submission": {
+            "generation": 5,
+            "session": "<native-id-3>"
+          },
+          "submission_settled": false
+        },
+        {
+          "approval_pending": false,
+          "lifecycle_source": "acp",
+          "lifecycle_state": "idle",
+          "observed_provider_session": null,
+          "pane": null,
+          "session": "<native-id-3>",
+          "source": "acp",
+          "state": "idle",
+          "submission": {
+            "generation": 5,
+            "session": "<native-id-3>"
+          },
+          "submission_settled": true
+        }
+      ],
+      "marker_contents": "changed",
+      "mtime_unchanged": false,
+      "response": {
+        "returned": true,
+        "wire_response": null
+      }
+    },
+    "deny": {
+      "outcome": "passed",
+      "detail": "Native ACP decision applied and exact local marker effect confirmed",
+      "private_child": null,
+      "option_kind": "reject_once",
+      "option_matches_recorded_file": true,
+      "state_edges": [
+        {
+          "approval_pending": false,
+          "lifecycle_source": "acp",
+          "lifecycle_state": "working",
+          "observed_provider_session": null,
+          "pane": null,
+          "session": "<native-id-4>",
+          "source": "acp",
+          "state": "working",
+          "submission": {
+            "generation": 6,
+            "session": "<native-id-4>"
+          },
+          "submission_settled": false
+        },
+        {
+          "approval_pending": false,
+          "lifecycle_source": "acp",
+          "lifecycle_state": "idle",
+          "observed_provider_session": null,
+          "pane": null,
+          "session": "<native-id-4>",
+          "source": "acp",
+          "state": "idle",
+          "submission": {
+            "generation": 6,
+            "session": "<native-id-4>"
+          },
+          "submission_settled": true
+        }
+      ],
+      "marker_contents": "initial",
+      "mtime_unchanged": true,
+      "response": {
+        "returned": true,
+        "wire_response": null
+      }
+    }
+  }
+}

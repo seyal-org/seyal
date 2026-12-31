@@ -837,10 +837,6 @@ impl App {
             }
         }
         let panel_full = self.panel_full;
-        let mut agent_motion = panels::agents::AgentIconMotion::new(
-            (motion_ok && (self.window_focused || self.snapshot_mode) && !self.window_occluded)
-                .then_some(now),
-        );
         if let Some(rect) = left {
             let lens = &mut self.sidebar_lens;
             // While the width eases the rows move every frame: the lens follows them exactly.
@@ -860,7 +856,6 @@ impl App {
                 colors,
                 &self.appearance,
                 Some(&mut glide),
-                &mut agent_motion,
             );
             // Changing between the full list and the rail fades the new content in over the
             // sidebar's surface (the first command), while the width eases.
@@ -890,10 +885,6 @@ impl App {
                 colors,
             );
             fade_with_width(&mut chrome, start, rect, panel_full[0]);
-        }
-        self.agent_icon_wake = agent_motion.next_settle;
-        if agent_motion.active {
-            self.signal_animating.set(true);
         }
         if let Some(rect) = right {
             let start = chrome.len();
@@ -1237,17 +1228,8 @@ impl App {
                 rows: vec![(A11Y_RAIL_EMPTY, RAIL_EMPTY_TEXT.into(), false)],
             });
         }
-        if let Some(rect) = geometry.left_panel {
-            let show_activity_link = self
-                .panels
-                .sidebar_view(rect)
-                .agents
-                .activity_link
-                .is_some();
-            panel_nodes.insert(
-                0,
-                ids.navigation_panel(&self.panels, self.appearance, show_activity_link),
-            );
+        if geometry.left_panel.is_some() {
+            panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
         } else {
             ids.clear_navigation();
         }
@@ -1374,15 +1356,6 @@ impl App {
         self.describe_editors(&mut tree);
         tree
     }
-    /// A frame whose approval text the renderer had to cut did not show the request in full:
-    /// forget it, so it cannot be answered from that frame (the refusal text explains where to
-    /// read it).
-    pub(super) fn note_frame_clipped(&self, clipped: bool) {
-        if clipped {
-            *self.drawn_approval.borrow_mut() = None;
-        }
-    }
-
     pub(super) fn draw(&mut self) {
         self.profiler.frame_begin(perf::WakeReason::Other);
         let now = Instant::now();

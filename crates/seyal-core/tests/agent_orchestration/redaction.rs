@@ -5,7 +5,8 @@ use super::*;
 fn current_privacy_patterns_scrub_retained_results_and_forwarded_context() {
     let runtime = Runtime::new();
     worker(&runtime, "redact-lead", "echo \"got: $l\"");
-    let token = worker(&runtime, "redact-child", "echo \"got: $l\"");
+    // Without the terminal's echo: under load it lands in the middle of the replies read below.
+    let token = worker(&runtime, "redact-child", "stty -echo; echo \"got: $l\"");
     let task = ok(
         &runtime,
         "agent.handover",

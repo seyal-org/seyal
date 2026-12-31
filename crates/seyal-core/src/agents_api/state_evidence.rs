@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::ReportIdentity;
+use super::{AgentStateView, ReportIdentity, START_WINDOW, blocked_input, report_ttl};
 use crate::{
     agent::{
         Agent, ApprovalGuard, Report, ReportedWork, Source, State, TurnRecord, WAIT_GRACE,
@@ -13,6 +13,13 @@ use crate::{
     runtime::{CallResult, Runtime, err, screen_text},
     sync::LockExt,
 };
+
+/// An opted-in profile's observation, which may show something other than an empty composer.
+#[derive(Clone)]
+pub(super) struct ComposerSample {
+    pub(super) manifest: crate::agents::manifest::ActiveMarker,
+    pub(super) block: Option<crate::agents::manifest::ComposerBlock>,
+}
 
 /// Evidence evaluated by a lifecycle sample and checked again before input is sent.
 #[derive(Clone, Copy)]
@@ -23,11 +30,48 @@ pub(crate) struct StateEvidence {
     pub(crate) correlated: Option<ReportIdentity>,
     pub(crate) approval_guard: Option<ApprovalGuard>,
     pub(crate) discovered_pgid: Option<i32>,
+    pub(crate) foreground: Option<i32>,
     pub(crate) idle_report_deadline: Option<Instant>,
     pub(crate) screen_generation: u64,
+    pub(crate) composer: Option<crate::agent::composer_idle::ComposerProof>,
 }
 
 impl StateEvidence {
+    pub(super) fn sample_composer_idle(
+        &mut self,
+        runtime: &Runtime,
+        name: &str,
+        session: &crate::session::Session,
+        sample: ComposerSample,
+        now: Instant,
+        window: Duration,
+    ) -> Result<(Option<u64>, Option<Instant>), crate::proto::ErrorBody> {
+        let mut agents = runtime.agents.locked();
+        let agent = agents
+            .get_mut(name)
+            .ok_or_else(|| err("not_found", "agent disappeared"))?;
+        self.check_agent(agent)?;
+        let candidate = match sample.block {
+            Some(block) => {
+                let epoch = session
+                    .watch_composer(self.screen_generation, block.upper)
+                    .ok_or_else(|| {
+                        err("screen_changed", "composer changed during state sampling")
+                    })?;
+                Some((sample.manifest, block.fingerprint, epoch))
+            }
+            None => None,
+        };
+        let epoch = candidate.as_ref().map(|(_, _, epoch)| *epoch);
+        let (proof, deadline) = agent
+            .turn_record
+            .composer_idle
+            .observe(self.screen_generation, now, candidate, window)
+            .map_err(|()| err("screen_changed", "newer composer sample already observed"))?;
+        self.composer = proof;
+        Ok((epoch, deadline))
+    }
+
     pub(crate) fn check_agent(self, agent: &Agent) -> Result<(), crate::proto::ErrorBody> {
         if agent.created != self.occupant {
             return Err(err("agent_replaced", "another agent occupies this session"));
@@ -48,7 +92,65 @@ impl StateEvidence {
                 "agent reports changed during state sampling",
             ));
         }
+        if self
+            .composer
+            .is_some_and(|proof| !agent.turn_record.composer_idle.contains(proof))
+        {
+            return Err(err(
+                "screen_changed",
+                "composer changed during state sampling",
+            ));
+        }
         Ok(())
+    }
+
+    pub(crate) fn screen_check<'a>(
+        self,
+        profile: &'a crate::agents::manifest::Store,
+        kind: &'a str,
+    ) -> impl FnOnce(u64, Option<u64>, &seyal_protocol::screen::Screen) -> crate::session::ScreenMatch + 'a
+    {
+        use crate::session::ScreenMatch;
+        move |generation, epoch, screen| {
+            let Some(proof) = self.composer else {
+                return if generation == self.screen_generation {
+                    ScreenMatch::Current
+                } else {
+                    ScreenMatch::Stale
+                };
+            };
+            if profile.active_marker.identity() != proof.manifest
+                || epoch != Some(proof.screen_epoch)
+            {
+                return ScreenMatch::Stale;
+            }
+            if generation == self.screen_generation
+                || profile
+                    .active
+                    .detect_live(kind, screen)
+                    .composer
+                    .is_some_and(|block| block.fingerprint == proof.fingerprint)
+            {
+                ScreenMatch::Current
+            } else {
+                ScreenMatch::ComposerChanged
+            }
+        }
+    }
+
+    pub(crate) fn matches_screen(
+        self,
+        runtime: &Runtime,
+        session: &crate::session::Session,
+        kind: &str,
+        exited: bool,
+    ) -> bool {
+        if self.composer.is_none() {
+            return session.matches_screen(self.screen_generation, exited);
+        }
+        runtime.x_inner(|inner| {
+            session.matches_screen_where(exited, self.screen_check(&inner.manifest, kind))
+        })
     }
 }
 
@@ -107,6 +209,29 @@ pub(super) fn approval_terminal_matches_guard(
             report.at > guard.at
                 && report.is_fresh(now, lim)
                 && matches!(report.state, State::Idle | State::Done | State::Failed)
+        })
+}
+
+pub(super) fn explicit_approval_finished(
+    guard: ApprovalGuard,
+    report: Option<&Report>,
+    foreground: Option<i32>,
+    generation: u64,
+    output_at: Option<Instant>,
+    now: Instant,
+    limits: crate::agent::Limits,
+) -> bool {
+    !guard.ambiguous
+        && guard.answer.is_some_and(|answer| {
+            foreground == Some(answer.foreground)
+                && generation > answer.screen_generation
+                && output_at.is_some_and(|at| at > answer.at)
+                && report.is_some_and(|report| {
+                    report.via == "pane"
+                        && report.at > answer.at
+                        && report.is_fresh(now, limits)
+                        && matches!(report.state, State::Idle | State::Done | State::Failed)
+                })
         })
 }
 
@@ -194,6 +319,189 @@ pub(super) fn capture_report_screen(
 }
 
 impl Runtime {
+    /// What the pane header's status reads of each agent in a pane, and nothing else: the
+    /// report's state, freshness and wait kind, and whether its process exited. Unlike
+    /// `agent_json` it observes no screen and emits nothing, so a periodic caller stays cheap.
+    /// Yields `(pane, session, view)` with the view shaped as `panel_api::process::status` reads.
+    pub(crate) fn agent_status_views(&self) -> Vec<(String, String, Value)> {
+        let limits = self.report_limits();
+        let now = Instant::now();
+        // Ordered by agent name, as `agent.list` is, so two agents on one pane resolve the same
+        // way the panel row does (the later name wins).
+        let mut ordered: Vec<(String, (String, String, Value))> = self
+            .agents
+            .locked()
+            .values()
+            .filter_map(|ag| {
+                let report = match &ag.report {
+                    Some(r) => json!({"state": r.state, "stale": !r.is_fresh(now, limits),
+                        "wait": {"kind": r.wait.as_ref().map(|w| w.to_json(0)["kind"].clone())}}),
+                    None => Value::Null,
+                };
+                Some((
+                    ag.name.clone(),
+                    (ag.pane.clone()?, ag.session.clone(), report),
+                ))
+            })
+            .collect();
+        ordered.sort_by(|a, b| a.0.cmp(&b.0));
+        ordered
+            .into_iter()
+            .map(|(_, held)| held)
+            .map(|(pane, session, report)| {
+                let exited = self.session(&session).is_none_or(|s| s.has_exited());
+                let view = json!({"process": {"exited": exited}, "report": report});
+                (pane, session, view)
+            })
+            .collect()
+    }
+
+    pub(crate) fn agent_json_with_evidence(
+        &self,
+        name: &str,
+        with_text: bool,
+        expected: Option<&str>,
+    ) -> Result<(Value, StateEvidence), crate::proto::ErrorBody> {
+        self.agent_json_with_evidence_projection(name, with_text, expected, true)
+    }
+
+    pub(crate) fn agent_json_with_evidence_projection(
+        &self,
+        name: &str,
+        with_text: bool,
+        expected: Option<&str>,
+        include_places: bool,
+    ) -> Result<(Value, StateEvidence), crate::proto::ErrorBody> {
+        let AgentStateView {
+            state: st,
+            source: src,
+            text,
+            session: sid,
+            wait,
+            report_ended: ended,
+            exited,
+            lifecycle: (action_state, action_source),
+            rule,
+            evidence,
+            submission_settled,
+            ..
+        } = self.sample_agent_state(name, expected)?;
+        // Read the composer once for the draft and interrupted submission indicators.
+        let input = self.input_draft(name, &sid).ok();
+        let person_draft = input.as_ref().map(|(draft, text, unsent)| {
+            blocked_input::screen_draft_present(*draft, text, *unsent)
+        });
+        let a = self.agents.locked();
+        let ag = a
+            .get(name)
+            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+        self.check_agent_session(name, &ag.session, Some(&sid))?;
+        if ag.discovered_pgid.is_some_and(|pgid| {
+            self.get(&sid)
+                .ok()
+                .is_none_or(|session| session.pids().1 != Some(pgid))
+        }) {
+            return Err(err("foreground_changed", "discovered foreground changed"));
+        }
+        evidence.check_agent(ag)?;
+        let mut v = if include_places {
+            self.agent_view_identity(ag)
+        } else {
+            self.agent_view_identity_for_list(ag)
+        };
+        v["person_draft"] = json!(person_draft);
+        v["state"] = json!(st);
+        v["source"] = json!(src);
+        if let Some(rule) = rule.filter(|_| !exited) {
+            v["detection"] = json!({"rule": rule, "inferred": true});
+        }
+        v["lifecycle_state"] = json!(action_state);
+        v["lifecycle_source"] = json!(action_source);
+        if action_state.to_string_lower() == "blocked" && !exited {
+            let mut prompt = crate::agents::blocked_prompt(&text, v["detection"]["rule"].as_str());
+            // The configured secrets are masked as well as the patterns the manifest knows.
+            if let Some(lines) = prompt["lines"].as_array_mut() {
+                for l in lines {
+                    if let Some(t) = l.as_str() {
+                        *l = json!(self.redact_text(t));
+                    }
+                }
+            }
+            v["blocked_prompt"] = prompt;
+        }
+        v["submission_settled"] = json!(submission_settled);
+        if !exited
+            && !submission_settled
+            && !matches!(st, State::Failed | State::Blocked)
+            && ag.submission_generation != 0
+            && !ag.turn_record.activity()
+            && ag
+                .reported_work
+                .is_some_and(|work| work.has_waited(START_WINDOW))
+            && input.as_ref().is_some_and(|(draft, _, unsent)| {
+                *draft == crate::agents::manifest::Draft::Present && !unsent
+            })
+        {
+            v["submission_input_pending"] = json!(true);
+        }
+        v["submission"] =
+            json!(
+                (ag.submission_generation != 0).then(|| crate::agent::Submission {
+                    session: sid.clone(),
+                    generation: ag.submission_generation,
+                })
+            );
+        if let Some(pn) = &ag.pane {
+            if let Some((ws, tab, tab_name, n)) = self.tab_of_pane_id(pn) {
+                v["workspace"] = json!(ws);
+                v["tab"] = json!({"id": tab, "name": tab_name, "panes": n});
+            }
+            v["pane_parent"] = json!(self.x_inner(|i| i.pane_parent.get(pn).cloned()));
+        }
+        v["wait"] = wait.clone().unwrap_or(Value::Null);
+        v["indicator"] = crate::activity::indicator_with_wait(
+            self,
+            st.to_string_lower(),
+            wait.as_ref().and_then(|w| w["kind"].as_str()),
+        );
+        v["muted"] = json!(self.alerts.locked().is_muted(&ag.name));
+        // Evidence behind the state, kept apart: a report that has aged out no longer decides
+        // the state (the screen does) but is shown as stale, and the process is judged separately.
+        // A pending approval or question stays fresh past the TTL (see `Report::is_fresh`).
+        v["report"] = match &ag.report {
+            Some(r) => {
+                json!({"state": r.state, "seq": r.seq, "id": r.id, "via": r.via, "age_secs": r.at.elapsed().as_secs(),
+                "stale": ended || !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": report_ttl().as_secs(),
+                "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))})
+            }
+            None => Value::Null,
+        };
+        // From the same snapshot as the state: a process that exits while this view is built
+        // shows on the next look, never as `exited` beside a state that predates the exit.
+        v["process"] = json!({ "exited": exited });
+        if with_text {
+            v["text"] = json!(text);
+        }
+        Ok((v, evidence))
+    }
+
+    /// The screen text of an `agent.get` view as a caller may see it (HNB-03): withheld for an
+    /// agent marked private (as `agent.read` refuses it), masked like every other read otherwise.
+    /// Internal sampling never goes through here, so state detection still sees the raw screen.
+    pub(crate) fn guard_screen_text(&self, name: &str, v: &mut Value) {
+        let Some(text) = v["text"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let sid = self.agents.locked().get(name).map(|a| a.session.clone());
+        let private = sid.is_some_and(|sid| self.x_per(name, &sid, |per| per.private));
+        if private {
+            v.as_object_mut().map(|o| o.remove("text"));
+            v["text_withheld"] = json!("private");
+        } else {
+            v["text"] = json!(self.redact_text(&text));
+        }
+    }
+
     /// Reserve a stamped completion against the screen publication captured at
     /// report intake. The caller holds the agent lock so a newer report cannot
     /// replace the submission before this decision is recorded.
@@ -335,7 +643,17 @@ impl Runtime {
             "root_run_id": ag.run.root, "parent_run_id": ag.run.parent, "driver": "pty", "session": ag.session, "pane": ag.pane,
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
             "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
-            "provider_session": ag.provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});
+            "provider_session": ag.provider_session, "observed_provider_session": ag.observed_provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});
+        if let Some(diagnostics) = self
+            .x_per_of(&ag.name, &ag.session, |per| {
+                per.slots
+                    .get::<crate::hooks::ancestry::IgnoredHookReports>()?
+                    .diagnostics()
+            })
+            .flatten()
+        {
+            view["diagnostics"] = diagnostics;
+        }
         if crate::access::acts_for_person(&crate::access::current())
             && self.pack_state("teamwork") == crate::packs::PackState::On
             && let Some(task) = self

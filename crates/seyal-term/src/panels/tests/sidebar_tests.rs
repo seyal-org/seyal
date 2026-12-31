@@ -11,7 +11,6 @@ pub(super) fn drawn_sidebar(state: &PanelsState, rect: Rect, pointer: Point) -> 
         colors,
         &super::super::super::appearance::Appearance::default(),
         None,
-        &mut super::super::agents::AgentIconMotion::default(),
     );
     scene
 }
@@ -34,17 +33,16 @@ fn the_agents_section_is_pinned_under_the_tabs_and_the_tab_list_keeps_the_rest()
     );
     assert!(layout.rows.iter().all(|(row, _)| row[1] + row[3] <= sy));
     assert_eq!(layout.agents.rows.len(), 3);
-    let link = layout.agents.activity_link.unwrap();
-    assert_eq!(
-        sidebar_hit(&layout, [link[0] + 4.0, link[1] + 4.0]),
-        Some(SidebarHit::ViewActivity)
-    );
     let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
-    for word in ["Agents", "a0", "a2", "View activity"] {
+    for word in ["Agents", "a0", "a2"] {
         assert!(words.iter().any(|w| w == word), "{word} in {words:?}");
     }
     assert_eq!(words.iter().filter(|word| *word == "Agents").count(), 1);
-    assert!(words.iter().all(|word| word != "job0" && word != "job1"));
+    assert!(
+        words
+            .iter()
+            .all(|word| word != "job0" && word != "job1" && word != "View activity")
+    );
 }
 
 #[test]
@@ -55,7 +53,6 @@ fn the_agents_section_folds_to_its_header_and_never_disappears() {
     state.agents_collapsed = true;
     let folded = state.sidebar_view(rect).agents;
     assert!(folded.rows.is_empty());
-    assert!(folded.activity_link.is_none());
     assert!(
         folded.section[3] >= super::agents::AGENTS_HEADER && folded.section[3] < open.section[3]
     );
@@ -116,7 +113,6 @@ fn on_the_rail_agents_are_small_tiles_below_the_tabs() {
     let layout = state.sidebar_view(rect);
     assert_eq!(layout.agents.rows.len(), 2, "only agents get tiles");
     assert!(layout.agents.rows.iter().all(|(r, _)| r[2] <= 80.0 - 16.0));
-    assert!(layout.agents.activity_link.is_none());
     state.activity = Activity::default();
     assert!(
         state.sidebar_view(rect).agents.empty.is_some(),
@@ -249,7 +245,7 @@ fn tab_rows_project_folder_process_and_verified_status() {
 }
 
 #[test]
-fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
+fn a_tab_row_draws_its_process_tile_and_a_status_badge() {
     use crate::app::appearance::Appearance;
     let colors = Appearance::default().colors(false, false);
     let appearance = Appearance::default();
@@ -294,7 +290,10 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
         "a glyph, not the program's letters: {words:?}"
     );
     assert!(words.contains(&"api".to_owned()));
-    assert!(words.iter().any(|t| t.contains("Needs you")), "{words:?}");
+    assert!(
+        words.iter().any(|t| t.contains("Needs you")),
+        "the state badge is readable: {words:?}"
+    );
     assert!(words.iter().any(|t| t == "node \u{b7} api"), "{words:?}");
     let unknown = text_of(&tab(None, None));
     assert!(
@@ -426,7 +425,7 @@ fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
 }
 
 #[test]
-fn a_tab_row_always_shows_its_state_word_and_never_a_tile_dot() {
+fn a_tab_row_shows_its_state_as_one_badge_and_never_a_tile_dot() {
     // Shapes on the tile (the leading 34 pt): a state dot adds some.
     let on_tile = |scene: &UiScene| scene.shapes().iter().filter(|s| s.rect[0] < 34.0).count();
     let words = |scene: &UiScene| scene.texts().iter().filter(|t| t.text == "Working").count();
@@ -434,13 +433,17 @@ fn a_tab_row_always_shows_its_state_word_and_never_a_tile_dot() {
     let wide_plain = drawn_tab(&plain_tab(1, None), 256.0);
     let narrow = drawn_tab(&plain_tab(1, Some(Status::Working)), 210.0);
     let narrow_plain = drawn_tab(&plain_tab(1, None), 210.0);
-    assert_eq!(words(&wide), 1, "a wide row shows the chip");
+    assert_eq!(words(&wide), 1, "one badge word on a wide row");
+    assert_eq!(words(&narrow), 1, "one badge word on a narrow row");
+    assert!(
+        wide.shapes().len() > wide_plain.shapes().len(),
+        "the status badge is drawn"
+    );
     assert_eq!(
         on_tile(&wide),
         on_tile(&wide_plain),
         "and the tile has no dot"
     );
-    assert_eq!(words(&narrow), 1, "a narrow row still has the whole word");
     assert_eq!(
         on_tile(&narrow),
         on_tile(&narrow_plain),
@@ -1027,7 +1030,6 @@ fn the_sidebar_lens_is_asked_for_once_and_follows_the_rect_it_is_given() {
         colors,
         &appearance,
         Some(&mut glide),
-        &mut super::super::agents::AgentIconMotion::default(),
     );
     assert_eq!(asked.len(), 1, "one lens for the whole list");
     assert_eq!(

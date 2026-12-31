@@ -1,0 +1,14 @@
+{
+  "version": "0.180.0",
+  "model": "loopback stand-in in a disposable HOME",
+  "shared_server": {
+    "founder_reported": false,
+    "typed_other_pane_reported": false,
+    "typed_other_pane_reported_after_founder_closed": false
+  },
+  "private_server": {
+    "reports_via": "pane",
+    "two_distinct_conversations": true,
+    "resumed_conversation_reported_from_its_new_pane": true
+  }
+}

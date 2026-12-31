@@ -151,14 +151,20 @@ fn run_in(r: &Arc<Runtime>, session: &str, cmd: &str, tag: &str) -> String {
         "session.type_text",
         json!({"session": session, "text": format!("echo {tag}''-BEGIN; {cmd}; echo {tag}''-END\n")}),
     );
-    let mut text = String::new();
-    wait_for(&format!("{tag} output"), || {
-        text = ok(r, "session.read", json!({"session": session}))["text"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        text.contains(&format!("{tag}-END"))
-    });
+    let end = Instant::now() + Duration::from_secs(20);
+    let text = loop {
+        let read = ok(r, "session.read", json!({"session": session}));
+        let text = read["text"].as_str().unwrap_or_default();
+        if text.contains(&format!("{tag}-END")) {
+            break text.to_owned();
+        }
+        // The screen says why: the text was not typed, or the command has not ended.
+        assert!(
+            Instant::now() < end,
+            "timed out waiting for {tag} output; the pane shows:\n{text}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let start = text.rfind(&format!("{tag}-BEGIN\n")).unwrap() + tag.len() + 7;
     let end = text.rfind(&format!("{tag}-END")).unwrap();
     text[start..end].trim().to_owned()

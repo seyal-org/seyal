@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› quoteme
+
+
+• Examples of prompt text in a reply: Do you want to proceed? (y/n)
+  Press enter to continue, or press Escape to cancel.
+  Please sign in to continue.
+
+  Worked for 1s • 11:41 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  stub-model default · ~/work · quoteme
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view
