@@ -310,17 +310,20 @@ impl Runtime {
                 let (Some(s), Some(t)) = (p["session"].as_str(), p["text"].as_str()) else {
                     return None;
                 };
-                Some(self.call_core(method, p.clone()).map(|_| {
-                    self.note_session_input(s, t.as_bytes(), false);
-                    self.sent(s, t.len())
-                }))
+                self.note_session_input(s, t.as_bytes(), false);
+                Some(
+                    self.call_core(method, p.clone())
+                        .map(|_| self.sent(s, t.len())),
+                )
             }
             "session.type_text" => {
                 if let (Some(s), Some(t)) = (p["session"].as_str(), p["text"].as_str()) {
-                    return Some(self.call_core(method, p.clone()).map(|_| {
-                        self.note_session_input(s, t.as_bytes(), true);
-                        json!({"mode": "type", "session": s, "bytes": t.len(), "submitted": false})
-                    }));
+                    self.note_session_input(s, t.as_bytes(), true);
+                    let n = t.len();
+                    let sid = s.to_string();
+                    return Some(self.call_core(method, p.clone()).map(
+                        |_| json!({"mode": "type", "session": sid, "bytes": n, "submitted": false}),
+                    ));
                 }
                 None
             }
@@ -340,6 +343,17 @@ impl Runtime {
                     if let Some(b) = b {
                         self.note_session_input(s, &b, false);
                     }
+                }
+                None
+            }
+            "session.close" => {
+                if let Some(s) = p["session"].as_str() {
+                    self.sx
+                        .modes
+                        .locked()
+                        .retain(|k, _| k.rsplit('\0').next() != Some(s));
+                    // Before the close proceeds: a capture file is finished by the reply.
+                    self.packs.on_session_forget(self, s);
                 }
                 None
             }

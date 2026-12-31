@@ -46,7 +46,7 @@ jobs:
     # Also runs when `plan` failed, so a broken plan never skips the tests.
     if: ${{ !cancelled() && needs.plan.outputs.due != 'false' }}
     runs-on: macos-26
-    timeout-minutes: 50
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
@@ -54,7 +54,7 @@ jobs:
         with: { persist-credentials: false }
       # A hung test must fail here: a job timeout reports "cancelled", which means "no runner" and raises no issue.
       - uses: ./.github/actions/macos-tests
-        timeout-minutes: 40
+        timeout-minutes: 30
 
   report:
     needs: test

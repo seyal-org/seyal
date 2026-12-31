@@ -207,7 +207,6 @@ impl App {
                     | Overlay::Workspaces
                     | Overlay::Sessions
                     | Overlay::ConnectionsView
-                    | Overlay::ReviewView
             )
     }
     /// How long a popover takes to appear (240 ms, a dialog 300 ms, both on the spring) or to
@@ -344,8 +343,7 @@ impl App {
         #[cfg(target_os = "macos")]
         self.refresh_menu();
         let restarts = self.rt.restarts();
-        let restarted = restarts != self.seen_restarts;
-        if restarted {
+        if restarts != self.seen_restarts {
             // A different service run: its screen generations cannot be reused.
             self.seen_restarts = restarts;
             self.restore_notices = restore_notice::Notices::default();
@@ -354,8 +352,6 @@ impl App {
             self.generation.clear();
             self.request_layout();
         }
-        #[cfg(target_os = "macos")]
-        self.sync_option_as_alt_setting(restarted);
         let current_generations: Vec<_> = self
             .views
             .iter()
@@ -419,20 +415,17 @@ impl App {
         // An unfocused pane's cursor: a hollow cell, as the focused pane's would be if it lost
         // the focus. Drawn over the text in the chrome layer, so it costs no cell instance.
         let mut hollow_cursors: Vec<([f32; 4], [f32; 4], bool)> = Vec::new();
-        let mut unthemed = Vec::new();
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
             };
-            if !self.themed_sessions.contains(&view.session) {
-                if self.set_session_theme(
+            if !self.themed_sessions.contains(&view.session)
+                && self.set_session_theme(
                     &view.session,
                     (!self.shell_palette).then(|| self.current_theme.clone()),
-                ) {
-                    self.themed_sessions.insert(view.session.clone());
-                } else {
-                    unthemed.push(view.session.clone());
-                }
+                )
+            {
+                self.themed_sessions.insert(view.session.clone());
             }
             let snap = ScreenSnap { screen, generation };
             gs.push((view.session.clone(), snap.generation));
@@ -667,14 +660,8 @@ impl App {
                 ));
             }
         }
-        for session in unthemed {
-            self.session_theme_failed(&session);
-        }
-        let focus_ring = self.draw_focus_ring(&mut underlay, focused_card, colors);
-        // The input method's text shows where it will go: not at the cursor while a comment
-        // has the keys.
-        let at_cursor = self.overlay == Overlay::None && !self.composer_focused();
-        if let Some(cursor) = s.cursor.filter(|_| at_cursor) {
+        self.draw_focus_ring(&mut underlay, focused_card, colors);
+        if let Some(cursor) = s.cursor.filter(|_| self.overlay == Overlay::None) {
             let start = usize::from(cursor.y) * cols + usize::from(cursor.x);
             for (offset, ch) in self.preedit.chars().take(cursor_extent).enumerate() {
                 let index = start + offset;
@@ -837,6 +824,10 @@ impl App {
             }
         }
         let panel_full = self.panel_full;
+        let mut agent_motion = panels::agents::AgentIconMotion::new(
+            (motion_ok && (self.window_focused || self.snapshot_mode) && !self.window_occluded)
+                .then_some(now),
+        );
         if let Some(rect) = left {
             let lens = &mut self.sidebar_lens;
             // While the width eases the rows move every frame: the lens follows them exactly.
@@ -856,6 +847,7 @@ impl App {
                 colors,
                 &self.appearance,
                 Some(&mut glide),
+                &mut agent_motion,
             );
             // Changing between the full list and the rail fades the new content in over the
             // sidebar's surface (the first command), while the width eases.
@@ -886,24 +878,14 @@ impl App {
             );
             fade_with_width(&mut chrome, start, rect, panel_full[0]);
         }
+        self.agent_icon_wake = agent_motion.next_settle;
+        if agent_motion.active {
+            self.signal_animating.set(true);
+        }
         if let Some(rect) = right {
             let start = chrome.len();
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
             fade_with_width(&mut chrome, start, rect, panel_full[1]);
-        }
-        if let Some(ring) = focus_ring {
-            let surfaces = [
-                Some([0.0, 0.0, logical_width, super::scene::TITLE_HEIGHT]),
-                Some(geometry.status_line()),
-                left,
-                right,
-            ];
-            compose_motion::draw_focus_halo_over(
-                &mut chrome,
-                ring,
-                colors,
-                surfaces.into_iter().flatten(),
-            );
         }
         if let Some(rect) = self.empty_workspace_rect() {
             kit::empty_state(
@@ -1081,8 +1063,30 @@ impl App {
                     Instant::now(),
                 );
             }
-            if let Some(window) = &window {
-                self.place_ime(window, cols);
+            if let (Some(window), Some(cursor)) = (
+                &window,
+                self.screen.as_ref().and_then(|screen| screen.cursor),
+            ) {
+                window.set_ime_cursor_area(
+                    winit::dpi::PhysicalPosition::new(
+                        {
+                            let offset = self.cell_offsets
+                                [usize::from(cursor.y) * cols + usize::from(cursor.x)]
+                            .unwrap_or_default();
+                            f64::from(f32::from(cursor.x) * self.cell.0 + offset[0])
+                        },
+                        {
+                            let offset = self.cell_offsets
+                                [usize::from(cursor.y) * cols + usize::from(cursor.x)]
+                            .unwrap_or_default();
+                            f64::from(f32::from(cursor.y) * self.cell.1 + offset[1])
+                        },
+                    ),
+                    winit::dpi::PhysicalSize::new(
+                        self.cell.0.max(1.0) as u32,
+                        self.cell.1.max(1.0) as u32,
+                    ),
+                );
             }
             // Built only when a screen reader is attached: nothing here runs otherwise.
             if let Some(mut adapter) = self.accessibility.take() {
@@ -1156,12 +1160,8 @@ impl App {
                     .join(". ");
                 (text, laid.controls)
             });
-        // The wide view covers the right panel: a screen reader meets the view instead.
-        let right = geometry.right_panel.is_some() && self.overlay != Overlay::ReviewView;
-        let mut panel_nodes = panels::accessible_panels(&self.panels, right, ids);
-        if right {
-            panel_nodes.extend(panels::accessible_review(&self.panels));
-        }
+        let mut panel_nodes =
+            panels::accessible_panels(&self.panels, geometry.right_panel.is_some(), ids);
         // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
         let popups = self.popup_layout();
         if !popups.is_empty() {
@@ -1228,8 +1228,17 @@ impl App {
                 rows: vec![(A11Y_RAIL_EMPTY, RAIL_EMPTY_TEXT.into(), false)],
             });
         }
-        if geometry.left_panel.is_some() {
-            panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
+        if let Some(rect) = geometry.left_panel {
+            let show_activity_link = self
+                .panels
+                .sidebar_view(rect)
+                .agents
+                .activity_link
+                .is_some();
+            panel_nodes.insert(
+                0,
+                ids.navigation_panel(&self.panels, self.appearance, show_activity_link),
+            );
         } else {
             ids.clear_navigation();
         }
@@ -1269,7 +1278,7 @@ impl App {
             };
             format!("{}. {}{undo}", t.toast.title, t.toast.body)
         });
-        let mut tree = accessibility_tree(
+        accessibility_tree(
             ids,
             accessible_panes,
             &self.focused,
@@ -1352,10 +1361,17 @@ impl App {
                 panels: &panel_nodes,
                 tabs: &accessible_tabs,
             },
-        );
-        self.describe_editors(&mut tree);
-        tree
+        )
     }
+    /// A frame whose approval text the renderer had to cut did not show the request in full:
+    /// forget it, so it cannot be answered from that frame (the refusal text explains where to
+    /// read it).
+    pub(super) fn note_frame_clipped(&self, clipped: bool) {
+        if clipped {
+            *self.drawn_approval.borrow_mut() = None;
+        }
+    }
+
     pub(super) fn draw(&mut self) {
         self.profiler.frame_begin(perf::WakeReason::Other);
         let now = Instant::now();

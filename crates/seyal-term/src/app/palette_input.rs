@@ -707,8 +707,7 @@ impl App {
             let run = row["run"].clone();
             self.set_overlay(Overlay::None);
             let method = run["action"].as_str().unwrap_or("").to_owned();
-            if self.review_action(&method, &run["params"]) {
-            } else if self.proxy.is_some() {
+            if self.proxy.is_some() {
                 self.launch_action(method, run["params"].clone());
             } else {
                 self.action(&method, run["params"].clone());
@@ -1267,7 +1266,7 @@ impl App {
         self.force_dirty = true;
     }
 
-    pub(super) fn form_outcome(&mut self, outcome: Outcome) {
+    fn form_outcome(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Nothing | Outcome::Changed => {}
             Outcome::Cancel | Outcome::Back if self.leave_pods_form() => {}

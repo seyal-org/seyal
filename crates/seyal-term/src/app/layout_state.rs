@@ -223,12 +223,14 @@ impl App {
             }
             self.event_seq = self.event_seq.max(e["seq"].as_u64().unwrap_or(0));
             if e["kind"] == backend::GAP_KIND {
-                self.alert_focus = None;
                 // Events were missed (the window stalled, or the service dropped them): reload
                 // everything events would have told it.
                 self.settings();
                 self.settings_reload();
-                self.reload_user_bindings();
+                self.user_bindings = self.call("keys.list", json!({}))["bindings"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
                 self.refresh_agent_status();
                 let live_run_id: Option<String> = self
                     .panels
@@ -273,7 +275,10 @@ impl App {
             #[cfg(target_os = "macos")]
             self.apply_power_event(e);
             if e["kind"] == "keys.changed" {
-                self.reload_user_bindings();
+                self.user_bindings = self.call("keys.list", json!({}))["bindings"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
             }
             if e["kind"]
                 .as_str()

@@ -95,7 +95,6 @@ pub fn scope_of(key: &str) -> &'static str {
             key,
             "term.line_height"
                 | "term.copy_on_release"
-                | "term.option_as_alt"
                 | "term.reduced_motion"
                 | "term.animations"
                 | "term.focus_follows_pointer"

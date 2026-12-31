@@ -1,6 +1,0 @@
-{
-  "type": "agent_settled",
-  "aborted": false,
-  "session_id": "00000000-0000-4000-8000-000000000000",
-  "transcript_path": "/fixture/home/.pi/agent/sessions/fixture-work/session-masked.jsonl"
-}

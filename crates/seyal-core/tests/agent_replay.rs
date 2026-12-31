@@ -223,12 +223,7 @@ fn fixture_files() -> Vec<(String, String, PathBuf)> {
         for f in std::fs::read_dir(kind.path()).unwrap() {
             let f = f.unwrap();
             let name = f.file_name().to_string_lossy().into_owned();
-            // Provider transcripts and raw ACP exchanges use different JSONL formats.
-            if name.ends_with(".jsonl")
-                && !name.starts_with("acp-")
-                && !name.starts_with("transcript-")
-                && !name.starts_with("account-transcript-")
-            {
+            if name.ends_with(".jsonl") {
                 out.push((
                     kind.file_name().to_string_lossy().into_owned(),
                     name,
@@ -315,17 +310,6 @@ fn replay_session(file: &str, rec: &Recording, stamped: bool) -> Summary {
     // The recorded terminal text is never executed. A deterministic work/ready transition
     // supplies the independent PTY evidence needed for managed turns. The replay qualifies
     // hook delivery and generation correlation only, not the provider's screen rules.
-    let mut profile =
-        serde_json::to_value(&seyal_core::agents::manifest::Manifest::builtin().kinds[&rec.kind])
-            .unwrap();
-    profile["rules"] = json!([
-        {"id":"fixture-ready","state":"idle","last_line":[">"]},
-        {"id":"fixture-working","state":"working","last_line":["esc to interrupt"]}
-    ]);
-    profile["drop_rules"] = json!(["*"]);
-    let manifest = json!({"version":1,"kinds":{(rec.kind.as_str()):profile}});
-    rt.call("agent.manifest_load", json!({"json":manifest.to_string()}))
-        .unwrap_or_else(|error| panic!("{file}: install synthetic replay rules: {error}"));
     let gates = common::unique_dir("replay-gates");
     let argv = if stamped {
         json!([

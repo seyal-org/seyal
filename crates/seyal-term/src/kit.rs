@@ -1070,60 +1070,6 @@ pub(super) fn segmented(
     size: SegSize,
     colors: ChromeColors,
 ) -> Vec<UiRect> {
-    segmented_sized(scene, rect, labels, None, selected, size, colors)
-}
-
-/// [`segmented`] with the items as wide as `widths` says, instead of equal.
-pub(super) fn segmented_sized(
-    scene: &mut UiScene,
-    rect: UiRect,
-    labels: &[&str],
-    widths: Option<&[f32]>,
-    selected: usize,
-    size: SegSize,
-    colors: ChromeColors,
-) -> Vec<UiRect> {
-    draw_segments(
-        scene,
-        rect,
-        labels.iter().map(|label| (*label, true)),
-        widths,
-        selected,
-        (size, 12.0),
-        colors,
-    )
-}
-
-/// Draws equal-width items, dimming unavailable views while reserving their place in the tray.
-pub(super) fn segmented_items(
-    scene: &mut UiScene,
-    rect: UiRect,
-    labels: &[(&str, bool)],
-    selected: usize,
-    size: SegSize,
-    text_size: f32,
-    colors: ChromeColors,
-) -> Vec<UiRect> {
-    draw_segments(
-        scene,
-        rect,
-        labels.iter().copied(),
-        None,
-        selected,
-        (size, text_size),
-        colors,
-    )
-}
-
-fn draw_segments<'a>(
-    scene: &mut UiScene,
-    rect: UiRect,
-    labels: impl ExactSizeIterator<Item = (&'a str, bool)>,
-    widths: Option<&[f32]>,
-    selected: usize,
-    (size, text_size): (SegSize, f32),
-    colors: ChromeColors,
-) -> Vec<UiRect> {
     let (pad, tray_radius, radius, gap) = match size {
         SegSize::Standard => (2.0, 9.0, 7.0, 0.0),
         SegSize::Sidebar => (3.0, 11.0, 8.0, 2.0),
@@ -1138,10 +1084,8 @@ fn draw_segments<'a>(
     let n = labels.len().max(1) as f32;
     let mut x = inner[0];
     let mut items = Vec::with_capacity(labels.len());
-    for (i, (text, enabled)) in labels.enumerate() {
-        let w = widths
-            .and_then(|w| w.get(i).copied())
-            .unwrap_or((inner[2] - gap * (n - 1.0)) / n);
+    for (i, text) in labels.iter().enumerate() {
+        let w = (inner[2] - gap * (n - 1.0)) / n;
         let item = [x, inner[1], w, inner[3]];
         x += w + gap;
         let on = i == selected;
@@ -1155,13 +1099,11 @@ fn draw_segments<'a>(
             scene,
             item,
             text,
-            text_size,
+            12.0,
             if on {
                 colors.text
-            } else if enabled {
-                tokens::text_on_tray(colors.dark)
             } else {
-                tokens::text_tertiary(colors.dark)
+                tokens::text_on_tray(colors.dark)
             },
             if on { Weight::Medium } else { Weight::Regular },
             Align::Center,

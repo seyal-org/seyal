@@ -1,175 +1,47 @@
 use super::appearance::NativeAppearance;
-use super::hints::HINT_KEYS;
-use super::panel_ctl::PANEL_KEYS;
-use super::reread::what;
 use super::*;
 
-#[cfg(target_os = "macos")]
-fn read_option_as_alt(backend: &Backend) -> backend::CallResult {
-    backend.call("settings.get", json!({"key": "term.option_as_alt"}))
-}
-
 impl App {
-    #[cfg(target_os = "macos")]
-    pub(super) fn refresh_option_as_alt(&mut self) {
-        let now = Instant::now();
-        self.option_as_alt_retry = Some(now);
-        self.poll_option_as_alt(now, false, read_option_as_alt);
-        self.sync_option_as_alt();
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn sync_option_as_alt_setting(&mut self, restarted: bool) {
-        self.poll_option_as_alt(Instant::now(), restarted, read_option_as_alt);
-        self.sync_option_as_alt();
-    }
-
-    #[cfg(target_os = "macos")]
-    fn poll_option_as_alt(
-        &mut self,
-        now: Instant,
-        restarted: bool,
-        read: impl FnOnce(&Backend) -> backend::CallResult,
-    ) {
-        if restarted {
-            // A replacement service may predate the setting and the optional key parameter.
-            self.option_as_alt = false;
-            self.option_as_alt_retry = Some(now);
-        }
-        if self.option_as_alt_retry.is_none_or(|due| due > now) {
-            return;
-        }
-        self.option_as_alt_retry = None;
-        match read(&self.rt) {
-            Ok(value) => {
-                if let Some(enabled) = value["value"].as_bool() {
-                    self.option_as_alt = enabled;
-                }
-            }
-            Err(error) if super::reread::unanswered(&error.code) => {
-                // The window's connection can be busy with another request. An idle window
-                // retries on the normal event-loop deadline, without continuously polling.
-                self.option_as_alt_retry = Some(now + Duration::from_secs(1));
-            }
-            Err(error) if error.code == "not_found" => self.option_as_alt = false,
-            Err(_) => {}
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn terminal_uses_option_as_alt(&mut self) -> bool {
-        // A closing pop-up no longer takes keys, though it is still being drawn.
-        let closing = matches!(self.popover_transition, Some((_, false)));
-        self.option_as_alt
-            && (closing || !self.surface_has_keys())
-            // The comment box stays the typing target while a pop-up over it closes.
-            && !self.composer_focused()
-            && self.panels.focus.is_none()
-            && !self.copy_mode
-            && !self.window_mode
-    }
-
-    pub(super) fn option_as_alt_for_current_key(&self) -> bool {
-        if !self.option_as_alt {
-            return false;
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(window) = &self.window {
-            use winit::platform::macos::{OptionAsAlt, WindowExtMacOS};
-            return window.option_as_alt() == OptionAsAlt::Both;
-        }
-        // Test and snapshot input reaches the same routing without an OS window.
-        true
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn sync_option_as_alt(&mut self) {
-        use winit::platform::macos::{OptionAsAlt, WindowExtMacOS};
-
-        let Some(window) = self.window.clone() else {
-            return;
-        };
-        let mode = if self.terminal_uses_option_as_alt() {
-            OptionAsAlt::Both
-        } else {
-            OptionAsAlt::None
-        };
-        if window.option_as_alt() != mode {
-            window.set_option_as_alt(mode);
-        }
-    }
-}
-
-/// The settings `settings` reads itself, besides the panels' and the hints'.
-const SETTING_KEYS: &[&str] = &[
-    "ui.status_item",
-    "ui.process_icons",
-    "ui.toasts",
-    "ui.font",
-    "term.animations",
-    "term.reduced_motion",
-    "term.cursor_blink",
-    "term.cursor_style",
-    "term.focus_follows_pointer",
-    "term.font_style",
-    "term.font_ligatures",
-    "term.line_height",
-];
-
-/// One complete reading of what `settings` applies.
-struct SettingsRead {
-    values: HashMap<&'static str, Value>,
-    font: Value,
-}
-
-impl App {
-    /// Applies the settings the window shows, all of them or none: if any read does not answer,
-    /// what is applied stays and everything is read again shortly.
     pub(super) fn settings(&mut self) {
-        // Without the `ui` section nothing changes until `theme_sync` asks again.
-        let Some(ui) = self.read_ui_settings() else {
-            return;
-        };
-        let Some(read) = self.read_settings() else {
-            self.reread_failed(what::SETTINGS);
-            // A window that has no cell size yet is still laid out, with the defaults.
-            if self.cell == (1.0, 1.0)
-                && let Some(window) = self.window.clone()
-            {
-                self.resize(window.inner_size(), window.scale_factor() as f32);
-            }
-            return;
-        };
-        self.reread_answered(what::SETTINGS | what::PANELS);
-        if !self.theme_sync.settings_read {
-            self.reread_failed(what::SETTINGS);
-        }
-        let value = |key: &str| read.values.get(key).unwrap_or(&Value::Null);
         #[cfg(target_os = "macos")]
         {
-            self.refresh_option_as_alt();
-            self.status_item = value("ui.status_item").as_bool().unwrap_or(true);
+            self.status_item = self.call("settings.get", json!({"key":"ui.status_item"}))["value"]
+                .as_bool()
+                .unwrap_or(true);
         }
-        self.appearance = Appearance::from_settings(&ui);
-        process_manifest::install(value("ui.process_icons").as_str().unwrap_or(""));
+        self.appearance =
+            Appearance::from_settings(&self.call("settings.list", json!({"section":"ui"})));
+        process_manifest::install(
+            self.call("settings.get", json!({"key":"ui.process_icons"}))["value"]
+                .as_str()
+                .unwrap_or(""),
+        );
         // New markers or launchers can change every answer.
         self.tile_context = Default::default();
         self.retile_panels();
-        self.apply_panel_settings(&read.values);
-        self.apply_hint_settings(&read.values);
-        let animations = value("term.animations").as_bool().unwrap_or(true);
-        let reduced_motion = value("term.reduced_motion").as_bool().unwrap_or(false);
+        self.read_panel_settings();
+        self.read_hint_settings();
+        let animations = self.call("settings.get", json!({"key":"term.animations"}))["value"]
+            .as_bool()
+            .unwrap_or(true);
+        let reduced_motion =
+            self.call("settings.get", json!({"key":"term.reduced_motion"}))["value"]
+                .as_bool()
+                .unwrap_or(false);
         // One answer for the font: your setting, else your terminal config (Ghostty), else defaults.
-        let font = &read.font;
+        let font = self.call("font.resolve", json!({}));
         let font_size = font["size"].as_f64().unwrap_or(14.0).clamp(6.0, 72.0) as f32;
-        let cursor_blink = value("term.cursor_blink").as_bool().unwrap_or(true);
-        let cursor_style = value("term.cursor_style")
+        let cursor_blink = self.call("settings.get", json!({"key":"term.cursor_blink"}))["value"]
+            .as_bool()
+            .unwrap_or(true);
+        let cursor_style = self.call("settings.get", json!({"key":"term.cursor_style"}))["value"]
             .as_str()
             .unwrap_or("block")
             .to_owned();
         self.animations = animations;
         self.reduced_motion = reduced_motion;
-        self.focus_follows_pointer = value("term.focus_follows_pointer")
+        self.focus_follows_pointer = self
+            .call("settings.get", json!({"key":"term.focus_follows_pointer"}))["value"]
             .as_bool()
             .unwrap_or(false);
         let join = |v: &Value| {
@@ -191,14 +63,21 @@ impl App {
             }
         };
         let font_fallback = join(&font["fallbacks"]);
-        let font_italic = *value("term.font_style") == "italic";
-        let font_ligatures = value("term.font_ligatures").as_bool().unwrap_or(false);
-        let line_height = value("term.line_height")
+        let font_italic =
+            self.call("settings.get", json!({"key":"term.font_style"}))["value"] == "italic";
+        let font_ligatures =
+            self.call("settings.get", json!({"key":"term.font_ligatures"}))["value"]
+                .as_bool()
+                .unwrap_or(false);
+        let line_height = self.call("settings.get", json!({"key":"term.line_height"}))["value"]
             .as_f64()
             .unwrap_or(100.0)
             .clamp(80.0, 200.0) as f32
             / 100.0;
-        let ui_font = value("ui.font").as_str().unwrap_or("system").to_owned();
+        let ui_font = self.call("settings.get", json!({"key":"ui.font"}))["value"]
+            .as_str()
+            .unwrap_or("system")
+            .to_owned();
         let font_changed = self.ui_font != ui_font
             || self.font_size != font_size
             || self.font_family != font_family
@@ -218,6 +97,7 @@ impl App {
         // Core applies a Light or Dark pin to the app theme; terminal colour overrides keep
         // following the operating system. The native window follows the pin.
         self.sync_native_appearance();
+        let appearance = if self.os_dark { "dark" } else { "light" };
         // The cursor shape and blink reach every terminal with the theme (a program's own
         // DECSCUSR still wins while it is active).
         let cursor_style = match cursor_style.as_str() {
@@ -231,8 +111,28 @@ impl App {
         self.cursor_blink_setting = cursor_blink;
         self.cursor_visible = true;
         self.last_cursor_blink = Instant::now();
-        self.resolve_terminal_theme(cursor_changed);
-        self.toast_mode = super::notices::Mode::parse(value("ui.toasts").as_str());
+        let resolved = self.call("theme.resolve", json!({"appearance": appearance}));
+        self.theme_notice = resolved["error"]
+            .as_str()
+            .map(|error| format!("Theme: {}", crate::app::text_safe::clean(error)));
+        let shell_palette = resolved["source"] == "shell";
+        let theme = serde_json::from_value::<Theme>(resolved["theme"].clone())
+            .unwrap_or_else(|_| Theme::seyal_dark());
+        if self.current_theme != theme || self.shell_palette != shell_palette || cursor_changed {
+            self.current_theme = theme;
+            self.shell_palette = shell_palette;
+            self.themed_sessions.clear();
+            let sessions: HashSet<_> = self.views.iter().map(|view| view.session.clone()).collect();
+            for id in sessions {
+                if self.set_session_theme(&id, (!shell_palette).then(|| self.current_theme.clone()))
+                {
+                    self.themed_sessions.insert(id);
+                }
+            }
+        }
+        self.toast_mode = super::notices::Mode::parse(
+            self.call("settings.get", json!({"key":"ui.toasts"}))["value"].as_str(),
+        );
         self.force_dirty = true;
         if (font_changed || self.cell == (1.0, 1.0))
             && let Some(window) = self.window.clone()
@@ -240,15 +140,6 @@ impl App {
             self.resize(window.inner_size(), window.scale_factor() as f32);
         }
     }
-    /// Every read `settings` applies, or `None` unless all of them answered.
-    fn read_settings(&self) -> Option<SettingsRead> {
-        let keys: Vec<_> = [SETTING_KEYS, PANEL_KEYS, HINT_KEYS].concat();
-        Some(SettingsRead {
-            values: self.read_values(&keys)?,
-            font: self.read_answer("font.resolve", json!({}))?,
-        })
-    }
-
     pub(super) fn chrome_colors(&self) -> ChromeColors {
         self.appearance.colors(self.os_dark, self.os_high_contrast)
     }
@@ -368,11 +259,7 @@ impl App {
     /// Shows the first config problem on the status line (the rest are in `config check`), and
     /// clears it once the file is fixed. Reading the same problem again changes nothing.
     pub(super) fn config_note(&mut self) {
-        let Some(issues) = self.read_answer("config.issues", json!({})) else {
-            self.reread_failed(what::CONFIG);
-            return;
-        };
-        self.reread_answered(what::CONFIG);
+        let issues = self.call("config.issues", json!({}));
         let Some(list) = issues["issues"].as_array().filter(|l| !l.is_empty()) else {
             self.config_notice = None;
             self.force_dirty = true;
@@ -726,32 +613,5 @@ mod native_theme_tests {
             "probe stdout is capped at {OS_PROBE_CAP} bytes, got {}",
             output.stdout.len()
         );
-    }
-}
-
-#[cfg(all(test, target_os = "macos", feature = "embedded"))]
-mod option_as_alt_tests {
-    use super::*;
-
-    #[test]
-    fn option_as_alt_retries_after_a_busy_service_restart() {
-        let mut app = App::with_runtime(None, Runtime::new());
-        app.option_as_alt = true;
-        let now = Instant::now();
-        app.poll_option_as_alt(now, true, |_| {
-            Err(seyal_protocol::ErrorBody::new("busy", "fixture busy"))
-        });
-        assert!(!app.option_as_alt);
-        let retry = app.option_as_alt_retry.unwrap();
-        assert!(retry > now);
-        app.poll_option_as_alt(now, false, |_| panic!("retry ran before its deadline"));
-        app.poll_option_as_alt(retry, false, |_| Ok(json!({"value": true})));
-        assert!(app.option_as_alt);
-        assert!(app.option_as_alt_retry.is_none());
-        app.poll_option_as_alt(retry, true, |_| {
-            Err(seyal_protocol::ErrorBody::new("not_found", "older service"))
-        });
-        assert!(!app.option_as_alt);
-        assert!(app.option_as_alt_retry.is_none());
     }
 }

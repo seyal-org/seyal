@@ -1,7 +1,7 @@
 # Built-in profile for the `generic` kind (ADR-0006). Edit a copy in <config>/agents/generic.toml to override it.
 
 id = "generic"
-version = "2026.12.30.1"
+version = "2026.12.23.1"
 engine = 1
 display = "Generic"
 
@@ -32,7 +32,6 @@ launchers = ["npx", "bunx", "pnpx", "uvx", "pipx run", "uv run", "pnpm dlx", "np
 [[detect.rules]]
 id = "yn-prompt"
 state = "blocked"
-wait = "approval"
 contains = ["(y/n)"]
 approve_keys = ["y", "Enter"]
 deny_keys = ["n", "Enter"]
@@ -40,7 +39,6 @@ deny_keys = ["n", "Enter"]
 [[detect.rules]]
 id = "yn-prompt-brackets"
 state = "blocked"
-wait = "approval"
 contains = ["[y/n]"]
 approve_keys = ["y", "Enter"]
 deny_keys = ["n", "Enter"]
@@ -48,7 +46,6 @@ deny_keys = ["n", "Enter"]
 [[detect.rules]]
 id = "do-you-want"
 state = "blocked"
-wait = "approval"
 contains = ["do you want to"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
@@ -56,7 +53,6 @@ deny_keys = ["Escape"]
 [[detect.rules]]
 id = "allow-this"
 state = "blocked"
-wait = "approval"
 contains = ["allow this"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
@@ -64,7 +60,6 @@ deny_keys = ["Escape"]
 [[detect.rules]]
 id = "approve"
 state = "blocked"
-wait = "approval"
 # Not the bare word: output that talks about approving (a review, a changelog) is not a pending
 # approval (#374). The id stays: a profile may name it in `drop_rules`.
 contains = ["approve?"]
@@ -75,7 +70,6 @@ deny_keys = ["Escape"]
 [[detect.rules]]
 id = "approve-exact-command"
 state = "blocked"
-wait = "approval"
 contains = ["approve this exact command"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
@@ -83,7 +77,6 @@ deny_keys = ["Escape"]
 [[detect.rules]]
 id = "allow-command"
 state = "blocked"
-wait = "approval"
 contains = ["allow command?"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
@@ -91,7 +84,6 @@ deny_keys = ["Escape"]
 [[detect.rules]]
 id = "confirm"
 state = "blocked"
-wait = "approval"
 contains = ["press enter to confirm"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
@@ -99,7 +91,6 @@ deny_keys = ["Escape"]
 [[detect.rules]]
 id = "dont-ask-again"
 state = "blocked"
-wait = "approval"
 contains = ["yes, and don't ask again"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
@@ -107,7 +98,6 @@ deny_keys = ["Escape"]
 [[detect.rules]]
 id = "permission"
 state = "blocked"
-wait = "approval"
 contains = ["permission to"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
@@ -115,7 +105,6 @@ deny_keys = ["Escape"]
 [[detect.rules]]
 id = "requires-permission"
 state = "blocked"
-wait = "approval"
 contains = ["requires permission"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
@@ -195,145 +184,121 @@ contains = ["sign-in required"]
 [[detect.rules]]
 id = "log-in-to"
 state = "blocked"
-wait = "input"
 contains = ["log in to"]
 
 [[detect.rules]]
 id = "log-in-with"
 state = "blocked"
-wait = "input"
 contains = ["log in with"]
 
 [[detect.rules]]
 id = "login-required"
 state = "blocked"
-wait = "input"
 contains = ["login required"]
 
 [[detect.rules]]
 id = "login-colon"
 state = "blocked"
-wait = "input"
 contains = ["login:"]
 
 [[detect.rules]]
 id = "api-key-colon"
 state = "blocked"
-wait = "input"
 contains = ["api key:"]
 
 [[detect.rules]]
 id = "enter-api-key"
 state = "blocked"
-wait = "input"
 contains = ["enter your api key"]
 
 [[detect.rules]]
 id = "enter-api-key-underscore"
 state = "blocked"
-wait = "input"
 contains = ["enter your api_key"]
 
 [[detect.rules]]
 id = "enter-code"
 state = "blocked"
-wait = "input"
 contains = ["enter your code"]
 
 [[detect.rules]]
 id = "enter-2fa"
 state = "blocked"
-wait = "input"
 contains = ["enter your 2fa"]
 
 [[detect.rules]]
 id = "enter-two-factor"
 state = "blocked"
-wait = "input"
 contains = ["enter your two-factor"]
 
 [[detect.rules]]
 id = "enter-verification-code"
 state = "blocked"
-wait = "input"
 contains = ["enter your verification code"]
 
 [[detect.rules]]
 id = "verification-code-colon"
 state = "blocked"
-wait = "input"
 contains = ["verification code:"]
 
 [[detect.rules]]
 id = "code-required"
 state = "blocked"
-wait = "input"
 contains = ["code required"]
 
 [[detect.rules]]
 id = "choose-theme"
 state = "blocked"
-wait = "input"
 contains = ["choose theme"]
 
 [[detect.rules]]
 id = "select-theme"
 state = "blocked"
-wait = "input"
 contains = ["select theme"]
 
 [[detect.rules]]
 id = "choose-a-theme"
 state = "blocked"
-wait = "input"
 contains = ["choose a theme"]
 
 [[detect.rules]]
 id = "select-a-theme"
 state = "blocked"
-wait = "input"
 contains = ["select a theme"]
 
 [[detect.rules]]
 id = "select-a-color-scheme"
 state = "blocked"
-wait = "input"
 contains = ["select a color scheme"]
 
 [[detect.rules]]
 id = "select-language"
 state = "blocked"
-wait = "input"
 contains = ["select language"]
 
 [[detect.rules]]
 id = "choose-a-language"
 state = "blocked"
-wait = "input"
 contains = ["choose a language"]
 
 [[detect.rules]]
 id = "press-enter"
 state = "blocked"
-wait = "input"
 contains = ["press enter"]
 
 [[detect.rules]]
 id = "press-any-key"
 state = "blocked"
-wait = "input"
 contains = ["press any key"]
 
 [[detect.rules]]
 id = "enter-bracket"
 state = "blocked"
-wait = "input"
 contains = ["[enter]"]
 
 [[detect.rules]]
 id = "yn-prompt-open"
 state = "blocked"
-wait = "approval"
 contains = ["[y/n"]
 
 [[detect.rules]]

@@ -220,29 +220,23 @@ impl Runtime {
                     }
                     None => self.inherited_cwd(&a.pane),
                 };
-                let mut pane = None;
-                let sid = self.new_session_in_pane(
-                    &a.argv,
-                    None,
-                    None,
-                    cwd.as_deref(),
-                    &[],
-                    PaneRef::New,
-                    None,
-                    |model, sid| {
-                        if let Some(o) = crate::pane_spawn::origin() {
-                            o.check_anchor(model, &self.pane_tree, &a.pane)
-                                .map_err(le)?;
-                        }
-                        pane = Some(
-                            model
-                                .auto_split_with(&a.pane, sid, a.cols.zip(a.rows), a.scheme)
-                                .map_err(le)?,
-                        );
-                        Ok(())
-                    },
-                )?;
-                json!({"pane": pane, "session": sid})
+                let sid =
+                    self.new_session_for(&a.argv, None, None, cwd.as_deref(), &[], PaneRef::New)?;
+                let r = {
+                    let mut model = self.model.locked();
+                    crate::pane_spawn::origin()
+                        .map_or(Ok(()), |o| o.check_anchor(&model, &self.pane_tree, &a.pane))
+                        .and_then(|()| {
+                            model.auto_split_with(&a.pane, &sid, a.cols.zip(a.rows), a.scheme)
+                        })
+                };
+                match r {
+                    Ok(id) => json!({"pane":id,"session":sid}),
+                    Err(e) => {
+                        self.end_session(&sid);
+                        return Err(le(e));
+                    }
+                }
             }
             "pane.broadcast_text" => {
                 #[derive(Deserialize)]
@@ -362,50 +356,53 @@ impl Runtime {
                 {
                     return answer(json!({"pane":a.pane,"session":old_session,"skipped":true}));
                 }
-                // A new shell where a program ended: say so, so a window can tell it from the
-                // original process (#147). Never claims the old program is running.
-                let origin = if a.expected_missing_session.is_some() && a.argv.is_empty() {
-                    "restored"
-                } else {
-                    "restarted"
-                };
-                let mut replaced = None;
-                let session = self.new_session_in_pane(
+                let session = self.new_session_for(
                     &a.argv,
                     a.cols,
                     a.rows,
                     None,
                     &[],
                     PaneRef::Existing(&a.pane),
-                    Some(origin),
-                    |model, session| {
-                        let pane = model
-                            .panes
-                            .iter_mut()
-                            .find(|pane| pane.id == a.pane)
-                            .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
-                        pane.selected = false;
-                        replaced = Some(std::mem::replace(&mut pane.session, session.into()));
-                        Ok(())
-                    },
                 );
                 let session = match session {
                     Ok(session) => session,
                     Err(error) => {
                         // Reported by `restore.summary` while the pane has no process at all. Only
                         // a plain shell for a pane without one: a refused program, or a pane whose
-                        // process is still there, or a pane that is gone, lost nothing.
-                        let shown = self.model.locked().panes.iter().any(|p| p.id == a.pane);
-                        if shown
-                            && a.argv.is_empty()
-                            && !self.sessions.locked().contains_key(&old_session)
-                        {
+                        // process is still there, lost nothing.
+                        if a.argv.is_empty() && !self.sessions.locked().contains_key(&old_session) {
                             self.st.restore_failed.locked().insert(old_session);
                         }
                         return Err(error);
                     }
                 };
-                if let Some(old_session) = replaced {
+                // A new shell where a program ended: say so, so a window can tell it from the
+                // original process (#147). Never claims the old program is running.
+                if let Some(m) = self.st.meta.locked().get_mut(&session) {
+                    m.origin = Some(
+                        if a.expected_missing_session.is_some() && a.argv.is_empty() {
+                            "restored"
+                        } else {
+                            "restarted"
+                        },
+                    );
+                }
+                let replaced = {
+                    let mut model = self.model.locked();
+                    model
+                        .panes
+                        .iter_mut()
+                        .find(|pane| pane.id == a.pane)
+                        .map(|pane| {
+                            pane.selected = false;
+                            std::mem::replace(&mut pane.session, session.clone())
+                        })
+                };
+                let Some(old_session) = replaced else {
+                    self.end_session(&session);
+                    return Err(err("not_found", format!("no pane {}", a.pane)));
+                };
+                if old_session != session {
                     self.end_session(&old_session);
                 }
                 json!({"pane":a.pane,"session":session})
@@ -428,29 +425,23 @@ impl Runtime {
                     None => self.inherited_cwd(&a.pane),
                 };
                 let env = checked_env(a.env.clone())?;
-                let mut pane = None;
-                let sid = self.new_session_in_pane(
-                    &a.argv,
-                    None,
-                    None,
-                    cwd.as_deref(),
-                    &env,
-                    PaneRef::New,
-                    None,
-                    |model, sid| {
-                        if let Some(o) = crate::pane_spawn::origin() {
-                            o.check_anchor(model, &self.pane_tree, &a.pane)
-                                .map_err(le)?;
-                        }
-                        pane = Some(
-                            model
-                                .split_toward(&a.pane, &a.dir, a.ratio.unwrap_or(0.5), sid)
-                                .map_err(le)?,
-                        );
-                        Ok(())
-                    },
-                )?;
-                json!({"pane": pane, "session": sid})
+                let sid =
+                    self.new_session_for(&a.argv, None, None, cwd.as_deref(), &env, PaneRef::New)?;
+                let r = {
+                    let mut model = self.model.locked();
+                    crate::pane_spawn::origin()
+                        .map_or(Ok(()), |o| o.check_anchor(&model, &self.pane_tree, &a.pane))
+                        .and_then(|()| {
+                            model.split_toward(&a.pane, &a.dir, a.ratio.unwrap_or(0.5), &sid)
+                        })
+                };
+                match r {
+                    Ok(pane) => json!({"pane": pane, "session": sid}),
+                    Err(e) => {
+                        self.end_session(&sid);
+                        return Err(le(e));
+                    }
+                }
             }
             "pane.close" => {
                 let a: ClosePane = params(p)?;
@@ -521,7 +512,6 @@ impl Runtime {
                                 before,
                                 after,
                                 expires: Instant::now() + Duration::from_secs(retention),
-                                tab_info: None,
                             }),
                         closed_workspace,
                         workspace_tabs,
@@ -529,12 +519,19 @@ impl Runtime {
                 };
                 if closed_workspace.is_some() {
                     // Earlier undo entries from this workspace point at tabs that are gone.
-                    self.forget_undo_in_tabs(&workspace_tabs, closed_workspace.as_deref());
+                    self.forget_undo_in_tabs(&workspace_tabs);
                 }
                 if retention == 0 || closed_workspace.is_some() {
                     self.end_session(&sid);
                 } else if let Some(closed) = closed {
-                    self.keep_closed_pane(closed);
+                    let evicted = {
+                        let mut q = self.undo_closed.locked();
+                        q.push_back(closed);
+                        (q.len() > MAX_UNDO_CLOSED).then(|| q.pop_front()).flatten()
+                    };
+                    if let Some(old) = evicted {
+                        self.end_session(&old.pane.session);
+                    }
                 }
                 let retained = if closed_workspace.is_some() {
                     0
@@ -572,18 +569,11 @@ impl Runtime {
             "pane.reopen" => {
                 self.expire_closed();
                 // Entries whose tab is gone can never be restored: drop them (and their kept
-                // sessions) instead of letting them block the older ones. A closed tab's entries
-                // carry their own tab and need none.
+                // sessions) instead of letting them block the older ones.
                 let closed = loop {
                     let Some(entry) = self.undo_closed.locked().pop_back() else {
                         return Err(err("not_found", "no closed pane is available to reopen"));
                     };
-                    if entry.tab_info.is_some() {
-                        match self.reopen_tab(entry)? {
-                            Some(back) => return Ok(Flow::Settled(back)),
-                            None => continue,
-                        }
-                    }
                     let tab_exists = self
                         .model
                         .locked()

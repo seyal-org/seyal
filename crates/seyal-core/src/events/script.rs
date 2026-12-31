@@ -205,54 +205,6 @@ mod lane_tests {
         assert_eq!(fired.len(), 1, "{fired:?}");
         assert_eq!(sub_state(&rt, &id).0, 1);
     }
-
-    #[test]
-    fn an_idle_tick_writes_again_what_a_failed_save_left_behind() {
-        let dir = crate::test_support::unique_dir("subs-save-retry");
-        let rt = Runtime::with_state(Some(dir.join("state.json")));
-        rt.call(
-            "script.subscribe",
-            json!({"name": "w", "kinds": ["never.matches"], "action": "session.list", "max_fires": 100}),
-        )
-        .unwrap();
-        let file = dir.join("more/automation.json");
-        std::fs::remove_file(&file).unwrap();
-        std::fs::create_dir(&file).unwrap(); // the next write cannot replace it
-        rt.emit("some.event", json!({}));
-        fire_subs(&rt, now_ms(), true);
-        std::fs::remove_dir(&file).unwrap();
-        fire_subs(&rt, now_ms(), true);
-        assert!(file.is_file(), "the failed save was not tried again");
-    }
-
-    /// With a subscription alive but no new events, a tick must not rewrite (and fsync)
-    /// automation.json: the scheduler used to do so twice a second for as long as any subscription
-    /// existed.
-    #[test]
-    fn an_idle_subscription_tick_does_not_rewrite_automation_json() {
-        let dir = crate::test_support::unique_dir("subs-idle-no-write");
-        let rt = Runtime::with_state(Some(dir.join("state.json")));
-        rt.call(
-            "script.subscribe",
-            json!({"name": "w", "kinds": ["never.matches"], "action": "session.list", "max_fires": 100}),
-        )
-        .unwrap();
-        // Settle: let the cursor catch up to the end of the log.
-        for _ in 0..3 {
-            fire_subs(&rt, now_ms(), true);
-        }
-        let seq0 = rt.last_seq();
-        let writes0 = *rt.automation_file().write_lock_for_test();
-        fire_subs(&rt, now_ms(), true);
-        // Only assert when the pass was genuinely idle (no event raced in from elsewhere).
-        if rt.last_seq() == seq0 {
-            assert_eq!(
-                *rt.automation_file().write_lock_for_test(),
-                writes0,
-                "an idle subscription tick rewrote automation.json"
-            );
-        }
-    }
 }
 const MAX_FILE: u64 = 64 * 1024;
 
@@ -599,9 +551,6 @@ pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
     let mut fired = vec![];
     let mut pending = vec![];
     let mut dead: Vec<(String, String)> = vec![];
-    // Only persist when something actually changed this pass: an idle subscription must not make
-    // the scheduler rewrite and fsync automation.json on every tick (twice a second).
-    let mut dirty = false;
     for s in subs {
         if s.expires_ms <= now {
             dead.push((s.id, "expired".into()));
@@ -625,18 +574,12 @@ pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
                 .map(|e| e.seq)
                 .unwrap_or(s.after_seq)
                 .max(s.after_seq);
-            if seq != s.after_seq {
-                set_sub(rt, &s.id, |x| x.after_seq = seq);
-                dirty = true;
-            }
+            set_sub(rt, &s.id, |x| x.after_seq = seq);
             continue;
         };
         let after = rt.last_seq();
         if !sched::approved(&s.action, &s.params, &s.approved_hash) {
-            if after != s.after_seq {
-                set_sub(rt, &s.id, |x| x.after_seq = after);
-                dirty = true;
-            }
+            set_sub(rt, &s.id, |x| x.after_seq = after);
             fired.push(json!({"subscription": s.id, "ok": false, "skipped": "needs approval", "event": e.kind}));
             continue;
         }
@@ -712,7 +655,6 @@ pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
             .subs
             .retain(|s| !dead.iter().any(|(id, _)| *id == s.id));
         drop(g);
-        dirty = true;
         for (id, why) in dead {
             rt.emit(
                 "script.subscription_ended",
@@ -720,20 +662,7 @@ pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
             );
         }
     }
-    // Firing handlers persist their own cursor and counters from the pool worker; here we write
-    // only if a main-thread change (a cursor advance or a removed subscription) needs it.
-    // A save that failed is tried again on the next tick, idle or not.
-    let unsaved = {
-        use crate::runtime::more_store::StoreFile;
-        rt.automation_file()
-            .store_status()
-            .locked()
-            .write_error
-            .is_some()
-    };
-    if dirty || unsaved {
-        rt.automation_file().save();
-    }
+    rt.automation_file().save();
     fired
 }
 

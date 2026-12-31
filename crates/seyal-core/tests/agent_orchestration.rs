@@ -99,16 +99,6 @@ fn a_handover_claim_stays_provisional_until_its_own_worker_turn_ends() {
         "agent.result",
         json!({"task":task,"result":"provisional","token": token}),
     );
-    let mail = ok(&r, "agent.mail_read", json!({"agent":"lead"}));
-    let mail = &mail["messages"][0];
-    assert_eq!(mail["thread"], task);
-    assert_eq!(mail["kind"], "result");
-    assert_eq!(mail["from"], "early");
-    assert_eq!(mail["body"], "provisional");
-    assert_eq!(mail["verified_sender"], true);
-    let early = ok(&r, "agent.reply", json!({"task":task}));
-    assert_eq!(early["availability"], "unavailable", "{early}");
-    assert!(early["text"].is_null(), "{early}");
     let pending = ok(&r, "agent.await", json!({"tasks":[task],"timeout_ms":500}));
     assert_eq!(
         pending["pending"][0]["result_pending_settlement"], true,
@@ -126,10 +116,6 @@ fn a_handover_claim_stays_provisional_until_its_own_worker_turn_ends() {
         "{finished}"
     );
     assert_eq!(finished["done"][0]["status"], "done");
-    let reply = ok(&r, "agent.reply", json!({"task":task}));
-    assert_eq!(reply["task"], task);
-    assert_eq!(reply["text"], "provisional", "{reply}");
-    assert_eq!(reply["untrusted"], true);
 }
 
 #[test]

@@ -962,56 +962,6 @@ fn as_token<T>(token: &str, f: impl FnOnce() -> T) -> T {
 }
 
 #[test]
-fn a_grant_cannot_relabel_or_repoint_a_host_via_host_edit() {
-    let (r, _d) = rt_in("h7edit");
-    let hid = add(&r, "db", "prod.example", json!({"environment": "prod"}));
-    let tok = ok(
-        &r,
-        "token.issue",
-        json!({"label":"a","kind":"agent","subject":"bot","scopes":["read","control"],
-            "hosts":[hid.clone()],"ttl_secs":600}),
-    )["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    // A grant must not strip the protected label, repoint the host, or turn on agent forwarding --
-    // including by sending a locked field as null, which `patch` treats as "clear" (CONN-004).
-    for field in [
-        json!({"environment": "dev"}),
-        json!({"environment": null}), // null clears the protected label in `patch` (the bypass)
-        json!({"host": "other.example"}),
-        json!({"proxy_jump": "jump.example"}),
-        json!({"port": 2222}),
-    ] {
-        let mut p = json!({"host_id": hid});
-        for (k, v) in field.as_object().unwrap() {
-            p[k] = v.clone();
-        }
-        let e = as_token(&tok, || r.call("host.edit", p.clone()))
-            .expect_err("grant reconfig must be refused");
-        assert_eq!(e.code, "denied", "field {p}");
-    }
-    // A benign field is still allowed for the grant, even while it echoes back the host's current
-    // (unchanged) protected label -- only a real change is a reconfiguration.
-    as_token(&tok, || {
-        r.call("host.edit", json!({"host_id": hid, "favorite": true}))
-    })
-    .expect("benign edit allowed for a grant");
-    as_token(&tok, || {
-        r.call(
-            "host.edit",
-            json!({"host_id": hid, "favorite": false, "environment": "prod"}),
-        )
-    })
-    .expect("echoing the unchanged protected label is allowed for a grant");
-    ok(
-        &r,
-        "host.edit",
-        json!({"host_id": hid, "environment": "dev"}),
-    );
-}
-
-#[test]
 fn every_ssh_run_is_hardened_including_the_legacy_remote_actions() {
     let (r, _d) = rt_in("hardened");
     let host = "legacy.ok";
@@ -1047,9 +997,7 @@ fn every_ssh_run_is_hardened_including_the_legacy_remote_actions() {
 #[test]
 fn a_key_still_in_flight_is_never_started_twice() {
     let (r, d) = rt_in("inflight");
-    // Not `slow.*`: the fake ssh holds those until released, which outlasts the connect limit on a
-    // loaded machine. Here only the command is slow.
-    let h = add(&r, "slow", "inflight.ok", json!({}));
+    let h = add(&r, "slow", "slow.ok", json!({}));
     ok(&r, "host.connect", json!({"host_id": h}));
     let (begun, side) = (d.join("begun"), d.join("side"));
     let cmd = format!(
@@ -1395,12 +1343,11 @@ fn relative_markdown_links_from_a_managed_remote_do_not_use_the_local_client_dir
         json!({"host": "me@route-links.example"}),
     )["session"]
         .clone();
-    let ready = ok(
+    ok(
         &r,
         "session.wait",
-        json!({"session":s,"contains":"Route links ready","timeout_ms":10000}),
+        json!({"session":s,"contains":"[Web]","timeout_ms":10000}),
     );
-    assert_eq!(ready["matched"], true, "{ready}");
     let at = |y| ok(&r, "session.link_at", json!({"session":s,"x":2,"y":y}));
     let relative = at(0);
     assert_eq!(relative["valid"], false, "{relative}");
@@ -1410,10 +1357,10 @@ fn relative_markdown_links_from_a_managed_remote_do_not_use_the_local_client_dir
         relative["reason"],
         "relative links need a pane with a known local working directory"
     );
-    assert_eq!(at(1)["url"], "https://example.test");
-    let explicit = at(2);
+    let explicit = at(1);
     assert_eq!(explicit["valid"], true, "{explicit}");
     assert_eq!(explicit["url"], format!("file://{}", local_file.display()));
+    assert_eq!(at(2)["url"], "https://example.test");
 }
 
 #[path = "remote_ext/saved_host_panes.rs"]
@@ -1521,132 +1468,6 @@ fn remote_write_file_keeps_the_mode_and_refuses_a_symlink() {
     );
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
 }
-/// Finding: a copy that fails with a remote-side "Permission denied" (a non-255 exit) is a remote
-/// filesystem error, not an ssh authentication failure, so it must not block the whole host.
-#[test]
-fn a_remote_copy_permission_error_does_not_block_the_host() {
-    let (r, d) = rt_in("copyperm");
-    let h = add(&r, "pf", "permfail.example", json!({}));
-    ok(&r, "host.connect", json!({"host_id": h}));
-    let src = d.join("src.bin");
-    std::fs::write(&src, b"payload").unwrap();
-    let e = r
-        .call(
-            "host.copy_to",
-            json!({"host_id": h, "local_path": src, "remote_path": "/root/no-perm"}),
-        )
-        .unwrap_err();
-    assert_eq!(e.code, "copy_failed", "{e:?}");
-    assert!(
-        !e.message.contains("[remote]"),
-        "sentinel leaked: {}",
-        e.message
-    );
-    let st = ok(&r, "host.status", json!({"host_id": h}));
-    assert_eq!(
-        st["state"], "connected",
-        "a remote permission error wrongly blocked the host: {st}"
-    );
-}
-
-/// Finding: host ids are never reused. A grant can name a host id, so a freed id (a removed host)
-/// must not be handed out again after a restart and silently reach a newly-added host.
-#[test]
-fn host_ids_are_never_reused_after_a_restart() {
-    let (r, d) = rt_in("idreuse");
-    add(&r, "a", "a.ok", json!({}));
-    add(&r, "b", "b.ok", json!({}));
-    let c = add(&r, "c", "c.ok", json!({}));
-    assert_eq!(c, "h3");
-    ok(&r, "host.remove", json!({"host_id": c}));
-    drop(r);
-    let r2 = Runtime::with_state(Some(d.join("layout.json")));
-    let dnew = add(&r2, "d", "d.ok", json!({}));
-    assert_ne!(dnew, "h3", "a freed host id was reused");
-    assert_eq!(dnew, "h4");
-}
-
-fn ctl_path_of(host: &str) -> PathBuf {
-    log_lines(host)
-        .iter()
-        .find_map(|l| {
-            l.split_whitespace()
-                .find_map(|w| w.strip_prefix("ControlPath=").map(PathBuf::from))
-        })
-        .expect("the control path was logged")
-}
-
-/// Finding: forward records must be cleared on a reconnect. After a silent drop, a fresh connection
-/// must reopen the auto-start rules instead of skipping them as if their forwards were still open.
-#[test]
-fn a_reconnect_reopens_auto_start_forwards_after_a_silent_drop() {
-    let (r, _d) = rt_in("reconn-auto");
-    let h = add(&r, "as", "reconn.ok", json!({}));
-    // A port that is free now: a fixed one can be taken by any connection on the machine.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    ok(
-        &r,
-        "forward.rule_add",
-        json!({"host_id": h, "kind": "local", "listen_port": port, "target_port": 3000, "auto_start": true}),
-    );
-    let c1 = ok(&r, "host.connect", json!({"host_id": h}));
-    assert_eq!(c1["forwards"].as_array().unwrap().len(), 1, "{c1}");
-    assert_eq!(c1["forwards"][0]["state"], "open");
-    // The master dies silently (its control socket vanishes), unnoticed by host.status.
-    std::fs::remove_file(ctl_path_of("reconn.ok")).unwrap();
-    let c2 = ok(&r, "host.connect", json!({"host_id": h}));
-    assert_eq!(
-        c2["forwards"].as_array().unwrap().len(),
-        1,
-        "the auto-start rule was skipped on reconnect: {c2}"
-    );
-    assert_eq!(c2["forwards"][0]["state"], "open");
-    assert_eq!(
-        ok(&r, "forward.list", json!({"host_id": h}))
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-}
-
-/// Finding: editing a host whose state is `failed` must still drop the old machine's ssh master
-/// when the connection identity changes, or the repointed profile would reuse it and run on the
-/// previous machine.
-#[test]
-fn editing_a_failed_host_identity_drops_the_old_machines_master() {
-    let (r, _d) = rt_in("editfailed");
-    let h = add(&r, "ef", "dropb.example", json!({}));
-    ok(&r, "host.connect", json!({"host_id": h}));
-    let ctl = ctl_path_of("dropb.example");
-    assert!(ctl.exists(), "the master socket should exist after connect");
-    // A command drops the link: the host enters a failed state but the master socket lingers.
-    let _ = r.call("host.exec", json!({"host_id": h, "command": "true"}));
-    assert_eq!(
-        ok(&r, "host.status", json!({"host_id": h}))["state"],
-        "failed"
-    );
-    assert!(
-        ctl.exists(),
-        "the old master lingers while the host is failed"
-    );
-    // Repointing the host to another machine must drop that old master.
-    let v = ok(
-        &r,
-        "host.edit",
-        json!({"host_id": h, "host": "other.example"}),
-    );
-    assert_eq!(v["state"], "failed", "{v}");
-    assert!(
-        !ctl.exists(),
-        "the edited profile kept the previous machine's ssh master"
-    );
-}
-
 #[path = "remote_ext/install_key.rs"]
 mod install_key;
 
@@ -1661,5 +1482,3 @@ mod agent_scopes;
 mod environments;
 #[path = "remote_ext/forward_rules.rs"]
 mod forward_rules;
-#[path = "remote_ext/reconcile.rs"]
-mod reconcile;

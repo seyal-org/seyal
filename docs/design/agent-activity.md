@@ -1,7 +1,7 @@
 # Agent activity in the sidebar
 
 **Goal.** The sidebar lists tracked agents across workspaces and indents child agents under their
-recorded parent. **Cmd+Option+0** on macOS or **Ctrl+Alt+0** on Linux opens the right panel, where **Processes & jobs** lists running
+recorded parent. **View activity** opens the right panel, where **Processes & jobs** lists running
 terminal work and managed jobs.
 
 ## Options
@@ -13,34 +13,20 @@ terminal work and managed jobs.
 ## Sources (all observed or reported, none invented)
 - **Agents:** `agent.list`, grouped by `parent` (agents started by another agent).
 - **Subagents:** an agent's own subagents (e.g. Claude Code's Task tool) are not processes, so the
-  agent's hooks would report them through the proposed `agent.subagent {event: start|stop, id, kind?}` (`seyalctl agent subagent
+  agent's hooks would report them through the proposed `agent.subagent {event: start|stop, id, kind?}` (**Not in release 2026.12.16**) (`seyalctl agent subagent
   start|stop` reads the hook's JSON on stdin; `hooks.install` adds the entries). A claim, shown as such,
   shown as a count on the agent's row, bounded per agent (64) and dropped when its session ends.
 - **Background:** (a) managed jobs, `job.list` state `running`, labelled with `started_by`;
   (b) the foreground program of each pane (`foreground:true`): the leader of the terminal's
   foreground group when it is not the shell, not an interactive shell, not ignored, and has run
-  `activity.min_age_secs` (default 2) so instant commands never flicker; a pane whose own command is
+  `activity.min_age_secs` (default 2, **Not in release 2026.12.16**) so instant commands never flicker; a pane whose own command is
   the program counts too. A pane with an agent lists the agent instead; (c) processes of a session's tree: live descendants of the session's shell that lead their own
   process group and are not the foreground group (a `cmd &`, a dev server an agent started). One `ps`
   snapshot per call, bounded (`activity.max_items`, default 100).
-- **Noise control is data:** `activity.ignore` (comma list of program names; the default lists standalone language-server binaries, matched by the program's own name, and a set value replaces it) hides
-  matching background processes and foreground programs in **Activity**. The
-  [quit](quit-and-background.md) and [pane-close](../term-keys.md) checks still count background
-  work hidden by this filter.
-
-## Run Summary
-Opening a run from Activity lands on its Summary, a Term-only view of one `run.get` read (no Core
-or protocol change). The pill words come from the run's `state`, `disposition`, `stalled`, pending
-approvals and `needs_attention`, never from a guess: an unrecorded state reads **State unknown** in the
-idle colour. Colour is never the only signal; the words carry the state. Colours are the status set
-(working, needs input, success, failure, idle). Rows show only recorded facts: **Changed** needs Git
-evidence (its file count is `files_touched`; the branch is not in the run record, so it is not shown),
-**Last reply** needs the reply text to have been loaded (open Reply once), **Tasks** reads "N open of M",
-**Usage** only when the adapter reports it. When nothing is recorded, one sentence replaces the rows, and
-it only names what the record says is absent. Details holds the old low-level lines unchanged.
-Keys: Up and Down move through the rows, Enter opens a linked row or toggles Details, N, T, C, V and K
-switch views, Left and Right step between segments where the view does not use them itself, E, Space and
-Delete act on the run. Views with nothing recorded are dimmed but still open by key and say what is missing.
+- **Noise control is data:** `activity.ignore` (comma list of program names, default empty) hides
+  matching background processes in release 2026.12.16. The development branch also filters foreground
+  programs in **Activity**. The development [quit](quit-and-background.md) and
+  [pane-close](../term-keys.md) checks apply the filter only to background processes. (**Not in release 2026.12.16** applies to the development rules.) No program name is built in.
 
 ## Cost
 Read on the sidebar's existing refresh (focus, layout, agent change, 3 s while visible). The process
@@ -58,7 +44,8 @@ agent lists. An alert is raised for an agent that needs a person, fails, exits, 
 the tab it shows with `alert.focus`. Core suppresses alerts for that tab even when a different pane
 has keyboard focus. The window shows a toast when `notify.channel = in_app` and lists unread finished
 turns under Done. The service sends eligible alerts when the channel is `system`.
+(**Not in release 2026.12.16** applies to the development window and notification routing.)
 
 Action feedback is a transient notice that never enters the inbox. The release jump key
 (`attention.jump`) goes to the next blocked agent.
-It also visits panes with pending requests and reveals their tabs.
+The development branch also visits panes with pending requests and reveals their tabs. (**Not in release 2026.12.16** applies to the added targets.)

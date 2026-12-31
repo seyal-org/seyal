@@ -108,13 +108,8 @@ pub(super) fn stop_text(objects: &[String], count: usize) -> String {
 impl App {
     /// Reads what Core says about each pack switch (see [`notes`]).
     pub(super) fn settings_pack_status(&mut self) {
-        let (Some(list), Some(issues)) = (
-            self.read_answer("packs.list", json!({})),
-            self.read_answer("config.issues", json!({})),
-        ) else {
-            self.reread_failed(crate::app::reread::what::SHEET);
-            return;
-        };
+        let list = self.call("packs.list", json!({}));
+        let issues = self.call("config.issues", json!({}));
         if let Some(sheet) = self.settings_sheet.as_mut() {
             sheet.pack_notes = notes(&list, &issues);
         }

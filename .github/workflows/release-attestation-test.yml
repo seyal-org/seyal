@@ -34,7 +34,7 @@ jobs:
           done
       - name: Attest synthetic files only
         id: provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
         with:
           subject-path: fixture/*
       - name: Verify fixture and reject wrong or missing evidence
@@ -64,7 +64,7 @@ jobs:
           reject bash scripts/verify-release-attestation.sh fixture fixture
           mv "$RUNNER_TEMP/fixture-bundle" fixture/PROVENANCE.sigstore.json
           bash scripts/verify-release-attestation.sh fixture fixture
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-attestation-diagnostics
           path: |

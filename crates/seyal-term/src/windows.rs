@@ -1,6 +1,6 @@
 //! Windows as seen by the service, and the window's side of that link.
 //!
-//! A window reports `{id, socket, focused, pane, gpu, theme}` every few seconds and on change
+//! A window reports `{id, socket, focused, pane, gpu}` every few seconds and on change
 //! (`window.report`); a window that stops reporting (closed, or killed) is forgotten after
 //! `TTL`. The service uses this to hold back system notifications for an agent a focused window
 //! is showing, and to forward `ui.screenshot` to the window that can render it.
@@ -30,8 +30,6 @@ struct Info {
     session: Option<String>,
     /// The adapter the window renders with, for diagnostics.
     gpu: Option<Value>,
-    /// The colours the window gives its terminals, for diagnostics.
-    theme: Option<Value>,
     seen: Instant,
 }
 
@@ -117,7 +115,6 @@ impl Windows {
         focused: bool,
         session: Option<String>,
         gpu: Option<Value>,
-        theme: Option<Value>,
     ) {
         self.state.locked().map.insert(
             id.to_owned(),
@@ -126,17 +123,16 @@ impl Windows {
                 focused,
                 session,
                 gpu,
-                theme,
                 seen: Instant::now(),
             },
         );
     }
 
-    /// Each attached window with the GPU adapter and terminal colours it reported.
-    pub(super) fn diagnostics(&self) -> Vec<Value> {
+    /// Each attached window with the GPU adapter it reported.
+    pub(super) fn gpus(&self) -> Vec<Value> {
         self.live(|m| {
             m.iter()
-                .map(|(id, w)| json!({"id": id, "gpu": w.gpu, "theme": w.theme}))
+                .map(|(id, w)| json!({"id": id, "gpu": w.gpu}))
                 .collect()
         })
     }
@@ -183,7 +179,7 @@ pub(crate) fn install(rt: &Arc<Runtime>) -> Result<Arc<Windows>, ErrorBody> {
             description: "A window says it is open, whether it has focus and which terminal it shows; repeat every few seconds",
             // Admin: the service connects to this socket later, which an agent must not steer.
             scope: "admin",
-            params: "{id, socket, focused, session?, gpu?, theme?}",
+            params: "{id, socket, focused, session?, gpu?}",
         },
         move |p| {
             let id = p["id"].as_str().filter(|s| !s.is_empty() && s.len() <= 64);
@@ -194,8 +190,7 @@ pub(crate) fn install(rt: &Arc<Runtime>) -> Result<Arc<Windows>, ErrorBody> {
             own_socket(std::path::Path::new(socket))?;
             let session = p["session"].as_str().map(|s| s.chars().take(64).collect());
             let gpu = super::diagnostics::sanitize_gpu(&p["gpu"]);
-            let theme = super::diagnostics::sanitize_theme(&p["theme"]);
-            w.report(id, socket.into(), p["focused"].as_bool().unwrap_or(false), session, gpu, theme);
+            w.report(id, socket.into(), p["focused"].as_bool().unwrap_or(false), session, gpu);
             Ok(json!({"id": id}))
         },
     )?;
@@ -297,7 +292,6 @@ pub(crate) struct WindowState {
     pub focused: bool,
     pub session: Option<String>,
     pub gpu: Option<Value>,
-    pub theme: Option<Value>,
 }
 
 /// The window's reporter: sends its state on change and every `BEAT`, and says goodbye on drop.
@@ -352,7 +346,7 @@ impl Reporter {
                             json!({
                                 "id": window_id, "socket": bridge,
                                 "focused": state.focused, "session": state.session,
-                                "gpu": state.gpu, "theme": state.theme,
+                                "gpu": state.gpu,
                             }),
                         )
                     };
@@ -429,9 +423,9 @@ mod tests {
     fn only_a_focused_window_showing_the_pane_suppresses_notifications() {
         let w = Windows::default();
         assert!(!w.watching(Some("s1")));
-        w.report("a", "/tmp/a".into(), false, Some("s1".into()), None, None);
+        w.report("a", "/tmp/a".into(), false, Some("s1".into()), None);
         assert!(!w.watching(Some("s1")), "unfocused window");
-        w.report("a", "/tmp/a".into(), true, Some("s2".into()), None, None);
+        w.report("a", "/tmp/a".into(), true, Some("s2".into()), None);
         assert!(!w.watching(Some("s1")), "focused on another pane");
         assert!(w.watching(Some("s2")));
         assert!(!w.watching(None));
@@ -442,7 +436,7 @@ mod tests {
     #[test]
     fn a_window_that_stops_reporting_is_forgotten() {
         let w = Windows::default();
-        w.report("a", "/tmp/a".into(), true, Some("s1".into()), None, None);
+        w.report("a", "/tmp/a".into(), true, Some("s1".into()), None);
         w.state.locked().map.get_mut("a").unwrap().seen =
             Instant::now() - TTL - Duration::from_secs(1);
         assert!(!w.watching(Some("s1")));
@@ -452,8 +446,8 @@ mod tests {
     #[test]
     fn screenshots_go_to_the_focused_window() {
         let w = Windows::default();
-        w.report("a", "/tmp/a".into(), true, None, None, None);
-        w.report("b", "/tmp/b".into(), false, None, None, None);
+        w.report("a", "/tmp/a".into(), true, None, None);
+        w.report("b", "/tmp/b".into(), false, None, None);
         assert_eq!(w.render_target(), Some("/tmp/a".into()));
     }
 }

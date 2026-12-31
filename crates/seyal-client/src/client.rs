@@ -79,12 +79,10 @@ impl Client {
         }
         if !self.agreed {
             let previous = self.fixed_timeout;
-            // A caller with its own reply budget (an agent hook) spends it here as it chooses;
-            // everyone else waits at most a second for a service to name itself.
             let timeout = previous
                 .flatten()
                 .unwrap_or(std::time::Duration::from_secs(1));
-            self.fixed_timeout = Some(Some(timeout));
+            self.fixed_timeout = Some(Some(timeout.min(std::time::Duration::from_secs(1))));
             let info = self.call("core.info", serde_json::json!({}));
             self.fixed_timeout = previous;
             self.advertised_channel = info?.get("channel").cloned();

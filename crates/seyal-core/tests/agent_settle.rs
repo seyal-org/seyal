@@ -88,18 +88,6 @@ fn a_waiter_is_not_released_by_a_changing_screen_and_is_by_a_settled_one() {
 }
 
 #[test]
-fn a_wait_with_an_unknown_mode_is_refused_and_not_read_as_any() {
-    let r = Runtime::new();
-    for mode in ["All", "al", ""] {
-        let e = r
-            .call("agent.wait", json!({"agents": ["nobody"], "mode": mode}))
-            .expect_err("an unknown mode must be refused");
-        assert_eq!(e.code, "invalid_params", "{mode:?}: {}", e.message);
-        assert!(e.message.contains("any or all"), "{}", e.message);
-    }
-}
-
-#[test]
 fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
     let r = Runtime::new();
     let script = "
@@ -839,8 +827,7 @@ fn a_queued_reply_echoed_with_a_work_word_is_not_work() {
     let sid = ok(
         &r,
         "agent.start",
-        json!({"name": "queued", "kind": "claude", "argv": ["/bin/sh", "-c",
-            "stty -echo; printf '%s' \"$1\"; cat >/dev/null", "fixture", common::claude_composer()]}),
+        json!({"name": "queued", "kind": "claude", "argv": ["/bin/sh", "-c", NO_ECHO]}),
     )["session"]
         .as_str()
         .unwrap()
@@ -861,12 +848,10 @@ fn a_queued_reply_echoed_with_a_work_word_is_not_work() {
             .then_some(())
     });
     let after = r.last_seq();
-    // Append the wrapper’s echo to the existing frame so the pre-submit screen
-    // still anchors the sampled reply.
-    session.inject_output(format!("\x1b[24;41H{text}").into_bytes());
+    session.inject_output(format!("\x1b[2J\x1b[H> {text}").into_bytes());
     let echo = sample_work(&r, "queued");
     assert_eq!(echo["lifecycle_state"], "working", "{echo}");
-    session.inject_output(format!("\x1b[2J\x1b[H{}", common::claude_composer()).into_bytes());
+    session.inject_output(PROMPT_FRAME.to_vec());
     assert_echo_was_not_work(&r, "queued", after);
 }
 

@@ -935,7 +935,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         app.cx_draw(scene, width, height);
         return;
     }
-    if (app.cx_is_under() || app.cx_review_is_under()) && width > 0.0 && height > 0.0 {
+    if app.cx_is_under() && width > 0.0 && height > 0.0 {
         app.cx_draw_under(scene, width, height);
     }
     if matches!(app.overlay, Overlay::None | Overlay::Find) || width <= 0.0 || height <= 0.0 {

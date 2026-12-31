@@ -1,6 +1,7 @@
 //! What `activity.state` parses to: agents with their lineage, and jobs and processes.
 use super::{Dot, Wait, opt, plain};
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
 /// Where something lives, so a click can take the person there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -33,6 +34,8 @@ pub(in crate::app) struct AgentNode {
     pub depth: usize,
     pub message: Option<String>,
     pub dot: Dot,
+    /// When a brief state-entry animation ends. Refreshes of the same state keep this deadline.
+    pub icon_until: Option<Instant>,
     pub parent: Option<String>,
     pub place: Option<Place>,
     pub subagents: Vec<String>,
@@ -69,7 +72,7 @@ pub(in crate::app) enum RunState {
 }
 
 impl RunState {
-    pub(in crate::app) fn parse(value: &str) -> Self {
+    fn parse(value: &str) -> Self {
         match value {
             "starting" | "queued" => Self::Starting,
             "running" | "active" | "working" => Self::Running,
@@ -84,31 +87,15 @@ impl RunState {
 
     pub(in crate::app) fn label(self) -> &'static str {
         match self {
-            Self::Starting => "Starting",
-            Self::Running => "Running",
-            Self::Idle => "Idle",
-            Self::Waiting => "Waiting",
-            Self::Completed => "Completed",
-            Self::Failed => "Failed",
-            Self::Cancelled => "Cancelled",
-            Self::Unknown => "Unknown",
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Idle => "idle",
+            Self::Waiting => "waiting",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Unknown => "unknown",
         }
-    }
-}
-
-/// How a run's disposition reads to a person (`closed` and `orphaned` are Core's words). A closed
-/// run can have unfinished work, so only a recorded outcome says Finished or Failed; the words
-/// match the Summary's state pill.
-pub(in crate::app) fn disposition_label(disposition: &str, state: RunState) -> String {
-    match disposition {
-        "live" => "Live".into(),
-        "closed" => match state {
-            RunState::Completed => "Finished".into(),
-            RunState::Failed => "Failed".into(),
-            _ => "Ended".into(),
-        },
-        "orphaned" => "Ended at restart".into(),
-        other => plain(other, 24),
     }
 }
 
@@ -275,6 +262,22 @@ pub(in crate::app) struct Activity {
 }
 
 impl Activity {
+    pub(in crate::app) fn track_icon_changes(&mut self, previous: &Self, now: Instant) {
+        let old: std::collections::HashMap<_, _> = previous
+            .agents
+            .iter()
+            .map(|agent| (agent.name.as_str(), agent))
+            .collect();
+        for agent in &mut self.agents {
+            agent.icon_until = old
+                .get(agent.name.as_str())
+                .filter(|before| before.dot == agent.dot)
+                .map_or(Some(now + Duration::from_millis(2500)), |before| {
+                    before.icon_until
+                });
+        }
+    }
+
     /// Whether the agent on `pane` finished and has not been looked at.
     pub(crate) fn unseen_pane(&self, pane: &str) -> bool {
         self.agents
@@ -330,6 +333,7 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
                 dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),
+                icon_until: None,
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),

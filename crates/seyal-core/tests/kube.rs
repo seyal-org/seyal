@@ -142,29 +142,21 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
-/// Runs `cmd` in the pane's shell and returns what it printed between two markers. The markers
-/// are typed with an empty quote inside, so only the shell's output ever spells them: the echoed
-/// command line cannot be mistaken for it, wherever the prompt's width makes that line wrap.
+/// Runs `cmd` in the pane's shell and returns what it printed between two markers.
 fn run_in(r: &Arc<Runtime>, session: &str, cmd: &str, tag: &str) -> String {
     ok(
         r,
         "session.type_text",
-        json!({"session": session, "text": format!("echo {tag}''-BEGIN; {cmd}; echo {tag}''-END\n")}),
+        json!({"session": session, "text": format!("echo {tag}-BEGIN; {cmd}; echo {tag}-END\n")}),
     );
-    let end = Instant::now() + Duration::from_secs(20);
-    let text = loop {
-        let read = ok(r, "session.read", json!({"session": session}));
-        let text = read["text"].as_str().unwrap_or_default();
-        if text.contains(&format!("{tag}-END")) {
-            break text.to_owned();
-        }
-        // The screen says why: the text was not typed, or the command has not ended.
-        assert!(
-            Instant::now() < end,
-            "timed out waiting for {tag} output; the pane shows:\n{text}"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let mut text = String::new();
+    wait_for(&format!("{tag} output"), || {
+        text = ok(r, "session.read", json!({"session": session}))["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        text.matches(&format!("{tag}-END")).count() >= 2
+    });
     let start = text.rfind(&format!("{tag}-BEGIN\n")).unwrap() + tag.len() + 7;
     let end = text.rfind(&format!("{tag}-END")).unwrap();
     text[start..end].trim().to_owned()

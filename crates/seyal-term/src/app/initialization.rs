@@ -10,9 +10,9 @@ impl App {
         let (palette_tx, palette_rx) = std::sync::mpsc::channel();
         let (pane_search_tx, pane_search_rx) = std::sync::mpsc::channel();
         let (prep_tx, prep_rx) = std::sync::mpsc::channel();
-        let keys = reread::answer_of("keys.list", rt.call("keys.list", json!({})));
-        let keys_unanswered = keys.is_none();
-        let key_bindings = keys
+        let key_bindings = rt
+            .call("keys.list", json!({}))
+            .ok()
             .and_then(|v| v["bindings"].as_array().cloned())
             .unwrap_or_default();
         let input_dispatch = proxy
@@ -21,7 +21,7 @@ impl App {
         let resize_dispatch = proxy
             .as_ref()
             .and_then(|_| Dispatch::start(rt.clone(), "terminal-sizing"));
-        let mut app = Self {
+        Self {
             tile_context: Default::default(),
             proxy,
             input_dispatch,
@@ -78,10 +78,6 @@ impl App {
             event_seq: 0,
             selecting: None,
             selection_to_finish: None,
-            composer_pointer: Default::default(),
-            composer_drafts: Vec::new(),
-            composer_aside: None,
-            send_messages: Vec::new(),
             mouse_drag: None,
             pane_drag: None,
             last_row_click: None,
@@ -115,10 +111,6 @@ impl App {
             worktree_retry: None,
             #[cfg(test)]
             fail_running_read: false,
-            #[cfg(test)]
-            fail_reads: false,
-            #[cfg(test)]
-            read_fault: None,
             undo_toast: None,
             pending_undo: None,
             copy_sessions: Vec::new(),
@@ -135,7 +127,6 @@ impl App {
             current_theme: Theme::seyal_dark(),
             shell_palette: false,
             themed_sessions: HashSet::new(),
-            theme_sync: Default::default(),
             font_size: 14.0,
             font_family: "monospace".into(),
             ui_font: "system".into(),
@@ -159,8 +150,6 @@ impl App {
             cursor_visible: true,
             window_focused: true,
             alert_focus: None,
-            #[cfg(test)]
-            focus_reports: 0,
             window_occluded: false,
             viewport_size: (1280, 800),
             initial_window_size: (900, 600),
@@ -172,9 +161,6 @@ impl App {
             attention_focused: false,
             attention_query: String::new(),
             focus_follows_pointer: false,
-            option_as_alt: false,
-            #[cfg(target_os = "macos")]
-            option_as_alt_retry: None,
             window_mode: false,
             last_header_click: None,
             attention_shown_at: None,
@@ -218,7 +204,6 @@ impl App {
             portable_keys: Default::default(),
             #[cfg(test)]
             fake_clipboard: None,
-            form_pointer: Default::default(),
             prep_seq: 0,
             prep_tx,
             prep_rx,
@@ -254,7 +239,6 @@ impl App {
             key_conflicts: vec![],
             key_problems: vec![],
             user_bindings: key_bindings,
-            reread: Default::default(),
             pending_key_sequence: None,
             search_results: vec![],
             hint_results: vec![],
@@ -265,6 +249,7 @@ impl App {
             reduced_motion: false,
             signal_budget: std::cell::Cell::new(0),
             signal_animating: std::cell::Cell::new(false),
+            agent_icon_wake: None,
             clock_epoch: Instant::now(),
             last_signal_frame: Instant::now(),
             transition: None,
@@ -308,10 +293,6 @@ impl App {
             inbox_first: 0,
             close_window: false,
             profiler: perf::FrameProfiler::new(std::env::var_os("SEYAL_PERF").is_some()),
-        };
-        if keys_unanswered {
-            app.reread_failed(reread::what::BINDINGS);
         }
-        app
     }
 }

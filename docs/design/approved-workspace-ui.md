@@ -2,7 +2,7 @@
 
 ## Design system decisions (2026-12-18)
 
-The settings `ui.tabs`, `ui.window_inset`, `ui.right_panel_width` and `ui.tab_hover_delay_ms` below are available as settings.
+The settings `ui.tabs`, `ui.window_inset`, `ui.right_panel_width` and `ui.tab_hover_delay_ms` below are for the development branch. (**Not in release 2026.12.16**)
 
 The owner approved the [design system](design-system.md) as the target for desktop chrome. Until each part ships, the implemented rules below stay authoritative for current behaviour. When a part ships, these decisions replace the conflicting rules:
 
@@ -14,12 +14,12 @@ The owner approved the [design system](design-system.md) as the target for deskt
 6. **Right panel** is one card (radius 14, card elevation, 10 pt from the panes) with a full-width Changes / Files / Activity segment, a close button and a hairline. Activity lists agents and background work and replaces the older activity column and its overlay (⌘⌥0 opens it). The panel is closed until opened (`ui.right_panel = hidden`; `auto` stays a choice) and its width is `ui.right_panel_width`, set by dragging its left edge. *Shipped (PR 7).*
 7. **New settings:** `ui.tabs`, a `rail` value for `ui.sidebar`, and `ui.tab_hover_delay_ms`, alongside the existing motion and shortcut-hint settings.
 
-Added by the owner on 25 December 2026:
+Added by the owner on 25 December 2026 (**Not in release 2026.12.16**):
 
 8. **Connections** is a view over the panes (⌥⇧⌘K) and replaces the planned Targets sidebar view. New Host opens inside it. The sidebar's host chip opens it.
 9. **Quick Connect**, a centred card (⇧⌘K), replaces the Connections popover. The right panel stays as approved (Changes, Files, Activity).
 
-Measurements and states: [design system §9](design-system.md#9-connections-surfaces-owner-decision-2026-12-25-built).
+Measurements and states: [design system §9](design-system.md#9-connections-surfaces-owner-decision-2026-12-25-built-not-in-release-20261216).
 
 Porcelain and Graphite become the default light and dark finishes. The four palettes below remain selectable.
 
@@ -64,7 +64,7 @@ Image 3 also samples a light window bar of `#eaedf2`, workspace heading surface 
 
 ## Names, process information and density
 
-Workspace, tab and pane context menus and configurable keyboard shortcuts open the existing rename interaction for the respective resource. Persist custom names through the existing layout state. An unnamed tab is labelled with the focused pane’s project or folder when known. Keep tab labels on one line. In the tree, an unnamed pane uses its directory as the primary label, with the foreground executable on the second line. Header titles use the directory name and keep the full path available as metadata.
+Workspace, tab and pane context menus and configurable keyboard shortcuts open the existing rename interaction for the respective resource. Persist custom names through the existing layout state. Release 2026.12.16 uses workspace order for unnamed tabs. The development branch labels an unnamed tab with the focused pane’s project or folder when known. (**Not in release 2026.12.16**) Keep tab labels on one line. In the tree, an unnamed pane uses its directory as the primary label, with the foreground executable on the second line. Header titles use the directory name and keep the full path available as metadata.
 
 Header rows come from `ui.pane_header_lines` (TOML only, 1 to 3, default 1). `ui.pane_header` still chooses what the detail shows: the folder, the program or both.
 
@@ -86,10 +86,6 @@ Use the runtime's existing shell integration, OSC and agent signals where availa
 - Capture Light and Graphite, a single pane and a multi-split layout, all three tree modes, and all three header densities. Exercise collapsed and expanded branches and a 10-tab, 40-pane workload with reachable navigation and controls.
 - Exercise simultaneous real agent, Node, Python, file-watcher, build, SSH and ordinary shell sessions. Verify process transitions, independent rename and restart persistence, live theme switches, and unchanged split, zoom, close, keyboard and scrolling behavior.
 - Run the regression and hardware rendering measurements with the exact tested revision. Report skips, missing evidence and material visual differences for maintainer approval.
-
-## Proposed: review view and Changes panel (awaiting owner approval)
-
-Not yet approved. **Not in release 0.0.1-beta.6.** The Changes panel shows one thing at a time: the changed files under folder headings, or one file (‹ All files, position, previous/next, Expand, name and folder) with its diff. Comments show in full under their lines as cards; new and edited comments are written in a box under the lines. The footer counts the comments and has a primary **Send N…** that opens a small sheet (agent, message, Cancel, Send). The wide review view is a card (radius 14, card elevation) over the panes and the right panel, right of the sidebar, with a 40 pt header (title, All changes / New since I sent, Unified / Side by side, Send N comments, close), a file list, the same diff rows and a 30 pt footer. It reuses the existing tokens, segmented control, buttons, text editor and confirmation card. Captures: `docs/screens/review/capture.sh`.
 
 ## Shipped: attention (bell inbox)
 

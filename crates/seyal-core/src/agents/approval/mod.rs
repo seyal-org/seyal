@@ -26,7 +26,7 @@ mod gate;
 mod manual;
 mod policy;
 mod requests;
-pub(super) mod seam;
+mod seam;
 use requests::stale_request;
 use seam::gap_hook;
 mod store;
@@ -37,7 +37,7 @@ use store::{decider_json, tail_lines};
 use super::{manifest::Rule as ScreenRule, ops::parse_chord};
 use crate::{
     agent::State,
-    runtime::{CallResult, Runtime, err},
+    runtime::{CallResult, Runtime},
 };
 use policy::{Choice, Grant, PolicyRule, Prompt, RuleError, decide, parse_rules};
 
@@ -303,7 +303,7 @@ impl Runtime {
         kind: &str,
         ancestors: &[(String, Option<String>)],
     ) -> Result<(), crate::proto::ErrorBody> {
-        let (view, sid, det, _) = self.blocked_info(name)?;
+        let (view, sid, det) = self.blocked_info(name)?;
         if sid != session || view["state"] != "blocked" || det.state != "blocked" {
             return Ok(());
         }
@@ -792,7 +792,7 @@ impl Runtime {
         request: Option<&str>,
         ancestors: &[(String, Option<String>)],
     ) -> Result<(), crate::proto::ErrorBody> {
-        let (view, sid, det, selected) = self.blocked_info(name)?;
+        let (view, sid, det) = self.blocked_info(name)?;
         let now_digest = det
             .rule
             .as_ref()
@@ -874,12 +874,7 @@ impl Runtime {
         }
         // Queued, not awaited: this runs on the supervisor tick, which must not block on the
         // program's reaction (the next tick sees it, or escalates when the prompt stays).
-        let queued = selected
-            .ok_or_else(|| err("not_ready", "no current approval screen or foreground"))
-            .and_then(|evidence| {
-                self.queue_approval_answer(name, session, evidence, None, &chords, None)
-            });
-        if let Err(e) = queued {
+        if let Err(e) = self.queue_chords(session, &chords) {
             self.refund_grant(&decider);
             // Nothing is known to have been typed: reopen, and ask a person after a few failures.
             let give_up = self.x_inner(|i| {

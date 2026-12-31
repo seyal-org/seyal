@@ -1,8 +1,0 @@
-{
-  "sessionId": "<session>",
-  "timestamp": 1798652179472,
-  "cwd": "<work>",
-  "transcriptPath": "<transcript>",
-  "stopReason": "end_turn",
-  "stop_hook_active": false
-}

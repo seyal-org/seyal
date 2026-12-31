@@ -3,10 +3,9 @@
 //! fields do not fit, whole fields scroll so the focused one stays visible.
 
 use super::{
-    CLEAR, Colors, GUTTER, MARGIN, UiColor, UiRect, UiScene, UiText, inset, paint_text, shape, text,
+    CLEAR, Colors, GUTTER, MARGIN, UiRect, UiScene, UiText, inset, paint_text, shape, text,
 };
 use crate::app::kit::ButtonKind;
-use crate::app::text_edit::{Draw, EditLayout, Face};
 use crate::app::tokens;
 use crate::app::{
     App,
@@ -221,15 +220,6 @@ fn first_field(form: &Form, room: f32) -> usize {
     first
 }
 
-/// Every text field that shows, with where its text is.
-pub(in crate::app) fn text_areas(form: &Form, width: f32, height: f32) -> Vec<(usize, TextArea)> {
-    layout(form, width, height)
-        .fields
-        .iter()
-        .filter_map(|boxed| Some((boxed.index, text_area(form, boxed)?)))
-        .collect()
-}
-
 pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
     if matches!(form.kind, Kind::Forward(_)) {
         return crate::app::cx::forward_form::layout(form, width, height);
@@ -399,169 +389,14 @@ pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Poin
     None
 }
 
-const ROW: f32 = 20.0;
-
-/// Where the text of a text field is drawn and how it wraps.
-#[derive(Clone, Copy, Debug)]
-pub(in crate::app) struct TextArea {
-    /// The box a pointer places the caret in.
-    pub(in crate::app) hit: UiRect,
-    /// The text: its left edge, first row's top, width and the height of the rows that show.
-    pub(in crate::app) rect: UiRect,
-    pub(in crate::app) rows: usize,
-    pub(in crate::app) line_height: f32,
-    pub(in crate::app) face: Face,
-    /// Lines wrap to this width; a single-line field scrolls instead.
-    pub(in crate::app) wrap: Option<f32>,
-}
-
-/// The text area of the field laid out in `boxed`, when it takes text.
-pub(in crate::app) fn text_area(form: &Form, boxed: &FieldBox) -> Option<TextArea> {
-    let field = &form.fields[boxed.index];
-    if !field.accepts_text() {
-        return None;
-    }
-    let [x, y, mut w, h] = boxed.control;
-    if matches!(form.kind, Kind::Forward(_)) {
-        return Some(TextArea {
-            hit: boxed.control,
-            rect: [x + 11.0, y, w - 16.0, h],
-            rows: 1,
-            line_height: h,
-            face: Face {
-                size: 13.0,
-                mono: true,
-            },
-            wrap: None,
-        });
-    }
-    let face = Face {
-        size: 14.0,
-        mono: false,
-    };
-    if matches!(field.control, Control::Multiline { .. }) {
-        let inner = inset(boxed.control, GUTTER, 4.0);
-        let rows = ((h - 8.0) / ROW).floor().max(1.0) as usize;
-        return Some(TextArea {
-            hit: boxed.control,
-            rect: [inner[0], inner[1], inner[2], rows as f32 * ROW],
-            rows,
-            line_height: ROW,
-            face,
-            // Room for the caret after the last character of a full line.
-            wrap: Some(inner[2] - 4.0),
-        });
-    }
-    let h = if matches!(field.control, Control::Folder | Control::Repository(_)) {
-        w -= 104.0;
-        INPUT
-    } else {
-        h
-    };
-    let inner = inset([x, y, w, h], GUTTER, 0.0);
-    Some(TextArea {
-        hit: [x, y, w, h],
-        rect: inner,
-        rows: 1,
-        line_height: h,
-        face,
-        wrap: None,
-    })
-}
-
-/// The text a field shows and where its caret is in it: an input method's unfinished text sits
-/// at the caret of the focused field.
-fn shown(field: &Field, focused: bool, preedit: &str) -> (String, usize) {
-    let mut value = field.text.clone();
-    let mut caret = field.caret();
-    if focused {
-        value.insert_str(caret, preedit);
-        caret += preedit.len();
-    }
-    (value, caret)
-}
-
-/// The wrapped lines of a field, and the first line and horizontal scroll that show. Drawing and
-/// the pointer both read it, so a click lands on what is seen; both are kept on the field, moved
-/// only as far as the caret needs.
-pub(in crate::app) fn view(
-    field: &Field,
-    area: TextArea,
-    focused: bool,
-    preedit: &str,
-) -> (EditLayout, usize, f32) {
-    let (value, caret) = shown(field, focused, preedit);
-    let mut layout = EditLayout::new(&value, area.wrap, area.line_height, area.face);
-    layout.page_rows = area.rows;
-    let mut first = field.window.get();
-    let mut scroll = 0.0;
-    if field.multiline() {
-        first = if focused && !field.browsing {
-            let line = layout.line_of(caret, field.upstream());
-            layout.first_visible(first, line, area.rows)
-        } else {
-            first.min(layout.line_count().saturating_sub(area.rows))
-        };
-        field.window.set(first);
-    } else {
-        first = 0;
-        if focused {
-            scroll = layout.scroll_x(field.scroll.get(), caret, area.rect[2]);
-        }
-        field.scroll.set(scroll);
-    }
-    (layout, first, scroll)
-}
-
-/// A field's text, with its selection and caret when focused.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::app) fn edited_text(
-    scene: &mut UiScene,
-    area: TextArea,
-    form: &Form,
-    field: &Field,
-    focused: bool,
-    preedit: &str,
-    color: UiColor,
-    wash: UiColor,
-) {
-    let (layout, first, scroll_x) = view(field, area, focused, preedit);
-    let selection = if !focused || !preedit.is_empty() {
-        None
-    } else if form.selected {
-        Some(0..field.text.len())
-    } else {
-        field.selection()
-    };
-    let caret = focused.then(|| (shown(field, focused, preedit).1, field.upstream()));
-    layout.draw(
-        scene,
-        &Draw {
-            rect: area.rect,
-            clip: area.rect,
-            first,
-            rows: area.rows,
-            scroll_x,
-            selection,
-            caret,
-            color,
-            wash,
-        },
-    );
-}
-
 fn input_box(
     scene: &mut UiScene,
-    app: &App,
-    form: &Form,
-    boxed: &FieldBox,
+    rect: UiRect,
     field: &Field,
     focused: bool,
+    preedit: &str,
     colors: &Colors,
 ) {
-    let Some(area) = text_area(form, boxed) else {
-        return;
-    };
     let border = if field.error.is_some() {
         colors.chrome.danger
     } else if focused {
@@ -569,46 +404,39 @@ fn input_box(
     } else {
         colors.border
     };
-    shape(scene, area.hit, colors.inset, border, 8.0, 0.0);
-    let preedit = if focused { app.preedit.as_str() } else { "" };
-    let empty = field.text.is_empty() && preedit.is_empty();
+    shape(scene, rect, colors.inset, border, 8.0, 0.0);
+    let inner = inset(rect, GUTTER, 0.0);
+    let mut value = field.text.clone();
+    let caret = focused.then(|| {
+        let at = field.caret();
+        value.insert_str(at, preedit);
+        at + preedit.len()
+    });
     // An empty box says what to type: the caret sits at its start with the hint after it.
-    if let Some(hint) = field.placeholder.as_deref().filter(|_| empty) {
-        let text = UiText {
-            rect: area.rect,
-            color: colors.primary,
-            size: area.face.size,
-            caret: focused,
-            caret_index: focused.then_some(0),
-            ..Default::default()
-        };
-        return scene.caret_and_hint(text, hint, colors.muted);
+    let text = UiText {
+        rect: inner,
+        text: value.clone(),
+        color: colors.primary,
+        size: 14.0,
+        caret: focused,
+        caret_index: caret,
+        ..Default::default()
+    };
+    match field.placeholder.as_deref().filter(|_| value.is_empty()) {
+        Some(hint) => scene.caret_and_hint(text, hint, colors.muted),
+        None => paint_text(scene, text),
     }
-    let wash = tokens::accent_tint(colors.inset, colors.chrome.accent);
-    edited_text(
-        scene,
-        area,
-        form,
-        field,
-        focused,
-        preedit,
-        colors.primary,
-        wash,
-    );
 }
 
 fn multiline_box(
     scene: &mut UiScene,
-    app: &App,
-    form: &Form,
-    boxed: &FieldBox,
+    rect: UiRect,
     field: &Field,
     focused: bool,
+    preedit: &str,
+    rows: usize,
     colors: &Colors,
 ) {
-    let Some(area) = text_area(form, boxed) else {
-        return;
-    };
     let border = if field.error.is_some() {
         colors.chrome.danger
     } else if focused {
@@ -616,31 +444,79 @@ fn multiline_box(
     } else {
         colors.border
     };
-    shape(scene, area.hit, colors.inset, border, 8.0, 0.0);
-    let preedit = if focused { app.preedit.as_str() } else { "" };
-    let wash = tokens::accent_tint(colors.inset, colors.chrome.accent);
-    edited_text(
-        scene,
-        area,
-        form,
-        field,
-        focused,
-        preedit,
-        colors.primary,
-        wash,
-    );
+    shape(scene, rect, colors.inset, border, 8.0, 0.0);
+    let inner = inset(rect, GUTTER, 4.0);
+    let rows = rows.min(((rect[3] - 8.0) / 20.0).floor().max(1.0) as usize);
+    let lines: Vec<&str> = field.text.split('\n').collect();
+    let at = field.caret();
+    let line_index = field.text[..at]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count();
+    let mut first = field.window.get().min(lines.len().saturating_sub(1));
+    if focused {
+        if line_index < first {
+            first = line_index;
+        } else if line_index >= first + rows {
+            first = line_index + 1 - rows;
+        }
+        field.window.set(first);
+    }
+    for row in 0..rows {
+        let index = first + row;
+        if index >= lines.len() {
+            break;
+        }
+        let line = lines[index];
+        let (line_caret, start_col) = if focused && index == line_index {
+            let before = &field.text[..at];
+            let column = before.rsplit('\n').next().unwrap_or("").chars().count();
+            let chars: Vec<char> = line.chars().collect();
+            let mut start = 0;
+            let mut cursor_x: f32 = chars[..column.min(chars.len())]
+                .iter()
+                .map(|character| crate::app::approval::char_px(*character, 14.0))
+                .sum();
+            while cursor_x > inner[2].max(1.0) && start < column {
+                cursor_x -= crate::app::approval::char_px(chars[start], 14.0);
+                start += 1;
+            }
+            (Some(column), start)
+        } else {
+            (None, 0)
+        };
+        let mut text: String = line.chars().skip(start_col).collect();
+        let caret_index = line_caret.map(|column| {
+            let local = column.saturating_sub(start_col);
+            let byte_at = text
+                .char_indices()
+                .nth(local)
+                .map_or(text.len(), |(byte, _)| byte);
+            if focused && index == line_index && !preedit.is_empty() {
+                text.insert_str(byte_at, preedit);
+                byte_at + preedit.len()
+            } else {
+                byte_at
+            }
+        });
+        paint_text(
+            scene,
+            UiText {
+                rect: [inner[0], inner[1] + row as f32 * 20.0, inner[2], 20.0],
+                text,
+                color: colors.primary,
+                size: 14.0,
+                caret: focused && index == line_index,
+                caret_index,
+                clip: Some(rect),
+                ..Default::default()
+            },
+        );
+    }
     if field.text.is_empty()
-        && preedit.is_empty()
         && let Some(hint) = field.placeholder.as_deref()
     {
-        text(
-            scene,
-            inset(boxed.control, GUTTER, 4.0),
-            hint,
-            colors.muted,
-            14.0,
-            false,
-        );
+        text(scene, inner, hint, colors.muted, 14.0, false);
     }
 }
 
@@ -724,8 +600,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         };
         text(scene, f.label, label, colors.primary, 13.0, true);
         match &field.control {
-            Control::Text => input_box(scene, app, form, f, field, focused, colors),
-            Control::Multiline { .. } => multiline_box(scene, app, form, f, field, focused, colors),
+            Control::Text => input_box(scene, f.control, field, focused, &app.preedit, colors),
+            Control::Multiline { rows, .. } => multiline_box(
+                scene,
+                f.control,
+                field,
+                focused,
+                &app.preedit,
+                (*rows).max(2),
+                colors,
+            ),
             Control::Value => {
                 let shown = if field.key == "path" {
                     fit_path(&field.text, f.control[2])
@@ -735,13 +619,15 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                 text(scene, f.control, shown, colors.primary, 14.0, false)
             }
             Control::Repository(options) => {
+                let mut box_rect = [f.control[0], f.control[1], f.control[2], INPUT];
+                box_rect[2] -= 104.0;
                 // Not being edited, the folder reads as a short path that keeps its end.
                 if focused {
-                    input_box(scene, app, form, f, field, focused, colors);
+                    input_box(scene, box_rect, field, focused, &app.preedit, colors);
                 } else {
                     let mut shown = field.clone();
-                    shown.text = fit_path(&field.text, f.control[2] - 104.0 - 2.0 * GUTTER);
-                    input_box(scene, app, form, f, &shown, focused, colors);
+                    shown.text = fit_path(&field.text, box_rect[2] - 2.0 * GUTTER);
+                    input_box(scene, box_rect, &shown, focused, &app.preedit, colors);
                 }
                 if let Some(a) = f.aux {
                     if focused && form.on_choose {
@@ -805,7 +691,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                 }
             }
             Control::Folder => {
-                input_box(scene, app, form, f, field, focused, colors);
+                let mut box_rect = f.control;
+                box_rect[2] -= 104.0;
+                input_box(scene, box_rect, field, focused, &app.preedit, colors);
                 if let Some(a) = f.aux {
                     if focused && form.on_choose {
                         shape(scene, a, CLEAR, colors.chrome.accent, 8.0, 0.0);
@@ -825,7 +713,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                 }
             }
             Control::Number { .. } => {
-                input_box(scene, app, form, f, field, focused, colors);
+                input_box(scene, f.control, field, focused, &app.preedit, colors);
                 if let (Some(minus), Some(plus)) = (f.aux, f.aux2) {
                     small_button(scene, minus, "\u{2212}", false, colors);
                     small_button(scene, plus, "+", false, colors);

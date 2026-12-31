@@ -510,9 +510,6 @@ impl Runtime {
                     ),
                 ));
             }
-            if h.next.checked_add(take.len() as u64).is_none() {
-                return Err(err("invalid_state", "no host id is left to give"));
-            }
             for mut prof in take {
                 h.next += 1;
                 prof.id = format!("h{}", h.next);

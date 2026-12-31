@@ -3,7 +3,7 @@
 //! text generation; nothing is installed.
 
 #[path = "service_managed.rs"]
-mod managed;
+pub(crate) mod managed;
 pub use managed::{supervise, wait_for_stop};
 
 pub const KINDS: &[&str] = &["systemd", "launchd"];
@@ -30,7 +30,7 @@ fn systemd_quote(v: &str) -> String {
 }
 
 fn xml(v: &str) -> String {
-    v.replace('&', "&#38;")
+    v.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }

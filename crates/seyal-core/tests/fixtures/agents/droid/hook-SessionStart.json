@@ -1,9 +1,0 @@
-{
-  "session_id": "<ID>",
-  "transcript_path": "<HOME>/.factory/sessions/<WORKSPACE>/<ID>.jsonl",
-  "cwd": "<HOME>/work",
-  "permission_mode": "auto-low",
-  "hook_event_name": "SessionStart",
-  "source": "startup",
-  "CLAUDE_ENV_FILE": "<HOME>/.factory/temp/<ENV_FILE>"
-}

@@ -1,6 +1,6 @@
 //! Private cell ownership for text displayed by History and Reconnect.
 
-use super::{Coordinate, GridRef, Mode, Point, Terminal, VtEngine};
+use super::{Coordinate, GridRef, Point, Terminal, VtEngine};
 use crate::engine::api::{
     BOLD, Cell, Engine, ITALIC, Result, Rgb, STRIKE, Screen, UNDERLINE, WIDE,
 };
@@ -109,8 +109,7 @@ impl VtEngine {
     /// Build the handoff replay while the screen and its cell owners still describe one frame.
     pub(crate) fn history_replay(&mut self) -> Result<Replay> {
         let screen = self.screen()?;
-        let apart = matches!(self.terminal.mode(Mode::GRAPHEME_CLUSTER), Ok(false));
-        let replay = replay_screen(&screen, apart, |x, y| {
+        let replay = replay_screen(&screen, |x, y| {
             let at = Point::Viewport(Coordinate {
                 x: x as u16,
                 y: y as u32,
@@ -118,28 +117,15 @@ impl VtEngine {
             let cell = self.terminal.grid_ref(at).ok()?;
             with_cell_link(&cell, source).flatten()
         });
-        let marked = replay.contains(TEMPLATE);
-        // The rows only come out again if characters join into cells as they did here. A new
-        // terminal joins them (mode 2027), so say otherwise around the redraw.
-        let text = if apart {
-            let mode = Mode::GRAPHEME_CLUSTER.value();
-            format!("\x1b[?{mode}l{replay}\x1b[?{mode}h")
-        } else {
-            replay
-        };
-        Ok(Replay { marked, text })
+        Ok(Replay {
+            marked: replay.contains(TEMPLATE),
+            text: replay,
+        })
     }
 }
 
-/// VT that redraws a screen of the same size, with optional process-neutral source tags. A row
-/// that continues on the next one is written to its edge and on, so the terminal wraps it again.
-/// With `apart` the program turned grapheme clustering (mode 2027) off: characters are redrawn
-/// apart, except those in a wide cell, which were joined before it did.
-pub(crate) fn replay_screen(
-    s: &Screen,
-    apart: bool,
-    source_at: impl Fn(usize, usize) -> Option<u64>,
-) -> String {
+/// VT that redraws a screen of the same size, with optional process-neutral source tags.
+pub(crate) fn replay_screen(s: &Screen, source_at: impl Fn(usize, usize) -> Option<u64>) -> String {
     let mut o = String::from("\x1b[0m");
     if s.alt_screen {
         o.push_str("\x1b[?1049h");
@@ -159,40 +145,15 @@ pub(crate) fn replay_screen(
     };
     let mut last: Option<(Rgb, Rgb, u8)> = None;
     let mut owner = None;
-    let mut continued = false;
     for (i, row) in s.rows.iter().enumerate() {
-        if i > 0 && !continued {
+        if i > 0 {
             o.push_str("\r\n");
         }
-        let next = s.rows.get(i + 1).and_then(|next| next.first());
-        let wraps = next.is_some() && s.wrapped.get(i) == Some(&true);
-        // The last cell stayed empty because the wide character after it did not fit there.
-        let unfilled = wraps
-            && next.is_some_and(|c| c.flags & WIDE != 0)
-            && row.last().is_some_and(|c| c.text.is_empty())
-            && row.iter().nth_back(1).is_none_or(|c| c.flags & WIDE == 0);
-        let end = if wraps {
-            row.len() - usize::from(unfilled)
-        } else {
-            let end = row.iter().rposition(|c| !blank(c)).map_or(0, |p| p + 1);
-            // Something has to follow a row for it to wrap.
-            end.max(usize::from(continued))
-        };
-        continued = wraps;
-        // Where the character that ends a wrapped row goes. It is placed there explicitly: one
-        // that this terminal draws narrower than the last did must not leave the row short.
-        let edge = wraps.then(|| {
-            let wide = row.iter().nth_back(1).is_some_and(|c| c.flags & WIDE != 0);
-            row.len().saturating_sub(1 + usize::from(wide))
-        });
-        let place = |o: &mut String, x: usize| o.push_str(&format!("\x1b[{};{}H", i + 1, x + 1));
+        let end = row.iter().rposition(|c| !blank(c)).map_or(0, |p| p + 1);
         let mut skip = false;
-        for (x, c) in row.iter().enumerate().take(end) {
+        for (x, c) in row[..end].iter().enumerate() {
             if std::mem::take(&mut skip) && c.text.is_empty() {
                 continue;
-            }
-            if edge == Some(x) {
-                place(&mut o, x);
             }
             let key = (c.fg, c.bg, c.flags & (BOLD | ITALIC | UNDERLINE | STRIKE));
             if last != Some(key) {
@@ -221,23 +182,8 @@ pub(crate) fn replay_screen(
                 }
                 owner = source;
             }
-            // A cell ending in a zero-width joiner was never joined to what follows it.
-            let joined = apart
-                && c.flags & WIDE != 0
-                && c.text.chars().nth(1).is_some()
-                && !c.text.ends_with('\u{200d}');
-            let mode = Mode::GRAPHEME_CLUSTER.value();
-            if joined {
-                o.push_str(&format!("\x1b[?{mode}h"));
-            }
             o.push_str(if c.text.is_empty() { " " } else { &c.text });
-            if joined {
-                o.push_str(&format!("\x1b[?{mode}l"));
-            }
             skip = c.flags & WIDE != 0;
-        }
-        if unfilled && let Some(x) = edge {
-            place(&mut o, x);
         }
     }
     if owner.is_some() {

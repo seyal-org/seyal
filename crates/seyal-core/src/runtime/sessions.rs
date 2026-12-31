@@ -63,20 +63,6 @@ pub(crate) struct Replacing<'a> {
     pub saved_host: Option<crate::layout::SavedHost>,
 }
 
-/// Puts a new session into its pane. Runs under the session table, token table and model locks of
-/// the publication, so it takes none of them; an error publishes nothing.
-pub(crate) type AttachPane<'a> =
-    Box<dyn FnOnce(&mut crate::layout::Model, &str) -> Result<(), ErrorBody> + 'a>;
-
-/// What a session's publication announces and attaches in the same step, so that a concurrent
-/// close always comes after it.
-enum Publish<'a> {
-    /// A restored or resumed session keeps its id: the caller says what happened to it.
-    Known,
-    /// `session.created`, with the pane a layout action makes for the session, if any.
-    Created(Option<AttachPane<'a>>),
-}
-
 impl Runtime {
     pub(crate) fn occupied_session_count(&self) -> usize {
         self.occupied_session_count_with_active(&self.sessions.locked())
@@ -222,26 +208,11 @@ impl Runtime {
         cwd: Option<&Path>,
         extra_env: &[(String, String)],
     ) -> Result<String, ErrorBody> {
-        self.new_session_for_with_meta(
-            argv,
-            cols,
-            rows,
-            cwd,
-            extra_env,
-            PaneRef::None,
-            crate::runtime::state::SessMeta::default(),
-            None,
-        )
+        self.new_session_for(argv, cols, rows, cwd, extra_env, PaneRef::None)
     }
 
-    /// Like `new_session_with`, for a session a layout action shows in a pane: `attach` puts it
-    /// there in the step that publishes it, so nobody can close the session in between. When
-    /// `attach` refuses, the program is ended and no session was ever created.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one argument per child launch field plus the pane it goes to"
-    )]
-    pub(crate) fn new_session_in_pane<'a>(
+    /// Like `new_session_with`, for a session whose pane is created right after (`PaneRef::New`).
+    pub(crate) fn new_session_for(
         &self,
         argv: &[String],
         cols: Option<u16>,
@@ -249,8 +220,6 @@ impl Runtime {
         cwd: Option<&Path>,
         extra_env: &[(String, String)],
         pane: PaneRef<'_>,
-        origin: Option<&'static str>,
-        attach: impl FnOnce(&mut crate::layout::Model, &str) -> Result<(), ErrorBody> + 'a,
     ) -> Result<String, ErrorBody> {
         self.new_session_for_with_meta(
             argv,
@@ -259,11 +228,7 @@ impl Runtime {
             cwd,
             extra_env,
             pane,
-            crate::runtime::state::SessMeta {
-                origin,
-                ..Default::default()
-            },
-            Some(Box::new(attach)),
+            crate::runtime::state::SessMeta::default(),
         )
     }
 
@@ -289,7 +254,6 @@ impl Runtime {
                 environment: self.destination_environment(host),
                 ..Default::default()
             },
-            None,
         )
     }
 
@@ -297,7 +261,7 @@ impl Runtime {
         clippy::too_many_arguments,
         reason = "one argument per child launch field plus metadata published with the session"
     )]
-    fn new_session_for_with_meta(
+    pub(crate) fn new_session_for_with_meta(
         &self,
         argv: &[String],
         cols: Option<u16>,
@@ -306,7 +270,6 @@ impl Runtime {
         extra_env: &[(String, String)],
         pane: PaneRef<'_>,
         metadata: crate::runtime::state::SessMeta,
-        attach: Option<AttachPane<'_>>,
     ) -> Result<String, ErrorBody> {
         self.refuse_layout_if_handed_off()?;
         if self.occupied_session_count() >= self.max_sessions() {
@@ -314,23 +277,8 @@ impl Runtime {
         }
         self.grant_kind_admit("session")?;
         let id = self.reserve_session_id()?;
-        // `session.created` is logged under the publication's locks and dispatched when this
-        // returns, with none of them held.
-        let _late_dispatch = self.defer_dispatch();
-        self.spawn_session_transaction(
-            &id,
-            argv,
-            cols,
-            rows,
-            cwd,
-            extra_env,
-            pane,
-            metadata,
-            None,
-            None,
-            None,
-            Publish::Created(attach),
-        )?;
+        self.spawn_session_for_with_meta(&id, argv, cols, rows, cwd, extra_env, pane, metadata)?;
+        self.emit("session.created", json!({"session": id}));
         Ok(id)
     }
 
@@ -421,7 +369,6 @@ impl Runtime {
             None,
             None,
             Some(replacing),
-            Publish::Created(None),
         )?;
         Ok(id)
     }
@@ -464,18 +411,7 @@ impl Runtime {
         incumbent: Option<&Arc<Session>>,
     ) -> Result<(), ErrorBody> {
         self.spawn_session_transaction(
-            id,
-            argv,
-            cols,
-            rows,
-            cwd,
-            extra_env,
-            pane,
-            metadata,
-            incumbent,
-            None,
-            None,
-            Publish::Known,
+            id, argv, cols, rows, cwd, extra_env, pane, metadata, incumbent, None, None,
         )
         .map(|_| ())
     }
@@ -517,7 +453,6 @@ impl Runtime {
             None,
             Some((placement, held)),
             None,
-            Publish::Created(None),
         )?
         .ok_or_else(|| err("internal", "saved-host placement was not committed"))
     }
@@ -539,7 +474,6 @@ impl Runtime {
         incumbent: Option<&Arc<Session>>,
         placement: Option<(PanePlacement, HeldIds)>,
         replacing: Option<Replacing<'_>>,
-        publish: Publish<'_>,
     ) -> Result<Option<PlacedSession>, ErrorBody> {
         check_grid(cols.unwrap_or(80), rows.unwrap_or(24))?;
         #[cfg(test)]
@@ -563,7 +497,7 @@ impl Runtime {
         self.remember_launch(id, &env);
         // Core decides the colours, so a program that asks for them right away gets the answer
         // (a client that draws re-applies the same theme).
-        let theme = self.start_theme();
+        let theme = self.effective_choice(None).ok().and_then(|(t, _)| t);
         if let Some(t) = &theme {
             // The convention programs without a colour query read (vim, mutt, ...): foreground;background.
             let dark =
@@ -817,11 +751,7 @@ impl Runtime {
                 ));
             }
         }
-        let (created, attach) = match publish {
-            Publish::Known => (false, None),
-            Publish::Created(attach) => (true, attach),
-        };
-        let mut model = (edits_layout || attach.is_some()).then(|| self.model.locked());
+        let mut model = edits_layout.then(|| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
             (Some((target, held)), Some(model)) => {
                 // A pane that only names a host (`remote.open_typed`) is not a saved-host pane.
@@ -868,11 +798,6 @@ impl Runtime {
             }
             _ => Ok(placed),
         });
-        let placement_commit =
-            placement_commit.and_then(|placed| match (attach, model.as_deref_mut()) {
-                (Some(attach), Some(model)) => attach(model, id).map(|()| placed),
-                _ => Ok(placed),
-            });
         let placement_result = match placement_commit {
             Ok(result) => result,
             Err(error) => {
@@ -930,16 +855,14 @@ impl Runtime {
         let mut table = self.st.meta.locked();
         table.insert(id.to_string(), metadata);
         drop(table);
-        if created {
-            // Logged while the session table is still locked, so `session.closed` of a concurrent
-            // close always comes after it. Its callbacks are deferred until the locks are gone.
+        if edits_layout {
+            // This is part of publishing the saved-host pane: persist the event while the
+            // session transaction is still held, with callbacks deferred by the caller.
             self.emit("session.created", json!({"session": id}));
         }
         drop(model);
         drop(tokens);
         drop(m);
-        #[cfg(test)]
-        self.checkpoint_session_start(crate::runtime::SessionStartCheckpoint::Published, None);
         if let Some(old) = replaced {
             #[cfg(test)]
             self.checkpoint_session_end(id);
@@ -1015,14 +938,7 @@ impl Runtime {
             return;
         }
         for (id, s) in sessions {
-            // An engine-thread panic marks the session exited (SYS-05) though the child shell may
-            // still be running: never auto-close it — that would kill a live shell and drop the
-            // fault record (`core.health` reads it only while the session is in the table).
-            if !s.is_login_shell()
-                || !s.has_exited()
-                || s.engine_fault().is_some()
-                || self.agent_of_session(id).is_some()
-            {
+            if !s.is_login_shell() || !s.has_exited() || self.agent_of_session(id).is_some() {
                 continue;
             }
             let clean = matches!(s.exit_info(), Some((0, None)));
@@ -1051,13 +967,7 @@ impl Runtime {
     }
 
     pub(crate) fn end_session(&self, id: &str) {
-        self.end_session_inner(id, false);
-    }
-
-    pub(super) fn end_session_inner(&self, id: &str, detached_only: bool) {
-        if !detached_only {
-            self.packs.on_session_end(self, id);
-        }
+        self.packs.on_session_end(self, id);
         let (ended, retired_credentials) = loop {
             let credential_sessions = vec![id.to_owned()];
             let pane_token_ids = self
@@ -1073,11 +983,6 @@ impl Runtime {
                 .map(|gate| gate.lock().unwrap_or_else(|p| p.into_inner()))
                 .collect::<Vec<_>>();
             let mut sessions = self.sessions.locked();
-            // A pane can reattach between extracting an expired undo entry and ending its
-            // session. Attach holds this same session lock through publication of its pane.
-            if detached_only && self.model.locked().panes.iter().any(|p| p.session == id) {
-                return;
-            }
             let mut tokens = self.tokens();
             let current_pane_token_ids = tokens
                 .items
@@ -1112,9 +1017,6 @@ impl Runtime {
         if retired_credentials > 0 {
             self.tokens().save_current();
         }
-        if detached_only {
-            self.packs.on_session_end(self, id);
-        }
         self.finish_ended_session(id, ended);
     }
 
@@ -1124,14 +1026,6 @@ impl Runtime {
         if ended.is_some() {
             self.checkpoint_session_end(id);
         }
-        // Every way a session ends comes through here (its own close, its pane's, tab's or
-        // workspace's, an expired undo), so nothing kept for it outlives it. Before the program
-        // is stopped: a capture file is finished by the reply.
-        self.sx
-            .modes
-            .locked()
-            .retain(|key, _| key.rsplit('\0').next() != Some(id));
-        self.packs.on_session_forget(self, id);
         if let Some(session) = &ended {
             session.terminate();
         }
@@ -1358,13 +1252,46 @@ impl Runtime {
         drop(sessions);
     }
 
-    /// Drops any undo entry whose pane holds `session`, WITHOUT ending the session: used when the
-    /// session has been made visible again (`pane.attach`) so the undo timer cannot reclaim a now
-    /// on-screen session.
-    pub(super) fn forget_undo_for_session(&self, session: &str) {
-        self.undo_closed
-            .locked()
-            .retain(|c| c.pane.session != session);
+    /// Drops the undo entries of panes that were closed out of `tabs`, which no longer exist, and
+    /// ends their kept sessions. Without this a later `pane.reopen` would fail on the missing tab
+    /// and hold back older entries until they expire.
+    pub(super) fn forget_undo_in_tabs(&self, tabs: &[String]) {
+        let gone = {
+            let mut queue = self.undo_closed.locked();
+            let mut ids = Vec::new();
+            queue.retain(|c| {
+                let drop = tabs.contains(&c.tab);
+                if drop {
+                    ids.push(c.pane.session.clone());
+                }
+                !drop
+            });
+            ids
+        };
+        for id in &gone {
+            self.end_session(id);
+        }
+    }
+
+    pub(super) fn expire_closed(&self) {
+        let now = Instant::now();
+        let expired = {
+            let mut queue = self.undo_closed.locked();
+            let mut ids = Vec::new();
+            let mut keep = VecDeque::new();
+            while let Some(closed) = queue.pop_front() {
+                if closed.expires <= now {
+                    ids.push(closed.pane.session);
+                } else {
+                    keep.push_back(closed);
+                }
+            }
+            *queue = keep;
+            ids
+        };
+        for id in expired {
+            self.end_session(&id);
+        }
     }
 
     /// The live session behind an id: for in-process clients that render it (the terminal).

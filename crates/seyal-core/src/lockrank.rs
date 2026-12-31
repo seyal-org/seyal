@@ -56,9 +56,6 @@ pub mod rank {
     /// that run with core locks held take only this, no two of them are held together, and no
     /// other lock is taken under one.
     pub const PACK_LEAF: u8 = 12;
-    /// A session's own two locks, after every runtime lock: its PTY master, then its child.
-    pub const SESSION_PTY: u8 = 13;
-    pub const SESSION_CHILD: u8 = 14;
 }
 
 thread_local! {

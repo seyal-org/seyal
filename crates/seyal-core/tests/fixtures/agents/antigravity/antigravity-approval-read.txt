@@ -1,6 +1,0 @@
-Allow access to this file?
-> 1. Yes, allow access
-  2. No, deny access
-
-  ↑/↓ Navigate
-esc to cancel                Gemini Helium · high · ⚑ 1 needs you · alt+[ agents

@@ -1,8 +1,0 @@
-Added stdio MCP server cc2-seyal with command: <program> --mcp to user config
-File modified: <home>/.claude.json
-Checking MCP server health…
-
-cc2-seyal: <program> --mcp - ✔ Connected
-Removed MCP server cc2-seyal from user config
-File modified: <home>/.claude.json
-No MCP servers configured. Use `claude mcp add` to add a server.

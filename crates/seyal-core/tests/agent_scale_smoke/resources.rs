@@ -9,51 +9,6 @@ pub(super) fn cpu_cores(secs: u64) -> Option<f64> {
     (end >= start).then(|| (end - start) / at.elapsed().as_secs_f64())
 }
 
-/// Process CPU and voluntary context switches over the same window.
-pub(super) struct Load {
-    pub cores: Option<f64>,
-    pub wakeups: Option<f64>,
-}
-
-pub(super) fn load(secs: u64) -> Load {
-    let (start, at) = (wakeups(), Instant::now());
-    let cores = cpu_cores(secs);
-    let wakeups = start
-        .zip(wakeups())
-        .and_then(|(a, b)| Some(b.checked_sub(a)? as f64 / at.elapsed().as_secs_f64()));
-    Load { cores, wakeups }
-}
-
-/// How often the threads of this process have gone to sleep, summed. Each wakeup of a thread that
-/// waits ends in one. Linux only; elsewhere the caller prints it as unavailable.
-fn wakeups() -> Option<u64> {
-    let tasks = std::fs::read_dir("/proc/self/task").ok()?;
-    let mut sum = 0;
-    for task in tasks.flatten() {
-        // A thread may end between the listing and the read.
-        let status = std::fs::read_to_string(task.path().join("status")).unwrap_or_default();
-        sum += status
-            .lines()
-            .find_map(|l| l.strip_prefix("voluntary_ctxt_switches:"))
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(0);
-    }
-    Some(sum)
-}
-
-/// The one-minute load average of the machine, for reading the figures next to it.
-pub(super) fn machine_load() -> String {
-    let text = std::fs::read_to_string("/proc/loadavg").unwrap_or_else(|_| {
-        let out = std::process::Command::new("sysctl")
-            .args(["-n", "vm.loadavg"])
-            .output();
-        out.map(|o| String::from_utf8_lossy(&o.stdout).replace(['{', '}'], ""))
-            .unwrap_or_default()
-    });
-    let first = text.split_whitespace().next();
-    first.unwrap_or("unavailable").to_owned()
-}
-
 #[cfg(not(target_os = "macos"))]
 fn cpu_seconds() -> Option<f64> {
     let stat = std::fs::read_to_string("/proc/self/stat").ok()?;

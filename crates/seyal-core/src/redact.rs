@@ -429,11 +429,6 @@ pub fn scrub(text: &str, literals: &[String]) -> String {
     mask_literals(&s, literals, "[redacted]")
 }
 
-/// Replaces only the caller-supplied literals (case-insensitive) with `[redacted]`.
-pub(crate) fn mask(text: &str, literals: &[String]) -> String {
-    mask_literals(text, literals, "[redacted]")
-}
-
 /// Scrub one logical line whose spans belong to different sources. Text outside each match keeps
 /// its source; the replacement belongs to the source where that match began.
 pub(crate) fn scrub_spans<S: Copy>(

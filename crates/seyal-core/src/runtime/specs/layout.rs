@@ -305,7 +305,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "layout.master_stack",
-        description: "Toggle master-stack layout and set its ratio: the agent leading others in the tab (else the first pane) gets the large place and the other panes share the rest equally; with the viewport size in cells it picks the orientation (portrait puts the master on top) and refuses a layout that breaks the minimum pane size",
+        description: "Toggle master-stack layout and set its ratio; with the viewport size in cells it picks the orientation (portrait puts the master on top) and refuses a layout that breaks the minimum pane size",
         scope: "control",
         params: "{tab, ratio, cols?, rows?, min_cells?, orientation?:auto|left|top}",
     },

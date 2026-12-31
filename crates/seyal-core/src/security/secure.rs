@@ -78,7 +78,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "diagnostics.bundle",
-        description: "Redacted diagnostics: versions, health, non-default settings and their sources, hosts (names only), agent detection, resources, the theme in force and each terminal's colours. Inline it is compact and capped to fit one reply (each cut is marked); an absolute path with confirm:true writes the full report there",
+        description: "Redacted diagnostics: versions, health, non-default settings and their sources, hosts (names only), agent detection, resources. Inline it is compact and capped to fit one reply (each cut is marked); an absolute path with confirm:true writes the full report there",
         scope: "admin",
         params: "{path?, confirm?}",
     },

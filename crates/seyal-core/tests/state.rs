@@ -75,8 +75,6 @@ fn one_tab(rt: &Arc<Runtime>, argv: &[&str]) -> (String, String, String) {
 
 // ---- STATE-004, STATE-008: cold restart and resume safety -------------------------------
 
-#[path = "state/stop_flags.rs"]
-mod stop_flags;
 #[path = "state/tab_disclosure.rs"]
 mod tab_disclosure;
 #[path = "state/workspace_color.rs"]
@@ -275,6 +273,51 @@ fn seyald_stop_restart_discard_and_restore_across_a_real_restart() {
         !dir.join("layout.json").exists(),
         "discard deleted the saved layout"
     );
+}
+
+#[test]
+fn core_stop_flags_are_checked_in_process() {
+    let dir = tmp("stop");
+    let state = dir.join("layout.json");
+    let rt = Runtime::with_state(Some(state.clone()));
+    let stopped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let s = stopped.clone();
+    rt.set_shutdown_hook(move || {
+        s.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    one_tab(&rt, &["/bin/sh", "-c", "sleep 30"]);
+    let e = rt.call("core.stop", json!({"discard": true})).unwrap_err();
+    assert_eq!(e.code, "confirm_required");
+    let e = rt
+        .call(
+            "core.stop",
+            json!({"discard": true, "confirm": "discard", "restart": true}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    assert_eq!(stopped.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let r = rt.call("core.stop", json!({"restart": true})).unwrap();
+    assert_eq!(
+        (r["stopping"].as_bool(), r["restart"].as_bool()),
+        (Some(true), Some(true))
+    );
+    assert!(rt.restart_requested());
+    let r = rt.call("core.stop", json!({"restore": false})).unwrap();
+    assert_eq!(r["restore_next_start"], false);
+    assert_eq!(
+        rt.call("settings.get", json!({"key":"core.restore"}))
+            .unwrap()["value"],
+        "off"
+    );
+    assert!(state.exists());
+    rt.call("core.stop", json!({"discard": true, "confirm": "discard"}))
+        .unwrap();
+    assert!(!state.exists());
+    assert_eq!(stopped.load(std::sync::atomic::Ordering::SeqCst), 3);
+    // no later save brings the discarded file back
+    rt.call("workspace.create", json!({"name":"again"}))
+        .unwrap();
+    assert!(!state.exists());
 }
 
 // ---- STATE-019: schema, migration, backup, rollback --------------------------------------

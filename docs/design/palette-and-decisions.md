@@ -97,16 +97,19 @@ what they remove cannot be recovered.
 
 The questions of Quick Connect and the Connections view are the **Confirm an action** card (the
 safe button has the focus, Tab then Enter accepts, Esc cancels). They are listed here so their safe
-answers are on record; they have no rows of their own above.
+answers are on record; they have no rows of their own above. (**Not in release 2026.12.16**)
 
 - **Stop remembering typed hosts** (turning the switch off in Connections): **Keep Them** (default),
-  **Remove All**.
+  **Remove All**. (**Not in release 2026.12.16**)
 - **Remove a protected label from hosts** (a group or label change): **Cancel** (default),
-  **Remove Label**.
+  **Remove Label**. (**Not in release 2026.12.16**)
 - **Forward your ssh agent to a host**: **Cancel** (default), **Forward Agent**.
+  (**Not in release 2026.12.16**)
 - **Remove a host**: **Cancel** (default), **Remove Host**. It waits until the host's panes are
-  closed.
+  closed. (**Not in release 2026.12.16**)
 - **Stop an agent's access** (Agent Access): **Cancel** (default), **Stop Access**.
+  (**Not in release 2026.12.16**)
 
 **Install Key** is a card of its own inside Connections, not the card above: it shows the command and
 the key fingerprint, opens with **Cancel** focused, and only **Run in a Pane** runs it. Esc cancels.
+(**Not in release 2026.12.16**)

@@ -447,16 +447,6 @@ mod tests {
         assert_eq!(mac(CMD_ALT, c('0')), Some(Activity));
     }
 
-    /// The menu bar gets a key press before the window does. `scripts/test-macos-app.py` checks
-    /// that the running app's menus hold these chords and no others (#373).
-    #[test]
-    fn the_chords_macos_adds_to_the_menus_take_no_other_command() {
-        // View > Enter Full Screen, which does the same.
-        assert_eq!(command(true, CTRL_CMD, c('f')), Some(ToggleFullscreen));
-        // Edit > Emoji & Symbols.
-        assert_eq!(command(true, CTRL_CMD, c(' ')), None);
-    }
-
     #[test]
     fn command_comma_opens_settings_and_never_switches_tabs() {
         // Command+, (Ctrl+, elsewhere) is Settings, as everywhere on the platform; it used to

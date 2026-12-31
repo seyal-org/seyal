@@ -120,8 +120,6 @@ pub(in crate::app) struct RunEvidence {
     pub prompt_excerpts: Vec<(u64, String)>,
     /// Reply text is fetched only after the person opens the Reply view.
     pub reply_loaded: bool,
-    /// The run's turn count when the reply request was queued.
-    pub reply_text_turns: Option<u64>,
     pub reply_loading: bool,
     pub reply_generation: Option<u64>,
     pub reply_turns: Vec<ReplyTurn>,
@@ -181,13 +179,6 @@ pub(in crate::app) struct RunEvidence {
     pub wait: String,
     pub git_error: Option<String>,
     pub git_loaded: bool,
-    /// What kind of agent the run is, as Core names it.
-    pub kind: String,
-    pub started_ms: Option<u64>,
-    /// Files the recorded Git evidence says the run changed.
-    pub files_touched: Option<usize>,
-    /// Whether the Summary's Details are open. Session-only: a reopened run starts closed.
-    pub details_open: bool,
 }
 
 impl RunEvidence {
@@ -322,24 +313,26 @@ impl RunEvidence {
         rows
     }
 
-    /// How many lines the Summary's list has.
     pub(super) fn now_rows(&self) -> usize {
-        super::run_now::now_summary(self, 0).rows.len()
+        3 + self.subagents.len().max(1)
+            + usize::from(self.driver.is_some() || self.turns.is_some() || self.tools.is_some())
+            + usize::from(self.worktrees_known)
+            + usize::from(self.worktrees_known && self.worktrees > 0)
+            + usize::from(self.home_path.is_some())
+            + usize::from(self.state_since_ms.is_some())
+            + usize::from(self.last_activity_ms.is_some())
+            + usize::from(self.stalled == Some(true))
+            + usize::from(self.reported_activity.is_some())
+            + usize::from(!self.wait.is_empty())
+            + usize::from(self.attention.is_some())
+            + usize::from(self.adapter_health.is_some())
+            + usize::from(self.reported_plan.is_some())
+            + usize::from(self.usage.is_some())
+            + usize::from(self.task_count.is_some())
+            + usize::from(self.repo_count.is_some())
+            + usize::from(!self.known_files.is_empty())
+            + self.approvals.len()
     }
-}
-
-/// Whether a task with `status` is still unresolved.
-pub(in crate::app) fn task_is_open(status: &str) -> bool {
-    !matches!(
-        status,
-        "done"
-            | "failed"
-            | "cancelled"
-            | "deadline"
-            | "undelivered"
-            | "dependency_failed"
-            | "child_finished_without_result"
-    )
 }
 
 #[cfg(test)]

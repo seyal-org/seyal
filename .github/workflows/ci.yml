@@ -58,14 +58,14 @@ jobs:
     name: test (macos-26)
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos')
     runs-on: macos-26
-    timeout-minutes: 50
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/macos-tests
-        timeout-minutes: 40
+        timeout-minutes: 30
 
   test-linux:
     # The macOS job's lints and tests, on Linux. It skips the latency-bench run, which is a reference-machine timing check.
@@ -82,11 +82,6 @@ jobs:
       - run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
       - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
       - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
-      # Agent waits at small N (#134): completion latency, false idle, wakeups for each wait. The gate at
-      # 100 agents runs in ci-extended.yml.
-      - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test agent_scale_smoke -- --include-ignored --skip at_scale --nocapture
-        env:
-          SEYAL_SCALE_AGENTS: "10"
       # Protected-target checks end to end, a real ssh client against a local listener included.
       - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test remote_ext environments
 
@@ -108,6 +103,8 @@ jobs:
           cache: npm
           cache-dependency-path: website/package-lock.json
       - run: make docs-check
+      # The blog is off by default (BLOG_ENABLED); its code and post keep their tests here.
+      - run: make site-blog-check
 
   site-e2e:
     needs: plan

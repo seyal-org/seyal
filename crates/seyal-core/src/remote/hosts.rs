@@ -29,9 +29,6 @@ use crate::security::token;
 /// The version of the hosts store this build writes (`hosts.meta.json`).
 const STORE_VERSION: u64 = 2;
 const META_FILE: &str = "hosts.meta.json";
-/// The highest id mark taken from the meta file: far above any id issued, and far enough below
-/// the number's end that counting on from it cannot overflow.
-const MAX_ID_MARK: u64 = 1 << 53;
 
 pub(crate) enum Conn {
     Down,
@@ -167,22 +164,13 @@ fn assign_uids(profiles: &mut [Profile]) -> bool {
     assigned
 }
 
-/// The highest `h<n>` ever given: what `profiles` holds, and the mark in the meta file of `dir`.
-/// A grant can name a host id, so the id of a removed host must not reach a host added later;
-/// the mark only grows, so a restart goes on past every id there was.
-fn last_id(dir: Option<&Path>, profiles: &[Profile]) -> u64 {
-    let mark = dir
-        .and_then(|d| {
-            crate::private::read_bounded(&d.join(META_FILE), crate::private::MAX_STATE_BYTES).ok()
-        })
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok()?["next_id"].as_u64())
-        .map_or(0, |n| n.min(MAX_ID_MARK));
-    highest_held(profiles).max(mark)
-}
-
-/// The highest `h<n>` in `profiles`.
-fn highest_held(profiles: &[Profile]) -> u64 {
-    profiles.iter().filter_map(id_number).max().unwrap_or(0)
+/// The highest `h<n>` in use.
+fn last_id(profiles: &[Profile]) -> u64 {
+    profiles
+        .iter()
+        .filter_map(|p| p.id.strip_prefix('h')?.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0)
 }
 
 impl State {
@@ -203,7 +191,7 @@ impl State {
         }
         // Profiles from before unique ids get one now; it is saved below so it stays stable.
         let assigned = assign_uids(&mut profiles);
-        let next = last_id(dir.as_deref(), &profiles);
+        let next = last_id(&profiles);
         let uid = current_uid();
         let ctl = ctl_base(uid).join(format!(
             "{}-{}",
@@ -286,7 +274,7 @@ impl State {
                 if unread {
                     let (mut profiles, frozen) = read_hosts(self.dir.as_deref(), false);
                     let assigned = assign_uids(&mut profiles);
-                    h.next = h.next.max(last_id(self.dir.as_deref(), &profiles));
+                    h.next = h.next.max(last_id(&profiles));
                     h.profiles = profiles;
                     *why = frozen;
                     self.hosts_drop[0].fetch_or(assigned, SeqCst);
@@ -319,18 +307,8 @@ impl State {
         if let Ok(b) = serde_json::to_vec_pretty(&h.profiles) {
             // Durable (synced before the rename), like the other stores. The version marker goes
             // first: a build that cannot read it still finds `hosts.json` as it always was.
-            let marked = self.write_meta(d, h.next);
-            // Without the mark, `hosts.json` is written only while its own highest id still says
-            // how far ids have gone; otherwise a restart could issue a removed host's id again.
-            let held = highest_held(&h.profiles);
-            // Refuse a file the loader could not read back (over MAX_STATE_BYTES): keep the
-            // previous, readable hosts.json rather than one that loads empty at the next start.
-            let r = match &marked {
-                Err(_) if held < h.next => marked,
-                _ => crate::private::check_state_size(b.len())
-                    .and_then(|()| crate::private::write_durable(&d.join("hosts.json"), &b))
-                    .and(marked),
-            };
+            self.write_meta(d);
+            let r = crate::private::write_durable(&d.join("hosts.json"), &b);
             *crate::sync::LockExt::locked(&self.hosts_write_error) =
                 r.err().map(|e| format!("{:?}", e.kind()));
         }
@@ -350,22 +328,22 @@ impl State {
         }
     }
 
-    /// Writes `hosts.meta.json`: the store version, which profile fields a sync may carry
-    /// (`profile::SYNCABLE_FIELDS`) and which stay on this machine, and the host-id high-water mark
-    /// `next_id`. Rewritten on each save so the high-water mark keeps up; `next` is monotonic (a
-    /// removed host never lowers it), so a freed id is never reissued. Deleting it undoes nothing
-    /// else: `hosts.json` keeps the full profiles in the format older builds read (they recompute
-    /// the next id from the present profiles, which can reuse a freed id — so the file is kept).
-    fn write_meta(&self, d: &Path, next: u64) -> std::io::Result<()> {
+    /// Writes `hosts.meta.json` once: the store version and which profile fields a sync may carry
+    /// (`profile::SYNCABLE_FIELDS`) and which stay on this machine. Deleting it undoes nothing
+    /// else: `hosts.json` keeps the full profiles in the format older builds read.
+    fn write_meta(&self, d: &Path) {
         let f = d.join(META_FILE);
+        if f.exists() {
+            return;
+        }
         let meta = serde_json::json!({
             "version": STORE_VERSION,
             "syncable": super::profile::SYNCABLE_FIELDS,
             "machine_local": super::profile::MACHINE_LOCAL_FIELDS,
-            "next_id": next,
         });
-        let b = serde_json::to_vec_pretty(&meta)?;
-        crate::private::write_durable(&f, &b)
+        if let Ok(b) = serde_json::to_vec_pretty(&meta) {
+            let _ = crate::private::write_durable(&f, &b);
+        }
     }
 
     /// Creates the private control directory (0700, ours) on first use. The shared parent
@@ -395,12 +373,7 @@ impl State {
                     .map(|_| alt)
                     .map_err(|e| format!("{first}; fallback {e}"))
             })?;
-        // Only sweep our own shared control base, never an arbitrary parent such as `/tmp`: the
-        // fallback directory above lives directly under `/tmp`, whose siblings are not ours.
-        let base = ctl_base(current_uid());
-        if made.parent() == Some(base.as_path()) {
-            reap_stale_masters(&base, &made);
-        }
+        reap_stale_masters(made.parent().unwrap_or(&made), &made);
         Ok(self.ctl_live.get_or_init(|| made))
     }
 
@@ -420,26 +393,6 @@ impl State {
         }
         Ok(Some(self.ctl_dir()?.join(format!("{}.sock", p.id))))
     }
-}
-
-/// The number of an `h<n>` host id.
-fn id_number(p: &Profile) -> Option<u64> {
-    p.id.strip_prefix('h')?.parse().ok()
-}
-
-/// Whether `name` is the temporary socket ssh leaves beside one of our control sockets when it is
-/// ended while setting it up: `h<n>[.t<n>].sock.<16 random letters and digits>`.
-fn temporary_socket(name: &str) -> bool {
-    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    name.split_once(".sock.").is_some_and(|(stem, random)| {
-        let (host, test) = stem
-            .split_once(".t")
-            .map_or((stem, None), |(h, t)| (h, Some(t)));
-        host.strip_prefix('h').is_some_and(number)
-            && test.is_none_or(number)
-            && random.len() == 16
-            && random.bytes().all(|b| b.is_ascii_alphanumeric())
-    })
 }
 
 /// The shared parent of the control directories: the per-user runtime directory when there is
@@ -478,11 +431,9 @@ fn io_note(dir: &Path, e: std::io::Error) -> std::io::Error {
 
 /// Ends masters a dead daemon left behind (they run detached, `ControlPersist`): every sibling
 /// `<pid>-<id>` directory of `base` whose pid is gone and that holds control sockets gets
-/// `ssh -O exit` on each socket, then has its own `.sock`/`.err` files removed and is removed only
-/// if nothing else was in it (never a recursive delete). The request needs no destination and no
-/// process id, so a reused pid cannot make it end the wrong process. `base` is always Seyal's own
-/// control base (see `ctl_dir`), and only our own control artefacts are ever deleted: a directory
-/// holding anything we did not create is left in place.
+/// `ssh -O exit` on each socket, then is removed. The request needs no destination and no
+/// process id, so a reused pid cannot make it end the wrong process. Only private directories
+/// of ours are touched.
 fn reap_stale_masters(base: &Path, own: &Path) {
     use std::os::unix::fs::MetadataExt;
     let Ok(rd) = std::fs::read_dir(base) else {
@@ -509,8 +460,7 @@ fn reap_stale_masters(base: &Path, own: &Path) {
         }
         for f in std::fs::read_dir(&path).into_iter().flatten().flatten() {
             let sock = f.path();
-            let ext = sock.extension().and_then(|x| x.to_str());
-            if ext == Some("sock") {
+            if sock.extension().is_some_and(|x| x == "sock") {
                 // census: host.disconnect (a master an earlier run left behind)
                 let mut c = crate::childenv::command(ssh::program());
                 c.args(["-F", "/dev/null", "-o", "BatchMode=yes", "-o"])
@@ -518,15 +468,8 @@ fn reap_stale_masters(base: &Path, own: &Path) {
                     .args(["-O", "exit", "--", "seyal-stale-master"]);
                 let _ = crate::remote::run(c, None, Duration::from_secs(5));
             }
-            // Only our own control artefacts (sockets and their error logs) are removed; anything
-            // else is left, so a directory we did not create stays.
-            let name = f.file_name();
-            if matches!(ext, Some("sock" | "err")) || name.to_str().is_some_and(temporary_socket) {
-                let _ = std::fs::remove_file(&sock);
-            }
         }
-        // Never a recursive delete: remove the directory only if our own files were all it held.
-        let _ = std::fs::remove_dir(&path);
+        let _ = std::fs::remove_dir_all(&path);
     }
 }
 
@@ -698,116 +641,5 @@ mod tests {
         assert!(!dead.exists());
         assert!(live.exists());
         let _ = crate::test_support::remove_own(&base);
-    }
-
-    /// EXT-04 (hardening): the sweep removes only our own control artefacts and never recursively
-    /// deletes a directory that holds anything we did not create.
-    #[test]
-    fn a_directory_with_foreign_content_is_never_recursively_deleted() {
-        let base = root("sweep-foreign");
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let dead = base.join("999999999-xyz");
-        std::fs::create_dir(&dead).unwrap();
-        std::fs::write(dead.join("h1.sock"), b"").unwrap();
-        std::fs::write(dead.join("h1.err"), b"").unwrap();
-        // A file we did not create (a dead pid collided with someone else's directory name).
-        std::fs::write(dead.join("important.txt"), b"keep me").unwrap();
-        reap_stale_masters(&base, &base.join("own"));
-        assert!(
-            dead.exists(),
-            "a directory with foreign content must survive"
-        );
-        assert!(!dead.join("h1.sock").exists(), "our own socket is cleaned");
-        assert!(
-            !dead.join("h1.err").exists(),
-            "our own error log is cleaned"
-        );
-        assert_eq!(
-            std::fs::read(dead.join("important.txt")).unwrap(),
-            b"keep me",
-            "the foreign file is left untouched"
-        );
-        let _ = crate::test_support::remove_own(&base);
-    }
-
-    /// A dead daemon's directory that also holds ssh's temporary socket is removed; a live
-    /// daemon's directory and files of other names stay.
-    #[test]
-    fn a_temporary_control_socket_does_not_keep_a_dead_directory() {
-        let base = root("sweep-temporary");
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let put = |dir: &str, files: &[&str]| {
-            let d = base.join(dir);
-            std::fs::create_dir(&d).unwrap();
-            std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
-            for f in files {
-                std::fs::write(d.join(f), b"").unwrap();
-            }
-            d
-        };
-        let ours = [
-            "h1.sock",
-            "h1.sock.Ab12Cd34Ef56Gh78",
-            "h12.t3.sock.0000000000000000",
-        ];
-        let dead = put("999999999-aaa", &ours);
-        let live = put(&format!("{}-bbb", std::process::id()), &ours);
-        let other = [
-            "h1.sock.backup",
-            "hx.sock.Ab12Cd34Ef56Gh78",
-            "h1.t.sock.Ab12Cd34Ef56Gh78",
-            "notes.sock.Ab12Cd34Ef56Gh78",
-            "h1.sock.Ab12Cd34Ef56Gh7_",
-        ];
-        let mixed = put("999999998-ccc", &other);
-        reap_stale_masters(&base, &base.join("own"));
-        assert!(!dead.exists());
-        assert_eq!(std::fs::read_dir(&live).unwrap().count(), ours.len());
-        assert_eq!(std::fs::read_dir(&mixed).unwrap().count(), other.len());
-        let _ = crate::test_support::remove_own(&base);
-    }
-
-    /// An id mark that cannot be written never lets a restart issue a removed host's id again,
-    /// and the failure is reported.
-    #[test]
-    fn a_failed_id_mark_write_does_not_let_an_id_be_issued_twice() {
-        let dir = root("mark-unwritable");
-        let profile = |n: u64| Profile {
-            id: format!("h{n}"),
-            label: format!("l{n}"),
-            host: "a.example".into(),
-            uid: format!("u{n}"),
-            ..Profile::default()
-        };
-        let state = State::new(Some(dir.clone()), None);
-        let mut h = crate::sync::LockExt::locked(&state.hosts);
-        h.profiles = vec![profile(1), profile(2)];
-        h.next = 2;
-        state.save_hosts(&h);
-        assert_eq!(state.unsaved(), None);
-        std::fs::remove_file(dir.join(META_FILE)).unwrap();
-        std::fs::create_dir(dir.join(META_FILE)).unwrap();
-        // Adding still saves: the file itself holds the highest id.
-        h.profiles.push(profile(3));
-        h.next = 3;
-        state.save_hosts(&h);
-        assert!(state.unsaved().is_some());
-        let reload = || {
-            let s = State::new(Some(dir.clone()), None);
-            let h = crate::sync::LockExt::locked(&s.hosts);
-            (h.profiles.len(), h.next)
-        };
-        assert_eq!(reload(), (3, 3));
-        // Removing the highest does not, until the mark can be written.
-        h.profiles.pop();
-        state.save_hosts(&h);
-        assert!(state.unsaved().is_some());
-        assert_eq!(reload(), (3, 3));
-        std::fs::remove_dir(dir.join(META_FILE)).unwrap();
-        state.save_hosts(&h);
-        assert_eq!(state.unsaved(), None);
-        assert_eq!(reload(), (2, 3));
-        drop(h);
-        let _ = crate::test_support::remove_own(&dir);
     }
 }

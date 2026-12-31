@@ -41,7 +41,7 @@ const fn spec(
 pub const SPECS: &[ActionSpec] = &[
     spec(
         "core.stop",
-        "Stop the daemon. if_idle refuses while jobs run or screens change; discard deletes saved layout and needs confirm:\"discard\"; restore:false skips the restore at the next start; restart:true starts it again",
+        "Stop the daemon. if_idle refuses while jobs run or screens change; discard deletes saved layout and needs confirm:\"discard\"; restore:false turns restore-on-start off; restart:true starts it again",
         "approve",
         "{if_idle?, discard?, confirm?:'discard', restore?, restart?}",
     ),
@@ -203,7 +203,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "privacy.delete",
-        "Delete stored data: any of settings, layout, jobs (their logs too, including ones set aside as corrupt), history, timeline (the in-memory pane timeline), tokens, keybindings, work_records, receipts, Review tasks, artifacts, attachments (files too), review_comments (the Review pack's line comments). Teamwork task bodies can be erased separately with what:[] and agent_tasks:true; opaque replay receipts remain. Needs confirm:\"delete\". Run history can be removed separately with what:[] and the digest from an all:true run.prune preview. Answers {deleted, failed:[{what, problems}], complete}: an item that could not be fully removed is in failed, never in deleted",
+        "Delete stored data: any of settings, layout, jobs (their logs too, including ones set aside as corrupt), history, timeline (the in-memory pane timeline), tokens, keybindings, work_records, receipts, Review tasks, artifacts, attachments (files too). Teamwork task bodies can be erased separately with what:[] and agent_tasks:true; opaque replay receipts remain. Needs confirm:\"delete\". Run history can be removed separately with what:[] and the digest from an all:true run.prune preview. Answers {deleted, failed:[{what, problems}], complete}: an item that could not be fully removed is in failed, never in deleted",
         "admin",
         "{what:[settings|layout|jobs|history|timeline|tokens|keybindings|work_records|receipts|tasks|artifacts|attachments], confirm:'delete', run_digest?:string, agent_tasks?:boolean}",
     ),
@@ -512,7 +512,6 @@ const LAYOUT_MUTATIONS: &[&str] = &[
     "pane.terminate",
     "pane.reopen",
     "pane.detach",
-    "pane.attach",
     "pane.focus",
     "pane.zoom",
     "pane.cycle",

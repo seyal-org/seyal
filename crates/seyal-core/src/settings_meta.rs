@@ -427,9 +427,8 @@ const META: &[Meta] = &[
     m("term.copy_on_release", "terminal", "Selection and paste", "Copy on select", "Copy the selection to the clipboard as soon as you release the pointer."),
     m("term.paste_warning", "terminal", "Selection and paste", "Warn before risky paste", "Ask before pasting several lines or control characters.").o(&[("unsafe", "When risky"), ("never", "Never")]),
     m("terminal.image_paste", "terminal", "Selection and paste", "Paste images", "How an image on the clipboard is pasted into a pane.").c(Control::Select).hidden(),
-    m("terminal.pane_env", "terminal", "Shell integration", "Pane environment", "Variables every new pane starts with, besides those each agent profile adds. The default makes agent tools show image previews.").hidden(),
+    m("terminal.pane_env", "terminal", "Shell integration", "Pane environment", "Variables every new pane starts with. The default makes agent tools show image previews.").hidden(),
     m("terminal.click_to_move_cursor", "terminal", "Selection and paste", "Click to move the cursor", "A plain click on the shell's command line moves the text cursor there."),
-    m("term.option_as_alt", "terminal", "Keyboard", "Use Option as Alt", "On macOS, send Option as the terminal Alt modifier instead of composing characters."),
     // terminal: Shell integration
     m("terminal.shell_integration", "terminal", "Shell integration", "Shell integration", "Let zsh, bash and fish report prompts and results. Needed for command status."),
     // workspaces: New panes
@@ -546,7 +545,7 @@ const META: &[Meta] = &[
     m("ui.project_markers", "advanced", "Configuration file only", "Project marker names", "Names, separated by commas, that mark a project's top folder. A tab you have not renamed is named after it.").f(),
     m("ui.remote_programs", "advanced", "Configuration file only", "Programs that open another machine", "Programs that, when running in front of a pane's shell, show the pane as remote. Separate them with commas.").f(),
     m("agents.wrappers", "advanced", "Configuration file only", "Extra programs that start agents", "Launcher programs that start an agent, so Seyal still recognises it. Separate them with commas.").f(),
-    m("activity.ignore", "advanced", "Configuration file only", "Programs to leave out of background activity", "Programs Activity skips. Separate with commas. Your list replaces the default.").f(),
+    m("activity.ignore", "advanced", "Configuration file only", "Programs to leave out of background activity", "Programs the inbox's Working group skips, such as helpers an agent starts. Separate them with commas.").f(),
     m("state.backup_days", "advanced", "Configuration file only", "Keep old file copies for", "Old copies of saved files are removed after this many days. 0 keeps them. Typical: 90.").u("days").f(),
     m("env.refused_names", "advanced", "Configuration file only", "Variables panes may not set", "Extra names a pane or workspace may not set, separated by commas. End one with * for a prefix.").f(),
     m("mcp.tools_allow", "advanced", "Configuration file only", "Extra tools to offer", "Actions to add to the short list, separated by commas. Changes the list, not what agents may call.").f(),

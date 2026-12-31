@@ -260,12 +260,7 @@ impl crate::runtime::Runtime {
         resume: Option<&str>,
     ) -> Result<Resolved, ErrorBody> {
         let active = self.x_inner(|i| i.manifest.active.clone());
-        let mut launch = active.resolve_launch(kind, argv, resume)?;
-        if launch.origin != Origin::Explicit {
-            launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
-            self.add_private_server_flag(active.kind(kind), &mut launch);
-        }
-        Ok(launch)
+        active.resolve_launch(kind, argv, resume)
     }
 }
 
@@ -296,10 +291,7 @@ mod tests {
             s(&["claude", "--resume", "abc-123"])
         );
         assert_eq!(l.resume_argv("codex", "x").unwrap()[1], "resume");
-        assert_eq!(
-            l.resume_argv("pi", "x").unwrap(),
-            s(&["pi", "--session", "x"])
-        );
+        assert!(l.resume_argv("pi", "x").is_none());
         assert!(l.resume_argv("claude", "--evil").is_none());
         assert!(l.resume_argv("claude", "a b").is_none() && l.resume_argv("claude", "").is_none());
     }
@@ -307,10 +299,11 @@ mod tests {
     #[test]
     fn built_in_launches_use_the_profiled_interactive_command() {
         let l = loaded();
-        for k in ["claude", "codex", "gemini", "amp", "pi", "droid", "copilot"] {
+        for k in [
+            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot",
+        ] {
             assert_eq!(l.launch_command(k).unwrap(), s(&[k]).as_slice(), "{k}");
         }
-        assert_eq!(l.launch_command("opencode").unwrap(), s(&["opencode"]));
         assert_eq!(
             l.launch_command("bob").unwrap(),
             s(&["bob", "chat"]).as_slice()
@@ -346,7 +339,7 @@ mod tests {
             "invalid_params"
         );
         assert_eq!(
-            l.resolve_launch("zeta", None, Some("x")).unwrap_err().code,
+            l.resolve_launch("pi", None, Some("x")).unwrap_err().code,
             "unsupported"
         );
         assert_eq!(

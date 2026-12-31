@@ -210,35 +210,17 @@ pub fn read_file(host: &str, path: &str, timeout: Duration) -> R<Vec<u8>> {
 /// caller can tell ssh's own failure (exit 255) from the remote shell's answer.
 pub fn write_file_run(host: &str, path: &str, data: &[u8], timeout: Duration) -> R<Output> {
     let mut c = base(host, timeout)?;
-    c.arg(write_script(path, data.len()));
-    run(c, Some(data), timeout)
-}
-
-/// The remote shell program for an atomic `remote.write_file`: write stdin to a temporary name,
-/// confirm the file received exactly `len` bytes, copy the target's mode, then rename into place.
-///
-/// The byte-count check is what keeps a dropped link from replacing the target with a truncated
-/// file: `cat` cannot tell a connection cut mid-upload from a clean end of input, so without it a
-/// short write would still reach the final `mv`. A mismatch removes the temporary file and fails
-/// (exit 4), leaving the target untouched. A symlink target is refused (the rename would replace
-/// the link, not its target). An existing file keeps its mode: `mktemp` makes 0600, so the mode is
-/// copied onto the new file before it takes the place (GNU `stat -c`, else BSD `stat -f`).
-fn write_script(path: &str, len: usize) -> String {
-    // A name starting with a dash is a name, not an option of the tools it is handed to.
-    let p = if path.starts_with('-') {
-        quote(&format!("./{path}"))
-    } else {
-        quote(path)
-    };
-    format!(
-        "p={p}; n={len}; if [ -h \"$p\" ]; then echo 'refusing to replace a symlink' >&2; exit 3; fi; \
-         t=$(mktemp \"$p.XXXXXX\") || exit 1; cat > \"$t\"; \
-         set -- $(wc -c < \"$t\"); \
-         if [ \"$1\" != \"$n\" ]; then rm -f \"$t\"; echo 'incomplete transfer; target left unchanged' >&2; exit 4; fi; \
+    let p = quote(path);
+    // A symlink target is refused (the rename would replace the link, not its target). An
+    // existing file keeps its mode: `mktemp` makes 0600, so the mode is copied onto the new file
+    // before it takes the place (GNU `stat -c`, else BSD `stat -f`).
+    c.arg(format!(
+        "p={p}; if [ -h \"$p\" ]; then echo 'refusing to replace a symlink' >&2; exit 3; fi; \
+         t=$(mktemp \"$p.XXXXXX\") && cat > \"$t\" && {{ \
          m=$(stat -c %a \"$p\" 2>/dev/null || stat -f %Lp \"$p\" 2>/dev/null); \
-         if [ -n \"$m\" ]; then chmod \"$m\" \"$t\" || {{ rm -f \"$t\"; exit 1; }}; fi; \
-         mv -f \"$t\" \"$p\""
-    )
+         if [ -n \"$m\" ]; then chmod \"$m\" \"$t\" || {{ rm -f \"$t\"; exit 1; }}; fi; }} && mv -f \"$t\" \"$p\""
+    ));
+    run(c, Some(data), timeout)
 }
 
 /// Argv that opens an interactive remote session in a PTY.
@@ -284,106 +266,6 @@ mod tests {
         .env("SEYAL_SOCKET", "/x");
         let o = run(c, None, Duration::from_secs(5)).unwrap();
         assert_eq!(String::from_utf8_lossy(&o.stdout), "gone|gone");
-    }
-
-    /// A dropped link mid-upload (fewer bytes than promised reach `cat`) must not rename a
-    /// truncated file over the target: the byte-count check fails and the target is untouched.
-    #[test]
-    fn write_script_leaves_the_target_untouched_on_a_short_upload() {
-        let d = crate::test_support::unique_dir("sywf");
-        std::fs::create_dir_all(&d).unwrap();
-        let target = d.join("target.txt");
-        std::fs::write(&target, b"ORIGINAL").unwrap();
-        let run_script = |len: usize, input: &[u8]| {
-            let mut c = Command::new("/bin/sh");
-            c.arg("-c").arg(write_script(target.to_str().unwrap(), len));
-            run(c, Some(input), Duration::from_secs(5)).unwrap()
-        };
-        // Promised 100 bytes, only 5 arrive (the link dropped): the write fails, target intact.
-        let o = run_script(100, b"short");
-        assert_ne!(o.status, Some(0), "a short upload must fail");
-        assert_eq!(
-            std::fs::read(&target).unwrap(),
-            b"ORIGINAL",
-            "the target must not be replaced by a truncated file"
-        );
-        // No stray temp file is left behind.
-        let strays: Vec<_> = std::fs::read_dir(&d)
-            .unwrap()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with("target.txt."))
-            .collect();
-        assert!(
-            strays.is_empty(),
-            "a failed write left a temp file: {strays:?}"
-        );
-        // A full write (all promised bytes arrive) replaces the target.
-        let full = b"the whole payload";
-        let o = run_script(full.len(), full);
-        assert_eq!(o.status, Some(0), "a complete upload must succeed");
-        assert_eq!(std::fs::read(&target).unwrap(), full);
-        let _ = crate::test_support::remove_own(&d);
-    }
-
-    /// The write script under every POSIX-style login shell present: a complete, empty or large
-    /// input replaces the target and keeps its mode; a short one changes nothing and leaves no
-    /// temporary file. Names with spaces, quotes or a leading dash are plain names.
-    #[test]
-    fn write_script_behaves_the_same_under_each_shell() {
-        use std::os::unix::fs::PermissionsExt;
-        let d = crate::test_support::unique_dir("sywsh");
-        std::fs::create_dir_all(&d).unwrap();
-        let large = vec![b'x'; 3 * 1024 * 1024 + 7];
-        let names = [
-            "plain.txt",
-            "with space.txt",
-            "it's \"quoted\" $(x) `y`.txt",
-            "-leading",
-            "--two dashes",
-        ];
-        let mut ran = 0;
-        for shell in ["sh", "dash", "bash", "zsh"] {
-            if Command::new(shell).args(["-c", "true"]).output().is_err() {
-                continue;
-            }
-            ran += 1;
-            for name in names {
-                let target = d.join(name);
-                let go = |len: usize, input: &[u8]| {
-                    let mut c = Command::new(shell);
-                    c.current_dir(&d).arg("-c").arg(write_script(name, len));
-                    run(c, Some(input), Duration::from_secs(20)).unwrap()
-                };
-                let at = format!("{shell} {name}");
-                let o = go(3, b"new");
-                assert_eq!(o.status, Some(0), "{at}: {}", o.stderr);
-                assert_eq!(std::fs::read(&target).unwrap(), b"new", "{at}");
-                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
-                for (len, input) in [(100, &b"short"[..]), (1, &b""[..]), (large.len(), b"x")] {
-                    let o = go(len, input);
-                    assert_eq!(o.status, Some(4), "{at} {len}: {}", o.stderr);
-                    assert_eq!(std::fs::read(&target).unwrap(), b"new", "{at}");
-                }
-                for data in [&large[..], &b""[..]] {
-                    let o = go(data.len(), data);
-                    assert_eq!(o.status, Some(0), "{at}: {}", o.stderr);
-                    assert_eq!(std::fs::read(&target).unwrap(), data, "{at}");
-                    let mode = std::fs::metadata(&target).unwrap().permissions().mode();
-                    assert_eq!(mode & 0o777, 0o640, "{at}");
-                }
-                std::fs::remove_file(&target).unwrap();
-                let left: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().collect();
-                assert!(left.is_empty(), "{at}: {left:?}");
-            }
-            // A directory that is not there: nothing is created and the failure is reported.
-            let mut c = Command::new(shell);
-            c.arg("-c")
-                .arg(write_script(d.join("no/such").to_str().unwrap(), 1));
-            let o = run(c, Some(b"x"), Duration::from_secs(20)).unwrap();
-            assert_ne!(o.status, Some(0), "{shell}");
-        }
-        assert!(ran > 0);
-        let _ = crate::test_support::remove_own(&d);
     }
 
     /// ARCH-F19-05: the ssh runner shares the bounded-wait helpers: a timeout kills the group

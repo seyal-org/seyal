@@ -97,7 +97,4 @@ if [ -s "$root/skipped.log" ]; then
     sed 's/^/    /' "$root/skipped.log" >&2
     if [ -n "${SEYAL_SKIP_LOG:-}" ]; then cat "$root/skipped.log" >> "$SEYAL_SKIP_LOG"; fi
 fi
-# A shell that is still ending, and that `ours` could not tell, can write its history into HOME
-# while the trap removes it ("Directory not empty"). Under another name its path leads nowhere.
-mv "$root/h" "$root/h.done" 2>/dev/null || true
 exit "$rc"

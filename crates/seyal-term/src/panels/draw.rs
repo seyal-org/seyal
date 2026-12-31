@@ -135,7 +135,8 @@ pub(super) fn draw_tab_row_with(
     };
     let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
-    // Reserve space for the tab state before drawing the title.
+    // The state is always a tag with its word: it takes its width first and the title gives way.
+    // The word is the agent row's own (the most urgent agent of the tab), never a second reading.
     let status = word
         .or_else(|| tab.status.map(|status| (status, status.tag())))
         .filter(|_| appearance.show_status);
@@ -433,6 +434,7 @@ pub(in crate::app) fn draw_sidebar_with(
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
     mut glide: Option<LensGlide<'_>>,
+    agent_motion: &mut super::agents::AgentIconMotion,
 ) {
     let text_size = colors.metrics.text_size;
     // No edge line: the sidebar's tint and the pane cards' gap separate it from the panes.
@@ -607,7 +609,15 @@ pub(in crate::app) fn draw_sidebar_with(
             colors,
         );
     }
-    draw_agents(scene, &layout.agents, state, pointer, colors, appearance);
+    draw_agents(
+        scene,
+        &layout.agents,
+        state,
+        pointer,
+        colors,
+        appearance,
+        agent_motion,
+    );
 }
 
 pub(in crate::app) fn draw_workspace_menu(

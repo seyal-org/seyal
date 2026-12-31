@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-pub(crate) mod composer_idle;
 pub(crate) mod turn;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,16 +260,6 @@ pub(crate) struct ApprovalGuard {
     /// A scoped hook approval arrived after the discovered foreground changed, so its
     /// evidence cannot be attributed to either process. Keep automation blocked until teardown.
     pub ambiguous: bool,
-    pub answer: Option<ApprovalAnswer>,
-    pub cancel_baseline: Option<(usize, i32, u16)>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ApprovalAnswer {
-    pub at: Instant,
-    pub screen_generation: u64,
-    pub foreground: i32,
-    pub denied: bool,
 }
 
 /// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
@@ -495,13 +484,8 @@ pub fn wait_for(
     if reported.is_some() {
         return reported;
     }
-    let kind = match (state, source, screen_wait) {
-        (State::Blocked, Source::Observed, wait) => wait.unwrap_or(WaitKind::Approval),
-        (State::Idle, _, Some(WaitKind::Background)) => WaitKind::Background,
-        _ => return None,
-    };
-    Some(Wait {
-        kind,
+    (state == State::Blocked && source == Source::Observed).then_some(Wait {
+        kind: screen_wait.unwrap_or(WaitKind::Approval),
         source: Source::Observed,
         confidence: Confidence::Low,
         detail: None,
@@ -547,7 +531,6 @@ pub(crate) struct ReportedWork {
     at: Instant,
     screen: Option<u64>,
     deferred: bool,
-    submitted_composer_epoch: Option<u64>,
     /// The output instant of a live screen that showed recognised work or a question this
     /// barrier accepted as fresh. It stands in for the comparison with the screen the barrier
     /// started on, and for nothing else (see `awaits_after_work`).
@@ -560,30 +543,8 @@ impl ReportedWork {
             at,
             screen,
             deferred: false,
-            submitted_composer_epoch: None,
             work_seen: None,
         }
-    }
-
-    pub(crate) fn submitted(at: Instant, screen: Option<u64>, composer_epoch: Option<u64>) -> Self {
-        Self {
-            submitted_composer_epoch: composer_epoch,
-            ..Self::new(at, screen)
-        }
-    }
-
-    /// Animation alone does not acknowledge input submitted into an empty composer.
-    pub(crate) fn awaits_idle_evidence(
-        self,
-        text: &str,
-        snap: &crate::session::Snapshot,
-        composer_epoch: Option<u64>,
-    ) -> bool {
-        self.awaits_live_output(text, snap)
-            || (self.work_seen.is_none()
-                && self
-                    .submitted_composer_epoch
-                    .is_some_and(|epoch| Some(epoch) == composer_epoch))
     }
 
     pub(crate) fn has_waited(self, duration: Duration) -> bool {
@@ -595,7 +556,6 @@ impl ReportedWork {
             at,
             screen: None,
             deferred: true,
-            submitted_composer_epoch: None,
             work_seen: None,
         }
     }
@@ -691,8 +651,6 @@ where
 /// record. Replaced with each new submission or reported turn.
 #[derive(Clone, Default)]
 pub(crate) struct TurnRecord {
-    pub(crate) submitted_by_core: bool,
-    pub(crate) composer_idle: composer_idle::ComposerIdle,
     /// The screen the text was submitted into and the typed text, as the terminal echoes them.
     echo: Option<std::sync::Arc<Echo>>,
     /// Recognised work or a question was seen for this submission, by any reader, or a stamped
@@ -740,7 +698,6 @@ impl TurnRecord {
     /// The record of a submission typed into the live screen.
     pub(crate) fn submitted(before: &str, typed: Option<&str>) -> Self {
         Self {
-            submitted_by_core: true,
             echo: typed.map(|typed| {
                 let mut key = String::new();
                 let mut rows = Vec::new();
@@ -888,10 +845,7 @@ pub struct Agent {
     /// This record's conversation for `thread.*` and `context.*`.
     pub(crate) conversation: Conversation,
     /// The provider's own conversation id, if the agent or its hook reported it.
-    /// Binding selected by control, eligible for recovery and handoff.
     pub provider_session: Option<String>,
-    /// Live pane observation only. Never copied to a durable run or restored.
-    pub(crate) observed_provider_session: Option<String>,
     /// The transcript file this occupant's own hook named, private to Core: never serialized,
     /// logged or shown. See `agents::transcript`.
     pub transcript: Option<TranscriptRef>,
@@ -942,20 +896,6 @@ pub(crate) fn submission_generation_high_water() -> u64 {
 }
 
 impl Agent {
-    pub(crate) fn transcript_session(&self) -> Option<&str> {
-        self.provider_session
-            .as_deref()
-            .or(self.observed_provider_session.as_deref())
-    }
-
-    pub(crate) fn bind_control_session(&mut self, provider_session: String) {
-        if self.transcript_session() != Some(&provider_session) {
-            self.transcript = None;
-            self.observed_provider_session = None;
-        }
-        self.provider_session = Some(provider_session);
-    }
-
     pub(crate) fn retain_ambiguous_approval(&mut self) {
         if self.approval_guard.is_some_and(|guard| guard.ambiguous) {
             return;
@@ -968,8 +908,6 @@ impl Agent {
             generation: self.submission_generation,
             recognized: false,
             ambiguous: true,
-            answer: None,
-            cancel_baseline: None,
         });
     }
 
@@ -982,7 +920,6 @@ impl Agent {
         work: Option<ReportedWork>,
         approval_screen: Option<u64>,
     ) {
-        self.turn_record.composer_idle = Default::default();
         // The same state again, in the same turn (a hook that fires twice, or a report re-sent to
         // stay fresh), is not a new outcome: it keeps the id, so a cleared outcome stays cleared.
         let new_turn = (unstamped && self.starts_reported_turn(report.state))
@@ -1006,8 +943,6 @@ impl Agent {
                 generation: self.submission_generation,
                 recognized: false,
                 ambiguous: false,
-                answer: None,
-                cancel_baseline: None,
             });
         }
         if report.state == State::Working {

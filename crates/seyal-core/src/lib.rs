@@ -52,7 +52,6 @@ runtime_modules! {
     pub mod browser;
     pub mod bulk;
     pub mod childenv;
-    pub(crate) mod managed_service;
     pub mod completion;
     pub mod ctl_cfg;
     pub mod daemon;

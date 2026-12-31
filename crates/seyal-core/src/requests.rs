@@ -451,7 +451,7 @@ impl Runtime {
     }
 
     /// The schedule or subscription that pending request `id` asks to approve, if any.
-    pub(crate) fn schedule_to_bind(&self, id: &str) -> Option<String> {
+    fn schedule_to_bind(&self, id: &str) -> Option<String> {
         let rq = self.requests.locked();
         rq.items
             .get(id)

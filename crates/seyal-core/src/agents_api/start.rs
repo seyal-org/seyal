@@ -6,7 +6,6 @@ impl Runtime {
         self: &Arc<Self>,
         p: Value,
         launch: Option<crate::agents::launch::Resolved>,
-        takeover_session: Option<&str>,
     ) -> CallResult {
         self.grant_work_admit()?;
         let mut a: Start = params(p)?;
@@ -69,7 +68,14 @@ impl Runtime {
             .map_or_else(crate::agents::runs::launching_id, Ok)?;
         let launch = match launch {
             Some(resolved) => resolved,
-            None => self.launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?,
+            None => {
+                let mut resolved =
+                    self.launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?;
+                if resolved.origin != crate::agents::launch::Origin::Explicit {
+                    resolved.argv[0] = self.resolve_program(&resolved.argv[0], resolved.origin)?;
+                }
+                resolved
+            }
         };
         let placed = self.place_agent(&a.name, &launch, &a.place)?;
         #[cfg(test)]
@@ -118,13 +124,7 @@ impl Runtime {
             let agent = agents
                 .get_mut(&a.name)
                 .ok_or_else(|| err("conflict", "the pane occupant changed"))?;
-            if agent.kind != a.kind {
-                agent.provider_session = None;
-                agent.observed_provider_session = None;
-                agent.transcript = None;
-                self.clear_hook_join(&agent.name, &agent.session);
-                agent.kind = a.kind.clone();
-            }
+            agent.kind = a.kind.clone();
             agent.pane = pane.clone();
             agent.discovered_pgid = None;
             agent.role = a.role.clone();
@@ -154,7 +154,6 @@ impl Runtime {
                     reported_work: None,
                     completion_emitted: false,
                     provider_session: None,
-                    observed_provider_session: None,
                     transcript: None,
                     created: now,
                     state_since: now,
@@ -191,9 +190,6 @@ impl Runtime {
         if let Some(agent) = agents.get_mut(&a.name) {
             agent.run = run.clone();
             agent.parent = parent;
-            if let Some(provider_session) = takeover_session.or(a.resume.as_deref()) {
-                agent.bind_control_session(provider_session.to_owned());
-            }
             let starter = if own.is_some() {
                 "pane"
             } else if crate::access::current().is_grant() {

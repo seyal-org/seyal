@@ -1,7 +1,8 @@
 //! Agent hook installer: `hooks.install` / `hooks.uninstall` add or remove the hooks that make
 //! an agent CLI report its state to Seyal (`$SEYAL_CLI agent report <state>`), in the agent's own
-//! settings file declared in the kind's manifest. Nothing is written without `confirm`.
-//! Without it the change is shown as a diff. The first edit keeps a `.before-seyal`
+//! settings file (named by the kind's manifest `hooks` profile; `~/.claude/settings.json` and
+//! `~/.codex/hooks.json` for the built-in ones). Nothing is written without
+//! `confirm`; without it the change is shown as a diff. The first edit keeps a `.before-seyal`
 //! copy. Reinstall and uninstall remove only groups still matching a private ownership record of
 //! the same agent kind. A handler two kinds install identically in one file is shared: each kind
 //! records its own claim, and the handler goes with the last claim.
@@ -19,7 +20,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     agent::{State, WaitKind},
-    agents::manifest::{HookOut, HookProfile, HookShape},
+    agents::manifest::{HookOut, HookProfile, HookWait},
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, params},
 };
@@ -27,8 +28,6 @@ use crate::{
 /// Ends every profile command we write.
 const MARK: &str = "# seyal-hook";
 mod json_spans;
-mod named;
-mod plugin;
 mod report;
 pub(crate) use json_spans::Removals;
 pub use report::{
@@ -68,54 +67,31 @@ const TERMINAL: &[&str] = &[
     "finished",
 ];
 
-/// The deepest dotted path a rule may read (`error.message` is two).
-pub(crate) const MAX_PATH_DEPTH: usize = 4;
-
-/// The value a rule names in a hook payload. A key of the payload spelled exactly like `name`
-/// wins; otherwise a dotted `name` is a path through objects (never lists), at most
-/// [`MAX_PATH_DEPTH`] deep.
-pub(crate) fn lookup<'a>(payload: &'a Value, name: &str) -> Option<&'a Value> {
-    if let Some(value) = payload.get(name) {
-        return Some(value);
-    }
-    if !name.contains('.') {
-        return None;
-    }
-    let mut current = payload;
-    for (depth, key) in name.split('.').enumerate() {
-        if depth >= MAX_PATH_DEPTH {
-            return None;
-        }
-        current = current.as_object()?.get(key)?;
-    }
-    Some(current)
-}
-
 /// What the event `event` with this JSON `payload` reports under `profile`; `None` when no row
 /// matches (the event is not one we know, or a notification type that says nothing about state).
 pub fn map_event(profile: &HookProfile, event: &str, payload: &Value) -> Option<Mapped> {
     let rule = profile.rules.iter().find(|r| {
         r.event == event
-            && r.when
-                .as_ref()
-                .is_none_or(|w| lookup(payload, &w.field).is_some_and(|v| w.values.contains(v)))
+            && r.when.as_ref().is_none_or(|w| {
+                payload[w.field.as_str()]
+                    .as_str()
+                    .is_some_and(|v| w.values.iter().any(|x| x == v))
+            })
     })?;
-    let field = |f: &str| lookup(payload, f).and_then(Value::as_str);
+    let field = |f: &str| payload[f].as_str();
     Some(match &rule.out {
         HookOut::Working => Mapped {
             state: State::Working,
             wait: None,
             reply: None,
         },
-        HookOut::Background => Mapped {
-            state: State::Idle,
-            wait: Some(wait_json(WaitKind::Background, None, None)),
-            reply: None,
-        },
         HookOut::Blocked { wait, detail } => Mapped {
             state: State::Blocked,
             wait: Some(wait_json(
-                wait.kind(),
+                match wait {
+                    HookWait::Approval => WaitKind::Approval,
+                    HookWait::Input => WaitKind::Input,
+                },
                 detail.as_deref().and_then(field),
                 None,
             )),
@@ -138,10 +114,10 @@ pub fn map_event(profile: &HookProfile, event: &str, payload: &Value) -> Option<
         HookOut::Idle { background, reply } => {
             let tasks: Vec<&Value> = background
                 .as_deref()
-                .and_then(|f| lookup(payload, f))
+                .and_then(|f| payload[f].as_array())
                 .into_iter()
-                .flat_map(task_values)
-                .filter(|t| unfinished(t))
+                .flatten()
+                .filter(|t| !t["status"].as_str().is_some_and(|s| TERMINAL.contains(&s)))
                 .collect();
             Mapped {
                 state: State::Idle,
@@ -184,34 +160,24 @@ const MAX_TASK_TEXT: usize = 256;
 fn bound_value(value: &Value) -> Option<Value> {
     match value {
         Value::String(t) => Some(json!(crate::platform::clip(t, MAX_TEXT))),
-        Value::Bool(_) => Some(value.clone()),
-        Value::Array(_) | Value::Object(_) => Some(bound_tasks(value)),
+        Value::Array(list) => Some(bound_tasks(list)),
         _ => None,
     }
 }
 
-/// Iterate a reported collection of tasks without treating an individual job event as a list.
-fn task_values(value: &Value) -> impl Iterator<Item = &Value> {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .chain(value.as_object().into_iter().flat_map(Map::values))
-        .filter(|value| value.is_object())
-}
-
-fn unfinished(task: &Value) -> bool {
-    !task["status"]
-        .as_str()
-        .is_some_and(|s| TERMINAL.contains(&s))
-}
-
-/// Project up to 32 unfinished tasks, keeping only short display fields.
-fn bound_tasks(value: &Value) -> Value {
+/// A list of tasks, bounded. Finished ones (a `TERMINAL` status) are left out first, so the cap
+/// never hides running work listed after them; then at most 32 objects, each keeping only its
+/// short `type`, `status`, `description` and `summary` strings.
+fn bound_tasks(list: &[Value]) -> Value {
     let keep = ["type", "status", "description", "summary"];
     Value::Array(
-        task_values(value)
-            .filter(|task| unfinished(task))
+        list.iter()
+            .filter_map(Value::as_object)
+            .filter(|o| {
+                !o.get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| TERMINAL.contains(&s))
+            })
             .take(MAX_TASKS)
             .map(|o| {
                 Value::Object(
@@ -244,7 +210,7 @@ pub fn bound_fields(payload: &Value) -> Value {
 fn bounded(payload: &Value) -> (Map<String, Value>, bool) {
     let mut out = Map::new();
     for (k, v) in payload.as_object().into_iter().flatten() {
-        if k.len() > 64 || !matches!(v, Value::String(_) | Value::Array(_) | Value::Bool(_)) {
+        if k.len() > 64 || !matches!(v, Value::String(_) | Value::Array(_)) {
             continue;
         }
         if out.len() >= MAX_FIELDS {
@@ -287,7 +253,7 @@ pub fn bound_named(payload: &Value, names: &[String]) -> Map<String, Value> {
             {
                 json!(path)
             } else {
-                bound_value(lookup(payload, name)?)?
+                bound_value(payload.get(name.as_str())?)?
             };
             Some((name.clone(), v))
         })
@@ -335,19 +301,6 @@ fn command(agent: &str, event: &str, what: &str) -> String {
         format!("report {what}")
     };
     format!("[ -z \"$SEYAL_CLI\" ] || \"$SEYAL_CLI\" agent {verb} >/dev/null 2>&1 || true {MARK}")
-}
-
-pub(crate) mod ancestry;
-fn configured_command(agent: &str, event: &str, report: &str, profile: &HookProfile) -> String {
-    let cmd = command(agent, event, report);
-    if let Some(guard) = &profile.shared_server {
-        let Ok(json) = serde_json::to_string(guard) else {
-            return format!("false {MARK}");
-        };
-        cmd.replace(" >/dev/null", &format!(" '{json}' >/dev/null"))
-    } else {
-        cmd
-    }
 }
 
 mod commit_settings;
@@ -433,7 +386,6 @@ pub(crate) fn rewrite_json_settings(
     after: &Value,
     removals: &Removals,
     final_newline: bool,
-    shape: HookShape,
 ) -> Result<String, ErrorBody> {
     json_spans::rewrite(
         original.filter(|text| !text.is_empty()).unwrap_or("{}"),
@@ -441,7 +393,6 @@ pub(crate) fn rewrite_json_settings(
         after,
         removals,
         final_newline,
-        shape,
     )
 }
 
@@ -472,31 +423,10 @@ pub(crate) fn profile_commands(agent: &str, event: &str) -> impl Iterator<Item =
     .map(move |report| command(agent, event, report))
 }
 
-fn hook_command(value: &Value, shape: HookShape) -> Option<&str> {
+fn hook_command(value: &Value) -> Option<&str> {
     (value.get("type")?.as_str()? == "command")
-        .then(|| value.get(shape.command_key())?.as_str())
+        .then(|| value.get("command")?.as_str())
         .flatten()
-}
-
-/// The handlers of one entry of `hooks.<event>`: a nested entry holds a list of them, a flat
-/// entry is the handler itself.
-fn handlers(entry: &Value, shape: HookShape) -> &[Value] {
-    match shape {
-        HookShape::Nested => entry
-            .get("hooks")
-            .and_then(Value::as_array)
-            .map_or(&[], Vec::as_slice),
-        HookShape::Flat | HookShape::Named => std::slice::from_ref(entry),
-    }
-}
-
-/// The entry that installs `command` for an event.
-fn new_entry(command: &str, shape: HookShape) -> Value {
-    let handler = json!({"type": "command", shape.command_key(): command});
-    match shape {
-        HookShape::Nested => json!({"hooks": [handler]}),
-        HookShape::Flat | HookShape::Named => handler,
-    }
 }
 
 /// One kind's claim on one group it installed. A group two kinds install identically has one
@@ -532,21 +462,10 @@ pub(crate) enum Owner<'a> {
     Legacy,
     /// The profile installer of kind `name`. `shared` says another kind's profile in the active
     /// manifest names the same settings file.
-    Kind {
-        name: &'a str,
-        shared: bool,
-        shape: HookShape,
-    },
+    Kind { name: &'a str, shared: bool },
 }
 
 impl<'a> Owner<'a> {
-    fn shape(self) -> HookShape {
-        match self {
-            Owner::Legacy => HookShape::Nested,
-            Owner::Kind { shape, .. } => shape,
-        }
-    }
-
     fn kind(self) -> Option<&'a str> {
         match self {
             Owner::Legacy => None,
@@ -569,7 +488,7 @@ impl OwnedGroup {
         match (owner, self.kind.as_deref()) {
             (Owner::Legacy, kind) => kind.is_none(),
             (Owner::Kind { name, .. }, Some(kind)) => kind == name,
-            (Owner::Kind { name, shared, .. }, None) => {
+            (Owner::Kind { name, shared }, None) => {
                 !shared || self.command == command(name, &self.event, HOOK)
             }
         }
@@ -771,13 +690,10 @@ fn group_fingerprint(group: &Value) -> String {
     crate::work::sha256_hex(group.to_string().as_bytes())
 }
 
-fn validate_json_hooks(doc: &Value, shape: HookShape) -> Result<(), ErrorBody> {
+fn validate_json_hooks(doc: &Value) -> Result<(), ErrorBody> {
     let root = doc
         .as_object()
         .ok_or_else(|| err("refused", "settings must be a JSON object"))?;
-    if shape == HookShape::Named {
-        return Ok(());
-    }
     let Some(hooks) = root.get("hooks") else {
         return Ok(());
     };
@@ -795,57 +711,42 @@ fn validate_json_hooks(doc: &Value, shape: HookShape) -> Result<(), ErrorBody> {
                     format!("hooks.{event}[{group_index}] must be an object"),
                 )
             })?;
-            let commands: &[Value] = match shape {
-                HookShape::Nested => {
-                    group
-                        .get("hooks")
-                        .and_then(Value::as_array)
-                        .ok_or_else(|| {
-                            err(
-                                "refused",
-                                format!("hooks.{event}[{group_index}].hooks must be an array"),
-                            )
-                        })?
-                }
-                HookShape::Flat | HookShape::Named => std::slice::from_ref(&list[group_index]),
-            };
-            let key = shape.command_key();
+            let commands = group
+                .get("hooks")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    err(
+                        "refused",
+                        format!("hooks.{event}[{group_index}].hooks must be an array"),
+                    )
+                })?;
             for (command_index, command) in commands.iter().enumerate() {
-                let at = match shape {
-                    HookShape::Nested => {
-                        format!("hooks.{event}[{group_index}].hooks[{command_index}]")
-                    }
-                    HookShape::Flat | HookShape::Named => format!("hooks.{event}[{group_index}]"),
-                };
                 // Only a command handler is read here. Others (http, prompt, agent, whatever the
                 // agent adds next) keep their own fields and pass through untouched.
-                let handler = command
-                    .as_object()
-                    .ok_or_else(|| err("refused", format!("{at} must be an object")))?;
+                let handler = command.as_object().ok_or_else(|| {
+                    err(
+                        "refused",
+                        format!(
+                            "hooks.{event}[{group_index}].hooks[{command_index}] must be an object"
+                        ),
+                    )
+                })?;
                 let kind = handler.get("type").map(Value::as_str);
                 let runs_command = match kind {
                     Some(Some(kind)) => kind == "command",
                     Some(None) => false,
-                    None => handler.contains_key(key),
-                };
-                // A flat handler may name its command for another shell only, so a missing key
-                // is allowed there; a present one must be text.
-                let bad_command = match shape {
-                    HookShape::Nested => !handler.get(key).is_some_and(Value::is_string),
-                    HookShape::Flat | HookShape::Named => {
-                        handler.get(key).is_some_and(|v| !v.is_string())
-                    }
+                    None => handler.contains_key("command"),
                 };
                 // A handler that names a command must also say it is one; one with neither a
                 // type nor a command is some other agent's own entry and passes through.
                 if kind == Some(None)
                     || runs_command && kind.is_none()
-                    || runs_command && bad_command
+                    || runs_command && !handler.get("command").is_some_and(Value::is_string)
                 {
                     return Err(err(
                         "refused",
                         format!(
-                            "{at} must have a string type, and a string {key} when it runs a command"
+                            "hooks.{event}[{group_index}].hooks[{command_index}] must have a string type, and a string command when it runs a command"
                         ),
                     ));
                 }
@@ -887,9 +788,7 @@ pub(crate) fn edit_json_hooks_for(
     known: impl Fn(&str, &str) -> bool,
     conflict: impl Fn(&str, &str) -> bool,
 ) -> Result<Vec<Value>, ErrorBody> {
-    let shape = owner.shape();
-    validate_json_hooks(doc, shape)?;
-    let rows: Vec<(String, Option<String>)> = rows.into_iter().collect();
+    validate_json_hooks(doc)?;
     let root = doc
         .as_object_mut()
         .ok_or_else(|| err("refused", "settings must be a JSON object"))?;
@@ -899,9 +798,9 @@ pub(crate) fn edit_json_hooks_for(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .flat_map(|group| handlers(group, shape));
+                .flat_map(|group| group["hooks"].as_array().into_iter().flatten());
             if commands
-                .filter_map(|handler| hook_command(handler, shape))
+                .filter_map(hook_command)
                 .any(|cmd| conflict(event, cmd))
             {
                 return Err(err(
@@ -910,14 +809,6 @@ pub(crate) fn edit_json_hooks_for(
                 ));
             }
         }
-    }
-    // A flat layout is versioned. It is added with the first hook and left in place afterwards,
-    // since the file's other settings may depend on it.
-    if shape == HookShape::Flat
-        && rows.iter().any(|(_, wanted)| wanted.is_some())
-        && !root.contains_key("version")
-    {
-        root.insert("version".to_owned(), json!(1));
     }
     let created = !root.contains_key("hooks");
     let hooks = root
@@ -958,11 +849,13 @@ pub(crate) fn edit_json_hooks_for(
             let index = group_index;
             group_index += 1;
             let fingerprint = &fingerprints[index];
-            let commands = handlers(group, shape);
+            let Some(commands) = group.get("hooks").and_then(Value::as_array) else {
+                return true;
+            };
             let mut remove = false;
             for cmd in commands
                 .iter()
-                .filter_map(|handler| hook_command(handler, shape))
+                .filter_map(hook_command)
                 .filter(|cmd| known(&event, cmd))
             {
                 let matching = |record: &&OwnedGroup| {
@@ -1036,7 +929,7 @@ pub(crate) fn edit_json_hooks_for(
                     .or_default()
                     .push(index);
                 removed = true;
-                changes.push(json!({"event": event, "command": commands.first().and_then(|h| h.get(shape.command_key())), "action": "removed"}));
+                changes.push(json!({"event": event, "command": group["hooks"][0]["command"], "action": "removed"}));
             }
             !remove
         });
@@ -1052,7 +945,7 @@ pub(crate) fn edit_json_hooks_for(
         ownership.adopt(&event, owner, &known);
         if let Some(wanted) = wanted {
             if !kept {
-                let group = new_entry(&wanted, shape);
+                let group = json!({"hooks": [{"type": "command", "command": wanted}]});
                 ownership.changed = true;
                 ownership.groups.push(OwnedGroup {
                     event: event.clone(),
@@ -1109,14 +1002,8 @@ fn merge_with_spans(
     removals: &mut Removals,
     ownership: &mut HookOwnership,
 ) -> Result<(Value, Vec<Value>), ErrorBody> {
-    if profile.shape == HookShape::Named {
-        return named::merge(doc, agent, profile, install, post_tool, ownership);
-    }
     let mut out = doc.clone();
-    let known = |event: &str, cmd: &str| {
-        profile_commands(agent, event).any(|c| c == cmd)
-            || configured_command(agent, event, HOOK, profile) == cmd
-    };
+    let known = |event: &str, cmd: &str| profile_commands(agent, event).any(|c| c == cmd);
     let mut rows: Vec<(String, Option<String>)> = profile
         .events
         .iter()
@@ -1124,7 +1011,7 @@ fn merge_with_spans(
             let wanted = install && (post_tool || !profile.opt_in(&e.event));
             (
                 e.event.clone(),
-                wanted.then(|| configured_command(agent, &e.event, &e.report, profile)),
+                wanted.then(|| command(agent, &e.event, &e.report)),
             )
         })
         .collect();
@@ -1139,7 +1026,6 @@ fn merge_with_spans(
     let owner = Owner::Kind {
         name: agent,
         shared,
-        shape: profile.shape,
     };
     let changes = edit_json_hooks_for(
         &mut out,
@@ -1177,28 +1063,6 @@ fn home() -> Result<PathBuf, ErrorBody> {
         .ok_or_else(|| err("invalid_state", "HOME is not set"))
 }
 
-/// Opens the home directory without following a symlink at any component.
-fn open_home(home: &Path) -> Result<std::fs::File, ErrorBody> {
-    let anchor = rustix::fs::open(
-        if home.is_absolute() { "/" } else { "." },
-        settings_directory_flags(),
-        rustix::fs::Mode::empty(),
-    )
-    .map(std::fs::File::from)
-    .map_err(settings_dir_error)?;
-    let mut components = Vec::new();
-    for component in home.components() {
-        match component {
-            std::path::Component::RootDir | std::path::Component::CurDir => {}
-            std::path::Component::Normal(name) => components.push(name),
-            _ => return Err(err("refused", "invalid hook settings home path")),
-        }
-    }
-    let home = settings_parent(&anchor, components, false)?
-        .ok_or_else(|| err("io", "hook settings home directory does not exist"))?;
-    Ok(home)
-}
-
 fn run(
     home: &Path,
     state: &Path,
@@ -1219,7 +1083,23 @@ fn run(
         .settings
         .split_last()
         .ok_or_else(|| err("invalid_params", "missing hook settings filename"))?;
-    let home = open_home(home)?;
+    let anchor = rustix::fs::open(
+        if home.is_absolute() { "/" } else { "." },
+        settings_directory_flags(),
+        rustix::fs::Mode::empty(),
+    )
+    .map(std::fs::File::from)
+    .map_err(settings_dir_error)?;
+    let mut components = Vec::new();
+    for component in home.components() {
+        match component {
+            std::path::Component::RootDir | std::path::Component::CurDir => {}
+            std::path::Component::Normal(name) => components.push(name),
+            _ => return Err(err("refused", "invalid hook settings home path")),
+        }
+    }
+    let home = settings_parent(&anchor, components, false)?
+        .ok_or_else(|| err("io", "hook settings home directory does not exist"))?;
     let directories = directories.iter().map(std::ffi::OsStr::new);
     let parent = settings_parent(&home, directories.clone(), false)?;
     let _lock = if a.confirm {
@@ -1249,8 +1129,7 @@ fn run(
     // A claim on a handler another kind installed, a release of one it still uses, or a kind
     // written into an older record changes only Seyal's private ledger.
     let would_record = !would_change && ownership.changed && parent.is_some();
-    let after_text =
-        rewrite_json_settings(original, &doc, &merged, &removals, true, profile.shape)?;
+    let after_text = rewrite_json_settings(original, &doc, &merged, &removals, true)?;
     let mut r = json!({"agent": a.agent, "file": file.display().to_string(), "would_change": would_change,
         "applied": false, "changes": changes});
     if !ownership.kept_user_entries.is_empty() {
@@ -1425,28 +1304,23 @@ impl Runtime {
             // Another kind's profile writes the same file: the commands both generate cannot tell
             // an older ownership record without a kind apart.
             let shared = profile.as_ref().is_some_and(|p| {
-                !p.settings.is_empty()
-                    && kinds.iter().any(|(name, k)| {
-                        *name != a.agent
-                            && k.hooks.as_ref().is_some_and(|o| o.settings == p.settings)
-                    })
+                kinds.iter().any(|(name, k)| {
+                    *name != a.agent && k.hooks.as_ref().is_some_and(|o| o.settings == p.settings)
+                })
             });
             (profile, shared)
         });
         let install = m == "hooks.install";
         let state = self.hook_ownership_state();
-        let mut result = match profile.as_ref().and_then(|p| p.plugin.as_ref()) {
-            Some(plugin) => plugin::run(&home()?, &state, &a.agent, plugin, a.confirm, install)?,
-            None => run(
-                &home()?,
-                &state,
-                profile.as_ref(),
-                &a,
-                install,
-                post_tool,
-                shared,
-            )?,
-        };
+        let mut result = run(
+            &home()?,
+            &state,
+            profile.as_ref(),
+            &a,
+            install,
+            post_tool,
+            shared,
+        )?;
         if let Some(warning) =
             install_warning(install, crate::platform::process::cli_path().as_deref())
         {
@@ -1460,4 +1334,116 @@ impl Runtime {
 mod tests;
 
 #[cfg(test)]
-mod settings_transaction_tests;
+mod settings_transaction_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_commit_refuses_a_swapped_parent_for_json_and_toml() {
+        let root = super::tests::tmp("transaction-parent")
+            .canonicalize()
+            .unwrap();
+        let parent = root.join("settings");
+        let moved = root.join("moved");
+        let other = root.join("other");
+        for dir in [&parent, &other] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("settings.json"), "{}").unwrap();
+            std::fs::write(dir.join("settings.toml"), "value = 1").unwrap();
+        }
+        let dir = open_settings_parent(&parent.join("settings.json"), false)
+            .unwrap()
+            .unwrap();
+        let _lock = lock_settings(&dir).unwrap();
+        let files = [("settings.json", "{}"), ("settings.toml", "value = 1")];
+        let snapshots =
+            files.map(|(name, _)| read_settings_at(&dir, Path::new(name), MAX_FILE).unwrap());
+        std::fs::rename(&parent, &moved).unwrap();
+        std::os::unix::fs::symlink(&other, &parent).unwrap();
+        for ((name, contents), snapshot) in files.into_iter().zip(snapshots) {
+            let error = commit_locked_settings(
+                &dir,
+                &parent.join(name),
+                snapshot.as_ref(),
+                "changed",
+                MAX_FILE,
+                ".seyal.bak",
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "refused");
+            for directory in [&moved, &other] {
+                assert_eq!(
+                    std::fs::read_to_string(directory.join(name)).unwrap(),
+                    contents
+                );
+                assert!(!directory.join(format!("{name}.seyal.bak")).exists());
+            }
+        }
+    }
+
+    #[test]
+    fn tracked_commit_refuses_a_byte_identical_replacement_during_preparation() {
+        let root = super::tests::tmp("transaction-identity")
+            .canonicalize()
+            .unwrap();
+        let target = root.join("settings.toml");
+        let original = "value = 1";
+        std::fs::write(&target, original).unwrap();
+        let dir = open_settings_parent(&target, false).unwrap().unwrap();
+        let _lock = lock_settings(&dir).unwrap();
+        let snapshot = read_settings_with_identity_at(&dir, Path::new("settings.toml"), MAX_FILE)
+            .unwrap()
+            .unwrap();
+        let error = commit_locked_settings_with(
+            &dir,
+            &target,
+            SettingsPrior {
+                snapshot: Some((snapshot.text.as_str(), snapshot.mode)),
+                identity: Some(snapshot.identity),
+            },
+            "value = 2",
+            MAX_FILE,
+            ".seyal.bak",
+            |_| {
+                let replacement = root.join("editor-copy.toml");
+                std::fs::write(&replacement, original).unwrap();
+                std::fs::rename(replacement, &target).unwrap();
+                Ok(None)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "conflict");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), original);
+        assert!(!root.join("settings.toml.seyal.bak").exists());
+    }
+
+    #[test]
+    fn commit_preserves_an_external_edit_after_the_snapshot() {
+        let root = super::tests::tmp("transaction-update")
+            .canonicalize()
+            .unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(&path, "{}").unwrap();
+        let dir = open_settings_parent(&path, false).unwrap().unwrap();
+        let _lock = lock_settings(&dir).unwrap();
+        let snapshot = read_settings_at(&dir, Path::new("settings.json"), MAX_FILE).unwrap();
+        let provider_edit = r#"{"preference":true}"#;
+        std::fs::write(&path, provider_edit).unwrap();
+        let error = commit_locked_settings(
+            &dir,
+            &path,
+            snapshot.as_ref(),
+            r#"{"hooks":{}}"#,
+            MAX_FILE,
+            ".before-seyal",
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.message,
+            "settings changed during the edit; nothing was written"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), provider_edit);
+        assert!(!path.with_file_name("settings.json.before-seyal").exists());
+    }
+}

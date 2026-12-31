@@ -1,15 +1,13 @@
 # Built-in profile for the `copilot` kind (ADR-0006). Edit a copy in <config>/agents/copilot.toml to override it.
 
 id = "copilot"
-version = "2026.12.30.1"
+version = "2026.12.23.1"
 engine = 1
 display = "Copilot"
 
 order = 8
 
 [detect]
-# The installed npm entrypoint remains the immediate parent of its native CLI.
-hook_launcher_scripts = ["npm-loader.js"]
 process_names = ["copilot", "copilot-darwin-arm64", "copilot-darwin-x64", "copilot-linux-arm64", "copilot-linux-x64"]
 identify = ["copilot v"]
 drop_rules = ["*"]
@@ -17,168 +15,29 @@ drop_rules = ["*"]
 [[detect.rules]]
 id = "folder-trust"
 state = "blocked"
-wait = "input"
-tail = 11
-contains = ["do you trust the files in this folder?", "enter to select · esc to cancel"]
+tail = 9
+contains = ["do you trust the files in this folder?", "yes, and remember this folder for future sessions"]
 
-[[detect.rules]]
-id = "sign-in"
-state = "blocked"
-wait = "input"
-tail = 6
-contains = ["please use /login to sign in to use copilot", "manual approval · / commands"]
-
-[[detect.rules]]
-id = "session-in-use"
-state = "blocked"
-wait = "input"
-tail = 13
-contains = ["│ session in use", "1. resume anyway", "2. go back (esc)"]
-
-[[detect.rules]]
-id = "question"
-state = "blocked"
-wait = "input"
-tail = 11
-contains = ["copilot needs information.", "other (type your answer)", "enter accept · ctrl+d decline · esc cancel"]
-
+# Only the highlighted one-time choice is safe to answer with Enter.
 [[detect.rules]]
 id = "command-allow-once"
 state = "blocked"
-wait = "approval"
-tail = 11
-contains = ["do you want to run this command?", "│ ❯ 1. yes", "│   2. yes, and don't ask again", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+tail = 8
+contains = ["do you want to run this command?", "│ ❯ 1. yes", "│   2. yes, and don't ask again", "│   3. no, and tell copilot"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
 
 [[detect.rules]]
 id = "command-confirmation"
 state = "blocked"
-wait = "approval"
-tail = 11
-contains = ["do you want to run this command?", "│ ❯ 2. yes, and don't ask again", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
-
-[[detect.rules]]
-id = "command-reject-selected"
-state = "blocked"
-wait = "approval"
-tail = 12
-contains = ["do you want to run this command?", "│ ❯ 3. no, and tell copilot", "enter to select", "esc to", "╰────"]
-
-[[detect.rules]]
-id = "command-two-choice-allow-once"
-state = "blocked"
-wait = "approval"
-tail = 9
-contains = ["do you want to run this command?", "│ ❯ 1. yes", "│   2. no, and tell copilot", "enter to select", "esc to", "╰────"]
-approve_keys = ["Enter"]
-deny_keys = ["Escape"]
-
-[[detect.rules]]
-id = "command-two-choice-reject-selected"
-state = "blocked"
-wait = "approval"
-tail = 10
-contains = ["do you want to run this command?", "│ ❯ 2. no, and tell copilot", "enter to select", "esc to", "╰────"]
-
-# Choice 1 grants this request. The session-wide choice remains for native review.
-[[detect.rules]]
-id = "path-access-allow-once"
-state = "blocked"
-wait = "approval"
-tail = 22
-contains = ["│ allow path access", "do you want to allow this?", "3. no (esc)", "enter to select · esc to cancel", "╰────", "│ ❯ 1. yes │ │ 2. yes, and remember this path for this session"]
-approve_keys = ["Enter"]
-deny_keys = ["Escape"]
-
-[[detect.rules]]
-id = "path-access-review"
-state = "blocked"
-wait = "approval"
-tail = 22
-contains = ["│ allow path access", "do you want to allow this?", "3. no (esc)", "enter to select · esc to cancel", "╰────", "yes, and remember this path for this session"]
-
-[[detect.rules]]
-id = "file-edit-allow-once"
-state = "blocked"
-wait = "approval"
-tail = 15
-contains = ["do you want to edit", "│ ❯ 1. yes", "│   2. yes, and don't ask again for file", "operations when in this directory", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
-approve_keys = ["Enter"]
-deny_keys = ["Escape"]
-
-[[detect.rules]]
-id = "file-edit-persistent-selected"
-state = "blocked"
-wait = "approval"
-tail = 15
-contains = ["do you want to edit", "│ ❯ 2. yes, and don't ask again for file", "operations when in this directory", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
-
-[[detect.rules]]
-id = "file-edit-reject-selected"
-state = "blocked"
-wait = "approval"
-tail = 16
-contains = ["do you want to edit", "│   2. yes, and don't ask again for file", "operations when in this directory", "│ ❯ 3. no, and tell copilot", "enter to select", "esc to", "╰────"]
-
-[[detect.rules]]
-id = "file-create-allow-once"
-state = "blocked"
-wait = "approval"
-tail = 15
-contains = ["do you want to create", "│ ❯ 1. yes", "│   2. yes, and don't ask again for file", "operations when in this directory", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
-approve_keys = ["Enter"]
-deny_keys = ["Escape"]
-
-[[detect.rules]]
-id = "file-create-persistent-selected"
-state = "blocked"
-wait = "approval"
-tail = 15
-contains = ["do you want to create", "│ ❯ 2. yes, and don't ask again for file", "operations when in this directory", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
-
-[[detect.rules]]
-id = "file-create-reject-selected"
-state = "blocked"
-wait = "approval"
-tail = 16
-contains = ["do you want to create", "│   2. yes, and don't ask again for file", "operations when in this directory", "│ ❯ 3. no, and tell copilot", "enter to select", "esc to", "╰────"]
-
-[[detect.rules]]
-id = "mcp-allow-once"
-state = "blocked"
-wait = "approval"
-tail = 12
-contains = ["do you want to use this tool?", "│ ❯ 1. yes", "│   2. yes, and don't ask again for tool", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
-approve_keys = ["Enter"]
-deny_keys = ["Escape"]
-
-[[detect.rules]]
-id = "mcp-persistent-selected"
-state = "blocked"
-wait = "approval"
-tail = 12
-contains = ["do you want to use this tool?", "│ ❯ 2. yes, and don't ask again for tool", "│   3. no, and tell copilot", "enter to select", "esc to", "╰────"]
-
-[[detect.rules]]
-id = "mcp-reject-selected"
-state = "blocked"
-wait = "approval"
-tail = 13
-contains = ["do you want to use this tool?", "│ ❯ 3. no, and tell copilot", "enter to select", "esc to", "╰────"]
+tail = 8
+contains = ["do you want to run this command?", "no, and tell copilot"]
 
 [[detect.rules]]
 id = "working"
 state = "working"
 tail = 4
-contains = ["working ctrl+c interrupt", "╹▀"]
-
-[[detect.rules]]
-id = "composer-background-shells"
-state = "idle"
-wait = "background"
-tail = 5
-contains = ["● waiting for background shells ·", "╹▀", "┃"]
+contains = ["working ctrl+c interrupt"]
 
 [[detect.rules]]
 id = "composer"
@@ -196,82 +55,5 @@ contains = ["interactive · manual approval · / commands", "╹▀", "┃"]
 marks = ["❯", "┃"]
 borders = ["│"]
 
-[input.approval_cancelled]
-detail_prefix = "└ - Confirmation cancelled for shell command ("
-summary = "● Operation cancelled by user"
-right_border = "┃"
-
 [launch]
 command = ["copilot"]
-resume = ["copilot", "--resume", "{session}"]
-
-[drivers.acp]
-command = ["copilot", "--acp"]
-
-[mcp]
-register = ["copilot", "mcp", "add", "{name}", "--", "{launch...}"]
-list = ["copilot", "mcp", "list"]
-remove = ["copilot", "mcp", "remove", "{name}"]
-
-[mcp.ownership]
-source = "user_config"
-home_override = "COPILOT_HOME"
-home_directory = ".copilot"
-file = "mcp-config.json"
-servers = "mcpServers"
-
-[integration]
-mechanism = "json-hooks"
-
-[integration.hooks]
-settings = [".copilot", "hooks", "seyal.json"]
-shape = "flat"
-transcript_field = "transcriptPath"
-session_field = "sessionId"
-
-[[integration.hooks.events]]
-event = "userPromptSubmitted"
-report = "hook"
-
-[[integration.hooks.events]]
-event = "PermissionRequest"
-report = "hook"
-
-[[integration.hooks.events]]
-event = "agentStop"
-report = "hook"
-
-[[integration.hooks.events]]
-event = "ErrorOccurred"
-report = "hook"
-
-[[integration.hooks.rules]]
-event = "userPromptSubmitted"
-out = { state = "working" }
-
-[[integration.hooks.rules]]
-event = "PermissionRequest"
-out = { state = "blocked", wait = "approval", detail = "toolName" }
-
-[[integration.hooks.rules]]
-event = "agentStop"
-when = { field = "stopReason", values = ["end_turn"] }
-out = { state = "idle" }
-
-[[integration.hooks.rules]]
-event = "ErrorOccurred"
-when = { field = "error_context", values = ["model_call"] }
-out = { state = "failed", fields = ["error"] }
-
-[transcript]
-roots = ["~/.copilot/session-state"]
-session_path = ["data", "sessionId"]
-
-[transcript.select]
-path = ["type"]
-equals = "assistant.message"
-
-[transcript.text]
-path = ["data", "content"]
-item_types = ["text"]
-field = "content"

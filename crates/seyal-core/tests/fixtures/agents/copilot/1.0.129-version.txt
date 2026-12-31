@@ -1,3 +1,0 @@
-GitHub Copilot CLI 1.0.129.
-Offline mode is enabled. Run 'copilot version' after reconnecting to check for u
-pdates.

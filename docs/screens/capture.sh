@@ -27,4 +27,4 @@ done
 "$term" --snapshot "$work/last.png" --size 1920x1080 --scale 2 --script docs/screens/hidpi.json
 "$root/docs/screens/panels/capture.sh"
 # The website's activity image is the activity scene.
-cp docs/screens/26-activity-sidebar.png website/public/images/release-0-0-1-beta-6/agent-activity.png
+cp docs/screens/26-activity-sidebar.png website/public/images/release-2026-12-16/agent-activity.png

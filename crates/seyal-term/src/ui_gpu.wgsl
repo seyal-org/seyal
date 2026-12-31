@@ -16,7 +16,6 @@ struct In {
     @location(7) style: vec4<f32>,
     @location(8) kind: u32,
     @location(9) layer: u32,
-    @location(10) clip: vec4<f32>,
 };
 
 struct Out {
@@ -34,7 +33,6 @@ struct Out {
     @location(10) @interpolate(flat) highlight: vec4<f32>,
     @location(11) @interpolate(flat) highlight_width: f32,
     @location(12) @interpolate(flat) layer: u32,
-    @location(13) @interpolate(flat) clip: vec4<f32>,
 };
 
 @vertex fn vs_main(i: In, @builtin(vertex_index) index: u32) -> Out {
@@ -81,7 +79,6 @@ struct Out {
     o.highlight_width = i.style.w;
     o.kind = i.kind;
     o.layer = i.layer;
-    o.clip = i.clip;
     o.clock = view.timeline.w;
     // Static content entering with the tab swap fades in with the swap progress (see the cell
     // shader's `swap_fade`); every other frame it is opaque.
@@ -122,9 +119,6 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
 
 @fragment fn fs_main(i: Out) -> @location(0) vec4<f32> {
     let pixel_step = fwidth(i.local);
-    if i.clip.z > 0.0 && (any(i.position.xy < i.clip.xy) || any(i.position.xy >= i.clip.xy + i.clip.zw)) {
-        return vec4<f32>(0.0);
-    }
     if i.kind == 6u {
         // Gaussian-blurred rounded rect: the normal CDF of the signed distance (erf ~ tanh).
         let d = rounded_distance(i.local, i.half_size, i.radii);

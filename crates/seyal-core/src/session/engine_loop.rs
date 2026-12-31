@@ -1,6 +1,5 @@
 //! The engine thread's loop: one owner of the terminal engine per session.
 
-use super::colors::Cause;
 use super::*;
 use crate::engine::api::{MouseAction, MouseButton};
 
@@ -8,7 +7,7 @@ fn recover_local_shell_modes(
     engine: &mut VtEngine,
     login_shell: &std::sync::atomic::AtomicBool,
     shell_pid: Option<u32>,
-    pty: &crate::lockrank::Ranked<Pty>,
+    pty: &Mutex<Pty>,
 ) -> bool {
     if login_shell.load(std::sync::atomic::Ordering::Acquire)
         && engine.shell_modes_may_need_recovery()
@@ -29,12 +28,11 @@ pub(super) fn run(
     writer: &mut crate::pty_input::InputQueue,
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
-    (stop, interest, pty, input_control, person_draft): (
+    (stop, interest, pty, input_control): (
         &std::sync::atomic::AtomicBool,
         &Interest,
-        &crate::lockrank::Ranked<Pty>,
+        &Mutex<Pty>,
         &crate::pty_input::InputControl,
-        &PersonDraft,
     ),
     (cols, rows, login_shell, shell_pid): (
         u16,
@@ -125,64 +123,16 @@ pub(super) fn run(
                     eof = true; // publish now, not after a held-back repaint
                     dirty = true;
                 }
-                Msg::Key(k, option_as_alt, draft_revision) => {
-                    engine.set_option_as_alt(option_as_alt);
-                    let encoded = engine.encode_key(&k);
-                    engine.set_option_as_alt(false);
-                    if let Ok(b) = encoded {
-                        let written = !b.is_empty() && writer.write_all(&b).is_ok();
-                        awaiting_input_echo |= written;
-                        if written
-                            && b.as_slice() == b"\r"
-                            && let Some(revision) = draft_revision
-                        {
-                            person_draft.clear_if_current(revision);
-                        }
+                Msg::Key(k) => {
+                    if let Ok(b) = engine.encode_key(&k) {
+                        awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
                     }
                     // Typing returns the view to the live screen.
                     engine.scroll(Scroll::Bottom);
                     dirty = true;
                 }
-                Msg::ApprovalKeys(keys, foreground) => {
-                    let mut bytes = Vec::new();
-                    for key in keys {
-                        match key.key {
-                            crate::engine::api::Key::Char(c) if key.mods.alt && !key.mods.ctrl => {
-                                let c = if key.mods.shift {
-                                    c.to_ascii_uppercase()
-                                } else {
-                                    c
-                                };
-                                bytes.push(0x1b);
-                                bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
-                            }
-                            _ => {
-                                if let Ok(encoded) = engine.encode_key(&key) {
-                                    bytes.extend(encoded);
-                                }
-                            }
-                        }
-                    }
-                    if !bytes.is_empty() && pty.locked().foreground() == Some(foreground) {
-                        awaiting_input_echo |= writer.write_all(&bytes).is_ok();
-                        engine.scroll(Scroll::Bottom);
-                        dirty = true;
-                    }
-                }
                 Msg::Raw(b) => {
                     awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
-                }
-                Msg::RawAdmitted(bytes, reply, cancel) => {
-                    if !cancel.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                        let has_bytes = !bytes.is_empty();
-                        let result = if has_bytes {
-                            writer.try_write_bytes(bytes)
-                        } else {
-                            Ok(())
-                        };
-                        awaiting_input_echo |= has_bytes && result.is_ok();
-                        let _ = reply.send(result);
-                    }
                 }
                 Msg::Paste(t) => {
                     if let Ok(b) = engine.encode_paste(&t) {
@@ -255,11 +205,6 @@ pub(super) fn run(
                     cursor_blink,
                 } => {
                     let _ = engine.set_theme(palette.as_ref());
-                    shared
-                        .0
-                        .locked()
-                        .colors
-                        .note(Cause::Client, engine.colors());
                     if let Some(style) = cursor_style {
                         let _ = engine.set_default_cursor(style, cursor_blink.unwrap_or(true));
                     } else if let Some(blink) = cursor_blink {
@@ -269,7 +214,6 @@ pub(super) fn run(
                 }
                 Msg::StartTheme(t) => {
                     let _ = engine.set_theme(Some(&t));
-                    shared.0.locked().colors.note(Cause::Start, engine.colors());
                 }
                 Msg::Cursor(style, blink) => {
                     let _ = engine.set_default_cursor(style, blink);
@@ -342,9 +286,6 @@ pub(super) fn run(
                     })();
                     let _ = reply.send(captured);
                 }
-                Msg::CarriedState(reply) => {
-                    let _ = reply.send(engine.carried_state());
-                }
                 Msg::HistoryReplay(reply) => {
                     let _ = reply.send(engine.history_replay().map_err(|_| EngineTimeout));
                 }
@@ -407,7 +348,6 @@ pub(super) fn run(
             let bell = engine.take_bell();
             let clip = engine.take_clipboard();
             let bracketed = engine.bracketed_paste();
-            let colors = engine.colors();
             let view = (screen.cols, screen.rows.len(), screen.scroll.offset);
             // Take the baseline after the viewport change and any output in the
             // same publication. Only subsequent output can corroborate readiness.
@@ -420,18 +360,11 @@ pub(super) fn run(
                 });
             published_view = view;
             let mut s = shared.0.locked();
-            s.generation = s.generation.saturating_add(1);
-            if let Some(mut watch) = s.composer_watch
-                && watch.changed_in(&s.screen, &screen)
-            {
-                watch.changed = s.generation;
-                s.composer_watch = Some(watch);
-            }
             s.screen = Arc::new(screen);
-            s.colors.note(Cause::Program, colors);
             s.shell_phase = engine.shell_phase();
             s.kube_front = engine.kube_front();
             s.kube_fresh = engine.kube_fresh();
+            s.generation = s.generation.saturating_add(1);
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;
             // A status and the screen that accompanies it become visible together.

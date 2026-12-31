@@ -77,25 +77,10 @@ impl App {
     }
 
     /// Reads the rows the inbox groups: requests and notices, then agents.
-    pub(in crate::app) fn read_inbox(&mut self) {
-        let read = self
-            .bell_items()
-            .and_then(|agents| self.with_attention_keys(agents))
-            .zip(self.finished_turn_rows());
-        let Some((agents, finished)) = read else {
-            // Requests and notices are the window's own; agent rows stay as last read.
-            self.reread_failed(what::INBOX);
-            let mut rows = self.centre_rows();
-            rows.extend(
-                std::mem::take(&mut self.panels.bell)
-                    .into_iter()
-                    .filter(|row| !matches!(row["type"].as_str(), Some("request" | "notice"))),
-            );
-            self.panels.bell = rows;
-            return;
-        };
-        self.reread_answered(what::INBOX);
+    fn read_inbox(&mut self) {
         self.panels.bell = self.centre_rows();
+        let agents = self.bell_items();
+        let agents = self.with_attention_keys(agents);
         self.panels.bell.extend(agents);
         // Background work (processes and jobs an agent or a tab started) is working too.
         let background: Vec<Value> = self
@@ -110,6 +95,7 @@ impl App {
             })
             .collect();
         self.panels.bell.extend(background);
+        let finished = self.finished_turn_rows();
         self.panels.bell.extend(finished);
     }
 

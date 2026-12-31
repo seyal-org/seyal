@@ -101,7 +101,11 @@ fn hooks_report_why_the_agent_waits_and_events_follow_the_pair() {
         assert_eq!(code, 0, "{kind} {event}: {text}");
     };
 
-    run("claude", "PermissionRequest", json!({"tool_name": "Bash"}));
+    run(
+        "claude",
+        "Notification",
+        json!({"notification_type": "permission_prompt"}),
+    );
     let a = agent(&rt, &pane).unwrap();
     assert_eq!(a["state"], "blocked");
     assert_eq!(a["wait"]["kind"], "approval");
@@ -737,22 +741,12 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
         .status()
         .unwrap();
     assert_eq!(installed.code(), Some(0));
-    // A daemon that names its channel at once, answers the pane's authentication after 1.9 s and
-    // then never answers the report: one 2 s deadline covers all of it, so the hook is done in
-    // about 2 s, not 3.9 or 4.
+    // A daemon that answers the pane's authentication after 1.9 s and then never answers the
+    // report: one 2 s deadline covers both, so the hook is done in about 2 s, not 3.9 or 4.
     let stuck = dir.join("stuck.sock");
     let listener = std::os::unix::net::UnixListener::bind(&stuck).unwrap();
     let held = thread::spawn(move || {
         let (mut conn, _) = listener.accept().unwrap();
-        // The client checks the channel (`core.info`) before it sends a token.
-        if let Some(seyal_protocol::frame::Frame::Request(r)) =
-            seyal_protocol::frame::read_frame_typed(&mut conn).unwrap()
-        {
-            assert_eq!(r.method, "core.info");
-            let info = json!({"channel": seyal_client::channel::DIR});
-            let reply = seyal_protocol::frame::Response::success(r.id, info);
-            seyal_protocol::frame::write_frame(&mut conn, &reply).unwrap();
-        }
         let first = seyal_protocol::frame::read_frame_typed(&mut conn).unwrap();
         thread::sleep(std::time::Duration::from_millis(1900));
         if let Some(seyal_protocol::frame::Frame::Request(r)) = first {
@@ -780,75 +774,6 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
     );
     assert!(took >= low && took < high, "{took:?}");
     drop(held);
-    // A daemon slow to name its channel (more than a second, less than the deadline) still gets
-    // the report: the channel check may use what is left of the hook's budget.
-    let slow = dir.join("slow.sock");
-    let listener = std::os::unix::net::UnixListener::bind(&slow).unwrap();
-    let answered = thread::spawn(move || {
-        use seyal_protocol::frame::{Frame, Response, read_frame_typed, write_frame};
-        let (mut conn, _) = listener.accept().unwrap();
-        let mut methods = Vec::new();
-        while let Ok(Some(Frame::Request(r))) = read_frame_typed(&mut conn) {
-            let reply = if r.method == "core.info" {
-                thread::sleep(std::time::Duration::from_millis(1300));
-                json!({"channel": seyal_client::channel::DIR})
-            } else {
-                // Answers both report requests: the first asks which fields the event needs.
-                json!({"needs": []})
-            };
-            methods.push(r.method);
-            if write_frame(&mut conn, &Response::success(r.id, reply)).is_err() {
-                break;
-            }
-        }
-        methods
-    });
-    let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
-        .env("SEYAL_SOCKET", &slow)
-        .env("SEYAL_PANE", "p1")
-        .env("SEYAL_PANE_TOKEN", "t")
-        .args(["agent", "hook", "claude", "PermissionRequest"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(o.status.code(), Some(0), "{o:?}");
-    assert_eq!(
-        answered.join().unwrap(),
-        ["core.info", "core.auth", "pane.report", "pane.report"]
-    );
-    // The channel check spends the same deadline: a daemon that names its channel late and answers
-    // the authentication only after 2 s in all is never sent the report.
-    let late = dir.join("late.sock");
-    let listener = std::os::unix::net::UnixListener::bind(&late).unwrap();
-    let served = thread::spawn(move || {
-        use seyal_protocol::frame::{Frame, Response, read_frame_typed, write_frame};
-        let (mut conn, _) = listener.accept().unwrap();
-        let mut methods = Vec::new();
-        while let Ok(Some(Frame::Request(r))) = read_frame_typed(&mut conn) {
-            let (wait, reply) = match r.method.as_str() {
-                "core.info" => (600, json!({"channel": seyal_client::channel::DIR})),
-                _ => (1700, json!({})),
-            };
-            methods.push(r.method);
-            thread::sleep(std::time::Duration::from_millis(wait));
-            if write_frame(&mut conn, &Response::success(r.id, reply)).is_err() {
-                break;
-            }
-        }
-        methods
-    });
-    let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
-        .env("SEYAL_SOCKET", &late)
-        .env("SEYAL_PANE", "p1")
-        .env("SEYAL_PANE_TOKEN", "t")
-        .args(["agent", "hook", "claude", "PermissionRequest"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_ne!(o.status.code(), Some(0));
-    assert!(o.stdout.is_empty());
-    let methods = served.join().unwrap();
-    assert_eq!(methods, ["core.info", "core.auth"]);
 }
 
 #[test]
@@ -1232,11 +1157,11 @@ fn a_delegated_child_that_crashed_is_finished_without_a_result() {
 #[test]
 fn a_failed_agent_that_is_still_running_is_ready_for_a_queued_reply() {
     let (rt, _) = start();
-    rt.call(
-        "agent.start",
-        json!({"name":"api", "kind":"claude", "placement":"tab", "argv":["/bin/sh","-c",
-            "printf '%s' \"$1\"; while read l; do echo GOT:$l; done","fixture",common::claude_composer()]}),
-    ).unwrap();
+    start_claude(
+        &rt,
+        "api",
+        "printf '> '; while read l; do echo GOT:$l; done",
+    );
     common::report_as(&rt, json!({"agent": "api", "state": "failed", "wait": {"kind": "error", "detail": "rate limit"}}),
     )
     .unwrap();
@@ -1296,11 +1221,11 @@ fn a_failed_claim_does_not_make_an_agent_that_shows_work_ready() {
 #[test]
 fn a_failed_claim_does_not_make_an_agent_that_shows_a_dialog_ready() {
     let (rt, _) = start();
-    rt.call(
-        "agent.start",
-        json!({"name":"ask", "kind":"claude", "placement":"tab", "argv":["/bin/sh","-c",
-            "printf '%s' \"$1\"; while read l; do echo GOT:$l; done","fixture",common::CLAUDE_BASH_APPROVAL]}),
-    ).unwrap();
+    start_claude(
+        &rt,
+        "ask",
+        "printf 'Allow this? (y/n) '; while read l; do echo GOT:$l; done",
+    );
     common::report_as(
         &rt,
         json!({"agent": "ask", "state": "failed", "wait": {"kind": "error"}}),

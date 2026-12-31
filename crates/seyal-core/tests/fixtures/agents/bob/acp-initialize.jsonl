@@ -1,4 +1,0 @@
-{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {}}}
-{"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1, "agentCapabilities": {"_meta": {"bob/extensions": {"version": 3}}, "loadSession": true, "sessionCapabilities": {"list": {}, "delete": {}, "resume": {}, "close": {}}, "promptCapabilities": {"embeddedContext": true, "image": true}, "mcpCapabilities": {"http": true}}, "authMethods": [{"id": "sso", "name": "Log in with SSO", "description": "Opens your browser to authenticate with IBM SSO"}], "agentInfo": {"name": "bob-shell", "title": "Bob", "version": "2.2.0"}}}
-{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "<HOME>/work", "mcpServers": []}}
-{"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "Authentication required"}}

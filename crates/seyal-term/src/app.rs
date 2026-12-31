@@ -1,5 +1,3 @@
-#[path = "app/a11y_text.rs"]
-mod a11y_text;
 #[path = "app/accessibility.rs"]
 mod accessibility;
 #[cfg(test)]
@@ -55,8 +53,6 @@ mod dispatch;
 mod dragpos;
 #[path = "dropfiles.rs"]
 mod dropfiles;
-#[path = "app/editor_keys.rs"]
-mod editor_keys;
 #[path = "app/events.rs"]
 mod events;
 #[path = "failed_marks.rs"]
@@ -67,11 +63,6 @@ mod folder_picker;
 mod form;
 #[path = "form_build.rs"]
 mod form_build;
-#[cfg(test)]
-#[path = "app/form_edit_tests.rs"]
-mod form_edit_tests;
-#[path = "app/form_pointer.rs"]
-mod form_pointer;
 #[path = "gpu.rs"]
 mod gpu;
 #[path = "health_banner.rs"]
@@ -101,8 +92,6 @@ mod layout_boot;
 mod links;
 #[path = "macos_menu.rs"]
 mod macos_menu;
-#[path = "text_edit.rs"]
-mod text_edit;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
 #[cfg(test)]
@@ -247,7 +236,6 @@ mod restore_notice;
 mod restore_notice_tests;
 #[path = "restore_offer.rs"]
 mod restore_offer;
-mod review_flow;
 #[path = "row_actions.rs"]
 mod row_actions;
 #[path = "app/row_actions_flow.rs"]
@@ -447,8 +435,6 @@ enum Overlay {
     QuickConnect,
     /// The Connections view, over the pane area (`cx`).
     ConnectionsView,
-    /// The wide review view over the panes.
-    ReviewView,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
@@ -485,8 +471,6 @@ enum UserEvent {
     AgentsReady(Value, Value),
     /// The changes of a repository, read off the UI thread.
     PanelChanges(u64, String, Value),
-    /// An answer to a review call made off the UI thread.
-    Review(review_flow::Reply),
     PanelState(Value),
     /// Bounded run detail, timeline, and maintenance work returned by the service worker.
     RunIo(panel_ctl::RunIoReply),
@@ -597,12 +581,6 @@ struct App {
     /// The pane whose selection the pointer is making, from press to release, whatever the unit
     /// (cell, word or line): on release Core copies it when `term.copy_on_release` is on.
     selection_to_finish: Option<String>,
-    composer_pointer: panel_ctl::review::composer::ComposerPointer,
-    composer_drafts: Vec<panels::review_composer::Composer>,
-    /// The message of a cancelled Send, per checkout.
-    send_messages: Vec<(String, String)>,
-    /// A draft that made way while another comment is rewritten.
-    composer_aside: Option<panels::review_composer::Composer>,
     mouse_drag: Option<(String, CoreMouseButton)>,
     pane_drag: Option<String>,
     /// The last sidebar row body that was clicked, to treat a double click as one toggle.
@@ -649,12 +627,6 @@ struct App {
     worktree_retry: Option<Value>,
     #[cfg(test)]
     fail_running_read: bool,
-    /// Tests set this to make `read_ok` behave as a busy/failed read, to check that a refresh
-    /// keeps the theme, font, keybindings, hosts and approval inbox instead of wiping them.
-    #[cfg(test)]
-    fail_reads: bool,
-    #[cfg(test)]
-    read_fault: Option<(&'static str, &'static str)>,
     /// The undo notice after a pane closed, and the one waiting for its close to finish.
     undo_toast: Option<pane_close::UndoToast>,
     pending_undo: Option<(pane_close::Toast, Instant)>,
@@ -678,7 +650,6 @@ struct App {
     /// `term.theme = shell`: sessions get no palette of ours (the chrome still needs colours).
     shell_palette: bool,
     themed_sessions: HashSet<String>,
-    theme_sync: theme_sync::ThemeSync,
     font_size: f32,
     font_family: String,
     /// The `ui.font` setting: the interface face list, or `system`.
@@ -714,9 +685,7 @@ struct App {
     window_focused: bool,
     /// The tab last reported to Core's alert policy (`alert.focus`): `Some(None)` is "looking at
     /// nothing", `None` is "never reported".
-    alert_focus: Option<((u64, u64), Option<String>)>,
-    #[cfg(test)]
-    focus_reports: u32,
+    alert_focus: Option<Option<String>>,
     window_occluded: bool,
     viewport_size: (u32, u32),
     initial_window_size: (u32, u32),
@@ -728,9 +697,6 @@ struct App {
     attention_focused: bool,
     attention_query: String,
     focus_follows_pointer: bool,
-    option_as_alt: bool,
-    #[cfg(target_os = "macos")]
-    option_as_alt_retry: Option<Instant>,
     window_mode: bool,
     last_header_click: Option<(String, Instant)>,
     attention_shown_at: Option<Instant>,
@@ -799,11 +765,10 @@ struct App {
     agent_task_started: std::collections::VecDeque<form::Form>,
     /// Parameter names per action, asked of the service once (`param_cache.rs`).
     portable_keys: std::sync::Mutex<Option<std::collections::HashSet<String>>>,
-    param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<param_cache::Param>>>,
+    param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
     /// What a paste into the palette reads in tests: no test touches the system clipboard.
     #[cfg(test)]
     fake_clipboard: Option<String>,
-    form_pointer: form_pointer::FormPointer,
     prep_seq: u64,
     prep_tx: std::sync::mpsc::Sender<(u64, Value)>,
     prep_rx: std::sync::mpsc::Receiver<(u64, Value)>,
@@ -859,8 +824,6 @@ struct App {
     /// (`keys.conflicts` `problems`).
     key_problems: Vec<Value>,
     user_bindings: Vec<Value>,
-    /// What did not answer and is read again (`app/reread.rs`).
-    reread: reread::Reread,
     pending_key_sequence: Option<(String, Instant)>,
     search_results: Vec<Value>,
     hint_results: Vec<Value>,
@@ -875,6 +838,8 @@ struct App {
     signal_budget: std::cell::Cell<u8>,
     /// Whether the composed frame holds any motion, so the loop wakes only while it does.
     signal_animating: std::cell::Cell<bool>,
+    /// Next settling frame for an animated agent icon in the expanded sidebar.
+    agent_icon_wake: Option<Instant>,
     clock_epoch: Instant,
     last_signal_frame: Instant,
     transition: Option<(Instant, HashMap<String, [f32; 4]>)>,
@@ -972,25 +937,10 @@ mod agent_events;
 mod app_commands;
 #[path = "app/requests.rs"]
 mod app_requests;
-#[path = "app/bound.rs"]
-mod bound;
-#[cfg(test)]
-#[path = "app/bound_tests.rs"]
-mod bound_tests;
 #[path = "app/initialization.rs"]
 mod initialization;
 #[path = "app/layout_state.rs"]
 mod layout_state;
-#[path = "app/reread.rs"]
-mod reread;
-#[cfg(test)]
-#[path = "app/reread_tests.rs"]
-mod reread_tests;
-#[path = "app/theme_sync.rs"]
-mod theme_sync;
-#[cfg(test)]
-#[path = "app/theme_sync_tests.rs"]
-mod theme_sync_tests;
 #[path = "app/workspace_state.rs"]
 mod workspace_state;
 

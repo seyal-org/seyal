@@ -733,12 +733,7 @@ fn the_guide_action_previews_placement_and_registration_from_each_kinds_manifest
         assert_eq!(g["mcp"]["command"][0], kind, "{kind}: {g}");
     }
     // A kind with no placement or registration says so instead of guessing.
-    ok(
-        &rt,
-        "agent.manifest_load",
-        json!({"json": json!({"version":1,"kinds":{"fixture-guide":{}}}).to_string()}),
-    );
-    let g = ok(&rt, "agent.guide", json!({"kind": "fixture-guide"}));
+    let g = ok(&rt, "agent.guide", json!({"kind": "gemini"}));
     assert!(g["placement"]["unavailable"].is_string(), "{g}");
     assert_eq!(g["mcp"]["declared"], false, "{g}");
     // Nothing is written without confirm; the preview carries the exact text and the command.

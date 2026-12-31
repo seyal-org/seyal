@@ -198,13 +198,9 @@ fn denied_race() -> ErrorBody {
     )
 }
 
-/// Left by `core.stop {restore:false}` for the next start (`persistence/lifecycle.rs`).
-pub(crate) const SKIP_RESTORE: &str = "skip-restore-once";
-
 /// Files and directories directly in the state directory that Seyal owns.
 const STORES: &[&str] = &[
     "layout.json",
-    SKIP_RESTORE,
     "terminal-runtime.json",
     crate::pane_route::FILE,
     "settings.json",

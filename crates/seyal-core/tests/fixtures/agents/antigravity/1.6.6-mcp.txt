@@ -1,6 +1,0 @@
-No MCP servers configured.
-Added MCP server "antigravity-evidence" (stdio)
-NAME                  TYPE   STATUS   COMMAND/URL
-antigravity-evidence  stdio  enabled  /usr/bin/true
-Removed MCP server "antigravity-evidence"
-No MCP servers configured.

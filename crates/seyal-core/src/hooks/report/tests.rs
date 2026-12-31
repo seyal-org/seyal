@@ -1,7 +1,6 @@
 use super::super::tests::{CLAUDE, KINDS, prof};
 use super::super::*;
 use super::*;
-use crate::agents::manifest::HookWait;
 
 fn report_fits(r: &Value) -> bool {
     seyal_protocol::frame::check_request("pane.report", r).is_ok()
@@ -75,7 +74,7 @@ fn a_field_the_rule_reads_is_kept_past_the_forwarded_field_cap() {
     for i in 0..40 {
         payload.insert(format!("a{i:02}"), json!("x"));
     }
-    payload.insert("notification_type".into(), json!("elicitation_dialog"));
+    payload.insert("notification_type".into(), json!("permission_prompt"));
     let payload = Value::Object(payload);
     assert!(!bounded(&payload).1, "the generic bound leaves fields out");
     assert!(bound_fields(&payload).get("notification_type").is_none());
@@ -91,7 +90,7 @@ fn a_field_the_rule_reads_is_kept_past_the_forwarded_field_cap() {
     );
     assert!(report_fits(&report));
     let sent = &report["hook"]["fields"];
-    assert_eq!(sent["notification_type"], "elicitation_dialog");
+    assert_eq!(sent["notification_type"], "permission_prompt");
     let m = map_event(
         &profile,
         "Notification",
@@ -99,7 +98,7 @@ fn a_field_the_rule_reads_is_kept_past_the_forwarded_field_cap() {
     )
     .unwrap();
     assert_eq!(m.state, State::Blocked);
-    assert_eq!(m.wait.unwrap()["kind"], "input");
+    assert_eq!(m.wait.unwrap()["kind"], "approval");
 }
 
 #[test]
@@ -209,7 +208,7 @@ fn the_fields_a_profile_reads_for_an_event_are_listed_once() {
     assert_eq!(unique.len(), got.len());
     assert_eq!(
         fields_read(&profile, "NoSuchEvent"),
-        vec!["transcript_path".to_string(), "session_id".to_string()]
+        vec!["transcript_path".to_string()]
     );
 }
 
@@ -225,7 +224,7 @@ fn the_needs_answer_says_which_fields_are_compared_and_which_go_whole() {
             .unwrap()
             .contains(&"notification_type".to_string())
     );
-    assert_eq!(needs.exact, ["transcript_path", "session_id"]);
+    assert_eq!(needs.exact, ["transcript_path"]);
     // An answer from a daemon that does not name roles: every needed field counts as compared.
     let older: Needs = serde_json::from_value(json!({"applied": false, "needs": ["a"]})).unwrap();
     assert_eq!((older.fields.len(), older.matched), (1, None));
@@ -246,7 +245,6 @@ fn correlated_submit_is_digested_before_any_payload_is_forwarded() {
                 report: "hook".into(),
             },
         ],
-        shared_server: None,
         correlation: Some(HookCorrelation {
             submit_event: "UserPromptSubmit".into(),
             stop_event: "Stop".into(),
@@ -452,7 +450,7 @@ fn competing_profile() -> HookProfile {
     let when = |field: &str, value: String| {
         Some(HookWhen {
             field: field.into(),
-            values: vec![value.into()],
+            values: vec![value],
         })
     };
     let rule = |when, out| HookRule {
@@ -461,11 +459,7 @@ fn competing_profile() -> HookProfile {
         out,
     };
     HookProfile {
-        shape: Default::default(),
-        matcher_events: vec![],
-        plugin: None,
         opt_in_events: None,
-        shared_server: None,
         correlation: None,
         settings: vec![".competing".into(), "hooks.json".into()],
         events: vec![HookEvent {
@@ -502,7 +496,6 @@ fn competing_profile() -> HookProfile {
             ),
         ],
         transcript_field: Some("transcript".into()),
-        session_field: None,
     }
 }
 
@@ -641,7 +634,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
             event: "Stop".into(),
             when: Some(HookWhen {
                 field: name('w', i),
-                values: vec![value.clone().into()],
+                values: vec![value.clone()],
             }),
             out: HookOut::Idle {
                 background: Some(name('b', i)),
@@ -650,11 +643,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         })
         .collect();
     let profile = HookProfile {
-        shape: Default::default(),
-        matcher_events: vec![],
-        plugin: None,
         opt_in_events: None,
-        shared_server: None,
         correlation: None,
         settings: vec![".largest".into(), "hooks.json".into()],
         events: vec![HookEvent {
@@ -663,7 +652,6 @@ fn the_largest_valid_profile_always_fits_one_report() {
         }],
         rules,
         transcript_field: None,
-        session_field: None,
     };
     let tasks: Vec<Value> = (0..MAX_TASKS)
         .map(|_| json!({"type": "bash", "status": "running"}))
@@ -821,90 +809,4 @@ fn a_report_refused_for_a_changed_profile_is_fitted_again_within_its_bounds() {
     let (r, probes, _) = run(1, false);
     assert!(r.is_err());
     assert_eq!(probes, 1);
-}
-
-#[test]
-fn a_nested_error_message_survives_the_hook_wire_projection() {
-    let event = "session.execution.failed";
-    let profile: HookProfile = serde_json::from_value(json!({
-        "events": [{"event": event, "report": "hook"}],
-        "rules": [{"event": event, "when": {"field": "error.kind", "values": ["provider"]},
-                   "out": {"state": "failed", "fields": ["error.message"]}}]
-    }))
-    .unwrap();
-    let payload =
-        json!({"error": {"kind": "provider", "message": "fixture error", "ignored": "private"}});
-    let report = hook_report("p1", "zeta", event, &payload, || needs_of(&profile, event)).unwrap();
-    assert!(report_fits(&report));
-    let names = fields_read(&profile, event);
-    let sent = json!({"error.kind": "provider", "error.message": "fixture error"});
-    assert_eq!(report["hook"]["fields"], sent);
-    assert_eq!(Value::Object(bound_named(&payload, &names)), sent);
-    for fields in [payload, sent] {
-        let mapped = map_event(&profile, event, &fields).unwrap();
-        assert_eq!(mapped.state, crate::agent::State::Failed);
-        assert_eq!(mapped.wait.unwrap()["detail"], "fixture error");
-    }
-}
-
-#[test]
-fn an_idle_hook_can_report_a_named_map_of_background_tasks() {
-    let event = "session.settled";
-    let profile: HookProfile = serde_json::from_value(json!({
-        "events": [{"event":event,"report":"hook"}],
-        "rules": [{"event":event,"out":{"state":"idle","background":"data.tasks"}}]
-    }))
-    .unwrap();
-    let payload = json!({"data":{"tasks":{
-        "task-a":{"type":"shell","status":"running","description":"fixture shell","private":"discard"},
-        "task-b":{"type":"shell","status":"finished"}
-    }}});
-    let report = hook_report("p1", "zeta", event, &payload, || needs_of(&profile, event)).unwrap();
-    let fields = &report["hook"]["fields"];
-    assert_eq!(
-        fields,
-        &json!({"data.tasks":[{"type":"shell","status":"running","description":"fixture shell"}]})
-    );
-    let expected = map_event(&profile, event, &payload).unwrap().wait.unwrap();
-    let observed = map_event(&profile, event, fields).unwrap().wait.unwrap();
-    assert_eq!(expected, observed);
-    assert_eq!(observed["background"], json!({"count":1,"types":["shell"]}));
-}
-
-#[test]
-fn a_boolean_settlement_marker_and_an_error_reason_survive_the_wire() {
-    let profile: HookProfile = serde_json::from_value(json!({
-        "events":[{"event":"Stop","report":"hook"}],
-        "rules":[
-            {"event":"Stop","when":{"field":"terminationReason","values":["ERROR"]},
-             "out":{"state":"failed","fields":["error"]}},
-            {"event":"Stop","when":{"field":"fullyIdle","values":[false]},
-             "out":{"state":"background"}},
-            {"event":"Stop","when":{"field":"fullyIdle","values":[true]},
-             "out":{"state":"idle"}},
-        ]
-    }))
-    .unwrap();
-    for (payload, state, wait) in [
-        (json!({"fullyIdle":false}), State::Idle, Some("background")),
-        (json!({"fullyIdle":true}), State::Idle, None),
-        (
-            json!({"fullyIdle":false,"terminationReason":"ERROR","error":"fixture error"}),
-            State::Failed,
-            Some("error"),
-        ),
-    ] {
-        let report = hook_report("p1", "zeta", "Stop", &payload, || {
-            needs_of(&profile, "Stop")
-        })
-        .unwrap();
-        let names = fields_read(&profile, "Stop");
-        let fields = Value::Object(bound_named(&report["hook"]["fields"], &names));
-        let mapped = map_event(&profile, "Stop", &fields).unwrap();
-        assert_eq!(mapped.state, state);
-        let observed = mapped.wait.unwrap_or_default();
-        assert_eq!(observed["kind"].as_str(), wait);
-        assert!(observed["background"].is_null(), "{observed}");
-    }
-    assert!(map_event(&profile, "Stop", &json!({"fullyIdle":"false"})).is_none());
 }

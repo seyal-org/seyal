@@ -1,8 +1,6 @@
 use super::*;
 use crate::engine::api::Mods;
 
-mod handoff;
-
 fn text(screen: &Screen, row: usize) -> String {
     screen.rows[row]
         .iter()
@@ -64,45 +62,16 @@ fn keys_follow_terminal_modes() {
     assert_eq!(encode(&mut e, press(Key::Home, none, None)), b"\x1bOH");
     assert_eq!(encode(&mut e, press(Key::End, none, None)), b"\x1bOF");
     assert_eq!(encode(&mut e, press(Key::Char('u'), ctrl, None)), b"\x15");
-    // The macOS client has already removed Option composition and supplied shifted text.
+    // Option-as-Alt: Escape and the letter, whatever the Mac composed (Option+b
+    // types "∫"), and Shift gives the capital.
     let alt = Mods { alt: true, ..none };
-    let shifted = Mods { shift: true, ..alt };
     e.set_option_as_alt(true);
-    assert_eq!(encode(&mut e, press(Key::Char('b'), alt, None)), b"\x1bb");
+    let composed = press(Key::Char('b'), alt, Some("∫"));
+    assert_eq!(encode(&mut e, composed), b"\x1bb");
+    let shifted = Mods { shift: true, ..alt };
     assert_eq!(
-        encode(&mut e, press(Key::Char('1'), shifted, Some("!"))),
-        b"\x1b!"
-    );
-    assert_eq!(
-        encode(&mut e, press(Key::Char('ä'), shifted, Some("Ä"))),
-        "\x1bÄ".as_bytes()
-    );
-    e.feed(b"\x1b[?1036l");
-    assert_eq!(encode(&mut e, press(Key::Char('b'), alt, None)), b"b");
-    e.feed(b"\x1b[?1036h\x1b[>4;2m");
-    assert_eq!(
-        encode(&mut e, press(Key::Char('b'), alt, None)),
-        b"\x1b[27;3;98~"
-    );
-    // The window sends the key's text with Alt, and a Mac's encoder must still keep the Alt.
-    let ctrl_alt = Mods { ctrl: true, ..alt };
-    assert_eq!(
-        encode(&mut e, press(Key::Char('b'), shifted, Some("B"))),
-        b"\x1b[27;4;66~"
-    );
-    assert_eq!(
-        encode(&mut e, press(Key::Char('b'), ctrl_alt, Some("b"))),
-        b"\x1b[27;7;98~"
-    );
-    e.feed(b"\x1b[>1u");
-    assert_eq!(
-        encode(&mut e, press(Key::Char('b'), alt, None)),
-        b"\x1b[98;3u"
-    );
-    e.feed(b"\x1b[>25u");
-    assert_eq!(
-        encode(&mut e, press(Key::Char('b'), alt, Some("b"))),
-        b"\x1b[98;3u"
+        encode(&mut e, press(Key::Char('b'), shifted, Some("∫"))),
+        b"\x1bB"
     );
 }
 
@@ -1324,94 +1293,4 @@ fn styled_history_is_text_and_styles_with_the_columns_kept() {
         "{styled:?}"
     );
     assert!(!styled.contains("host.example"), "{styled:?}");
-}
-
-#[test]
-fn extending_with_nothing_to_extend_starts_a_selection_there() {
-    let mut e = VtEngine::new(20, 4).unwrap();
-    e.feed(b"hello world");
-    let drag = |e: &mut VtEngine, from: u16, to: u16| {
-        e.select(Select::Extend { x: from, y: 0 }).unwrap();
-        assert_eq!(selected(e), "", "a press alone selects nothing");
-        e.select(Select::Extend { x: to, y: 0 }).unwrap();
-        selected(e)
-    };
-    assert_eq!(drag(&mut e, 0, 4), "hello");
-    // After a program's click cleared the selection.
-    e.select(Select::Clear).unwrap();
-    assert_eq!(drag(&mut e, 10, 6), "world");
-    // The program switched screens, so the old start means nothing here, both ways.
-    e.feed(b"\x1b[?1049h\x1b[Hother text");
-    assert_eq!(drag(&mut e, 0, 4), "other");
-    e.feed(b"\x1b[?1049l");
-    e.select(Select::Clear).unwrap();
-    assert_eq!(drag(&mut e, 0, 4), "hello");
-    // An existing start is still extended.
-    e.select(Select::Extend { x: 10, y: 0 }).unwrap();
-    assert_eq!(selected(&mut e), "hello world");
-}
-
-#[test]
-fn carried_state_puts_a_new_terminal_in_the_programs_input_modes_and_colours() {
-    let light = Theme::seyal_light();
-    let mut old = VtEngine::new(20, 4).unwrap();
-    old.set_theme(Some(&light)).unwrap();
-    assert_eq!(old.carried_state(), "", "a plain shell needs nothing");
-    old.feed(
-        b"\x1b[?1h\x1b=\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1015h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?1007l",
-    );
-    old.feed(b"\x1b[>5u\x1b[>4;2m\x1b]11;#102030\x07");
-    let mut new = VtEngine::new(20, 4).unwrap();
-    new.set_theme(Some(&light)).unwrap();
-    new.feed(old.carried_state().as_bytes());
-    assert!(new.take_replies().is_empty(), "the program is told nothing");
-    assert_eq!(new.carried_state(), old.carried_state());
-    let screen = new.screen().unwrap();
-    assert!(screen.mouse);
-    assert_eq!(screen.background, Rgb(0x10, 0x20, 0x30));
-    assert_eq!(screen.foreground, light.foreground, "the theme's own");
-    let event = MouseEvent {
-        action: MouseAction::Press,
-        button: Some(MouseButton::Left),
-        x: 4,
-        y: 1,
-        mods: Mods::default(),
-    };
-    for e in [&mut old, &mut new] {
-        e.set_cell_size(10, 18).unwrap();
-        assert_eq!(e.encode_mouse(&event).unwrap(), b"\x1b[<0;5;2M");
-        assert!(e.bracketed_paste());
-        assert_eq!(e.focus_report(true), b"\x1b[I");
-    }
-    // The program's reset still leads back to the theme.
-    new.feed(b"\x1b]111\x07\x1b[?1003;1002;1000l");
-    let screen = new.screen().unwrap();
-    assert_eq!(screen.background, light.background);
-    assert!(!screen.mouse);
-}
-
-#[test]
-fn ctrl_with_i_m_and_bracket_types_tab_return_and_escape_unless_the_program_can_tell_them_apart() {
-    let ctrl = Mods {
-        ctrl: true,
-        ..Mods::default()
-    };
-    let chords = [('i', "\t", "105"), ('m', "\r", "109"), ('[', "\x1b", "91")];
-    for (c, control, code) in chords {
-        // The action path supplies no text; a window may supply the control code or the letter.
-        for text in [None, Some(control.to_owned()), Some(c.to_string())] {
-            let enc = |modes: &[u8]| {
-                let mut e = VtEngine::new(80, 24).unwrap();
-                e.feed(modes);
-                let bytes = e.encode_key(&press(Key::Char(c), ctrl, text.as_deref()));
-                String::from_utf8(bytes.unwrap()).unwrap()
-            };
-            assert_eq!(enc(b""), control, "Ctrl+{c} {text:?}");
-            // Level 1 leaves the keys with a well-known meaning alone.
-            assert_eq!(enc(b"\x1b[>4;1m"), control, "Ctrl+{c} {text:?}");
-            assert_eq!(enc(b"\x1b[>4;2m"), format!("\x1b[27;5;{code}~"));
-            assert_eq!(enc(b"\x1b[>1u"), format!("\x1b[{code};5u"));
-            assert_eq!(enc(b"\x1b[>1u\x1b[<u"), control, "Ctrl+{c} {text:?}");
-        }
-    }
 }

@@ -58,9 +58,6 @@ pub(crate) struct UiShape {
     /// rectangle must cover the segment grown by half its width and a pixel of fringe; use
     /// [`UiShape::stroke`].
     pub segment: Option<Segment>,
-    /// Draw only the pixels inside this rectangle (logical points), to continue a shape over a
-    /// surface that was painted on top of it. It does not move or resize with the shape.
-    pub clip: Option<UiRect>,
 }
 
 /// A stroke from `a` to `b` in logical points, `width` wide.
@@ -558,8 +555,6 @@ struct Instance {
     // sweeping light, 5: rounded rect with a pulsing alpha, 6: drop shadow.
     kind: u32,
     layer: u32,
-    // The only pixels drawn (physical x, y, width, height); a zero width clips nothing.
-    clip: [f32; 4],
 }
 
 impl Instance {
@@ -573,7 +568,6 @@ impl Instance {
             radii_or_uv: shape.radii.map(|r| (r * scale).max(0.0).min(radius_limit)),
             fill_end: shape.fill_end.map_or(fill, linear_color),
             highlight: linear_color(shape.highlight),
-            clip: shape.clip.map_or([0.0; 4], |c| c.map(|v| v * scale)),
             style: [
                 shape.border_width.unwrap_or(1.0) * scale,
                 (shape.shadow * scale).max(0.0),
@@ -1184,7 +1178,7 @@ impl UiRenderer {
         let attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
             4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Uint32,
-            9 => Uint32, 10 => Float32x4
+            9 => Uint32
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("instanced pixel UI"),

@@ -47,9 +47,9 @@ pub fn run(
                     .args(&args)
                     .stdin(std::process::Stdio::null())
                     .spawn();
-                if crate::managed_service::enabled()
+                if crate::service::managed::enabled()
                     && let Err(error) = replacement.and_then(|mut child| {
-                        crate::managed_service::wait_for_restart(&mut child, &sock)
+                        crate::service::managed::wait_for_restart(&mut child, &sock)
                     })
                 {
                     eprintln!("managed service restart failed: {error}");

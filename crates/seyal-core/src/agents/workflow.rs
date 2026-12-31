@@ -197,25 +197,6 @@ fn physical_dir_identity(path: &std::path::Path) -> std::io::Result<(u64, u64)> 
 }
 
 impl Runtime {
-    /// `x_per` with the profiles held by the same lock.
-    pub(super) fn x_per_with_manifest<T>(
-        &self,
-        name: &str,
-        session: &str,
-        f: impl FnOnce(&mut super::Per, &super::manifest::Store) -> T,
-    ) -> T {
-        crate::lockrank::before_unranked("ext.inner", crate::lockrank::rank::PACK_LEAF);
-        let mut g = self.ext.inner.locked();
-        let super::Inner { per, manifest, .. } = &mut *g;
-        let p = per
-            .entry(name.to_string())
-            .or_insert_with(|| super::Per::new(session));
-        if p.session != session {
-            *p = super::Per::new(session);
-        }
-        f(p, manifest)
-    }
-
     pub(crate) fn workflow_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
             "agent.mail_send" => self.x_mail_send(p),
@@ -402,8 +383,8 @@ impl Runtime {
             return;
         };
         let text = Some(SubmissionText::Internal(&typed));
-        let sent = self.submit_agent_input(n, sid, evidence, text, false, |kind| {
-            self.x_per_with_manifest(n, sid, |p, profile| {
+        let sent = self.submit_agent_input(n, sid, evidence, text, false, || {
+            self.x_per(n, sid, |p| {
                 let held = p.holder.is_some();
                 let q = p
                     .team()
@@ -413,9 +394,9 @@ impl Runtime {
                     .filter(|q| q.id == next && !held)
                     .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
                 let sent = self.while_granted(q.grant.as_deref(), || {
-                    s.try_submit_raw_checked(
+                    s.try_submit_raw(
                         format!("{}\r", q.text).into_bytes(),
-                        evidence.screen_check(profile, kind),
+                        evidence.screen_generation,
                     )
                 });
                 let Some(sent) = sent else {
@@ -442,7 +423,10 @@ impl Runtime {
         let (idx, agent, kind, wt, branch, baseline, status, session, error, verify, options) = a;
         // A verification belongs to the exact tree it ran against; any later change makes it stale.
         let verification = verify.as_ref().map(|v| {
-            let now = super::tree_mark(wt);
+            let now = super::git_out(wt, &["status", "--porcelain"])
+                .ok()
+                .zip(super::git_out(wt, &["rev-parse", "HEAD"]).ok())
+                .map(|(s, h)| super::sha_hex(&[&h, &s]));
             let mut v = v.clone();
             v["stale"] = json!(now.as_deref() != v["tree"].as_str());
             v
@@ -591,7 +575,6 @@ impl Runtime {
             resolved.argv[0] = self
                 .resolve_program(&resolved.argv[0], resolved.origin)
                 .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
-            self.add_private_server_flag(active_profile.kind(kind), &mut resolved);
             let profile_sha = (resolved.origin != super::launch::Origin::Explicit)
                 .then(|| active_profile.sha256.clone());
             attempts.push((
@@ -1105,14 +1088,20 @@ impl Runtime {
         if targets.is_empty() {
             return Err(err("nothing_to_verify", "no started attempts match"));
         }
+        let tree = |wt: &std::path::Path| {
+            super::git_out(wt, &["status", "--porcelain"])
+                .ok()
+                .zip(super::git_out(wt, &["rev-parse", "HEAD"]).ok())
+                .map(|(s, h)| super::sha_hex(&[&h, &s]))
+        };
         let mut results = vec![];
         for (idx, wt) in targets {
-            let before = super::tree_mark(&wt);
+            let before = tree(&wt);
             let started = self.call("job.start", json!({"argv": argv, "cwd": wt}))?;
             let job = started["job"].as_str().unwrap_or("").to_string();
             self.call("job.wait", json!({"job": job, "timeout_ms": timeout}))?;
             let j = self.call("job.get", json!({"job": job}))?;
-            let after = super::tree_mark(&wt);
+            let after = tree(&wt);
             let timed_out = j["state"] == "running";
             if timed_out {
                 let _ = self.call("job.cancel", json!({"job": job}));

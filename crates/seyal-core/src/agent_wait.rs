@@ -3,12 +3,10 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Condvar, Mutex, Weak,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
-
-use crate::runtime::lifecycle::{Gone, Lifecycle, WAIT_SLICE, cancelled, gone_probe};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct WaitTarget {
@@ -21,17 +19,6 @@ pub(crate) struct AgentWaitRegistry {
     state: Mutex<RegistryState>,
     subscribers: AtomicUsize,
     next_id: AtomicUsize,
-    callers: Mutex<Callers>,
-    /// Counts the supervisor's sweeps for changes nobody published.
-    pub(crate) sweeps: AtomicU64,
-}
-
-/// The waiting callers that can go away (a socket peer, a grant), checked together by one thread
-/// so that a wait costs no wakeups of its own. The thread runs only while there are any.
-#[derive(Default)]
-struct Callers {
-    by_id: HashMap<usize, (Gone, Arc<WaitWake>)>,
-    watched: bool,
 }
 
 #[derive(Default)]
@@ -56,45 +43,9 @@ pub(crate) struct WaitSubscription {
     id: usize,
     targets: HashSet<WaitTarget>,
     wake: Arc<WaitWake>,
-    /// The registry's thread checks this wait's caller (see [`WaitSubscription::watch_caller`]).
-    caller_watched: bool,
 }
 
 impl AgentWaitRegistry {
-    /// Every target somebody waits for, once each.
-    pub(crate) fn targets(&self) -> Vec<WaitTarget> {
-        if self.subscribers.load(Ordering::Acquire) == 0 {
-            return vec![];
-        }
-        let state = self.state.lock().unwrap_or_else(crate::sync::recover);
-        let distinct: HashSet<&WaitTarget> = state
-            .by_id
-            .values()
-            .flat_map(|entry| &entry.targets)
-            .collect();
-        distinct.into_iter().cloned().collect()
-    }
-
-    /// Wakes the waits whose caller is gone, every [`WAIT_SLICE`], until no caller is left. The
-    /// checks read sockets and the token store, so they run with no lock held.
-    fn watch_callers(&self, life: &Lifecycle) {
-        while life.sleep(WAIT_SLICE) {
-            let callers: Vec<_> = {
-                let mut callers = self.callers.lock().unwrap_or_else(crate::sync::recover);
-                if callers.by_id.is_empty() {
-                    callers.watched = false;
-                    return;
-                }
-                callers.by_id.values().cloned().collect()
-            };
-            for (gone, wake) in callers {
-                if gone() {
-                    wake.publish();
-                }
-            }
-        }
-    }
-
     pub(crate) fn subscribe(
         self: &Arc<Self>,
         targets: impl IntoIterator<Item = WaitTarget>,
@@ -128,7 +79,6 @@ impl AgentWaitRegistry {
             id,
             targets,
             wake,
-            caller_watched: false,
         }
     }
 
@@ -221,37 +171,15 @@ impl WaitSubscription {
         self.wake.generation()
     }
 
-    /// Has the registry's thread check whether this request's caller is still there, and wake
-    /// the wait once it is gone. Without this (or when that thread cannot start) the wait looks
-    /// for itself between slices of its sleep.
-    pub(crate) fn watch_caller(&mut self, life: &Arc<Lifecycle>) {
-        let (Some(gone), Some(registry)) = (gone_probe(), self.registry.upgrade()) else {
-            return;
-        };
-        let mut callers = registry.callers.lock().unwrap_or_else(crate::sync::recover);
-        if !callers.watched {
-            let registry = Arc::clone(&registry);
-            callers.watched = life.try_spawn("seyal-wait-callers", move |life| {
-                registry.watch_callers(&life);
-            });
-        }
-        if callers.watched {
-            callers
-                .by_id
-                .insert(self.id, (gone, Arc::clone(&self.wake)));
-            self.caller_watched = true;
-        }
-    }
-
-    /// Sleeps until a publication after `observed`, or `timeout`. The caller checks `cancelled()`
-    /// when it returns.
     pub(crate) fn wait(&self, observed: u64, timeout: Duration) {
-        if self.caller_watched || gone_probe().is_none() {
+        use crate::runtime::lifecycle::{WAIT_SLICE, cancelled, has_gone_probe};
+
+        if !has_gone_probe() {
             self.wake.wait(observed, timeout);
             return;
         }
-        // Keep the checks inside the sleep, so that a live caller does not cause a fresh sample
-        // of every agent.
+        // Socket disconnect and grant expiry still need a probe. Keep those ticks inside
+        // the sleep so a live caller does not cause a fresh sample of every agent.
         let deadline = Instant::now() + timeout;
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
             self.wake.wait(observed, left.min(WAIT_SLICE));
@@ -267,10 +195,6 @@ impl Drop for WaitSubscription {
         let Some(registry) = self.registry.upgrade() else {
             return;
         };
-        if self.caller_watched {
-            let mut callers = registry.callers.lock().unwrap_or_else(crate::sync::recover);
-            callers.by_id.remove(&self.id);
-        }
         let mut state = registry.state.lock().unwrap_or_else(crate::sync::recover);
         if state.by_id.remove(&self.id).is_some() {
             for target in &self.targets {
@@ -336,47 +260,6 @@ mod tests {
         assert_eq!(subscription.generation(), observed);
         registry.publish_session("session-b");
         assert_ne!(subscription.generation(), observed);
-    }
-
-    #[test]
-    fn one_thread_wakes_the_waits_whose_caller_is_gone_and_ends_with_the_last() {
-        use crate::runtime::lifecycle::{Lifecycle, with_gone_probe};
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        let life = Lifecycle::new();
-        let registry = Arc::new(AgentWaitRegistry::default());
-        let gone = Arc::new(AtomicBool::new(false));
-        let probe = gone.clone();
-        let leaving = with_gone_probe(
-            move || probe.load(Ordering::SeqCst),
-            || {
-                let mut subscription = registry.subscribe([target("s", "r")]);
-                subscription.watch_caller(&life);
-                subscription
-            },
-        );
-        let staying = with_gone_probe(
-            || false,
-            || {
-                let mut subscription = registry.subscribe([target("s", "r")]);
-                subscription.watch_caller(&life);
-                subscription
-            },
-        );
-        assert!(leaving.caller_watched && staying.caller_watched);
-        assert_eq!(life.threads_kept(), 1);
-        let (observed, other) = (leaving.generation(), staying.generation());
-        gone.store(true, Ordering::SeqCst);
-        leaving.wait(observed, Duration::from_secs(5));
-        assert_ne!(leaving.generation(), observed, "the wait was not woken");
-        assert_eq!(staying.generation(), other, "a live caller was woken");
-
-        drop((leaving, staying));
-        let end = Instant::now() + Duration::from_secs(5);
-        while registry.callers.lock().unwrap().watched {
-            assert!(Instant::now() < end, "the thread outlived its callers");
-            std::thread::sleep(Duration::from_millis(10));
-        }
     }
 
     #[test]

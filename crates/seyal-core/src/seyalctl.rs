@@ -472,36 +472,9 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             // event table in `hooks` says what it means for this pane. An event that says nothing
             // about state (most notification types) changes nothing and exits 0.
             let rest: Vec<String> = args.skip(1).collect();
-            let (Some(kind), Some(event)) = (rest.first(), rest.get(1)) else {
-                eprintln!("usage: seyalctl agent hook <kind> <event>  (hook JSON on stdin)");
-                std::process::exit(2);
-            };
-            if crate::hooks::ancestry::suppress(kind, rest.get(2).map(String::as_str)) {
-                use std::io::Read;
-                let _ = std::io::copy(
-                    &mut std::io::stdin().take((1 << 20) + 1),
-                    &mut std::io::sink(),
-                );
-                if let Some(pane) = seyal_client::channel::pane_id()
-                    && let Ok(mut client) = socket.connect_with_timeout(Some(HOOK_DEADLINE))
-                {
-                    let _ = client.set_reply_timeout(Some(HOOK_DEADLINE / 3));
-                    let auth = crate::client::pane_token().is_none_or(|token| {
-                        client
-                            .call("core.auth", serde_json::json!({"token":token}))
-                            .is_ok()
-                    });
-                    if auth {
-                        let _ = client.call(
-                            "pane.report",
-                            serde_json::json!({"pane":pane,
-                            "hook":{"kind":kind,"event":event,"ancestry_suppressed":true}}),
-                        );
-                    }
-                }
-                return Ok(());
-            }
-            let Some(pane) = seyal_client::channel::pane_id() else {
+            let (Some(kind), Some(event), Some(pane)) =
+                (rest.first(), rest.get(1), seyal_client::channel::pane_id())
+            else {
                 eprintln!(
                     "usage: seyalctl agent hook <kind> <event>  (hook JSON on stdin; inside a Seyal pane)"
                 );
@@ -514,10 +487,9 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             // in effect (the one the installer wrote the hook from, overrides included), which this
             // short-lived process does not have: it forwards bounded fields of the payload.
             // No `core.hello` here (nor in `agent report` and `agent subagent`, which agents fire
-            // from hooks too): the `core.info` channel check that every local connection makes is
-            // the only extra round trip, and these never block an agent. They fail open as
-            // before; a service that does not agree refuses or ignores the report, and the next
-            // `seyalctl` command says why.
+            // from hooks too): it would be a second round trip inside the deadline, and these
+            // never block an agent. They fail open as before; a service that does not agree
+            // refuses or ignores the report, and the next `seyalctl` command says why.
             // The hook runs before the agent's dialog and agents give their hooks a second or two:
             // connecting, authenticating and reporting share one deadline, so a stuck daemon
             // cannot hold the agent up. Nothing is printed (some agents put a hook's output in
@@ -651,11 +623,7 @@ fn remove_registrations(
             None => {
                 let (removal, command) =
                     crate::integrations::unregister_in(manifest, kind, any_install, true);
-                let why = removal.detail().map(str::to_owned).or_else(|| {
-                    (removal == crate::integrations::Removal::NotRemovable)
-                        .then(|| crate::integrations::manual_removal(manifest, kind))
-                });
-                (removal.name().to_string(), command, why)
+                (removal.name().to_string(), command, None)
             }
         };
         failed |= matches!(outcome.as_str(), "failed" | "other_install")
@@ -664,6 +632,7 @@ fn remove_registrations(
             "other_install" => {
                 " (kept: it starts another install; add --any-install to remove it)".to_string()
             }
+            "not_removable" => " (its manifest entry declares no mcp_remove form)".to_string(),
             _ => why.map(|w| format!(" ({w})")).unwrap_or_default(),
         };
         let command = if command.is_empty() {
@@ -768,14 +737,13 @@ fn connect(socket: &ToolEndpoint) -> Client {
 
 /// Connects. `negotiate` sends `core.hello` first (once; it is the first request on the
 /// connection). An incompatible service exits with [`INCOMPATIBLE`] and a plain message.
-/// `reply` bounds all the calls made here together (`None`: the client's default for each).
+/// `reply` is a fixed reply timeout for the first call (`None`: the client's default).
 fn connect_with(
     socket: &ToolEndpoint,
     reply: Option<std::time::Duration>,
     negotiate: bool,
     json: bool,
 ) -> Client {
-    let begun = std::time::Instant::now();
     let opened = if negotiate {
         socket.connect_negotiated()
     } else {
@@ -801,9 +769,8 @@ fn connect_with(
         );
         exit_action_error(json, &message, 3, "not_dispatched", fallback);
     });
-    if let Some(reply) = reply {
-        let left = reply.saturating_sub(begun.elapsed());
-        let _ = c.set_reply_timeout(Some(left.max(std::time::Duration::from_millis(1))));
+    if reply.is_some() {
+        let _ = c.set_reply_timeout(reply);
     }
     // Inside a pane: the pane's own token limits this connection to that pane and session.
     if let Some(token) = crate::client::pane_token()

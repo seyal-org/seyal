@@ -116,16 +116,6 @@ impl Runtime {
         if super::task::is_terminal(&status)
             || matches!(status.as_str(), "closed" | "parent_closed")
         {
-            // Nothing left to watch. A handover or delegation never runs `finish_task`, so mark it
-            // finished here: otherwise its row — and this polling thread's slot — would sit in the
-            // shared 256-entry task table until a restart, since `evict_finished` only reclaims
-            // tasks whose closing steps are done. Its result, if any, was already mailed back to the
-            // parent, so reclaiming the row loses no reported work.
-            self.x_team(|i| {
-                if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
-                    e.finished = true;
-                }
-            });
             return true;
         }
         if !matches!(status.as_str(), "running" | "blocked" | "result_ready") {
@@ -415,11 +405,7 @@ impl Runtime {
                 .agents
                 .locked()
                 .get(child)
-                .filter(|a| {
-                    a.session == session
-                        && a.submission_generation == generation
-                        && a.provider_session.as_deref() == Some(&provider_session)
-                })
+                .filter(|a| a.session == session && a.submission_generation == generation)
                 .and_then(|a| a.transcript.clone());
             if let Some(named) = named {
                 let profile = self.x_inner(|i| {
@@ -442,7 +428,6 @@ impl Runtime {
                         let still_named = self.agents.locked().get(child).is_some_and(|a| {
                             a.session == session
                                 && a.submission_generation == generation
-                                && a.provider_session.as_deref() == Some(&provider_session)
                                 && a.transcript.as_ref().is_some_and(|current| {
                                     current.path == named.path && current.kind == named.kind
                                 })
@@ -587,7 +572,7 @@ mod claim_tests {
     use serde_json::json;
 
     fn seed(rt: &Arc<Runtime>, has_explicit: bool) -> (TaskExt, Value) {
-        rt.start_agent_pty(json!({"name":"worker","kind":"generic","argv":["/bin/sh","-c","while :; do sleep 1; done"]}), None, None).unwrap();
+        rt.start_agent_pty(json!({"name":"worker","kind":"generic","argv":["/bin/sh","-c","while :; do sleep 1; done"]}), None).unwrap();
         let (run_id, child_session, generation) = rt
             .agents
             .locked()
@@ -626,26 +611,6 @@ mod claim_tests {
         });
         let view = json!({"run_id":run_id,"submission":{"generation":generation}});
         (ext, view)
-    }
-
-    #[test]
-    fn an_orphaned_borrowed_task_is_finished_before_its_watcher_exits() {
-        let rt = Runtime::new();
-        seed(&rt, false);
-        rt.x_team(|team| {
-            let task = team.tasks.get_mut("t1").unwrap();
-            task.kind = "handover";
-            task.child = "gone".into();
-            task.ext.as_mut().unwrap().access_read = true;
-        });
-
-        assert!(rt.tick_borrowed("t1"));
-        rt.x_team(|team| {
-            let task = &team.tasks["t1"];
-            assert_eq!(task.status, "orphaned");
-            assert!(task.ext.as_ref().unwrap().finished);
-            assert!(!super::super::task_table::writer_held("t1", task));
-        });
     }
 
     #[test]

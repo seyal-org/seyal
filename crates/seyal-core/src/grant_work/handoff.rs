@@ -6,14 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{MAX_LIVE, MAX_LIVE_KIND};
 use crate::{
+    agents::live_adoption::LiveAgentAdoption,
     profiles::is_opt_in,
     proto::ErrorBody,
     runtime::{Runtime, err},
     security::token::Tokens,
 };
-
-/// Whether the successor adopts the agent `name` in `session`; the agents layer answers.
-pub(crate) type AdoptedAgents<'a> = &'a dyn Fn(&str, &str) -> bool;
 
 #[derive(Deserialize, Serialize)]
 #[serde(transparent)]
@@ -50,7 +48,7 @@ impl HandoffWork {
     pub(crate) fn snapshot(
         runtime: &Runtime,
         sessions: &[String],
-        agents: AdoptedAgents<'_>,
+        agents: &LiveAgentAdoption,
     ) -> Result<Self, ErrorBody> {
         let opt_in = runtime.settings.locked().opt_in().map(str::to_owned);
         let tokens = runtime.tokens();
@@ -90,7 +88,7 @@ impl HandoffWork {
         self,
         runtime: &Runtime,
         sessions: &[String],
-        agents: AdoptedAgents<'_>,
+        agents: &LiveAgentAdoption,
     ) -> Result<(), ErrorBody> {
         let opt_in = runtime.settings.locked().opt_in().map(str::to_owned);
         let mut tokens = runtime.tokens();
@@ -106,7 +104,7 @@ impl HandoffWork {
         tokens: &Tokens,
         opt_in: Option<&str>,
         sessions: &[String],
-        agents: AdoptedAgents<'_>,
+        agents: &LiveAgentAdoption,
     ) -> Result<HashMap<String, Vec<super::Entry>>, ErrorBody> {
         if self.is_empty() {
             return Ok(HashMap::new());
@@ -131,7 +129,7 @@ impl HandoffWork {
                         session_count += 1;
                         ("session", session, session, None)
                     }
-                    Work::Agent { name, session } if agents(name, session) => {
+                    Work::Agent { name, session } if agents.contains(name, session) => {
                         agent_count += 1;
                         ("agent", name, session, Some(session.clone()))
                     }
@@ -170,6 +168,7 @@ fn owner_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn handoff_ownership_checks_the_live_and_durable_grant_and_exact_session() {
@@ -183,7 +182,7 @@ mod tests {
         let (grant, secret) = incumbent
             .issue("owner", "agent", "test", vec!["read".into()], None, 600)
             .unwrap();
-        let agents = |_: &str, _: &str| false;
+        let agents = serde_json::from_value(json!({"agents": []})).unwrap();
         let receipt = HandoffWork(vec![GrantWork {
             fingerprint: incumbent.handoff_owner_fingerprint(&grant),
             grant: grant.clone(),
@@ -241,7 +240,7 @@ mod tests {
 
     #[test]
     fn handoff_ownership_uses_the_current_opt_in_generation() {
-        let agents = |_: &str, _: &str| false;
+        let agents = serde_json::from_value(json!({"agents": []})).unwrap();
         let grant = "@mcp-opt-in:already-approved";
         let receipt = HandoffWork(vec![GrantWork {
             fingerprint: None,

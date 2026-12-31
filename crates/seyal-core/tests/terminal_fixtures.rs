@@ -1369,6 +1369,11 @@ fn a_flood_of_output_stays_bounded_keeps_input_responsive_and_snapshots_recover(
     );
     // Input to the flooding session itself is accepted and the flood can be interrupted.
     send(&r, &flood, "\u{3}");
+    ok(
+        &r,
+        "session.send_key",
+        json!({"session": flood, "key": "c", "ctrl": true}),
+    );
     // Memory stays bounded: the process does not hold the flood.
     let rss = std::process::Command::new("ps")
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])
@@ -1381,8 +1386,10 @@ fn a_flood_of_output_stays_bounded_keeps_input_responsive_and_snapshots_recover(
     assert!(kb < 1_500_000, "resident {kb} KiB after a 300 MB flood");
     // After the flood ends the final screen is published (nothing stuck in a queue).
     until("flood over", || {
-        let final_state = ok(&r, "session.read", json!({"session": flood}));
-        final_state["exited"] == true
-            || final_state["text"].as_str().unwrap().contains("FLOOD-DONE")
+        send(&r, &flood, "\n");
+        rows_text(&r, &flood)
+            .iter()
+            .any(|l| l.contains("FLOOD-DONE"))
+            || screen(&r, &flood)["exited"] == true
     });
 }

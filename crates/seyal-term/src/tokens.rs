@@ -244,12 +244,6 @@ pub(crate) fn hover(dark: bool) -> UiColor {
     }
 }
 
-/// The wash over diff lines being selected: the accent, translucent, so the added and removed
-/// washes under it still show.
-pub(crate) fn line_select(accent: UiColor, dark: bool) -> UiColor {
-    [accent[0], accent[1], accent[2], if dark { 56 } else { 44 }]
-}
-
 /// The sidebar row hover wash: the mockup's 4% black on light finishes and 4.5% white on dark
 /// ones, drawn over the sidebar's own tint, which reads about 2.5 times stronger than
 /// [`hover`] there.
@@ -352,14 +346,9 @@ pub(crate) const NEEDS_ROW_ALPHA: u8 = 12;
 /// the white text on it only gains contrast whatever the finish blends it to.
 pub(crate) const ON_ACCENT_CAP: UiColor = [0, 0, 0, 40];
 
-/// The focus ring round the focused pane card: its width in points.
+/// The focus ring round the focused pane card: its width in points and the accent's alpha (75%).
 pub(crate) const FOCUS_RING_WIDTH: f32 = 1.5;
-
-/// The accent's alpha in the focus ring: 75% on dark finishes, 85% on light ones, where 75%
-/// falls below the 3:1 non-text contrast against the window surface (#527).
-pub(crate) const fn focus_ring_alpha(dark: bool) -> u8 {
-    if dark { 191 } else { 217 }
-}
+pub(crate) const FOCUS_RING_ALPHA: u8 = 191;
 
 /// Corner radii in logical points.
 pub(crate) const RADIUS_POPOVER: f32 = 16.0;

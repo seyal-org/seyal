@@ -44,7 +44,7 @@ cat > "$work/d.json" <<JSON
   {"action":"settings.set","params":{"key":"ui.appearance","value":"light"}}, $(start blocked), {"snapshot":"$out/light.png"} ]
 JSON
 # Website: two shells in the demo repository and the Changes panel showing its diff.
-site="$root/website/public/images/release-0-0-1-beta-6"
+site="$root/website/public/images/release-2026-12-16"
 cmd() { printf '{"type":"text","session":"focused","text":"%s\\n"},{"wait_ms":400}' "$1"; }
 cat > "$work/f.json" <<JSON
 [ $roots, $(cmd "cd ~/demo; clear; git status --short"),

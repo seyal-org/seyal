@@ -44,23 +44,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Applies the session-input draft guard to `session.paste`: `scripting::intercept` answers it
-    /// before its core handler, where the other session-input actions are held (#374). A person is
-    /// never held.
-    pub(crate) fn refuse_person_draft(
-        &self,
-        method: &str,
-        p: &Value,
-    ) -> Result<(), crate::proto::ErrorBody> {
-        if method != "session.paste" {
-            return Ok(());
-        }
-        for sid in self.raw_input_targets(method, p) {
-            self.guard_session_input(&sid)?;
-        }
-        Ok(())
-    }
-
     /// The sessions an action types into; empty for any other action.
     fn raw_input_targets(&self, method: &str, p: &Value) -> Vec<String> {
         match method {

@@ -8,22 +8,9 @@
 #![allow(dead_code, reason = "each test binary uses a subset of these helpers")]
 
 pub mod known_fault;
-pub mod recorded_cells;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-/// Claude 2.1.352's recorded empty auto composer. Leave upper rows for the stand-in's output.
-pub fn claude_composer() -> String {
-    let capture: recorded_cells::RecordedCells = serde_json::from_str(include_str!(
-        "../fixtures/agents/claude/2.1.352-idle-auto-80.cells.json"
-    ))
-    .unwrap();
-    format!("{}\x1b[H", capture.ansi_from(20))
-}
-
-pub const CLAUDE_BASH_APPROVAL: &str =
-    include_str!("../fixtures/agents/claude/2.1.352-approval-bash.txt");
 
 /// Records that the calling test returned early without checking anything (a tool or service it
 /// needs is missing). cargo hides the output of a passing test, so the line also goes to

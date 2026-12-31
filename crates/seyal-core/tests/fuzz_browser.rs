@@ -23,7 +23,7 @@ use std::{
 
 use fuzz_support::{Rng, corpus, mutate, rand_value, rss_bytes, run};
 use serde_json::{Value, json};
-use seyal_browser::cdp::{Cdp, CdpError, MAX_DEPTH, MAX_MESSAGE};
+use seyal_browser::cdp::{Cdp, CdpError, MAX_MESSAGE};
 
 /// A piece of the byte stream: literal bytes or `n` copies of one byte (so a cap-sized message
 /// is never held whole by the test).
@@ -164,64 +164,6 @@ struct Model {
     reason: &'static str,
 }
 
-/// The oracle's own reading of a message, sharing no code with the reader: how deeply it nests,
-/// and the integer `id` of its top-level object if it has one. Strings are cut out first, each
-/// leaving a marker that says whether it spelled `id`; what is left is only structure.
-fn shape(message: &[u8]) -> (usize, Option<u64>) {
-    let mut structure = Vec::new();
-    let mut bytes = message.iter().copied();
-    while let Some(b) = bytes.next() {
-        if b != b'"' {
-            if !b.is_ascii_whitespace() {
-                structure.push(b);
-            }
-            continue;
-        }
-        let mut text = Vec::new();
-        while let Some(c) = bytes.next() {
-            match c {
-                b'"' => break,
-                b'\\' => text.extend([c].into_iter().chain(bytes.next())),
-                _ => text.push(c),
-            }
-        }
-        structure.push(if text == b"id" { b'K' } else { b'S' });
-    }
-    let (mut depth, mut deepest, mut id) = (0usize, 0usize, None);
-    let start = structure.iter().position(|b| *b == b'{');
-    let mut level = 0usize;
-    for (i, b) in structure.iter().enumerate() {
-        match b {
-            b'{' | b'[' => {
-                depth += 1;
-                deepest = deepest.max(depth);
-            }
-            b'}' | b']' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        if start.is_some_and(|s| i >= s) {
-            match b {
-                b'{' | b'[' => level += 1,
-                b'}' | b']' => level = level.saturating_sub(1),
-                b'K' if level == 1
-                    && id.is_none()
-                    && matches!(structure.get(i.wrapping_sub(1)), Some(b'{' | b','))
-                    && structure.get(i + 1) == Some(&b':') =>
-                {
-                    let digits: String = structure[i + 2..]
-                        .iter()
-                        .take_while(|c| c.is_ascii_digit())
-                        .map(|c| char::from(*c))
-                        .collect();
-                    id = digits.parse().ok();
-                }
-                _ => {}
-            }
-        }
-    }
-    (deepest, id)
-}
-
 fn model(stream: &[u8], calls: u64) -> Model {
     let mut m = Model {
         replies: (1..=calls).map(|id| (id, None)).collect(),
@@ -230,26 +172,9 @@ fn model(stream: &[u8], calls: u64) -> Model {
     };
     let mut rest = stream;
     while let Some(end) = rest.iter().position(|b| *b == 0) {
-        let slice = &rest[..end];
-        // Mirror the reader: a message nested past MAX_DEPTH is not a framing error. The one call
-        // it answers is failed with a synthetic protocol error (its top-level id, read without
-        // descending); a too-deep message with no top-level id is dropped. The link stays open.
-        // Only a within-depth message that will not parse is a malformed frame that stops it.
-        let (depth, id) = shape(slice);
-        let v = if depth > MAX_DEPTH {
-            match id {
-                Some(id) => json!({"id": id, "error": {"message": "nested too deep"}}),
-                None => {
-                    rest = &rest[end + 1..];
-                    continue;
-                }
-            }
-        } else {
-            let Ok(v) = serde_json::from_slice::<Value>(slice) else {
-                m.reason = "malformed message";
-                break;
-            };
-            v
+        let Ok(v) = serde_json::from_slice::<Value>(&rest[..end]) else {
+            m.reason = "malformed message";
+            break;
         };
         rest = &rest[end + 1..];
         if let Some(id) = v.get("id").and_then(Value::as_u64) {

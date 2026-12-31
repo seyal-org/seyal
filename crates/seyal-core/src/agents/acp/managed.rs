@@ -289,7 +289,6 @@ impl Runtime {
             turn_record: TurnRecord::default(),
             conversation: Default::default(),
             provider_session: Some(provider_session.clone()),
-            observed_provider_session: None,
             transcript: None,
             created: now,
             state_since: now,
@@ -1050,13 +1049,7 @@ impl Runtime {
         if live_driver.is_none() {
             self.claim_takeover(run_id, &provider_session)?;
             return managed_takeover::start_takeover_pty(
-                self,
-                &name,
-                &session,
-                &kind,
-                &cwd,
-                argv,
-                (&identity, &provider_session),
+                self, &name, &session, &kind, &cwd, argv, &identity,
             );
         }
         // Publish TakingOver before waiting on any provider-control mutex. Revocation can then
@@ -1092,15 +1085,7 @@ impl Runtime {
         // evidence before the same run is attached to its PTY continuation.
         self.x_forget(&name, &session);
         self.claim_takeover(run_id, &provider)?;
-        managed_takeover::start_takeover_pty(
-            self,
-            &name,
-            &session,
-            &kind,
-            &cwd,
-            argv,
-            (&identity, &provider),
-        )
+        managed_takeover::start_takeover_pty(self, &name, &session, &kind, &cwd, argv, &identity)
     }
 
     /// Claims one stopped ACP run. A native resume requires `session/resume`; load is deliberately
@@ -1308,7 +1293,6 @@ impl Runtime {
             turn_record: TurnRecord::default(),
             conversation: Default::default(),
             provider_session: Some(provider_session.into()),
-            observed_provider_session: None,
             transcript: None,
             created: now,
             state_since: now,
@@ -1470,6 +1454,41 @@ fn driver_error(error: Error) -> crate::proto::ErrorBody {
         err(code, "ACP adapter operation failed")
     } else {
         err(code, format!("ACP adapter operation failed: {detail}"))
+    }
+}
+
+fn safe_value(value: &Value, depth: usize) -> Value {
+    if depth > 4 {
+        return Value::Null;
+    }
+    match value {
+        Value::String(text) => {
+            let (redacted, _) = crate::agents::manifest::redact(text);
+            json!(crate::agents::sanitize(&redacted, 512, false))
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .take(8)
+                .map(|v| safe_value(v, depth + 1))
+                .collect(),
+        ),
+        Value::Object(items) => {
+            let mut safe = serde_json::Map::new();
+            for (key, value) in items.iter().take(16) {
+                let key = crate::agents::sanitize(key, 64, false);
+                safe.insert(key, safe_value(value, depth + 1));
+            }
+            Value::Object(safe)
+        }
+        _ => value.clone(),
+    }
+}
+fn bounded_event(event: Value) -> Value {
+    if serde_json::to_vec(&event).map_or(true, |bytes| bytes.len() > 8 * 1024) {
+        json!({"type":event["type"],"truncated":true,"source":"acp"})
+    } else {
+        event
     }
 }
 

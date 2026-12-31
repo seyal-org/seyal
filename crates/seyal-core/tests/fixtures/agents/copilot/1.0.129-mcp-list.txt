@@ -1,6 +1,0 @@
-User servers:
-  seyal-dev (local)
-
-Builtin servers:
-  computer-use (local, disabled)
-

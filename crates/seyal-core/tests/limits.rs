@@ -419,14 +419,9 @@ fn a_reader_that_stops_reading_neither_starves_others_nor_stalls_pty_progress() 
             }
         }
     });
-    // The server ends up holding one unsent reply for it: not just one on its way out.
-    let mut held_since = None;
+    // The server ends up holding an unsent reply for it.
     until("the server to hold a reply for the slow reader", || {
-        if svc.g.bytes_in_use() == 0 {
-            held_since = None;
-            return false;
-        }
-        held_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(100)
+        svc.g.bytes_in_use() > 0
     });
     // Meanwhile: a control request on another connection is answered...
     let mut c = Client::connect(&svc.sock).unwrap();
@@ -441,11 +436,9 @@ fn a_reader_that_stops_reading_neither_starves_others_nor_stalls_pty_progress() 
     until("terminal output", || {
         screen_has(&svc.rt, &s, "progress-while-stalled")
     });
-    // Read in this order: on a busy machine the write deadline can already have ended it.
-    let held = svc.g.bytes_in_use() > 0;
     assert!(
-        held || svc.g.snapshot()["frames"]["write_timeouts"] == 1,
-        "the slow reader holds its reply until its deadline: nothing was dropped to make room"
+        svc.g.bytes_in_use() > 0,
+        "the slow reader still holds its reply: nothing was dropped to make room"
     );
     // Its write deadline ends it; the reservation is released and counted.
     until("the stalled write to time out", || {

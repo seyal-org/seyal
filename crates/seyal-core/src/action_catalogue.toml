@@ -1327,15 +1327,3 @@ description = "Open a pane that forwards a pod's port to this machine. It ends w
 group = "Connections"
 visibility = "automation"
 keywords = ["kubectl", "port forward", "pod", "tunnel"]
-
-["review.fixed"]
-title = "Mark Review Comments Fixed"
-description = "The agent in a pane marks the comments sent to it as fixed."
-group = "Files"
-visibility = "automation"
-
-["changes.revert_hunk"]
-title = "Undo a Change"
-description = "Undo one hunk of the changes in the working file."
-group = "Files"
-visibility = "automation"

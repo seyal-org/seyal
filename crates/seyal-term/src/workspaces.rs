@@ -461,7 +461,6 @@ impl App {
 
     /// Runs a dropdown row and closes the dropdown.
     pub(super) fn run_workspace_target(&mut self, target: Target) {
-        self.release_review_keys();
         self.set_overlay(Overlay::None);
         match target {
             Target::Workspace(id) => {

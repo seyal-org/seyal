@@ -1,9 +1,0 @@
-{
-  "session_id": "[redacted]",
-  "transcript_path": "[redacted]",
-  "cwd": "[redacted]",
-  "permission_mode": "off",
-  "hook_event_name": "Notification",
-  "message": "Factory CLI needs permission to execute 1 tool(s)",
-  "notification_type": "permission_prompt"
-}

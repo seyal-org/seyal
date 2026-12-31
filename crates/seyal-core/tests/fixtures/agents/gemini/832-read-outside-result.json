@@ -1,3 +1,0 @@
-{
-  "error": "Path not in workspace: Attempted path \"~/outside/readme.txt\" resolves outside the allowed workspace directories: ~/work or the project temp directory: ~/.gemini/tmp/work"
-}

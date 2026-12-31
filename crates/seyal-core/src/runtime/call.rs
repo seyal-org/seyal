@@ -37,9 +37,6 @@ struct KeyArgs {
     /// composes a symbol; Shift-1 types "!"). Only used with Alt; a plain key types its own character.
     #[serde(default)]
     text: Option<String>,
-    /// The macOS client supplied the key text without Option composition.
-    #[serde(default)]
-    option_as_alt: bool,
 }
 #[derive(Deserialize)]
 struct Size {
@@ -133,9 +130,6 @@ impl Runtime {
         if caller.trust != crate::access::Trust::Embedded || self.action_scope(method).is_some() {
             self.gate(&caller, method, &p)?;
             self.refuse_blocked_input(&caller, method, &p)?;
-            // A managed caller must not write over or submit a person's unsent draft through a
-            // bulk session-input action, as `agent.keys` is already refused (#374).
-            self.refuse_person_draft(method, &p)?;
         }
         // CONN-004: input to a protected pane, or a command on a protected host, needs a grant
         // that includes protected targets (people and approved calls are not grants).
@@ -301,15 +295,19 @@ impl Runtime {
             "session.send_text" => {
                 let a: Text = params(p)?;
                 self.guard_session_input(&a.session)?;
-                self.get(&a.session)?.try_write_text(a.text, false)?;
+                self.get(&a.session)?.write_raw(a.text.into_bytes());
                 Ok(Value::Null)
             }
             "session.type_text" => {
                 let a: Text = params(p)?;
                 self.guard_session_input(&a.session)?;
+                let s = self.get(&a.session)?;
                 // A token or grant is automation: its text is not a person typing.
-                self.get(&a.session)?
-                    .try_write_text(a.text, !automated_caller())?;
+                if automated_caller() {
+                    s.write_raw(a.text.into_bytes());
+                } else {
+                    s.type_text(a.text);
+                }
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
@@ -400,7 +398,11 @@ impl Runtime {
                 };
                 let automated = automated_caller();
                 let session = self.get(&a.session)?;
-                session.key_from_client(press, a.option_as_alt, automated);
+                if automated {
+                    session.key_automated(press);
+                } else {
+                    session.key(press);
+                }
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }

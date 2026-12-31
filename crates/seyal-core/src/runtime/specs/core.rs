@@ -91,7 +91,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "session.send_key",
         description: "Send one key (e.g. Enter, Ctrl-c via ctrl:true)",
         scope: "input",
-        params: "{session, key, ctrl?, alt?, shift?, logo?, text?, option_as_alt?:bool}",
+        params: "{session, key, ctrl?, alt?, shift?, logo?, text?}",
     },
     ActionSpec {
         name: "session.select",

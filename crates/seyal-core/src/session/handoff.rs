@@ -83,7 +83,7 @@ pub(super) fn spawn_pty_reader(
     reader_tap: Arc<Mutex<Option<Tap>>>,
     screen_reply_tap: Arc<Mutex<Option<Tap>>>,
     reader_state: Arc<(Mutex<Shared>, Condvar)>,
-    reap_child: Arc<crate::lockrank::Ranked<Box<dyn crate::pty::Child + Send + Sync>>>,
+    reap_child: Arc<Mutex<Box<dyn crate::pty::Child + Send + Sync>>>,
     reap_closing: Arc<std::sync::atomic::AtomicBool>,
     go: std::sync::mpsc::Receiver<()>,
 ) -> std::io::Result<JoinHandle<()>> {

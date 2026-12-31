@@ -1,4 +1,3 @@
-use crate::app::reread::what;
 use std::time::Instant;
 
 pub(super) fn approval_key_enabled(focused: bool, shown_at: Option<Instant>, now: Instant) -> bool {
@@ -175,32 +174,12 @@ impl super::App {
         self.refresh_pending_items(dismissed.as_ref());
     }
 
-    /// A busy or failed read is not "the inbox is empty": emptying it on one would drop a pending
-    /// approval from view while a slow action holds the connection (#420), so what is shown stays
-    /// and is read again.
     pub(super) fn refresh_pending_items(
         &mut self,
         dismissed: Option<&std::collections::HashSet<String>>,
     ) {
-        let lost = std::cell::Cell::new(false);
-        let (items, total) = read_pending(
-            |o| {
-                if lost.get() {
-                    return serde_json::Value::Null;
-                }
-                self.read_answer("request.list", pending_query(o))
-                    .unwrap_or_else(|| {
-                        lost.set(true);
-                        serde_json::Value::Null
-                    })
-            },
-            dismissed,
-        );
-        if lost.get() {
-            self.reread_failed(what::REQUESTS);
-            return;
-        }
-        self.reread_answered(what::REQUESTS);
+        let (items, total) =
+            read_pending(|o| self.call("request.list", pending_query(o)), dismissed);
         self.pending_total = total.max(items.len());
         self.pending_requests = items;
         self.pending_read_at = std::time::Instant::now();

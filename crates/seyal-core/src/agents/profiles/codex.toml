@@ -1,7 +1,7 @@
 # Built-in profile for the `codex` kind (ADR-0006). Edit a copy in <config>/agents/codex.toml to override it.
 
 id = "codex"
-version = "2026.12.30.1"
+version = "2026.12.29.1"
 engine = 1
 display = "Codex"
 
@@ -10,181 +10,26 @@ order = 2
 [detect]
 process_names = ["codex"]
 identify = ["codex"]
-# Every screen rule below was read from a real screen (tests/fixtures/agents/codex). The shared
-# rules would also match a command's own words (a justification that says "do you want to") and
-# ordinary output that quotes "(y/n)" or "thinking", and some answer a prompt with the wrong key.
-drop_rules = ["*"]
-
-# First-run choices and questions: the person answers them (input).
-[[detect.rules]]
-id = "sign-in-method"
-state = "blocked"
-wait = "input"
-tail = 15
-contains = ["choose how you want to use codex", "sign in with chatgpt", "sign in another way"]
-last_line = ["press enter to continue"]
-
-[[detect.rules]]
-id = "sign-in-other"
-state = "blocked"
-wait = "input"
-tail = 18
-contains = ["sign in another way", "use an openai api key", "use a custom provider or gateway"]
-last_line = ["press esc to go back"]
-
-[[detect.rules]]
-id = "sign-in-api-key"
-state = "blocked"
-wait = "input"
-tail = 14
-contains = ["paste or type your api key below.", "press enter to save"]
-last_line = ["press esc to go back"]
 
 [[detect.rules]]
 id = "trust-folder"
 state = "blocked"
-wait = "input"
 contains = ["trust this folder?", "trust and continue", "back to agent command center"]
 last_line = ["enter continue · esc back · ⌃c quit"]
 detail = "Trust this folder?"
 tail = 200
 
 [[detect.rules]]
-id = "hooks-review"
-tail = 14
-state = "blocked"
-wait = "input"
-contains = ["hooks need review", "trust all and continue"]
-last_line = ["enter confirm · esc skip"]
-
-[[detect.rules]]
-id = "hooks-review-table"
-state = "blocked"
-wait = "input"
-tail = 20
-contains = ["hooks need review before they can run"]
-last_line = ["t trust all · enter review · esc close"]
-
-# The question tool of plan mode: the footer is the last line of the dialog.
-[[detect.rules]]
-id = "question-dialog"
-state = "blocked"
-wait = "input"
-tail = 3
-last_line = ["tab to add notes | enter to submit answer | esc to interrupt"]
-
-# A command that needs approval. Enter is safe only while the highlight is on "Yes, proceed", the
-# one-time choice; the second choice is a persistent rule for the command prefix.
-[[detect.rules]]
-id = "approval-command"
-state = "blocked"
-wait = "approval"
-tail = 19
-contains = ["› 1. yes, proceed (y)", "yes, and don't ask again for commands", "no, and tell codex what to do differently"]
-last_line = ["press enter to confirm or esc to cancel"]
-approve_keys = ["Enter"]
-deny_keys = ["Escape"]
-
-# The persistent and reject choices are held for manual input.
-[[detect.rules]]
-id = "approval-command-persistent"
-state = "blocked"
-wait = "approval"
-tail = 19
-contains = ["1. yes, proceed (y)", "› 2. yes, and don't ask again", "no, and tell codex what to do differently"]
-last_line = ["press enter to confirm or esc to cancel"]
-
-[[detect.rules]]
-id = "approval-command-reject"
-state = "blocked"
-wait = "approval"
-tail = 19
-contains = ["1. yes, proceed (y)", "› 3. no, and tell codex what to do differently"]
-last_line = ["press enter to confirm or esc to cancel"]
-
-# An MCP tool prompt has its own approval choices and footer.
-[[detect.rules]]
-id = "approval-mcp-once"
-state = "blocked"
-wait = "approval"
-tail = 19
-contains = ["mcp server to run tool", "› 1. allow run the tool and continue", "2. allow for this session", "4. cancel"]
-last_line = ["enter to submit | esc to cancel"]
-approve_keys = ["Enter"]
-deny_keys = ["Escape"]
-
-[[detect.rules]]
-id = "approval-mcp-session"
-state = "blocked"
-wait = "approval"
-tail = 19
-contains = ["mcp server to run tool", "› 2. allow for this session"]
-last_line = ["enter to submit | esc to cancel"]
-
-[[detect.rules]]
-id = "approval-mcp-always"
-state = "blocked"
-wait = "approval"
-tail = 19
-contains = ["mcp server to run tool", "› 3. always allow"]
-last_line = ["enter to submit | esc to cancel"]
-
-[[detect.rules]]
-id = "approval-mcp-cancel"
-state = "blocked"
-wait = "approval"
-tail = 19
-contains = ["mcp server to run tool", "› 4. cancel"]
-last_line = ["enter to submit | esc to cancel"]
-
-# While a reply is written the footer reads "esc to interrupt"; while a tool runs only the status
-# line above the input box does.
-[[detect.rules]]
-id = "working-footer"
-state = "working"
-tail = 3
-contains = ["esc to interrupt"]
-
-[[detect.rules]]
-id = "working-status"
-state = "working"
-tail = 8
-contains = ["• working (", "esc to interrupt)"]
-
-# An error is painted above the input box, in red (read only on a live screen).
-[[detect.rules]]
 id = "usage-limit"
 state = "failed"
 contains = ["■ you’ve hit your usage limit.", "try again at"]
 
 [[detect.rules]]
-id = "server-error"
-state = "failed"
-contains = ["■ we’re currently experiencing high demand"]
-
-[[detect.rules]]
-id = "invalid-request"
-state = "failed"
-contains = ['■ {"error":', '"invalid_request_error"']
-
-# The input box. Plan mode replaces the shortcuts hint in the footer, so only the placeholder and
-# its mark are matched.
-[[detect.rules]]
-id = "background-terminal"
-state = "idle"
-wait = "background"
-background_row = { offset = -3, before = "", after = " background terminal running · /ps to view · /stop to close", alternate_after = [" background terminals running · /ps to view · /stop to close", " background terminal running · /ps to view ·", " background terminals running · /ps to view ·"] }
-tail = 8
-contains = [" background terminal", "› ask ", " to do anything"]
-
-[[detect.rules]]
 id = "composer-idle"
 state = "idle"
-tail = 8
-contains = ["› ask ", " to do anything"]
+contains = ["› ask ", " to do anything", "for shortcuts"]
 
 [launch]
-private_server_flag = "--no-daemon"
 command = ["codex"]
 resume = ["codex", "resume", "{session}"]
 model_args = ["--model", "{value}"]
@@ -196,22 +41,19 @@ default_permission = "workspace-write"
 name = "read-only"
 args = ["--sandbox", "read-only"]
 weakens = false
-about = "Blocks writes in the sandbox. Codex can request approval for an escalation"
+about = "Reads files only; asks before any change"
 
 [[launch.permissions]]
 name = "workspace-write"
 args = ["--sandbox", "workspace-write"]
 weakens = false
-about = "Allows workspace writes. Codex can request approval for an escalation"
+about = "Edits and runs commands inside this folder only"
 
 [[launch.permissions]]
 name = "full-access"
 args = ["--sandbox", "danger-full-access"]
 weakens = true
-about = "Runs commands without filesystem sandbox restrictions"
-
-[drivers.acp]
-command = ["codex-acp"]
+about = "No sandbox: may change anything on this computer"
 
 [mcp]
 register = ["codex", "mcp", "add", "{name}", "--", "{launch...}"]
@@ -229,10 +71,8 @@ placeholders = ["Ask Codex to do anything"]
 mechanism = "json-hooks"
 
 [integration.hooks]
-shared_server = { executable = "codex", argv = ["app-server", "--managed-daemon"] }
 settings = [".codex", "hooks.json"]
 transcript_field = "transcript_path"
-session_field = "session_id"
 
 [integration.hooks.correlation]
 submit_event = "UserPromptSubmit"

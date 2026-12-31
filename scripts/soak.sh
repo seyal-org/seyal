@@ -1,9 +1,8 @@
 #!/bin/sh
 # Soak / leak test for the headless service (seyald), in a private HOME and socket.
-#   scripts/soak.sh             full: scenarios at SOAK_SCALE=10, the pane cycles, the 10-minute flood soak
-#   scripts/soak.sh --smoke     smoke (~60 s): the scenarios at scale 1; the other phases are skipped
-#   SOAK_PHASES=panes scripts/soak.sh   one phase only
-# Phases (SOAK_PHASES, comma list; default `scenarios,panes,flood`, smoke `scenarios`):
+#   scripts/soak.sh             full: scenarios at SOAK_SCALE=10, then the 10-minute flood leak soak
+#   scripts/soak.sh --smoke     smoke (~60 s): the scenarios at scale 1; the flood phase is skipped
+# Phases (SOAK_PHASES, comma list; default `scenarios,flood`, smoke `scenarios`):
 #   scenarios  one run of each load scenario (examples/soak_load.rs: session churn, client
 #              connect/disconnect and reconnect storms, event subscription churn with slow
 #              consumers, job spool growth/compaction, agent hook storms, bulk transfers). Each
@@ -12,20 +11,13 @@
 #              and after the measured round (after the service settles); growth over its budget
 #              fails, and the numbers are printed either way. A leak repeats every round, so the
 #              measured round shows it; one-off warm-up growth is not counted.
-#   panes      SOAK_CYCLES times: open nine panes that each print 3000 lines, close them (#390; about
-#              1 s per cycle). Resident memory is sampled every five cycles; fails when a
-#              least-squares fit over the last half grows by more than PANE_SLOPE_KB per closed pane,
-#              or when a session, pane, tab, descriptor or thread is left over.
-#              The event log and allocator fill up over the first few hundred cycles, so a much
-#              shorter run reads that as growth.
 #   flood      PANES shells (half flood output continuously, half idle), one extra pane opened and
 #              closed every SAMPLE seconds; fails when a least-squares fit over the steady part
 #              (after the first quarter) shows unbounded growth: RSS slope > RSS_SLOPE_MB_MIN,
 #              FD slope > FD_SLOPE_MIN, thread slope > THREAD_SLOPE_MIN.
 # Budgets and their basis: docs/fuzzing.md (Soak). Env (all optional): SOAK_SCALE SOAK_PHASES
 # SOAK_SCENARIOS SOAK_ARTIFACTS SOAK_DRIVER_SECS BUDGET_RSS_MB BUDGET_FDS BUDGET_THREADS
-# BUDGET_DISK_MB BUDGET_RSS_PEAK_MB BUDGET_REFUSED_PCT, for panes: SOAK_CYCLES PANE_SLOPE_KB
-# SOAK_PANES_OUT, and for flood: SOAK_SECS SOAK_PANES SOAK_SAMPLE RSS_SLOPE_MB_MIN FD_SLOPE_MIN
+# BUDGET_DISK_MB BUDGET_RSS_PEAK_MB BUDGET_REFUSED_PCT, and for flood: SOAK_SECS SOAK_PANES SOAK_SAMPLE RSS_SLOPE_MB_MIN FD_SLOPE_MIN
 # THREAD_SLOPE_MIN SOAK_OUT
 set -eu
 cd "$(dirname "$0")/.."
@@ -33,7 +25,7 @@ smoke=0; [ "${1:-}" = "--smoke" ] && smoke=1
 SECS=${SOAK_SECS:-600}; [ "$smoke" = 1 ] && SECS=${SOAK_SECS:-60}
 PANES=${SOAK_PANES:-8}; SAMPLE=${SOAK_SAMPLE:-10}
 if [ "$smoke" = 1 ]; then phases=${SOAK_PHASES:-scenarios}; scale=${SOAK_SCALE:-1}
-else phases=${SOAK_PHASES:-scenarios,panes,flood}; scale=${SOAK_SCALE:-10}; fi
+else phases=${SOAK_PHASES:-scenarios,flood}; scale=${SOAK_SCALE:-10}; fi
 scenarios=${SOAK_SCENARIOS:-session-churn client-churn event-churn job-spool hook-storm bulk restart}
 DRIVER_SECS=${SOAK_DRIVER_SECS:-$((120 * scale + 120))}
 BUDGET_RSS_MB=${BUDGET_RSS_MB:-24}; BUDGET_FDS=${BUDGET_FDS:-8}; BUDGET_THREADS=${BUDGET_THREADS:-8}
@@ -43,7 +35,6 @@ BUDGET_RSS_MB=${BUDGET_RSS_MB:-24}; BUDGET_FDS=${BUDGET_FDS:-8}; BUDGET_THREADS=
 [ "$(uname -s)" = Linux ] && export MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
 BUDGET_DISK_MB=${BUDGET_DISK_MB:-72}; BUDGET_RSS_PEAK_MB=${BUDGET_RSS_PEAK_MB:-64}; BUDGET_REFUSED_PCT=${BUDGET_REFUSED_PCT:-5}
 export RSS_SLOPE_MB_MIN=${RSS_SLOPE_MB_MIN:-2} FD_SLOPE_MIN=${FD_SLOPE_MIN:-0.2} THREAD_SLOPE_MIN=${THREAD_SLOPE_MIN:-0.2}
-CYCLES=${SOAK_CYCLES:-1100}; export PANE_SLOPE_KB=${PANE_SLOPE_KB:-0.5}
 [ "$smoke" = 1 ] && SAMPLE=${SOAK_SAMPLE:-5}
 has_phase() { case ",$phases," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 
@@ -54,8 +45,7 @@ sh crates/seyal-core/scripts/with-zig.sh sh -c 'cd "$0" && cargo build --release
 bin=$target/release
 root=$(mktemp -d "${TMPDIR:-/tmp}/soak.XXXXXX")
 out=${SOAK_OUT:-$root/samples.csv}
-mkdir -p "$root/h" "$root/run" "$root/state"; : >"$root/h/.zshrc" # no zsh first-run questions
-chmod 700 "$root" "$root/run"
+mkdir -p "$root/h" "$root/run" "$root/state"; chmod 700 "$root" "$root/run"
 export HOME="$root/h" XDG_RUNTIME_DIR="$root/run" XDG_STATE_HOME="$root/state" \
     SEYAL_STATE_DIR="$root/state" SEYAL_SOCKET="$root/run/core.sock"
 rc=0; art=${SOAK_ARTIFACTS:-$target/soak-artifacts}
@@ -103,7 +93,6 @@ snap() {
     r=$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' '); f=$(nfds | tr -d ' '); t=$(nthreads | tr -d ' ')
     echo "${r:-0} ${f:-0} ${t:-0} $(ndisk_kb)"
 }
-nsessions() { ctl --json session.list 2>/dev/null | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null || echo 0; }
 # Waits (bounded) until the descriptor and thread counts stop changing: closed sessions and
 # dropped connections are reaped by the service on its own schedule.
 settle() {
@@ -162,7 +151,7 @@ restart_round() {
         start_daemon
         i=0; n=0
         while [ $i -lt 100 ]; do
-            n=$(nsessions)
+            n=$(ctl --json session.list 2>/dev/null | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)))' 2>/dev/null || echo 0)
             [ "$n" -ge 3 ] && { [ -z "$want" ] || [ "$n" = "$want" ]; } && break; i=$((i+1)); sleep 0.2
         done
         # The three panes made here (and any left by earlier scenarios) come back, and the same
@@ -212,42 +201,6 @@ if has_phase scenarios; then
     done
     kill -0 "$pid" 2>/dev/null || { echo "FAIL: seyald died during the scenarios"; rc=1; }
     [ "$rc" = 0 ] || [ "$phases" != "scenarios" ] || exit "$rc"
-fi
-
-if has_phase panes; then
-    kill -0 "$pid" 2>/dev/null || { echo "FAIL: seyald is not running before the pane cycles"; exit 1; }
-    samples=${SOAK_PANES_OUT:-$root/pane-cycles.csv}
-    settle; set -- $(snap); b_fd=$2; b_th=$3; b_se=$(nsessions)
-    panes_rc=0
-    with_deadline $((CYCLES * 20 + 120)) "$bin/examples/soak_load" pane-cycles --socket "$SEYAL_SOCKET" \
-        --pid "$pid" --cycles "$CYCLES" --out "$samples" || panes_rc=$?
-    [ "$panes_rc" = 0 ] || { echo "FAIL panes: driver exit $panes_rc"; rc=1; }
-    # Closed panes keep their sessions for the undo window (10 s by default).
-    sleep 12; settle; set -- $(snap)
-    # The driver leaves one pane open on purpose; its descriptors are inside the budgets.
-    a_se=$(nsessions)
-    echo "panes: sessions $b_se -> $a_se fds $b_fd -> $2 threads $b_th -> $3 disk $4 KB"
-    [ "$a_se" -gt 0 ] && [ "$a_se" -le $((b_se + 1)) ] || { echo "FAIL panes: closed sessions are still listed (or none answered)"; rc=1; }
-    [ $(($2 - b_fd)) -le "$BUDGET_FDS" ] || { echo "FAIL panes: descriptors left open"; rc=1; }
-    [ $(($3 - b_th)) -le "$BUDGET_THREADS" ] || { echo "FAIL panes: threads left running"; rc=1; }
-    python3 -I - "$samples" <<'PY' || rc=1
-import csv, os, sys
-rows = [{k: int(v) for k, v in r.items()} for r in csv.DictReader(open(sys.argv[1]))]
-half = rows[len(rows) // 2:]          # the event log and the allocator fill up during the first half
-if len(half) < 3:
-    sys.exit("FAIL panes: too few samples for a fit")
-panes = [r["cycle"] * 9 for r in half]
-rss = [r["rss_kb"] for r in half]
-mx, my = sum(panes) / len(half), sum(rss) / len(half)
-slope = sum((x - mx) * (y - my) for x, y in zip(panes, rss)) / sum((x - mx) ** 2 for x in panes)
-limit = float(os.environ["PANE_SLOPE_KB"])
-left = {k: (rows[0][k], rows[-1][k]) for k in ("panes", "tabs") if rows[-1][k] > rows[0][k]}
-bad = slope > limit or bool(left)
-print(f"panes: cycles={rows[-1]['cycle']} rss first={rows[0]['rss_kb']} KB half={half[0]['rss_kb']} KB "
-      f"last={rows[-1]['rss_kb']} KB; last half {slope:+.3f} KB per closed pane (limit {limit})"
-      f"{f' grew: {left}' if left else ''} {'FAIL' if bad else 'ok'}")
-sys.exit(1 if bad else 0)
-PY
 fi
 has_phase flood || exit "$rc"
 

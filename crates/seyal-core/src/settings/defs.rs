@@ -2,11 +2,6 @@ use serde_json::json;
 
 use super::{Def, Kind};
 
-/// What `activity.ignore` hides until the person sets it: standalone language-server binaries, which an
-/// editor or an agent starts behind the scenes and nobody launched on purpose. Data, not logic:
-/// the setting replaces it. Quit and pane-close checks still count these programs.
-const DEFAULT_ACTIVITY_IGNORE: &str = "rust-analyzer,gopls,clangd,lua-language-server";
-
 pub const DEFS: &[Def] = &[
     Def {
         key: "confirm.pane",
@@ -413,8 +408,8 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "activity.ignore",
         kind: Kind::Text,
-        default: || json!(DEFAULT_ACTIVITY_IGNORE),
-        description: "Program names (comma-separated or JSON array) that Activity and the inbox's Working group leave out of background work, e.g. helper processes an agent starts. The default lists standalone language-server binaries (rust-analyzer, gopls, clangd, lua-language-server); matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces it, so keep any default name you still want hidden",
+        default: || json!(""),
+        description: "Program names (comma-separated or JSON array) the inbox's Working group leaves out of background work, e.g. helper processes an agent starts",
     },
     Def {
         key: "activity.max_items",
@@ -486,7 +481,7 @@ pub const DEFS: &[Def] = &[
         key: "terminal.pane_env",
         kind: Kind::Text,
         default: || json!(crate::pane_env::DEFAULT_PANE_ENV),
-        description: "Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images and raises OSC 9 notifications, but some programs enable them only for terminals they know by name; the default tells agents that go by TERM_PROGRAM that this is a Ghostty-compatible terminal. Each active agent profile adds its own variables to every new pane (launch.pane_env); an entry here with the same name wins. Empty adds nothing from this setting; applies to panes started afterwards",
+        description: "Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images and raises OSC 9 notifications, but some programs enable them only for terminals they know by name; the default tells Claude Code to show images anyway and tells Codex (which goes by TERM_PROGRAM) that this is a Ghostty-compatible terminal. Empty adds nothing; applies to panes started afterwards",
     },
     Def {
         key: "terminal.click_to_move_cursor",
@@ -623,13 +618,13 @@ pub const DEFS: &[Def] = &[
         key: "integrations.auto_register",
         kind: Kind::Bool,
         default: || json!(true),
-        description: "On start, register Seyal's MCP server with the installed agent CLIs whose profile declares an MCP registration, only while mcp.grant is also on",
+        description: "On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex), only while mcp.grant is also on",
     },
     Def {
         key: "integrations.auto_register_status",
         kind: Kind::Text,
         default: || json!("Not run"),
-        description: "Latest automatic MCP registration result",
+        description: "Latest automatic Claude and Codex MCP registration result",
     },
     Def {
         key: "update.auto_check",
@@ -774,12 +769,6 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Text,
         default: || json!(""),
         description: "MCP tool names (comma separated) to leave out of the tool list. List only, not a block: a call by name is still governed by the grant, not by this list",
-    },
-    Def {
-        key: "term.option_as_alt",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "On macOS, send Option as the terminal Alt modifier instead of composing characters",
     },
     Def {
         key: "term.reduced_motion",

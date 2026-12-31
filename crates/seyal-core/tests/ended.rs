@@ -38,7 +38,7 @@ if [ "$1" = -G ]; then
     echo "userknownhostsfile ~/.ssh/kh_$dest ~/.ssh/known_hosts2"
   fi
   echo "stricthostkeychecking $(cat "$D/strict-$dest" 2>/dev/null || echo ask)"
-  if [ -f "$D/more-$dest" ]; then cat "$D/more-$dest" || exit 1; echo; fi
+  [ -f "$D/more-$dest" ] && cat "$D/more-$dest" && echo
   exit 0
 fi
 case " $* " in *" -O check "*) [ -f "$D/master-$dest" ] && exit 0; exit 255 ;; esac

@@ -54,22 +54,7 @@ const CUSTOM: &str = r#"{"version":1,"kinds":{"customx":{"command":["sh"],"proce
 #[test]
 fn every_kind_follows_the_same_lifecycle_approval_and_exit_rules() {
     let r = Runtime::new();
-    let mut fixture: Value = serde_json::from_str(CUSTOM).unwrap();
-    let stock = seyal_core::agents::manifest::Manifest::builtin();
-    for kind in ["claude", "codex", "opencode", "bob"] {
-        let mut entry = serde_json::to_value(&stock.kinds[kind]).unwrap();
-        entry["rules"].as_array_mut().unwrap().push(json!({
-            "id":"fixture-yn","state":"blocked","wait":"approval",
-            "last_line":["do you want to proceed? (y/n)"],
-            "approve_keys":["y","Enter"],"deny_keys":["n","Enter"]
-        }));
-        fixture["kinds"][kind] = entry;
-    }
-    ok(
-        &r,
-        "agent.manifest_load",
-        json!({"json": fixture.to_string()}),
-    );
+    ok(&r, "agent.manifest_load", json!({"json": CUSTOM}));
     for kind in KINDS {
         let n = format!("c-{kind}");
         // Approval: detected as blocked, never answered by itself, a prompt is refused, and only

@@ -108,7 +108,7 @@ pub(super) fn over(text: &str) -> bool {
 
 /// Whether an accessibility panel is one that holds the keyboard while it is up.
 pub(super) fn owns(panel: u64) -> bool {
-    (A11Y_CX..A11Y_CX + 0x30_0000).contains(&panel) || panels::review_view::view_owns(panel)
+    (A11Y_CX..A11Y_CX + 0x30_0000).contains(&panel)
 }
 
 /// Everything the two overlays and the pane hooks remember (`App::cx`).
@@ -147,7 +147,7 @@ pub(super) struct State {
     applied: Vec<(Show, Instant)>,
     /// A dialog the Connections view opened is up: the view stays under it and takes its place
     /// when the dialog closes.
-    under: Option<Overlay>,
+    under: bool,
     /// The running service did not know `connections.show`.
     pub older: bool,
 }
@@ -341,7 +341,7 @@ impl App {
     pub(super) fn cx_open(&self) -> bool {
         match self.overlay {
             Overlay::QuickConnect => !closing(self),
-            Overlay::ConnectionsView | Overlay::ReviewView => true,
+            Overlay::ConnectionsView => true,
             Overlay::None => self.chip_menu_open(),
             _ => false,
         }
@@ -351,7 +351,7 @@ impl App {
     pub(super) fn cx_draws(&self) -> bool {
         matches!(
             self.overlay,
-            Overlay::QuickConnect | Overlay::ConnectionsView | Overlay::ReviewView
+            Overlay::QuickConnect | Overlay::ConnectionsView
         ) || self.cx_open()
     }
 
@@ -407,58 +407,39 @@ impl App {
         }
     }
 
-    /// Lets a dialog the Connections or review view is about to open (a confirmation, a form)
-    /// sit over the view instead of replacing it. Call it right before the dialog opens.
+    /// Lets a dialog the Connections view is about to open (a confirmation, a form) sit over the
+    /// view instead of replacing it. Call it right before the dialog opens.
     #[allow(dead_code, reason = "called by the view's parts")]
     pub(super) fn cx_keep_under(&mut self) {
-        self.cx.under = matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
-            .then_some(self.overlay);
+        self.cx.under = self.overlay == Overlay::ConnectionsView;
     }
 
     /// The Connections view shows under the dialog that is up.
     pub(super) fn cx_is_under(&self) -> bool {
-        self.cx.under == Some(Overlay::ConnectionsView)
-            && !matches!(self.overlay, Overlay::None | Overlay::ConnectionsView)
+        self.cx.under && !matches!(self.overlay, Overlay::None | Overlay::ConnectionsView)
     }
 
-    /// The review view shows under the dialog that is up.
-    pub(super) fn cx_review_is_under(&self) -> bool {
-        self.cx.under == Some(Overlay::ReviewView)
-            && !matches!(self.overlay, Overlay::None | Overlay::ReviewView)
-    }
-
-    /// Draws the view that shows under the dialog that is up, if any.
     pub(super) fn cx_draw_under(&self, scene: &mut UiScene, width: f32, height: f32) {
-        if self.cx_is_under() {
-            view::draw(self, scene, width, height);
-        } else if self.cx_review_is_under() {
-            self.review_view_draw(scene, width, height);
-        }
+        view::draw(self, scene, width, height);
     }
 
     /// The overlay is changing to `next`: the one to show instead, when the view was kept.
     pub(super) fn cx_leaving(&mut self, next: Overlay) -> Overlay {
-        if matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView) {
+        let view = Overlay::ConnectionsView;
+        if self.overlay == view {
             let dialog = matches!(next, Overlay::Confirm | Overlay::Palette | Overlay::Paste);
-            if !(self.cx.under == Some(self.overlay) && dialog) {
-                self.cx.under = None;
-                if self.overlay == Overlay::ConnectionsView {
-                    self.cx_closed();
-                }
+            if !(self.cx.under && dialog) {
+                self.cx.under = false;
+                self.cx_closed();
             }
         } else if self.overlay == Overlay::QuickConnect {
             self.cx_closed();
-        } else if let Some(view) = self.cx.under {
-            if next == Overlay::None {
-                self.cx.under = None;
-                return view;
-            }
-            if !matches!(next, Overlay::Confirm | Overlay::Palette) {
-                self.cx.under = None;
-                if view == Overlay::ConnectionsView {
-                    self.cx_closed();
-                }
-            }
+        } else if self.cx.under && next == Overlay::None {
+            self.cx.under = false;
+            return view;
+        } else if self.cx.under && !matches!(next, Overlay::Confirm | Overlay::Palette) {
+            self.cx.under = false;
+            self.cx_closed();
         }
         next
     }
@@ -580,9 +561,7 @@ impl App {
 
     /// Ends what the pointer and the keyboard were doing in the panes before an overlay covers
     /// them. A program that was told of a press is told of its release.
-    pub(super) fn cx_let_go(&mut self) {
-        self.review_drag_cancel();
-        self.composer_release();
+    fn cx_let_go(&mut self) {
         if let Some((session, button)) = self.mouse_drag.take()
             && let Some((x, y)) = self.pointer_cell_for_session(&session)
         {
@@ -622,10 +601,10 @@ impl App {
     /// Closes whichever is up; the pane that had the keyboard keeps it.
     pub(super) fn cx_close(&mut self) {
         self.chip_menu_close();
-        self.cx.under = None;
+        self.cx.under = false;
         if matches!(
             self.overlay,
-            Overlay::QuickConnect | Overlay::ConnectionsView | Overlay::ReviewView
+            Overlay::QuickConnect | Overlay::ConnectionsView
         ) {
             self.set_overlay(Overlay::None);
         }
@@ -708,7 +687,6 @@ impl App {
         let taken = match self.overlay {
             Overlay::QuickConnect => quick::key(self, key, text),
             Overlay::ConnectionsView => view::key(self, key, text),
-            Overlay::ReviewView => self.review_view_key(key),
             _ => false,
         };
         if !taken && *key == WinitKey::Named(NamedKey::Escape) {
@@ -719,8 +697,7 @@ impl App {
     /// Typed text, an input method's commit, or a paste, to the open field: as it is or not at
     /// all. Every field here, the searches too, can open or connect on Return.
     pub(super) fn cx_text(&mut self, text: &str) {
-        // The review view takes no text: an input method or a paste goes nowhere.
-        if self.chip_menu_open() || self.overlay == Overlay::ReviewView {
+        if self.chip_menu_open() {
             return;
         }
         let line = match super::form::connection_line(text) {
@@ -774,13 +751,6 @@ impl App {
             self.chip_menu_pick((point[0], point[1]));
         } else if self.overlay == Overlay::QuickConnect {
             quick::click(self);
-        } else if self.overlay == Overlay::ReviewView {
-            if !contains(self.review_region(), point) {
-                // The sidebar and title bar close the view, and the press goes on.
-                self.cx_close();
-                return false;
-            }
-            self.review_view_click();
         } else {
             let geometry = self.geometry();
             let [_, _, width, height] = geometry.viewport;
@@ -832,14 +802,6 @@ impl App {
         match self.overlay {
             Overlay::QuickConnect => quick::hover(self),
             Overlay::ConnectionsView => view::hover(self),
-            Overlay::ReviewView => {
-                self.review_view_hover();
-                if let Some(window) = &self.window
-                    && self.over_composer_text(self.logical_pointer())
-                {
-                    window.set_cursor(winit::window::CursorIcon::Text);
-                }
-            }
             _ => self.chip_menu_hover(),
         }
     }
@@ -856,7 +818,6 @@ impl App {
         match self.overlay {
             Overlay::QuickConnect => quick::wheel(self, delta),
             Overlay::ConnectionsView => view::wheel(self, delta),
-            Overlay::ReviewView => self.review_view_wheel(delta),
             _ => {}
         }
         self.force_dirty = true;
@@ -946,7 +907,6 @@ impl App {
         match self.overlay {
             Overlay::QuickConnect => quick::draw(self, scene, width, height),
             Overlay::ConnectionsView => view::draw(self, scene, width, height),
-            Overlay::ReviewView => self.review_view_draw(scene, width, height),
             _ => {}
         }
     }
@@ -960,7 +920,6 @@ impl App {
         }
         match self.overlay {
             Overlay::ConnectionsView => view::accessible(self),
-            Overlay::ReviewView => self.review_view_accessible(),
             _ => quick::accessible(self),
         }
     }
@@ -984,7 +943,6 @@ impl App {
         } else if owns(node.0) || node.0 >= a11y_ids::BOUND {
             match self.overlay {
                 Overlay::QuickConnect => quick::accessible_click(self, node),
-                Overlay::ReviewView => self.review_view_accessible_click(node.0),
                 _ => {
                     if !view::page_accessible_click(self, node) {
                         view::accessible_click(self, node);
@@ -993,9 +951,7 @@ impl App {
             }
         } else if node.0 == super::connections::A11Y_HOST_CHIP {
             self.cx_close();
-        } else if matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
-            && self.outside_the_view(node)
-        {
+        } else if self.overlay == Overlay::ConnectionsView && self.outside_the_view(node) {
             self.cx_close();
             return false;
         }

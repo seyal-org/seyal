@@ -132,23 +132,12 @@ impl crate::runtime::Runtime {
             .agents
             .locked()
             .get(name)
-            .filter(|a| {
-                a.session == session
-                    && a.pane.as_deref() == Some(pane)
-                    && a.kind == kind
-                    && a.provider_session
-                        .as_deref()
-                        .is_none_or(|bound| bound == provider_session)
-            })
+            .filter(|a| a.session == session && a.pane.as_deref() == Some(pane))
             .map(|a| {
                 (
                     a.run.id.clone(),
                     a.submission_generation,
-                    a.provider_session
-                        .as_deref()
-                        .filter(|id| *id == provider_session)
-                        .and(a.transcript.as_ref())
-                        .cloned(),
+                    a.transcript.clone(),
                 )
             });
         let Some((run_id, generation, named)) = identity else {
@@ -229,14 +218,7 @@ impl crate::runtime::Runtime {
             .agents
             .locked()
             .get(name)
-            .filter(|a| {
-                a.session == session
-                    && a.pane.as_deref() == Some(pane)
-                    && a.kind == kind
-                    && a.provider_session
-                        .as_deref()
-                        .is_none_or(|bound| bound == provider_session)
-            })
+            .filter(|a| a.session == session && a.pane.as_deref() == Some(pane))
             .map(|a| (a.run.id.clone(), a.submission_generation));
         let Some((run_id, generation)) = identity else {
             return;
@@ -403,7 +385,6 @@ mod tests {
             let profile = KindManifest {
                 command: vec!["/bin/sh".into()],
                 hooks: Some(HookProfile {
-                    shared_server: None,
                     settings: vec![".fixture-agent".into(), "hooks.json".into()],
                     events: vec![
                         HookEvent {

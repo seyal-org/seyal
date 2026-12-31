@@ -129,7 +129,6 @@
     "capture.stop": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "changes.begin": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "changes.get": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
-    "changes.revert_hunk": "scope=approve effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "checkpoint.auto": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "checkpoint.create": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "checkpoint.diff": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -427,12 +426,8 @@
     "resume.run": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "review.comment": "scope=control effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "review.decide": "scope=approve effect=authority sens=content idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
-    "review.delete": "scope=control effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
-    "review.edit": "scope=control effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
-    "review.fixed": "scope=input effect=mutate sens=content idem=repeatable cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "review.link": "scope=control effect=mutate sens=content idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "review.list": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
-    "review.resolve": "scope=control effect=mutate sens=content idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "review.send": "scope=input effect=input sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "review.summary": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "run.changes": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -621,5 +616,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 31
+  "policy_revision": 30
 }

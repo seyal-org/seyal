@@ -41,8 +41,6 @@ struct AdoptedAgent {
     pane: Option<String>,
     parent: Option<String>,
     role: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    provider_session: Option<String>,
     lifetime: Lifetime,
     child_pid: u32,
     agent_token: String,
@@ -125,7 +123,6 @@ pub(crate) fn snapshot_for_sessions(
                 agent.pane.clone(),
                 agent.parent.clone(),
                 agent.role.clone(),
-                agent.provider_session.clone(),
                 agent.lifetime,
                 agent.submission_generation,
                 agent.submission_seq,
@@ -153,7 +150,6 @@ pub(crate) fn snapshot_for_sessions(
         pane,
         parent,
         role,
-        provider_session,
         lifetime,
         submission_generation,
         submission_seq,
@@ -211,7 +207,6 @@ pub(crate) fn snapshot_for_sessions(
                     && agent.pane == pane
                     && agent.parent == parent
                     && agent.role == role
-                    && agent.provider_session == provider_session
                     && agent.lifetime == lifetime
                     && agent.discovered_pgid.is_none()
                     && agent.approval_guard.is_none()
@@ -247,7 +242,6 @@ pub(crate) fn snapshot_for_sessions(
             pane,
             parent,
             role,
-            provider_session,
             lifetime,
             child_pid,
             agent_token,
@@ -293,10 +287,6 @@ pub(crate) fn restore_for_accepted_sessions(
             || !accepted.contains(record.session.as_str())
             || !crate::agent::valid_name(&record.name)
             || record.kind.trim().is_empty()
-            || record
-                .provider_session
-                .as_deref()
-                .is_some_and(|id| !super::launch::resume_id_ok(id))
             || record.lifetime != Lifetime::Persistent
             || record.child_pid <= 1
             || record.submission_generation == u64::MAX
@@ -380,8 +370,7 @@ pub(crate) fn restore_for_accepted_sessions(
                 completion_emitted: false,
                 turn_record: Default::default(),
                 conversation: Default::default(),
-                provider_session: record.provider_session,
-                observed_provider_session: None,
+                provider_session: None,
                 transcript: None,
                 created: now,
                 state_since: now,
@@ -605,7 +594,6 @@ mod tests {
                 pane: None,
                 parent: None,
                 role: None,
-                provider_session: Some("pinned-session".into()),
                 lifetime: Lifetime::Persistent,
                 child_pid: pid,
                 agent_token: "a".repeat(32),
@@ -639,8 +627,6 @@ mod tests {
         let agent = agents.get("adopted").unwrap();
         assert_eq!(agent.run, run);
         assert_eq!(agent.session, "adopt-session");
-        assert_eq!(agent.provider_session.as_deref(), Some("pinned-session"));
-        assert!(agent.observed_provider_session.is_none() && agent.transcript.is_none());
         assert_eq!(agent.submission_generation, 810);
         assert_eq!(agent.submission_seq, 4);
         drop(agents);

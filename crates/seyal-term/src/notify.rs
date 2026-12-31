@@ -255,19 +255,12 @@ mod tests {
         assert!(wait_for(1), "no notification without a window");
         assert!(seen.lock().unwrap()[0].starts_with("Needs your decision|bot needs you|"));
         // A focused window showing that agent's terminal: nothing is raised.
-        windows.report(
-            "w",
-            "/tmp/w".into(),
-            true,
-            Some(session.clone()),
-            None,
-            None,
-        );
+        windows.report("w", "/tmp/w".into(), true, Some(session.clone()), None);
         report("working");
         report("done");
         assert_eq!(seen.lock().unwrap().len(), 1, "watched agent");
         // The same window focused on something else: the next change notifies again.
-        windows.report("w", "/tmp/w".into(), true, Some("other".into()), None, None);
+        windows.report("w", "/tmp/w".into(), true, Some("other".into()), None);
         report("working");
         report("blocked");
         assert!(wait_for(2), "unwatched agent");

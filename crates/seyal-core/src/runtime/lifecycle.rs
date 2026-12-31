@@ -190,21 +190,11 @@ impl Lifecycle {
         name: &str,
         f: impl FnOnce(Arc<Lifecycle>) + Send + 'static,
     ) {
-        self.try_spawn(name, f);
-    }
-
-    /// [`Lifecycle::spawn`] for a caller that needs to know whether the thread started: false
-    /// once shutdown has begun or when the system refuses another thread.
-    pub(crate) fn try_spawn(
-        self: &Arc<Self>,
-        name: &str,
-        f: impl FnOnce(Arc<Lifecycle>) + Send + 'static,
-    ) -> bool {
         // The check and the registration are one step under the list's lock, and `join_threads`
         // takes the list only after shutdown has begun: a thread is either joined or never started.
         let mut threads = self.threads.locked();
         if self.stopping() {
-            return false;
+            return;
         }
         // Finished owned threads (a pump that ran out of work, a delivered handover) need no
         // join; dropping their handles keeps the list bounded however many are started.
@@ -215,9 +205,6 @@ impl Lifecycle {
             .spawn(move || f(me))
         {
             threads.push((name.into(), handle));
-            true
-        } else {
-            false
         }
     }
 
@@ -449,8 +436,7 @@ pub(crate) fn cancelled() -> bool {
 /// goes unnoticed by a condvar wait (see [`wait_timeout_while`]).
 pub(crate) const WAIT_SLICE: Duration = Duration::from_millis(200);
 
-/// A "caller is gone" check. A thread that watches many waiting callers holds a clone.
-pub(crate) type Gone = Arc<dyn Fn() -> bool + Send + Sync>;
+type Gone = Box<dyn Fn() -> bool>;
 
 thread_local! {
     /// Set by the service for one waiting request: true once the request's caller is gone (its
@@ -458,9 +444,8 @@ thread_local! {
     static GONE: RefCell<Option<(Gone, bool)>> = const { RefCell::new(None) };
 }
 
-/// The "caller is gone" check of the request this thread serves, when it has one.
-pub(crate) fn gone_probe() -> Option<Gone> {
-    GONE.with(|g| g.borrow().as_ref().map(|(probe, _)| Arc::clone(probe)))
+pub(crate) fn has_gone_probe() -> bool {
+    GONE.with(|g| g.borrow().is_some())
 }
 
 fn request_gone() -> bool {
@@ -477,10 +462,7 @@ fn request_gone() -> bool {
 /// Runs `f` with `probe` as the "caller is gone" check of this thread: while it runs,
 /// [`cancelled`] is also true once the probe is. Waits that already end on `cancelled()` then end
 /// for a vanished caller as they do for shutdown.
-pub(crate) fn with_gone_probe<T>(
-    probe: impl Fn() -> bool + Send + Sync + 'static,
-    f: impl FnOnce() -> T,
-) -> T {
+pub(crate) fn with_gone_probe<T>(probe: impl Fn() -> bool + 'static, f: impl FnOnce() -> T) -> T {
     struct Restore(Option<(Gone, bool)>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -488,7 +470,7 @@ pub(crate) fn with_gone_probe<T>(
             GONE.with(|g| *g.borrow_mut() = prev);
         }
     }
-    let _restore = Restore(GONE.with(|g| g.borrow_mut().replace((Arc::new(probe), false))));
+    let _restore = Restore(GONE.with(|g| g.borrow_mut().replace((Box::new(probe), false))));
     f()
 }
 

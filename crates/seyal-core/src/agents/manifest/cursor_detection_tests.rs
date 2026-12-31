@@ -44,16 +44,7 @@ fn loaded() -> Loaded {
     }
 }
 
-fn empty_manifest() -> Loaded {
-    Loaded {
-        manifest: serde_json::from_str(r#"{"version":1}"#).unwrap(),
-        source: "test".into(),
-        sha256: String::new(),
-        loaded_ms: 0,
-    }
-}
-
-fn recorded_grid(capture: &str) -> (String, Screen) {
+fn claude_suggestion_view(capture: &str) -> (String, Screen) {
     #[derive(Deserialize)]
     struct WireCell(String, u8, u8, u8, u8, u8, u8, u8);
     #[derive(Deserialize)]
@@ -99,7 +90,7 @@ const CLAUDE_PLAIN_SUGGESTION: &str =
 fn claude_painted_suggestion_is_idle_without_a_person_draft() {
     let loaded = loaded();
     for capture in [CLAUDE_FAINT_SUGGESTION, CLAUDE_PLAIN_SUGGESTION] {
-        let (kind, view) = recorded_grid(capture);
+        let (kind, view) = claude_suggestion_view(capture);
         let profile = loaded.manifest.input_for(&kind);
         assert_eq!(view.cursor, None);
         assert_eq!(
@@ -117,7 +108,7 @@ fn claude_painted_suggestion_is_idle_without_a_person_draft() {
     }
 
     // Equivalent evidence when the effective foreground and background have other theme colors.
-    let (kind, mut view) = recorded_grid(CLAUDE_FAINT_SUGGESTION);
+    let (kind, mut view) = claude_suggestion_view(CLAUDE_FAINT_SUGGESTION);
     let profile = loaded.manifest.input_for(&kind);
     let (ink, paper) = (Rgb(176, 229, 211), Rgb(20, 27, 33));
     view.rows[1][2].fg = paper;
@@ -134,7 +125,7 @@ fn claude_painted_suggestion_is_idle_without_a_person_draft() {
 #[test]
 fn claude_plain_or_partly_faint_text_still_holds_delivery() {
     let loaded = loaded();
-    let (kind, original) = recorded_grid(CLAUDE_FAINT_SUGGESTION);
+    let (kind, original) = claude_suggestion_view(CLAUDE_FAINT_SUGGESTION);
     let profile = loaded.manifest.input_for(&kind);
     let mut grey = original.clone();
     for cell in &mut grey.rows[1][2..] {
@@ -148,13 +139,13 @@ fn claude_plain_or_partly_faint_text_still_holds_delivery() {
     plain_suffix.rows[1][36].flags = 0;
     let mut wrong_frame = original.clone();
     wrong_frame.rows[2][0].text = "x".into();
-    let mut unrecognized_grey = recorded_grid(CLAUDE_PLAIN_SUGGESTION).1;
+    let mut unrecognized_grey = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
     for cell in &mut unrecognized_grey.rows[1][3..=36] {
         cell.fg = Rgb(96, 96, 96);
     }
-    let mut wrong_mark = recorded_grid(CLAUDE_PLAIN_SUGGESTION).1;
+    let mut wrong_mark = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
     wrong_mark.rows[1][0].fg = Rgb(56, 65, 83);
-    let mut colored_draft = recorded_grid(CLAUDE_PLAIN_SUGGESTION).1;
+    let mut colored_draft = claude_suggestion_view(CLAUDE_PLAIN_SUGGESTION).1;
     colored_draft.cursor = Some(Cursor { x: 2, y: 1 });
     let mut later_output = original.clone();
     later_output
@@ -229,38 +220,6 @@ fn usage_limit_needs_a_live_error_banner_at_the_empty_composer() {
 }
 
 #[test]
-fn background_evidence_belongs_to_the_live_composer_status_row() {
-    let loaded = loaded();
-    let (kind, _) = loaded
-        .manifest
-        .kinds
-        .iter()
-        .find(|(_, profile)| {
-            profile
-                .rules
-                .iter()
-                .any(|rule| rule.id == "background-terminal")
-        })
-        .unwrap();
-    let profile = loaded.manifest.input_for(kind);
-    let composer = format!("{} {}", profile.marks[0], profile.placeholders[0]);
-    let status = "  1 background terminal running · /ps to view · /stop to close";
-    let mut lines = [status, "", "", composer.as_str(), " keyboard hint"];
-    let draw = |lines: &[&str], scroll| screen(lines, Some((2, 3)), scroll);
-    let wait = |view: Screen| loaded.detect_live(kind, &view).rule.and_then(|r| r.wait);
-    assert_eq!(
-        wait(draw(&lines, 0)),
-        Some(crate::agents::manifest::HookWait::Background)
-    );
-    assert_eq!(wait(draw(&lines, 1)), None);
-    lines.swap(0, 1);
-    assert_eq!(wait(draw(&lines, 0)), None);
-    lines[0] = "  0 background terminal running · /ps to view · /stop to close";
-    lines[1] = "";
-    assert_eq!(wait(draw(&lines, 0)), None);
-}
-
-#[test]
 fn idle_cursor_prompt_is_supported_at_real_viewport_heights() {
     let loaded = loaded();
     for height in [14, 36, 72] {
@@ -327,17 +286,12 @@ fn cursor_status_reuses_its_exact_window_when_the_tail_window_starts_later() {
             state: "working".into(),
             contains: vec!["long-tail-work-marker".into()],
             last_line: vec![],
-            last_line_contains: vec![],
-            footer_count: None,
             tail: 200,
             confidence: "high".into(),
             approve_keys: vec![],
             deny_keys: vec![],
-            selected: None,
-            selected_rows: None,
             auto: false,
             wait: None,
-            background_row: None,
             detail: None,
         });
     let expected = long_tail.detect("generic", &cursor_window);
@@ -457,408 +411,5 @@ fn copilot_reads_each_recorded_composer_only_with_the_cursor_on_its_empty_row() 
         let draft = screen(&lines, Some((3, 0)), 0);
         assert_eq!(loaded.detect_live("copilot", &draft).state, "unknown");
         assert_eq!(loaded.draft("copilot", &draft), Draft::Present);
-    }
-}
-
-#[test]
-fn an_inverted_letter_needs_the_exact_styled_hint_to_count_as_empty() {
-    let kind = "fixture-editor";
-    let mut loaded = loaded();
-    let profile = crate::agents::profile::parse(
-        r#"
-id = "fixture-editor"
-version = "1"
-engine = 1
-display = "Fixture editor"
-[launch]
-command = ["editor"]
-[detect]
-drop_rules = ["*"]
-[[detect.rules]]
-id = "editor"
-state = "idle"
-tail = 8
-contains = ["❯", "────────"]
-[[detect.rules]]
-id = "failed"
-state = "failed"
-tail = 3
-contains = ["API Error:"]
-[input]
-marks = ["❯"]
-placeholders = ["Send a message to try again"]
-[input.painted_suggestion]
-border = "─"
-plain_foreground = [95, 95, 95]
-[input.rendered_cursor]
-inverted_hint = true
-column = 2
-footer_rows = 0
-footer_rows_max = 4
-footer_indent = 2
-separators = ["─"]
-[input.failure]
-chrome = ["─"]
-optional_chrome = ["◐ medium · /effort", "○ low · /effort"]
-"#,
-    )
-    .unwrap();
-    loaded.manifest.kinds.insert(kind.into(), profile.kind);
-
-    let rule = "─".repeat(80);
-    let status = " ".repeat(62) + "◐ medium · /effort";
-    let mut view = screen(
-        &[
-            "∷ API Error: fixture failure",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            &status,
-            &rule,
-            "❯\u{a0}Send a message to try again",
-            &rule,
-            "  ⏸ manual mode on · ? for shortcuts",
-        ],
-        None,
-        0,
-    );
-    let foreground = Rgb(54, 65, 83);
-    let background = Rgb(255, 255, 255);
-    let error = Rgb(171, 0, 63);
-    for cell in &mut view.rows[0] {
-        cell.fg = error;
-    }
-    for cell in &mut view.rows[10] {
-        cell.fg = foreground;
-        cell.bg = background;
-    }
-    view.rows[10][2].fg = background;
-    view.rows[10][2].bg = foreground;
-    for cell in &mut view.rows[10][3.."❯ Send a message to try again".chars().count()] {
-        cell.fg = Rgb(95, 95, 95);
-    }
-    assert_eq!(loaded.draft(kind, &view), Draft::Absent);
-    assert_eq!(loaded.detect_live(kind, &view).state, "failed");
-
-    let mut ordinary_box = view.clone();
-    ordinary_box.rows[10][2].fg = foreground;
-    ordinary_box.rows[10][2].bg = background;
-    assert_eq!(loaded.detect_live(kind, &ordinary_box).state, "unknown");
-
-    let mut stale_box = view.clone();
-    stale_box
-        .rows
-        .extend((0..4).map(|_| screen(&["subsequent output"], None, 0).rows.remove(0)));
-    assert_eq!(loaded.detect_live(kind, &stale_box).state, "unknown");
-
-    let mut unrelated_footer = view.clone();
-    unrelated_footer
-        .rows
-        .push(screen(&["ordinary output"], None, 0).rows.remove(0));
-    assert_eq!(loaded.detect_live(kind, &unrelated_footer).state, "unknown");
-
-    let mut scrolled = view.clone();
-    scrolled.scroll.offset = 1;
-    assert_eq!(loaded.detect_live(kind, &scrolled).state, "unknown");
-
-    let mut absent_effort = view.clone();
-    absent_effort.rows[8]
-        .iter_mut()
-        .for_each(|cell| cell.text.clear());
-    absent_effort.rows.truncate(12);
-    assert_eq!(loaded.detect_live(kind, &absent_effort).state, "failed");
-
-    let mut varied_effort = view.clone();
-    varied_effort.rows[8] = screen(&["○ low · /effort"], None, 0).rows.remove(0);
-    varied_effort
-        .rows
-        .extend((0..3).map(|_| screen(&["  dynamic status"], None, 0).rows.remove(0)));
-    assert_eq!(loaded.detect_live(kind, &varied_effort).state, "failed");
-    varied_effort.rows[8][2].text = "unfamiliar".into();
-    assert_eq!(loaded.detect_live(kind, &varied_effort).state, "idle");
-
-    let mut multiline = view.clone();
-    multiline
-        .rows
-        .insert(11, screen(&["more draft text"], None, 0).rows.remove(0));
-    assert_eq!(loaded.draft(kind, &multiline), Draft::Present);
-    assert_eq!(loaded.detect_live(kind, &multiline).state, "unknown");
-
-    let mut draft = view.clone();
-    for cell in &mut draft.rows[10][3..] {
-        cell.fg = foreground;
-    }
-    assert_eq!(loaded.draft(kind, &draft), Draft::Present);
-    assert_eq!(loaded.detect_live(kind, &draft).state, "unknown");
-    let mut other = view.clone();
-    other.rows[10][2].text = "T".into();
-    assert_eq!(loaded.draft(kind, &other), Draft::Present);
-
-    view.rows[10][2].text = " ".into();
-    for cell in &mut view.rows[10][3..] {
-        cell.text.clear();
-        cell.fg = foreground;
-    }
-    assert_eq!(loaded.detect_live(kind, &view).state, "failed");
-    view.cursor = Some(Cursor { x: 2, y: 10 });
-    assert_eq!(loaded.detect_live(kind, &view).state, "failed");
-    view.rows[9][0].text = "newer output".into();
-    assert_eq!(loaded.detect_live(kind, &view).state, "idle");
-}
-
-#[test]
-fn enclosed_editor_requires_complete_live_geometry_and_unique_blank_cursor() {
-    let mut loaded = empty_manifest();
-    let kind = "boxed-fixture";
-    let top = format!("╭{} status ─╮", "─".repeat(25));
-    let bottom = format!("╰{} context ─╯", "─".repeat(24));
-    let body = format!("│{}│", " ".repeat(top.chars().count() - 2));
-    for markless in [true, false] {
-        let rows = if markless { 3 } else { 1 };
-        let x = if markless { 2 } else { 4 };
-        let profile = crate::agents::profile::parse(&format!(
-            r#"
-id = "{kind}"
-version = "1"
-engine = 1
-display = "Boxed fixture"
-[launch]
-command = ["editor"]
-[detect]
-drop_rules = ["*"]
-[[detect.rules]]
-id = "composer"
-state = "idle"
-tail = 5
-contains = ["╭─────", "╰─────"]
-[input]
-marks = [">"]
-[input.rendered_cursor]
-column = {x}
-footer_rows = 0
-footer_rows_max = 0
-separators = ["─"]
-[input.rendered_cursor.boxed]
-corners = ["╭", "╮", "╰", "╯"]
-side = "│"
-rows = {rows}
-markless = {markless}
-rail_labels = true
-"#
-        ))
-        .unwrap();
-        loaded.manifest.kinds.insert(kind.into(), profile.kind);
-
-        let mut lines = vec![top.as_str()];
-        lines.extend(std::iter::repeat_n(body.as_str(), rows));
-        lines.push(&bottom);
-        let mut view = screen(&lines, None, 0);
-        let foreground = Rgb(54, 65, 83);
-        let background = Rgb(255, 255, 255);
-        for cell in view.rows.iter_mut().flatten() {
-            cell.fg = foreground;
-            cell.bg = background;
-        }
-        if !markless {
-            view.rows[1][2].text = ">".into();
-        }
-        view.rows[1][x].fg = background;
-        view.rows[1][x].bg = foreground;
-        assert_eq!(loaded.detect_live(kind, &view).state, "idle");
-        assert_eq!(loaded.draft(kind, &view), Draft::Absent);
-
-        let mut draft = view.clone();
-        let inside = &mut draft.rows[rows][x + 1];
-        inside.text = "a".into();
-        inside.flags = seyal_protocol::screen::FAINT;
-        assert_eq!(loaded.detect_live(kind, &draft).state, "unknown");
-        assert_eq!(loaded.draft(kind, &draft), Draft::Present);
-
-        let mut ordinary = view.clone();
-        ordinary.rows[1][x].fg = foreground;
-        ordinary.rows[1][x].bg = background;
-        assert_eq!(loaded.detect_live(kind, &ordinary).state, "unknown");
-        assert_eq!(loaded.draft(kind, &ordinary), Draft::Unknown);
-
-        let mut double_cursor = view.clone();
-        double_cursor.rows[1][x + 2] = view.rows[1][x].clone();
-        assert_eq!(loaded.detect_live(kind, &double_cursor).state, "unknown");
-        double_cursor = view.clone();
-        double_cursor.rows[1][1] = view.rows[1][x].clone();
-        assert_eq!(loaded.detect_live(kind, &double_cursor).state, "unknown");
-
-        let mut stale = view.clone();
-        stale.rows.push(
-            screen(&["output follows the editor"], None, 0)
-                .rows
-                .remove(0),
-        );
-        assert_eq!(loaded.detect_live(kind, &stale).state, "unknown");
-        assert_eq!(loaded.draft(kind, &stale), Draft::Unknown);
-
-        let mut broken = view.clone();
-        broken.rows[rows][0].text = "!".into();
-        assert_eq!(loaded.detect_live(kind, &broken).state, "unknown");
-        assert_eq!(loaded.draft(kind, &broken), Draft::Unknown);
-
-        view.scroll.offset = 1;
-        assert_eq!(loaded.detect_live(kind, &view).state, "unknown");
-        assert_eq!(loaded.draft(kind, &view), Draft::Unknown);
-    }
-}
-
-#[test]
-fn a_numbered_notice_keeps_the_error_banner_adjacent_to_the_editor() {
-    let mut loaded = empty_manifest();
-    let kind = "failure-fixture";
-    let profile = crate::agents::profile::parse(
-        r#"
-id = "failure-fixture"
-version = "1"
-engine = 1
-display = "Failure fixture"
-[launch]
-command = ["editor"]
-[detect]
-drop_rules = ["*"]
-[[detect.rules]]
-id = "composer"
-state = "idle"
-tail = 3
-contains = ["❯", "────────"]
-[[detect.rules]]
-id = "transport-failure"
-state = "failed"
-tail = 2
-contains = ["transport failed:"]
-[input]
-marks = ["❯"]
-[input.failure]
-chrome = ["─"]
-notice_id_prefix = "Error ID:"
-"#,
-    )
-    .unwrap();
-    loaded.manifest.kinds.insert(kind.into(), profile.kind);
-    let rail = "─".repeat(58);
-    let mut view = screen(
-        &[
-            "Transport failed: synthetic error",
-            "Error ID: 10560801-3049-4351-8512-434956400001-1",
-            "",
-            &rail,
-            "❯ ",
-            &rail,
-        ],
-        Some((2, 4)),
-        0,
-    );
-    for cell in &mut view.rows[0] {
-        cell.fg = Rgb(180, 35, 60);
-    }
-    for cell in &mut view.rows[1] {
-        cell.fg = Rgb(91, 98, 122);
-    }
-    assert_eq!(loaded.detect_live(kind, &view).state, "failed");
-    let mut wrong = view.clone();
-    wrong.rows[1][10].text = "Z".into();
-    assert_eq!(loaded.detect_live(kind, &wrong).state, "idle");
-    view.rows[0].iter_mut().for_each(|c| c.fg = Rgb(54, 65, 83));
-    assert_eq!(loaded.detect_live(kind, &view).state, "idle");
-}
-
-#[test]
-fn recorded_opencode_cold_composer_is_idle_at_each_pane_size() {
-    let loaded = loaded();
-    for capture in [
-        include_str!("../../../tests/fixtures/agents/opencode/2.5.1-cold-80x24.cells.json"),
-        include_str!("../../../tests/fixtures/agents/opencode/2.5.1-cold-120x36.cells.json"),
-        include_str!("../../../tests/fixtures/agents/opencode/2.5.1-cold-120x72.cells.json"),
-    ] {
-        let (kind, mut screen) = recorded_grid(capture);
-        let detection = loaded.detect_live(&kind, &screen);
-        assert_eq!(
-            detection.state,
-            "idle",
-            "{}x{}",
-            screen.cols,
-            screen.rows.len()
-        );
-        assert_eq!(detection.rule.unwrap().id, "composer-idle");
-
-        // The panel, cursor and footer text alone cannot stand in for a verified railing.
-        let cursor = screen.cursor.unwrap();
-        screen.rows[usize::from(cursor.y) + 3][usize::from(cursor.x)].text = "x".into();
-        assert_eq!(loaded.detect_live(&kind, &screen).state, "unknown");
-    }
-}
-
-#[test]
-fn recorded_http_failure_takes_priority_over_the_native_background_counter() {
-    let loaded = loaded();
-    for capture in [
-        include_str!("../../../tests/fixtures/agents/codex/http-400-background-80.cells.json"),
-        include_str!("../../../tests/fixtures/agents/gemini/http-400-background-80.cells.json"),
-    ] {
-        let (kind, mut screen) = recorded_grid(capture);
-        assert_eq!(loaded.detect_live(&kind, &screen).state, "failed", "{kind}");
-        let status = screen
-            .rows
-            .iter_mut()
-            .find(|row| {
-                row.iter()
-                    .map(|cell| cell.text.as_str())
-                    .collect::<String>()
-                    .to_lowercase()
-                    .contains("1 background")
-            })
-            .unwrap();
-        status
-            .iter_mut()
-            .find(|cell| cell.text == "1")
-            .unwrap()
-            .text = "0".into();
-        assert_ne!(loaded.detect_live(&kind, &screen).state, "failed", "{kind}");
-    }
-}
-
-#[test]
-fn recorded_gemini_redirection_warning_only_allows_answers_on_the_one_time_row() {
-    let loaded = loaded();
-    for (capture, answerable) in [
-        (
-            include_str!("../../../tests/fixtures/agents/gemini/redirection-approve-80.cells.json"),
-            true,
-        ),
-        (
-            include_str!(
-                "../../../tests/fixtures/agents/gemini/redirection-session-choice-80.cells.json"
-            ),
-            false,
-        ),
-        (
-            include_str!(
-                "../../../tests/fixtures/agents/gemini/redirection-reject-choice-80.cells.json"
-            ),
-            false,
-        ),
-    ] {
-        let (kind, screen) = recorded_grid(capture);
-        let detected = loaded.detect_live(&kind, &screen);
-        assert_eq!(detected.state, "blocked");
-        let rule = detected.rule.unwrap();
-        assert_eq!(rule.wait, Some(HookWait::Approval));
-        assert_eq!(
-            rule.approve_keys,
-            if answerable { vec!["Enter"] } else { vec![] }
-        );
-        assert_eq!(
-            rule.deny_keys,
-            if answerable { vec!["Escape"] } else { vec![] }
-        );
     }
 }

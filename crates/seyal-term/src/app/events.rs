@@ -280,21 +280,7 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
-                        && (self.overlay == Overlay::None
-                            || (self.panel_unobstructed()
-                                && (request.target_node == accessibility::A11Y_RUN_BACK
-                                    || self
-                                        .accessibility_ids
-                                        .run_control(request.target_node)
-                                        .is_some()
-                                    || crate::app::panels::changes_node(
-                                        request.target_node.0,
-                                    )
-                                    .is_some()
-                                    || crate::app::panels::review_node(
-                                        request.target_node.0,
-                                    )
-                                    .is_some()))) =>
+                        && self.overlay == Overlay::None =>
                 {
                     if request.target_node == accessibility::A11Y_NEW_TAB
                         && self.geometry().left_panel.is_some()
@@ -306,10 +292,6 @@ impl ApplicationHandler<UserEvent> for App {
                         .navigation_target(request.target_node)
                     {
                         self.activate_accessible_navigation(target);
-                    } else if self.changes_accessible_click(request.target_node.0)
-                        || self.review_accessible_click(request.target_node.0)
-                    {
-                        // Changed files and review actions, by their own id ranges.
                     } else if self.activate_accessible_activity(request.target_node) {
                         // Activity rows own their stable targets independently of the sidebar.
                     } else if let Some(id) = self
@@ -404,16 +386,12 @@ impl ApplicationHandler<UserEvent> for App {
                 self.apply_changes_response(ticket, repo, value);
                 self.sync();
             }
-            UserEvent::Review(reply) => {
-                self.review_finished(reply);
-                self.sync();
-            }
             UserEvent::InputError(epoch, message) => {
                 self.input_seen_epoch = self.input_seen_epoch.max(epoch);
                 self.input_lost("input_interrupted", &message);
             }
             UserEvent::ThemeFailed(session) => {
-                self.session_theme_failed(&session);
+                self.themed_sessions.remove(&session);
             }
             UserEvent::ResizeReady(pane, session, size, cell, applied) => {
                 self.resizes_pending.remove(&session);
@@ -528,8 +506,6 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ActionComplete(name, value) => {
                 if self.worktree_form_complete(&name, &value) {
                     self.force_dirty = true;
-                    #[cfg(target_os = "macos")]
-                    self.sync_option_as_alt();
                     return;
                 }
                 if self.cx_answered(&name, &value) {
@@ -573,8 +549,6 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
             }
         }
-        #[cfg(target_os = "macos")]
-        self.sync_option_as_alt();
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.event_worker_running.store(false, Ordering::Relaxed);
@@ -639,11 +613,6 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
-                self.panels.review.preedit = if self.composer_focused() {
-                    text.clone()
-                } else {
-                    String::new()
-                };
                 self.preedit = text;
                 self.force_dirty = true;
                 self.sync();
@@ -684,8 +653,7 @@ impl ApplicationHandler<UserEvent> for App {
                     && self.resize_drag.is_none()
                     && self.float_drag.is_none()
                     && self.sidebar_drag.is_none()
-                    && self.right_drag.is_none()
-                    && self.panels.review.drag.is_none() =>
+                    && self.right_drag.is_none() =>
             {
                 self.move_pointer((-1.0, -1.0));
             }
@@ -719,16 +687,43 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
                 self.sync();
             }
-            WindowEvent::Focused(focused) => self.window_focus_changed(focused),
+            WindowEvent::Focused(focused) => {
+                self.window_focused = focused;
+                self.force_dirty |= !self.panels.activity.agents.is_empty();
+                self.hints_modifiers_changed();
+                if focused {
+                    // X11 leaves the urgency hint set until the client clears it.
+                    if let Some(window) = &self.window {
+                        window.request_user_attention(None);
+                    }
+                    self.panels.seen_pane = None;
+                    self.mark_focused_seen();
+                    self.take_over_sizing();
+                } else {
+                    self.end_sidebar_drag(false);
+                    self.end_right_drag(false);
+                }
+                self.publish_window_state();
+                self.cursor_visible = true;
+                self.last_cursor_blink = Instant::now();
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
             _ => {}
         }
-        #[cfg(target_os = "macos")]
-        self.sync_option_as_alt();
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.close_window {
             el.exit();
             return;
+        }
+        if self
+            .agent_icon_wake
+            .is_some_and(|end| end <= Instant::now())
+        {
+            self.agent_icon_wake = None;
+            self.force_dirty = true;
         }
         if self
             .pending_key_sequence
@@ -763,7 +758,6 @@ impl ApplicationHandler<UserEvent> for App {
             });
         }
         self.poll_os_appearance();
-        self.theme_sync_tick(Instant::now());
         if self.last_announcement_at.elapsed() >= Duration::from_millis(500)
             && let Some(announcement) = self.pending_announcement.take()
         {
@@ -809,9 +803,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.open_attention_if_allowed();
         self.toast_tick(Instant::now());
         let hints_due = self.hints_tick(Instant::now());
-        let reread_due = self.reread_tick(Instant::now());
         self.settings_poll();
-        let drag_due = self.review_drag_tick(Instant::now());
         let active = self.active_transition();
         let settings_frame = self.settings_frame_due();
         if settings_frame {
@@ -926,15 +918,12 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = hints_due.map_or(next, |due| next.min(due));
-            let next = reread_due.map_or(next, |due| next.min(due.max(now)));
             let next = self.cx_tick(now).map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self
                 .needs_pulse_tick(now)
                 .map_or(next, |wake| next.min(wake));
-            #[cfg(target_os = "macos")]
-            let next = self.option_as_alt_retry.map_or(next, |due| next.min(due));
-            let next = drag_due.map_or(next, |due| next.min(due));
+            let next = self.agent_icon_wake.map_or(next, |wake| next.min(wake));
             let next = self
                 .pending_key_sequence
                 .as_ref()
@@ -961,41 +950,7 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self
                 .os_appearance_poll_due()
                 .map_or(next, |due| next.min(due.max(now)));
-            let next = self
-                .theme_sync
-                .due()
-                .map_or(next, |due| next.min(due.max(now)));
             el.set_control_flow(ControlFlow::WaitUntil(next))
-        }
-    }
-}
-
-impl App {
-    /// The window gained or lost the keyboard.
-    pub(super) fn window_focus_changed(&mut self, focused: bool) {
-        self.window_focused = focused;
-        self.force_dirty |= !self.panels.activity.agents.is_empty();
-        self.hints_modifiers_changed();
-        if focused {
-            // X11 leaves the urgency hint set until the client clears it.
-            if let Some(window) = &self.window {
-                window.request_user_attention(None);
-            }
-            self.panels.seen_pane = None;
-            self.mark_focused_seen();
-            self.take_over_sizing();
-        } else {
-            self.end_sidebar_drag(false);
-            self.end_right_drag(false);
-            self.review_drag_cancel();
-            self.composer_release();
-            self.form_release();
-        }
-        self.publish_window_state();
-        self.cursor_visible = true;
-        self.last_cursor_blink = Instant::now();
-        if let Some(w) = &self.window {
-            w.request_redraw();
         }
     }
 }
@@ -1037,7 +992,6 @@ impl App {
                 .gpu
                 .as_ref()
                 .map(|g| diagnostics::gpu_json(&g.adapter_info, g.hardware_adapter)),
-            theme: Some(self.theme_report()),
         };
         if let Some(link) = &mut self.link
             && link.last != state

@@ -62,15 +62,18 @@ impl Model {
                 grid,
             ),
         };
-        let keep_master = tab.layout_mode == LayoutMode::MasterStack
-            && panes.first().is_some_and(|first| first == pane);
         let id = self.split(pane, dir, 0.5, session)?;
-        // Splitting the master adds to the stack even when the scheme inserts before it.
-        if before
-            && !keep_master
-            && let Some(root) = &mut self.tab_of_pane(&id)?.root
-        {
-            root.swap_new_first(&id);
+        if before {
+            // The new pane goes first (left or above): swap the two children of the new split.
+            for w in &mut self.workspaces {
+                for t in &mut w.tabs {
+                    if t.id == tab_id
+                        && let Some(root) = &mut t.root
+                    {
+                        root.swap_new_first(&id);
+                    }
+                }
+            }
         }
         Ok(id)
     }
@@ -126,20 +129,17 @@ impl Model {
     }
 
     pub fn set_master_stack(&mut self, tab: &str, ratio: f32) -> R<()> {
-        self.set_master_stack_in(tab, ratio, false, None)
+        self.set_master_stack_in(tab, ratio, false)
     }
 
     /// Master-stack with the master on the left (`top` false) or on top (`top` true, for a
-    /// portrait viewport) and the other panes sharing the rest equally beside it. `master` is the
-    /// pane that gets the large place; without one it is the tab's first pane.
-    pub fn set_master_stack_in(
-        &mut self,
-        tab: &str,
-        ratio: f32,
-        top: bool,
-        master: Option<&str>,
-    ) -> R<()> {
-        let dir = if top { Dir::Down } else { Dir::Right };
+    /// portrait viewport) and the other panes stacked beside it.
+    pub fn set_master_stack_in(&mut self, tab: &str, ratio: f32, top: bool) -> R<()> {
+        let (master_dir, stack_dir) = if top {
+            (Dir::Down, Dir::Right)
+        } else {
+            (Dir::Right, Dir::Down)
+        };
         if !(0.2..=0.8).contains(&ratio) {
             return Err(LayoutError::Invalid(
                 "master ratio must be within 0.2..=0.8".into(),
@@ -152,7 +152,7 @@ impl Model {
             .find(|t| t.id == tab)
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {tab}")))?;
         if t.layout_mode == LayoutMode::MasterStack && ratio == t.master_ratio {
-            let mut restored = t.previous_root.clone();
+            let mut restored = t.previous_root.take();
             if let Some(current) = &t.root {
                 let mut now = Vec::new();
                 let mut was = Vec::new();
@@ -161,11 +161,18 @@ impl Model {
                     root.panes(&mut was);
                 }
                 for id in now.into_iter().filter(|id| !was.contains(id)) {
-                    Node::append(&mut restored, id)?;
+                    restored = Some(match restored {
+                        Some(root) => Node::Split {
+                            dir: Dir::Right,
+                            ratio: 0.5,
+                            a: Box::new(root),
+                            b: Box::new(Node::Pane { pane: id }),
+                        },
+                        None => Node::Pane { pane: id },
+                    });
                 }
             }
             t.root = restored;
-            t.previous_root = None;
             t.layout_mode = LayoutMode::Bsp;
             return Ok(());
         }
@@ -188,11 +195,26 @@ impl Model {
                 "master-stack needs at least two panes".into(),
             ));
         }
-        if let Some(i) = ids.iter().position(|id| Some(id.as_str()) == master) {
-            ids[..=i].rotate_right(1);
+        let mut stack = Node::Pane {
+            pane: ids[1].clone(),
+        };
+        for id in ids.iter().skip(2) {
+            stack = Node::Split {
+                dir: stack_dir,
+                ratio: 1.0 / (ids.len() - 1) as f32,
+                a: Box::new(stack),
+                b: Box::new(Node::Pane { pane: id.clone() }),
+            };
         }
         t.previous_root = Some(root);
-        t.root = Node::master_stack(&ids, dir, ratio);
+        t.root = Some(Node::Split {
+            dir: master_dir,
+            ratio,
+            a: Box::new(Node::Pane {
+                pane: ids[0].clone(),
+            }),
+            b: Box::new(stack),
+        });
         t.master_ratio = ratio;
         t.layout_mode = LayoutMode::MasterStack;
         Ok(())

@@ -228,7 +228,7 @@ fn changes_view_pages_the_diff_and_moves_the_selection() {
     assert_eq!(app.panels.selected, 1);
     key(&mut app, NamedKey::ArrowUp);
     assert_eq!(app.panels.selected, 0);
-    // Enter opens the file; a diff far longer than the panel must scroll by a page and come back.
+    // A diff far longer than the panel must scroll by a page and come back.
     let mut diff = String::from("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,80 +1,80 @@\n");
     for i in 0..80 {
         diff.push_str(&format!("+line {i}\n"));
@@ -239,7 +239,6 @@ fn changes_view_pages_the_diff_and_moves_the_selection() {
     );
     app.panels.selected = 0;
     app.panels.diff_first = 0;
-    key(&mut app, NamedKey::Enter);
     key(&mut app, NamedKey::PageDown);
     assert!(app.panels.diff_first > 0, "the page key did not scroll");
     let paged = app.panels.diff_first;
@@ -412,7 +411,6 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     app.pending_total = 0;
     let names: Vec<String> = app
         .bell_items()
-        .unwrap()
         .iter()
         .map(|a| a["agent"].as_str().unwrap_or("").to_owned())
         .collect();
@@ -642,7 +640,6 @@ fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
     );
     let names: Vec<String> = app
         .bell_items()
-        .unwrap()
         .iter()
         .map(|a| a["agent"].as_str().unwrap_or("").to_owned())
         .collect();
@@ -774,11 +771,9 @@ fn clicking_a_changed_file_selects_it_and_a_second_click_opens_its_diff_pane() {
     app.panels.selected = 0;
     assert!(app.panel_click_at_pointer());
     assert_eq!(app.panels.selected, 1);
-    // The click opened the file in the panel; O opens its diff in a pane.
-    assert_eq!(app.panels.shown_file(), Some(1));
+    // The second click on the selected row opens its diff in a pane.
     let before = app.views.len();
-    app.panels.keyboard_focus = true;
-    assert!(app.panel_key(&WinitKey::Character("o".into())));
+    assert!(app.panel_click_at_pointer());
     app.refresh_layout();
     assert_eq!(app.views.len(), before + 1, "the diff did not open");
     let _ = crate::test_support::remove_own(&dir);
@@ -811,13 +806,12 @@ fn the_wheel_scrolls_the_panel_under_the_pointer_and_nothing_else() {
     }
     app.panels.changes = panels::parse_changes("/repo", &json!({"files":files,"diff":diff}));
     app.panels.selected = 0;
-    app.open_changed_file(0);
-    app.pointer = point_in(panels::panel_layout(rect, &app.panels).body);
+    let layout = panels::right_layout(rect, app.panels.mode, app.panels.list_len());
+    app.pointer = point_in(layout.body);
     assert!(app.panel_wheel(2));
     assert_eq!(app.panels.diff_first, 2, "the diff did not scroll");
     assert_eq!(app.panels.first, 0, "the list moved with the diff");
-    assert!(app.close_changed_file());
-    app.pointer = point_in(panels::panel_layout(rect, &app.panels).list);
+    app.pointer = point_in(layout.list);
     assert!(app.panel_wheel(3));
     assert_eq!(app.panels.first, 3, "the list did not scroll");
     assert_eq!(app.panels.diff_first, 2, "the diff moved with the list");
@@ -1075,9 +1069,7 @@ fn a_trackpad_moves_a_panel_list_as_far_as_the_fingers_move() {
     assert_eq!(app.panels.first, 0);
     // The diff steps by its own, smaller line height.
     let four_lines = 4.0 * f64::from(panels::DIFF_LINE) * scale;
-    app.open_changed_file(0);
-    let body = panels::panel_layout(rect, &app.panels).body;
-    finger(&mut app, point_in(body), -four_lines);
+    finger(&mut app, point_in(layout.body), -four_lines);
     assert_eq!(app.panels.diff_first, 4);
     assert_eq!(app.panels.first, 0, "the list moved with the diff");
 }
@@ -1224,51 +1216,6 @@ fn workspace_groups_switch_workspaces_activate_tabs_and_fold_through_core_action
     assert!(key(&mut app, NamedKey::ArrowLeft));
     settle(&mut app);
     assert_eq!(header(&app, &second), Some((true, false)));
-}
-
-#[test]
-fn only_a_verified_local_pane_folder_may_widen_the_file_roots() {
-    use super::panels::pane_rows;
-    let make = |row: serde_json::Value| pane_rows(&json!({"rows": [row]})).remove(0);
-    // A pane on this machine whose directory the process table vouches for: trusted.
-    assert!(
-        make(json!({"pane":"p","cwd":"/work",
-            "identity":{"connection":"local","cwd_source":"process"}}))
-        .cwd_trusted_as_root(),
-        "a process-vouched local folder may widen the roots"
-    );
-    // Claimed only by the shell (an OSC 7 path a remote host can forge): not trusted.
-    assert!(
-        !make(json!({"pane":"p","cwd":"/work",
-            "identity":{"connection":"local","cwd_source":"shell_report"}}))
-        .cwd_trusted_as_root(),
-        "a shell-claimed folder must not widen the roots"
-    );
-    // A location Core has not classified is not a verified local one.
-    for unclassified in [
-        json!({"pane":"p","cwd":"/work",
-            "identity":{"connection":"unknown","cwd_source":"process"}}),
-        json!({"pane":"p","cwd":"/work","identity":{"cwd_source":"process"}}),
-    ] {
-        assert!(
-            !make(unclassified).cwd_trusted_as_root(),
-            "only a pane Core calls local may widen the roots"
-        );
-    }
-    // A remote.session pane, a pane Core judged remote, and a pane Core could not place: none.
-    for remote in [
-        json!({"pane":"p","cwd":"/work","host":"box",
-            "identity":{"connection":"remote","cwd_source":"process"}}),
-        json!({"pane":"p","cwd":"/work",
-            "identity":{"connection":"remote","cwd_source":"process"}}),
-        json!({"pane":"p","cwd":"/work","endpoint":"unknown",
-            "identity":{"connection":"local","cwd_source":"process"}}),
-    ] {
-        assert!(
-            !make(remote).cwd_trusted_as_root(),
-            "a remote or unplaced pane must not widen the roots"
-        );
-    }
 }
 
 /// Refreshes the panes until `pane`'s row satisfies `ok`, then returns that row.

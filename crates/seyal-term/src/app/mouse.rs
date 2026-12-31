@@ -705,12 +705,6 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
-        // A release that never came: that drag is over.
-        self.review_drag_cancel();
-        self.composer_release();
-        if self.composer_press() {
-            return;
-        }
         if self.cx_press() {
             return;
         }
@@ -745,10 +739,6 @@ impl App {
             return;
         }
         if self.overlay == Overlay::Attention && self.attention_click() {
-            return;
-        }
-        // Nothing under the card takes a press on it.
-        if self.on_request_card(self.logical_pointer()) {
             return;
         }
         if self.overlay == Overlay::Palette
@@ -852,13 +842,6 @@ impl App {
     pub(super) fn cursor_moved(&mut self, position: winit::dpi::PhysicalPosition<f64>) {
         self.move_pointer((position.x, position.y));
         self.hover_selects_row();
-        // A drag over diff lines, or in a form's text, has the pointer until the button comes up.
-        if self.panels.review.drag.is_some() {
-            return self.review_drag_moved();
-        }
-        if self.form_drag() || self.composer_drag() {
-            return;
-        }
         if self.cx_open() {
             return self.cx_hover();
         }
@@ -907,12 +890,6 @@ impl App {
             let icon = match axis {
                 Some(DividerAxis::Vertical) => winit::window::CursorIcon::ColResize,
                 Some(DividerAxis::Horizontal) => winit::window::CursorIcon::RowResize,
-                None if self.over_form_text(self.logical_pointer()) => {
-                    winit::window::CursorIcon::Text
-                }
-                None if self.over_composer_text(self.logical_pointer()) => {
-                    winit::window::CursorIcon::Text
-                }
                 None => self.float_grab_at_pointer().map_or_else(
                     || {
                         // An open hand over the header's handle: grab it to move the pane.
@@ -1031,7 +1008,7 @@ impl WheelRemainder {
 impl App {
     /// A wheel delta as logical points of content movement toward the end of the content. A
     /// trackpad's pixels are physical; a notched wheel's line is `line` points.
-    pub(super) fn wheel_points(&self, delta: MouseScrollDelta, line: f32) -> f32 {
+    fn wheel_points(&self, delta: MouseScrollDelta, line: f32) -> f32 {
         let points = match delta {
             MouseScrollDelta::LineDelta(_, y) => -y * line,
             MouseScrollDelta::PixelDelta(p) => (-p.y / f64::from(self.scale)) as f32,
@@ -1051,11 +1028,6 @@ impl App {
             return false;
         }
         let [_, _, width, height] = self.geometry().viewport;
-        // A long multiline text scrolls by its own lines, a list by its rows.
-        let by_line = self.wheel_points(delta, 20.0);
-        if self.form_text_wheel(by_line) {
-            return true;
-        }
         let by = self.wheel_points(delta, ROW);
         if let Some(form) = self.form.as_mut()
             && crate::app::cx::forward_form::wheel(form, width, height, by)
@@ -1109,13 +1081,7 @@ impl App {
     }
 
     pub(super) fn wheel_phased(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        self.wheel_scroll(delta, phase);
-        // Lines scrolled under a held drag: the range follows the pointer.
-        self.review_drag_moved();
-    }
-
-    fn wheel_scroll(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        if self.form_wheel(delta) || self.composer_wheel(delta) {
+        if self.form_wheel(delta) {
             self.wheel_remainder = WheelRemainder::default();
             return;
         }
@@ -1346,15 +1312,10 @@ impl App {
     }
 
     pub(super) fn left_release(&mut self) {
-        self.form_release();
         if self.settings_open() {
             self.settings_release();
             return;
         }
-        if self.review_drag_release() {
-            return;
-        }
-        self.composer_release();
         if self.panels.agents_drag.is_some() {
             self.end_agents_drag();
             return;

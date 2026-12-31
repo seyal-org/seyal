@@ -40,7 +40,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "integration.hook_install",
-        description: "Merge (or remove) the report hooks in a JSON settings file, or a managed notify block in a TOML config, that you name, for a kind whose profile declares this installer (the error names them). Idempotent; leaves other keys; backs up first. Without confirm:true it only shows the change",
+        description: "Merge (or remove) the report hooks in a JSON settings file (claude) or a managed notify block in a TOML config (codex) you name. Idempotent; leaves other keys; backs up first. Without confirm:true it only shows the change",
         scope: "approve",
         params: "{kind, path, op?:'install'|'uninstall', confirm?}",
     },
@@ -100,7 +100,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "thread.transcript",
-        description: "The newest assistant messages (limit, default 1, at most 20) from the provider's transcript file or CLI export. Reading an export runs the provider's CLI on demand. Returns masked assistant text only, each entry cut to 8 KiB and 64 KiB in all. The source is labelled and the file path is never shown. A pane agent may read its own transcript and its descendants’ transcripts",
+        description: "The newest assistant messages (limit, default 1, at most 20) from the provider's own transcript file, read on demand: assistant text only, masked, each cut to 8 KiB and 64 KiB in all. A claim from that file, never Seyal's record; the path is never shown. A pane agent may read its own transcript and its descendants’ transcripts",
         scope: "read",
         params: "{agent, limit?}",
     },
@@ -215,8 +215,7 @@ pub fn intercept(rt: &Arc<Runtime>, m: &str) -> Option<CallResult> {
         || m.starts_with("integration.")
         || m.starts_with("dispatch.")
         || m.starts_with("fan.")
-        || (m.starts_with("review.")
-            && !matches!(m, "review.decide" | "review.link" | "review.summary"))
+        || matches!(m, "review.comment" | "review.list" | "review.send")
         || m.starts_with("gate.");
     (agentish && rt.more.core.d.locked().integ.disabled)
         .then(|| Err(err("disabled", "agent features are disabled (agents.mode {enabled:true}); terminals and jobs still work")))
@@ -324,15 +323,6 @@ fn snippet(kind: &str, l: &LegacyHooks) -> Value {
 /// (`hooks.install` applies it): the `hooks` object of its settings file.
 fn profile_snippet(rt: &Arc<Runtime>, kind: &str) -> Option<Value> {
     let profile = rt.x_inner(|i| i.manifest.active.kind(kind).and_then(|k| k.hooks.clone()))?;
-    if let Some(plugin) = &profile.plugin {
-        // The events a plugin reports are those its text handles; it is installed as written.
-        return Some(
-            json!({"kind": kind, "format": "plugin", "target_hint": format!("~/{}", plugin.path.join("/")),
-            "content": plugin.text, "events": profile.events.iter().map(|e| e.event.as_str()).collect::<Vec<_>>(),
-            "verified": false,
-            "needs_approval": "yes: hooks.install with confirm writes it (the diff is shown first), or save it yourself"}),
-        );
-    }
     let doc = crate::hooks::merge(&json!({}), kind, &profile, true, true).ok()?;
     let events: Vec<(&str, &str)> = profile
         .events
@@ -685,27 +675,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         "integration.hook_install" => {
             let kind = str_arg(&p, "kind")?;
             let Some(legacy) = legacy_hooks(rt, kind) else {
-                let mut with_installer: Vec<String> = rt.x_inner(|i| {
-                    i.manifest
-                        .active
-                        .manifest
-                        .kinds
-                        .iter()
-                        .filter(|(_, k)| k.legacy_hooks.is_some())
-                        .map(|(name, _)| name.clone())
-                        .collect()
-                });
-                with_installer.sort();
                 return Err(err(
                     "unsupported",
-                    format!(
-                        "automatic install here exists for these kinds: {}; a kind whose manifest entry has a `hooks` profile installs with hooks.install, and integration.hook_snippet shows what any kind would get",
-                        if with_installer.is_empty() {
-                            "none".to_string()
-                        } else {
-                            with_installer.join(", ")
-                        }
-                    ),
+                    "automatic install here exists for claude (JSON settings) and codex (TOML notify); a kind whose manifest entry has a `hooks` profile installs with hooks.install, and integration.hook_snippet shows what any kind would get",
                 ));
             };
             let path = str_arg(&p, "path")?;
@@ -754,14 +726,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 install,
                 kind,
             )?;
-            let proposed = crate::hooks::rewrite_json_settings(
-                original,
-                &before,
-                &doc,
-                &removals,
-                false,
-                crate::agents::manifest::HookShape::Nested,
-            )?;
+            let proposed =
+                crate::hooks::rewrite_json_settings(original, &before, &doc, &removals, false)?;
             let unchanged = doc == before;
             let mut result = json!({"applied": false, "changes": changes, "idempotent": true});
             if !ownership.kept_user_entries.is_empty() {
@@ -1194,7 +1160,6 @@ mod occupant_tests {
             reported_work: None,
             completion_emitted: false,
             provider_session: None,
-            observed_provider_session: None,
             transcript: None,
             created: now,
             state_since: now,

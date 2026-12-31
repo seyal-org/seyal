@@ -1,31 +1,14 @@
 # Built-in profile for the `bob` kind (ADR-0006). Edit a copy in <config>/agents/bob.toml to override it.
 
 id = "bob"
-version = "2026.12.30.1"
+version = "2026.12.28.1"
 engine = 1
 display = "IBM Bob Shell"
 
 order = 9
 
 [detect]
-drop_rules = ["*"]
 process_names = ["bob"]
-
-
-[[detect.rules]]
-id = "bob-folder-trust"
-state = "blocked"
-wait = "input"
-tail = 14
-contains = ["Do you trust this folder?", "Trusting a folder allows Bob Shell", "Trust parent folder", "Don't trust", "Press ESC or CTRL+C to exit"]
-
-[[detect.rules]]
-id = "bob-browser-sign-in"
-state = "blocked"
-wait = "input"
-tail = 2
-contains = ["Complete sign-in in your browser…"]
-last_line = ["(Press ESC or Ctrl+C to exit)"]
 
 [launch]
 command = ["bob", "chat"]
@@ -90,8 +73,3 @@ out = { state = "working" }
 [[integration.hooks.rules]]
 event = "Stop"
 out = { state = "idle", reply = "last_assistant_message" }
-
-[mcp]
-register = ["bob", "mcp", "add", "--scope", "global", "{name}", "--", "{launch...}"]
-list = ["bob", "mcp", "list"]
-remove = ["bob", "mcp", "remove", "--scope", "global", "{name}"]

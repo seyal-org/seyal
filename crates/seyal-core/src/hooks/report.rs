@@ -62,13 +62,8 @@ const RECEIPT_FIELDS: &[&str] = &[
 /// The payload fields the rules of `event` read under `profile`, and the transcript path field:
 /// what a report has to carry for the event to mean something.
 pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
-    use super::HookOut::{Background, Blocked, Failed, Idle, Working};
-    let mut names: Vec<String> = profile
-        .transcript_field
-        .iter()
-        .chain(&profile.session_field)
-        .cloned()
-        .collect();
+    use super::HookOut::{Blocked, Failed, Idle, Working};
+    let mut names: Vec<String> = profile.transcript_field.iter().cloned().collect();
     if let Some(c) = &profile.correlation {
         if event == c.submit_event {
             names.extend([
@@ -87,7 +82,7 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
     for rule in profile.rules.iter().filter(|r| r.event == event) {
         names.extend(rule.when.iter().map(|w| w.field.clone()));
         match &rule.out {
-            Working | Background => {}
+            Working => {}
             Blocked { detail, .. } => names.extend(detail.clone()),
             Failed { fields } => names.extend(fields.iter().cloned()),
             Idle { background, reply } => {
@@ -127,7 +122,7 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
         "revision": profile_revision(profile),
         "needs": fields_read(profile, event),
         "match": matched,
-        "exact": profile.transcript_field.iter().chain(&profile.session_field).collect::<Vec<_>>(),
+        "exact": profile.transcript_field.iter().collect::<Vec<_>>(),
         "digest": profile.correlation.as_ref()
             .filter(|c| c.submit_event == event)
             .map(|c| c.prompt_field.as_str()),
@@ -228,7 +223,6 @@ fn cut_of(name: &str, value: &Value, needs: &Needs) -> Cut {
             Cut::Tasks
         }
         Value::Array(_) => Cut::Keep,
-        Value::Bool(_) if compared => Cut::Keep,
         Value::String(text) if compared && crate::agents::manifest::when_value_ok(text) => {
             Cut::Keep
         }
@@ -332,24 +326,7 @@ pub fn hook_report(
     payload: &Value,
     needed: impl FnOnce() -> Option<Needs>,
 ) -> Result<Value, NotReported> {
-    let (mut all, complete) = super::bounded(payload);
-    let mut needed = Some(needed);
-    // A rule may read a value inside an object (`error.message`), which a plain bound leaves out.
-    // Only then are the names asked for, and only those values are added: nothing else of the
-    // object is carried on.
-    let nested = payload
-        .as_object()
-        .is_some_and(|fields| fields.values().any(Value::is_object));
-    let early = (complete && nested).then(|| needed.take().and_then(|ask| ask()));
-    if let Some(Some(known)) = &early {
-        let nested_names: Vec<String> = known
-            .fields
-            .iter()
-            .filter(|n| n.contains('.') || payload.get(n).is_some_and(Value::is_object))
-            .cloned()
-            .collect();
-        all.extend(super::bound_named(payload, &nested_names));
-    }
+    let (all, complete) = super::bounded(payload);
     if complete {
         let whole = request(pane, kind, event, &all, None);
         if fits(&whole) {
@@ -359,11 +336,7 @@ pub fn hook_report(
     if !fits(&request(pane, kind, event, &Map::new(), None)) {
         return Err(NotReported::NameTooLong);
     }
-    let mut needs = match early {
-        Some(known) => known,
-        None => needed.take().and_then(|ask| ask()),
-    }
-    .ok_or(NotReported::NeedsUnknown)?;
+    let mut needs = needed().ok_or(NotReported::NeedsUnknown)?;
     needs.fields.truncate(MAX_NEEDED);
     let revision = needs.revision.as_deref().filter(|r| r.len() <= 64);
     let mut kept = super::bound_named(payload, &needs.fields);

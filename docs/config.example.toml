@@ -170,8 +170,8 @@ version = 1
 # detect_interval_ms = 1000
 
 [activity]
-# Program names (comma-separated or JSON array) that Activity and the inbox's Working group leave out of background work, e.g. helper processes an agent starts. The default lists standalone language-server binaries (rust-analyzer, gopls, clangd, lua-language-server); matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces it, so keep any default name you still want hidden (text)
-# ignore = "rust-analyzer,gopls,clangd,lua-language-server"
+# Program names (comma-separated or JSON array) the inbox's Working group leaves out of background work, e.g. helper processes an agent starts (text)
+# ignore = ""
 # Most agents and most background items activity.state reports (whole number 1 to 1000)
 # max_items = 100
 # Seconds a program in front of a shell runs before it is listed as running, so instant commands do not flicker (whole number 0 to 60)
@@ -192,8 +192,8 @@ version = 1
 [terminal]
 # Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program (true or false)
 # shell_integration = true
-# Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images and raises OSC 9 notifications, but some programs enable them only for terminals they know by name; the default tells agents that go by TERM_PROGRAM that this is a Ghostty-compatible terminal. Each active agent profile adds its own variables to every new pane (launch.pane_env); an entry here with the same name wins. Empty adds nothing from this setting; applies to panes started afterwards (text)
-# pane_env = "TERM_PROGRAM=ghostty"
+# Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images and raises OSC 9 notifications, but some programs enable them only for terminals they know by name; the default tells Claude Code to show images anyway and tells Codex (which goes by TERM_PROGRAM) that this is a Ghostty-compatible terminal. Empty adds nothing; applies to panes started afterwards (text)
+# pane_env = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty"
 # A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) (true or false)
 # click_to_move_cursor = true
 # How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image (one of auto, path, ctrl_v)
@@ -234,8 +234,6 @@ version = 1
 # cursor_blink = true
 # Scrollback limit per pane in bytes (whole number 100000 to 1000000000)
 # scrollback_bytes = 10000000
-# On macOS, send Option as the terminal Alt modifier instead of composing characters (true or false)
-# option_as_alt = false
 # Disable animations (also honors the OS setting) (true or false)
 # reduced_motion = false
 # Enable pane and popover animations (true or false)
@@ -250,7 +248,7 @@ version = 1
 # paste_warning = "unsafe"
 
 [integrations]
-# On start, register Seyal's MCP server with the installed agent CLIs whose profile declares an MCP registration, only while mcp.grant is also on (true or false)
+# On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex), only while mcp.grant is also on (true or false)
 # auto_register = true
 
 [update]

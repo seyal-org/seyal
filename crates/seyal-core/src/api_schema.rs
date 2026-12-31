@@ -190,7 +190,6 @@ pub const ERROR_CODES: &[&str] = &[
     "untrusted_repository",
     "version",
     "weakens_approvals",
-    "nested_worktree",
 ];
 
 /// Splits at top-level commas, ignoring commas inside brackets, braces and quotes.

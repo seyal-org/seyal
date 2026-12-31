@@ -84,7 +84,6 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
     Some(match method {
         "session.close"
         | "session.rename"
-        | "review.fixed"
         | "session.send_text"
         | "session.type_text"
         | "session.paste"
@@ -693,24 +692,6 @@ impl Caller {
             remote_grant: None,
         }
     }
-}
-
-/// Runs the pane steps (make it, focus it) of an action that opens a pane. A person's approval of
-/// that action covers them, though the approved call names only its own targets; the scope and the
-/// grant the work belongs to still apply. Every other caller is held to its own limits.
-pub(crate) fn as_pane_opener<T>(f: impl FnOnce() -> T) -> T {
-    let caller = current();
-    if caller.approved_for.is_none() {
-        return f();
-    }
-    let opener = Caller {
-        sessions: None,
-        panes: None,
-        hosts: None,
-        kube_contexts: None,
-        ..caller
-    };
-    with_caller(Some(opener), f)
 }
 
 /// Actions that change a key binding. A binding runs with the window's own authority when its key is

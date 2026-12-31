@@ -93,14 +93,14 @@ fn view(rt: &Arc<Runtime>, path: &str, f: &gitsafe::Findings) -> Value {
         "fingerprint": f.fingerprint,
         "publish_allowed": !f.runs_code() || st == "trusted",
         "reading": "always safe: hooks, filters, drivers and the file-system monitor of the repository are switched off for every read",
-        "publishing": "commit, merge and push run the hooks above; they are never skipped (no --no-verify)"})
+        "publishing": "commit and push run the hooks above; they are never skipped (no --no-verify)"})
 }
 
 fn trust(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     if p["confirm"] != "trust" {
         return Err(err(
             "confirm_required",
-            "this lets the repository's own hooks and filters run on commit, merge and push; repeat with confirm:\"trust\"",
+            "this lets the repository's own hooks and filters run on commit and push; repeat with confirm:\"trust\"",
         ));
     }
     let (path, f) = repo(rt, p)?;
@@ -142,7 +142,7 @@ pub(crate) fn require_publishable(rt: &Arc<Runtime>, dir: &Path) -> Result<(), E
         st => Err(err(
             "untrusted_repository",
             format!(
-                "this repository defines code that git would run on commit, merge or push (hooks: {:?}, config: {:?}) and it is {}. Required hooks are never skipped; a person must trust it first: git.trust {{path, confirm:\"trust\"}}",
+                "this repository defines code that git would run on commit or push (hooks: {:?}, config: {:?}) and it is {}. Required hooks are never skipped; a person must trust it first: git.trust {{path, confirm:\"trust\"}}",
                 f.hooks,
                 f.config,
                 if st == "untrusted" {

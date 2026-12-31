@@ -1,6 +1,7 @@
-//! The curated MCP tool surface exposes a few dozen high-level tools.
-//! `seyal_actions_search` and `seyal_call` cover the long tail, and the `full` profile lists
-//! every action.
+//! The curated MCP tool surface. A model chooses tools well from a short, sharp list
+//! and badly from hundreds: with 519 tools a real Claude run reported "seyal exposes no tool that
+//! creates a pane". The curated profile offers a few dozen high-level tools plus two escape hatches
+//! (`seyal_actions_search`, `seyal_call`) for the long tail; the `full` profile lists every action.
 //! Everything here is data: the list, descriptions and schemas are tables, not special cases.
 
 use serde_json::{Value, json};

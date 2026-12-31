@@ -1,2 +1,0 @@
-Name           Command        Args  Env  Cwd  Status   Auth
-fixture-probe  /usr/bin/true  -     -    -    enabled  Unsupported

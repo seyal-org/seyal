@@ -27,23 +27,6 @@ pub(super) fn retained_reply_turns(items: &[Value]) -> Vec<ReplyTurn> {
 }
 
 impl App {
-    /// Bind reply previews to the turn count before asynchronous work can refresh the run.
-    pub(super) fn record_reply_request_turn_count(
-        &mut self,
-        run_id: &str,
-        operation: &RunIoOperation,
-    ) {
-        if matches!(operation, RunIoOperation::Reply { .. })
-            && let Some(run) = self
-                .panels
-                .run_evidence
-                .as_mut()
-                .filter(|run| run.run_id == run_id)
-        {
-            run.reply_text_turns = run.turns;
-        }
-    }
-
     pub(super) fn refresh_following_run_reply(&mut self, run_id: &str, path: &str) {
         if !self.panels.run_evidence.as_ref().is_some_and(|run| {
             run.run_id == run_id && run.view == RunView::Reply && run.reply_follow_latest

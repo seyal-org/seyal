@@ -22,7 +22,16 @@ fn ordered_task_entries(tasks: &Map<String, Value>) -> Vec<(&str, &Value)> {
 }
 
 fn unresolved_task(status: &str) -> bool {
-    crate::app::panels::task_is_open(status)
+    !matches!(
+        status,
+        "done"
+            | "failed"
+            | "cancelled"
+            | "deadline"
+            | "undelivered"
+            | "dependency_failed"
+            | "child_finished_without_result"
+    )
 }
 
 pub(super) fn visible_task_entries(

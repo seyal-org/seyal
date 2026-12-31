@@ -513,26 +513,3 @@ fn a_revocation_racing_the_handoff_is_kept_or_refused() {
         assert_eq!(on_disk.is_revoked(id), acked.contains(id), "{id}");
     }
 }
-
-#[test]
-fn review_comments_are_refused_and_left_alone_while_handed_off() {
-    let d = repo_dir("more-review-handoff");
-    std::fs::write(d.join("f.txt"), "one\n").unwrap();
-    let rt = open(&d);
-    let tree = rt.call("changes.get", json!({"path": d})).unwrap()["tree"].clone();
-    let comment = json!({"path": d, "tree": tree, "file": "f.txt", "line": 1, "text": "note"});
-    let id = rt.call("review.comment", comment.clone()).unwrap()["id"].clone();
-    let file = d.join("more/review.json");
-    let before = std::fs::read(&file).unwrap();
-    rt.release_state_lock();
-    for (action, params) in [
-        ("review.comment", comment),
-        ("review.edit", json!({"path": d, "id": id, "text": "other"})),
-        ("review.resolve", json!({"path": d, "id": id})),
-        ("review.delete", json!({"path": d, "id": id})),
-    ] {
-        let e = rt.call(action, params).expect_err(action);
-        assert_eq!(e.code, "unavailable", "{action}: {e:?}");
-    }
-    assert_eq!(std::fs::read(&file).unwrap(), before);
-}

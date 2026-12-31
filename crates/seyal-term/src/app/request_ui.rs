@@ -119,11 +119,7 @@ impl App {
     /// A request is first in line and nothing is open: show it. With toasts off it still shows,
     /// but never takes the keyboard (`takes_focus`): something you must decide is not hidden.
     pub(super) fn open_attention_if_allowed(&mut self) {
-        // Never over what the person is writing; the bell still shows the request.
-        if self.overlay != Overlay::None
-            || self.eligible_request().is_none()
-            || self.composer_owns()
-        {
+        if self.overlay != Overlay::None || self.eligible_request().is_none() {
             return;
         }
         let focus = takes_focus(
@@ -341,12 +337,6 @@ impl App {
                 self.activate_card(Target::Option(self.selected), &request, &laid, repeat);
             }
             WinitKey::Named(NamedKey::Space) if matches!(card.kind, Kind::Pick) => {}
-            WinitKey::Named(NamedKey::Space) if typing && !leader => {
-                // winit delivers the space bar as NamedKey::Space, not Character(" "); without this
-                // a free-text answer drops every space ("fix the login test" -> "fixthelogintest").
-                self.attention_query.push(' ');
-                self.card_error = None;
-            }
             WinitKey::Named(NamedKey::Enter) => {
                 let target = if order.contains(&self.card_focus) {
                     self.card_focus

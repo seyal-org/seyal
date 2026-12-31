@@ -54,11 +54,7 @@ fn upload_and_download_verify_names_with_spaces_and_unicode_and_honour_limit_and
     let list = ok(&r, "host.list", json!({}));
     assert_eq!(list[0]["upload_dir"], "~/in box", "{list}");
     ok(&r, "host.connect", json!({"host_id": h}));
-    // `remote` runs as root there: the folder must belong to the user who signs in.
-    live_sshd::remote(
-        l,
-        "mkdir '/home/tester/in box' && chown tester '/home/tester/in box' && mkdir -m 700 /home/tester/locked",
-    );
+    live_sshd::remote(l, "mkdir -p '/home/tester/in box'");
 
     // Upload: a name with spaces and Unicode into ~/ (the remote home), verified.
     let files = std::env::temp_dir().join(format!("sylt-{}-files", std::process::id()));
@@ -86,17 +82,6 @@ fn upload_and_download_verify_names_with_spaces_and_unicode_and_honour_limit_and
         (&up["complete"], &up["verified"]),
         (&json!(true), &json!(true))
     );
-    // A folder the user may not write to is no sign-in problem, and the host stays connected.
-    let e = r
-        .call(
-            "host.copy_to",
-            json!({"host_id": h, "local_path": src, "local_confirmed": true, "remote_path": "~/locked/x"}),
-        )
-        .unwrap_err();
-    assert_eq!(e.code, "copy_failed", "{e:?}");
-    assert!(e.message.contains("Permission denied"), "{e:?}");
-    let list = ok(&r, "host.list", json!({}));
-    assert_eq!(list[0]["state"], "connected", "{list}");
     let got = live_sshd::remote(l, &format!("sha256sum '/home/tester/in box/{name}'"));
     assert_eq!(got.split_whitespace().next().unwrap(), sum(&src));
 

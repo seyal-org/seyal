@@ -3,13 +3,6 @@
 use super::*;
 
 impl VtEngine {
-    /// The program negotiated the kitty keyboard protocol.
-    pub(super) fn kitty_keys(&self) -> bool {
-        self.terminal
-            .kitty_keyboard_flags()
-            .is_ok_and(|f| !f.is_empty())
-    }
-
     /// Line-editing keys: Command+Left/Right/Backspace and Option (Linux Ctrl) +Left/Right,
     /// Option+Backspace. At a shell prompt they become what line editors bind: ^A, ^E, ^U,
     /// Escape-b, Escape-f and Escape-DEL. A full-screen program (alternate screen) gets
@@ -20,7 +13,11 @@ impl VtEngine {
         if m.shift || !matches!(press.key, Key::Left | Key::Right | Key::Backspace) {
             return None;
         }
-        if self.kitty_keys() {
+        let kitty = self
+            .terminal
+            .kitty_keyboard_flags()
+            .is_ok_and(|f| !f.is_empty());
+        if kitty {
             return None;
         }
         let full_screen = matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate));

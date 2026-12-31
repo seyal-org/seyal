@@ -228,7 +228,6 @@ pub fn write_with(
         &json!({KEY: current, "saved_by": env!("CARGO_PKG_VERSION"), "data": payload}),
     )
     .map_err(std::io::Error::other)?;
-    private::check_state_size(body.len())?;
     private::write_injected(file, &body, true, inject)
 }
 
@@ -241,16 +240,12 @@ pub fn encode<T: Serialize>(current: u32, value: &T) -> std::io::Result<Vec<u8>>
         saved_by: &'a str,
         data: &'a T,
     }
-    let buf = serde_json::to_vec(&Envelope {
+    serde_json::to_vec(&Envelope {
         store_schema: current,
         saved_by: env!("CARGO_PKG_VERSION"),
         data: value,
     })
-    .map_err(std::io::Error::other)?;
-    // Refuse a body the loader could not read back, so the store writer keeps the previous,
-    // readable file instead of persisting one that loads empty and frozen (silent data loss).
-    private::check_state_size(buf.len())?;
-    Ok(buf)
+    .map_err(std::io::Error::other)
 }
 
 /// Serializes `value` and writes it, for stores that hold a typed struct.
@@ -291,38 +286,5 @@ pub fn frozen_reason_code(why: &str) -> &'static str {
         "backup_failed"
     } else {
         "frozen"
-    }
-}
-
-#[cfg(all(test, feature = "runtime"))]
-mod size_cap_tests {
-    use super::*;
-
-    /// A store body the loader would reject (over `MAX_STATE_BYTES`) is refused on the WRITE, so
-    /// the previous, readable file is kept and the next start loads the last good data instead of
-    /// an empty, frozen store (durability: no silent data loss).
-    #[test]
-    fn an_oversized_store_write_is_refused_and_the_readable_file_is_kept() {
-        let d = crate::test_support::unique_dir("store-size-cap");
-        let file = d.join("store.json");
-        // A small, readable store is on disk first.
-        write(&file, 1, &json!({"n": 1})).unwrap();
-        let before = std::fs::read(&file).unwrap();
-
-        // A payload whose envelope exceeds the loader's cap is refused before any write.
-        let huge = json!({ "blob": "x".repeat(MAX_STATE_BYTES as usize) });
-        let e = write(&file, 1, &huge).unwrap_err();
-        assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
-        // `encode` (the off-lock path) refuses it too.
-        assert_eq!(
-            encode(1, &huge).unwrap_err().kind(),
-            std::io::ErrorKind::InvalidData
-        );
-
-        // The file still holds the previous, readable data: the next start is not frozen or empty.
-        assert_eq!(std::fs::read(&file).unwrap(), before);
-        let (loaded, st) = open(&file, 1, &|_, p| Some(p));
-        assert!(st.frozen.is_none(), "store must not be frozen: {st:?}");
-        assert_eq!(loaded.unwrap(), json!({"n": 1}));
     }
 }

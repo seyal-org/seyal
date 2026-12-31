@@ -76,7 +76,7 @@ pub(crate) fn ansi(s: &Screen) -> String {
 fn esc(out: &mut String, t: &str) {
     for ch in t.chars() {
         match ch {
-            '&' => out.push_str("&#38;"),
+            '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
@@ -418,7 +418,7 @@ mod tests {
     #[test]
     fn html_is_escaped_and_never_raw() {
         let h = html(&screen());
-        assert!(h.contains("&lt;") && h.contains("&#38;") && !h.contains("<b"));
+        assert!(h.contains("&lt;") && h.contains("&amp;") && !h.contains("<b"));
         assert!(h.contains("font-weight:bold") && h.starts_with("<pre style="));
     }
 }

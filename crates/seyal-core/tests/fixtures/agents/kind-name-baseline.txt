@@ -1,0 +1,6 @@
+# Non-test source lines under crates/seyal-core/src that name a built-in agent kind (case-insensitive word,
+# not comments, not the bundled profile list). The test fails when a file's count grows; lower a number
+# when a name moves into a profile. Audit: docs/design/agent-profiles.md.
+agents/integ.rs 2
+mcp_tools.rs 2
+settings/defs.rs 3

@@ -72,35 +72,6 @@ fn font_zoom_changes_and_persists_the_font_size_within_bounds() {
 }
 
 #[test]
-fn font_zoom_starts_from_the_size_in_use_not_the_bare_setting() {
-    let rt = Runtime::new();
-    let resolved = |r: &std::sync::Arc<Runtime>| {
-        r.call("font.resolve", json!({})).unwrap()["size"]
-            .as_f64()
-            .unwrap()
-            .round() as i64
-    };
-    // Whatever size is actually in use (here the explicit setting), a zoom step moves one point
-    // from THAT size — never jumping to the bare default. This is the regression: `font.adjust`
-    // reads `font.resolve`, which follows term.font_size, else the terminal config, else 14.
-    rt.call("settings.set", json!({"key":"term.font_size","value":20}))
-        .unwrap();
-    assert_eq!(resolved(&rt), 20);
-    assert_eq!(
-        rt.call("font.adjust", json!({"step":"in"})).unwrap()["size"],
-        21
-    );
-    assert_eq!(resolved(&rt), 21);
-    // Clearing the explicit setting falls back through resolve to the default, never a panic.
-    rt.call("settings.reset", json!({"key":"term.font_size"}))
-        .unwrap();
-    assert_eq!(
-        rt.call("font.adjust", json!({"step":"in"})).unwrap()["size"],
-        resolved(&rt)
-    );
-}
-
-#[test]
 fn tab_broadcast_selects_every_pane_and_toggles_back() {
     let rt = Runtime::new();
     let (tab, a, b) = two_panes(&rt);
@@ -260,9 +231,6 @@ fn chat_links_find_markdown_targets_and_resolve_relative_files_from_the_process(
         std::fs::write(path.join("sample.txt"), "synthetic").unwrap();
     }
     std::fs::write(actual.join("frame(1).svg"), "synthetic").unwrap();
-    std::fs::create_dir(actual.join("src")).unwrap();
-    std::fs::write(actual.join("src/lib.rs"), "synthetic").unwrap();
-    std::fs::write(actual.join("src/Makefile"), "synthetic").unwrap();
     let actual = actual.canonicalize().unwrap();
     let sample = actual.join("sample.txt");
     let script = r#"
@@ -277,9 +245,6 @@ fn chat_links_find_markdown_targets_and_resolve_relative_files_from_the_process(
         printf './sample.txt ../actual/sample.txt\n'
         printf '[Missing file](./absent.txt)\n'
         printf '[Unsafe target](mailto:person@example.test)\n'
-        printf 'src/lib.rs:42 src/lib.rs:42:7 src/lib.rs#L42 src/missing.rs:42\n'
-        printf '[Source](src/lib.rs:42) [Sample](sample.txt:42:7)\n'
-        printf '[Build instructions](src/Makefile:12)\n'
         printf 'chat fixture rendered\n'
         sleep 20
     "#;
@@ -335,20 +300,6 @@ fn chat_links_find_markdown_targets_and_resolve_relative_files_from_the_process(
         "{unsafe_target}"
     );
     assert!(unsafe_target["scheme"].is_null(), "{unsafe_target}");
-    let source_url = format!("file://{}/src/lib.rs", actual.display());
-    for x in [2, 16, 31] {
-        assert_eq!(at(x, 9)["url"], source_url);
-    }
-    assert!(at(46, 9)["url"].is_null());
-    assert_eq!(at(2, 10)["kind"], "markdown");
-    assert_eq!(at(2, 10)["url"], source_url);
-    assert_eq!(at(26, 10)["url"], file_url);
-    let build = at(2, 11);
-    assert_eq!(build["kind"], "markdown");
-    assert_eq!(
-        build["url"],
-        format!("file://{}/src/Makefile", actual.display())
-    );
 }
 
 #[test]
@@ -605,40 +556,6 @@ fn work_left_running_behind_the_prompt_counts_and_an_exited_pane_is_not_an_idle_
         let v = gone.call("session.running", json!({"pane": pane})).unwrap();
         v["items"].as_array().is_some_and(Vec::is_empty) && v["idle_shells"] == 0
     });
-}
-
-#[test]
-fn activity_ignore_defaults_to_language_servers_and_a_set_value_replaces_it() {
-    let rt = Runtime::new();
-    let default = rt
-        .call("settings.get", json!({"key":"activity.ignore"}))
-        .unwrap();
-    let list = default["value"].as_str().unwrap_or_default();
-    for name in ["rust-analyzer", "gopls", "clangd", "lua-language-server"] {
-        assert!(list.split(',').any(|n| n == name), "{name} in {list}");
-    }
-    for shell in [
-        "sh",
-        "bash",
-        "zsh",
-        "node",
-        "pyright-langserver",
-        "typescript-language-server",
-    ] {
-        assert!(
-            !list.split(',').any(|n| n == shell),
-            "{shell} must stay visible"
-        );
-    }
-    rt.call(
-        "settings.set",
-        json!({"key":"activity.ignore","value":"sleep"}),
-    )
-    .unwrap();
-    let set = rt
-        .call("settings.get", json!({"key":"activity.ignore"}))
-        .unwrap();
-    assert_eq!(set["value"], "sleep");
 }
 
 #[test]

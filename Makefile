@@ -11,7 +11,7 @@ RUN_ENV := env -u SEYAL_TOKEN -u SEYAL_PANE -u SEYAL_SESSION -u SEYAL_PANE_TOKEN
 	-u SEYAL_PANE_ROUTE -u SEYAL_PANE_CHANNEL -u SEYAL_CLI
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check docs-check site-e2e site-quality verify-release-docs bundle package install-cli stop clean-tools
+.PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check docs-check site-blog-check site-e2e site-quality verify-release-docs bundle package install-cli stop clean-tools
 
 help:
 	@echo "make setup        install Zig 0.17.1 into .tools/ if the one on PATH is not exact"
@@ -21,6 +21,7 @@ help:
 	@echo "make test-full    full tier: every test binary of both products (hermetic)"
 	@echo "make check        fmt (every source file) + clippy -D warnings (+ unreachable_pub on shipped code) + file-size + licences + script syntax + perf-harness selftest + core independence + dependency boundaries + service-only term build + supply-chain static checks (CI's non-test checks)"
 	@echo "make docs-check  customer docs and website gate: release claims and examples, licences, audit, typecheck, lint, unit tests, production builds (root and /seyal), JS size, truth lint, SEO and agent-surface check, rendered link/anchor/structure check (needs Node 22+; website/README.md)"
+	@echo "make site-blog-check  the same website checks with BLOG_ENABLED=1 (the blog is off by default): tests, build, SEO, truth lint, links"
 	@echo "make site-e2e  website browser checks: CSP, keyboard, palette, axe, analytics variants (installs Chromium)"
 	@echo "make site-quality  heavy website checks: Lighthouse gates, WebKit+Firefox smoke, visual regression in the pinned container (Docker)"
 	@echo "make verify-release-docs  replay the customer quick start and release-specific doc checks against a downloaded release (RELEASE, APP, ZIP, SHA256; isolated state, no install; docs/engineering.md)"
@@ -28,7 +29,7 @@ help:
 	@echo "make load-runs flake finder: the whole suite N times under CPU hogs (RUNS=5 HOGS=4); prints the failing tests of each run"
 	@echo "make audit        supply chain: advisories, licences, sources, secrets, workflows, unsafe, exceptions + negative fixtures (needs cargo-deny, cargo-audit, gitleaks, actionlint)"
 	@echo "make fuzz         longer deterministic fuzz campaign (FUZZ_SEED, FUZZ_SCALE, FUZZ_ITERS; docs/fuzzing.md)"
-	@echo "make soak         sustained-load scenarios, 1100 pane cycles, then the 10-minute leak soak (soak-smoke: scenarios only, ~60 s)"
+	@echo "make soak         sustained-load scenarios, then the 10-minute leak soak (soak-smoke: scenarios only, ~60 s)"
 	@echo "make coverage     line coverage per product (needs: cargo install cargo-llvm-cov)"
 	@echo "make bundle       build $(CHANNEL_APP) (ad-hoc signed, macOS; CHANNEL=dev, beta or release)"
 	@echo "make package      production per-product archives and Seyal.app.zip in dist/"
@@ -90,6 +91,9 @@ docs-check:
 	@cd website && export NEXT_TELEMETRY_DISABLED=1 SITE_URL=$${SITE_URL:-https://example.org} && npm ci --no-audit --no-fund && npm run licenses:self-test && npm run licenses && npm run audit:prod && npm run typecheck && npm run lint && npm test && npm run build && npm run size && npm run truth-lint:self-test && npm run truth-lint && npm run check-seo && npm run security-txt:self-test && node ../scripts/check-site-links.mjs --dir out --base '' && BASE_PATH=/seyal npm run build && npm run check-seo && npm run truth-lint
 	@node scripts/check-site-links.mjs website/out --base /seyal --lockfile website/package-lock.json
 
+site-blog-check:
+	@cd website && export NEXT_TELEMETRY_DISABLED=1 BLOG_ENABLED=1 SITE_URL=$${SITE_URL:-https://example.org} && npm ci --no-audit --no-fund && npm run render && npm test && npm run build && npm run truth-lint && npm run check-seo && node ../scripts/check-site-links.mjs --dir out --base '' && BASE_PATH=/seyal npm run build && npm run check-seo && node ../scripts/check-site-links.mjs --dir out --base /seyal
+
 site-e2e:
 	@cd website && export NEXT_TELEMETRY_DISABLED=1 SITE_URL=http://127.0.0.1:8768 && npm ci --no-audit --no-fund && npm run e2e:variants && OUT_DIR=out-plausible npm run size && npm run build && npx playwright install chromium && npm run e2e
 
@@ -97,7 +101,7 @@ site-quality:
 	@cd website && export NEXT_TELEMETRY_DISABLED=1 SITE_URL=$${SITE_URL:-http://127.0.0.1:8768} && npm ci --no-audit --no-fund && npm run build && npm run lhci && npx playwright install webkit firefox && npm run e2e:browsers && npm run e2e:visual:docker
 
 verify-release-docs:
-	@test -n "$(RELEASE)" -a -n "$(APP)" || { echo 'usage: make verify-release-docs RELEASE=0.0.1-beta.6 APP=/path/Seyal.app [ZIP=archive.zip SHA256=hex]' >&2; exit 2; }
+	@test -n "$(RELEASE)" -a -n "$(APP)" || { echo 'usage: make verify-release-docs RELEASE=2026.12.16 APP=/path/Seyal.app [ZIP=archive.zip SHA256=hex]' >&2; exit 2; }
 	@python3 -I scripts/verify-release-quickstart.py --release "$(RELEASE)" --app "$(APP)" $(if $(ZIP),--zip "$(ZIP)") $(if $(SHA256),--sha256 "$(SHA256)") $(VERIFY_FLAGS)
 
 load-runs:

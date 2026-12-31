@@ -1,3 +1,0 @@
-Checking MCP server health…
-
-fixture-probe: /usr/bin/true - - Not checked (folder not trusted; run `claude` here)

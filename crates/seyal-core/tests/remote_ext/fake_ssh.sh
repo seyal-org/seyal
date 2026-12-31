@@ -32,9 +32,7 @@ if [ "$interactive" = 1 ] && [ $# -eq 0 ]; then
   printf 'ENV host=%s token_present=%s pane_present=%s session_present=%s cli_present=%s\n' "$host" "${SEYAL_TOKEN+x}" "${SEYAL_PANE_TOKEN+x}" "${SEYAL_SESSION+x}" "${SEYAL_CLI+x}" >> "$D/env-log"
   if [ "$host" = route-links.example ]; then
     cd "$D" || exit 1
-    # Put the path-dependent link after the fixed rows, since it can wrap.
-    printf '%s\n' '[Remote reference](./route-link.txt)' '[Web](https://example.test)' \
-      "[Explicit local](file://$D/route-link.txt)" 'Route links ready'
+    printf '%s\n' '[Remote reference](./route-link.txt)' "[Explicit local](file://$D/route-link.txt)" '[Web](https://example.test)'
   fi
   exec cat
 fi
@@ -47,11 +45,6 @@ wait_release() {
 if [ -n "$op" ]; then
   case "$op" in
     check) case "$host" in probe.*) wait_release;; esac
-      [ -e "$D/hang-$host" ] && exec sleep 12
-      if mv "$D/$host.gate" "$D/$host.probing" 2>/dev/null; then
-        n=0; while [ ! -e "$D/$host.release" ] && [ $n -lt 300 ]; do sleep 0.02; n=$((n+1)); done
-        echo "Control socket connect($ctl): No such file or directory" >&2; exit 255
-      fi
       [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
     exit) rm -f "$ctl"; exit 0;;
     forward) [ -e "$ctl" ] || exit 255
@@ -72,7 +65,4 @@ if [ "$dropping" = 1 ]; then
   sh -c "$1" >/dev/null 2>&1
   echo "client_loop: send disconnect: Broken pipe" >&2; exit 255
 fi
-# The remote shell reports a filesystem permission error (a non-255 exit) for any command it is
-# asked to run: ssh connected fine, so this must not be mistaken for an ssh auth failure.
-case "$host" in permfail.example) echo "cat: /x: Permission denied" >&2; exit 1;; esac
 exec sh -c "$1"

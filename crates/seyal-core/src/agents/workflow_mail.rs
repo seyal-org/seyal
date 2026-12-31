@@ -12,7 +12,7 @@ use crate::{
     sync::LockExt,
 };
 
-pub(super) const MAILBOX_CAP: usize = 64;
+const MAILBOX_CAP: usize = 64;
 const MAIL_BODY: usize = 8192;
 const WAKE_GAP: Duration = Duration::from_secs(5);
 
@@ -72,14 +72,10 @@ impl Runtime {
                 a.get(to).is_some_and(|x| x.parent.as_deref() == Some(from))
                     || a.get(from).is_some_and(|x| x.parent.as_deref() == Some(to))
             };
-            // `x_per_of`, not `x_per`: a stale session must not reset the record of a successor
-            // that took the name. It reads as "no grant" here.
-            let granted = self
-                .x_per_of(to, &sid, |per| {
-                    let grants = &per.team().grants;
-                    grants.contains(from) || grants.contains("*")
-                })
-                .unwrap_or(false);
+            let granted = self.x_per(to, &sid, |per| {
+                let grants = &per.team().grants;
+                grants.contains(from) || grants.contains("*")
+            });
             if !related && !granted {
                 return Err(err(
                     "no_grant",
@@ -199,9 +195,9 @@ impl Runtime {
             "[seyal] new agent mail #{id}: read it with agent.mail_read, then agent.mail_ack its id"
         );
         let text = Some(SubmissionText::Internal(&wake_text));
-        let sent = self.submit_agent_input(to, sid, evidence, text, false, |kind| {
+        let sent = self.submit_agent_input(to, sid, evidence, text, false, || {
             let s = self.get(sid)?;
-            self.x_per_with_manifest(to, sid, |per, profile| {
+            self.x_per(to, sid, |per| {
                 let held = per.holder.is_some();
                 let team = per.team();
                 if team.wake != "idle"
@@ -211,9 +207,9 @@ impl Runtime {
                 {
                     return Err(err("not_ready", "mail wake is no longer eligible"));
                 }
-                s.try_submit_raw_checked(
+                s.try_submit_raw(
                     format!("{wake_text}\r").into_bytes(),
-                    evidence.screen_check(profile, kind),
+                    evidence.screen_generation,
                 )?;
                 team.wake_budget -= 1;
                 team.last_wake = Some(std::time::Instant::now());

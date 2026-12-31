@@ -18,11 +18,9 @@ pub(super) mod draw;
 mod navigator;
 #[path = "panels/right.rs"]
 mod right;
-pub(super) use right::agent_changes::{
-    AgentChanges, ChangedFile, Changes, READ_ONLY, parse_changes,
-};
+pub(super) use right::agent_changes::{AgentChanges, ChangedFile, Changes, parse_changes};
 pub(super) use right::{
-    ACT_ROW, ActItem, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_hit, act_keep_visible,
+    ACT_ROW, ActItem, ActRow, DIFF_LINE, LIST_ROW, RightHit, act_agents, act_hit, act_keep_visible,
     panel_layout, right_hit, right_layout,
 };
 #[path = "panels/sidebar_layout.rs"]
@@ -46,7 +44,7 @@ pub(super) const SEPARATOR: &str = " \u{b7} ";
 #[path = "panels/bell.rs"]
 mod bell;
 pub(super) use agents::{
-    AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, draw_agents, rail_more_tile,
+    AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, VIEW_ACTIVITY, draw_agents, rail_more_tile,
 };
 #[cfg(test)]
 #[path = "panels/tests.rs"]
@@ -151,7 +149,7 @@ impl CardPad {
 /// The least room the terminal keeps, in points.
 pub(super) const MIN_TERMINAL: f32 = 320.0;
 /// The narrowest full sidebar (below it the sidebar is the rail): the "Agents"
-/// header with its count and chevron, a tab row with its status badge, and the host footer fit in it.
+/// header with its count and chevron, a tab row with its chip, and the host footer fit in it.
 pub(super) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 
 /// Lays the panels out in a window. The settings are wanted widths, never rewritten: the layout
@@ -673,13 +671,9 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 
 #[path = "panels/run.rs"]
 mod run;
-pub(super) use run::{
-    ReplyTurn, RunApproval, RunEvidence, RunTargetKey, RunTask, RunView, task_is_open,
-};
+pub(super) use run::{ReplyTurn, RunApproval, RunEvidence, RunTargetKey, RunTask, RunView};
 #[path = "panels/mail.rs"]
 mod mail;
-#[path = "panels/run_now.rs"]
-pub(super) mod run_now;
 pub(super) use mail::mail_summary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -688,6 +682,42 @@ pub(super) enum DiffKind {
     Del,
     Hunk,
     Context,
+}
+
+/// The lines of the diff that concern `file`, each classified. Text is made printable and
+/// bounded, so a hostile file cannot reach the screen as anything but text.
+pub(super) fn diff_lines(diff: &str, file: &str) -> Vec<(DiffKind, String)> {
+    let mut out = Vec::new();
+    let mut keep = false;
+    let mut in_hunk = false;
+    let wanted = format!(" b/{file}");
+    for line in diff.lines() {
+        if line.starts_with("diff --git ") {
+            keep = line.ends_with(&wanted);
+            in_hunk = false;
+        }
+        if !keep {
+            continue;
+        }
+        if out.len() >= MAX_DIFF_LINES {
+            break;
+        }
+        let kind = if line.starts_with("@@") {
+            in_hunk = true;
+            DiffKind::Hunk
+        } else if !in_hunk {
+            // The `diff --git`, `index`, `---` and `+++` lines say nothing the header does not.
+            continue;
+        } else if line.starts_with('+') {
+            DiffKind::Add
+        } else if line.starts_with('-') {
+            DiffKind::Del
+        } else {
+            DiffKind::Context
+        };
+        out.push((kind, plain(line, MAX_LINE_CHARS)));
+    }
+    out
 }
 
 // ------------------------------------------------------------------ files
@@ -1089,7 +1119,9 @@ pub(super) struct PanelsState {
     pub run_io_tickets: std::collections::HashSet<u64>,
     pub run_update_inflight: bool,
     pub run_update_pending: Option<String>,
-    /// First item of the Activity list shown, and the selected row (background work, then runs).
+    /// The agents of `agent.list` as Activity rows (the right panel's Activity segment).
+    pub act_agents: Vec<ActRow>,
+    /// First item of the Activity list shown, and the selected row (agents, then background).
     pub act_first: usize,
     pub act_sel: usize,
     /// Live state of the agent on each pane (the activity list lags behind it).
@@ -1101,8 +1133,6 @@ pub(super) struct PanelsState {
     pub sidebar_sel: usize,
     pub sidebar_first: usize,
     pub changes: Changes,
-    /// Comments on the diff of the Changes view.
-    pub review: ReviewState,
     /// Changes of one agent's repositories, while the person asked for an agent's (else the
     /// focused pane's `changes` show).
     pub agent_changes: Option<AgentChanges>,
@@ -1111,11 +1141,6 @@ pub(super) struct PanelsState {
     pub selected: usize,
     pub first: usize,
     pub diff_first: usize,
-    /// The selected changed file fills the panel (the list shows otherwise).
-    pub file_open: bool,
-    /// The file, whether it was open and its scroll, when a reading of this checkout failed.
-    pub lost_file: Option<(String, bool, usize)>,
-    pub diff_cache: diff_cache::DiffCache,
     pub files: FilesView,
     pub focus: Option<PanelFocus>,
     /// The keyboard has moved the selection since the panel took focus: only then is a focus
@@ -1177,6 +1202,7 @@ impl PanelsState {
             run_io_tickets: Default::default(),
             run_update_inflight: false,
             run_update_pending: None,
+            act_agents: Vec::new(),
             act_first: 0,
             act_sel: 0,
             live: Default::default(),
@@ -1185,15 +1211,11 @@ impl PanelsState {
             sidebar_sel: 0,
             sidebar_first: 0,
             changes: Changes::default(),
-            review: ReviewState::default(),
             agent_changes: None,
             run_evidence: None,
             selected: 0,
             first: 0,
             diff_first: 0,
-            file_open: false,
-            lost_file: None,
-            diff_cache: Default::default(),
             files: FilesView::default(),
             focus: None,
             keyboard_focus: false,
@@ -1409,7 +1431,25 @@ impl PanelsState {
         match self.content_mode() {
             RightMode::Changes => self.changes_rows(),
             RightMode::Files => self.files.row_count(),
-            RightMode::Activity => self.act_row_count(),
+            RightMode::Activity => self.act_rows().len(),
+        }
+    }
+
+    /// Run detail occupies the Activity tab; only its explicit Git Changes view uses the
+    /// two-column Changes geometry while the tab itself remains Activity.
+    pub(super) fn segment_mode(&self) -> RightMode {
+        if self.run_evidence.is_some() {
+            RightMode::Activity
+        } else {
+            self.mode
+        }
+    }
+
+    pub(super) fn content_mode(&self) -> RightMode {
+        match self.run_evidence.as_ref() {
+            Some(run) if run.view == RunView::Changes && run.git_loaded => RightMode::Changes,
+            Some(_) => RightMode::Activity,
+            None => self.mode,
         }
     }
 
@@ -1420,53 +1460,10 @@ impl PanelsState {
 
     pub(crate) fn right_shown(&self) -> bool {
         let agent = self.focused_row().is_some_and(|r| r.agent.is_some());
-        // An empty since view keeps the panel, but only in its own repository.
-        let repo = self.focused_row().and_then(|r| r.repo.as_deref());
-        let since = self.review.show_since && repo == Some(self.review.repo.as_str());
-        let changed = !self.changes.files.is_empty() || since;
-        right_visible(self.pref, agent, changed)
+        right_visible(self.pref, agent, !self.changes.files.is_empty())
     }
 }
 
-#[path = "panels/changes_split.rs"]
-mod changes_split;
-#[path = "panels/diff_cache.rs"]
-pub(in crate::app) mod diff_cache;
-#[path = "panels/strip.rs"]
-mod strip;
-#[cfg(test)]
-pub(super) use changes_split::counts as changes_counts;
-#[cfg(test)]
-pub(super) use changes_split::diff_lines;
-pub(super) use changes_split::{
-    ChangesHit, accessible_hit as changes_node, changes_hit, cut_name as changes_cut_name,
-    items as changes_items, keep_file as changes_keep_file, order as changes_order,
-    strip as changes_strip,
-};
-pub(super) use strip::Strip;
-
-#[path = "panels/review.rs"]
-mod review;
-pub(super) use review::PANEL_INSET as REVIEW_PANEL_INSET;
-pub(super) use review::card::{self as review_card, CardHit};
-pub(super) use review::composer::{self as review_composer};
-#[cfg(test)]
-pub(super) use review::hunk_undo_button;
-pub(super) use review::rows as review_model;
-pub(super) use review::sheet as review_sheet;
-pub(super) use review::{
-    Anchor as ReviewAnchor, Comment, Drag as ReviewDrag, DragBefore as ReviewDragBefore,
-    DragContext as ReviewDragContext, DragOrigin as ReviewDragOrigin, Mode as ReviewMode,
-    OFF_NOTE as REVIEW_OFF_NOTE, ReviewHit, ReviewState, SCROLL_EVERY, SENDING, Sending,
-    Target as ReviewTarget, accessible_hit as review_node, accessible_review, commentable,
-    hunk_range, hunk_rows as review_hunk_rows, hunk_undoable, line_numbers,
-    list_area as review_list_area, list_rows as review_list_rows, marks as review_marks,
-    parse_comments, parse_since, review_hit, row_of as review_row_of, row_words,
-    target as review_target, target_side as review_target_side, view as review_view, within_hunk,
-};
 #[path = "panels/accessibility.rs"]
 mod accessible;
-pub(super) use accessible::{
-    A11Y_RUN_PANEL, AccessiblePanel, RunControl, RunControlState, accessible_panels, goto_actions,
-    needs_you_count,
-};
+pub(super) use accessible::{AccessiblePanel, accessible_panels, goto_actions, needs_you_count};

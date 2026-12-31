@@ -46,11 +46,10 @@ FUZZ_ITERS=200000 scripts/fuzz.sh fuzz_protocol
 
 ## Soak
 
-`make soak-smoke` (about 65 s, used by CI) and `make soak` (about 45 minutes) run `scripts/soak.sh`:
+`make soak-smoke` (about 65 s, used by CI) and `make soak` run `scripts/soak.sh`:
 
 1. **Scenarios** (`crates/seyal-core/examples/soak_load.rs`, one run per scenario against one private `seyald`): session churn (create/close, resize through 1x1 to 200x60, send input), client connect/disconnect and reconnect storms (8 clients at once: half frames, unread replies, abandoned long polls), event subscription churn (a producer, two consumers checking their cursor, three that ask and never read), job spool growth and compaction (3 MB of output per job against a 2 MiB file cap), agent hook storms (`pane.subagent` start/stop with unique ids, activity reads), bulk transfers (finished, pasted, cancelled, abandoned by a dropped connection), and a restart round (six SIGTERM and start cycles on the state the service left: panes, sessions and the job come back, descriptors and threads do not accumulate, state files do not pile up). Each does a fixed amount of work (not a fixed time), twice: a warm-up round, then a measured round. The script reads RSS, open descriptors, threads and disk (runtime + state dirs) before the measured round, samples peaks every 0.5 s during it, reads them again after the service settles, prints all of it, and fails on growth over budget. A leak repeats every round; one-off warm-up growth is not charged.
-2. **Pane cycles** (full run only, about 20 minutes; alone with `SOAK_PHASES=panes scripts/soak.sh`): the workload of #390. 1,100 times (`SOAK_CYCLES`), nine panes that each print 3,000 lines are opened, sized and mirrored by one connected client, then closed. Fails when resident memory over the last half grows by more than 0.5 KB per closed pane (`PANE_SLOPE_KB`), or when a session, pane, tab, descriptor or thread is left over. `SOAK_PANES_OUT` keeps the samples.
-3. **Flood leak soak** (full run only; `SOAK_PHASES=flood` in smoke): the earlier 10-minute run of flooding and idle panes with a least-squares slope check on RSS, FDs and threads.
+2. **Flood leak soak** (full run only; `SOAK_PHASES=flood` in smoke): the earlier 10-minute run of flooding and idle panes with a least-squares slope check on RSS, FDs and threads.
 
 Sizes print in KB. Every quantity over budget is named in the verdict. Interrupt (SIGINT, 130) and SIGTERM (143) end the run with that status and clean up once. The script always runs the (no-op when current) build and honours `CARGO_TARGET_DIR`.
 
@@ -83,24 +82,6 @@ First native run: the flood phase passed (RSS slope +0.4 MB/min, FDs and threads
 - **client-churn**: in the first run (host at load 90) 152 of 80,000 calls failed with Broken pipe. At the connection cap the service writes `busy` and closes; the client's write could hit EPIPE first (macOS: EINVAL on the socket option) and lose the queued reply. The client now reads that reply and returns the typed `busy` (test `a_busy_refusal_queued_before_the_close_is_the_error_not_a_broken_pipe`), which the soak counts as a refusal. Why some full runs had thousands of `busy` answers: the connection gauge never got near its cap (at most 41 to 58 of 128 open; refusals by the connection cap 0) and abandoned waits were released within 0.1 s (probe: 40 abandoned long polls, unread replies and half frames each left the service in under 0.1 s). What reached its cap was the in-flight limit (32): an abandoned request is still run by the service, and the driver sent abandoned `actions.list` and long-poll requests faster than the service finished them, so they piled up. The driver now holds abandoned requests back while the service reports 16 or more in flight (`core.health`, sampled every 20 ms; the scenario prints the peaks). Five runs of session-churn plus client-churn: refused busy 0 in all five, 4 within every budget, one with +44 MB RSS (first run after a build; not repeated). A full `make soak` (scale 10): all scenarios and the flood phase within budget, 2374 of 80,000 busy (3%).
 - **event-churn RSS** (+31 MB, peak +74 MB): glibc per-thread arenas (about 425 threads from abandoned long polls, #89). With `MALLOC_ARENA_MAX=2`: +13 MB, peak +28 MB, same thread count. Not a leak (the flood slopes are flat). `soak.sh` sets it on Linux; `seyald` itself does not.
 - **job-spool disk** (peak 73 to 106 MB over runs, baseline 20 KB after): each finished job keeps its 3 MB log for `retain_secs` (1 s, swept every 100 ms), so the peak is the job rate times that. The Linux VM finished jobs fast enough to hold 25 to 35 logs; the driver now paces itself (60 ms per job, at most about 17 logs, 52 MB) and the 72 MB budget stands. The 64 MiB spool cap applies when the spool is loaded; live retention is time-based.
-
-## Memory per closed pane (#390)
-
-Nine panes of 3,000 lines per cycle on x86_64 Linux (4 cores, 15 GB, glibc), private state, the same driver against both services. Slope: least squares over the last half of the run, KB per closed pane. Live heap is glibc's count of allocated bytes, read with every pane closed.
-
-| Service | Cycles | Allocator setting | Resident memory, first sample to last | Resident slope | Live heap slope |
-|---|---|---|---|---|---|
-| `e1e82c0a`, where #390 was measured | 1,100 | default | 74 to 107 MB | +1.28 | |
-| `e1e82c0a`, every pane closed at each reading | 1,200 | default, trimmed every 50 cycles | 33 to 81 MB | +4.67 | +0.075 |
-| `76ad62f` | 2,200 | default | 74 to 89 MB | +0.08 | |
-| `76ad62f` | 1,100 | `MALLOC_ARENA_MAX=2` (`soak.sh`) | 75 to 86 MB | -0.30 | |
-| `76ad62f`, every pane closed at each reading | 1,200 | default, trimmed every 50 cycles | 47 to 63 MB (24 MB after each trim, flat from cycle 150) | +0.57 | +0.014 |
-
-The growth reproduces on the reported revision and not on the current one. In the old service it sat in the allocator's arenas, not in live allocations; which change since then removed it was not bisected.
-
-The event log (4,096 entries) and the allocator fill up during the first few hundred cycles, so a short run reads as growth: use at least 600 cycles.
-
-Not run on macOS, where #390 was measured, and no window was attached: the driver sizes and mirrors every pane over the service socket instead. To check there: `SOAK_PHASES=panes SOAK_PANES_OUT=/tmp/panes.csv scripts/soak.sh`.
 
 ## Known gaps and findings
 

@@ -371,8 +371,6 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("task.update", "control frame"),
     ("remote.write_file", "control frame"),
     ("review.comment", "control frame"),
-    ("review.edit", "control frame"),
-    ("review.send", "control frame"),
     ("ship.commit", "control frame"),
     ("ship.pr", "control frame"),
     ("ship.merge", "control frame"),
@@ -903,8 +901,6 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Test-only file: it waits for a restored pane's program.
     ("runtime/restore_no_shell_tests.rs", &[]),
     ("childenv.rs", &[]),
-    // The supervisor process of a printed service unit waits for its daemon; no caller is held.
-    ("service_managed.rs", &[]),
     // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
     // process (a condvar wait inside the program lookup). Any action that starts an agent can meet
     // it (agent.start, agent.task with `new`, pane.new); it is an accepted exception to the
@@ -964,10 +960,6 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Compiled only in tests, where it coordinates a rejected restore and shutdown.
     ("runtime/restore_no_shell_tests.rs", &[]),
     ("screen_sync.rs", &["screen.sync"]),
-    // The retiring daemon waits on its replacement process; no action runs on it.
-    ("managed_service.rs", &[]),
-    // The managed-service supervisor waits on the daemon it keeps; no action runs on it.
-    ("service_managed.rs", &[]),
     ("terminal/capture_calls.rs", &["session.run"]),
     // Plugin actions run an executable with a timeout: they are not registry actions, so they
     // take a control slot (docs/limits.md).

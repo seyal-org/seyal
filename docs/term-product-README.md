@@ -1,6 +1,6 @@
 # Seyal Terminal
 
-Unpack the archive, run `./seyal-term`, done. No sibling binaries or package installation are needed. Seyal starts a background service that owns your shells. If you keep it running, reopen the window to return to the same shells. The service exposes its built-in MCP server and registers with installed clients by default. Fresh installs enable the scoped shared MCP profile; existing installations retain their saved choice. It is shown in Settings > Agents as Integrate with installed agents; turn it off there or with `./seyal-term --ctl settings.set '{"key":"mcp.grant","value":false}'`. Anything that needs approval still asks you. See `docs/mcp-permissions.md`.
+Unpack the archive, run `./seyal-term`, done. No sibling binaries or package installation are needed. Seyal starts a background service that owns your shells. If you keep it running, reopen the window to return to the same shells. The service exposes its built-in MCP server and registers with installed clients by default. Fresh installs enable the scoped shared MCP profile; existing installations retain their saved choice. It is shown in Settings > Agents as Integrate with installed agents; turn it off there or with `./seyal-term --ctl settings.set '{"key":"mcp.grant","value":false}'`. Anything that needs approval still asks you. See `docs/mcp-permissions.md`. (Not in release 2026.12.16)
 
 Use `./seyal-term --ctl <action> [json-params]` for the bundled command line, or `./seyal-term --mcp` as an MCP stdio server.
 
@@ -32,4 +32,4 @@ Explicit sockets require a same-channel service. Each channel owns its Git check
 generated worktree locations, and saved paste images. Git projects, shell home files,
 and provider settings explicitly modified by integrations remain normal user resources.
 
-Sessions: `./seyal-term --session NAME` opens a named session, `./seyal-term session list` lists running and saved ones, `./seyal-term --stop-all` ends every service. In the palette, search for and select **Quit Seyal and End All Shells** (`core.stop`), and confirm in the card. See [service behavior](service.md).
+Sessions: `./seyal-term --session NAME` opens a named session, `./seyal-term session list` lists running and saved ones, `./seyal-term --stop-all` ends every service. In the release palette, select `app.quit_all` and confirm. On the development branch, search for and select **Quit Seyal and End All Shells** (`core.stop`), and confirm in the card. (**Not in release 2026.12.16** applies to the development command.) See [service behavior](service.md).

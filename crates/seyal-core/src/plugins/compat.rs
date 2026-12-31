@@ -650,75 +650,57 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     .argv
                     .clone()
             };
-            // Run the reviewed bytes from a fresh private copy (like every other plugin run path),
-            // never the live directory. The new session owns the copy; dropped before that (a
-            // refusal, a failed spawn) it is removed. Refuses on integrity failure, so a plugin
-            // whose files changed since review cannot run here.
-            let (copy, argv) = rt
-                .px()
-                .host
-                .stage_pane_copy(plugin, &argv)
-                .map_err(|(c, m)| err(c, m))?;
             let ctx = pane_context(rt, pane);
             let held = crate::plugins::focus::mark(rt, pane);
             let placement = p["placement"]
                 .as_str()
                 .or(p["dir"].as_str())
                 .unwrap_or("right");
-            let spawn: CallResult = (|| {
-                Ok(match placement {
-                    "right" | "down" => {
-                        let env: serde_json::Map<String, Value> = ctx
+            let r = match placement {
+                "right" | "down" => {
+                    let env: serde_json::Map<String, Value> = ctx
+                        .iter()
+                        .map(|(k, v)| ((*k).to_string(), json!(v)))
+                        .collect();
+                    rt.call(
+                        "pane.split",
+                        json!({"pane": pane, "dir": placement, "argv": argv, "env": env}),
+                    )?
+                }
+                "tab" => {
+                    let workspace = {
+                        let m = rt.model.locked();
+                        m.workspaces
                             .iter()
-                            .map(|(k, v)| ((*k).to_string(), json!(v)))
-                            .collect();
-                        rt.call(
-                            "pane.split",
-                            json!({"pane": pane, "dir": placement, "argv": argv, "env": env}),
-                        )?
-                    }
-                    "tab" => {
-                        let workspace = {
-                            let m = rt.model.locked();
-                            m.workspaces
-                                .iter()
-                                .find(|w| {
-                                    w.tabs.iter().any(|t| {
-                                        let mut ids = vec![];
-                                        if let Some(root) = &t.root {
-                                            root.panes(&mut ids);
-                                        }
-                                        ids.iter().any(|i| i == pane)
-                                    })
+                            .find(|w| {
+                                w.tabs.iter().any(|t| {
+                                    let mut ids = vec![];
+                                    if let Some(root) = &t.root {
+                                        root.panes(&mut ids);
+                                    }
+                                    ids.iter().any(|i| i == pane)
                                 })
-                                .map(|w| w.id.clone())
-                                .ok_or_else(|| err("not_found", format!("no pane {pane}")))?
-                        };
-                        // `tab.create` takes no environment, so the context goes by `env`, which runs
-                        // the same program with the same argv.
-                        let mut wrapped = vec!["/usr/bin/env".to_string()];
-                        wrapped.extend(ctx.iter().map(|(k, v)| format!("{k}={v}")));
-                        wrapped.extend(argv.iter().cloned());
-                        rt.call(
+                            })
+                            .map(|w| w.id.clone())
+                            .ok_or_else(|| err("not_found", format!("no pane {pane}")))?
+                    };
+                    // `tab.create` takes no environment, so the context goes by `env`, which runs
+                    // the same program with the same argv.
+                    let mut wrapped = vec!["/usr/bin/env".to_string()];
+                    wrapped.extend(ctx.iter().map(|(k, v)| format!("{k}={v}")));
+                    wrapped.extend(argv.iter().cloned());
+                    rt.call(
                         "tab.create",
                         json!({"workspace": workspace, "name": format!("{plugin}:{entry}"), "argv": if ctx.is_empty() { argv.clone() } else { wrapped }}),
                     )?
-                    }
-                    o => {
-                        return Err(err(
-                            "invalid_params",
-                            format!("placement {o}: use right, down or tab"),
-                        ));
-                    }
-                })
-            })();
-            let r = spawn?;
-            // A session that has already ended keeps nothing: the copy is removed here.
-            if let Some(copy) = copy
-                && let Some(s) = r["session"].as_str().and_then(|id| rt.session(id))
-            {
-                copy.hand_to(&s);
-            }
+                }
+                o => {
+                    return Err(err(
+                        "invalid_params",
+                        format!("placement {o}: use right, down or tab"),
+                    ));
+                }
+            };
             // A plugin pane never takes the focus of a person who may be typing elsewhere.
             if let Some(h) = &held {
                 let new_pane = r["pane"].as_str().unwrap_or_default();

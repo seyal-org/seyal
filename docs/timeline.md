@@ -1,6 +1,6 @@
 # Pane timeline
 
-A bounded, in-memory record of what happened in a pane. It exists so a person or an agent can ask "when did this pane start needing me, and what did it show?" without a scrollback search. It is part of Core; a client view is separate and does not exist yet (no Term indicator that recording is on).
+**Not in release 2026.12.16.** A bounded, in-memory record of what happened in a pane. It exists so a person or an agent can ask "when did this pane start needing me, and what did it show?" without a scrollback search. It is part of Core; a client view is separate and does not exist yet (no Term indicator that recording is on).
 
 ## What is kept
 

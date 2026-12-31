@@ -12,7 +12,7 @@ pub(super) static GAP: std::sync::Mutex<Vec<(usize, String, &'static str, GapHoo
     std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
-pub(in crate::agents) fn gap_hook(rt: &Arc<Runtime>, session: &str, at: &str) {
+pub(super) fn gap_hook(rt: &Arc<Runtime>, session: &str, at: &str) {
     let key = Arc::as_ptr(rt) as usize;
     let hook = {
         let mut g = GAP.lock().unwrap_or_else(|e| e.into_inner());
@@ -25,4 +25,4 @@ pub(in crate::agents) fn gap_hook(rt: &Arc<Runtime>, session: &str, at: &str) {
     }
 }
 #[cfg(not(test))]
-pub(in crate::agents) fn gap_hook(_: &Arc<Runtime>, _: &str, _: &str) {}
+pub(super) fn gap_hook(_: &Arc<Runtime>, _: &str, _: &str) {}

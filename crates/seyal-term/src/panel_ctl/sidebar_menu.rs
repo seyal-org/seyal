@@ -1,4 +1,3 @@
-use super::panels::run_now::{NowRowKind, now_summary, run_segments};
 use super::*;
 
 impl App {
@@ -180,6 +179,7 @@ impl App {
             ],
             NavigationTarget::TabTray => vec![MoveTabsToSidebar],
             NavigationTarget::Agent(_) => vec![ShowAgentChanges],
+            NavigationTarget::ViewActivity => return,
         };
         self.panels.workspace_menu = Some(SidebarMenu {
             target,
@@ -424,21 +424,10 @@ impl App {
 
     /// A press inside a panel. True when the panel took it.
     pub(in crate::app) fn panel_click_at_pointer(&mut self) -> bool {
-        // Around a card without the keys, the changes panel is still pressed.
-        let beside_card = self.panel_unobstructed()
-            && (self.geometry().right_panel)
-                .is_some_and(|rect| contains(rect, self.logical_pointer()));
-        let point = self.logical_pointer();
-        if self.overlay != Overlay::None && !beside_card {
-            // A press away from the panel and the card leaves the panel, as it does with no card.
-            if self.panel_unobstructed()
-                && !self.on_request_card(point)
-                && self.panels.focus.take().is_some()
-            {
-                self.force_dirty = true;
-            }
+        if self.overlay != Overlay::None {
             return false;
         }
+        let point = self.logical_pointer();
         let geometry = self.geometry();
         if let Some(rect) = geometry.left_panel
             && contains(rect, point)
@@ -486,6 +475,7 @@ impl App {
                 }
                 Some(SidebarHit::NewTab) => self.new_tab(),
                 Some(SidebarHit::Agent(item)) => self.activate_agent_item(item),
+                Some(SidebarHit::ViewActivity) => self.set_panel("activity", true, true),
                 Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
                 Some(SidebarHit::AgentsDivider) => {}
                 Some(SidebarHit::Host) => self.open_connections_at_focus(),
@@ -504,9 +494,6 @@ impl App {
             let layout = panel_layout(rect, &self.panels);
             self.panels.focus = Some(PanelFocus::Right);
             self.panels.keyboard_focus = false;
-            if self.changes_click(&layout, point) || self.review_click(&layout, point) {
-                return true;
-            }
             match right_hit(&layout, point, self.panels.run_evidence.is_some()) {
                 Some(RightHit::Tab(RightMode::Changes)) => {
                     self.clear_run_detail_for_context_change();
@@ -525,17 +512,8 @@ impl App {
                         self.open_selected_activity();
                     }
                 }
-                Some(RightHit::Back) => {
-                    self.close_agent_changes();
-                }
                 Some(RightHit::Close) => self.set_panel("right", false, false),
                 Some(RightHit::Row(row)) => self.click_row(row),
-                Some(RightHit::RunSegment(index)) => {
-                    self.click_run_segment(index);
-                }
-                Some(RightHit::NeedsCard) => {
-                    self.open_run_attention();
-                }
                 _ => {}
             }
             self.force_dirty = true;
@@ -569,91 +547,8 @@ impl App {
         }
     }
 
-    /// A click on a segment of a run's views opens it, unless it has nothing to show.
-    pub(super) fn click_run_segment(&mut self, index: usize) -> bool {
-        let Some(run) = &self.panels.run_evidence else {
-            return false;
-        };
-        let Some(view) = run_segments(run)
-            .get(index)
-            .filter(|segment| segment.enabled && segment.view != run.view)
-            .map(|segment| segment.view)
-        else {
-            return false;
-        };
-        self.show_run_view(view);
-        true
-    }
-
-    pub(super) fn open_run_attention(&mut self) -> bool {
-        if !self.panels.run_evidence.as_ref().is_some_and(|run| {
-            run.view == panels::RunView::Now
-                && now_summary(run, 0)
-                    .needs
-                    .is_some_and(|needs| needs.hint.is_some())
-        }) {
-            return false;
-        }
-        self.show_run_view(panels::RunView::Tasks);
-        true
-    }
-
-    /// Left and Right between a run's views, skipping those with nothing to show. Only offered
-    /// where the view has no use for the keys itself (Reply steps turns, Changes worktrees).
-    fn step_run_segment(&mut self, delta: i32) {
-        let Some(run) = &self.panels.run_evidence else {
-            return;
-        };
-        let segments = run_segments(run);
-        let Some(current) = segments.iter().position(|segment| segment.view == run.view) else {
-            return;
-        };
-        let mut at = current as i32 + delta;
-        while (0..segments.len() as i32).contains(&at) {
-            if segments[at as usize].enabled {
-                self.show_run_view(segments[at as usize].view);
-                return;
-            }
-            at += delta;
-        }
-    }
-
-    /// Enter or a click on a Summary row: a linked fact opens its view, Details opens or closes.
-    pub(super) fn activate_now_row(&mut self, index: usize) -> bool {
-        let Some(run) = self
-            .panels
-            .run_evidence
-            .as_mut()
-            .filter(|run| run.view == panels::RunView::Now)
-        else {
-            return false;
-        };
-        let Some(row) = now_summary(run, 0).rows.get(index).cloned() else {
-            return false;
-        };
-        match (row.kind, row.link) {
-            (NowRowKind::Toggle, _) => run.details_open = !run.details_open,
-            (_, Some(view)) => self.show_run_view(view),
-            _ => return false,
-        }
-        true
-    }
-
     /// A click on a list row selects it; a second click on the selected row opens it.
     fn click_row(&mut self, row: usize) {
-        if self
-            .panels
-            .run_evidence
-            .as_ref()
-            .is_some_and(|run| run.view == panels::RunView::Now)
-        {
-            let index = self.panels.first + row;
-            if index < self.panels.changes_rows() {
-                self.panels.selected = index;
-                self.activate_now_row(index);
-            }
-            return;
-        }
         if let Some(run) = &self.panels.run_evidence
             && (run.view != panels::RunView::Changes || !run.git_loaded)
         {
@@ -689,7 +584,6 @@ impl App {
                 } else {
                     self.panels.selected = index;
                     self.panels.diff_first = 0;
-                    self.panels.review.file_changed();
                 }
             }
             RightMode::Activity => {}
@@ -710,13 +604,7 @@ impl App {
 
     /// The wheel over a panel scrolls it. True when the pointer was over one.
     pub(in crate::app) fn panel_wheel(&mut self, lines: i32) -> bool {
-        if self.review_wheel(lines) {
-            return true;
-        }
         let point = self.logical_pointer();
-        if self.changes_wheel(lines, point) {
-            return true;
-        }
         let geometry = self.geometry();
         let step = |first: usize, len: usize, visible: usize| {
             (first as i64 + i64::from(lines)).clamp(0, len.saturating_sub(visible) as i64) as usize
@@ -741,7 +629,10 @@ impl App {
         {
             let layout = panel_layout(rect, &self.panels);
             if contains(layout.body, point) {
-                self.panel_scroll(lines as isize);
+                let lines = self.panels.selected_file().map_or(0, |f| {
+                    super::panels::diff_lines(&self.panels.changes.diff, &f.path).len()
+                });
+                self.panels.diff_first = step(self.panels.diff_first, lines, layout.diff_rows());
             } else if self.panels.run_evidence.is_some()
                 && self.panels.content_mode() == RightMode::Activity
             {
@@ -788,14 +679,11 @@ impl App {
             (Some(PanelFocus::Right), _, Some(rect)) => {
                 let layout = panel_layout(rect, &self.panels);
                 match self.panels.mode {
-                    // The split list keeps its own selection (`changes_wheel`).
-                    RightMode::Changes if self.panels.split_changes() => {}
                     RightMode::Changes => {
                         let lit =
                             within(self.panels.selected, self.panels.first, layout.list_rows());
                         if lit != self.panels.selected {
                             (self.panels.selected, self.panels.diff_first) = (lit, 0);
-                            self.panels.review.file_changed();
                         }
                     }
                     RightMode::Files => {
@@ -842,11 +730,8 @@ impl App {
             self.panels.focus = None;
             return false;
         }
-        if !self.panel_unobstructed() {
+        if self.overlay != Overlay::None {
             return false;
-        }
-        if focus == PanelFocus::Right && (self.review_key(key) || self.changes_key(key)) {
-            return true;
         }
         if focus == PanelFocus::Right
             && self.panels.run_evidence.is_some()
@@ -902,34 +787,6 @@ impl App {
                 self.show_run_view(view);
                 return true;
             }
-        }
-        if focus == PanelFocus::Right
-            && self
-                .panels
-                .run_evidence
-                .as_ref()
-                .is_some_and(|run| run.view == panels::RunView::Now)
-            && *key == WinitKey::Named(NamedKey::Enter)
-        {
-            self.activate_now_row(self.panels.selected);
-            self.clamp_panel_scroll();
-            return true;
-        }
-        if focus == PanelFocus::Right
-            && self.panels.run_evidence.as_ref().is_some_and(|run| {
-                matches!(
-                    run.view,
-                    panels::RunView::Now | panels::RunView::Timeline | panels::RunView::Tasks
-                )
-            })
-            && let WinitKey::Named(named @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) = key
-        {
-            self.step_run_segment(if *named == NamedKey::ArrowRight {
-                1
-            } else {
-                -1
-            });
-            return true;
         }
         if focus == PanelFocus::Right
             && self
@@ -1141,12 +998,8 @@ impl App {
                     self.panels.sidebar_sel = move_to(self.panels.sidebar_sel)
                 }
                 (_, RightMode::Changes) => {
-                    let from = self.panels.selected;
-                    self.panels.selected = move_to(from);
+                    self.panels.selected = move_to(self.panels.selected);
                     self.panels.diff_first = 0;
-                    if self.panels.selected != from {
-                        self.panels.review.file_changed();
-                    }
                     if self.panels.run_evidence.is_some() {
                         self.remember_selected_run_target();
                     }

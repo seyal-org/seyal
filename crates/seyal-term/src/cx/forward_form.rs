@@ -10,7 +10,7 @@ use crate::app::connections_forwards::Row;
 use crate::app::form::{Choice, Control, Field, Form, Kind};
 use crate::app::gpu::{UiShape, UiText};
 use crate::app::kit::{self, ButtonKind, ButtonState};
-use crate::app::popover::form_ui::{self, FieldBox, Layout};
+use crate::app::popover::form_ui::{FieldBox, Layout};
 use crate::app::tokens;
 
 pub(in crate::app) const PORT_ERROR: &str = "Port must be 1 to 65535.";
@@ -916,35 +916,24 @@ pub(in crate::app) fn draw(app: &App, scene: &mut UiScene, form: &Form, width: f
                     radii: [9.0; 4],
                     ..UiShape::default()
                 });
-                let Some(area) = form_ui::text_area(form, boxed) else {
-                    continue;
+                let value = if focused {
+                    format!("{}{}", field.text, app.preedit)
+                } else {
+                    field.text.clone()
                 };
-                let preedit = if focused { app.preedit.as_str() } else { "" };
-                let empty = field.text.is_empty() && preedit.is_empty();
-                if let Some(hint) = field.placeholder.as_deref().filter(|_| empty) {
-                    let text = UiText {
-                        rect: area.rect,
-                        color: colors.text,
-                        size: 13.0,
-                        mono: true,
-                        caret: focused,
-                        caret_index: focused.then_some(0),
-                        ..UiText::default()
-                    };
-                    scene.caret_and_hint(text, hint, second);
-                    continue;
+                let text = UiText {
+                    rect: [rect[0] + 11.0, rect[1], rect[2] - 16.0, rect[3]],
+                    text: value.clone(),
+                    color: colors.text,
+                    size: 13.0,
+                    mono: true,
+                    caret: focused,
+                    ..UiText::default()
+                };
+                match field.placeholder.as_deref().filter(|_| value.is_empty()) {
+                    Some(hint) => scene.caret_and_hint(text, hint, second),
+                    None => scene.text(text),
                 }
-                let wash = tokens::accent_tint(tokens::tray(colors.dark), colors.accent);
-                form_ui::edited_text(
-                    scene,
-                    area,
-                    form,
-                    field,
-                    focused,
-                    preedit,
-                    colors.text,
-                    wash,
-                );
             }
         }
     }

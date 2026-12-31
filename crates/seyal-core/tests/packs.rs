@@ -282,11 +282,6 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 /// typed or added after `fixtures/packs-baseline.json` was recorded. The recorded text is never
 /// edited; a change that is not additive fails here.
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
-    (
-        "session.send_key",
-        "logo?, text?}",
-        "logo?, text?, option_as_alt?:bool}",
-    ),
     ("market.install", "version?", "version?:string"),
     ("pane.focus", "{pane}", "{pane, expected_session?:string}"),
     ("pane.reveal", "{pane}", "{pane, expected_session?:string}"),
@@ -301,23 +296,6 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "agent?, run_id?, force?",
     ),
     ("ship.preview", "remote?}", "remote?, run_id?}"),
-    // Review comments: on a diff tree, over line ranges, listed and sent repository-wide.
-    ("review.comment", "checkpoint,", "checkpoint?,"),
-    (
-        "review.comment",
-        "agent?}",
-        "agent?, tree?:string, base?:string, end_line?:int, side?:new|old}",
-    ),
-    (
-        "review.list",
-        "checkpoint}",
-        "checkpoint?, offset?:int, limit?:int}",
-    ),
-    (
-        "review.send",
-        "checkpoint, agent, ids?}",
-        "checkpoint?, agent, ids?, run_id?:string, holder?:string, message?:string, unsent_only?:bool}",
-    ),
     (
         "privacy.delete",
         "attachments], confirm:'delete'}",
@@ -534,14 +512,7 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
             .iter()
             .find(|s| s["key"] == want["key"])
             .unwrap_or_else(|| panic!("setting {} was removed", want["key"]));
-        // Keep the historical defaults in the snapshot and assert the two intentional changes:
-        // Activity ships a default ignore list, and agent-specific pane variables live in profiles.
-        let default = match want["key"].as_str() {
-            Some("activity.ignore") => json!("rust-analyzer,gopls,clangd,lua-language-server"),
-            Some("terminal.pane_env") => json!("TERM_PROGRAM=ghostty"),
-            _ => want["default"].clone(),
-        };
-        assert_eq!(got["default"], default, "{}", want["key"]);
+        assert_eq!(got["default"], want["default"], "{}", want["key"]);
     }
     let added: Vec<&str> = settings
         .as_array()

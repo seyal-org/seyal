@@ -611,8 +611,6 @@ fn handle(rt: Arc<Runtime>, mut conn: UnixStream, g: Arc<Gauges>) -> std::io::Re
     let r = handle_inner(&rt, &mut conn, id.clone(), &g);
     // Whatever the peer left half-uploaded goes with it.
     crate::bulk::drop_owner(&rt, &id);
-    // A window that ends while showing a tab must not mute that tab's alerts for good (#536).
-    crate::events::alerts::forget_connection(&rt, &id);
     let why = match &r {
         Ok(()) => "client closed".to_string(),
         Err(e) => format!("io: {:?}", e.kind()),
@@ -1020,7 +1018,7 @@ fn gone_probe(
     rt: &Arc<Runtime>,
     conn: &UnixStream,
     grant: Option<String>,
-) -> Option<impl Fn() -> bool + Send + Sync + 'static> {
+) -> Option<impl Fn() -> bool + 'static> {
     let conn = conn.try_clone().ok()?;
     let rt = Arc::clone(rt);
     Some(move || {
@@ -1029,7 +1027,7 @@ fn gone_probe(
 }
 
 /// Runs `f` under `probe` when there is one.
-fn within<T>(probe: Option<impl Fn() -> bool + Send + Sync + 'static>, f: impl FnOnce() -> T) -> T {
+fn within<T>(probe: Option<impl Fn() -> bool + 'static>, f: impl FnOnce() -> T) -> T {
     match probe {
         Some(p) => crate::runtime::lifecycle::with_gone_probe(p, f),
         None => f(),

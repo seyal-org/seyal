@@ -38,7 +38,6 @@ use super::marks;
 use host::Host;
 use marks::{Event, Scanner, ShellPhase};
 
-pub(crate) mod carry;
 pub(crate) mod history;
 
 /// Installs the PNG decoder. The engine takes it once per process and only before it is used for

@@ -1,2 +1,0 @@
-Local evidence reply.
-gemini resume exit 0

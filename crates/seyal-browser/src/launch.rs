@@ -60,56 +60,25 @@ MediaRouter,AutofillServerCommunication,CertificateTransparencyComponentUpdater,
 ];
 
 /// Flags a setting may not add: they would move the profile out of its private directory, open a
-/// debugging port or other network listener, or load code, which undoes what the launch
-/// guarantees (BRW-09). Names are canonical (no leading dashes, no `=value`): Chromium accepts a
-/// switch with one or two leading dashes, so a single-dash form must not slip past (SEC).
+/// debugging port or load code, which undoes what the launch guarantees (BRW-09).
 const REFUSED_FLAGS: &[&str] = &[
-    "user-data-dir",
-    // Covers remote-debugging-port and remote-debugging-address (a network listener) as well as
-    // remote-debugging-pipe; the pipe is ours to add, never the caller's.
-    "remote-debugging",
-    "remote-allow-origins",
-    "load-extension",
-    "disable-extensions-except",
-    "disable-web-security",
-    "single-process",
-    "no-zygote",
+    "--user-data-dir",
+    "--remote-debugging",
+    "--remote-allow-origins",
+    "--load-extension",
+    "--disable-extensions-except",
+    "--disable-web-security",
+    "--single-process",
+    "--no-zygote",
 ];
-
-/// A switch's canonical name: lower-cased, with surrounding white space and every leading dash
-/// stripped and any `=value` cut; `None` for a token the browser does not read as a switch. The
-/// browser trims white space first and treats `-foo` and `--foo` alike, so both normalise to the
-/// same name and neither can bypass the denylist or the sandbox report (BRW-09). A value in a
-/// token of its own (`--name value`) or a bare word never acts as a switch.
-fn canonical_flag(a: &str) -> Option<String> {
-    a.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b')
-        .strip_prefix('-')
-        .map(|rest| {
-            rest.trim_start_matches('-')
-                .split('=')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase()
-        })
-}
-
-/// Whether a switch would make the browser open a network listener (chiefly a remote-debugging
-/// port or address). Such a switch exposes the browser off the private pipe and is refused.
-fn opens_network_listener(name: &str) -> bool {
-    name.starts_with("remote-debugging-port")
-        || name.starts_with("remote-debugging-address")
-        || name.starts_with("remote-debugging-targets")
-}
 
 /// What is wrong with `browser.extra_args`, if anything, before anything is started.
 pub fn extra_args_problem(args: &[String]) -> Option<String> {
     for a in args {
-        let Some(name) = canonical_flag(a) else {
-            continue;
-        };
-        if REFUSED_FLAGS.iter().any(|f| name.starts_with(f)) || opens_network_listener(&name) {
+        let name = a.split('=').next().unwrap_or("").to_ascii_lowercase();
+        if REFUSED_FLAGS.iter().any(|f| name.starts_with(f)) {
             return Some(format!(
-                "browser.extra_args may not contain {a}: it would undo the private profile, open a network listener, or defeat the pipe-only debugging"
+                "browser.extra_args may not contain {name}: it would undo the private profile or the pipe-only debugging"
             ));
         }
     }
@@ -122,8 +91,8 @@ pub(crate) fn sandboxed(requested: bool, extra_args: &[String]) -> bool {
     requested
         && !extra_args.iter().any(|a| {
             matches!(
-                canonical_flag(a).as_deref(),
-                Some("no-sandbox" | "disable-setuid-sandbox" | "disable-gpu-sandbox")
+                a.as_str(),
+                "--no-sandbox" | "--disable-setuid-sandbox" | "--disable-gpu-sandbox"
             )
         })
 }
@@ -284,36 +253,9 @@ mod tests {
     }
 
     #[test]
-    fn single_dash_switches_cannot_bypass_the_denylist_or_open_a_port() {
-        // SEC/BRW-09: Chromium accepts `-foo` as well as `--foo`. A network-opening switch (and
-        // every other refused flag) must be refused in either form, so neither can open a TCP
-        // DevTools port or move the profile.
-        for bad in [
-            "-remote-debugging-port=0",
-            "--remote-debugging-port=0",
-            "-remote-debugging-port=9222",
-            "-remote-debugging-address=0.0.0.0",
-            "-user-data-dir=/tmp/x",
-            "-load-extension=/x",
-            "-disable-web-security",
-            "-single-process",
-        ] {
-            assert!(
-                extra_args_problem(&args(&["--lang=en", bad])).is_some(),
-                "{bad}"
-            );
-        }
-        // A harmless single-dash switch is still allowed.
-        assert!(extra_args_problem(&args(&["-force-dark-mode"])).is_none());
-    }
-
-    #[test]
     fn sandbox_is_read_from_the_final_argument_list() {
         assert!(sandboxed(true, &args(&["--lang=en"])));
         assert!(!sandboxed(true, &args(&["--no-sandbox"])));
-        // A single-dash form turns the sandbox off just the same, so the report must say so too.
-        assert!(!sandboxed(true, &args(&["-no-sandbox"])));
-        assert!(!sandboxed(true, &args(&["-disable-setuid-sandbox"])));
         assert!(!sandboxed(false, &[]));
     }
 
@@ -409,39 +351,5 @@ time.sleep(30)
             extra.is_empty(),
             "the child inherited leftover pipe copies: {extra:?} (all {ids:?})"
         );
-    }
-}
-
-#[cfg(test)]
-mod switch_tests {
-    use super::*;
-
-    fn refused(a: &str) -> bool {
-        extra_args_problem(&[a.to_owned()]).is_some()
-    }
-
-    #[test]
-    fn only_switches_are_judged_in_every_form_the_browser_reads() {
-        for a in [
-            "--remote-debugging-port=1",
-            "-remote-debugging-port=1",
-            "--Remote-Debugging-Port=1",
-            " --remote-debugging-port=1",
-            "\t-remote-debugging-port=1 ",
-            "\n--user-data-dir=/x",
-            "\x0b--no-zygote",
-        ] {
-            assert!(refused(a), "{a:?}");
-        }
-        for a in [
-            "remote-debugging-notes",
-            "single-process-note",
-            "--lang=de",
-            "de",
-        ] {
-            assert!(!refused(a), "{a:?}");
-        }
-        assert!(!sandboxed(true, &[" --no-sandbox".to_owned()]));
-        assert!(sandboxed(true, &["no-sandbox".to_owned()]));
     }
 }

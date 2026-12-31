@@ -2,8 +2,9 @@
 //! label itself `https://docs...` and point at `file:///.../run.command`. So there is one
 //! validated opener:
 //! - `http`/`https` links open in the default browser (scheme allowlist, no control characters).
-//! - `file` links open supported documents in the default app and reveal other ordinary files
-//!   and folders. Executables, scripts, bundles and special filesystem objects are refused.
+//! - `file` links are never opened (on macOS `open` would run a `.command` or `.app`); at most the
+//!   file is revealed in the file manager, and not at all when the target is executable, a bundle
+//!   or a script type.
 //! - Every helper process runs under a deadline.
 //!
 //! Core has its own opener (`remote/modes.rs`, used for forwarded ports); the GUI is a client that
@@ -72,9 +73,7 @@ pub(super) fn file_path(url: &str) -> Result<PathBuf, &'static str> {
     if classify(url) != Link::File {
         return Err("not a file link");
     }
-    // A `#L12` fragment or `?query` is a location in the file, not part of its name.
     let rest = &url["file://".len()..];
-    let rest = &rest[..rest.find(['#', '?']).unwrap_or(rest.len())];
     let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
         return Err("file link names another host");
@@ -96,33 +95,22 @@ pub(super) fn file_path(url: &str) -> Result<PathBuf, &'static str> {
     if !path.starts_with('/') || path.contains('\0') {
         return Err("file link has no absolute path");
     }
-    let mut found = PathBuf::from(&path);
-    // `file.rs:12` or `file.rs:12:3`: use the file when only the whole text does not exist.
-    if !found.exists() {
-        let mut bare = path.as_str();
-        for _ in 0..2 {
-            match bare.rsplit_once(':') {
-                Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
-                    bare = head
-                }
-                _ => break,
-            }
-        }
-        if bare != path && Path::new(bare).exists() {
-            found = PathBuf::from(bare);
-        }
-    }
-    Ok(found)
+    Ok(PathBuf::from(path))
 }
 
-const UNSAFE_FILE: &str = "refused: the target is a program, script or bundle";
-
-/// Checks the spelling of the link and the resolved target for restricted types.
-fn risky_file_name(path: &Path) -> bool {
+/// Why a path must not even be revealed, if so: an executable, an application bundle, a script
+/// or an installer is what an attacker wants a click to start.
+pub(super) fn refuse_reveal(path: &Path) -> Option<&'static str> {
+    use std::os::unix::fs::PermissionsExt;
+    // A link named like a note may lead to a program: judge where it ends up as well.
+    if let Ok(real) = std::fs::canonicalize(path)
+        && real != path
+        && refuse_reveal(&real).is_some()
+    {
+        return Some("refused: the target is a program, script or bundle");
+    }
     const RISKY: &[&str] = &[
         "app",
-        "bundle",
-        "framework",
         "command",
         "tool",
         "workflow",
@@ -190,28 +178,12 @@ fn risky_file_name(path: &Path) -> bool {
         Path::new(c.as_os_str())
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| {
-                ["app", "bundle", "framework"]
-                    .iter()
-                    .any(|ext| e.eq_ignore_ascii_case(ext))
-            })
+            .is_some_and(|e| e.eq_ignore_ascii_case("app"))
     });
-    ext_risky || bundle_part
-}
-
-fn executable(meta: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    meta.is_file() && meta.permissions().mode() & 0o111 != 0
-}
-
-/// Refuses to reveal programs, scripts and bundles, including through a symlink.
-pub(super) fn refuse_reveal(path: &Path) -> Option<&'static str> {
-    let real = path.canonicalize().ok();
-    let target = real.as_deref().unwrap_or(path);
-    (risky_file_name(path)
-        || risky_file_name(target)
-        || target.metadata().is_ok_and(|meta| executable(&meta)))
-    .then_some(UNSAFE_FILE)
+    let exec =
+        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    (ext_risky || bundle_part || exec)
+        .then_some("refused: the target is a program, script or bundle")
 }
 
 /// What to run to open a web link: `(program, args)`; the same plan whatever the platform
@@ -230,49 +202,6 @@ fn web_plan(url: &str, macos: bool, windows: bool) -> Result<(&'static str, Vec<
     } else {
         ("xdg-open", vec![url.to_owned()])
     })
-}
-
-/// File types that this gesture may hand to a default document viewer or editor.
-fn document_type(path: &Path) -> bool {
-    const DOCUMENTS: &[&str] = &[
-        "txt", "md", "rst", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "json", "toml",
-        "yaml", "yml", "csv", "log", "rs", "c", "h", "cpp", "hpp", "go", "java", "swift",
-    ];
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            DOCUMENTS
-                .iter()
-                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
-        })
-}
-
-fn open_file_plan(
-    path: &Path,
-    macos: bool,
-) -> Result<(&'static str, Vec<String>, &'static str), &'static str> {
-    if risky_file_name(path) {
-        return Err(UNSAFE_FILE);
-    }
-    let real = path.canonicalize().map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => "the file does not exist",
-        _ => "the file is unavailable",
-    })?;
-    let target = real.to_str().ok_or("the resolved file path is not text")?;
-    let meta = real.metadata().map_err(|_| "the file is unavailable")?;
-    if risky_file_name(&real) || executable(&meta) {
-        return Err(UNSAFE_FILE);
-    }
-    if meta.is_file() && document_type(path) && document_type(&real) {
-        let program = if macos { "open" } else { "xdg-open" };
-        return Ok((program, vec![target.to_owned()], "Opened"));
-    }
-    if meta.is_file() || meta.is_dir() {
-        return reveal_plan(&real, macos)
-            .map(|(tool, args)| (tool, args, "Revealed"))
-            .ok_or("no file manager on this platform");
-    }
-    Err("refused: the target is not a regular file or folder")
 }
 
 /// What to run to show a file in the file manager (never to open it).
@@ -378,7 +307,8 @@ pub(super) fn reveal_directory(path: &Path) -> Outcome {
     }
 }
 
-/// Activate a web link or a local file link and report the outcome for the person.
+/// What a click on a link does, as text for the person: web links open, file links are revealed
+/// when safe, everything else is refused.
 pub(super) fn activate(url: &str) -> Outcome {
     match classify(url) {
         Link::Web => match open_web(url) {
@@ -390,22 +320,22 @@ pub(super) fn activate(url: &str) -> Outcome {
                 Ok(p) => p,
                 Err(e) => return Outcome::failed(format!("Link not opened: {e}")),
             };
-            let (program, args, verb) = match open_file_plan(&path, cfg!(target_os = "macos")) {
-                Ok(plan) => plan,
-                Err(reason) if reason.starts_with("refused") => {
-                    return Outcome::failed(format!(
-                        "{reason}: {}",
-                        shorten(&path.display().to_string(), 80)
-                    ));
-                }
-                Err(reason) => return Outcome::failed(format!("Link not opened: {reason}")),
-            };
-            match run_limited(program, &args) {
-                Ok(()) => Outcome::done(format!(
-                    "{verb} {}",
+            if let Some(why) = refuse_reveal(&path) {
+                return Outcome::failed(format!(
+                    "{why}: {}",
+                    shorten(&path.display().to_string(), 80)
+                ));
+            }
+            if !path.exists() {
+                return Outcome::failed("Link not opened: the file does not exist");
+            }
+            match reveal_plan(&path, cfg!(target_os = "macos")).map(|(p, a)| run_limited(p, &a)) {
+                Some(Ok(())) => Outcome::done(format!(
+                    "Revealed {}",
                     shorten(&path.display().to_string(), 80)
                 )),
-                Err(e) => Outcome::failed(format!("Link not opened: {e}")),
+                Some(Err(e)) => Outcome::failed(format!("Link not opened: {e}")),
+                None => Outcome::failed("Link not opened: no file manager on this platform"),
             }
         }
         Link::Refused => {
@@ -559,20 +489,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_link_drops_a_fragment_and_a_line_suffix() {
-        assert_eq!(
-            file_path("file:///tmp/a.txt#L12").unwrap(),
-            PathBuf::from("/tmp/a.txt")
-        );
-        let dir = std::env::temp_dir().join(format!("seyal-fl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("a.rs");
-        std::fs::write(&f, "x").unwrap();
-        let url = format!("file://{}:12:3", f.display());
-        assert_eq!(file_path(&url).unwrap(), f);
-    }
-
-    #[test]
     fn a_file_link_names_a_local_absolute_path() {
         assert_eq!(
             file_path("file:///tmp/a%20b").unwrap(),
@@ -611,35 +527,6 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(refuse_reveal(&f).is_some());
-    }
-
-    #[test]
-    fn only_supported_regular_documents_use_the_default_app() {
-        let dir = std::env::temp_dir().join("link-open-policy");
-        std::fs::create_dir_all(&dir).unwrap();
-        let rust = dir.join("lib.rs");
-        let unknown = dir.join("example.data");
-        for file in [&rust, &unknown] {
-            std::fs::write(file, "fixture").unwrap();
-        }
-        assert_eq!(open_file_plan(&rust, true).unwrap().2, "Opened");
-        assert_eq!(open_file_plan(&unknown, true).unwrap().2, "Revealed");
-        let executable_doc = dir.join("executable.txt");
-        std::fs::write(&executable_doc, "fixture").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&executable_doc, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let executable_alias = dir.join("source.txt");
-        std::os::unix::fs::symlink(&executable_doc, &executable_alias).unwrap();
-        assert_eq!(open_file_plan(&executable_alias, true), Err(UNSAFE_FILE));
-        let alias = dir.join("notes.txt");
-        std::os::unix::fs::symlink(&unknown, &alias).unwrap();
-        assert_eq!(open_file_plan(&alias, true).unwrap().2, "Revealed");
-        let bundle = dir.join("fixture.bundle");
-        std::fs::create_dir(&bundle).unwrap();
-        assert!(open_file_plan(&bundle, true).is_err());
-        let socket = dir.join("fixture.txt");
-        let _socket = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        assert!(open_file_plan(&socket, true).is_err());
     }
 
     #[test]

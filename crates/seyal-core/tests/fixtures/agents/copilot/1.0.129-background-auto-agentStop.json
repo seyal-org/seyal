@@ -1,8 +1,0 @@
-{
-  "sessionId": "00000000-0000-4000-8000-000000000001",
-  "timestamp": 1798669427830,
-  "cwd": "<fixture>/work",
-  "transcriptPath": "<fixture>/home/.copilot/session-state/<id-1>/events.jsonl",
-  "stopReason": "end_turn",
-  "stop_hook_active": false
-}
