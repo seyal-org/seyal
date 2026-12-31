@@ -270,6 +270,7 @@ impl App {
             return false;
         }
         self.panels.run_io_next_ticket = self.panels.run_io_next_ticket.wrapping_add(1);
+        self.record_reply_request_turn_count(run_id, &operation);
         let ticket = RunIoTicket {
             id: self.panels.run_io_next_ticket,
             connection_epoch: self.rt.restarts(),
@@ -282,15 +283,6 @@ impl App {
             cursor,
             operation,
         };
-        if matches!(operation, RunIoOperation::Reply { .. })
-            && let Some(run) = self
-                .panels
-                .run_evidence
-                .as_mut()
-                .filter(|run| run.run_id == run_id)
-        {
-            run.reply_text_turns = run.turns;
-        }
         self.panels.run_io_tickets.insert(ticket.id);
         if is_update {
             self.panels.run_update_inflight = true;
