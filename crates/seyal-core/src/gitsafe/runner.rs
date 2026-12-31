@@ -49,9 +49,12 @@ pub(super) fn git_version_from_cache(
     program: &std::ffi::OsStr,
     deadline: Option<Instant>,
 ) -> Option<(u32, u32)> {
-    // Held only to copy the value, never while git runs: waiting for it cannot overrun a deadline,
-    // and giving up instead reports a budget as spent that was not.
-    let cached = *cache.lock().unwrap_or_else(|e| e.into_inner());
+    // A budgeted caller never waits for the lock: held for a moment, it reads as not cached yet.
+    let cached = if deadline.is_some() {
+        cache.try_lock().ok().and_then(|entry| *entry)
+    } else {
+        *cache.lock().unwrap_or_else(|e| e.into_inner())
+    };
     if let Some(version) = cached {
         return Some(version);
     }
@@ -79,7 +82,9 @@ pub(super) fn git_version_from_cache(
     if version == (0, 0) || deadline.is_some_and(|at| Instant::now() >= at) {
         return None;
     }
-    *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(version);
+    if let Ok(mut entry) = cache.try_lock() {
+        *entry = Some(version);
+    }
     Some(version)
 }
 
@@ -126,7 +131,7 @@ pub(super) fn run_bounded_filtered_until(
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let (mut buf, mut rec, mut chunk) = (Vec::new(), Vec::new(), [0u8; 65536]);
-        let mut over = false;
+        let (mut over, mut cut) = (false, false);
         while let Ok(n) = out.read(&mut chunk) {
             if n == 0 {
                 break;
@@ -136,12 +141,19 @@ pub(super) fn run_bounded_filtered_until(
                     for &b in &chunk[..n] {
                         if b == 0 {
                             if f(&rec) {
-                                buf.extend_from_slice(&rec);
-                                buf.push(0);
+                                // Cut short, or past the cap: not the listing git has.
+                                over |= cut || buf.len() + rec.len() > OUT_CAP;
+                                if !over {
+                                    buf.extend_from_slice(&rec);
+                                    buf.push(0);
+                                }
                             }
                             rec.clear();
+                            cut = false;
                         } else if rec.len() < 8192 {
                             rec.push(b);
+                        } else {
+                            cut = true;
                         }
                     }
                 }
