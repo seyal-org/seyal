@@ -1466,3 +1466,6 @@ mod copy_on_release;
 
 #[path = "mouse_tests/selection_ownership.rs"]
 mod selection_ownership;
+
+#[path = "mouse_tests/reporting.rs"]
+mod reporting;

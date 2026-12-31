@@ -84,6 +84,11 @@ enum Msg {
     /// Paste text and submit (send Enter key) as one atomic operation.
     PasteAndSubmit(String, std::time::Duration),
     Raw(Vec<u8>),
+    RawAdmitted(
+        Vec<u8>,
+        mpsc::Sender<std::io::Result<()>>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ),
     Mouse(MouseEvent),
     Wheel(WheelEvent),
     Scroll(Scroll),
@@ -140,6 +145,7 @@ impl Msg {
                 | Self::Paste(_)
                 | Self::PasteAndSubmit(..)
                 | Self::Raw(_)
+                | Self::RawAdmitted(..)
                 | Self::Mouse(_)
                 | Self::Wheel(_)
                 | Self::Focus(_)
@@ -325,9 +331,17 @@ pub struct Session {
     /// peer classification (`LEFTOVERS_SETTLED`), or how many reads of the process table failed.
     /// Per session, so a later child reusing this one's pid is never taken for it.
     leftovers: std::sync::atomic::AtomicU8,
+    /// What must last as long as the session (files its program runs from), dropped with it.
+    kept: std::sync::OnceLock<Box<dyn Held>>,
 }
 
 const LEFTOVERS_SETTLED: u8 = u8::MAX;
+
+/// Something a session owns for as long as its program may run.
+pub(crate) trait Held: Send + Sync {
+    /// Ownership has moved to another service: dropping this must leave it in place.
+    fn give_up(&self);
+}
 
 /// A copy of the screen and the generation it belongs to.
 pub struct Snapshot {
@@ -690,6 +704,7 @@ impl Session {
             writer_thread: Some(writer_thread),
             input_gauge,
             login_shell,
+            kept: Default::default(),
             leftovers: std::sync::atomic::AtomicU8::new(0),
         })
     }
@@ -891,6 +906,18 @@ impl Session {
         (child, tty)
     }
 
+    /// Keeps `value` until this session is dropped (the first one given).
+    pub(crate) fn hold(&self, value: Box<dyn Held>) {
+        let _ = self.kept.set(value);
+    }
+
+    /// Another service has taken the running program over: what it needs stays behind.
+    pub(crate) fn give_up_held(&self) {
+        if let Some(h) = self.kept.get() {
+            h.give_up();
+        }
+    }
+
     /// The child's pid (it leads the session's terminal session), with the child lock only.
     pub(crate) fn leader_pid(&self) -> Option<i32> {
         self.child
@@ -985,6 +1012,7 @@ impl Session {
     pub fn write_raw(&self, bytes: Vec<u8>) {
         self.send(Msg::Raw(bytes));
     }
+
     /// Send committed human text while protecting the current draft from automation.
     pub fn type_text(&self, text: String) {
         *self.human.locked() = Some(std::time::Instant::now());
@@ -1119,6 +1147,17 @@ impl Session {
     /// Why the engine thread ended, when it panicked (the session then counts as exited).
     pub fn engine_fault(&self) -> Option<String> {
         self.shared.0.locked().fault.clone()
+    }
+
+    /// Test only: simulate an engine-thread panic (SYS-05) without inducing a real one, exactly as
+    /// the engine loop's `catch_unwind` arm records it: a fault message, exited, eof, exit code 0.
+    #[cfg(test)]
+    pub(crate) fn inject_engine_fault(&self, message: &str) {
+        let mut s = self.shared.0.locked();
+        s.fault = Some(message.chars().take(256).collect());
+        s.eof = true;
+        s.exited = true;
+        s.exit.get_or_insert(0);
     }
 
     /// Chunks of input the PTY queue refused because the program was not reading.
@@ -1447,6 +1486,7 @@ pub(crate) fn screen_fingerprint(text: &str) -> u64 {
 mod colors;
 mod engine_loop;
 mod handoff;
+mod input;
 mod interest;
 mod reap;
 mod rejected;

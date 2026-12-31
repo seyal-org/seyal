@@ -260,9 +260,86 @@ impl Runtime {
         out
     }
 
+    /// The file `core.stop {restore:false}` leaves for the next start only.
+    fn skip_restore_mark(&self) -> Option<std::path::PathBuf> {
+        Some(
+            self.state_file
+                .as_ref()?
+                .parent()?
+                .join(crate::roots::SKIP_RESTORE),
+        )
+    }
+
+    /// Called with the layout write lock held. Stage the layout beside its original path so
+    /// failure to remove either file leaves the previous layout and recovery choices together.
+    fn discard_saved_layout(&self) -> std::io::Result<()> {
+        use std::{fs, io::ErrorKind, os::unix::fs::DirBuilderExt};
+
+        let Some(layout) = &self.state_file else {
+            return self.delete_saved_program_recovery();
+        };
+        match fs::symlink_metadata(layout) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    ErrorKind::InvalidData,
+                    "the saved layout is not a regular file",
+                ));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return self.delete_saved_program_recovery();
+            }
+            Err(error) => return Err(error),
+        }
+
+        let staging = layout.with_extension("discard-staged");
+        fs::DirBuilder::new().mode(0o700).create(&staging)?;
+        let staged = staging.join("layout");
+        if let Err(error) = fs::rename(layout, &staged) {
+            let _ = fs::remove_dir(staging);
+            return Err(error);
+        }
+        if let Err(error) = self.delete_saved_program_recovery() {
+            // Recreate the original name without clobbering a file installed out of band.
+            if let Err(rollback) = fs::hard_link(&staged, layout) {
+                self.st.persist.locked().frozen = Some("discard rollback failed".into());
+                return Err(std::io::Error::new(
+                    rollback.kind(),
+                    "could not restore the saved layout; its staged copy was retained",
+                ));
+            }
+            let _ = fs::remove_file(&staged);
+            let _ = fs::remove_dir(staging);
+            return Err(error);
+        }
+        // Both original names are gone. A cleanup failure leaves a private backup in place.
+        if let Err(error) = fs::remove_file(&staged).and_then(|()| fs::remove_dir(staging)) {
+            eprintln!(
+                "could not clean up discarded layout staging ({:?})",
+                error.kind()
+            );
+        }
+        Ok(())
+    }
+
     /// Restore missing panes after a daemon restart. An authorized recovery choice starts a new
     /// program. Other panes get fresh login shells under their saved session IDs.
     pub fn cold_restore(self: &Arc<Self>) -> Value {
+        // Used up by this start whatever the setting says.
+        let mut skip_once = false;
+        if let Some(mark) = self.skip_restore_mark() {
+            match std::fs::remove_file(mark) {
+                Ok(()) => skip_once = true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return json!({
+                        "restored": [],
+                        "skipped": "could not clear the next-start no-restore marker",
+                        "cleanup_error": format!("{:?}", error.kind()),
+                    });
+                }
+            }
+        }
         let on = self
             .settings
             .locked()
@@ -271,6 +348,9 @@ impl Runtime {
             .unwrap_or_default();
         if on == "off" {
             return json!({"restored": [], "skipped": "core.restore is off"});
+        }
+        if skip_once {
+            return json!({"restored": [], "skipped": "the last stop asked for no restore"});
         }
         let want: Vec<_> = {
             let live = self.sessions.locked();
@@ -461,31 +541,32 @@ impl Runtime {
                         return Err(err("busy", format!("not idle: {}", why.join("; "))));
                     }
                 }
-                if a.restore == Some(false) {
-                    let seq = {
-                        let mut s = self.settings.locked();
-                        s.values.insert("core.restore".into(), json!("off"));
-                        s.save()
-                    };
-                    self.flush_settings(seq);
-                }
                 if a.discard {
-                    // Frozen first, under the layout write lock: a save still waiting for it sees
-                    // the freeze and cannot recreate the file just removed.
+                    // Keep the layout write lock through deletion and freeze: a waiting save
+                    // sees the freeze before it can recreate the file.
                     let _writes = self.save_written.locked();
                     self.refuse_layout_if_handed_off()?;
-                    self.delete_saved_program_recovery().map_err(|error| {
-                        err(
-                            "io",
-                            format!("could not discard recovery choices ({:?})", error.kind()),
-                        )
+                    self.discard_saved_layout().map_err(|error| {
+                        err("io", format!("could not discard the saved layout: {error}"))
                     })?;
                     self.st.persist.locked().frozen = Some("discarded".into());
-                    if let Some(f) = &self.state_file {
-                        let _ = std::fs::remove_file(f);
-                    }
                 } else {
                     self.save_layout();
+                    // A discarded layout cannot restore, and does not need a second write
+                    // that could fail after the discard has already taken effect.
+                    if a.restore == Some(false)
+                        && let Some(mark) = self.skip_restore_mark()
+                    {
+                        crate::private::write_durable(&mark, b"1").map_err(|error| {
+                            err(
+                                "io",
+                                format!(
+                                    "could not note to skip the next restore ({:?})",
+                                    error.kind()
+                                ),
+                            )
+                        })?;
+                    }
                 }
                 crate::persistence::restore::save_all(self);
                 // Nobody will be here to answer: a request still waiting is denied now, so the
@@ -1019,6 +1100,43 @@ mod tests {
             assert!(!layout.exists(), "{method}: the layout file was recreated");
             assert!(rt.st.persist.locked().frozen.is_some());
         }
+    }
+
+    #[test]
+    fn failed_discard_keeps_the_layout_and_recovery_choices() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let dir = crate::test_support::unique_dir("discard-rollback");
+        let layout = dir.join("layout.json");
+        let recovery = dir.join("more/program-recovery.json");
+        let rt = Runtime::with_state(Some(layout.clone()));
+        let stopped = Arc::new(AtomicBool::new(false));
+        let called = stopped.clone();
+        rt.set_shutdown_hook(move || called.store(true, Ordering::SeqCst));
+        rt.save_layout();
+        let original = std::fs::read(&layout).unwrap();
+        let discard = || rt.call("core.stop", json!({"discard": true, "confirm": "discard"}));
+
+        std::fs::create_dir_all(recovery.parent().unwrap()).unwrap();
+        std::fs::write(&recovery, b"original choices").unwrap();
+        std::fs::remove_file(&layout).unwrap();
+        std::fs::create_dir(&layout).unwrap();
+        assert_eq!(discard().unwrap_err().code, "io");
+        assert_eq!(std::fs::read(&recovery).unwrap(), b"original choices");
+
+        std::fs::remove_dir(&layout).unwrap();
+        std::fs::write(&layout, &original).unwrap();
+        std::fs::remove_file(&recovery).unwrap();
+        std::fs::create_dir(&recovery).unwrap();
+        assert_eq!(discard().unwrap_err().code, "io");
+        assert_eq!(std::fs::read(&layout).unwrap(), original);
+        assert!(recovery.is_dir());
+        assert!(!layout.with_extension("discard-staged").exists());
+        assert!(rt.st.persist.locked().frozen.is_none());
+        assert!(!stopped.load(Ordering::SeqCst));
     }
 
     #[test]

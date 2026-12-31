@@ -248,6 +248,8 @@ seyal --ctl host.status '{"host_id":"HOST_ID"}'
 
 Use `host.connect` to reconnect after a drop. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
 
+**Unreleased.** If a managed connection does not answer its check during `host.connect`, Seyal keeps the connection and its forwards. Retry Connect when the host responds again.
+
 ### Known limit
 
 `remote.exec` takes an SSH destination, not a saved host ID. It does not use the saved port or key, so it reaches the default port 22 of whatever name you give. Use a saved host for `host.connect` and the forwards below, and test `remote.exec` against a host that SSH can reach with plain settings.

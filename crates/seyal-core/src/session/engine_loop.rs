@@ -138,6 +138,18 @@ pub(super) fn run(
                 Msg::Raw(b) => {
                     awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
                 }
+                Msg::RawAdmitted(bytes, reply, cancel) => {
+                    if !cancel.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        let has_bytes = !bytes.is_empty();
+                        let result = if has_bytes {
+                            writer.try_write_bytes(bytes)
+                        } else {
+                            Ok(())
+                        };
+                        awaiting_input_echo |= has_bytes && result.is_ok();
+                        let _ = reply.send(result);
+                    }
+                }
                 Msg::Paste(t) => {
                     if let Ok(b) = engine.encode_paste(&t) {
                         let _ = writer.write_all(&b);

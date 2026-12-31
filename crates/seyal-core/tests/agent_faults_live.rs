@@ -78,9 +78,13 @@ fn seyald(sock: &Path, args: &[&str]) -> (i32, String) {
 const STANDIN: &str = "printf 'ID=%s\\nPTOK=%s\\nTOK=%s\\nRPT=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL_PANE_TOKEN\" \"$SEYAL_AGENT_TOKEN\" \"$SEYAL_AGENT_REPORT\"; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
 
 fn screen(c: &mut Client, agent: &str) -> String {
-    c.call("agent.read", json!({"agent": agent, "redact": false}))
-        .map(|v| v["text"].as_str().unwrap_or("").to_string())
-        .unwrap_or_default()
+    // The fixture parses paths from the screen, including paths wrapped by the PTY width.
+    c.call(
+        "agent.read",
+        json!({"agent": agent, "redact": false, "unwrap": true}),
+    )
+    .map(|v| v["text"].as_str().unwrap_or("").to_string())
+    .unwrap_or_default()
 }
 
 /// Starts a stand-in agent in its own tab and waits until it is idle. Returns (pane, session).

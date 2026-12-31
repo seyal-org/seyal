@@ -190,17 +190,21 @@ impl PackHooks for TeamworkPack {
         self.file.d.locked().dispatch.policy.mode == "auto"
     }
 
-    /// Records are written when they change (`runs/tasks.jsonl`, bounded, one whole line each) and
-    /// only by the runtime that owns the state directory, so a freeze needs no action here: a
-    /// runtime that handed its directory over writes nothing (`owns_state_dir`).
-    fn freeze(&self, _reason: &str) {}
+    /// Task records (`runs/tasks.jsonl`) are written only by the runtime that owns the state
+    /// directory, so a handoff needs no action for them (`owns_state_dir`). The usage ledger has
+    /// no such guard — it writes `usage.json` on every record — so it must be sealed here, or the
+    /// old daemon would write over the successor's file after a live handoff.
+    fn freeze(&self, reason: &str) {
+        self.usage.freeze(reason);
+    }
 
     /// A handoff that did not happen: what changed while the directory was not ours was not
-    /// written, so every task record is written again.
+    /// written, so the usage ledger and every task record are written again.
     fn thaw(&self, reason: &str) {
         if reason != HANDED_OFF {
             return;
         }
+        self.usage.thaw(reason);
         if let Some(rt) = self.runtime() {
             rt.persist_all_tasks();
         }

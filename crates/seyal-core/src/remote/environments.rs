@@ -700,6 +700,43 @@ mod tests {
         assert_eq!(e.code, "protected_target");
     }
 
+    /// A protected ssh destination cannot be dodged by a different user name or spelling: the
+    /// protected-target check matches the machine, not the raw `user@host` text (#449 hardening).
+    #[test]
+    fn a_protected_ssh_destination_cannot_be_dodged_by_user_or_case() {
+        use crate::access::Caller;
+        let rt = crate::runtime::Runtime::new();
+        rt.call(
+            "host.add",
+            json!({"label": "db", "host": "prod-db", "user": "root", "environment": "prod"}),
+        )
+        .unwrap();
+        // The saved host is root@prod-db; a grant naming the same machine another way still hits it.
+        assert_eq!(
+            rt.destination_environment("ops@PROD-DB").as_deref(),
+            Some("prod")
+        );
+        assert_eq!(
+            rt.destination_environment("prod-db").as_deref(),
+            Some("prod")
+        );
+        let mut grant = Caller::full();
+        grant.scopes = vec!["read".into(), "control".into()];
+        grant.token = Some("tok-not-protected".into());
+        for dest in ["ops@PROD-DB", "prod-db", "root@prod-db"] {
+            let e = rt
+                .protected_gate(
+                    &grant,
+                    "remote.exec",
+                    &json!({"host": dest, "command": "true"}),
+                )
+                .unwrap_err();
+            assert_eq!(e.code, "protected_target", "{dest}");
+        }
+        // A genuinely different machine is not protected by this host.
+        assert_eq!(rt.destination_environment("root@other-box"), None);
+    }
+
     #[test]
     fn defaults_protect_only_prod_and_tables_override_or_add() {
         let d = resolve(&BTreeMap::new());

@@ -76,7 +76,8 @@ pub struct Store {
     list: VecDeque<Value>,
     next: u64,
     muted: Vec<String>,
-    focus: HashMap<String, String>,
+    /// Client (window) id -> the tab it is showing.
+    focus: HashMap<String, Focus>,
     /// The kind last raised per agent, until it moves to another state.
     last: HashMap<String, String>,
     held: HashMap<&'static str, u64>,
@@ -84,7 +85,31 @@ pub struct Store {
     pending: HashMap<String, (std::time::Instant, Event)>,
 }
 
+/// How long a window's focus outlives its connection: long enough for a window that lost its
+/// link to come back, short enough that one that ended does not silence a tab (#536).
+const FOCUS_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
+
+struct Focus {
+    tab: String,
+    /// The connection that reported it.
+    conn: Option<String>,
+    /// When that connection closed; `None` while it is open.
+    lost: Option<std::time::Instant>,
+}
+
+impl Focus {
+    fn holds(&self, now: std::time::Instant) -> bool {
+        self.lost
+            .is_none_or(|t| now.saturating_duration_since(t) < FOCUS_GRACE)
+    }
+}
+
 impl Store {
+    /// Whether some window is (or was just now) showing `tab`.
+    fn in_view(&self, tab: &str, now: std::time::Instant) -> bool {
+        self.focus.values().any(|f| f.tab == tab && f.holds(now))
+    }
+
     pub fn is_muted(&self, agent: &str) -> bool {
         self.muted.iter().any(|m| m == agent)
     }
@@ -92,6 +117,17 @@ impl Store {
 
 pub(crate) fn handles(m: &str) -> bool {
     SPECS.iter().any(|s| s.name == m)
+}
+
+/// A window's socket closed: the focus it reported lapses after `FOCUS_GRACE` unless the same
+/// client reports again (#536).
+pub(crate) fn forget_connection(rt: &Arc<Runtime>, conn: &str) {
+    let now = std::time::Instant::now();
+    for f in rt.alerts.locked().focus.values_mut() {
+        if f.conn.as_deref() == Some(conn) {
+            f.lost.get_or_insert(now);
+        }
+    }
 }
 
 pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
@@ -199,10 +235,19 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             match a.tab {
                 Some(tab) => {
+                    let now = std::time::Instant::now();
+                    st.focus.retain(|_, f| f.holds(now));
                     if !st.focus.contains_key(&client) && st.focus.len() >= MAX_CLIENTS {
                         return Err(err("busy", "too many focused clients"));
                     }
-                    st.focus.insert(client, tab.clone());
+                    let conn = crate::runtime::state::current_ctx()
+                        .and_then(|c| c["client"].as_str().map(String::from));
+                    let focus = Focus {
+                        tab: tab.clone(),
+                        conn,
+                        lost: None,
+                    };
+                    st.focus.insert(client, focus);
                     // Looking at a tab is seeing what it raised.
                     drop(st);
                     dispatch(rt, "alert.ack", json!({"tab": tab})).map(|_| json!({"focused": true}))
@@ -431,7 +476,7 @@ fn raise(rt: &Runtime, ev: &Event) {
         Some("subagent")
     } else if tab
         .as_ref()
-        .is_some_and(|t| st.focus.values().any(|f| f == t))
+        .is_some_and(|t| st.in_view(t, std::time::Instant::now()))
     {
         Some("focused")
     } else if st.last.get(&key).is_some_and(|k| k == kind) {
@@ -567,6 +612,39 @@ mod tests {
         let st = rt.alerts.locked();
         assert!(st.list.is_empty());
         assert_eq!(st.pending.len(), 1);
+    }
+
+    /// #536: a window that ends while showing a tab must not mute that tab's alerts for good,
+    /// and one that only lost its link keeps the tab in view while it comes back.
+    #[test]
+    fn a_closed_windows_focus_lapses_after_a_grace() {
+        let rt = Runtime::new();
+        // A window on connection "c7" reports it is showing tab "t1".
+        let focus = |conn: &str| {
+            crate::runtime::state::with_ctx(json!({"client": conn, "origin": "socket"}), || {
+                rt.call("alert.focus", json!({"client": "win-1", "tab": "t1"}))
+                    .unwrap();
+            });
+        };
+        let in_view = |after: std::time::Duration| {
+            rt.alerts
+                .locked()
+                .in_view("t1", std::time::Instant::now() + after)
+        };
+        focus("c7");
+        // Another window's socket closing leaves win-1's focus alone.
+        forget_connection(&rt, "c9");
+        assert!(in_view(FOCUS_GRACE * 2));
+        forget_connection(&rt, "c7");
+        assert!(in_view(std::time::Duration::ZERO), "gone at once");
+        assert!(
+            !in_view(FOCUS_GRACE),
+            "a dead window still silences the tab"
+        );
+        // The window comes back on a new connection; the old one closing again changes nothing.
+        focus("c8");
+        forget_connection(&rt, "c7");
+        assert!(in_view(FOCUS_GRACE * 2));
     }
 
     #[test]

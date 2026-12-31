@@ -22,6 +22,8 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     panic!("timed out waiting for {what}");
 }
 
+/// A service keeps its state beside `sock` and allows no second one there, so each test, which may
+/// run at the same time as another, gives a socket in a directory of its own.
 fn fresh_daemon(sock: &Path) -> common::Daemon {
     let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
         .arg(sock)
@@ -82,7 +84,7 @@ fn start_and_check(client: &mut Client, name: &str, cwd: &Path, placement: Optio
 fn fresh_service_honours_agent_start_cwd_for_tab_and_detached_placements() {
     let tab_cwd = common::unique_dir("agent-start-cwd-tab");
     let detached_cwd = common::unique_dir("agent-start-cwd-detached");
-    let sock = common::root().join("run").join("cwd-live.sock");
+    let sock = common::unique_dir("cwd-live").join("core.sock");
     let _daemon = fresh_daemon(&sock);
     let mut client = Client::connect(&sock).unwrap();
 
@@ -92,7 +94,7 @@ fn fresh_service_honours_agent_start_cwd_for_tab_and_detached_placements() {
 
 #[test]
 fn fresh_service_rejects_missing_agent_start_cwd_before_creating_a_session() {
-    let sock = common::root().join("run").join("cwd-invalid-live.sock");
+    let sock = common::unique_dir("cwd-invalid").join("core.sock");
     let _daemon = fresh_daemon(&sock);
     let mut client = Client::connect(&sock).unwrap();
     let missing = common::root().join("does-not-exist");
