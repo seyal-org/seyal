@@ -189,7 +189,7 @@ origin = "account"
 [actions.acp]
 status = "partial"
 evidence = "live/acp.json"
-reason = "A signed-in local turn streamed a reply and a tool call through the community adapter. Amp rejected the command itself under an ask rule, and the adapter sent no permission request. The low balance then failed the turn."
+reason = "A signed-in local turn streamed an opening message and a tool call through the community adapter. Amp rejected the command itself under an ask rule, and the adapter sent no permission request. The low balance then failed the turn."
 
 [limits.failed]
 status = "partial"

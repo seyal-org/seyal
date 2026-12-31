@@ -179,7 +179,7 @@ npm install -g pi-acp
 npm install -g amp-acp
 ```
 
-Select `driver: "acp"` and give the worker an absolute `cwd`. Pi uses the model provider configured in Pi. Development verification covered starting Pi, a prompt and permission denial, cancellation, and close against a loopback model. One signed-in local Amp turn streamed a reply and a tool call into Seyal, then failed because the account’s credit balance was low. No turn has been verified to completion.
+Select `driver: "acp"` and give the worker an absolute `cwd`. Pi uses the model provider configured in Pi. Development verification covered starting Pi, a prompt and permission denial, cancellation, and close against a loopback model. One signed-in local Amp turn streamed an opening message and a tool call into Seyal, then failed because the account’s credit balance was low. No turn has been verified to completion.
 
 Amp’s adapter did not pass an approval request to Seyal in that turn. When an Amp permission rule said to ask, Amp rejected the command itself. Start Amp in a pane when you want to approve its commands from Seyal. Follow the adapter’s authentication instructions before sending Amp work.
 
