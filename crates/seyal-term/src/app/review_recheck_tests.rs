@@ -382,7 +382,12 @@ const NAMES: [&[u8]; 8] = [
 
 #[test]
 fn names_that_cannot_be_given_back_stay_distinct_and_are_never_acted_on() {
-    let repo = checkout("names", &NAMES);
+    // A Mac's disk refuses a name that is not UTF-8, so there is no such file to show there.
+    let names: Vec<&[u8]> = NAMES
+        .into_iter()
+        .filter(|n| !cfg!(target_os = "macos") || std::str::from_utf8(n).is_ok())
+        .collect();
+    let repo = checkout("names", &names);
     let path = repo.0.to_str().unwrap().to_owned();
     let mut app = app_on(&path);
     read_into(&mut app, &path);
@@ -396,7 +401,7 @@ fn names_that_cannot_be_given_back_stay_distinct_and_are_never_acted_on() {
     let mut distinct = files.clone();
     distinct.sort();
     distinct.dedup();
-    assert_eq!(distinct.len(), NAMES.len(), "{files:?}");
+    assert_eq!(distinct.len(), names.len(), "{files:?}");
     let usable = ["main.rs", "h\u{e9}llo w.rs"];
     let before = std::fs::read_to_string(repo.0.join("main.rs")).unwrap();
     for (i, name) in files.iter().enumerate() {
