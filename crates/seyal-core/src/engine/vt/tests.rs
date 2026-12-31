@@ -82,9 +82,24 @@ fn keys_follow_terminal_modes() {
         encode(&mut e, press(Key::Char('b'), alt, None)),
         b"\x1b[27;3;98~"
     );
+    // The window sends the key's text with Alt, and a Mac's encoder must still keep the Alt.
+    let ctrl_alt = Mods { ctrl: true, ..alt };
+    assert_eq!(
+        encode(&mut e, press(Key::Char('b'), shifted, Some("B"))),
+        b"\x1b[27;4;66~"
+    );
+    assert_eq!(
+        encode(&mut e, press(Key::Char('b'), ctrl_alt, Some("b"))),
+        b"\x1b[27;7;98~"
+    );
     e.feed(b"\x1b[>1u");
     assert_eq!(
         encode(&mut e, press(Key::Char('b'), alt, None)),
+        b"\x1b[98;3u"
+    );
+    e.feed(b"\x1b[>25u");
+    assert_eq!(
+        encode(&mut e, press(Key::Char('b'), alt, Some("b"))),
         b"\x1b[98;3u"
     );
 }

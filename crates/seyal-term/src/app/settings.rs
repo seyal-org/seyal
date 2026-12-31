@@ -46,7 +46,7 @@ impl App {
                     self.option_as_alt = enabled;
                 }
             }
-            Err(error) if matches!(error.code.as_str(), "busy" | "unavailable") => {
+            Err(error) if super::reread::unanswered(&error.code) => {
                 // The window's connection can be busy with another request. An idle window
                 // retries on the normal event-loop deadline, without continuously polling.
                 self.option_as_alt_retry = Some(now + Duration::from_secs(1));
@@ -58,8 +58,10 @@ impl App {
 
     #[cfg(target_os = "macos")]
     pub(super) fn terminal_uses_option_as_alt(&mut self) -> bool {
+        // A closing pop-up no longer takes keys, though it is still being drawn.
+        let closing = matches!(self.popover_transition, Some((_, false)));
         self.option_as_alt
-            && !self.surface_has_keys()
+            && (closing || !self.surface_has_keys())
             && self.panels.focus.is_none()
             && !self.copy_mode
             && !self.window_mode

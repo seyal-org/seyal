@@ -794,9 +794,13 @@ impl Engine for VtEngine {
             }
         }
         let mut out = Vec::new();
-        self.encoder
-            .set_options_from_terminal(&self.terminal)
-            .encode_to_vec(&event, &mut out)?;
+        self.encoder.set_options_from_terminal(&self.terminal);
+        // The call above turns it off again, and on a Mac the encoder then drops the Alt of a
+        // key that has text, under the enhanced protocols too.
+        if self.option_as_alt {
+            self.encoder.set_macos_option_as_alt(key::OptionAsAlt::True);
+        }
+        self.encoder.encode_to_vec(&event, &mut out)?;
         // Alt plus a character, in the legacy encoding (a keyboard protocol's answer, a CSI
         // sequence, is kept). The encoder differs between platforms here (macOS drops the Alt of
         // text, Linux prefixes the unshifted character), so it is decided once, here:
