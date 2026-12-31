@@ -46,9 +46,8 @@ for a production build), `BASE_PATH` (`''` or e.g. `/seyal`), `HOST_TARGET` (`ge
 
 ## Home hero (slice 3)
 
-`components/scenes/Hero.tsx` is a Server Component: the h1, the sentence under it, both buttons, the status line, the
-two caption lines and the list of names are plain HTML. The word in the terminal window is CSS generated content
-(`.staticWord`) until the WebGL layer has drawn its first frame, so no-JS visitors, crawlers and agents see everything.
+`components/scenes/Hero.tsx` is a Server Component: the h1, the sentence under it, both buttons, the release status are plain HTML. The word in the terminal window is CSS generated content
+(`.staticWord`) until the WebGL layer has drawn its first frame. The multilingual drawing loads with WebGL.
 The copy says "native terminal", not "fast": the plan requires an adjective like that to link a measurement
 (`docs/baseline-perf.md`), and no such page exists on this site yet. Add "fast" back only with that link in the same element.
 
@@ -69,8 +68,8 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   `MAX_TEXTURE_SIZE` (or 2048), no 2d canvas. A lost context is not restored (the event is not cancelled): the static word
   takes over. A change of device pixel ratio (`resolution` media query) rebuilds the canvas; scrolling hides the tooltip.
   Names whose glyphs this machine lacks (the missing-glyph box, or nothing) are left out of the drawing by
-  `isMissingGlyph` in `atlas.ts` and stay in the list. Forced colours: the canvas is hidden and the word is plain text.
-- **Names.** The public hero loads only `site/public-langs.ts`: the canonical `Seyal` spelling and Tamil `செயல்`, its documented source word. The 64 candidate spellings remain in `site/langs.ts` for later native-speaker review and do not ship in the browser bundle.
+  `isMissingGlyph` in `atlas.ts`. Forced colours: the canvas is hidden and the word is plain text.
+- **Names.** The public hero loads only `site/public-langs.ts`: the name in English, Tamil, Malayalam, Hindi and Kannada, in list order with the same colours. Page text does not name or favour a language. The 64 candidate spellings remain in `site/langs.ts` for later native-speaker review and do not ship in the browser bundle.
 - **Brand assets** come from `scripts/make-icon.py` (repo root) and `scripts/make-wordmark.mjs`; see `ASSETS.md`.
 - **Checks specific to this slice** (`e2e/hero.spec.ts`): no-JS content, non-blank canvas pixels, h1 is the largest contentful
   paint, zero rAF and zero draws over 3 s at idle, context loss, missing WebGL2, motion off, pointer tooltip, resize, keyboard,
@@ -202,7 +201,7 @@ One list of everything that differs from `PRODUCTION-PLAN.md` or was decided dur
 - Blog (owner decision, 2026-12-30): a permanent part of the site.
 - Home (2026-12-23): the v7 section "One checkout per change" is **not** built. The docs support worktrees and review (`terminal/test-in-a-worktree`, `terminal/git-review`) and the Features page covers them with their status chips, but a Home section needs its own claim, demo and wording review against those docs, and an unreviewed claim on the front page is worse than the omission. Add it as a typed claim plus demo in a separate change.
 - Hosting: the GitHub Pages workflow serves the interim docs address (`/seyal`) through redirect stubs. The production export for `seyal.sh` is uploaded separately to Cloudflare Pages project `seyal-prod` with `HOST_TARGET=cloudflare` and an empty base path. See Hosting.
-- Launch gate: a production-host build fails if the published list contains an unreviewed spelling beyond the canonical brand and Tamil source word (`scripts/launch-gate.mjs`); `ALLOW_UNREVIEWED_LANGS=1` overrides.
+- Launch gate: a production-host build fails if the published list contains an unreviewed spelling beyond the canonical brand and its source word (`scripts/launch-gate.mjs`); `ALLOW_UNREVIEWED_LANGS=1` overrides.
 - Update-check wording (2026-12-23): the site, the FAQ and the docs now say the update check is the one network call Seyal makes by itself (on request, or daily if `update.auto_check` is on, which is off by default); this follows `crates/seyal-term/src/update.rs`.
 - Not built: `docs/index.json`, sitemap index with child files, `humans.txt` (the plan skips it), `/agents.md` (not in the plan), per-post OG images.
 

@@ -1,14 +1,8 @@
 // About page data. Facts come from README.md, docs/status.md and docs/adr/.
 //
-// NAME ORIGIN (owner-stated, pending native-speaker review): "seyal" is Tamil for "action". The owner also
-// quotes a saying, romanised "Ulagin thalai sirantha sol athu seyal", read as "do instead of talking"; a
-// reviewer reads it literally as "the world's foremost word is action". Neither the saying, its spelling
-// nor any translation of it is printed on the page, and the Tamil script spelling below also needs a
-// native reader to confirm before launch (PRODUCTION-PLAN open question 2). The only Tamil on the page is
-// the one word in NAME_ORIGIN.tamil.
+// NAME: the site gives the meaning only. It does not name or favour a language; the hero shows the name in several.
 export const NAME_ORIGIN = {
   romanised: 'seyal',
-  tamil: 'செயல்',
   meaning: 'action',
   reading: 'The name is a reminder to do the work instead of talking about it.',
 } as const;

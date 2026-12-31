@@ -57,7 +57,7 @@ async function inkOf(page: Page, png: Buffer) {
 
 test.describe('hero without JavaScript', () => {
   test.use({ javaScriptEnabled: false });
-  test('shows the heading, copy, names and the CSS word', async ({ page }) => {
+  test('shows the heading, copy and the CSS word', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('The terminal that keeps your work running.');
     await expect(page.getByText('A native terminal for macOS. Your shells and builds share one window; choose to keep them running when you close it.')).toBeVisible();
