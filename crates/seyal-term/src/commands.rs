@@ -628,7 +628,8 @@ impl App {
     /// A left press while the link modifier is held: a click opens the link under it, a drag
     /// (with the move gesture) moves the pane. Which one it is is only known on release.
     pub(super) fn press_with_modifier(&mut self) {
-        if self.cx_press() {
+        // In a comment's text it places the caret; it never opens a link.
+        if self.composer_press() || self.cx_press() {
             return;
         }
         let pointer = self.logical_pointer();

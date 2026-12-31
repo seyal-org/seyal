@@ -69,13 +69,18 @@ impl Feed {
     }
 
     /// Items after `after`, waiting up to `wait` for at least one (optionally of `kinds`).
-    /// `missed` counts items that fell out of the ring before they were read.
+    /// `missed` counts items that fell out of the ring before they were read. `alive` tells the
+    /// wait the browser is still there: once it says no, the wait ends at once rather than holding
+    /// the caller for the full `wait` after the browser has gone (BRW-02). The wait is also broken
+    /// into short chunks so a browser that dies without waking the feed is noticed promptly.
     pub(crate) fn since(
         &self,
         after: u64,
         wait: Duration,
         kinds: &[String],
+        alive: impl Fn() -> bool,
     ) -> (Vec<Value>, u64, u64) {
+        const POLL: Duration = Duration::from_millis(200);
         let deadline = Instant::now() + wait;
         let wanted = |v: &Value| kinds.is_empty() || kinds.iter().any(|k| v["kind"] == k.as_str());
         let mut r = self.ring.locked();
@@ -87,7 +92,7 @@ impl Feed {
                 .cloned()
                 .collect();
             let now = Instant::now();
-            if !items.is_empty() || now >= deadline {
+            if !items.is_empty() || now >= deadline || !alive() {
                 let oldest = r
                     .items
                     .front()
@@ -98,7 +103,7 @@ impl Feed {
             }
             r = self
                 .cv
-                .wait_timeout(r, deadline - now)
+                .wait_timeout(r, (deadline - now).min(POLL))
                 .map(|(g, _)| g)
                 .unwrap_or_else(|e| e.into_inner().0);
         }
@@ -167,13 +172,28 @@ mod tests {
         for i in 0..(CAPACITY + 3) {
             f.push(if i % 2 == 0 { "console" } else { "page_error" }, json!({}));
         }
-        let (items, seq, missed) = f.since(0, Duration::ZERO, &[]);
+        let (items, seq, missed) = f.since(0, Duration::ZERO, &[], || true);
         assert_eq!(items.len(), CAPACITY);
         assert_eq!(seq, (CAPACITY + 3) as u64);
         assert_eq!(missed, 3);
-        let (errs, _, _) = f.since(seq - 4, Duration::ZERO, &["page_error".into()]);
+        let (errs, _, _) = f.since(seq - 4, Duration::ZERO, &["page_error".into()], || true);
         assert_eq!(errs.len(), 2);
         assert_eq!(f.summary(seq - 4)["page_errors"], 2);
+    }
+
+    #[test]
+    fn since_returns_promptly_when_the_browser_is_gone() {
+        // BRW-02: a long wait for events must not outlive the browser. With `alive` already false
+        // and nothing new, `since` returns at once instead of holding for the full timeout.
+        let f = Feed::default();
+        let start = Instant::now();
+        let (items, _, _) = f.since(0, Duration::from_secs(30), &[], || false);
+        assert!(items.is_empty());
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "waited {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

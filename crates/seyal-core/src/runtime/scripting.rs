@@ -310,20 +310,17 @@ impl Runtime {
                 let (Some(s), Some(t)) = (p["session"].as_str(), p["text"].as_str()) else {
                     return None;
                 };
-                self.note_session_input(s, t.as_bytes(), false);
-                Some(
-                    self.call_core(method, p.clone())
-                        .map(|_| self.sent(s, t.len())),
-                )
+                Some(self.call_core(method, p.clone()).map(|_| {
+                    self.note_session_input(s, t.as_bytes(), false);
+                    self.sent(s, t.len())
+                }))
             }
             "session.type_text" => {
                 if let (Some(s), Some(t)) = (p["session"].as_str(), p["text"].as_str()) {
-                    self.note_session_input(s, t.as_bytes(), true);
-                    let n = t.len();
-                    let sid = s.to_string();
-                    return Some(self.call_core(method, p.clone()).map(
-                        |_| json!({"mode": "type", "session": sid, "bytes": n, "submitted": false}),
-                    ));
+                    return Some(self.call_core(method, p.clone()).map(|_| {
+                        self.note_session_input(s, t.as_bytes(), true);
+                        json!({"mode": "type", "session": s, "bytes": t.len(), "submitted": false})
+                    }));
                 }
                 None
             }

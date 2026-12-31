@@ -195,7 +195,7 @@ fn quoted(name: &str) -> String {
 
 /// The notice after a close, in words that are true of what Core does: it keeps the pane's shell
 /// (and a program running in it) for `mux.undo_close_secs` seconds, and the pane can be reopened
-/// in that time unless its tab closed with it. A pane with nothing running gets none: the result
+/// in that time, with its tab if that closed with it. A pane with nothing running gets none: the result
 /// is already visible.
 fn closed_toast(f: &Facts) -> Option<Toast> {
     let program = f.program.as_deref()?;
@@ -205,14 +205,14 @@ fn closed_toast(f: &Facts) -> Option<Toast> {
         return None;
     }
     let body = if tab_closes {
-        format!("The tab closed with it. {program} stops within {secs} s.")
+        format!("The tab closed with it. {program} keeps running for {secs} s, then ends.")
     } else {
         format!("{program} keeps running for {secs} s, then ends.")
     };
     Some(Toast {
         title: format!("{} closed", f.name),
         body,
-        can_undo: !tab_closes,
+        can_undo: true,
         pane: f.pane.clone(),
         secs,
     })
@@ -307,7 +307,7 @@ pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
         ));
         rows.push((
             "Reopen".to_owned(),
-            "The tab can\u{2019}t be reopened, and closing it ends the pane for good.".to_owned(),
+            "The tab and its pane come back together while the shell is kept.".to_owned(),
         ));
     } else {
         let others = match f.other_count.max(f.other_panes.len()) {
@@ -376,13 +376,11 @@ pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
         action: "pane.close".to_owned(),
         toast,
         program: f.program.clone(),
-        hint: (!f.closes_workspace
-            && !(f.only_pane_in_tab && f.other_tabs > 0)
-            && f.undo_secs > 0
-            && !f.reopen_key.is_empty())
-        .then(|| UndoHint {
-            chord: f.reopen_key.clone(),
-            secs: f.undo_secs,
+        hint: (!f.closes_workspace && f.undo_secs > 0 && !f.reopen_key.is_empty()).then(|| {
+            UndoHint {
+                chord: f.reopen_key.clone(),
+                secs: f.undo_secs,
+            }
         }),
         keep_text: None,
         opened: std::time::Instant::now(),
@@ -1017,7 +1015,7 @@ mod tests {
     }
 
     #[test]
-    fn a_running_last_pane_of_a_tab_closes_without_an_undo_because_the_tab_cannot_come_back() {
+    fn a_running_last_pane_of_a_tab_closes_with_an_undo_that_brings_the_tab_back() {
         let f = Facts {
             only_pane_in_tab: true,
             program: Some("node".into()),
@@ -1027,7 +1025,7 @@ mod tests {
             panic!()
         };
         let toast = toast.expect("a running program is worth a notice");
-        assert!(!toast.can_undo);
+        assert!(toast.can_undo);
         assert!(toast.body.contains("The tab closed with it"));
     }
 

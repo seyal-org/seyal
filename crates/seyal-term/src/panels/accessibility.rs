@@ -17,7 +17,7 @@ pub(in crate::app) struct AccessiblePanel {
     pub rows: Vec<(u64, String, bool)>,
 }
 
-fn status_word(status: char) -> &'static str {
+pub(super) fn status_word(status: char) -> &'static str {
     match status {
         'A' => "Added",
         'M' => "Modified",
@@ -60,7 +60,7 @@ pub(in crate::app) fn accessible_panels(
     let mut out = Vec::new();
     if right {
         if let Some(run) = &state.run_evidence {
-            let (label, rows) = match run.view {
+            let (label, mut rows) = match run.view {
                 RunView::Now => (
                     format!(
                         "Current run {} · {}. {}. Root {}. {} Press T for timeline, C for changes, K for tasks, V for reply.",
@@ -230,8 +230,25 @@ pub(in crate::app) fn accessible_panels(
                         true,
                     )],
                 ),
-                RunView::Changes => return out,
+                RunView::Changes => (format!("Git changes for run {}", run.run_id), Vec::new()),
             };
+            rows.insert(
+                0,
+                (
+                    crate::app::accessibility::A11Y_RUN_BACK.0,
+                    "Back to Activity".into(),
+                    false,
+                ),
+            );
+            out.push(AccessiblePanel {
+                id: A11Y_RIGHT,
+                label,
+                rows,
+            });
+            return out;
+        }
+        if state.split_changes() {
+            let (label, rows) = super::changes_split::accessible_rows(state);
             out.push(AccessiblePanel {
                 id: A11Y_RIGHT,
                 label,

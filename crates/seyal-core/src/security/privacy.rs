@@ -401,7 +401,7 @@ impl Runtime {
                                 return Err(err(
                                     "invalid_params",
                                     format!(
-                                        "cannot delete {other:?}; use settings, layout, jobs, history, timeline, runs, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
+                                        "cannot delete {other:?}; use settings, layout, jobs, history, timeline, runs, tokens, keybindings, work_records, receipts, tasks, artifacts, attachments or review_comments"
                                     ),
                                 ));
                             }

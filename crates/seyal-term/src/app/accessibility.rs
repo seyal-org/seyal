@@ -52,6 +52,7 @@ pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
 pub(super) const A11Y_FORM: u64 = 0x7200_0000;
 pub(super) const A11Y_RENAME_CANCEL: NodeId = NodeId(13);
 pub(super) const A11Y_RENAME_ACCEPT: NodeId = NodeId(14);
+pub(super) const A11Y_RUN_BACK: NodeId = NodeId(15);
 /// Node ids of the Settings sheet's controls.
 pub(super) const A11Y_SETTINGS_FIRST: u64 = 0x7300_0000;
 pub(super) const A11Y_NEW_TAB: NodeId = NodeId(A11Y_NAVIGATION + 1);
@@ -68,7 +69,6 @@ pub(super) enum NavigationTarget {
     TabTray,
     /// An agent in the sidebar’s pinned section.
     Agent(String),
-    ViewActivity,
 }
 
 /// Text from a terminal, a program or a remote host, made safe for a screen reader: control,
@@ -482,6 +482,18 @@ pub(super) fn accessibility_tree(
                 }
                 if form.focus == index {
                     focus_node = Some(id);
+                    // The focused text field says where its caret and selection are.
+                    if field.accepts_text() && !form.on_choose {
+                        let lines = field.text.split_inclusive('\n').count().max(1)
+                            + usize::from(field.text.ends_with('\n'));
+                        let ids: Vec<NodeId> = (0..lines).map(|_| take()).collect();
+                        let all = form.selected.then_some(0..field.text.len());
+                        let selected = all.or_else(|| field.selection());
+                        let (text, caret) = (&field.text, field.caret());
+                        super::a11y_text::describe(
+                            &mut node, text, caret, selected, &ids, &mut nodes,
+                        );
+                    }
                 }
                 nodes.push((id, node));
                 members.push(id);
@@ -660,7 +672,6 @@ pub(super) fn accessibility_tree(
                 NavigationTarget::Sidebar => "Sidebar actions",
                 NavigationTarget::TabTray => "Tab placement",
                 NavigationTarget::Agent(_) => "Agent actions",
-                NavigationTarget::ViewActivity => panels::VIEW_ACTIVITY,
             });
             let options: Vec<_> = context
                 .actions
@@ -951,30 +962,43 @@ pub(super) fn accessibility_tree(
     status.set_value(safe_text(announcement, 400));
     nodes.push((status_id, status));
     children.push(status_id);
-    let navigation_nodes: HashSet<_> = ids
-        .navigation
-        .iter()
-        .filter_map(|(target, &id)| (*target != NavigationTarget::ViewActivity).then_some(id))
-        .collect();
+    let navigation_nodes: HashSet<_> = ids.navigation.values().copied().collect();
     for panel in panels {
         let id = NodeId::from(panel.id);
         let mut group = Node::new(Role::List);
         group.set_label(safe_text(&panel.label, 120));
         if super::cx::owns(panel.id) {
             // An open overlay holds the keyboard: the reader is put on it.
+            // The comment box's or the sheet's control with the keys comes before a chosen
+            // view mode or file.
+            let writing = |row: &&(u64, String, bool)| {
+                matches!(
+                    super::panels::review_node(row.0),
+                    Some(super::panels::ReviewHit::Card(_) | super::panels::ReviewHit::Sheet(_))
+                )
+            };
             let at = panel
                 .rows
                 .iter()
-                .find(|row| row.2)
+                .filter(|row| row.2)
+                .find(writing)
+                .or_else(|| panel.rows.iter().find(|row| row.2))
                 .map_or(panel.id, |row| row.0);
             focus = NodeId::from(at);
         }
         let mut rows = Vec::new();
         for (row_id, text, selected) in &panel.rows {
             let row = NodeId::from(*row_id);
-            let mut node = Node::new(Role::ListItem);
+            let is_run_back = row == A11Y_RUN_BACK;
+            let mut node = Node::new(if is_run_back {
+                Role::Button
+            } else {
+                Role::ListItem
+            });
             node.set_label(safe_text(text, 600));
-            node.set_selected(*selected);
+            if !is_run_back {
+                node.set_selected(*selected);
+            }
             if panel.id != A11Y_ACTIVITY || *row_id >= A11Y_ACTIVITY_TARGETS {
                 node.add_action(Action::Click);
             }
@@ -1068,7 +1092,6 @@ impl AccessibilityIds {
         &mut self,
         state: &panels::PanelsState,
         appearance: Appearance,
-        show_activity_link: bool,
     ) -> panels::AccessiblePanel {
         let mut previous = std::mem::take(&mut self.navigation);
         let mut rows = vec![(A11Y_NEW_TAB.0, "New tab".into(), false)];
@@ -1167,18 +1190,6 @@ impl AccessibilityIds {
             }
             rows.push((id, text, false));
             self.navigation.insert(target, id);
-        }
-        if show_activity_link {
-            let target = NavigationTarget::ViewActivity;
-            let id = previous.remove(&target).unwrap_or_else(|| {
-                let id = A11Y_NAVIGATION + 2 + self.next_navigation;
-                self.next_navigation += 1;
-                id
-            });
-            if id < A11Y_NAVIGATION_LIMIT {
-                rows.push((id, panels::VIEW_ACTIVITY.into(), false));
-                self.navigation.insert(target, id);
-            }
         }
         panels::AccessiblePanel {
             id: A11Y_NAVIGATION,

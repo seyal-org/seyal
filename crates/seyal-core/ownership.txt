@@ -71,6 +71,8 @@ themes.rs workspace
 userconfig.rs workspace
 userconfig_edit.rs workspace
 runtime/layout_call workspace
+runtime/closed_tabs.rs workspace
+runtime/closed_tabs_tests.rs workspace
 runtime/sessions.rs workspace
 runtime/reopen_pane.rs workspace
 runtime/sessions_tests.rs workspace
@@ -131,6 +133,7 @@ remote remote
 browser.rs remote
 # kernel: action registry, dispatch, contract
 runtime/mod.rs kernel
+runtime/cwd_save.rs kernel
 runtime/adoption.rs kernel
 runtime/discovery.rs kernel
 runtime/call.rs kernel

@@ -1,7 +1,6 @@
 //! What `activity.state` parses to: agents with their lineage, and jobs and processes.
 use super::{Dot, Wait, opt, plain};
 use serde_json::Value;
-use std::time::{Duration, Instant};
 
 /// Where something lives, so a click can take the person there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -34,8 +33,6 @@ pub(in crate::app) struct AgentNode {
     pub depth: usize,
     pub message: Option<String>,
     pub dot: Dot,
-    /// When a brief state-entry animation ends. Refreshes of the same state keep this deadline.
-    pub icon_until: Option<Instant>,
     pub parent: Option<String>,
     pub place: Option<Place>,
     pub subagents: Vec<String>,
@@ -272,22 +269,6 @@ pub(in crate::app) struct Activity {
 }
 
 impl Activity {
-    pub(in crate::app) fn track_icon_changes(&mut self, previous: &Self, now: Instant) {
-        let old: std::collections::HashMap<_, _> = previous
-            .agents
-            .iter()
-            .map(|agent| (agent.name.as_str(), agent))
-            .collect();
-        for agent in &mut self.agents {
-            agent.icon_until = old
-                .get(agent.name.as_str())
-                .filter(|before| before.dot == agent.dot)
-                .map_or(Some(now + Duration::from_millis(2500)), |before| {
-                    before.icon_until
-                });
-        }
-    }
-
     /// Whether the agent on `pane` finished and has not been looked at.
     pub(crate) fn unseen_pane(&self, pane: &str) -> bool {
         self.agents
@@ -343,7 +324,6 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
                 dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),
-                icon_until: None,
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),

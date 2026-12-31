@@ -85,6 +85,7 @@ fn every_surface_is_one_a_held_key_cannot_press_on() {
             | Overlay::Quit
             | Overlay::QuickConnect
             | Overlay::ConnectionsView
+            | Overlay::ReviewView
             | Overlay::Keymap
             | Overlay::Search
             | Overlay::Hints
@@ -111,6 +112,7 @@ fn every_surface_is_one_a_held_key_cannot_press_on() {
         Overlay::Workspaces,
         Overlay::QuickConnect,
         Overlay::ConnectionsView,
+        Overlay::ReviewView,
     ] {
         assert!(takes_keys(&overlay));
         app.overlay = overlay;

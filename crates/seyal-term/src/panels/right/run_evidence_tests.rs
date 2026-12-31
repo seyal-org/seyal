@@ -222,22 +222,36 @@ fn expanded_receipt_uses_shared_nonselectable_context_geometry() {
 
 #[test]
 fn run_detail_views_have_a_clickable_back_row_above_the_title() {
-    for view in [
-        RunView::Now,
-        RunView::Tasks,
-        RunView::Timeline,
-        RunView::Reply,
-        RunView::Changes,
+    for (view, git_loaded) in [
+        (RunView::Now, false),
+        (RunView::Tasks, false),
+        (RunView::Timeline, false),
+        (RunView::Reply, false),
+        (RunView::Changes, false),
+        (RunView::Changes, true),
     ] {
         let mut state = PanelsState::new();
         state.run_evidence = Some(RunEvidence {
             view,
+            git_loaded,
             run_id: "run-back".into(),
             agent: "worker".into(),
             ..Default::default()
         });
         let rect = [0.0, 0.0, 320.0, 560.0];
+        if git_loaded {
+            state.changes.files.push(ChangedFile {
+                path: "src/lib.rs".into(),
+                status: 'M',
+            });
+        }
         let layout = panel_layout(rect, &state);
+        if git_loaded {
+            assert_eq!(layout.mode, RightMode::Changes);
+            assert!(layout.list[3] > 0.0 && layout.body[3] > 0.0);
+            assert!(layout.list[1] + layout.list[3] <= layout.body[1]);
+            assert!(layout.body[1] + layout.body[3] <= layout.list_bottom + 0.01);
+        }
         assert!(layout.back[3] > 0.0, "{view:?}: back row has height");
         assert!(layout.back[1] + layout.back[3] <= layout.title[1] + 0.01);
         assert!(layout.title[1] + layout.title[3] <= layout.list[1] + 0.01);

@@ -336,6 +336,32 @@ fn input_sent_by_a_token_or_a_pane_does_not_type_over_a_draft() {
 }
 
 #[test]
+fn a_paste_by_a_token_does_not_type_over_or_submit_a_draft() {
+    let r = Runtime::new();
+    start(&r, "p", "claude", "printf '> '");
+    person_types(&r, "p", "half");
+    past_grace();
+    let sid = session(&r, "p");
+    let grant = Caller {
+        token: Some("t".into()),
+        ..Caller::full()
+    };
+    let e = with_caller(Some(grant), || {
+        r.call(
+            "session.paste",
+            json!({"session": &sid, "text": "AUTOMATED\n"}),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "person_draft", "{}", e.message);
+    let s = screen(&r, "p");
+    assert!(
+        s.contains("half") && !s.contains("AUTOMATED") && !s.contains("got:"),
+        "the draft is untouched and nothing was submitted: {s}"
+    );
+}
+
+#[test]
 fn a_task_waits_for_the_person_shows_it_and_then_goes_through_or_says_why_not() {
     let r = Runtime::new();
     start(&r, "boss", "claude", "printf '> '");

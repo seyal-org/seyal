@@ -1230,6 +1230,7 @@ impl App {
             return;
         }
         let path = changes["path"].as_str().unwrap_or("").to_owned();
+        self.review_reading(&path, changes);
         self.panels.changes = Changes {
             repo: path.clone(),
             files: changes["files"]
@@ -1253,9 +1254,10 @@ impl App {
                     })
                 })
                 .collect(),
-            diff: changes["diff"].as_str().unwrap_or("").to_owned(),
+            diff: changes["diff"].as_str().unwrap_or("").into(),
             truncated: changes["truncated"] == true,
             error: None,
+            unusable: Vec::new(),
         };
         if let Some(run) = self
             .panels
@@ -1433,7 +1435,7 @@ impl App {
     }
 
     /// Back to the focused pane's changes. False when no agent's were shown.
-    pub(super) fn close_agent_changes(&mut self) -> bool {
+    pub(in crate::app) fn close_agent_changes(&mut self) -> bool {
         if self.panels.agent_changes.take().is_none() && self.panels.run_evidence.take().is_none() {
             return false;
         }

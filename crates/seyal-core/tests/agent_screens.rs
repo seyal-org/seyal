@@ -19,6 +19,7 @@ fn recorded_screens_read_as_what_they_show() {
     for (kind, file, want) in [
         ("claude", "claude-first.txt", "blocked"),
         ("claude", "claude-idle.txt", "idle"),
+        ("claude", "claude-question.txt", "blocked"),
         ("claude", "claude-working.txt", "working"),
         ("codex", "codex-first.txt", "idle"),
         ("codex", "codex-working.txt", "working"),
@@ -34,6 +35,19 @@ fn recorded_screens_read_as_what_they_show() {
         let got = manifest.detect(kind, &screen(file));
         assert_eq!(got.state, want, "{kind} {file}: {:?}", got.evidence);
     }
+}
+
+#[test]
+fn a_question_needs_input_only_while_its_footer_is_active() {
+    let manifest = Store::default().active;
+    let question = screen("claude-question.txt");
+    let detected = manifest.detect("claude", &question);
+    assert_eq!(
+        detected.rule.unwrap().wait,
+        Some(seyal_core::agents::manifest::HookWait::Input)
+    );
+    let idle = format!("{question}\n{}", screen("claude-idle.txt"));
+    assert_eq!(manifest.detect("claude", &idle).state, "idle");
 }
 
 #[test]

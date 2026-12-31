@@ -12,7 +12,7 @@ use crate::{
     sync::LockExt,
 };
 
-const MAILBOX_CAP: usize = 64;
+pub(super) const MAILBOX_CAP: usize = 64;
 const MAIL_BODY: usize = 8192;
 const WAKE_GAP: Duration = Duration::from_secs(5);
 
@@ -72,10 +72,14 @@ impl Runtime {
                 a.get(to).is_some_and(|x| x.parent.as_deref() == Some(from))
                     || a.get(from).is_some_and(|x| x.parent.as_deref() == Some(to))
             };
-            let granted = self.x_per(to, &sid, |per| {
-                let grants = &per.team().grants;
-                grants.contains(from) || grants.contains("*")
-            });
+            // `x_per_of`, not `x_per`: a stale session must not reset the record of a successor
+            // that took the name. It reads as "no grant" here.
+            let granted = self
+                .x_per_of(to, &sid, |per| {
+                    let grants = &per.team().grants;
+                    grants.contains(from) || grants.contains("*")
+                })
+                .unwrap_or(false);
             if !related && !granted {
                 return Err(err(
                     "no_grant",
