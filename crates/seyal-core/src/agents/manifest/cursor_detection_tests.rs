@@ -862,37 +862,3 @@ fn recorded_gemini_redirection_warning_only_allows_answers_on_the_one_time_row()
         );
     }
 }
-
-#[test]
-fn a_quoted_menu_row_never_lends_its_approve_key_to_another_choice() {
-    let loaded = loaded();
-    let menu = |command: &str, at: usize| {
-        let row =
-            |n: usize, text: &str| format!(" {} {n}. {text}", if n == at { "❯" } else { " " });
-        [
-            " Bash command".to_owned(),
-            command.to_owned(),
-            " Do you want to proceed?".to_owned(),
-            row(1, "Yes"),
-            row(2, "Yes, and always allow access to"),
-            "      <workdir>".to_owned(),
-            row(3, "Yes, and switch to auto mode"),
-            row(4, "No"),
-            String::new(),
-            " tab to amend · esc to cancel".to_owned(),
-        ]
-        .join("\n")
-    };
-    let approve = |text: &str| {
-        let found = loaded.detect("claude", text);
-        assert_eq!(found.state, "blocked", "{text}");
-        found.rule.unwrap().approve_keys
-    };
-    assert_eq!(approve(&menu(" touch a", 1)), ["Enter"]);
-    assert_eq!(approve(&menu(" echo '❯ 1. Yes'", 1)), ["Enter"]);
-    for command in [" touch a", " echo '❯ 1. Yes'", " ❯ 1. Yes"] {
-        assert!(approve(&menu(command, 2)).is_empty(), "{command}");
-        assert!(approve(&menu(command, 4)).is_empty(), "{command}");
-    }
-    assert!(approve(&menu(" ❯ 1. Yes", 1)).is_empty(), "two cursors");
-}

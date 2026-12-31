@@ -261,3 +261,52 @@ fn a_ready_agent_is_ready_and_a_trust_prompt_is_blocked_with_its_text() {
         "{screen}"
     );
 }
+
+/// A command shown above a menu can quote the menu's own first row. That must not lend the
+/// approve key to whichever choice is really highlighted.
+#[test]
+fn a_quoted_menu_row_never_lends_its_approve_key_to_another_choice() {
+    let manifest = Store::default().active;
+    let approve = |kind: &str, text: &str| {
+        let found = manifest.detect(kind, text);
+        assert_eq!(found.state, "blocked", "{kind}: {text}");
+        found.rule.unwrap().approve_keys
+    };
+    let recorded = |path: &str| {
+        std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/agents")
+                .join(path),
+        )
+        .unwrap()
+    };
+    for (kind, file, command, cursor) in [
+        (
+            "claude",
+            "2.1.352-approval-bash.txt",
+            "echo recorded-run > ran.txt",
+            "❯",
+        ),
+        (
+            "copilot",
+            "1.0.129-approval-80.txt",
+            "touch parity-evidence.txt",
+            "❯",
+        ),
+    ] {
+        let menu = recorded(&format!("{kind}/{file}"));
+        assert_eq!(approve(kind, &menu), ["Enter"], "{kind}");
+        assert!(menu.contains(command), "{kind}");
+        let first = format!("{cursor} 1. Yes");
+        let second = menu
+            .replace(&first, "  1. Yes")
+            .replace("  2. Yes", &format!("{cursor} 2. Yes"));
+        assert_ne!(second, menu, "{kind}");
+        for quoted in [command.to_owned(), first.clone(), format!("echo '{first}'")] {
+            let screen = second.replace(command, &quoted);
+            assert!(approve(kind, &screen).is_empty(), "{kind}: {quoted}");
+        }
+        let two = menu.replace(command, &first);
+        assert!(approve(kind, &two).is_empty(), "{kind}: two cursors");
+    }
+}

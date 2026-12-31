@@ -59,21 +59,27 @@ impl Loaded {
 /// out (`❯ 1. yes`). A command shown above the menu can quote the marker, so exactly one row may
 /// start with the cursor and a number, and that number must be 1. `rows` are lower-cased.
 pub(super) fn first_choice_selected(rule: &Rule, rows: &[String]) -> bool {
+    let inside = |row: &str| -> String {
+        row.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '│' | '┃' | '║' | '|'))
+            .to_owned()
+    };
     let cursor = rule.contains.iter().find_map(|marker| {
+        let marker = inside(marker);
         let mut words = marker.split_whitespace();
         let cursor = words.next()?;
-        (words.next()? == "1." && !cursor.contains(char::is_alphanumeric)).then_some(cursor)
+        (words.next()? == "1." && !cursor.contains(char::is_alphanumeric))
+            .then(|| cursor.to_owned())
     });
     let Some(cursor) = cursor else {
         return true;
     };
     let mut chosen = rows.iter().filter_map(|row| {
-        let row = row
-            .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '│' | '┃' | '║' | '|'));
-        let number = row.strip_prefix(cursor)?.trim_start().split_once('.')?.0;
-        (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(number)
+        let row = inside(row);
+        let number = row.strip_prefix(&cursor)?.trim_start().split_once('.')?.0;
+        (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| number.to_owned())
     });
-    chosen.next() == Some("1") && chosen.next().is_none()
+    chosen.next().as_deref() == Some("1") && chosen.next().is_none()
 }
 
 /// An option group is one marker with separate labels. All its labels must be visible on
