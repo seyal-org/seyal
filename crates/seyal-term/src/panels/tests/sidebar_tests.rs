@@ -425,7 +425,7 @@ fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
 }
 
 #[test]
-fn a_tab_row_shows_its_state_as_one_icon_and_never_a_tile_dot() {
+fn a_tab_row_shows_its_state_as_one_badge_and_never_a_tile_dot() {
     // Shapes on the tile (the leading 34 pt): a state dot adds some.
     let on_tile = |scene: &UiScene| scene.shapes().iter().filter(|s| s.rect[0] < 34.0).count();
     let words = |scene: &UiScene| scene.texts().iter().filter(|t| t.text == "Working").count();
@@ -433,11 +433,11 @@ fn a_tab_row_shows_its_state_as_one_icon_and_never_a_tile_dot() {
     let wide_plain = drawn_tab(&plain_tab(1, None), 256.0);
     let narrow = drawn_tab(&plain_tab(1, Some(Status::Working)), 210.0);
     let narrow_plain = drawn_tab(&plain_tab(1, None), 210.0);
-    assert_eq!(words(&wide), 0, "no chip word on a wide row");
-    assert_eq!(words(&narrow), 0, "none on a narrow row either");
+    assert_eq!(words(&wide), 1, "one badge word on a wide row");
+    assert_eq!(words(&narrow), 1, "one badge word on a narrow row");
     assert!(
         wide.shapes().len() > wide_plain.shapes().len(),
-        "the status icon is drawn"
+        "the status badge is drawn"
     );
     assert_eq!(
         on_tile(&wide),

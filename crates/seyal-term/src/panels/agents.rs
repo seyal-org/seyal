@@ -463,7 +463,7 @@ impl PanelsState {
             .min_by_key(|agent| urgency(agent))
     }
 
-    /// The word behind a tab row's icon, from its most urgent agent when present.
+    /// The word in a tab row's status badge, from its most urgent agent when present.
     pub(in crate::app) fn tab_word(
         &self,
         tab: &super::navigator::TabRow,
@@ -490,7 +490,7 @@ impl PanelsState {
         })
     }
 
-    /// The state of the agent in `pane`, as its icon shows it; none for a pane with no agent or
+    /// The state of the agent in `pane`, as shown in the sidebar; none for a pane with no agent or
     /// an agent whose state is not known.
     pub(in crate::app) fn pane_agent_status(&self, pane: &str) -> Option<Status> {
         self.activity

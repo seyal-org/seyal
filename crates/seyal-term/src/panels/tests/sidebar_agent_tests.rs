@@ -532,8 +532,19 @@ fn agent_rows_have_an_accessible_state_without_a_trailing_icon() {
         assert!(accessible.contains(word), "{accessible:?}");
         for pointer in [[-1.0, -1.0], [deepest[0] + 60.0, deepest[1] + 10.0]] {
             let scene = drawn_sidebar(&state, rect, pointer);
-            assert!(!words_of(&scene).iter().any(|w| w == word));
-            let [x, y, w, _] = deepest;
+            let [x, y, w, h] = deepest;
+            assert!(
+                !scene
+                    .texts()
+                    .iter()
+                    .any(|text| { (y..y + h).contains(&text.rect[1]) && text.text == word })
+            );
+            let title = scene
+                .texts()
+                .iter()
+                .find(|text| text.rect[1] == y + 6.0)
+                .expect("the agent title is shown");
+            assert_eq!(title.rect[0] + title.rect[2], x + w - 8.0);
             let badge = [x + w - 8.0 - 22.0, y + 4.0, 22.0, 22.0];
             assert!(!scene.shapes().iter().any(|shape| shape.rect == badge));
         }

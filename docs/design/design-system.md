@@ -120,7 +120,7 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
   - Arrow keys and Enter; right-click gives the existing workspace context menu.
 - **Tabs:** one list with three placements (§7).
   - **Sidebar row:** tile, name, `path · process`, status chip. The active tab's panes are nested below it.
-  - **Agent row:** agent tile, task name, state glyph, and available workspace, branch and directory. A hover card gives the title, written state, agent, workspace, tab, pane and location. The row itself opens that pane.
+  - **Agent row:** agent tile, task name, and available workspace, branch and directory. A hover card gives the title, written state, agent, workspace, tab, pane and location. The row itself opens that pane.
   - **Rail item:** tile, short label, status dot.
   - **Title-bar capsule:** tile and name inside a tray.
   - The selected item is shown by the lens in every placement.
