@@ -106,7 +106,7 @@ export function paintHero(b: Buf, q: number, X: HeroInput): HeroResult {
   const R = X.radius;
   // The lens: one script, read whole across the circle, so it looks like a magnifier and not noise. The script
   // changes every few cells the pointer travels.
-  const lensSc = hp ? (S[order[(Math.floor((X.tick | 0) / 7) * 3) % n] ?? 0] ?? null) : null;
+  const lensSc = hp ? (S[order[Math.floor((X.tick | 0) / 7) % n] ?? 0] ?? null) : null;
   const lensGlyph = (sc: Script, x: number, y: number, hx: number, hy: number): number => {
     const len = sc.map.length;
     return sc.map[(((x - hx + y * 3 - hy * 3) % len) + len) % len] ?? 0;

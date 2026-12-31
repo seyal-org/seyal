@@ -11,8 +11,7 @@ const all = [{ code: 'a', reviewed: true }];
 
 describe('launch gate', () => {
   it('lets only the canonical brand and its source word through without a review', () => {
-    const unreviewed = PUBLIC_LANGS.filter((e) => !e.reviewed && !['en', 'ta'].includes(e.code));
-    expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }).ok).toBe(unreviewed.length === 0);
+    expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }).ok).toBe(true);
     expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }, PUBLIC_LANGS.map((e) => ({ ...e, reviewed: true }))).ok).toBe(true);
     expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }, [{ code: 'ta', lang: 'ta', text: 'different', reviewed: false }]).ok).toBe(false);
   });

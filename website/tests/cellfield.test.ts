@@ -171,6 +171,18 @@ describe('hero scene', () => {
     const lens = (10 * cols + 12) * 4;
     expect(hot.bg[lens]).not.toBe(plain.bg[lens]);
   });
+  it.each([3, 5])('cycles through all %i available scripts in list order', (count) => {
+    const available = PUBLIC_LANGS.slice(0, count).map(({ code }) => scripts.find((script) => script.code === code)!);
+    const b = new Buf(cols, rows);
+    const hovered = (tick: number) => paintHero(b, 1, {
+      ...input, scripts: available, order: scriptOrder(available), hp: [10, 1], tick,
+    }).hovered;
+    for (const [index, script] of available.entries()) {
+      expect(hovered(index * 7)?.code).toBe(script.code);
+      expect(hovered(index * 7 + 6)?.code).toBe(script.code);
+    }
+    expect(hovered(count * 7)?.code).toBe(available[0]?.code);
+  });
   it('silhouette mode: letter cells are solid and the backdrop is sparser', () => {
     const sil = { ...input, silhouette: true };
     const a = new Buf(cols, rows);
