@@ -107,24 +107,8 @@
   flex: none;
 }
 
-/* Narrow screens: brand and tools on the first row, links on the second. Tools shrink to icons. */
-@media (max-width: 640px) {
-  .bar {
-    position: static;
-    flex-wrap: wrap;
-    padding-top: 4px;
-    padding-bottom: 4px;
-  }
-
-  .links {
-    order: 3;
-    flex-basis: 100%;
-    flex-wrap: wrap; /* 200 % text at 320 px: the links take a second line instead of widening the page */
-    margin: 0;
-    gap: 4px;
-    border-top: 1px solid var(--line);
-  }
-
+/* Tools shrink to icons before the single row runs out of room. */
+@media (max-width: 860px) {
   .lbl,
   .pill kbd {
     position: absolute;
@@ -140,5 +124,24 @@
     width: 44px;
     padding: 0;
     justify-content: center;
+  }
+}
+
+/* Narrow screens: brand and tools on the first row, links on the second. */
+@media (max-width: 640px) {
+  .bar {
+    position: static;
+    flex-wrap: wrap;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  .links {
+    order: 3;
+    flex-basis: 100%;
+    flex-wrap: wrap; /* 200 % text at 320 px: the links take a second line instead of widening the page */
+    margin: 0;
+    gap: 4px;
+    border-top: 1px solid var(--line);
   }
 }

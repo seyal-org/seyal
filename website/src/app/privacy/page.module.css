@@ -1,6 +1,6 @@
 .page {
   padding: clamp(48px, 10vh, 120px) var(--pad);
-  max-width: 62rem;
+  max-width: calc(62rem - 2 * var(--gutter) + 2 * var(--pad));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 32px;
