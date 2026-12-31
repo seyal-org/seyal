@@ -101,11 +101,7 @@ fn hooks_report_why_the_agent_waits_and_events_follow_the_pair() {
         assert_eq!(code, 0, "{kind} {event}: {text}");
     };
 
-    run(
-        "claude",
-        "Notification",
-        json!({"notification_type": "permission_prompt"}),
-    );
+    run("claude", "PermissionRequest", json!({"tool_name": "Bash"}));
     let a = agent(&rt, &pane).unwrap();
     assert_eq!(a["state"], "blocked");
     assert_eq!(a["wait"]["kind"], "approval");
@@ -1236,11 +1232,11 @@ fn a_delegated_child_that_crashed_is_finished_without_a_result() {
 #[test]
 fn a_failed_agent_that_is_still_running_is_ready_for_a_queued_reply() {
     let (rt, _) = start();
-    start_claude(
-        &rt,
-        "api",
-        "printf '> '; while read l; do echo GOT:$l; done",
-    );
+    rt.call(
+        "agent.start",
+        json!({"name":"api", "kind":"claude", "placement":"tab", "argv":["/bin/sh","-c",
+            "printf '%s' \"$1\"; while read l; do echo GOT:$l; done","fixture",common::claude_composer()]}),
+    ).unwrap();
     common::report_as(&rt, json!({"agent": "api", "state": "failed", "wait": {"kind": "error", "detail": "rate limit"}}),
     )
     .unwrap();
@@ -1300,11 +1296,11 @@ fn a_failed_claim_does_not_make_an_agent_that_shows_work_ready() {
 #[test]
 fn a_failed_claim_does_not_make_an_agent_that_shows_a_dialog_ready() {
     let (rt, _) = start();
-    start_claude(
-        &rt,
-        "ask",
-        "printf 'Allow this? (y/n) '; while read l; do echo GOT:$l; done",
-    );
+    rt.call(
+        "agent.start",
+        json!({"name":"ask", "kind":"claude", "placement":"tab", "argv":["/bin/sh","-c",
+            "printf '%s' \"$1\"; while read l; do echo GOT:$l; done","fixture",common::CLAUDE_BASH_APPROVAL]}),
+    ).unwrap();
     common::report_as(
         &rt,
         json!({"agent": "ask", "state": "failed", "wait": {"kind": "error"}}),

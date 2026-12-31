@@ -1,0 +1,56 @@
+{
+  "action": "answer",
+  "outcome": "passed",
+  "recording": {
+    "outcome": "passed",
+    "choices": {
+      "approve": {
+        "outcome": "passed",
+        "reason": "Native one-time key and expected marker effect",
+        "before": {
+          "present": true,
+          "content": "original approve marker\n"
+        },
+        "after": {
+          "present": true,
+          "content": "fixture changed\n"
+        },
+        "native_choice": {
+          "choice": "approve",
+          "keys": [
+            "Enter"
+          ],
+          "rule": "permission-path-access-once",
+          "source": "observed"
+        },
+        "content_unchanged": false,
+        "native_idle": true
+      },
+      "deny": {
+        "outcome": "passed",
+        "reason": "Native one-time key and expected marker effect",
+        "before": {
+          "present": true,
+          "content": "original deny marker\n"
+        },
+        "after": {
+          "present": true,
+          "content": "original deny marker\n"
+        },
+        "native_choice": {
+          "choice": "deny",
+          "keys": [
+            "Escape"
+          ],
+          "rule": "permission-path-access-once",
+          "source": "observed"
+        },
+        "content_unchanged": true,
+        "native_idle": true
+      }
+    },
+    "new_turn_after_escape": "passed",
+    "action": "answer",
+    "seyal_commit": "<hex-1>"
+  }
+}

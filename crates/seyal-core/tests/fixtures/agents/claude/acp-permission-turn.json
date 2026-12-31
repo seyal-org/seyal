@@ -1,0 +1,117 @@
+{
+  "initialize": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "protocolVersion": 1,
+      "agentInfo": {
+        "name": "@agentclientprotocol/claude-agent-acp",
+        "title": "Claude Agent",
+        "version": "0.120.1"
+      }
+    }
+  },
+  "session_new": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "sessionId": "<session>"
+    }
+  },
+  "prompt": {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "method": "session/prompt",
+    "params": {
+      "prompt": [
+        {
+          "text": "runcmd",
+          "type": "text"
+        }
+      ],
+      "sessionId": "<session>"
+    }
+  },
+  "permission": {
+    "jsonrpc": "2.0",
+    "id": 0,
+    "method": "session/request_permission",
+    "params": {
+      "toolCall": {
+        "toolCallId": "<tool-call>",
+        "name": "Bash",
+        "status": "pending",
+        "rawInput": {
+          "command": "echo recorded-run > ran.txt",
+          "description": "Write a marker file"
+        },
+        "title": "echo recorded-run > ran.txt",
+        "kind": "execute",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "Write a marker file"
+            }
+          }
+        ],
+        "locations": [
+          {
+            "path": "<work>/ran.txt"
+          }
+        ]
+      },
+      "options": [
+        {
+          "optionId": "allow-once",
+          "name": "Yes",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "allow-with-updates",
+          "name": "Yes, and allow access to work/ and echo recorded-run * commands",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "reject",
+          "name": "No",
+          "kind": "reject_once"
+        }
+      ],
+      "sessionId": "<session>"
+    }
+  },
+  "selected": {
+    "id": 0,
+    "jsonrpc": "2.0",
+    "result": {
+      "outcome": {
+        "optionId": "allow-once",
+        "outcome": "selected"
+      }
+    }
+  },
+  "tool_update": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "<session>",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "toolCallId": "<tool-call>"
+      }
+    }
+  },
+  "finished": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "stopReason": "end_turn"
+    }
+  },
+  "before": "blocked",
+  "after": "idle",
+  "marker": "ran.txt"
+}

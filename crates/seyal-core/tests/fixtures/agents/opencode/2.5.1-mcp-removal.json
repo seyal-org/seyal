@@ -1,0 +1,11 @@
+{
+  "version": "opencode v2.5.1",
+  "native_global_add": true,
+  "config": "opencode.jsonc",
+  "preview": "preview",
+  "confirm": "removed",
+  "second_confirm": "not_registered",
+  "foreign_entry_kept": true,
+  "sibling_and_comment_preserved": true,
+  "original_config_backed_up": true
+}

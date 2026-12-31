@@ -1,0 +1,34 @@
+{
+  "initialize": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "protocolVersion": 1,
+      "agentInfo": {
+        "name": "amp-acp",
+        "title": "Amp ACP Agent",
+        "version": "0.15.0"
+      }
+    }
+  },
+  "session_new": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "sessionId": "<session>"
+    }
+  },
+  "finished": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "error": {
+      "code": -32603,
+      "message": "Internal error: Amp CLI process exited with code 69: blocked configured CLI execution",
+      "data": {
+        "details": "Amp CLI process exited with code 69: blocked configured CLI execution"
+      }
+    }
+  },
+  "after": "failed",
+  "permission_requests": 0
+}

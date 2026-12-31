@@ -44,6 +44,7 @@ monogram-gm #cf5a93 gemini
 monogram-am #d0a02a amp
 monogram-dr #58a24b droid
 monogram-pi #7d6fc4 pi
+monogram-ag #9d5fbd antigravity agy
 node    #5b9a3c  node npm npx yarn pnpm
 monogram-bn #98714f bun bunx
 monogram-dn #64748b deno

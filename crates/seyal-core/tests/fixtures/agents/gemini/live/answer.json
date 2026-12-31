@@ -1,0 +1,126 @@
+{
+  "action": "answer",
+  "outcome": "passed",
+  "recording": {
+    "action": "answer",
+    "seyal_commit": "<hex-1>",
+    "kind": "gemini",
+    "cli_version": "0.74.1",
+    "outcome": "passed",
+    "approve": {
+      "outcome": "passed",
+      "choice": {
+        "keys": [
+          "Enter"
+        ],
+        "choice": "approve",
+        "rule": "shell-redirection-allow-once",
+        "screen_changed": true
+      },
+      "observed_permission": {
+        "state": "blocked",
+        "lifecycle_state": "blocked",
+        "approval_pending": false,
+        "submission_settled": false,
+        "pane": "p2",
+        "session": "s1",
+        "wait": "approval",
+        "report": {
+          "state": "idle",
+          "via": "pane",
+          "stale": false
+        },
+        "detector": "shell-redirection-allow-once",
+        "generation": 1
+      },
+      "marker_before": "unchanged\n",
+      "marker_after": "changed",
+      "settled": {
+        "state": "idle",
+        "lifecycle_state": "idle",
+        "approval_pending": false,
+        "submission_settled": true,
+        "pane": "p2",
+        "session": "s1",
+        "wait": null,
+        "report": {
+          "state": "idle",
+          "via": "pane",
+          "stale": false
+        },
+        "detector": "composer",
+        "generation": 1
+      }
+    },
+    "deny": {
+      "outcome": "passed",
+      "choice": {
+        "keys": [
+          "Escape"
+        ],
+        "choice": "deny",
+        "rule": "shell-redirection-allow-once",
+        "screen_changed": true
+      },
+      "observed_permission": {
+        "state": "blocked",
+        "lifecycle_state": "blocked",
+        "approval_pending": false,
+        "submission_settled": false,
+        "pane": "p6",
+        "session": "s3",
+        "wait": "approval",
+        "report": {},
+        "detector": "shell-redirection-allow-once",
+        "generation": null
+      },
+      "marker_before": "unchanged\n",
+      "marker_after": "unchanged\n",
+      "settled": {
+        "state": "idle",
+        "lifecycle_state": "idle",
+        "approval_pending": false,
+        "submission_settled": false,
+        "pane": "p6",
+        "session": "s3",
+        "wait": null,
+        "report": {},
+        "detector": "composer",
+        "generation": null
+      }
+    },
+    "after_denial_prompt": {
+      "sent": {
+        "sent": true,
+        "submission": {
+          "generation": 7,
+          "session": "s3"
+        }
+      },
+      "settled": {
+        "state": "idle",
+        "lifecycle_state": "idle",
+        "approval_pending": false,
+        "submission_settled": false,
+        "pane": "p6",
+        "session": "s3",
+        "wait": null,
+        "report": {
+          "state": "idle",
+          "via": "pane",
+          "stale": false
+        },
+        "detector": "composer",
+        "generation": 7
+      }
+    },
+    "after_denial_close": {
+      "close": {
+        "mode": "close",
+        "reason": "closed",
+        "session": "s3"
+      },
+      "confirmed_absent": true
+    }
+  }
+}

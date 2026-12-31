@@ -1,0 +1,1 @@
+{"session_id":"00000000-0000-4000-8000-000000000001","turn_id":"00000000-0000-4000-8000-000000000002","transcript_path":"<home>/.codex/sessions/2026/12/30/rollout-2026-12-30T23-47-01-00000000-0000-4000-8000-000000000001.jsonl","cwd":"<workdir>","hook_event_name":"UserPromptSubmit","model":"stub-model","permission_mode":"default","prompt":"say hi"}

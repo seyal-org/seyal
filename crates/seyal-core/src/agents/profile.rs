@@ -14,8 +14,9 @@ use serde_json::Value;
 use toml::de::{DeTable, DeValue};
 
 use super::manifest::{
-    GENERIC, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks, Manifest, Perm,
-    Rule, ScreenReplyProfile, TranscriptProfile,
+    GENERIC, HookPlugin, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks,
+    Manifest, McpRemoveConfig, NativeHookRelaunch, Perm, Rule, ScreenReplyProfile,
+    TranscriptProfile,
 };
 
 /// The profile engine version this build implements (`engine` in a profile).
@@ -94,15 +95,55 @@ enum N {
 }
 use N::{A, Free, Leaf, T};
 
+const PLAIN_FAILURE_NOTICE: &[(&str, N)] = &[
+    ("last_line", Leaf),
+    ("mode_prefix", Leaf),
+    ("header_prefix", Leaf),
+    ("section_heading", Leaf),
+    ("lookback", Leaf),
+    ("rule", Leaf),
+];
+
 const RULE: &[(&str, N)] = &[
     ("id", Leaf),
     ("state", Leaf),
     ("contains", Leaf),
     ("last_line", Leaf),
+    ("last_line_contains", Leaf),
+    (
+        "footer_count",
+        T(&[
+            ("offset", Leaf),
+            ("menu_footer", Leaf),
+            ("queue_rows", Leaf),
+            ("item_prefix", Leaf),
+            ("prefix", Leaf),
+            ("suffix", Leaf),
+        ]),
+    ),
+    (
+        "background_row",
+        T(&[
+            ("offset", Leaf),
+            ("before", Leaf),
+            ("after", Leaf),
+            ("alternate_after", Leaf),
+            ("text", Leaf),
+        ]),
+    ),
     ("tail", Leaf),
     ("confidence", Leaf),
     ("approve_keys", Leaf),
     ("deny_keys", Leaf),
+    ("selected", Leaf),
+    (
+        "selected_rows",
+        T(&[
+            ("options", Leaf),
+            ("style", Leaf),
+            ("escape_on_other_selection", Leaf),
+        ]),
+    ),
     ("auto", Leaf),
     ("wait", Leaf),
     ("detail", Leaf),
@@ -111,6 +152,7 @@ const PERM: &[(&str, N)] = &[
     ("name", Leaf),
     ("args", Leaf),
     ("weakens", Leaf),
+    ("verified_fallbacks", Leaf),
     ("about", Leaf),
 ];
 const EVENT: &[(&str, N)] = &[("event", Leaf), ("report", Leaf)];
@@ -158,6 +200,12 @@ const TOP: &[(&str, N)] = &[
         "detect",
         T(&[
             ("process_names", Leaf),
+            ("hook_launcher_scripts", Leaf),
+            ("hook_relaunch_env", Leaf),
+            (
+                "hook_native_relaunch",
+                T(&[("parent_arg", Leaf), ("child_args", Leaf)]),
+            ),
             ("identify", Leaf),
             ("drop_rules", Leaf),
             ("wrappers", Leaf),
@@ -171,12 +219,14 @@ const TOP: &[(&str, N)] = &[
         T(&[
             ("command", Leaf),
             ("resume", Leaf),
+            ("private_server_flag", Leaf),
             ("model_args", Leaf),
             ("models", Leaf),
             ("effort_args", Leaf),
             ("efforts", Leaf),
             ("default_permission", Leaf),
             ("hide_presets", Leaf),
+            ("pane_env", Leaf),
             ("permissions", A(PERM)),
         ]),
     ),
@@ -196,10 +246,14 @@ const TOP: &[(&str, N)] = &[
                 "hooks",
                 T(&[
                     ("settings", Leaf),
+                    ("shape", Leaf),
                     ("events", A(EVENT)),
                     ("rules", A(HOOK_RULE)),
                     ("transcript_field", Leaf),
+                    ("session_field", Leaf),
                     ("opt_in_events", Leaf),
+                    ("matcher_events", Leaf),
+                    ("shared_server", T(&[("executable", Leaf), ("argv", Leaf)])),
                     (
                         "correlation",
                         T(&[
@@ -214,6 +268,7 @@ const TOP: &[(&str, N)] = &[
                     ),
                 ]),
             ),
+            ("plugin", T(&[("path", Leaf), ("text", Leaf)])),
             (
                 "legacy",
                 T(&[("mechanism", Leaf), ("events", Leaf), ("remove", Leaf)]),
@@ -232,6 +287,23 @@ const TOP: &[(&str, N)] = &[
             ("placeholders", Leaf),
             ("paste_submit_delay_ms", Leaf),
             (
+                "approval_cancelled",
+                T(&[
+                    ("detail_prefix", Leaf),
+                    ("summary", Leaf),
+                    ("right_border", Leaf),
+                ]),
+            ),
+            ("working_frame", T(&[("footer", Leaf), ("separator", Leaf)])),
+            (
+                "boxed_activity",
+                T(&[
+                    ("mode_prefix", Leaf),
+                    ("interrupt_suffix", Leaf),
+                    ("hint", Leaf),
+                ]),
+            ),
+            (
                 "painted_suggestion",
                 T(&[("border", Leaf), ("plain_foreground", Leaf)]),
             ),
@@ -241,7 +313,37 @@ const TOP: &[(&str, N)] = &[
                     ("column", Leaf),
                     ("footer", Leaf),
                     ("footer_rows", Leaf),
+                    ("footer_rows_max", Leaf),
+                    ("footer_indent", Leaf),
                     ("separators", Leaf),
+                    ("blank", Leaf),
+                    ("footer_gap", Leaf),
+                    ("inverted_hint", Leaf),
+                    ("settle_on_composer", Leaf),
+                    (
+                        "boxed",
+                        T(&[
+                            ("corners", Leaf),
+                            ("side", Leaf),
+                            ("rows", Leaf),
+                            ("markless", Leaf),
+                            ("rail_labels", Leaf),
+                            ("resting_rail_fill", Leaf),
+                            ("faint_hint", Leaf),
+                        ]),
+                    ),
+                ]),
+            ),
+            (
+                "failure",
+                T(&[
+                    ("chrome", Leaf),
+                    ("optional_chrome", Leaf),
+                    ("notice", Leaf),
+                    ("notice_id_prefix", Leaf),
+                    ("plain_before", Leaf),
+                    ("plain_notice", T(PLAIN_FAILURE_NOTICE)),
+                    ("plain_notices", A(PLAIN_FAILURE_NOTICE)),
                 ]),
             ),
             (
@@ -259,13 +361,34 @@ const TOP: &[(&str, N)] = &[
                     ("footer_key", Leaf),
                     ("footer_caption", Leaf),
                     ("footer_right", Leaf),
+                    ("footer_from_rule", Leaf),
                 ]),
             ),
         ]),
     ),
     (
         "mcp",
-        T(&[("register", Leaf), ("list", Leaf), ("remove", Leaf)]),
+        T(&[
+            ("register", Leaf),
+            ("list", Leaf),
+            ("remove", Leaf),
+            (
+                "remove_config",
+                T(&[("directory", Leaf), ("files", Leaf), ("servers", Leaf)]),
+            ),
+            ("manual_remove", Leaf),
+            (
+                "ownership",
+                T(&[
+                    ("source", Leaf),
+                    ("scope_suffix", Leaf),
+                    ("home_override", Leaf),
+                    ("home_directory", Leaf),
+                    ("file", Leaf),
+                    ("servers", Leaf),
+                ]),
+            ),
+        ]),
     ),
     (
         "capabilities",
@@ -281,6 +404,28 @@ const TOP: &[(&str, N)] = &[
         "transcript",
         T(&[
             ("roots", Leaf),
+            ("command", Leaf),
+            ("messages_path", Leaf),
+            ("session_path", Leaf),
+            ("session_file", Leaf),
+            (
+                "outcome",
+                T(&[
+                    ("event", Leaf),
+                    ("anchor_field", Leaf),
+                    ("record", T(&[("path", Leaf), ("equals", Leaf)])),
+                    ("started", T(&[("path", Leaf), ("equals", Leaf)])),
+                    ("hook_event", Leaf),
+                    ("anchor_id", Leaf),
+                    ("anchor_parent", Leaf),
+                    ("answer_id", Leaf),
+                    ("turn_id", Leaf),
+                    ("reason", Leaf),
+                    ("completed", Leaf),
+                    ("failed", Leaf),
+                    ("completed_when", T(&[("path", Leaf), ("equals", Leaf)])),
+                ]),
+            ),
             ("select", T(&[("path", Leaf), ("equals", Leaf)])),
             (
                 "text",
@@ -376,6 +521,11 @@ struct Detect {
     #[serde(default)]
     process_names: Vec<String>,
     #[serde(default)]
+    hook_launcher_scripts: Option<Vec<String>>,
+    #[serde(default)]
+    hook_relaunch_env: Option<String>,
+    hook_native_relaunch: Option<NativeHookRelaunch>,
+    #[serde(default)]
     identify: Vec<String>,
     #[serde(default)]
     drop_rules: Vec<String>,
@@ -397,15 +547,21 @@ struct RuleDoc {
     contains: Vec<String>,
     #[serde(default)]
     last_line: Vec<String>,
+    #[serde(default)]
+    last_line_contains: Vec<String>,
+    footer_count: Option<super::manifest::FooterCount>,
     tail: Option<usize>,
     confidence: Option<String>,
     #[serde(default)]
     approve_keys: Vec<String>,
     #[serde(default)]
     deny_keys: Vec<String>,
+    selected: Option<String>,
+    selected_rows: Option<super::manifest::SelectedRows>,
     #[serde(default)]
     auto: bool,
     wait: Option<super::manifest::HookWait>,
+    background_row: Option<super::manifest::BackgroundRow>,
     detail: Option<String>,
 }
 
@@ -415,6 +571,7 @@ struct Launch {
     command: Vec<String>,
     #[serde(default)]
     resume: Vec<String>,
+    private_server_flag: Option<String>,
     #[serde(default)]
     model_args: Vec<String>,
     #[serde(default)]
@@ -426,6 +583,8 @@ struct Launch {
     default_permission: Option<String>,
     #[serde(default)]
     hide_presets: bool,
+    #[serde(default)]
+    pane_env: Option<Vec<String>>,
     #[serde(default)]
     permissions: Vec<Perm>,
 }
@@ -446,6 +605,7 @@ struct Integration {
     events: Vec<EventDoc>,
     fields: Option<Value>,
     hooks: Option<HookProfile>,
+    plugin: Option<HookPlugin>,
     legacy: Option<LegacyHooks>,
     screen_reply: Option<ScreenReplyProfile>,
 }
@@ -464,6 +624,9 @@ struct Mcp {
     list: Vec<String>,
     /// Absent keeps the built-in form; an empty list removes it.
     remove: Option<Vec<String>>,
+    remove_config: Option<McpRemoveConfig>,
+    ownership: Option<super::manifest::McpOwnership>,
+    manual_remove: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -515,7 +678,11 @@ pub struct ProfileMeta {
 /// when the profile overrides it, like a JSON manifest entry).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Named {
+    pub hook_launcher_scripts: bool,
+    pub hook_relaunch_env: bool,
+    pub hook_native_relaunch: bool,
     pub resume: bool,
+    pub pane_env: bool,
     pub mcp: bool,
     pub mcp_remove: bool,
     pub hooks: bool,
@@ -667,8 +834,13 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         }
     }
     let (mut mcp_add, mut mcp_list, mut mcp_remove) = (vec![], vec![], vec![]);
+    let mcp_manual_remove = mcp.as_ref().and_then(|m| m.manual_remove.clone());
+    let mcp_remove_config = mcp.as_ref().and_then(|m| m.remove_config.clone());
+    let mcp_ownership = mcp.as_ref().and_then(|m| m.ownership.clone());
     let named_mcp = mcp.is_some();
-    let named_remove = mcp.as_ref().is_some_and(|m| m.remove.is_some());
+    let named_remove = mcp
+        .as_ref()
+        .is_some_and(|m| m.remove.is_some() || m.remove_config.is_some());
     if let Some(m) = mcp {
         let program = launch.command.first();
         if !m.register.is_empty() {
@@ -715,11 +887,16 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             state: r.state,
             contains: r.contains,
             last_line: r.last_line,
+            last_line_contains: r.last_line_contains,
+            footer_count: r.footer_count,
             tail: r.tail.unwrap_or(25),
             approve_keys: r.approve_keys,
             deny_keys: r.deny_keys,
+            selected: r.selected,
+            selected_rows: r.selected_rows,
             auto: r.auto,
             wait: r.wait,
+            background_row: r.background_row,
             detail: r.detail,
         })
         .collect();
@@ -760,10 +937,23 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             "events": i.events, "fields": i.fields, "screen_reply": i.screen_reply,
         }));
         hooks = i.hooks;
+        if let Some(plugin) = i.plugin {
+            let Some(h) = hooks.as_mut() else {
+                return Err(invalid(
+                    "integration.plugin",
+                    "needs [integration.hooks] with the events it reports",
+                ));
+            };
+            h.plugin = Some(plugin);
+        }
         legacy = i.legacy;
     }
     let named = Named {
+        hook_launcher_scripts: detect.hook_launcher_scripts.is_some(),
+        hook_relaunch_env: detect.hook_relaunch_env.is_some(),
+        hook_native_relaunch: detect.hook_native_relaunch.is_some(),
         resume: !resume.is_empty(),
+        pane_env: launch.pane_env.is_some(),
         mcp: named_mcp,
         mcp_remove: named_remove,
         hooks: hooks.is_some(),
@@ -773,16 +963,24 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
     };
     let kind = KindManifest {
         process_names: detect.process_names,
+        hook_launcher_scripts: detect.hook_launcher_scripts.unwrap_or_default(),
+        hook_relaunch_env: detect.hook_relaunch_env,
+        hook_native_relaunch: detect.hook_native_relaunch,
         identify: detect.identify,
         rules,
         drop_rules: detect.drop_rules,
         queue,
         command: launch.command,
         resume,
+        private_server_flag: launch.private_server_flag,
         mcp_list,
         mcp_add,
         mcp_remove,
+        mcp_remove_config,
+        mcp_ownership,
+        mcp_manual_remove,
         hide_presets: launch.hide_presets,
+        pane_env: launch.pane_env.unwrap_or_default(),
         order: doc.order,
         models: launch.models,
         efforts: launch.efforts,
@@ -828,20 +1026,9 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
 
 // ------------------------------------------------------------------ the built-in registry
 
-/// The built-in profiles: data files compiled in, one per kind.
-const BUNDLED: &[&str] = &[
-    // `generic` first: its rules are the shared ones.
-    include_str!("profiles/generic.toml"),
-    include_str!("profiles/claude.toml"),
-    include_str!("profiles/codex.toml"),
-    include_str!("profiles/gemini.toml"),
-    include_str!("profiles/opencode.toml"),
-    include_str!("profiles/amp.toml"),
-    include_str!("profiles/pi.toml"),
-    include_str!("profiles/droid.toml"),
-    include_str!("profiles/copilot.toml"),
-    include_str!("profiles/bob.toml"),
-];
+/// The built-in profiles: every `profiles/*.toml`, compiled in by `build.rs` (`generic` first, the
+/// shared one; the rest by file name).
+const BUNDLED: &[&str] = include!(concat!(env!("OUT_DIR"), "/bundled_profiles.rs"));
 
 /// The manifest the bundled profiles make. They are compiled-in data checked by tests, so one
 /// that does not parse is a build defect and stops loudly rather than running without a kind.

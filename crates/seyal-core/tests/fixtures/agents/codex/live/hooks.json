@@ -1,0 +1,18 @@
+{
+  "action": "hooks",
+  "outcome": "passed",
+  "recording": {
+    "outcome": "passed",
+    "reason": "Two live Codex panes changed only their own authenticated hook reports",
+    "two_panes": {
+      "distinct": true,
+      "changed_only_a": true,
+      "changed_only_b": true,
+      "via_pane": true
+    },
+    "authenticator": null,
+    "observed_native_provider_identity": false,
+    "action": "hooks",
+    "seyal_commit": "<hex-1>"
+  }
+}

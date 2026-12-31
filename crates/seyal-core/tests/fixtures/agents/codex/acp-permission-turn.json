@@ -1,0 +1,102 @@
+{
+  "initialize": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "protocolVersion": 1,
+      "agentInfo": {
+        "name": "@agentclientprotocol/codex-acp",
+        "title": "Codex",
+        "version": "2.18.0"
+      }
+    }
+  },
+  "session_new": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "sessionId": "<session>"
+    }
+  },
+  "prompt": {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "method": "session/prompt",
+    "params": {
+      "prompt": [
+        {
+          "text": "escalate",
+          "type": "text"
+        }
+      ],
+      "sessionId": "<session>"
+    }
+  },
+  "permission": {
+    "jsonrpc": "2.0",
+    "id": 0,
+    "method": "session/request_permission",
+    "params": {
+      "sessionId": "<session>",
+      "toolCall": {
+        "toolCallId": "<tool-call>",
+        "title": "echo recorded-run > ran.txt",
+        "rawInput": {
+          "command": "/bin/zsh -lc 'echo recorded-run > ran.txt'",
+          "cwd": "<work>"
+        },
+        "kind": "execute",
+        "status": "pending"
+      },
+      "options": [
+        {
+          "optionId": "allow_once",
+          "name": "Yes, proceed",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "accept_execpolicy_amendment",
+          "name": "Yes, and don't ask again for commands that start with `echo recorded-run > ran.txt`",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "cancel",
+          "name": "No, and tell Codex what to do differently",
+          "kind": "reject_once"
+        }
+      ]
+    }
+  },
+  "selected": {
+    "id": 0,
+    "jsonrpc": "2.0",
+    "result": {
+      "outcome": {
+        "optionId": "allow_once",
+        "outcome": "selected"
+      }
+    }
+  },
+  "tool_update": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "<session>",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "toolCallId": "<tool-call>"
+      }
+    }
+  },
+  "finished": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "stopReason": "end_turn"
+    }
+  },
+  "before": "blocked",
+  "after": "idle",
+  "marker": "ran.txt"
+}

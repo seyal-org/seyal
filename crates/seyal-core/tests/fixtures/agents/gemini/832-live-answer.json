@@ -1,0 +1,160 @@
+[
+  {
+    "cols": 80,
+    "choice": "approve",
+    "result": "no_keys"
+  },
+  {
+    "cols": 80,
+    "choice": "approve",
+    "result": "no_keys"
+  },
+  {
+    "cols": 80,
+    "choice": "approve",
+    "result": "no_keys"
+  },
+  {
+    "cols": 80,
+    "choice": "approve",
+    "rule": "file-change-allow-once",
+    "keys": [
+      "Enter"
+    ]
+  },
+  {
+    "cols": 80,
+    "choice": "deny",
+    "rule": "file-change-allow-once",
+    "keys": [
+      "Escape"
+    ]
+  },
+  {
+    "cols": 80,
+    "choice": "deny",
+    "rule": "file-change-allow-once",
+    "keys": [
+      "Escape"
+    ]
+  },
+  {
+    "cols": 80,
+    "choice": "approve",
+    "rule": "file-change-allow-once",
+    "keys": [
+      "Enter"
+    ]
+  },
+  {
+    "cols": 80,
+    "choice": "approve",
+    "rule": "shell-allow-once",
+    "keys": [
+      "Enter"
+    ]
+  },
+  {
+    "cols": 80,
+    "choice": "approve",
+    "rule": "mcp-tool-allow-once",
+    "keys": [
+      "Enter"
+    ]
+  },
+  {
+    "cols": 80,
+    "choice": "approve",
+    "rule": "web-fetch-allow-once",
+    "keys": [
+      "Enter"
+    ]
+  },
+  {
+    "cols": 80,
+    "one_edit_only": true,
+    "next_edit_asked_again": true,
+    "denial_byte_identical": true,
+    "denied_create_absent": true,
+    "approved_create_exact": true
+  },
+  {
+    "cols": 48,
+    "choice": "approve",
+    "result": "no_keys"
+  },
+  {
+    "cols": 48,
+    "choice": "approve",
+    "result": "no_keys"
+  },
+  {
+    "cols": 48,
+    "choice": "approve",
+    "result": "no_keys"
+  },
+  {
+    "cols": 48,
+    "choice": "approve",
+    "rule": "file-change-allow-once",
+    "keys": [
+      "Enter"
+    ]
+  },
+  {
+    "cols": 48,
+    "choice": "deny",
+    "rule": "file-change-allow-once",
+    "keys": [
+      "Escape"
+    ]
+  },
+  {
+    "cols": 48,
+    "choice": "deny",
+    "rule": "file-change-allow-once",
+    "keys": [
+      "Escape"
+    ]
+  },
+  {
+    "cols": 48,
+    "choice": "approve",
+    "rule": "file-change-allow-once",
+    "keys": [
+      "Enter"
+    ]
+  },
+  {
+    "cols": 48,
+    "choice": "approve",
+    "rule": "shell-allow-once",
+    "keys": [
+      "Enter"
+    ]
+  },
+  {
+    "cols": 48,
+    "choice": "approve",
+    "rule": "mcp-tool-allow-once",
+    "keys": [
+      "Enter"
+    ]
+  },
+  {
+    "cols": 48,
+    "choice": "approve",
+    "rule": "web-fetch-allow-once",
+    "keys": [
+      "Enter"
+    ]
+  },
+  {
+    "cols": 48,
+    "one_edit_only": true,
+    "next_edit_asked_again": true,
+    "denial_byte_identical": true,
+    "denied_create_absent": true,
+    "approved_create_exact": true
+  }
+]

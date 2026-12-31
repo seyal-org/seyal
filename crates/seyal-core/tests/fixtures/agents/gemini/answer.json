@@ -1,0 +1,1 @@
+[{"agent":"gemini","choice":"deny","keys":["Escape"],"rule":"shell-allow-once","screen_changed":true,"source":"observed"},{"agent":"gemini","choice":"approve","keys":["Enter"],"rule":"shell-allow-once","screen_changed":true,"source":"observed"}]

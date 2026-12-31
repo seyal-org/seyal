@@ -1,0 +1,105 @@
+[[record]]
+action = "start"
+cli_version = "1.42.0"
+seyal_commit = "85c8d9c1"
+outcome = "passed"
+evidence = "account-live-no-plan.cells.json"
+origin = "account"
+
+[[record]]
+action = "wait"
+cli_version = "1.42.0"
+seyal_commit = "85c8d9c1"
+outcome = "failed"
+evidence = "account-live-85c8d9c1.md"
+origin = "account"
+
+[[record]]
+action = "wait"
+cli_version = "1.42.0"
+seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
+outcome = "passed"
+evidence = "live/states.json"
+origin = "stub-model"
+limitation = "Signed-in CLI with a local stand-in model. Working, idle, failed and recovery, with and without the hooks. Background, input and done were not part of this run."
+
+[[record]]
+action = "answer"
+cli_version = "1.42.0"
+seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
+outcome = "passed"
+evidence = "live/answer.json"
+origin = "stub-model"
+limitation = "Signed-in CLI with a local stand-in model. One command allowed once, one denied. Both returned to the composer and accepted the next prompt."
+
+[[record]]
+action = "handover"
+cli_version = "1.42.0"
+seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
+outcome = "passed"
+evidence = "live/handover.json"
+origin = "stub-model"
+limitation = "Signed-in CLI with a local stand-in model."
+
+[[record]]
+action = "result"
+cli_version = "1.42.0"
+seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
+outcome = "passed"
+evidence = "live/handover.json"
+origin = "stub-model"
+limitation = "Signed-in CLI with a local stand-in model. The result was claimed by the agent and reached result_ready."
+
+[[record]]
+action = "reply"
+cli_version = "1.42.0"
+seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
+outcome = "passed"
+evidence = "live/reply.json"
+origin = "stub-model"
+limitation = "Signed-in CLI with a local stand-in model."
+
+[[record]]
+action = "transcript"
+cli_version = "1.42.0"
+seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
+outcome = "passed"
+evidence = "live/transcript.json"
+origin = "stub-model"
+limitation = "Signed-in CLI with a local stand-in model. The test service ran with a private home, so its manifest named the session folder explicitly."
+
+[[record]]
+action = "mail"
+cli_version = "1.42.0"
+seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
+outcome = "passed"
+evidence = "live/mail.json"
+origin = "stub-model"
+limitation = "Signed-in CLI with a local stand-in model."
+
+[[record]]
+action = "worktree"
+cli_version = "1.42.0"
+seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
+outcome = "passed"
+evidence = "live/worktree.json"
+origin = "stub-model"
+limitation = "Signed-in CLI with a local stand-in model. The start response still carries the shared-folder warning, which Seyal computes from the source folder; separate checkouts are shown by the first run."
+
+[[record]]
+action = "access"
+cli_version = "1.42.0"
+seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
+outcome = "passed"
+evidence = "live/access.json"
+origin = "stub-model"
+limitation = "Signed-in CLI with a local stand-in model. In a new folder Droid first asks the person to trust it, so the reader's task waits. In a trusted folder it was delivered."
+
+[[record]]
+action = "acp"
+cli_version = "1.42.0"
+seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
+outcome = "passed"
+evidence = "live/acp.json"
+origin = "stub-model"
+limitation = "Signed-in CLI with a local stand-in model."

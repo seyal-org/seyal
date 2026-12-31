@@ -1,0 +1,3 @@
+Isolated native CLI and loopback model, 2026-12-31.
+The native hook supplied the observed provider session and transcript path.
+thread.transcript returned the assistant reply from the provider JSONL.

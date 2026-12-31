@@ -65,6 +65,13 @@ fn a_kind_declared_only_in_data_resolves_and_fails_before_spawning() {
 fn resume_is_never_guessed_or_combined_with_an_explicit_argv() {
     let r = rt();
     load_zeta(&r);
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json":json!({"version":1,"kinds":{
+        "fixture-no-resume":{"command":[GONE]}
+    }}).to_string()}),
+    );
     for (p, want) in [
         // Hostile or malformed ids are not accepted as one argument.
         (
@@ -75,9 +82,9 @@ fn resume_is_never_guessed_or_combined_with_an_explicit_argv() {
             json!({"name": "a", "kind": "zeta", "resume": "a b"}),
             "unsupported",
         ),
-        // A built-in without a resume form never gets one invented.
+        // A declared kind without a resume form never gets one invented.
         (
-            json!({"name": "a", "kind": "pi", "resume": "abc"}),
+            json!({"name": "a", "kind": "fixture-no-resume", "resume": "abc"}),
             "unsupported",
         ),
         (
@@ -113,7 +120,16 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
     assert_eq!(
         kinds,
         [
-            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot", "bob"
+            "claude",
+            "codex",
+            "gemini",
+            "opencode",
+            "amp",
+            "pi",
+            "droid",
+            "copilot",
+            "bob",
+            "antigravity"
         ]
     );
     let resume: Vec<(&str, bool)> = inv["harnesses"]
@@ -128,7 +144,18 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
             .filter(|(_, r)| *r)
             .map(|(k, _)| *k)
             .collect::<Vec<_>>(),
-        ["claude", "codex", "bob"]
+        [
+            "claude",
+            "codex",
+            "gemini",
+            "opencode",
+            "amp",
+            "pi",
+            "droid",
+            "copilot",
+            "bob",
+            "antigravity"
+        ]
     );
     // Every installed or unavailable launch profile appears in the shared preset catalogue.
     let presets = ok(&r, "agent.presets", json!({"verify": false}));
@@ -141,7 +168,16 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
     assert_eq!(
         names,
         [
-            "amp", "bob", "claude", "codex", "copilot", "droid", "gemini", "opencode", "pi"
+            "amp",
+            "antigravity",
+            "bob",
+            "claude",
+            "codex",
+            "copilot",
+            "droid",
+            "gemini",
+            "opencode",
+            "pi"
         ]
     );
 }
@@ -175,7 +211,7 @@ fn installed_launch_only_profiles_start_with_their_own_defaults() {
 
     let r = rt();
     let dir = common::unique_dir("launch-only-programs");
-    let kinds = ["amp", "bob", "copilot", "droid", "gemini", "opencode", "pi"];
+    let kinds = ["amp", "bob", "copilot", "droid", "opencode", "pi"];
     for kind in kinds {
         let program = dir.join(kind);
         std::fs::write(&program, "#!/bin/sh\nexec /bin/cat\n").unwrap();
@@ -503,4 +539,269 @@ fn both_starting_actions_accept_the_worktree_object() {
             "{action}"
         );
     }
+}
+
+#[test]
+fn private_launch_and_permission_compatibility_follow_the_resolved_executable() {
+    use std::fs;
+    let r = rt();
+    let program = common::root().join("capability-cli");
+    let manifest = json!({"version": 1, "kinds": {"capability-cli": {
+        "command": [program], "resume": [program, "resume"],
+        "private_server_flag": "--private",
+        "default_permission": "ask",
+        "permissions": [{
+            "name": "ask", "args": ["--permission-mode", "manual"],
+            "verified_fallbacks": [["--permission-mode", "default"]]
+        }]
+    }}});
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json":manifest.to_string()}),
+    );
+    let install = |options: &str| {
+        let replacement = program.with_extension("new");
+        common::write_program(
+            &replacement,
+            format!(
+                r#"#!/bin/sh
+case "$1" in
+  --version) printf 'stand-in 1.0\n' ;;
+  --help) cat <<'HELP'
+Options for the disposable launch compatibility stand-in:
+{options}
+HELP
+    ;;
+  *) printf 'ARGS:%s\n' "$*"; sleep 10 ;;
+esac
+"#
+            ),
+        );
+        fs::rename(replacement, &program).unwrap();
+    };
+    let read_args = |name: &str, want: &str| {
+        let expected = format!("ARGS:{want}");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        loop {
+            let screen = ok(&r, "agent.read", json!({"agent":name}));
+            if screen["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(&expected))
+            {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "{screen}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    install(
+        "  --private  Use private worker\n  --permission-mode <mode>  Approval mode (choices: manual)",
+    );
+    let presets = ok(&r, "agent.presets", json!({"verify":true}));
+    let preset = presets
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == "capability-cli")
+        .unwrap();
+    assert_eq!(preset["private_server"], true);
+    assert_eq!(preset["permissions"][0]["verified"]["supported"], true);
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"modern","kind":"capability-cli","resume":"session-1"}),
+    );
+    read_args("modern", "--private resume session-1");
+    let result = ok(
+        &r,
+        "agent.start_preset",
+        json!({"name":"modern-perm","kind":"capability-cli"}),
+    );
+    assert_eq!(result["preset"]["argv"][1], "--private");
+    read_args("modern-perm", "--private --permission-mode manual");
+
+    install(
+        "  --private-other  An unrelated option\n  --permission-mode <mode>  Approval mode (choices: default)",
+    );
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"old","kind":"capability-cli","resume":"session-2"}),
+    );
+    read_args("old", "resume session-2");
+    ok(
+        &r,
+        "agent.start_preset",
+        json!({"name":"old-perm","kind":"capability-cli"}),
+    );
+    read_args("old-perm", "--permission-mode default");
+
+    install("  --other  Unknown permission interface");
+    assert_eq!(
+        code(
+            &r,
+            "agent.start_preset",
+            json!({"name":"unknown","kind":"capability-cli"})
+        ),
+        "unsupported_option"
+    );
+}
+
+#[test]
+fn hook_guard_exits_before_needing_a_pane_under_wrapped_shared_ancestry() {
+    let cli = env!("CARGO_BIN_EXE_seyalctl");
+    let run = |marker: &str| {
+        std::process::Command::new("/bin/bash")
+            .args([
+                "-c",
+                r#"/bin/sh -c '"$1" agent hook fake Stop "$2"; exit $?' _ "$1" "$2"; exit $?"#,
+                "_",
+                cli,
+                r#"{"executable":"bash","argv":["app-server","--managed-daemon"]}"#,
+                "app-server",
+                marker,
+            ])
+            .env_remove("SEYAL_PANE")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let shared = run("--managed-daemon");
+    assert!(shared.status.success(), "{shared:?}");
+    assert!(shared.stdout.is_empty() && shared.stderr.is_empty());
+    assert_eq!(run("--managed-daemon-extra").status.code(), Some(2));
+}
+
+#[test]
+fn a_bundled_kind_with_no_default_leaves_its_mode_unset() {
+    use seyal_core::agents::profile;
+
+    let r = rt();
+    let kind = "antigravity";
+    let manifest = profile::bundled();
+    let command = &manifest.kinds[kind].command[0];
+    let work = common::unique_dir("launch-without-mode");
+    common::write_program(
+        &work.join(command),
+        r#"#!/bin/sh
+case "$1" in
+    --help) printf '%s\n' '  --mode  Execution mode (auto, plan)'; exit ;;
+    --version) echo '1.6.6'; exit ;;
+esac
+printf '%s\n' "${*:-no mode}" > argv
+exec sleep 30
+"#,
+    );
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"agents.command_path","value":work}),
+    );
+    let options = ok(&r, "agent.presets", json!({"verify":true}));
+    let entry = options
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == kind)
+        .unwrap();
+    assert!(entry["default_permission"].is_null());
+    assert_eq!(entry["permissions"][0]["name"], "auto");
+    assert_eq!(entry["permissions"][0]["weakens_approvals"], true);
+    assert_eq!(entry["permissions"][1]["name"], "plan");
+    assert_eq!(
+        code(
+            &r,
+            "agent.start_preset",
+            json!({"kind":kind,"permission":"auto","cwd":work})
+        ),
+        "weakens_approvals"
+    );
+    let assert_argv = |path: &std::path::Path, expected: &str| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let actual = std::fs::read_to_string(path).unwrap_or_default();
+            if !actual.is_empty() {
+                assert_eq!(actual.trim_end(), expected);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "missing argv at {}",
+                path.display()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let path = work.join("argv");
+    for (action, mode, confirmation, expected) in [
+        ("agent.start", None, false, "no mode"),
+        ("agent.start_preset", None, false, "no mode"),
+        ("agent.start_preset", Some("plan"), false, "--mode plan"),
+        ("agent.start_preset", Some("auto"), true, "--mode auto"),
+    ] {
+        let mut params = json!({"name":"mode-probe","kind":kind,"cwd":work});
+        if let Some(mode) = mode {
+            params["permission"] = json!(mode);
+        }
+        if confirmation {
+            params["confirm_weaken"] = json!(true);
+        }
+        let started = ok(&r, action, params);
+        if action == "agent.start_preset" && mode.is_none() {
+            assert_eq!(started["preset"]["applied"], json!([]));
+        }
+        assert_argv(&path, expected);
+        ok(
+            &r,
+            "agent.close",
+            json!({"agent":"mode-probe","confirm":true}),
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+    let repo = work.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["commit", "-q", "--allow-empty", "-m", "baseline"][..],
+    ] {
+        let status = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=Test",
+            ])
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    }
+    let fan = ok(
+        &r,
+        "fan.start",
+        json!({
+            "id":"mode-test", "repo":repo, "prompt":"test launch", "max_parallel":2,
+            "attempts":[{"kind":kind},{"kind":kind,"permission":"plan"}]
+        }),
+    );
+    for (attempt, (mode, expected)) in fan["attempts"].as_array().unwrap().iter().zip([
+        (json!([]), "no mode"),
+        (
+            json!([{"permission":"plan","weakens_approvals":false}]),
+            "--mode plan",
+        ),
+    ]) {
+        assert_eq!(attempt["status"], "started", "{attempt}");
+        assert_eq!(attempt["options"], mode, "{attempt}");
+        let path = std::path::Path::new(attempt["worktree"].as_str().unwrap()).join("argv");
+        assert_argv(&path, expected);
+        ok(
+            &r,
+            "agent.close",
+            json!({"agent":attempt["agent"],"confirm":true}),
+        );
+    }
+    common::remove_own(&work).unwrap();
 }

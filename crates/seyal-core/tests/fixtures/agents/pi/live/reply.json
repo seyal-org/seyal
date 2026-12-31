@@ -1,0 +1,30 @@
+{
+  "action": "reply",
+  "outcome": "passed",
+  "recording": {
+    "action": "reply",
+    "outcome": "passed",
+    "seyal_commit": "<hex-1>",
+    "finished_task": "done",
+    "reply": {
+      "availability": "unknown",
+      "generation": 4,
+      "provenance": "retained",
+      "run_id": "<native-id-2>",
+      "source": "result",
+      "task": "t1",
+      "text": "Verified live handover marker",
+      "untrusted": true
+    },
+    "before_settlement": {
+      "availability": "unavailable",
+      "generation": 4,
+      "provenance": "retained",
+      "run_id": "<native-id-2>",
+      "source": null,
+      "task": "t1",
+      "text": null,
+      "untrusted": true
+    }
+  }
+}

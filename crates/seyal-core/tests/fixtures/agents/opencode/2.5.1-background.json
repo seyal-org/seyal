@@ -1,0 +1,19 @@
+{
+  "id": "<id>",
+  "created": 1798652392631,
+  "type": "experimental.job.updated",
+  "data": {
+    "info": {
+      "kind": "shell",
+      "id": "<id>",
+      "sessionID": "<id>",
+      "status": "running",
+      "title": "sleep 20",
+      "time": {
+        "started": 1798652391651
+      },
+      "shellID": "<id>",
+      "command": "sleep 20"
+    }
+  }
+}

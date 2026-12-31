@@ -1,0 +1,24 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› escalate
+
+
+▸ Worked for 6s • 11:45 PM
+
+✔ You approved codex to run echo recorded-run > ran.txt this time
+
+• Done: the tool finished and the stand-in model is replying.
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  stub-model default · ~/work · escalate
+  ← for agents · ? for shortcuts                       ⚠ 1 warning · f2 to view

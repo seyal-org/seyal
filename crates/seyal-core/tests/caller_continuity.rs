@@ -256,13 +256,13 @@ fn no_path_lets_a_caller_past_its_scopes_targets_or_allowlist() {
 /// An agent that shows work until `go` exists, then waits for input and echoes it.
 fn busy_until(rt: &Arc<Runtime>, name: &str, go: &Path) {
     let script = format!(
-        r#"printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> '; while read l; do echo "GOT:$l"; printf '> '; done"#,
+        r#"printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J%s' "$1"; while read l; do echo "GOT:$l"; printf '\0337%s\0338\033[?25l' "$1"; done"#,
         go.display()
     );
     ok(
         rt,
         "agent.start",
-        json!({"name": name, "kind": "claude", "argv": ["sh", "-c", script]}),
+        json!({"name": name, "kind": "claude", "argv": ["sh", "-c", script, "fixture", common::claude_composer()]}),
     );
     until("the agent to work", || {
         ok(rt, "agent.get", json!({"agent": name}))["state"] == "working"
@@ -486,11 +486,11 @@ fn a_first_prompt_is_typed_only_while_the_grant_that_started_the_agent_stands() 
         let log = dir.join(name);
         std::fs::write(&log, "").unwrap();
         let script = format!(
-            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> '; while read l; do echo "GOT:$l" >> '{}'; done"#,
+            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J%s' "$1"; while read l; do echo "GOT:$l" >> '{}'; done"#,
             go.display(),
             log.display()
         );
-        let p = json!({"name": name, "kind": "claude", "argv": ["sh", "-c", script], "prompt": format!("first-{name}")});
+        let p = json!({"name": name, "kind": "claude", "argv": ["sh", "-c", script, "fixture", common::claude_composer()], "prompt": format!("first-{name}")});
         let r = match c {
             Some(c) => as_caller(&rt, c, "agent.start", p).unwrap(),
             None => ok(&rt, "agent.start", p),
@@ -547,11 +547,11 @@ fn work_begun_through_an_approval_ends_with_the_grant_that_asked() {
         let log = dir.join(name);
         std::fs::write(&log, "").unwrap();
         let script = format!(
-            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> '; while read l; do echo "GOT:$l" >> '{}'; done"#,
+            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J%s' "$1"; while read l; do echo "GOT:$l" >> '{}'; done"#,
             go.display(),
             log.display()
         );
-        let p = json!({"name": name, "kind": "claude", "argv": ["sh", "-c", script], "prompt": format!("first-{name}")});
+        let p = json!({"name": name, "kind": "claude", "argv": ["sh", "-c", script, "fixture", common::claude_composer()], "prompt": format!("first-{name}")});
         assert_eq!(run_approved(&rt, c, "agent.start", p)["prompt"], "queued");
     }
     // A message to somebody else's agent stays queued there after the asker's own work is stopped.

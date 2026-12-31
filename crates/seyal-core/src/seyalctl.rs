@@ -472,9 +472,36 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             // event table in `hooks` says what it means for this pane. An event that says nothing
             // about state (most notification types) changes nothing and exits 0.
             let rest: Vec<String> = args.skip(1).collect();
-            let (Some(kind), Some(event), Some(pane)) =
-                (rest.first(), rest.get(1), seyal_client::channel::pane_id())
-            else {
+            let (Some(kind), Some(event)) = (rest.first(), rest.get(1)) else {
+                eprintln!("usage: seyalctl agent hook <kind> <event>  (hook JSON on stdin)");
+                std::process::exit(2);
+            };
+            if crate::hooks::ancestry::suppress(kind, rest.get(2).map(String::as_str)) {
+                use std::io::Read;
+                let _ = std::io::copy(
+                    &mut std::io::stdin().take((1 << 20) + 1),
+                    &mut std::io::sink(),
+                );
+                if let Some(pane) = seyal_client::channel::pane_id()
+                    && let Ok(mut client) = socket.connect_with_timeout(Some(HOOK_DEADLINE))
+                {
+                    let _ = client.set_reply_timeout(Some(HOOK_DEADLINE / 3));
+                    let auth = crate::client::pane_token().is_none_or(|token| {
+                        client
+                            .call("core.auth", serde_json::json!({"token":token}))
+                            .is_ok()
+                    });
+                    if auth {
+                        let _ = client.call(
+                            "pane.report",
+                            serde_json::json!({"pane":pane,
+                            "hook":{"kind":kind,"event":event,"ancestry_suppressed":true}}),
+                        );
+                    }
+                }
+                return Ok(());
+            }
+            let Some(pane) = seyal_client::channel::pane_id() else {
                 eprintln!(
                     "usage: seyalctl agent hook <kind> <event>  (hook JSON on stdin; inside a Seyal pane)"
                 );
@@ -624,7 +651,11 @@ fn remove_registrations(
             None => {
                 let (removal, command) =
                     crate::integrations::unregister_in(manifest, kind, any_install, true);
-                (removal.name().to_string(), command, None)
+                let why = removal.detail().map(str::to_owned).or_else(|| {
+                    (removal == crate::integrations::Removal::NotRemovable)
+                        .then(|| crate::integrations::manual_removal(manifest, kind))
+                });
+                (removal.name().to_string(), command, why)
             }
         };
         failed |= matches!(outcome.as_str(), "failed" | "other_install")
@@ -633,7 +664,6 @@ fn remove_registrations(
             "other_install" => {
                 " (kept: it starts another install; add --any-install to remove it)".to_string()
             }
-            "not_removable" => " (its manifest entry declares no mcp_remove form)".to_string(),
             _ => why.map(|w| format!(" ({w})")).unwrap_or_default(),
         };
         let command = if command.is_empty() {

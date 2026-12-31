@@ -1,0 +1,3 @@
+Claude 2.1.352 manual mode, isolated native CLI with a loopback model.
+Seyal recognized a draft and withheld delivery. Clearing the live input restored idle.
+The handover was delivered to the now-empty composer.

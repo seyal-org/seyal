@@ -291,6 +291,16 @@ fn publish_screen_detection_if_current(
 }
 
 #[derive(Clone)]
+pub(super) struct ScreenObservation {
+    pub(super) state: State,
+    pub(super) rule: Option<String>,
+    pub(super) wait: Option<crate::agent::WaitKind>,
+    pub(super) detail: Option<String>,
+    pub(super) composer: Option<super::state_evidence::ComposerSample>,
+    pub(super) own_idle: Option<crate::agents::manifest::ActiveMarker>,
+}
+
+#[derive(Clone)]
 struct ScreenDetectionEntry {
     occupant: Instant,
     session: String,
@@ -298,10 +308,7 @@ struct ScreenDetectionEntry {
     kind: String,
     manifest_marker: crate::agents::manifest::ActiveMarker,
     screen: std::sync::Weak<seyal_protocol::screen::Screen>,
-    state: State,
-    rule: Option<String>,
-    wait: Option<crate::agent::WaitKind>,
-    detail: Option<String>,
+    observation: ScreenObservation,
 }
 
 impl ScreenDetectionEntry {
@@ -332,12 +339,7 @@ impl Runtime {
         run_id: &str,
         kind: &str,
         screen: &std::sync::Arc<seyal_protocol::screen::Screen>,
-    ) -> (
-        State,
-        Option<String>,
-        Option<crate::agent::WaitKind>,
-        Option<String>,
-    ) {
+    ) -> ScreenObservation {
         let (manifest_marker, cached) = self.x_inner(|inner| {
             let cached = inner
                 .per
@@ -349,7 +351,7 @@ impl Runtime {
         if let Some(cached) = cached.filter(|entry| {
             entry.matches(occupant, session, run_id, kind, &manifest_marker, screen)
         }) {
-            return (cached.state, cached.rule, cached.wait, cached.detail);
+            return cached.observation;
         }
         let (manifest_marker, result) = self.x_inner(|inner| {
             let detection = inner.manifest.active.detect_live(kind, screen);
@@ -357,11 +359,11 @@ impl Runtime {
                 .rule
                 .as_ref()
                 .and_then(|rule| rule.wait)
-                .map(|wait| match wait {
-                    crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
-                    crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
-                });
+                .map(crate::agents::manifest::HookWait::kind);
             let state = detection.observed();
+            let own_idle = state == State::Idle
+                && detection.scope == "kind"
+                && kind != crate::agents::manifest::GENERIC;
             let detail = if state == State::Failed {
                 detection.evidence.first().cloned()
             } else {
@@ -369,7 +371,22 @@ impl Runtime {
             };
             (
                 inner.manifest.active_marker.clone(),
-                (state, detection.rule.map(|rule| rule.id), wait, detail),
+                ScreenObservation {
+                    state,
+                    rule: detection.rule.map(|rule| rule.id),
+                    wait,
+                    detail,
+                    composer: inner
+                        .manifest
+                        .active
+                        .manifest
+                        .settles_on_composer(kind)
+                        .then(|| super::state_evidence::ComposerSample {
+                            manifest: inner.manifest.active_marker.clone(),
+                            block: detection.composer,
+                        }),
+                    own_idle: own_idle.then(|| inner.manifest.active_marker.clone()),
+                },
             )
         });
         let entry = ScreenDetectionEntry {
@@ -379,10 +396,7 @@ impl Runtime {
             kind: kind.to_owned(),
             manifest_marker: manifest_marker.clone(),
             screen: std::sync::Arc::downgrade(screen),
-            state: result.0,
-            rule: result.1.clone(),
-            wait: result.2,
-            detail: result.3.clone(),
+            observation: result.clone(),
         };
         let agents = self.agents.locked();
         if agents.get(name).is_some_and(|agent| {
@@ -657,7 +671,14 @@ impl Runtime {
                                                 + self.settle_window().saturating_sub(quiet),
                                         );
                                     }
+                                    if let Some(composer_deadline) = view.composer_deadline {
+                                        deadline = deadline.min(composer_deadline);
+                                    }
                                     sampled.insert(name.clone(), (sig, st, src, deadline));
+                                }
+                                if let Some(deadline) = view.composer_deadline {
+                                    fallback = fallback
+                                        .min(deadline.saturating_duration_since(Instant::now()));
                                 }
                                 (st, src)
                             }
@@ -744,10 +765,14 @@ mod detection_cache_tests {
             kind: kind.into(),
             manifest_marker: marker.clone(),
             screen: Arc::downgrade(screen),
-            state: State::Idle,
-            rule: Some("prompt".into()),
-            wait: None,
-            detail: None,
+            observation: super::ScreenObservation {
+                state: State::Idle,
+                rule: Some("prompt".into()),
+                wait: None,
+                detail: None,
+                composer: None,
+                own_idle: None,
+            },
         }
     }
 
