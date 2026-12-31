@@ -93,14 +93,14 @@ impl App {
         let drawn = ring.at(now);
         let [x, y, w, h] = drawn;
         let radius = colors.metrics.pane_radius;
-        // The design's focus tokens: a 1.5 pt line at 75% accent, a 14% halo band behind it, and
-        // a soft glow of two fainter bands (a blurred shadow would bleed over the card).
+        // The design's focus tokens: a 1.5 pt line at 75% accent (85% on light
+        // finishes), a 14% halo band behind it, and a soft glow of two fainter bands (a blurred shadow would bleed over the card).
         underlay.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
         for band in focus_halo(drawn, colors) {
             underlay.shape(band);
         }
         let mut line = colors.accent;
-        line[3] = super::tokens::FOCUS_RING_ALPHA;
+        line[3] = super::tokens::focus_ring_alpha(colors.dark);
         underlay.shape(super::gpu::UiShape {
             rect: [x - 0.5, y - 0.5, w + 1.0, h + 1.0],
             border: line,

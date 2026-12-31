@@ -93,7 +93,8 @@ fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() 
 
 /// #667 and #720: what a program asked of its terminal, and the theme, are the same after a live
 /// handoff, because the program does not ask again. Without this a pane turned black, and a
-/// program that owns the mouse got a selection drawn over it by the terminal instead.
+/// program that owns the mouse got a selection drawn over it by the terminal instead. A line that
+/// wrapped is still one line to copy (#720).
 #[test]
 fn live_handoff_keeps_each_panes_colours_and_mouse_reporting() {
     let dir = tmp("modes");
@@ -118,7 +119,8 @@ fn live_handoff_keeps_each_panes_colours_and_mouse_reporting() {
         wait_text(&sock, &s, "READY");
         s
     };
-    let plain = start("echo READY; exec sleep 60");
+    let long = "0123456789".repeat(8);
+    let plain = start(&format!("echo {long}; echo READY; exec sleep 60"));
     let agent = start(
         "stty -icanon -echo; printf '\\033[?1049h\\033[?1002h\\033[?1006h\\033]11;#102030\\033\\\\READY\\r\\n'; exec cat -v",
     );
@@ -136,6 +138,22 @@ fn live_handoff_keeps_each_panes_colours_and_mouse_reporting() {
             row["mouse_reporting"].clone(),
         )
     };
+    let copy_long = |c: &mut Client| {
+        for select in [
+            json!({"Start": {"x": 0, "y": 0, "unit": "Cell"}}),
+            json!({"Extend": {"x": 19, "y": 1}}),
+        ] {
+            c.call(
+                "session.select",
+                json!({"session": plain, "select": select}),
+            )
+            .unwrap();
+        }
+        c.call("session.selection", json!({"session": plain}))
+            .unwrap()
+    };
+    let copied = copy_long(&mut c);
+    assert!(copied.to_string().contains(&long), "{copied}");
     let before = (look(&mut c, &plain), look(&mut c, &agent));
     assert_eq!(before.0.1, false);
     assert_eq!(before.1.1, true);
@@ -150,6 +168,7 @@ fn live_handoff_keeps_each_panes_colours_and_mouse_reporting() {
     wait_for("successor", 20, || Client::connect(&sock).is_ok());
     let mut c = Client::connect(&sock).unwrap();
     assert_eq!((look(&mut c, &plain), look(&mut c, &agent)), before);
+    assert_eq!(copy_long(&mut c), copied);
 
     // A new pane and the adopted one agree, and the report shows it for each of them.
     let fresh = c

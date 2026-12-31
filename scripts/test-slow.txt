@@ -7,6 +7,7 @@ crates/seyal-core/live_ssh          # needs docker/sshd, ~6 s (skips itself with
 crates/seyal-core/packaging         # builds and inspects packages
 crates/seyal-core/terminal_fixtures # long terminal conformance fixtures
 crates/seyal-core/osc_query         # real terminal query round trips, ~5 s
+crates/seyal-core/agent_scale_smoke # measures wakeups and scripted agent turns one after the other, ~70 s
 crates/seyal-core/agents_finish     # long agent lifecycle scenarios, ~10 s
 crates/seyal-term/drop              # starts the app binary per case, ~7 s
 crates/seyal-term/images            # starts the app binary per case, ~5 s

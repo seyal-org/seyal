@@ -11,7 +11,7 @@ pub(crate) fn pressed_key(logical: &WinitKey, base: &WinitKey, state: ModifiersS
     }
 }
 
-/// What an Option key typed on a Mac (option-as-alt is off: the only state): a symbol the layout
+/// What an Option key typed on a Mac with option-as-alt off: a symbol the layout
 /// composes, ASCII or not (German Option+L is "@", Option+5 is "[", Option+Space is a no-break
 /// space). It is typed as it is, never behind ESC. `mac` is false elsewhere, where Alt is Alt and
 /// the text is the key's own (or its shifted) character. The key is the keycap.

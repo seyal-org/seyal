@@ -31,8 +31,7 @@ use crate::{
 
 pub(crate) use composer_watch::ScreenMatch;
 use handoff::ReaderControl;
-
-mod composer_watch;
+use input::PersonDraft;
 use interest::Interest;
 pub(crate) use interest::internal;
 pub use reap::REAP_CHECKS;
@@ -82,7 +81,7 @@ enum Msg {
     Eof,
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
     ChildExited(u32, Option<String>),
-    Key(KeyPress),
+    Key(KeyPress, bool, Option<u64>),
     ApprovalKeys(Vec<KeyPress>, i32),
     Paste(String),
     /// Paste text and submit (send Enter key) as one atomic operation.
@@ -145,7 +144,7 @@ impl Msg {
     fn writes_pty(&self) -> bool {
         matches!(
             self,
-            Self::Key(_)
+            Self::Key(..)
                 | Self::ApprovalKeys(..)
                 | Self::Paste(_)
                 | Self::PasteAndSubmit(..)
@@ -161,7 +160,7 @@ impl Msg {
     fn may_move_viewport(&self) -> bool {
         matches!(
             self,
-            Self::Key(_)
+            Self::Key(..)
                 | Self::ApprovalKeys(..)
                 | Self::PasteAndSubmit(..)
                 | Self::Wheel(_)
@@ -316,7 +315,7 @@ pub struct Session {
     human: Mutex<Option<std::time::Instant>>,
     /// A person typed here and has not sent or cleared it since (seen from their keys). Only a
     /// fallback for a screen the input profile cannot read; the screen decides where it can.
-    person_unsent: std::sync::atomic::AtomicBool,
+    person_draft: Arc<PersonDraft>,
     child: Arc<Ranked<Box<dyn Child + Send + Sync>>>,
     /// Termination is owned once under `child`; ChildKiller may signal a cached PID after wait.
     child_termination_owned: std::sync::atomic::AtomicBool,
@@ -613,6 +612,8 @@ impl Session {
         let state = shared.clone();
         let pty = Arc::new(Ranked::new(rank::SESSION_PTY, "session.pty", spawned.pty));
         let engine_pty = pty.clone();
+        let person_draft = Arc::new(PersonDraft::default());
+        let engine_person_draft = person_draft.clone();
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
         let engine_thread =
@@ -637,6 +638,7 @@ impl Session {
                                             &engine_interest,
                                             &engine_pty,
                                             &engine_input_control,
+                                            &engine_person_draft,
                                         ),
                                         (cols.max(1), rows.max(1), engine_login_shell, shell_pid),
                                     );
@@ -702,7 +704,7 @@ impl Session {
             input_control,
             input_gate: Mutex::new(!defer_io),
             human: Mutex::new(None),
-            person_unsent: std::sync::atomic::AtomicBool::new(false),
+            person_draft,
             child,
             child_termination_owned: std::sync::atomic::AtomicBool::new(false),
             rejected_drop_disarmed: std::sync::atomic::AtomicBool::new(false),
@@ -848,7 +850,14 @@ impl Session {
     }
 
     pub fn key(&self, press: KeyPress) {
-        *self.human.locked() = Some(std::time::Instant::now());
+        self.key_from_client(press, false, false);
+    }
+
+    pub(crate) fn key_from_client(&self, press: KeyPress, option_as_alt: bool, automated: bool) {
+        if automated {
+            self.send(Msg::Key(press, option_as_alt, None));
+            return;
+        }
         // Enter sends the line; Ctrl-C, Ctrl-D and Ctrl-U drop it. Only printable text adds to
         // it: Escape, arrows, Tab, modifiers and deleting leave what was known as it was.
         use crate::engine::api::Key;
@@ -860,18 +869,23 @@ impl Session {
                 || matches!(press.key, Key::Char(c) if !c.is_control()));
         let ends = matches!(press.key, Key::Enter)
             || (press.mods.ctrl && matches!(press.key, Key::Char('c' | 'd' | 'u')));
-        if sets {
-            self.person_unsent
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-        } else if ends {
-            self.person_unsent
-                .store(false, std::sync::atomic::Ordering::Relaxed);
+        // Draft revisions and human input enter the queue in the same order.
+        let mut human = self.human.locked();
+        *human = Some(std::time::Instant::now());
+        if sets || ends {
+            self.person_draft.set(sets);
         }
-        self.send(Msg::Key(press));
+        // Only the engine can tell whether this chord sends Return.
+        let draft_revision = if press.mods.ctrl && press.key == Key::Char('m') {
+            self.person_draft.pending_revision()
+        } else {
+            None
+        };
+        self.send(Msg::Key(press, option_as_alt, draft_revision));
     }
     /// A key from automation: encoded like `key` but not counted as a person typing.
     pub fn key_automated(&self, press: KeyPress) {
-        self.send(Msg::Key(press));
+        self.key_from_client(press, false, true);
     }
     /// Time since a human last typed here; None if never. Automation uses this to avoid
     /// writing into a draft the person is composing.
@@ -881,14 +895,12 @@ impl Session {
 
     /// Whether a person typed here and has not sent or cleared it (their keys, not the screen).
     pub(crate) fn person_unsent(&self) -> bool {
-        self.person_unsent
-            .load(std::sync::atomic::Ordering::Relaxed)
+        self.person_draft.pending_revision().is_some()
     }
 
     /// The screen shows no draft, so what the keys suggested no longer holds.
     pub(crate) fn clear_person_unsent(&self) {
-        self.person_unsent
-            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.person_draft.set(false);
     }
 
     /// OS process ids: the child we started and the foreground process group, where known.
@@ -1015,17 +1027,15 @@ impl Session {
 
     /// Send committed human text while protecting the current draft from automation.
     pub fn type_text(&self, text: String) {
-        *self.human.locked() = Some(std::time::Instant::now());
-        self.person_unsent.store(
-            !text.ends_with(['\r', '\n']),
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let mut human = self.human.locked();
+        *human = Some(std::time::Instant::now());
+        self.person_draft.set(!text.ends_with(['\r', '\n']));
         self.send(Msg::Raw(text.into_bytes()));
     }
     pub fn paste(&self, text: String) {
-        *self.human.locked() = Some(std::time::Instant::now());
-        self.person_unsent
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut human = self.human.locked();
+        *human = Some(std::time::Instant::now());
+        self.person_draft.set(true);
         self.send(Msg::Paste(text));
     }
     /// A paste that comes from automation: does not count as a person typing.
@@ -1081,7 +1091,7 @@ impl Session {
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
         self.try_submit(
-            Msg::Key(key),
+            Msg::Key(key, false, None),
             |generation, _, _| exact_screen(generation, expected_screen),
             false,
         )
@@ -1136,7 +1146,7 @@ impl Session {
         }
         let escape = |press: &KeyPress| press.key == crate::engine::api::Key::Escape;
         let leaves_draft = match &msg {
-            Msg::Key(press) => escape(press),
+            Msg::Key(press, ..) => escape(press),
             Msg::ApprovalKeys(keys, _) => matches!(keys.as_slice(), [press] if escape(press)),
             _ => false,
         };
@@ -1474,6 +1484,7 @@ pub(crate) fn screen_fingerprint(text: &str) -> u64 {
 }
 
 mod colors;
+mod composer_watch;
 mod engine_loop;
 mod handoff;
 mod input;

@@ -1098,7 +1098,10 @@ pub(super) fn layout_dump(app: &App) -> Value {
         // The focus ring round the focused card when a tab shows more than one pane
         // (`App::draw_focus_ring`), from the same constants.
         "focus": {
-            "ring": hex(with_alpha(colors.accent, super::tokens::FOCUS_RING_ALPHA)),
+            "ring": hex(with_alpha(
+                colors.accent,
+                super::tokens::focus_ring_alpha(colors.dark),
+            )),
             "ring_width": super::tokens::FOCUS_RING_WIDTH,
         },
     })

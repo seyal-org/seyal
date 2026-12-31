@@ -32,6 +32,7 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
 | fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; full CI runs the same checks; `scripts/check-ci-coverage.py` fails when `make check` runs a script or flag set CI does not) |
 | tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` plus `scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names` (PR, merge queue and main on Linux; main on macOS every two hours), or `scripts/test.sh hosted` (nightly, weekly and manual), or `make test-full` locally; one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
+| agent scale at 10 agents (PR, merge queue and main on Linux; 100 agents weekly) | `SEYAL_SCALE_AGENTS=10 scripts/test.sh --release --locked -p seyal-core --test agent_scale_smoke -- --include-ignored --skip at_scale --nocapture` ([performance](performance.md#agent-scale-gate-134)) |
 | core with every pack off (weekly and manual, Linux) | `scripts/test-core-only.sh` (needs root or passwordless sudo; as root also `SEYAL_CORE_ONLY_USER=<ordinary user>`) |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
@@ -42,10 +43,16 @@ script, workflow or root files changed. A newer commit cancels the previous run 
 to `main` and merge queue runs are never cancelled.
 
 [macOS CI](../.github/workflows/ci-macos.yml) runs the macOS Arm64 job (workspace unit/binary tests, the workspace-name
-action regression tests, shipped-code lints and the latency-bench tests) on `main` every two hours, because macOS
+action regression tests, live handoff, shipped-code lints, the latency-bench tests and the bundled app) on `main` every two hours, because macOS
 runners are scarce. A commit that already passed is not tested again. A failure opens the issue "macOS tests are
 failing on main" with the commits since the last pass, and the next pass closes it. A run that got no runner is
 `cancelled`: the commit is untested, no issue is opened, and the next run tries again.
+
+`scripts/test-macos-app.py` opens the bundled app on that runner and drives it with real key and pointer events: the Dock
+and Cmd+Tab, the menus, selection, pane colours and live handoff. It takes over the keyboard, pointer and clipboard, so it
+refuses to run anywhere else without `--disposable-mac`. Build the app for it with `make bundle CHANNEL=dev`.
+It also refuses a pre-existing Seyal Dev window and launches a private copy of the bundle. Cleanup signals
+only processes using that copy. Run `python3 -I scripts/test-macos-app.py --self-test` to check ownership without using the desktop.
 
 So a change can reach `main` before any macOS test. Add the `macos` label to a pull request that touches windows,
 rendering, PTYs, the terminal engine or other platform code: it then runs the macOS job on every push, and `ci-gate`

@@ -75,8 +75,11 @@ impl App {
             Key::Delete => ("Delete".into(), None),
             Key::Function(n) => (format!("F{n}"), None),
         };
+        let option_as_alt = self.modifiers.alt_key() && self.option_as_alt_for_current_key();
         // What a Mac's Option composed is typed as it is (never behind ESC, ASCII or not).
-        if let Some(t) = input::composed_option_text(press, cfg!(target_os = "macos")) {
+        if let Some(t) =
+            input::composed_option_text(press, cfg!(target_os = "macos") && !option_as_alt)
+        {
             self.terminal_input("session.type_text", json!({"session":session,"text":t}));
             return;
         }
@@ -88,12 +91,13 @@ impl App {
             self.terminal_input("session.type_text", json!({"session":session,"text":t}));
             return;
         }
-        self.terminal_input(
-            "session.send_key",
-            json!({"session":session,"key":name,"ctrl":self.modifiers.control_key(),"alt":self.modifiers.alt_key(),"shift":self.modifiers.shift_key(),"logo":self.modifiers.super_key(),
-            // With Alt the program is told what the keyboard typed (a Mac's Option composes).
-            "text": if self.modifiers.alt_key() { text } else { None }}),
-        );
+        let mut params = json!({"session":session,"key":name,"ctrl":self.modifiers.control_key(),"alt":self.modifiers.alt_key(),"shift":self.modifiers.shift_key(),"logo":self.modifiers.super_key(),
+            "text": if self.modifiers.alt_key() { text } else { None }});
+        // Only a service with the new enabled setting needs the explicit Alt text treatment.
+        if option_as_alt {
+            params["option_as_alt"] = json!(true);
+        }
+        self.terminal_input("session.send_key", params);
     }
     /// Whether a person's own binding (or the start of one) uses this key; theirs win over defaults.
     pub(super) fn user_binding_claims(&self, key: &WinitKey) -> bool {
