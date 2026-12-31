@@ -183,7 +183,7 @@ fn summary_accessibility_label_carries_the_run_id_once() {
 
 #[test]
 fn accessible_run_controls_activate_and_reject_disabled_and_stale_targets() {
-    use crate::app::accessibility::A11Y_RUN_BACK;
+    use crate::app::accessibility::{A11Y_RUN_BACK, AccessiblePane};
     use crate::app::panels::{RunApproval, RunEvidence, RunView};
     use accesskit::{Action, Role};
 
@@ -201,9 +201,20 @@ fn accessible_run_controls_activate_and_reject_disabled_and_stale_targets() {
         }],
         ..Default::default()
     });
+    let screen = std::sync::Arc::new(crate::app::Screen::default());
+    let panes = ["first", "second"].map(|id| AccessiblePane {
+        id: id.into(),
+        screen: screen.clone(),
+        header: [0.0, 0.0, 120.0, 28.0],
+        pop_out: Some(false),
+        zoomed: false,
+        title: "Shell".into(),
+        tab: "Terminal".into(),
+        process_description: None,
+    });
     let tree = |app: &mut App| {
         let mut ids = std::mem::take(&mut app.accessibility_ids);
-        let tree = app.accessible_tree(&mut ids, &[], &app.geometry());
+        let tree = app.accessible_tree(&mut ids, &panes, &app.geometry());
         app.accessibility_ids = ids;
         tree
     };
@@ -230,6 +241,14 @@ fn accessible_run_controls_activate_and_reject_disabled_and_stale_targets() {
         assert_eq!(ids.len(), tree.nodes.len());
     };
     let summary = tree(&mut app);
+    assert_eq!(
+        summary
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::Pane)
+            .count(),
+        2
+    );
     assert_unique(&summary);
     assert_eq!(find(&summary, "Summary, current view").1, Role::Tab);
     assert!(!find(&summary, "Summary, current view").2);
