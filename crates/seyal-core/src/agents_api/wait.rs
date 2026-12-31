@@ -104,6 +104,26 @@ mod wait_signature_tests {
     }
 
     #[test]
+    fn a_waiter_with_a_different_sample_gets_one_wake_if_the_sweep_state_returns() {
+        let settled = signature(
+            Limits {
+                ttl: Duration::from_secs(30),
+                wait_max: Duration::from_secs(120),
+            },
+            Instant::now(),
+            crate::agents::manifest::ActiveMarker::fresh(),
+        );
+        let mut different = settled.clone();
+        different.report_generation += 1;
+        let mut slot = WaitSweepSlot::default();
+
+        assert!(!slot.unchanged(settled.clone(), 1));
+        slot.seed(&different, 1);
+        assert!(!slot.unchanged(settled.clone(), 2));
+        assert!(slot.unchanged(settled, 3));
+    }
+
+    #[test]
     fn changed_wait_max_invalidates_cached_approval_and_moves_its_expiry() {
         let now = Instant::now();
         let report = Report {
@@ -228,6 +248,7 @@ mod wait_signature_tests {
 struct WaitSweepSlot {
     last: Option<WaitSignature>,
     sweep: u64,
+    wake_disagreeing_waiters: bool,
 }
 
 impl WaitSweepSlot {
@@ -237,13 +258,18 @@ impl WaitSweepSlot {
         if self.last.is_none() || self.sweep + 1 < current {
             self.last = Some(sampled.clone());
             self.sweep = current;
+        } else if self.last.as_ref() != Some(sampled) {
+            // The target may return to the previous signature before the next sweep.
+            // Wake the new waiter once even if the sweep then sees that previous value.
+            self.wake_disagreeing_waiters = true;
         }
     }
 
     /// Records what sweep `current` saw. True when it is what the previous sweep, or a wait since,
     /// saw too.
     fn unchanged(&mut self, seen: WaitSignature, current: u64) -> bool {
-        let same = self.sweep + 1 >= current && self.last.as_ref() == Some(&seen);
+        let wake = std::mem::take(&mut self.wake_disagreeing_waiters);
+        let same = !wake && self.sweep + 1 >= current && self.last.as_ref() == Some(&seen);
         self.last = Some(seen);
         self.sweep = current;
         same
