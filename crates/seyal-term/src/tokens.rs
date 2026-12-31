@@ -244,6 +244,12 @@ pub(crate) fn hover(dark: bool) -> UiColor {
     }
 }
 
+/// The wash over diff lines being selected: the accent, translucent, so the added and removed
+/// washes under it still show.
+pub(crate) fn line_select(accent: UiColor, dark: bool) -> UiColor {
+    [accent[0], accent[1], accent[2], if dark { 56 } else { 44 }]
+}
+
 /// The sidebar row hover wash: the mockup's 4% black on light finishes and 4.5% white on dark
 /// ones, drawn over the sidebar's own tint, which reads about 2.5 times stronger than
 /// [`hover`] there.

@@ -16,6 +16,10 @@ use crate::app::{kit, tokens};
 #[path = "agent_changes.rs"]
 pub(super) mod agent_changes;
 use agent_changes::draw_agent_changes;
+#[path = "right/changes_draw.rs"]
+mod changes_draw;
+#[path = "right/review_draw.rs"]
+mod review_draw;
 #[path = "right/run_evidence.rs"]
 mod run_evidence;
 
@@ -34,7 +38,7 @@ const SEG_PAD: f32 = 2.0;
 const CARD_RADIUS: f32 = 14.0;
 const DIFF_RADIUS: f32 = 10.0;
 /// The diff box's path row.
-const DIFF_HEAD: f32 = 28.0;
+pub(crate) const DIFF_HEAD: f32 = 28.0;
 const FILE_TILE: f32 = crate::app::icon_metrics::TILE_FILE;
 const ACT_TILE: f32 = crate::app::icon_metrics::TILE_COMPACT;
 /// Rows of one Activity group the panel keeps; the rest are not listed.
@@ -64,6 +68,14 @@ pub(in crate::app) struct RightLayout {
     pub list: Rect,
     /// Where the diff of the selected file goes (empty outside Changes).
     pub body: Rect,
+    /// The review footer strip; empty unless there are comments.
+    pub footer: Rect,
+    /// All changes | New since I sent; empty until something was sent.
+    pub since: Rect,
+    /// The part of `body` above its rows.
+    pub head: f32,
+    /// Where the card's content ends.
+    pub list_bottom: f32,
 }
 
 impl RightLayout {
@@ -72,7 +84,7 @@ impl RightLayout {
     }
 
     pub(crate) fn diff_rows(&self) -> usize {
-        ((self.body[3] - DIFF_HEAD - 8.0) / DIFF_LINE)
+        ((self.body[3] - self.head - 8.0) / DIFF_LINE)
             .floor()
             .max(0.0) as usize
     }
@@ -115,6 +127,10 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
             title: empty(top),
             list: [x + PAD, top + PAD, inner, (bottom - top - PAD).max(0.0)],
             body: empty(bottom),
+            footer: empty(bottom),
+            since: [0.0; 4],
+            head: DIFF_HEAD,
+            list_bottom: bottom,
         };
     }
     let title = [x + PAD, top + 4.0, inner, kit::GROUP_HEIGHT];
@@ -146,6 +162,10 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
         title,
         list: [x + PAD, area_top, inner, list_h],
         body,
+        footer: empty(bottom),
+        since: [0.0; 4],
+        head: DIFF_HEAD,
+        list_bottom: bottom,
     }
 }
 
@@ -169,6 +189,8 @@ pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayo
         layout.list[1] += reserve;
         layout.list[3] = (layout.list[3] - reserve).max(0.0);
     }
+    super::changes_split::arrange(&mut layout, state);
+    super::review::reserve(&mut layout, rect, state);
     layout
 }
 
@@ -640,6 +662,7 @@ fn text(scene: &mut UiScene, rect: Rect, text: &str, size: f32, color: UiColor, 
             medium: style.medium,
             weight: style.semibold,
             align_right: style.right,
+            align_center: style.center,
             ellipsize_middle: style.middle,
             ellipsize_start: style.start,
             mono: style.mono,
@@ -657,6 +680,7 @@ struct TextStyle {
     start: bool,
     /// The terminal's font (code and diff lines).
     mono: bool,
+    center: bool,
 }
 
 fn t2(colors: ChromeColors) -> UiColor {
@@ -745,6 +769,26 @@ pub(in crate::app) fn draw_right(
         && (run.view != RunView::Changes || !run.git_loaded)
     {
         run_evidence::draw(scene, &layout, state, run, pointer, colors);
+        return;
+    }
+    review_draw::footer(scene, &layout, state, pointer, colors);
+    if let Some(sheet) = state.review.sheet.as_ref().filter(|_| state.review_here()) {
+        // Drawn last, above the list or the diff.
+        let bottom = if layout.footer[3] > 0.0 {
+            layout.footer[1] - 6.0
+        } else {
+            rect[1] + rect[3] - 8.0
+        };
+        let parts = super::review::sheet::parts(
+            sheet,
+            rect[0] + 6.0,
+            rect[2] - 12.0,
+            super::review::sheet::At::Above(bottom),
+            (rect[1] + 4.0, rect[1] + rect[3] - 4.0),
+        );
+        draw_changes(scene, &layout, state, pointer, colors);
+        scene.start_overlay();
+        super::review::sheet::draw(scene, sheet, &parts, &state.review.preedit, pointer, colors);
         return;
     }
     match state.content_mode() {
@@ -870,6 +914,7 @@ fn draw_changes(
         return;
     }
     let changes = &state.changes;
+    let since = review_draw::since(scene, layout, state, colors);
     if let Some(error) = &changes.error {
         empty(scene, layout, "Changes unavailable", error, colors);
         return;
@@ -882,6 +927,16 @@ fn draw_changes(
             "The focused pane is not in a git repository.",
             colors,
         );
+        return;
+    }
+    if state.split_changes() {
+        if state.shown_file().is_none() {
+            changes_draw::list(scene, layout, state, pointer, colors);
+            review_draw::list(scene, layout, state, pointer, colors);
+        } else if !review_draw::list(scene, layout, state, pointer, colors) {
+            changes_draw::head(scene, layout, state, pointer, colors);
+            changes_draw::diff(scene, layout, state, pointer, colors);
+        }
         return;
     }
     let run_note = state.run_evidence.as_ref().map(|run| {
@@ -933,25 +988,35 @@ fn draw_changes(
         [
             layout.title[0] - 4.0,
             layout.title[1],
-            layout.title[2] + 8.0,
+            layout.title[2] + 8.0 - since,
             layout.title[3],
         ],
         &folder_name(&changes.repo),
         Some(changes.files.len()),
-        branch,
+        branch.filter(|_| since == 0.0),
         kit::HeaderStyle::Group,
         colors,
     );
     if changes.files.is_empty() {
+        if review_draw::list(scene, layout, state, pointer, colors) {
+            return;
+        }
         let (title, detail) = if state.loading.is_some() {
             ("Reading changes", "Looking at the repository.")
+        } else if state.review.show_since {
+            (
+                "Nothing changed since you sent",
+                "Choose All changes to see every change.",
+            )
         } else {
             ("No changes", "Everything here matches the last commit.")
         };
         empty(scene, layout, title, detail, colors);
         return;
     }
-    let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
+    // A comment mode has its own ring; the file list gives up its one.
+    let keyed =
+        state.focus == Some(PanelFocus::Right) && state.keyboard_focus && !state.review_moded();
     let visible = layout.list_rows();
     let shown = changes.files.len().saturating_sub(state.first).min(visible);
     let mut ring = None;
@@ -995,118 +1060,8 @@ fn draw_changes(
         colors.surface,
         colors,
     );
-    draw_diff(scene, layout, state, colors);
-}
-
-fn draw_diff(scene: &mut UiScene, layout: &RightLayout, state: &PanelsState, colors: ChromeColors) {
-    let body = layout.body;
-    if body[3] < DIFF_HEAD + DIFF_LINE {
-        return;
-    }
-    let Some(file) = state.selected_file() else {
-        return;
-    };
-    let lines = diff_lines(&state.changes.diff, &file.path);
-    // The tray fits its content: the path row, the lines it shows and a little padding below,
-    // never taller than the room under the list.
-    let rows = layout.diff_rows();
-    let shown = lines.len().saturating_sub(state.diff_first).min(rows);
-    let cut = state.changes.truncated && state.diff_first + rows >= lines.len();
-    let wanted = DIFF_HEAD + (shown.max(1) + usize::from(cut)) as f32 * DIFF_LINE + 8.0;
-    let tray = [body[0], body[1], body[2], wanted.min(body[3])];
-    scene.shape(UiShape {
-        rect: tray,
-        fill: tokens::tray(colors.dark),
-        border_width: Some(0.0),
-        radii: [DIFF_RADIUS; 4],
-        ..UiShape::default()
-    });
-    // The path on the left, the Enter cap on the right.
-    let cap = "\u{23ce} open in pane";
-    let cap_w = kit::keycap_width(cap);
-    kit::keycap(
-        scene,
-        body[0] + body[2] - 8.0 - cap_w,
-        body[1] + DIFF_HEAD * 0.5 + 2.0,
-        cap,
-        kit::CapSurface::Plain,
-        colors,
-    );
-    text(
-        scene,
-        [
-            body[0] + 10.0,
-            body[1] + 4.0,
-            (body[2] - 28.0 - cap_w).max(0.0),
-            DIFF_HEAD - 4.0,
-        ],
-        &file.path,
-        11.5,
-        t2(colors),
-        TextStyle {
-            medium: true,
-            start: true,
-            ..TextStyle::default()
-        },
-    );
-    if lines.is_empty() {
-        text(
-            scene,
-            [
-                body[0] + 10.0,
-                body[1] + DIFF_HEAD,
-                body[2] - 20.0,
-                DIFF_LINE,
-            ],
-            "No text diff for this file",
-            11.5,
-            t3(colors),
-            TextStyle::default(),
-        );
-        return;
-    }
-    for (i, (kind, line)) in lines.iter().skip(state.diff_first).take(rows).enumerate() {
-        let r = [
-            body[0],
-            body[1] + DIFF_HEAD + i as f32 * DIFF_LINE,
-            body[2],
-            DIFF_LINE,
-        ];
-        let fill = diff_fill(*kind);
-        if fill[3] > 0 {
-            scene.shape(UiShape {
-                rect: r,
-                fill,
-                border_width: Some(0.0),
-                ..UiShape::default()
-            });
-        }
-        text(
-            scene,
-            [r[0] + 10.0, r[1], r[2] - 20.0, r[3]],
-            line,
-            11.5,
-            diff_text(*kind, colors),
-            TextStyle {
-                mono: true,
-                ..TextStyle::default()
-            },
-        );
-    }
-    if cut {
-        text(
-            scene,
-            [
-                body[0] + 10.0,
-                tray[1] + DIFF_HEAD + shown as f32 * DIFF_LINE + 1.0,
-                body[2] - 20.0,
-                16.0,
-            ],
-            "Diff cut short",
-            11.0,
-            t3(colors),
-            TextStyle::default(),
-        );
+    if !review_draw::list(scene, layout, state, pointer, colors) {
+        changes_draw::diff(scene, layout, state, pointer, colors);
     }
 }
 
@@ -1255,8 +1210,13 @@ fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
     ([base[0], base[1], base[2], 40], colors.status_ink(status))
 }
 
+/// The width of the chip [`chip`] draws for `label`.
+pub(in crate::app) fn chip_width(label: &str) -> f32 {
+    7.0 + 6.0 + 5.0 + kit::text_width_w(label, 10.5, kit::Weight::Semibold) + 7.0
+}
+
 /// Draws the chip right-aligned at `right` on the row's first line; returns its width.
-fn chip(
+pub(in crate::app) fn chip(
     scene: &mut UiScene,
     right: f32,
     mid_y: f32,
@@ -1265,7 +1225,7 @@ fn chip(
     colors: ChromeColors,
 ) -> f32 {
     let (wash, ink) = chip_colors(tone, colors);
-    let width = 7.0 + 6.0 + 5.0 + kit::text_width_w(label, 10.5, kit::Weight::Semibold) + 7.0;
+    let width = chip_width(label);
     let rect = [right - width, mid_y - 9.0, width, 18.0];
     scene.shape(UiShape {
         rect,

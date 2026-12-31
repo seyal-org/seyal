@@ -78,6 +78,10 @@ impl App {
             event_seq: 0,
             selecting: None,
             selection_to_finish: None,
+            composer_pointer: Default::default(),
+            composer_drafts: Vec::new(),
+            composer_aside: None,
+            send_messages: Vec::new(),
             mouse_drag: None,
             pane_drag: None,
             last_row_click: None,
@@ -214,6 +218,7 @@ impl App {
             portable_keys: Default::default(),
             #[cfg(test)]
             fake_clipboard: None,
+            form_pointer: Default::default(),
             prep_seq: 0,
             prep_tx,
             prep_rx,
