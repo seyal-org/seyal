@@ -541,7 +541,7 @@ fn agent_rows_have_an_accessible_state_without_a_trailing_icon() {
             );
             let title = scene
                 .texts()
-                .iter()
+                .into_iter()
                 .find(|text| text.rect[1] == y + 6.0)
                 .expect("the agent title is shown");
             assert_eq!(title.rect[0] + title.rect[2], x + w - 8.0);
