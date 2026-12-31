@@ -335,7 +335,16 @@ impl App {
     }
 
     fn begin_update_check(&mut self, automatic: bool) {
-        let source = self.update_source();
+        let Some(source) = self.update_source() else {
+            // Not knowing the configured source, do not ask another one.
+            if !automatic {
+                self.failed(
+                    "Couldn\u{2019}t check for updates",
+                    "The service is busy. Try again in a moment",
+                );
+            }
+            return;
+        };
         let Some(proxy) = self.proxy.clone() else {
             let value = reply(check(&Http, &source, Version::running()), automatic);
             self.after_action(ACTION, &value);
@@ -358,13 +367,16 @@ impl App {
         }
     }
 
-    /// `update.release_source`, or the documented default.
-    fn update_source(&self) -> String {
-        self.call("settings.get", json!({"key": "update.release_source"}))["value"]
-            .as_str()
-            .filter(|source| !source.is_empty())
-            .unwrap_or(DEFAULT_SOURCE)
-            .to_owned()
+    /// `update.release_source`, or the documented default; `None` if it could not be read.
+    fn update_source(&self) -> Option<String> {
+        let reply = self.read_answer("settings.get", json!({"key": "update.release_source"}))?;
+        Some(
+            reply["value"]
+                .as_str()
+                .filter(|source| !source.is_empty())
+                .unwrap_or(DEFAULT_SOURCE)
+                .to_owned(),
+        )
     }
 
     /// Shows a finished check: a newer release stays on the banner line, anything else is a toast.

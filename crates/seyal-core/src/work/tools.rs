@@ -499,6 +499,21 @@ fn clean_text(s: &str, max: usize) -> String {
     )
 }
 
+/// A tool's parsed result with `mask` applied to its strings, one by one, and everything else,
+/// JSON types included, as it was.
+fn mask_result(v: &Value, mask: &dyn Fn(&str) -> String) -> Value {
+    match v {
+        Value::String(s) => Value::String(mask(s)),
+        Value::Array(a) => Value::Array(a.iter().map(|x| mask_result(x, mask)).collect()),
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, x)| (mask(k), mask_result(x, mask)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 fn call_tool(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     let name = str_arg(p, "name")?;
     let t = get(rt, name)?;
@@ -537,7 +552,7 @@ fn call_tool(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         }
     };
     let result = if t.kind == "mcp" {
-        mcp_call(&t, p, &args)
+        mcp_call(&t, p, &args, &literals)
     } else {
         let argv = build_argv(&t, &args)?;
         run_cli(&t, &argv).map(|r| {
@@ -546,11 +561,13 @@ fn call_tool(rt: &Arc<Runtime>, p: &Value) -> CallResult {
                 .map(|x| x.map_err(|e| e.to_string()));
             json!({"exit": r.code, "ok": r.code == Some(0) && !r.timed_out, "timed_out": r.timed_out, "elapsed_ms": r.elapsed_ms,
                 "stdout": scrub(&r.stdout), "stderr": scrub(&r.stderr),
-                "parsed": parsed.as_ref().and_then(|x| x.as_ref().ok()),
-                "parse_error": parsed.and_then(|x| x.err()),
+                "parsed": parsed.as_ref().and_then(|x| x.as_ref().ok()).map(|v| mask_result(v, &|s| crate::redact::scrub(s, &literals))),
+                "parse_error": parsed.and_then(|x| x.err()).map(|e| scrub(&e)),
                 "output_declared": t.output})
         })
     };
+    // Never let a secret reach a receipt note or the caller through an error message.
+    let result = result.map_err(|e| err(&e.code, scrub(&e.message)));
     match &result {
         Ok(v) if v["timed_out"] == true => done(
             "unknown",
@@ -563,6 +580,10 @@ fn call_tool(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             v["exit"].as_i64().map(|x| x as i32),
             v["error"].as_str(),
         ),
+        // A write whose `tools/call` was sent but whose reply timed out or whose transport dropped
+        // may have taken effect: record it as an uncertain transport error, not a safe-to-retry
+        // failure (see `mcp_call`).
+        Err(e) if e.message.ends_with(SENT) => done("transport_error", None, Some(&e.message)),
         Err(e) => done("failed", None, Some(&e.message)),
     }
     let mut v = result?;
@@ -741,7 +762,10 @@ fn check_schema(schema: &Value, args: &Value) -> Result<(), crate::proto::ErrorB
     Ok(())
 }
 
-fn mcp_call(t: &Tool, p: &Value, args: &Value) -> CallResult {
+/// Ends the message of a write that failed after it was sent.
+const SENT: &str = " (the request was sent, so its effect is not known)";
+
+fn mcp_call(t: &Tool, p: &Value, args: &Value, literals: &[String]) -> CallResult {
     let tool = str_arg(p, "tool")?;
     if !t.allow.iter().any(|a| a == tool) {
         return Err(err(
@@ -765,7 +789,20 @@ fn mcp_call(t: &Tool, p: &Value, args: &Value) -> CallResult {
         .map(|x| x["inputSchema"].clone())
         .ok_or_else(|| err("not_found", format!("the server does not offer {tool}")))?;
     check_schema(&schema, args)?;
-    let r = c.request("tools/call", json!({"name": tool, "arguments": args}))?;
+    // Everything above happens before the call is sent, so a timeout or dropped transport there is
+    // a plain failure. Once a writing tool's `tools/call` has gone out, a timeout or transport
+    // loss leaves the effect unknown (the server may have applied the write): tag it so the
+    // caller records an uncertain outcome rather than a safe-to-retry failure. A tool declared
+    // `read` changes nothing, so its failure keeps its own code.
+    let r = c
+        .request("tools/call", json!({"name": tool, "arguments": args}))
+        .map_err(|e| {
+            if t.effect == "write" && matches!(e.code.as_str(), "timeout" | "transport_error") {
+                err(&e.code, format!("tools/call {tool}: {}{SENT}", e.message))
+            } else {
+                e
+            }
+        })?;
     let text: String = r["content"]
         .as_array()
         .into_iter()
@@ -774,13 +811,15 @@ fn mcp_call(t: &Tool, p: &Value, args: &Value) -> CallResult {
         .collect::<Vec<_>>()
         .join("\n");
     let is_error = r["isError"] == true;
+    // MCP output is untrusted and may echo a configured secret: those are masked in the text and in
+    // the parsed value.
     let parsed = (t.output == "json").then(|| serde_json::from_str::<Value>(text.trim()));
     Ok(
         json!({"ok": !is_error, "is_error": is_error, "timed_out": false, "elapsed_ms": started.elapsed().as_millis() as u64,
-        "stdout": clean_text(&text, OUT_CAP), "stderr": "",
+        "stdout": crate::redact::mask(&clean_text(&text, OUT_CAP), literals), "stderr": "",
         "non_text_content": r["content"].as_array().into_iter().flatten().filter(|x| x["type"] != "text").count(),
-        "parsed": parsed.as_ref().and_then(|x| x.as_ref().ok()),
-        "parse_error": parsed.and_then(|x| x.err().map(|e| e.to_string())),
+        "parsed": parsed.as_ref().and_then(|x| x.as_ref().ok()).map(|v| mask_result(v, &|s| crate::redact::mask(s, literals))),
+        "parse_error": parsed.and_then(|x| x.err().map(|e| crate::redact::mask(&e.to_string(), literals))),
         "protocol": init["protocolVersion"], "output_declared": t.output}),
     )
 }
@@ -848,5 +887,23 @@ mod group_tests {
         };
         let argv = build_argv(&t, &json!({"a": "{b}", "b": "--evil"})).unwrap();
         assert_eq!(argv, ["tool", "--a={b}", "--evil"]);
+    }
+}
+
+#[cfg(test)]
+mod mask_tests {
+    use super::*;
+
+    #[test]
+    fn only_configured_patterns_are_masked_in_a_result() {
+        let lit = vec!["opensesame".to_string()];
+        let v = json!({"token_type": "Bearer", "next_page_token": "abc", "tokens": 7,
+            "secret_name": "db-prod", "note": "say opensesame", "list": ["OpenSesame", null]});
+        let out = mask_result(&v, &|s| crate::redact::scrub(s, &lit));
+        assert_eq!(out["note"], "say [redacted]");
+        assert_eq!(out["list"], json!(["[redacted]", null]));
+        for key in ["token_type", "next_page_token", "tokens", "secret_name"] {
+            assert_eq!(out[key], v[key], "{key}");
+        }
     }
 }

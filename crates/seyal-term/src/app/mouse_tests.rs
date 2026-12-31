@@ -21,9 +21,6 @@ macro_rules! ck {
     }};
 }
 
-#[path = "mouse_tests/reporting.rs"]
-mod reporting;
-
 fn move_to(app: &mut App, point: Point) {
     app.cursor_moved(PhysicalPosition::new(
         f64::from(point[0] * app.scale),
@@ -1469,3 +1466,6 @@ mod copy_on_release;
 
 #[path = "mouse_tests/selection_ownership.rs"]
 mod selection_ownership;
+
+#[path = "mouse_tests/reporting.rs"]
+mod reporting;

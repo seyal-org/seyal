@@ -574,10 +574,10 @@ impl App {
             sheet.query = q.to_owned();
         }
         self.settings_sheet = Some(sheet);
-        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        // Keep the current list on a busy read rather than show an empty keybindings page (#420).
+        if let Some(bindings) = self.read_bindings() {
+            self.key_bindings = bindings;
+        }
         self.settings_page_data();
         self.settings_homes_data(false);
         self.settings_theme_override();
@@ -685,8 +685,12 @@ impl App {
         let scheme = homes::current_scheme(&self.last_layout, &self.tab);
         if let Some(sheet) = &mut self.settings_sheet {
             sheet.bindings = bindings;
-            sheet.integrations = raw.integrations;
-            sheet.key_problems = raw.key_problems;
+            if let Some(integrations) = raw.integrations {
+                sheet.integrations = integrations;
+            }
+            if let Some(problems) = raw.key_problems {
+                sheet.key_problems = problems;
+            }
             sheet.homes.preset = preset;
             sheet.homes.scheme = scheme;
             sheet.page_loading = false;
@@ -744,11 +748,24 @@ impl App {
         self.settings_search();
     }
 
+    /// What an open sheet says beside its rows.
+    pub(in crate::app) fn settings_sheet_notes(&mut self) {
+        if self.settings_sheet.is_some() {
+            self.settings_theme_override();
+            self.settings_pack_status();
+            self.force_dirty = true;
+        }
+    }
+
     /// Asks Core whether the terminal colours follow the theme, and if not, why (in words that
     /// name the setting, so a person can find it in the file).
     fn settings_theme_override(&mut self) {
         let appearance = if self.os_dark { "dark" } else { "light" };
-        let resolved = self.call("theme.resolve", json!({"appearance": appearance}));
+        let Some(resolved) = self.read_answer("theme.resolve", json!({"appearance": appearance}))
+        else {
+            self.reread_failed(crate::app::reread::what::SHEET);
+            return;
+        };
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
@@ -1200,8 +1217,8 @@ fn program_problem(key: &str, text: &str) -> Option<String> {
 /// What the worker reads for the Shortcuts and Agents pages.
 pub(super) struct RawPageData {
     titles: std::collections::HashMap<String, String>,
-    integrations: Vec<Integration>,
-    key_problems: Vec<String>,
+    integrations: Option<Vec<Integration>>,
+    key_problems: Option<Vec<String>>,
 }
 
 /// The two reads behind those pages, through whatever calls the service.
@@ -1224,28 +1241,30 @@ pub(super) fn fetch_page_data(
                 .collect()
         })
         .unwrap_or_default();
-    let integrations: Vec<Integration> = call("integration.inventory", json!({}))
+    let integrations = call("integration.inventory", json!({}))
         .ok()
         .and_then(|v| v["harnesses"].as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|h| {
-            Some(Integration {
-                kind: h["kind"].as_str()?.to_owned(),
-                installed: h["installed"] == true,
-                path: h["path"].as_str().unwrap_or("").to_owned(),
-                resume: h["resume"] == true,
-                hook_snippet: h["hook_snippet"] == true,
-            })
-        })
-        .collect();
+        .map(|list| {
+            list.iter()
+                .filter_map(|h| {
+                    Some(Integration {
+                        kind: h["kind"].as_str()?.to_owned(),
+                        installed: h["installed"] == true,
+                        path: h["path"].as_str().unwrap_or("").to_owned(),
+                        resume: h["resume"] == true,
+                        hook_snippet: h["hook_snippet"] == true,
+                    })
+                })
+                .collect()
+        });
     let key_problems = call("keys.conflicts", json!({}))
         .ok()
         .and_then(|v| v["problems"].as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .map(super::overlay_rows::key_problem_text)
-        .collect();
+        .map(|list| {
+            list.iter()
+                .map(super::overlay_rows::key_problem_text)
+                .collect()
+        });
     RawPageData {
         titles,
         integrations,
@@ -1268,23 +1287,25 @@ pub(super) fn fetch_homes(
     hooks: bool,
 ) -> HomesRaw {
     if !hooks {
-        let declared = |action: &str, param: &str| -> Vec<String> {
+        let declared = |action: &str, param: &str| -> Option<Vec<String>> {
             call("api.schema", json!({"action": action}))
                 .ok()
                 .and_then(|v| v["methods"].get(0).cloned())
                 .map(|m| crate::app::confirm_generic::declared_kinds(Some(&m), param))
-                .unwrap_or_default()
         };
         return HomesRaw {
-            presets: Some(declared("keys.preset", "name")),
-            schemes: Some(declared("layout.scheme.set", "scheme")),
+            presets: declared("keys.preset", "name"),
+            schemes: declared("layout.scheme.set", "scheme"),
             hooks: None,
         };
     }
-    let found: Vec<String> = call("integration.inventory", json!({}))
+    let Some(harnesses) = call("integration.inventory", json!({}))
         .ok()
         .and_then(|v| v["harnesses"].as_array().cloned())
-        .unwrap_or_default()
+    else {
+        return HomesRaw::default();
+    };
+    let found: Vec<String> = harnesses
         .iter()
         .filter(|h| h["installed"] == true)
         .filter_map(|h| h["kind"].as_str().map(str::to_owned))

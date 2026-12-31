@@ -56,6 +56,7 @@ impl Runtime {
                     .get("mux.minimum_pane_cells")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(8) as u16;
+                let lead = self.lead_pane(&a.tab);
                 let mut model = self.model.locked();
                 let top = match (a.cols, a.rows) {
                     (Some(c), Some(r)) => {
@@ -91,7 +92,7 @@ impl Runtime {
                     }
                 };
                 model
-                    .set_master_stack_in(&a.tab, a.ratio, top)
+                    .set_master_stack_in(&a.tab, a.ratio, top, lead.as_deref())
                     .map_err(le)?;
                 json!({"orientation": if top {"top"} else {"left"}})
             }

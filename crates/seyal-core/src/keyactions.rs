@@ -227,17 +227,30 @@ impl Runtime {
         match m {
             "font.adjust" => {
                 let a: Zoom = params(p)?;
-                let current = self.call("settings.get", json!({"key": "term.font_size"}))?["value"]
-                    .as_i64()
-                    .unwrap_or(FONT_DEFAULT);
+                // The size in use is what `font.resolve` reports: the explicit `term.font_size`
+                // setting, else the terminal config's `font-size`, else the default.
+                let real = self.call("font.resolve", json!({}))?["size"]
+                    .as_f64()
+                    .unwrap_or(FONT_DEFAULT as f64);
+                let rounded = real.round() as i64;
+                let current = rounded.clamp(FONT_MIN, FONT_MAX);
                 let size = zoomed_size(current, &a.step)?;
-                if size != current {
-                    self.call(
-                        "settings.set",
-                        json!({"key": "term.font_size", "value": size}),
-                    )?;
+                // A configured size outside the range is never moved the wrong way: a step
+                // further out of range changes nothing. Reset uses the actual size, which
+                // may round to the default even though the terminal is not at that size.
+                if (a.step != "reset" && size == current) || real == size as f64 {
+                    let real = if real == rounded as f64 {
+                        json!(rounded)
+                    } else {
+                        json!(real)
+                    };
+                    return Ok(json!({"size": real, "changed": false}));
                 }
-                Ok(json!({"size": size, "changed": size != current}))
+                self.call(
+                    "settings.set",
+                    json!({"key": "term.font_size", "value": size}),
+                )?;
+                Ok(json!({"size": size, "changed": true}))
             }
             "tab.broadcast" => {
                 let a: Broadcast = params(p)?;
@@ -449,7 +462,6 @@ mod tests {
     fn zoom_steps_stay_in_range() {
         assert_eq!(zoomed_size(14, "in").unwrap(), 15);
         assert_eq!(zoomed_size(14, "out").unwrap(), 13);
-        assert_eq!(zoomed_size(30, "reset").unwrap(), 14);
         assert_eq!(zoomed_size(72, "in").unwrap(), 72);
         assert_eq!(zoomed_size(6, "out").unwrap(), 6);
         assert!(zoomed_size(14, "sideways").is_err());

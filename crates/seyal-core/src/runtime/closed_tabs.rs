@@ -226,7 +226,7 @@ impl Runtime {
             ids
         };
         for id in expired {
-            self.end_session(&id);
+            self.end_session_inner(&id, true);
         }
     }
 }

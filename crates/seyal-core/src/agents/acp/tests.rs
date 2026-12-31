@@ -135,7 +135,7 @@ fn cancel_while_permission_waits_returns_cancelled_without_approval() {
         })
     });
     seen_rx
-        .recv_timeout(std::time::Duration::from_secs(1))
+        .recv_timeout(std::time::Duration::from_secs(30)) // failure bound only
         .unwrap();
     cancel.cancel(&sid).unwrap();
     release_tx.send(()).unwrap();

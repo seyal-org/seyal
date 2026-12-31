@@ -97,11 +97,13 @@ Open the palette and choose a command below. When a command asks for values, its
 | Palette command | What it does |
 | --- | --- |
 | **Layout: Columns** | Arranges the panes as columns. Give a column width from `0.2` to `1.0`, as a fraction of the available width. |
-| **Layout: Main and Stack** | One large pane with the others stacked beside it. Give a main-pane ratio from `0.2` to `0.8`. |
+| **Layout: Main and Stack** | One large pane with the others stacked beside it. Give a main-pane ratio from `0.2` to `0.8`. **Not in release 0.0.1-beta.6.** The lead agent in the tab gets the large pane, or the first pane if there is no lead in the tab. With automatic balancing on, the rest share the stack equally after you split or close a pane. |
 | **Balance Panes** | Makes all panes in the tab the same size. |
 | **Rotate Split** | Switches a split between side by side and stacked. |
 
 Drag a divider to resize panes, or search the palette for **Resize Pane…**.
+
+**Not in release 0.0.1-beta.6.** A pane layout can nest at most 56 levels of splits. If an action would exceed that depth, rearrange panes across tabs or close some splits before trying again.
 
 ## Restore or reuse a layout
 

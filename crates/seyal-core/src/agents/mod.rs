@@ -1292,6 +1292,18 @@ impl Runtime {
     }
 }
 
+/// What a check of the tree at `wt` is bound to: its commit and content, or, where the content is
+/// more than a fingerprint reads, its commit and which paths show as changed.
+pub(crate) fn tree_mark(wt: &std::path::Path) -> Option<String> {
+    if let Ok((_, content)) = crate::gitsafe::tree_state(&wt.display().to_string()) {
+        return Some(content);
+    }
+    git_out(wt, &["status", "--porcelain"])
+        .ok()
+        .zip(git_out(wt, &["rev-parse", "HEAD"]).ok())
+        .map(|(s, h)| sha_hex(&[&h, &s]))
+}
+
 /// What a blocked agent is asking, for whoever must decide: the last lines of its screen
 /// (masked, bounded) and how to answer. It is never answered for the person.
 pub(crate) fn blocked_prompt(screen: &str, rule: Option<&str>) -> Value {
@@ -1405,6 +1417,24 @@ fn git_out_as(
     } else {
         args.to_vec()
     };
+    git_out_raw(dir, args, profile)
+        .map(|out| String::from_utf8_lossy(&out).trim_end().to_string())
+        .map_err(|e| e.message)
+}
+
+/// Publish output with NUL-delimited paths intact, including paths outside UTF-8.
+fn git_out_publish_bytes(
+    dir: &std::path::Path,
+    args: &[&std::ffi::OsStr],
+) -> Result<Vec<u8>, ErrorBody> {
+    git_out_raw(dir, args, crate::gitsafe::Profile::Publish)
+}
+
+fn git_out_raw(
+    dir: &std::path::Path,
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    profile: crate::gitsafe::Profile,
+) -> Result<Vec<u8>, ErrorBody> {
     let mut c = crate::gitsafe::command(dir, profile);
     c.args(args);
     // A publish step may reach a network (a push, hooks): it gets the longer deadline.
@@ -1414,27 +1444,25 @@ fn git_out_as(
         crate::childenv::NETWORK_TIMEOUT
     };
     let o = crate::childenv::run_output(c, limit, crate::childenv::OUTPUT_CAP)
-        .map_err(|e| format!("git: {e}"))?;
+        .map_err(|e| err("git_failed", format!("git: {e}")))?;
     if o.timed_out {
-        return Err(format!(
-            "git did not finish within {} s and was stopped",
-            limit.as_secs()
-        ));
+        return Err(crate::childenv::timeout_error("git", limit));
     }
     if o.success() && !o.complete {
-        return Err(
-            "git completed but its output was incomplete; reconcile before retrying".into(),
-        );
+        return Err(err(
+            "outcome_uncertain",
+            "git completed but its output was incomplete; reconcile before retrying",
+        ));
     }
     if o.success() {
-        Ok(String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+        Ok(o.stdout)
     } else {
         let mut m = String::from_utf8_lossy(&o.stderr).trim().to_string();
         if m.is_empty() {
             m = String::from_utf8_lossy(&o.stdout).trim().to_string();
         }
         // Child text can carry escapes and a remote's credentials: never shown raw (BIN-01).
-        Err(sanitize(&m, 2000, true))
+        Err(err("git_failed", sanitize(&m, 2000, true)))
     }
 }
 
