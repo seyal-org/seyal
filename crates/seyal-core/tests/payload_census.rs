@@ -903,6 +903,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Test-only file: it waits for a restored pane's program.
     ("runtime/restore_no_shell_tests.rs", &[]),
     ("childenv.rs", &[]),
+    // The supervisor process of a printed service unit waits for its daemon; no caller is held.
+    ("service_managed.rs", &[]),
     // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
     // process (a condvar wait inside the program lookup). Any action that starts an agent can meet
     // it (agent.start, agent.task with `new`, pane.new); it is an accepted exception to the

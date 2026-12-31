@@ -76,6 +76,19 @@ impl Attention {
 }
 
 impl super::PaneRow {
+    /// Whether this pane's reported folder may widen the shared file-browsing allowlist
+    /// (`files.roots`). It may only when Core affirmatively places the pane on this machine
+    /// (`connection` is `local`; `unknown` is not enough), it is not a `remote.session` pane
+    /// (`host`) or one with an unknown endpoint, and the process table vouches for the directory
+    /// (`cwd_verified == Some(true)`), never a folder claimed only by the shell. Anything less
+    /// goes through the person-confirmed "allow this folder" step.
+    pub(crate) fn cwd_trusted_as_root(&self) -> bool {
+        self.host.is_none()
+            && !self.endpoint_unknown
+            && self.identity.connection == Connection::Local
+            && self.identity.cwd_verified == Some(true)
+    }
+
     /// What the header's status chip says. An agent's status in its own word; for a pane with no
     /// agent, only a stated failed or exited outcome ("Failed (exit 2)", "Exited"), which the pane
     /// already marks (the failed command's bar, the exit notice). A plain pane that runs or idles

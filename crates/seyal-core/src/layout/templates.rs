@@ -100,7 +100,7 @@ impl Model {
             .find(|t| t.id == tab)
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {tab}")))?;
         for pane in surplus {
-            root = Some(Node::append(root, pane));
+            Node::append(&mut root, pane)?;
         }
         t.root = root;
         self.template_last.insert(tab.into(), name.into());

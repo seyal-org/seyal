@@ -803,6 +803,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.open_attention_if_allowed();
         self.toast_tick(Instant::now());
         let hints_due = self.hints_tick(Instant::now());
+        let reread_due = self.reread_tick(Instant::now());
         self.settings_poll();
         let drag_due = self.review_drag_tick(Instant::now());
         let active = self.active_transition();
@@ -919,6 +920,7 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = hints_due.map_or(next, |due| next.min(due));
+            let next = reread_due.map_or(next, |due| next.min(due.max(now)));
             let next = self.cx_tick(now).map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self

@@ -3,6 +3,7 @@
 //! `diff.view`, `files.list`, `session.insert_path`); the panels hold no behaviour of their own.
 
 use super::palette_rows;
+use super::reread::what;
 use super::{
     App, Overlay, UserEvent,
     accessibility::NavigationTarget,
@@ -11,13 +12,14 @@ use super::{
         ActItem, NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH,
         RightHit, RightLayout, RightMode, RightPref, SidebarHit, TreeDepth, act_hit,
         act_keep_visible, goto_actions, join_path, keep_visible, navigator_rows, pane_rows,
-        panel_layout, parent_of, parse_activity, parse_changes, parse_entries, plan, right_hit,
-        right_layout, sidebar_hit,
+        panel_layout, parent_of, parse_activity, parse_changes, plan, right_hit, right_layout,
+        sidebar_hit,
     },
     scene::contains,
     workspaces,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
@@ -43,6 +45,19 @@ const REFRESH_IDLE: Duration = Duration::from_secs(60);
 /// Points one stored sidebar width step takes; Core's settings presentation carries the same
 /// number for display (a test in the settings window keeps them equal).
 pub(crate) const SIDEBAR_CELL_WIDTH: f32 = 174.0 / 28.0;
+/// The settings the panels are laid out from.
+pub(super) const PANEL_KEYS: &[&str] = &[
+    "ui.sidebar",
+    "ui.tabs",
+    "ui.sidebar_mode",
+    "ui.sidebar_width",
+    "ui.sidebar_padding",
+    "ui.sidebar_spacing",
+    "ui.agents_height",
+    "ui.agents_collapsed",
+    "ui.right_panel_width",
+    "ui.right_panel",
+];
 #[path = "panel_ctl/dimensions.rs"]
 mod dimensions;
 
@@ -60,6 +75,8 @@ pub(super) struct SidebarDrag {
 
 #[path = "panel_ctl/agent_changes.rs"]
 mod agent_changes;
+#[path = "panel_ctl/files_load.rs"]
+mod files_load;
 #[path = "panel_ctl/outcomes.rs"]
 mod outcomes;
 #[path = "panel_ctl/run_io.rs"]
@@ -268,17 +285,23 @@ impl App {
         self.sync();
     }
 
-    /// Reads `ui.sidebar` and `ui.right_panel`; true when what is shown changed.
+    /// Reads `ui.sidebar` and `ui.right_panel`; true when what is shown changed. Nothing changes
+    /// unless every one of them answered.
     pub(super) fn read_panel_settings(&mut self) -> bool {
-        let before = self.panel_plan();
-        let setting = |app: &Self, key: &str| {
-            app.call("settings.get", json!({"key":key}))["value"]
-                .as_str()
-                .unwrap_or("")
-                .to_owned()
+        let Some(values) = self.read_values(PANEL_KEYS) else {
+            self.reread_failed(what::PANELS);
+            return false;
         };
-        let sidebar = setting(self, "ui.sidebar");
-        let titlebar = setting(self, "ui.tabs") == "titlebar";
+        self.reread_answered(what::PANELS);
+        self.apply_panel_settings(&values)
+    }
+
+    pub(super) fn apply_panel_settings(&mut self, values: &HashMap<&'static str, Value>) -> bool {
+        let before = self.panel_plan();
+        let value = |key: &str| values.get(key).unwrap_or(&Value::Null);
+        let setting = |key: &str| value(key).as_str().unwrap_or("").to_owned();
+        let sidebar = setting("ui.sidebar");
+        let titlebar = setting("ui.tabs") == "titlebar";
         if titlebar && !self.panels.tabs_titlebar {
             self.tray_at = Some(Instant::now());
         }
@@ -294,35 +317,23 @@ impl App {
         let old_rail = self.panels.rail;
         self.panels.rail = sidebar == "collapsed";
         let old_depth = self.panels.tree_depth;
-        self.panels.tree_depth = TreeDepth::parse(&setting(self, "ui.sidebar_mode"));
-        let number = |app: &Self, key: &str, default: f32| {
-            app.call("settings.get", json!({"key":key}))["value"]
-                .as_f64()
-                .map_or(default, |n| n as f32)
-        };
-        let cells = number(self, "ui.sidebar_width", SIDEBAR_DEFAULT_CELLS);
+        self.panels.tree_depth = TreeDepth::parse(&setting("ui.sidebar_mode"));
+        let number = |key: &str, default: f32| value(key).as_f64().map_or(default, |n| n as f32);
+        let cells = number("ui.sidebar_width", SIDEBAR_DEFAULT_CELLS);
         self.panels.sidebar_width = sidebar_width(cells);
         self.panels.sidebar_metrics = super::panels::SidebarMetrics {
-            padding: number(self, "ui.sidebar_padding", 14.0),
-            spacing: number(self, "ui.sidebar_spacing", 2.0),
+            padding: number("ui.sidebar_padding", 14.0),
+            spacing: number("ui.sidebar_spacing", 2.0),
             text: self.appearance.metrics.sidebar_title_size(),
             rail: self.panels.rail,
         };
         if self.panels.agents_drag.is_none() {
-            self.panels.agents_height =
-                number(self, "ui.agents_height", super::panels::AGENTS_DEFAULT);
-            self.panels.agents_collapsed = self
-                .call("settings.get", json!({"key":"ui.agents_collapsed"}))["value"]
-                .as_bool()
-                .unwrap_or(false);
+            self.panels.agents_height = number("ui.agents_height", super::panels::AGENTS_DEFAULT);
+            self.panels.agents_collapsed = value("ui.agents_collapsed").as_bool().unwrap_or(false);
         }
-        self.panels.right_width = number(
-            self,
-            "ui.right_panel_width",
-            right_resize::RIGHT_DEFAULT_WIDTH,
-        );
+        self.panels.right_width = number("ui.right_panel_width", right_resize::RIGHT_DEFAULT_WIDTH);
         let was_pref = self.panels.pref;
-        self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
+        self.panels.pref = RightPref::parse(&setting("ui.right_panel"));
         if self.panels.pref != was_pref && self.panels.pref != RightPref::Hidden {
             self.panels.right_first = true;
         }
@@ -973,90 +984,6 @@ impl App {
         self.panels_resized(before);
         self.composer_reanchor();
         self.composer_check_shown();
-    }
-
-    fn load_files(&mut self, dir: String) {
-        self.load_files_with_root(dir, None);
-    }
-
-    fn load_files_with_root(&mut self, dir: String, allowed: Option<String>) {
-        let roots = self
-            .panels
-            .focused_row()
-            .into_iter()
-            .flat_map(|row| [row.cwd.as_ref(), row.repo.as_ref()])
-            .flatten()
-            .chain(allowed.as_ref())
-            .map(|path| json!(path))
-            .collect();
-        let files = &mut self.panels.files;
-        files.dir = dir.clone();
-        files.selected = 0;
-        files.first = 0;
-        files.entries.clear();
-        files.error = None;
-        files.denied = false;
-        self.force_dirty = true;
-        self.panels.files_requested = Some((dir, roots));
-        self.start_files_load();
-    }
-
-    fn start_files_load(&mut self) {
-        if self.panels.files_loading {
-            return;
-        }
-        let Some((dir, to_add)) = self.panels.files_requested.take() else {
-            return;
-        };
-        let request = move |call: &mut dyn FnMut(&str, Value) -> super::backend::CallResult| {
-            // Preserve the focused pane's default access before listing the requested directory.
-            if !to_add.is_empty() {
-                let mut roots = call("files.roots", json!({}))?["roots"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                let count = roots.len();
-                for path in to_add {
-                    if !roots.contains(&path) {
-                        roots.push(path);
-                    }
-                }
-                if roots.len() != count {
-                    call("files.roots", json!({"set":roots}))?;
-                }
-            }
-            call("files.list", json!({"path":dir}))
-        };
-        self.panels.files_loading = true;
-        let requested_dir = self.panels.files.dir.clone();
-        if let Some(proxy) = self.proxy.clone() {
-            let rt = self.rt.clone();
-            std::thread::spawn(move || {
-                let result = request(&mut |method, params| rt.call_background(method, params));
-                let _ = proxy.send_event(UserEvent::FilesReady(requested_dir, result));
-            });
-        } else {
-            let result = request(&mut |method, params| self.rt.call(method, params));
-            self.finish_files(requested_dir, result);
-        }
-    }
-
-    pub(super) fn finish_files(&mut self, dir: String, result: super::backend::CallResult) {
-        self.panels.files_loading = false;
-        if self.panels.files_requested.is_some() {
-            self.start_files_load();
-            return;
-        }
-        let files = &mut self.panels.files;
-        if files.dir != dir {
-            return;
-        }
-        match result {
-            Ok(value) => files.entries = parse_entries(&value),
-            Err(e) if e.code == "denied" => files.denied = true,
-            Err(e) => files.error = Some(super::panels::plain(&e.message, 120)),
-        }
-        self.force_dirty = true;
     }
 
     fn clamp_panel_scroll(&mut self) {

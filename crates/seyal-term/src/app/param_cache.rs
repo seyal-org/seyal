@@ -13,16 +13,30 @@ const PORTABLE_ACTIONS: [&str; 4] = [
     "workspace.defaults",
 ];
 
-/// The argument names of `method` in an `actions.search` reply.
-fn args_in(found: &Value, method: &str) -> Option<Vec<String>> {
-    let args = found["results"]
+/// One parameter of an action, as the service describes it.
+#[derive(Clone, Debug)]
+pub(super) struct Param {
+    name: String,
+    required: bool,
+    kind: String,
+}
+
+/// The parameters of `method` in a list of action rows.
+fn args_in(rows: &Value, method: &str) -> Option<Vec<Param>> {
+    let args = rows
         .as_array()?
         .iter()
         .find(|action| action["id"] == method)?["args"]
         .as_array()?;
     Some(
         args.iter()
-            .filter_map(|arg| arg["name"].as_str().map(str::to_owned))
+            .filter_map(|arg| {
+                Some(Param {
+                    name: arg["name"].as_str()?.to_owned(),
+                    required: arg["required"] == true,
+                    kind: arg["type"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
             .collect(),
     )
 }
@@ -39,14 +53,19 @@ fn portable_in(rows: &Value) -> Option<std::collections::HashSet<String>> {
 }
 
 impl App {
-    /// Asks, once, at start. A failure leaves the answer unknown rather than "no".
-    pub(super) fn warm_param_cache(&self) {
-        for method in self.unknown_param_methods() {
-            if let Ok(found) = self
-                .rt
-                .call("actions.search", json!({"query": method, "limit": 30}))
-            {
-                self.remember_params(&method, &found);
+    /// Asks for whatever is not known yet in one read of the action list, however many actions
+    /// are bound. A failure leaves the answer unknown rather than "no", and is asked again.
+    pub(super) fn warm_param_cache(&mut self) {
+        let unknown = self.unknown_param_methods();
+        if !unknown.is_empty() {
+            match self.read_answer("actions.list", json!({})) {
+                Some(listed) => {
+                    let rows = listed.get("actions").unwrap_or(&listed);
+                    for method in unknown {
+                        self.remember_rows(&method, rows);
+                    }
+                }
+                None => self.reread_failed(super::reread::what::BINDINGS),
             }
         }
         if self.portable_unknown()
@@ -56,14 +75,22 @@ impl App {
         }
     }
 
-    /// The methods whose parameters are not known yet.
+    /// The methods whose parameters are not known yet: the portable settings actions, and the
+    /// actions a person's own keybindings run (so a custom binding can have the pane, tab,
+    /// workspace or session it declares filled in without a service call on the key path).
     pub(super) fn unknown_param_methods(&self) -> Vec<String> {
         let cache = self.param_cache.lock().unwrap_or_else(|e| e.into_inner());
-        PORTABLE_ACTIONS
-            .iter()
-            .filter(|m| !cache.contains_key(**m))
-            .map(|m| (*m).to_owned())
-            .collect()
+        let mut methods: Vec<String> = PORTABLE_ACTIONS.iter().map(|m| (*m).to_owned()).collect();
+        for binding in &self.user_bindings {
+            if binding["default"] == false
+                && let Some(action) = binding["action"].as_str()
+                && !methods.iter().any(|m| m == action)
+            {
+                methods.push(action.to_owned());
+            }
+        }
+        methods.retain(|m| !cache.contains_key(m));
+        methods
     }
 
     pub(super) fn portable_unknown(&self) -> bool {
@@ -73,12 +100,17 @@ impl App {
             .is_none()
     }
 
+    /// Takes in an `actions.search` reply about `method`.
     pub(super) fn remember_params(&self, method: &str, found: &Value) {
-        if let Some(names) = args_in(found, method) {
+        self.remember_rows(method, &found["results"]);
+    }
+
+    fn remember_rows(&self, method: &str, rows: &Value) {
+        if let Some(params) = args_in(rows, method) {
             self.param_cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(method.to_owned(), names);
+                .insert(method.to_owned(), params);
         }
     }
 
@@ -94,7 +126,20 @@ impl App {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(method)
-            .is_some_and(|names| names.iter().any(|name| name == param))
+            .is_some_and(|params| params.iter().any(|p| p.name == param))
+    }
+
+    /// Whether `method` cannot run without `id`, a string naming what it acts on.
+    pub(super) fn action_requires_id(&self, method: &str, id: &str) -> bool {
+        self.param_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(method)
+            .is_some_and(|params| {
+                params
+                    .iter()
+                    .any(|p| p.name == id && p.required && p.kind == "string")
+            })
     }
 
     /// Whether a setting is saved to the config file (a client setting).

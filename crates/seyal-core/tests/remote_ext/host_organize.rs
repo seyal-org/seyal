@@ -220,3 +220,142 @@ fn tag_duplicates_collapse_without_case_beyond_ascii() {
     );
     assert_eq!(ok(&r, "host.list", json!({"tag": "ÉTÉ"}))[0]["host_id"], h);
 }
+
+/// Ssh runs for `host` that would reach it (control requests to the local master do not).
+fn contacts(host: &str) -> usize {
+    log_lines(host)
+        .iter()
+        .filter(|l| !l.contains("-O "))
+        .count()
+}
+
+/// A sign-in or host-key failure stays in force across an edit that cannot fix it, by a person or
+/// a grant, so nothing contacts the host again until `force`.
+#[test]
+fn an_edit_that_cannot_fix_a_sign_in_failure_keeps_it() {
+    for (name, host, code_wanted, state) in [
+        ("kept-auth", "denied.example", "auth_failed", "auth_failed"),
+        ("kept-key", "hostkey.example", "host_key", "failed"),
+    ] {
+        let (r, _d) = rt_in(name);
+        let h = add(&r, name, host, json!({"user": name}));
+        let at = format!("{name}@{host}");
+        assert_eq!(code(&r, "host.connect", json!({"host_id": h})), code_wanted);
+        let mut grant = access::Caller::full();
+        grant.scopes = vec!["read".into(), "control".into()];
+        grant.token = Some("tok-kept".into());
+        let before = contacts(&at);
+        for (i, edit) in [
+            json!({"keepalive_secs": 16}),
+            json!({"forward_agent": true}),
+            json!({"managed_control": false}),
+            json!({"managed_control": true}),
+            json!({"favorite": true}),
+            json!({"label": format!("{name}-2")}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut p = edit.clone();
+            p["host_id"] = json!(h);
+            let v = if i == 0 {
+                access::with_caller(Some(grant.clone()), || ok(&r, "host.edit", p.clone()))
+            } else {
+                ok(&r, "host.edit", p)
+            };
+            assert_eq!(v["state"], state, "{edit}: {v}");
+            assert_eq!(v["disconnected_for_edit"], false, "{edit}: {v}");
+            assert_eq!(
+                code(&r, "host.exec", json!({"host_id": h, "command": "true"})),
+                code_wanted,
+                "{edit}"
+            );
+        }
+        assert_eq!(contacts(&at), before, "{name}");
+    }
+}
+
+/// A failed host's lingering control connection is still closed when a connection setting that
+/// cannot fix the failure changes, so a later connect does not reuse the old settings.
+#[test]
+fn a_setting_change_on_a_failed_host_closes_its_control_connection_and_keeps_the_state() {
+    let (r, _d) = rt_in("keptmaster");
+    let h = add(&r, "km", "dropkm.example", json!({}));
+    ok(&r, "host.connect", json!({"host_id": h}));
+    let ctl = ctl_path_of("dropkm.example");
+    let _ = r.call("host.exec", json!({"host_id": h, "command": "true"}));
+    assert_eq!(
+        ok(&r, "host.status", json!({"host_id": h}))["state"],
+        "failed"
+    );
+    assert!(ctl.exists());
+    let v = ok(
+        &r,
+        "host.edit",
+        json!({"host_id": h, "forward_agent": true}),
+    );
+    assert_eq!(v["state"], "failed", "{v}");
+    assert!(!ctl.exists(), "the old control connection is closed");
+}
+
+/// An id mark far out of range in the meta file neither stops hosts being added nor lets the id
+/// count start again.
+#[test]
+fn an_out_of_range_id_mark_still_gives_new_ids() {
+    for (name, mark) in [("mark-max", u64::MAX), ("mark-high", u64::MAX - 1)] {
+        let (r, d) = rt_in(name);
+        let first = add(&r, "a", "a.example", json!({}));
+        drop(r);
+        assert!(
+            d.join("ext").join("hosts.meta.json").exists(),
+            "the store's mark"
+        );
+        std::fs::write(
+            d.join("ext").join("hosts.meta.json"),
+            format!("{{\"version\":2,\"next_id\":{mark}}}"),
+        )
+        .unwrap();
+        let r = Runtime::with_state(Some(d.join("layout.json")));
+        let second = add(&r, "b", "b.example", json!({}));
+        let third = add(&r, "c", "c.example", json!({}));
+        assert!(first != second && second != third, "{second} {third}");
+    }
+}
+
+/// An edit reads, checks and writes a saved host in one step, so a grant's edit of an ordinary
+/// field never puts back what a person changed at the same time.
+#[test]
+fn a_grants_edit_does_not_undo_a_persons_concurrent_change() {
+    let (r, _d) = rt_in("editrace");
+    let h = add(&r, "a", "editrace.example", json!({}));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let grants: Vec<_> = (0..6)
+        .map(|_| {
+            let (r, h, stop) = (r.clone(), h.clone(), stop.clone());
+            thread::spawn(move || {
+                let mut grant = access::Caller::full();
+                grant.scopes = vec!["read".into(), "control".into()];
+                grant.token = Some("tok-race".into());
+                let mut favorite = false;
+                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    favorite = !favorite;
+                    let p = json!({"host_id": h, "favorite": favorite});
+                    access::with_caller(Some(grant.clone()), || ok(&r, "host.edit", p));
+                }
+            })
+        })
+        .collect();
+    let mut lost = 0;
+    for _ in 0..40 {
+        for label in [json!("prod"), Value::Null] {
+            ok(&r, "host.edit", json!({"host_id": h, "environment": label}));
+            thread::sleep(Duration::from_millis(20));
+            lost += usize::from(ok(&r, "host.list", json!({}))[0]["environment"] != label);
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    for t in grants {
+        t.join().unwrap();
+    }
+    assert_eq!(lost, 0);
+}

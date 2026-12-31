@@ -50,6 +50,18 @@ impl Usage {
         self.ledger
             .get_or_init(|| Mutex::new(Ledger::load(self.dir.clone())))
     }
+
+    /// Seals the ledger against writes after a live handoff gave the state directory to a
+    /// successor (the old daemon must not write over `usage.json`). Opens the ledger if it was
+    /// never used, so a `usage.record` that arrives after the handoff finds it already sealed.
+    pub(crate) fn freeze(&self, reason: &str) {
+        self.ledger().locked().freeze(reason);
+    }
+
+    /// Lifts a handoff freeze that did not end in a handoff and writes what memory holds.
+    pub(crate) fn thaw(&self, reason: &str) {
+        self.ledger().locked().thaw(reason);
+    }
 }
 
 pub(crate) fn handles(action: &str) -> bool {
@@ -197,7 +209,9 @@ impl Runtime {
     pub(crate) fn usage_budget_check(&self, run: Option<&str>, team: Option<&str>) -> Value {
         let budgets = self.budgets();
         let l = self.packs.teamwork().usage.ledger().locked();
-        summary::check(l.records(), &budgets, run, team, now_ms())
+        summary::check(&budgets, run, team, now_ms(), |level, id, now| {
+            l.budget_used(level, id, now)
+        })
     }
 
     pub(crate) fn usage_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
@@ -260,7 +274,7 @@ impl Runtime {
             let mut l = self.packs.teamwork().usage.ledger().locked();
             let (added, write_err) = l.add(new);
             let crossed = match &added {
-                Added::Recorded(r) => crossings(l.records(), &budgets, r),
+                Added::Recorded(r) => crossings(&l, &budgets, r),
                 _ => Vec::new(),
             };
             (added, write_err, crossed)
@@ -322,7 +336,7 @@ impl Runtime {
 
 /// The limits this record carried a run, team or day total across (below before, at or above
 /// after), as `usage.budget` event bodies.
-fn crossings(records: &[Rec], budgets: &[summary::Budget], r: &Rec) -> Vec<Value> {
+fn crossings(l: &Ledger, budgets: &[summary::Budget], r: &Rec) -> Vec<Value> {
     let Some(added) = r.budget_tokens().filter(|t| *t > 0) else {
         return Vec::new();
     };
@@ -340,7 +354,9 @@ fn crossings(records: &[Rec], budgets: &[summary::Budget], r: &Rec) -> Vec<Value
             if b.level == "day" && summary::day_of(r.ts_ms) != summary::day_of(now) {
                 return None;
             }
-            let (after, _) = summary::used(records, summary::selects(b.level, id, now));
+            // The durable total already includes this record (added just before); the budget
+            // check reads the same total, so the crossing event and the decision agree.
+            let (after, _) = l.budget_used(b.level, id, now);
             let before = after.saturating_sub(added);
             (before < b.tokens && after >= b.tokens).then(|| {
                 json!({"level": b.level, "id": id, "limit": b.tokens, "used": after,

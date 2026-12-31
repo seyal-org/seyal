@@ -413,6 +413,10 @@ fn a_waiting_reply_is_never_discarded_to_make_room_for_later_ones() {
 }
 
 /// A grant of `read`, `input`, `task` and `control` that expires after `secs`.
+/// How long a grant that is to expire by itself lasts: enough for a busy machine to start what it
+/// asks for, which is refused once it has expired.
+const SHORT_SECS: u64 = 8;
+
 fn short_lived(rt: &Arc<Runtime>, secs: u64) -> (Caller, String) {
     let t = ok(
         rt,
@@ -433,7 +437,7 @@ fn a_queued_reply_and_a_handover_are_dropped_when_their_grant_expires() {
     let (go_q, go_to) = (dir.join("go-q"), dir.join("go-to"));
     busy_until(&rt, "q", &go_q);
     busy_until(&rt, "to", &go_to);
-    let (c, id) = short_lived(&rt, 3);
+    let (c, id) = short_lived(&rt, SHORT_SECS);
     let issued = Instant::now();
     // A handover is sent as the caller's own agent (HNB-11): the grant starts its sender.
     let start = json!({"name": "from", "kind": "fake", "argv": ["sleep", "60"]});
@@ -447,7 +451,7 @@ fn a_queued_reply_and_a_handover_are_dropped_when_their_grant_expires() {
     let delivery = || ok(&rt, "agent.handovers", json!({"task": task}))["delivery"].clone();
     assert_eq!(delivery(), "queued", "the grant still stood");
     // Past the second it expires in, with both agents still at work.
-    thread::sleep(Duration::from_millis(4500).saturating_sub(issued.elapsed()));
+    thread::sleep(Duration::from_millis(SHORT_SECS * 1000 + 1500).saturating_sub(issued.elapsed()));
     let row = ok(&rt, "token.list", json!({}));
     let row = row
         .as_array()
@@ -495,14 +499,15 @@ fn a_first_prompt_is_typed_only_while_the_grant_that_started_the_agent_stands() 
     };
     let (revoked, id) = granted(&rt);
     let (live, _) = granted(&rt);
-    let (expired, _) = short_lived(&rt, 3);
-    let issued = Instant::now();
     start(Some(&revoked), "revoked");
-    start(Some(&expired), "expired");
     start(Some(&live), "live");
+    // Issued last, just before its one start: the others can take long on a busy machine.
+    let (expired, _) = short_lived(&rt, SHORT_SECS);
+    let issued = Instant::now();
+    start(Some(&expired), "expired");
     start(None, "person");
     ok(&rt, "token.revoke", json!({"token_id": id}));
-    thread::sleep(Duration::from_millis(4500).saturating_sub(issued.elapsed()));
+    thread::sleep(Duration::from_millis(SHORT_SECS * 1000 + 1500).saturating_sub(issued.elapsed()));
     std::fs::write(&go, "").unwrap();
     let typed = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
     until("the prompts whose callers may still act", || {

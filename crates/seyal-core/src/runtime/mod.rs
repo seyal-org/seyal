@@ -26,6 +26,7 @@ mod call;
 #[cfg(test)]
 mod call_path_tests;
 pub mod capability;
+mod cwd_save;
 mod discovery;
 pub(crate) mod embedder;
 #[cfg(test)]
@@ -935,14 +936,30 @@ impl Runtime {
         self.tokens().retry_save();
         self.more.retry_saves();
         self.packs.retry_saves(self);
+        self.st.keys.locked().retry_save();
         self.retry_save_there();
         // From here the successor owns the files: a change this runtime still accepts is kept in
         // memory (and shown as dropped), never written over the successor's. `retake_state_lock`
         // lifts it if the handoff does not happen.
         // Each pack's stores freeze themselves (a store not opened yet is frozen when it opens).
+        // The pack freeze also seals the usage ledger (`teamwork`).
         self.packs.freeze(self, HANDED_OFF);
         self.more.freeze(HANDED_OFF);
         self.tokens().freeze(HANDED_OFF);
+        // The key-binding and privacy stores are written outside the pack/`more` machinery, so
+        // seal them here too: after the handoff the old daemon must write none of the successor's
+        // files. A `keys.bind` or `privacy.config` is then kept in memory and refused/dropped, like
+        // a settings change, until `retake_state_lock` lifts it.
+        self.st
+            .keys
+            .locked()
+            .frozen
+            .get_or_insert_with(|| HANDED_OFF.into());
+        self.st
+            .redact_store
+            .locked()
+            .frozen
+            .get_or_insert_with(|| HANDED_OFF.into());
         {
             let s = self.settings_w.hold();
             self.settings
@@ -1027,6 +1044,17 @@ impl Runtime {
                         self.settings_w.mark();
                     }
                     drop((st, s));
+                }
+                {
+                    // Key bindings are ours again: lift the handoff freeze and write what memory
+                    // holds (a binding made while handed off was kept in memory, dropped from disk).
+                    self.st.keys.locked().thaw(HANDED_OFF);
+                    // Privacy patterns: a `privacy.config` while handed off was refused before it
+                    // touched memory, so memory still matches the file; just lift the freeze.
+                    let mut privacy = self.st.redact_store.locked();
+                    if privacy.frozen.as_deref() == Some(HANDED_OFF) {
+                        privacy.frozen = None;
+                    }
                 }
                 {
                     let _writes = self.save_written.locked();
@@ -1241,31 +1269,6 @@ impl Runtime {
         let _log = self.log.locked();
         self.log_cv.notify_all();
     }
-
-    /// Saves the layout when a shell has moved to another directory since it was last saved, so
-    /// a restart brings shells back where they were (directories are not layout changes).
-    pub(crate) fn save_if_cwd_changed(&self) {
-        if self.state_file.is_none() {
-            return;
-        }
-        let mut model = self.model.locked();
-        let mut snap = model.clone();
-        self.note_cwds(&mut snap);
-        let moved = snap
-            .panes
-            .iter()
-            .zip(&model.panes)
-            .any(|(new, old)| new.cwd != old.cwd);
-        if moved {
-            for (pane, new) in model.panes.iter_mut().zip(&snap.panes) {
-                pane.cwd.clone_from(&new.cwd);
-            }
-            let ticket = self.save_ticket.fetch_add(1, Ordering::SeqCst) + 1;
-            drop(model);
-            self.write_layout(snap, ticket);
-        }
-    }
-
     /// Saves the layout. The model is copied under its lock and the lock is released before any
     /// file I/O, so a slow disk never blocks layout readers or writers here (the layout id mark is
     /// the exception: it is synced under the model lock once per 64 new ids, see `layout_ids`).
@@ -1348,17 +1351,25 @@ impl Runtime {
         self.st.persist.locked().write_error = r.err().map(|e| format!("{:?}", e.kind()));
     }
 
-    /// Records each pane's current working directory in the snapshot being saved. Never waits on
-    /// the session table (callers hold the model lock): a busy table keeps the previous value.
+    /// Records each pane's current working directory in the snapshot being saved. The session
+    /// handles are taken under the table lock (a non-blocking try: a busy table keeps the previous
+    /// values) and that lock is released before any filesystem work, because resolving a cwd can
+    /// block on a hung network mount and must not freeze the session table (nor, through callers,
+    /// the model lock).
     fn note_cwds(&self, snap: &mut Model) {
-        let Ok(sessions) = self.sessions.try_lock() else {
-            return;
+        let handles: Vec<(usize, Arc<Session>)> = {
+            let Ok(sessions) = self.sessions.try_lock() else {
+                return;
+            };
+            snap.panes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| sessions.get(&p.session).map(|s| (i, Arc::clone(s))))
+                .collect()
         };
-        for p in &mut snap.panes {
-            if let Some(s) = sessions.get(&p.session)
-                && let Some(c) = crate::runtime::state::verified_cwd(s)
-            {
-                p.cwd = Some(c);
+        for (i, s) in handles {
+            if let Some(c) = crate::runtime::state::verified_cwd(&s) {
+                snap.panes[i].cwd = Some(c);
             }
         }
     }

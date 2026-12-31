@@ -180,30 +180,6 @@ pub(super) fn export_rec(r: &Rec) -> Value {
     })
 }
 
-/// Tokens counted against a limit over the records `pick` selects, and how many selected records
-/// carry no usable figure (so the limit cannot see them).
-pub(super) fn used(records: &[Rec], pick: impl Fn(&Rec) -> bool) -> (u64, u64) {
-    let (mut sum, mut blind) = (0u64, 0u64);
-    for r in records.iter().filter(|r| pick(r)) {
-        match r.budget_tokens() {
-            Some(t) => sum = sum.saturating_add(t),
-            None => blind += 1,
-        }
-    }
-    (sum, blind)
-}
-
-/// A level's selector: `day` (the UTC day of `now`), `run` or `team` with its id.
-pub(super) fn selects(level: &str, id: &str, now_ms: u64) -> impl Fn(&Rec) -> bool {
-    let (level, id) = (level.to_string(), id.to_string());
-    let today = day_of(now_ms);
-    move |r: &Rec| match level.as_str() {
-        "day" => day_of(r.ts_ms) == today,
-        "run" => r.run.as_deref() == Some(id.as_str()),
-        _ => r.team.as_deref() == Some(id.as_str()),
-    }
-}
-
 /// One configured budget.
 #[derive(Clone, Debug)]
 pub(super) struct Budget {
@@ -225,11 +201,11 @@ fn rank(enforce: &str) -> u8 {
 /// enforcement among the limits that are reached: `ok`, `warn`, `ask` or `stop`. A stop only
 /// means the next start is refused; it stops nothing that already runs.
 pub(super) fn check(
-    records: &[Rec],
     budgets: &[Budget],
     run: Option<&str>,
     team: Option<&str>,
     now_ms: u64,
+    used: impl Fn(&str, &str, u64) -> (u64, u64),
 ) -> Value {
     let (mut worst, mut reasons, mut blind_levels) = (0u8, Vec::new(), Vec::new());
     for b in budgets.iter().filter(|b| b.tokens > 0) {
@@ -239,7 +215,7 @@ pub(super) fn check(
             _ => Some("today"),
         };
         let Some(id) = id else { continue };
-        let (used, blind) = used(records, selects(b.level, id, now_ms));
+        let (used, blind) = used(b.level, id, now_ms);
         if blind > 0 {
             blind_levels.push(json!({"level": b.level, "id": id, "records_without_figures": blind,
                 "note": "the limit counts only reported or estimated figures; usage the agent does not report cannot be enforced"}));

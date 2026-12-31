@@ -928,6 +928,21 @@ fn an_accessible_activity_process_opens_its_pane_after_reordering() {
     assert_eq!(app.focused, pane);
 }
 
+#[test]
+fn a_confirmed_folder_is_carried_for_a_pane_that_is_not_trusted() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    let state = json!({"rows":[{"pane":"p","cwd":"/own","focused":true,
+        "identity":{"connection":"unknown","cwd_source":"process"}}]});
+    app.panels.replace_pane_rows(pane_rows(&state));
+    // A load is in flight, so the next one stays queued where it can be read.
+    app.panels.files_loading = true;
+    app.load_files_with_root("/picked".into(), Some("/picked".into()));
+    assert_eq!(
+        app.panels.files_requested,
+        Some(("/picked".to_owned(), vec![json!("/picked")])),
+        "only the folder the person confirmed is carried"
+    );
+}
 #[path = "tests/run.rs"]
 mod run;
 

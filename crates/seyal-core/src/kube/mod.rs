@@ -676,7 +676,7 @@ impl Runtime {
             front::remove(&file);
             return Err(err("not_found", "the new pane ended before it started"));
         }
-        self.call(PANE_FOCUS, json!({"pane": pane}))?;
+        crate::access::as_pane_opener(|| self.call(PANE_FOCUS, json!({"pane": pane})))?;
         // Recent is the person's own list, as for typed ssh: an agent's opens are not in it.
         if crate::remote::the_person_asks() {
             self.kube_remember(&ctx.name, a.namespace.as_deref());
@@ -715,6 +715,16 @@ impl Runtime {
     /// with the pane's KUBECONFIG. The caller then focuses the new pane ([`PANE_FOCUS`]); one
     /// that may not is refused here, before any pane is made.
     fn kube_spawn(
+        self: &Arc<Self>,
+        dir: &str,
+        tab: bool,
+        kubeconfig: &str,
+        argv: Option<&[String]>,
+    ) -> CallResult {
+        crate::access::as_pane_opener(|| self.kube_spawn_steps(dir, tab, kubeconfig, argv))
+    }
+
+    fn kube_spawn_steps(
         self: &Arc<Self>,
         dir: &str,
         tab: bool,

@@ -19,7 +19,7 @@ state is one file per owner under `more/` in the state directory (atomic, owner-
 - History is the scrollback plus screen (newest max_lines, 400 bytes per line); off by default; redacted best effort.
 - Resume: only allowlisted executables, flags and unexpired records; no OSC 7577 parser (reports
   arrive as the `resume.report` action); live agent resume was not run against real providers.
-- Schedules run at ~0.5 s granularity; a non-read action runs only while its approval matches.
+- Schedules run at ~0.5 s granularity; a non-read action runs only while its approval matches. A one-time schedule that comes due unapproved still runs if it is approved within an hour; after that it is over, and approving it is refused.
 - `handoff.plan.live_handoff.supported` describes service capability. `handoff.snapshot` records
   inspection evidence, and `handoff.verify` compares it with the running service. Neither action
   transfers terminal ownership. On eligible Unix services, `handoff.live` transfers local terminals
@@ -58,7 +58,7 @@ A file body is `{"version", "store_id", "shared", "local", ...}`. `shared` is wh
 
 **Split on upgrade.** The first start that finds the single file (schema 0 or 1) keeps its exact bytes as `more/more.json.pre-split`, writes and syncs all six files, and only then rewrites `more/more.json` as a marker with schema 2. An older build reads schema 2 as a newer store and leaves everything alone: it opens read-only and cannot change these settings until you upgrade again or roll back. A crash before the marker leaves the old file authoritative and the next start splits again. Unknown top-level keys of the old file go to `core.json`.
 
-**Rollback.** `state.rollback {store:"more"}` freezes every owner file, puts `more.json.pre-split` back as `more.json` and sets the owner files aside as `<file>.rolled-back-*`. Restart with the older build, or with this one (it splits again). Changes made after the split are lost by a rollback; the set-aside files keep them for reading by hand. A store created by a build with the split has no pre-split copy, and rollback reports `not_found`. The pre-split copy is kept; nothing deletes it.
+**Rollback.** `state.rollback {store:"more"}` freezes every owner file, puts `more.json.pre-split` back as `more.json` and sets the owner files aside as `<file>.rolled-back-*`. Restart with the older build, or with this one (it splits again). Changes made after the split are lost by a rollback; the set-aside files keep them for reading by hand. A store created by a build with the split has no pre-split copy, and rollback reports `not_found`. The pre-split copy, like the other set-aside and backup copies, is kept for `state.backup_days` days (default 90) and then removed by the hourly sweep; set `state.backup_days` to 0 to keep it until you remove it yourself, and `privacy.delete` removes a store's other copies at once (this pre-split copy goes only by age).
 
 **Failed writes.** Every file is written atomically (temp file, sync, rename, directory sync). If the disk refuses a write (full disk, read-only directory), memory keeps the change, the reply of the action carries `persisted:false` and `persist_error` (an error kind), `core.health` lists `{store:"more"}` under `write_failures`, and the save-retry timer and shutdown write the file again.
 

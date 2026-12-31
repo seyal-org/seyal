@@ -13,7 +13,13 @@ use winit::keyboard::ModifiersState;
 
 /// How long the pointer rests on a control or agent row before its details show.
 pub(super) const TOOLTIP_DELAY: Duration = Duration::from_millis(450);
-pub(super) const DEFAULT_HINT_DELAY_MS: u64 = 450;
+/// The settings the hints follow.
+pub(super) const HINT_KEYS: &[&str] = &[
+    "ui.shortcut_hints",
+    "ui.shortcut_hints_delay_ms",
+    "ui.tab_hover_delay_ms",
+];
+const DEFAULT_HINT_DELAY_MS: u64 = 450;
 pub(super) const DEFAULT_CARD_DELAY_MS: u64 = 600;
 
 /// A target being waited on.
@@ -325,18 +331,17 @@ impl App {
         .min()
     }
 
-    /// Reads `ui.shortcut_hints`, `ui.shortcut_hints_delay_ms` and `ui.tab_hover_delay_ms`.
-    pub(super) fn read_hint_settings(&mut self) {
-        let get =
-            |app: &Self, key: &str| app.call("settings.get", json!({"key": key}))["value"].clone();
-        self.hints.enabled = get(self, "ui.shortcut_hints").as_bool().unwrap_or(true);
+    /// Applies `ui.shortcut_hints`, `ui.shortcut_hints_delay_ms` and `ui.tab_hover_delay_ms`.
+    pub(super) fn apply_hint_settings(&mut self, values: &HashMap<&'static str, Value>) {
+        let get = |key: &str| values.get(key).unwrap_or(&Value::Null);
+        self.hints.enabled = get("ui.shortcut_hints").as_bool().unwrap_or(true);
         self.hints.hold_delay = Duration::from_millis(
-            get(self, "ui.shortcut_hints_delay_ms")
+            get("ui.shortcut_hints_delay_ms")
                 .as_u64()
                 .unwrap_or(DEFAULT_HINT_DELAY_MS),
         );
         self.hints.card_delay = Duration::from_millis(
-            get(self, "ui.tab_hover_delay_ms")
+            get("ui.tab_hover_delay_ms")
                 .as_u64()
                 .unwrap_or(DEFAULT_CARD_DELAY_MS),
         );
