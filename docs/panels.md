@@ -149,7 +149,8 @@ window side; both have tests).
   and Changes keep Left and Right for turns and worktrees). The **Summary** (the `N` view) has the agent
   name and a state pill in plain words (**Waiting for you**, **Working**, **Finished · 4m ago**,
   **Failed**, **Ended** (closed without a recorded outcome), **Ended at restart**, **Stalled**, **State unknown**), one line of known facts, a
-  **Needs you** card when an approval or question is pending (click it or press K), then rows
+  **Needs you** card when an approval or question is pending. If the card offers review, click it
+  or press K to open Tasks. The summary then lists rows
   (**Changed**, **Last reply** once the reply was loaded and only while Reply shows the newest turn, **Tasks**, **Activity**, **Usage**).
   **Changed**, **Last reply** and **Tasks** open their view on Enter or click; **Activity** and **Usage** are plain rows. A run with no turns, tools, file changes or tasks gets one sentence
   instead of rows of zeros. **Details** is collapsed by default (Enter or click; not remembered) and holds the

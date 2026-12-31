@@ -114,6 +114,7 @@ fn last_reply_hides_when_reply_shows_an_older_turn() {
         reply_turns: vec![turn(1), turn(2), turn(3)],
         reply_selected_turn: Some(2),
         reply_generation: Some(2),
+        reply_history_complete: true,
         reply_follow_latest: false,
         ..base()
     };
@@ -127,6 +128,11 @@ fn last_reply_hides_when_reply_shows_an_older_turn() {
     run.reply_selected_turn = Some(3);
     run.reply_generation = Some(3);
     assert!(has(&run), "the newest turn is the last reply");
+    run.reply_history_complete = false;
+    assert!(
+        !has(&run),
+        "an incomplete list cannot establish the latest manually selected turn"
+    );
     run.reply_selected_turn = Some(1);
     run.reply_generation = Some(1);
     run.reply_follow_latest = true;

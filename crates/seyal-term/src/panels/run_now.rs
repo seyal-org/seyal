@@ -344,7 +344,8 @@ pub(in crate::app) fn tasks_heading(run: &RunEvidence) -> String {
 }
 
 fn reply_is_latest(run: &RunEvidence) -> bool {
-    if run.reply_loading
+    if (!run.reply_follow_latest && !run.reply_history_complete)
+        || run.reply_loading
         || run.reply_refresh_pending
         || run.reply_history_refresh_pending
         || run.reply_text_turns != run.turns
