@@ -29,11 +29,12 @@ pub(super) fn run(
     writer: &mut crate::pty_input::InputQueue,
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
-    (stop, interest, pty, input_control): (
+    (stop, interest, pty, input_control, person_draft): (
         &std::sync::atomic::AtomicBool,
         &Interest,
         &crate::lockrank::Ranked<Pty>,
         &crate::pty_input::InputControl,
+        &PersonDraft,
     ),
     (cols, rows, login_shell, shell_pid): (
         u16,
@@ -124,12 +125,16 @@ pub(super) fn run(
                     eof = true; // publish now, not after a held-back repaint
                     dirty = true;
                 }
-                Msg::Key(k, option_as_alt) => {
+                Msg::Key(k, option_as_alt, draft_revision) => {
                     engine.set_option_as_alt(option_as_alt);
                     let encoded = engine.encode_key(&k);
                     engine.set_option_as_alt(false);
                     if let Ok(b) = encoded {
-                        awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
+                        let written = !b.is_empty() && writer.write_all(&b).is_ok();
+                        awaiting_input_echo |= written;
+                        if written && b == [b'\r'] && let Some(revision) = draft_revision {
+                            person_draft.clear_if_current(revision);
+                        }
                     }
                     // Typing returns the view to the live screen.
                     engine.scroll(Scroll::Bottom);
