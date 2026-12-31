@@ -2,11 +2,6 @@
 
 Behaviour that changed for existing users. Details are in the linked documents.
 
-## Not in release 0.0.1-beta.6
-
-- **Startup registration covers more agents.** With `integrations.auto_register` and `mcp.grant` on, the app now adds its MCP server to every installed agent CLI whose active profile declares registration, not only Claude Code and Codex. Turn `integrations.auto_register` off before the first start to prevent it. [agent integrations](../website/src/content/docs/agents/integrations.md)
-- **Transcript reads can run the agent's exporter.** `thread.transcript` starts the export command of a profile that sets `transcript.command` (OpenCode and Amp in the bundled profiles). The exporter can use that agent's sign-in and network. Remove the command from the profile to stop it. [transcript reads](design/agent-transcript-read.md)
-
 ## Changes when upgrading from 2026.12.x builds (all in 0.0.1-beta.6)
 
 The changes below apply when upgrading from 2026.12.x builds. All of them are in 0.0.1-beta.6. A later 2026.12.x build may already have some of them. Seyal Beta keeps its own socket, settings and state ([release channels](service.md#release-channels)), so it does not read the state of a production install.
@@ -96,3 +91,5 @@ Stable macOS app upgrades require a service restart to activate the updated Core
 The service after this change is at policy revision 31.
 
 - **Review comments are kept (policy revision 31).** Not in release 0.0.1-beta.6. `review.comment` takes the `tree` and `base` that `changes.get` now returns (or a `checkpoint`, as before), line ranges and removed lines; `review.list` and `review.send` cover the whole repository without a `checkpoint`; `review.edit`, `review.resolve` and `review.delete` are new (only a person may edit or delete). Comments are now stored in `more/review.json` and survive a restart; comments held in memory by a running older build are lost when it stops. An older build keeps the stored comments but does not show them. Tokens issued under revision 30 or earlier are refused; reissue them with `token.issue`. The same revision adds `review.fixed` (the agent in a pane marks what was sent to it), `changes.revert_hunk` (a person undoes one hunk in the working file), `message` and `unsent_only` on `review.send`, and `since` in `review.list`, kept as one private ref per checkout. `review.send` now asks the agent to call `review.fixed`, so a prompt is a little longer. [core-more](core-more.md)
+- **Startup registration covers more agents.** Not in release 0.0.1-beta.6. With `integrations.auto_register` and `mcp.grant` on, the app now adds its MCP server to every installed agent CLI whose active profile declares registration, not only Claude Code and Codex. Turn `integrations.auto_register` off before the first start to prevent it. [agent integrations](../website/src/content/docs/agents/integrations.md)
+- **Transcript reads can run the agent's exporter.** Not in release 0.0.1-beta.6. `thread.transcript` starts the export command of a profile that sets `transcript.command` (OpenCode and Amp in the bundled profiles). The exporter can use that agent's sign-in and network. Remove the command from the profile to stop it. [transcript reads](design/agent-transcript-read.md)
