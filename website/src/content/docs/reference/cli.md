@@ -7,6 +7,24 @@ Use the CLI to inspect and control the same runtime that owns your terminal sess
 
 `seyal --help` describes the app’s launch modes and `seyal --version` reports its release. Both exit with status 0. An unrecognized top-level argument exits with status 2. `seyal --ctl --version` reports the CLI package version.
 
+## Launch options
+
+| Command | What it does |
+| --- | --- |
+| `seyal` | Open the window |
+| `seyal --session NAME` | Open the window of a [named service](#select-a-named-service) |
+| `seyal --window-size WIDTHxHEIGHT` | Open the window at a given size |
+| `seyal session list` | List running and saved services |
+| `seyal session start NAME` | Start a named service |
+| `seyal --service` | Run the background service without a window |
+| `seyal --ctl ACTION` | Call an action |
+| `seyal --mcp` | Serve [MCP](/reference/mcp/) over standard input and output |
+| `seyal --local` | Open a window that runs its own shells. They end when it closes |
+| `seyal --stop-all` | Stop every background service of this channel and **end all their shells** |
+| `seyal --help`, `seyal --version` | Print help or the installed release |
+
+`--service`, `--ctl` and `--mcp` also take `--session NAME`.
+
 ## Discover actions
 
 ```sh
@@ -15,7 +33,7 @@ seyal --ctl help session.read
 seyal --ctl --json help session.read
 ```
 
-`actions.list` describes the running service's actions, parameters, and permission scopes. `help` can read the CLI's built-in registry when a service is unavailable. `seyal --ctl skill` prints an agent guide generated for the installed CLI version.
+`actions.list` describes the running service's actions, parameters, and permission scopes. `help` can read the CLI's built-in registry when a service is unavailable. `seyal --ctl skill` prints an agent guide generated for the installed CLI version. The [action reference](/reference/actions/) lists every action by what it works on.
 
 ## Call an action
 

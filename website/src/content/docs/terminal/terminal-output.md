@@ -1,0 +1,120 @@
+---
+title: "Search, copy and record terminal output"
+description: "Find text, jump between commands, select with the keyboard, type into several panes, and save output to a file."
+---
+
+The keys on this page are the macOS defaults. Every command is also in the palette: press **Cmd+Shift+P** and type its name.
+
+## Find text in a pane
+
+Press **Cmd+F** and type. The view jumps to the first match, and the bar shows your position, such as `3/12`.
+
+| Key | What it does |
+| --- | --- |
+| **Enter** / **Shift+Enter** | Go to the next or previous match |
+| **Option+C** | Match upper and lower case exactly, or stop doing so |
+| **Esc** | Close the search |
+
+To find a pane instead, press **Cmd+/** or choose **Search All Panes** in the palette. It searches pane, tab, workspace, session and agent names.
+
+## Jump between commands
+
+Press **Cmd+Option+Up** or **Cmd+Option+Down** to scroll to the previous or next prompt. Past the last prompt, the view returns to the live screen. Nothing is sent to your shell.
+
+This works in zsh, bash and fish while `terminal.shell_integration` is on, which is the default. The setting affects shells you start after changing it.
+
+## Select text with the keyboard
+
+Press **Cmd+Y** to start. The keys below move through the output and do not reach the program.
+
+| Key | What it does |
+| --- | --- |
+| Arrow keys, or **H** **J** **K** **L** | Move the cursor |
+| **Home** / **End**, **Page Up** / **Page Down** | Move to the start or end of the line, or by a page |
+| **V** | Select characters |
+| **Shift+V** | Select whole lines |
+| **Ctrl+V** | Select a rectangle |
+| **Y** | Copy the selection and finish |
+| **Esc** | Finish without copying |
+
+With the mouse, double-click selects a word and triple-click selects a line. See [navigate and copy](/start/keyboard/#navigate-and-copy).
+
+## Pick a link, path or hash
+
+Press **Cmd+Shift+H** to list the web addresses, file paths and commit hashes visible in your panes. A path is listed only when it starts with `/`, `./`, `../` or `~/`. Choose one with the arrow keys and press **Enter** to copy it, or press **1** to **9**. Press **O** to open a selected web address. **Esc** closes the list.
+
+You can also [click links in the output](/terminal/workflows/#follow-links-in-terminal-output).
+
+## Type into several panes at once
+
+Press **Cmd+Option+I**, or choose **Type in All Panes**, to send your typing to every pane in the tab. Each pane shows a **BROADCAST** badge while this is on. Run the command again to stop.
+
+A paste still goes only to the focused pane. To paste the same text into the panes you are broadcasting to, choose **Send Text to All Panes**. To choose the panes yourself, use **Select Several Panes**. Seyal asks first when your typing would reach a [protected pane](/terminal/connecting-machines/#environment-labels-and-protected-targets).
+
+## Add a file path or an image
+
+- Drop a file on a pane, or choose **Insert File Path…**, to type its quoted path. Nothing runs until you press **Return**.
+- Copy an image and press **Cmd+V**. By default, Seyal saves the image to a file and types its path when the clipboard has no text to paste. Change this with `terminal.image_paste` in the [settings reference](/configure/config-reference/).
+
+## Clear or repair a terminal
+
+- **Clear Terminal** clears the screen. The running program is not touched.
+- **Reset Terminal** repairs a terminal that shows garbled output. It resets the terminal's modes, colors, screen and scrollback after you confirm. The program keeps running.
+
+## Save output to a file
+
+Recording is off until you start it. It writes what the pane prints from then on, not what is already there.
+
+First allow the folder. This command replaces the whole list of allowed folders, so run `seyal --ctl files.roots` first and include any you want to keep.
+
+```sh
+seyal --ctl files.roots '{"set":["/absolute/path/to/logs"]}'
+```
+
+Then start recording. Get the session ID from `seyal --ctl session.list`.
+
+```sh
+seyal --ctl capture.start '{"session":"SESSION_ID","path":"/absolute/path/to/logs/dev.log","redact":true}'
+seyal --ctl capture.list
+seyal --ctl capture.stop '{"session":"SESSION_ID"}'
+```
+
+Only your account can read the file. It holds the raw output, including color and cursor codes. Recording to a file that already exists is refused unless you add `"overwrite":true`. `redact` masks likely secrets line by line, but it can miss some, so read the file before you share it. A recording stops growing at 8 MiB unless you set `max_bytes`. If the folder is not allowed, the command answers `path is outside the authorized roots`.
+
+To copy only what is on screen now, use `pane.capture`. It returns plain text, ANSI, HTML, SVG or PNG.
+
+```sh
+seyal --ctl pane.capture '{"session":"SESSION_ID","format":"plain"}'
+```
+
+To keep scrollback across restarts, see [saved terminal history](/help/support/#local-data-and-privacy).
+
+## Keep text you paste often
+
+Keep a snippet under a name and paste it into any session. Snippets last until the background service stops. Seyal asks for `"confirm":true` before it pastes several lines into a program that would run them one by one.
+
+```sh
+seyal --ctl buffer.set '{"name":"deploy","text":"make deploy ENV=staging"}'
+seyal --ctl buffer.list
+seyal --ctl buffer.paste '{"name":"deploy","session":"SESSION_ID"}'
+```
+
+## Record and replay input
+
+A tape is a short text file of input to send to a session. `tape.record_start` records input that arrives through Seyal's actions, and `tape.record_stop` returns the tape. Seyal leaves out input typed at password prompts. Review a tape before you run it.
+
+```sh
+seyal --ctl tape.record_start '{"session":"SESSION_ID"}'
+seyal --ctl session.send_text '{"session":"SESSION_ID","text":"echo hello\n"}'
+seyal --ctl tape.record_stop '{"session":"SESSION_ID"}'
+```
+
+The returned tape looks like this:
+
+```text
+tape 1
+# recorded; review before running. Secrets were omitted.
+send "echo hello\n"
+```
+
+Pass the tape as `text` to `tape.run`. Use `"dry_run":true` to list the steps, then `"confirm":true` to send them.

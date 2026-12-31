@@ -41,7 +41,7 @@ Keep the background service running to return to the same shells after closing t
 | Jump to a blocked agent | `Cmd+J` |
 | [Undo a pane close](/terminal/session-state/) | `Cmd+Shift+T` |
 
-Press **Cmd+?** in Seyal to see your effective bindings. See [all keyboard shortcuts](/start/keyboard/).
+Choose **Keyboard Shortcuts…** in the palette (**Cmd+Shift+P**) to see your effective bindings. See [all keyboard shortcuts](/start/keyboard/).
 
 :::note[Apple Silicon Macs only]
 Intel Macs, Linux desktop, and Windows have no supported desktop build. Seyal has no remote network transport yet. [See the evidence and current limits](/help/release-status/).
@@ -62,5 +62,7 @@ New to Seyal? Read the [product overview](/start/overview/) first.
 ## What to trust
 
 Pages describe what Seyal does today. Anything planned lives on the [release status](/help/release-status/) page, not in the guides. Release status links each claim to its evidence.
+
+These guides were checked against 0.0.1-beta.6. A feature added after that beta says **Not in release 0.0.1-beta.6** beside it. If you run that beta or an older one, you do not have it. See [what was added since](/help/release-status/#added-after-this-release).
 
 For your assistant, use the [agent guide](/agents/agent-guide/) ([Markdown](/raw/agents/agent-guide.md)).

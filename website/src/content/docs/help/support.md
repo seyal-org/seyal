@@ -15,6 +15,8 @@ For a vulnerability, use the [private reporting instructions](https://github.com
 
 ## Report wrong terminal colors
 
+The color details in this report are **Not in release 0.0.1-beta.6**. On that release, attach a screenshot of the pane instead.
+
 If a pane turns black or stops matching your theme, collect a report while it still looks wrong. You do not need to restart Seyal or reproduce the problem. Keep a new pane with the right colors open for comparison, then run this from any shell:
 
 ```sh

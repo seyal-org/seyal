@@ -205,6 +205,11 @@
       "permanent": true
     },
     {
+      "source": "/seyal/reference/actions/",
+      "destination": "/seyal/docs/reference/actions/",
+      "permanent": true
+    },
+    {
       "source": "/seyal/reference/cli/",
       "destination": "/seyal/docs/reference/cli/",
       "permanent": true
@@ -292,6 +297,11 @@
     {
       "source": "/seyal/terminal/tasks/",
       "destination": "/seyal/docs/terminal/tasks/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/terminal-output/",
+      "destination": "/seyal/docs/terminal/terminal-output/",
       "permanent": true
     },
     {

@@ -14,6 +14,7 @@ export const DOCS_SIDEBAR: readonly DocsGroup[] = [
     items: [
       'terminal/workflows',
       'terminal/layout',
+      'terminal/terminal-output',
       'terminal/test-in-a-worktree',
       'terminal/git-review',
       'terminal/tasks',
@@ -32,7 +33,7 @@ export const DOCS_SIDEBAR: readonly DocsGroup[] = [
     label: 'Configure',
     items: ['configure/customize', 'configure/configuration', 'configure/config-reference', 'configure/security', 'configure/plugins', 'configure/marketplace', 'configure/packs'],
   },
-  { label: 'Reference', items: ['reference/cli', 'reference/socket-api', 'reference/mcp', 'reference/headless', 'reference/jobs'] },
+  { label: 'Reference', items: ['reference/cli', 'reference/socket-api', 'reference/mcp', 'reference/headless', 'reference/jobs', 'reference/actions'] },
   { label: 'Build for Seyal', items: ['build/agent-reporting'] },
   { label: 'Help', items: ['help/troubleshooting', 'help/release-status', 'help/platforms', 'help/updates', 'help/support'] },
 ];
@@ -70,6 +71,7 @@ const NAV_LABEL: Readonly<Record<string, string>> = {
   'terminal/menu-bar': 'Menu bar',
   'terminal/notifications': 'Notifications',
   'terminal/session-state': 'Session and restore',
+  'terminal/terminal-output': 'Terminal output',
   'terminal/test-in-a-worktree': 'Test in a worktree',
 };
 

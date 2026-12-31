@@ -282,7 +282,7 @@ Set these limits in the config file. The Settings window exposes some, including
 
 ## Change keyboard actions
 
-Use the `[keys]` TOML section for keyboard mappings. Enter `"none"` to disable a configurable default. Some fixed window shortcuts have their own handling. Check the effective mapping with **Cmd+?**.
+Use the `[keys]` TOML section for keyboard mappings. Enter `"none"` to disable a configurable default. Some fixed window shortcuts have their own handling. Check the effective mapping with **Keyboard Shortcuts…** in the palette.
 
 `[keys]` refuses bindings for actions that approve, administer, or change settings or access. `seyal --ctl config check` reports these entries as not allowed.
 
