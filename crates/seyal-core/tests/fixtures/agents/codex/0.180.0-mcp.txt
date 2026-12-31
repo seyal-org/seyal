@@ -1,0 +1,5 @@
+Added global MCP server 'cc2-seyal'.
+Name       Command                                                                                Args   Env  Cwd  Status   Auth       
+cc2-seyal  <program>  --mcp  -    -    enabled  Unsupported
+Removed global MCP server 'cc2-seyal'.
+No MCP servers configured yet. Try `codex mcp add my-tool -- my-command`.

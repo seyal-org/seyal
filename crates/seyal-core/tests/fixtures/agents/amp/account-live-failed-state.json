@@ -1,0 +1,32 @@
+{
+  "state": "failed",
+  "lifecycle_state": "idle",
+  "source": "reported",
+  "wait": {
+    "confidence": "high",
+    "detail": "error",
+    "kind": "error",
+    "since_ms": 7779,
+    "source": "reported"
+  },
+  "detection": {
+    "inferred": true,
+    "rule": "composer-idle"
+  },
+  "report": {
+    "age_secs": 17,
+    "id": 0,
+    "seq": 0,
+    "stale": false,
+    "state": "failed",
+    "ttl_secs": 120,
+    "via": "pane",
+    "wait": {
+      "confidence": "high",
+      "detail": "error",
+      "kind": "error",
+      "since_ms": 17469,
+      "source": "reported"
+    }
+  }
+}

@@ -1,0 +1,68 @@
+[
+  {
+    "step": "idle_before",
+    "state": "idle",
+    "lifecycle_state": "idle",
+    "person_draft": false,
+    "status": null,
+    "delivery": null,
+    "reason": null,
+    "delivered": null,
+    "timed_out": null
+  },
+  {
+    "step": "idle_handover",
+    "state": null,
+    "lifecycle_state": null,
+    "person_draft": null,
+    "status": "running",
+    "delivery": "delivered",
+    "reason": null,
+    "delivered": {
+      "delivered": true,
+      "ready_evidence": "rule:composer-idle",
+      "reason": null
+    },
+    "timed_out": false
+  },
+  {
+    "step": "draft_before",
+    "state": "unknown",
+    "lifecycle_state": "unknown",
+    "person_draft": true,
+    "status": null,
+    "delivery": null,
+    "reason": null,
+    "delivered": null,
+    "timed_out": null
+  },
+  {
+    "step": "draft_handover",
+    "state": null,
+    "lifecycle_state": null,
+    "person_draft": null,
+    "status": "undelivered",
+    "delivery": "person_draft",
+    "reason": null,
+    "delivered": {
+      "delivered": false,
+      "ready_evidence": "deadline: the agent last read unknown",
+      "reason": "person_draft"
+    },
+    "timed_out": false
+  },
+  {
+    "step": "draft_after",
+    "state": "unknown",
+    "lifecycle_state": "unknown",
+    "person_draft": true
+  },
+  {
+    "step": "observed",
+    "provider_received": "parity-handover-opencode-idle",
+    "provider_never_received": "parity-handover-opencode-draft",
+    "draft_still_visible": "parity-draft-opencode",
+    "provider_request_log": "/v1/chat/completions ['parity-handover-opencode-idle'] ['edit', 'glob', 'grep', 'question', 'read', 'shell', 'skill', 'subagent', 'webfetch', 'websearch', 'write', 'execute']",
+    "draft_screen_text": "parity-draft-opencode"
+  }
+]

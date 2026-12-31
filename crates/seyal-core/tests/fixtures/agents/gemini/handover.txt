@@ -1,0 +1,8 @@
+{
+  "delivery": "delivered",
+  "delivered": {
+    "delivered": true,
+    "ready_evidence": "rule:composer",
+    "reason": null
+  }
+}

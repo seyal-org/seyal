@@ -929,9 +929,21 @@ impl Runtime {
                 text.push_str(g);
             }
             if reply != "turn" {
-                text.push_str(&format!(
-                    "\nWhen finished, report back to {from}: $SEYAL_CLI agent result --task {id} \"<what you did, in a few lines>\"\n"
-                ));
+                if shape == Shape::Handover {
+                    let report = json!({
+                        "action": "agent.result",
+                        "params": {"task": id, "result": "<what you did, in a few lines>"},
+                    });
+                    text.push_str(&format!(
+                        "\nWhen finished, report back to {from}. If your registered Seyal MCP server receives this pane's identity, call seyal_call with {report}.\n\
+                         If that MCP setup is unavailable, run \"$SEYAL_CLI\" agent result --task {id} \"<what you did, in a few lines>\".\n\
+                         If the sandbox denies access to the local Seyal socket, request one-time approval through your usual command approval mechanism to run just that report command. Keep the sandbox enabled.\n"
+                    ));
+                } else {
+                    text.push_str(&format!(
+                        "\nWhen finished, report back to {from}: $SEYAL_CLI agent result --task {id} \"<what you did, in a few lines>\"\n"
+                    ));
+                }
             }
             if shape == Shape::Delegate {
                 // A delegation's prompt goes in as given.
@@ -1370,28 +1382,6 @@ impl Runtime {
                     if t.kind != "task" && is_terminal(status) {
                         e.finished = true;
                     }
-                }
-            }
-        });
-        self.persist_task(id);
-    }
-
-    /// The cancel of a task whose agent was asked to stop has been seen through (or has not been
-    /// within the wait): `confirmed` says which. Never writes over an ended task.
-    fn set_cancel(&self, id: &str, confirmed: bool) {
-        self.x_team(|i| {
-            if let Some(t) = i.tasks.get_mut(id)
-                && t.status == "cancel_requested"
-                && !t
-                    .ext
-                    .as_ref()
-                    .is_some_and(|ext| ext.close_pending.is_some())
-            {
-                t.status = "cancelled".into();
-                if let Some(e) = t.ext.as_mut() {
-                    let mut c = e.cancel.clone().unwrap_or_else(|| json!({}));
-                    c["confirmed"] = json!(confirmed);
-                    e.cancel = Some(c);
                 }
             }
         });

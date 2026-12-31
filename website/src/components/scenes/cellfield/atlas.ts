@@ -16,6 +16,8 @@ export const BASE_INDEX: ReadonlyMap<string, number> = new Map(BASE.map((c, i) =
 /** Scripts whose clusters must stay together (shaping across clusters). */
 export const WORD_MODE: ReadonlySet<string> = new Set([
   'Arabic', 'Hebrew', 'Syriac', 'N\u2019Ko', 'Thaana', 'Thai', 'Lao', 'Khmer', 'Myanmar', 'Tibetan', 'Javanese',
+  // The letters hang from one unbroken line, which a cut between clusters would break.
+  'Devanagari', 'Gurmukhi',
 ]);
 const MAX_TILES = 4;
 

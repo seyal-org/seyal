@@ -200,8 +200,9 @@ fn bundled_clients_access_panes_and_capture_the_last_offscreen_frame() {
     assert_eq!(mixed_size, size);
     let pixel = |pixels: &[u8], x, y| pixels.as_chunks::<3>().0[(x + y * size.0) as usize];
     // The title bar takes the dark (Graphite) or light (Porcelain) chrome.
-    assert_eq!(pixel(&mixed_pixels, 520, 8), [0x17, 0x18, 0x1b]);
-    assert_eq!(pixel(&pixels, 520, 8), [0xf1, 0xf1, 0xf4]);
+    // Measured midway between the tab, whose shadow ends where the font puts it, and the search.
+    assert_eq!(pixel(&mixed_pixels, 610, 8), [0x17, 0x18, 0x1b]);
+    assert_eq!(pixel(&pixels, 610, 8), [0xf1, 0xf1, 0xf4]);
     assert_eq!(pixel(&mixed_pixels, 180, 200), [255, 255, 255]);
     assert_eq!(pixel(&pixels, 180, 200), [255, 255, 255]);
     assert_eq!(read_png(&capture), (size, pixels.clone()));

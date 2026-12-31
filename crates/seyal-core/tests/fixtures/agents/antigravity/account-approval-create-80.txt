@@ -1,0 +1,19 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.6
+     ▀▀▀▀▀▀       [redacted]               (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Helium (High)
+   ▄▀▀    ▀▀▄     /[redacted]
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Use your file creation tool, not the shell, to create new-file.txt here
+  containing the word hello. Do nothing else.
+
+● Edited 1 file (new-file.txt) (ctrl+o to expand)
+
+  Created new-file.txt containing hello.
+
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                             Gemini Helium · high

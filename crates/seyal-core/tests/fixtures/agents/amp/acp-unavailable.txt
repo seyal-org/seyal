@@ -1,0 +1,3 @@
+Error: Unknown command "acp". Run 'amp --help' for the full list.
+
+Run amp --help for a list of available commands.

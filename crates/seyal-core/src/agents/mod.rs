@@ -393,16 +393,7 @@ impl Runtime {
 
     /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
     pub(crate) fn x_per<T>(&self, name: &str, session: &str, f: impl FnOnce(&mut Per) -> T) -> T {
-        crate::lockrank::before_unranked("ext.inner", crate::lockrank::rank::PACK_LEAF);
-        let mut g = self.ext.inner.locked();
-        let p = g
-            .per
-            .entry(name.to_string())
-            .or_insert_with(|| Per::new(session));
-        if p.session != session {
-            *p = Per::new(session);
-        }
-        f(p)
+        self.x_per_with_manifest(name, session, |per, _| f(per))
     }
 
     /// Like [`Self::x_per`] for a caller that looked the session up earlier: does nothing when
@@ -477,7 +468,7 @@ impl Runtime {
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         self.check_agent_session(name, &agent.session, Some(sid))?;
         evidence.check_agent(agent)?;
-        if st == "idle" && !session.matches_screen(evidence.screen_generation, false) {
+        if st == "idle" && !evidence.matches_screen(self, &session, &agent.kind, false) {
             return Err(err(
                 "screen_changed",
                 "terminal changed during state sampling",
@@ -939,13 +930,14 @@ impl Runtime {
     }
 
     fn ext_start_made(self: &Arc<Self>, p: Value) -> CallResult {
-        self.ext_start_made_with_run(p, None)
+        self.ext_start_made_with_run(p, None, None)
     }
 
     pub(crate) fn ext_start_made_with_run(
         self: &Arc<Self>,
         p: Value,
         stable_identity: Option<&runs::Identity>,
+        takeover_session: Option<&str>,
     ) -> CallResult {
         let prompt = p["prompt"].as_str().map(String::from);
         let name = p["agent_name"]
@@ -985,6 +977,7 @@ impl Runtime {
         }) {
             Ok(mut launch) => {
                 launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
+                self.add_private_server_flag(active_profile.kind(&kind_name), &mut launch);
                 Some(launch)
             }
             Err(e) if resume.is_none() && e.code == "invalid_params" && explicit.is_none() => None,
@@ -1047,7 +1040,7 @@ impl Runtime {
             .flatten();
         let r = {
             let _g = EnvGuard::set(self, run_id.clone(), env);
-            self.start_agent_pty(p.clone(), launch)
+            self.start_agent_pty(p.clone(), launch, takeover_session)
         };
         let mut r = r?;
         let sid = r["session"].as_str().unwrap_or("").to_string();

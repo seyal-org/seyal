@@ -1,0 +1,127 @@
+{
+  "initialize": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "protocolVersion": 1,
+      "agentInfo": {
+        "name": "pi-acp",
+        "title": "pi ACP adapter",
+        "version": "0.0.36"
+      }
+    }
+  },
+  "session_new": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "sessionId": "<session>"
+    }
+  },
+  "prompt": {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "method": "session/prompt",
+    "params": {
+      "prompt": [
+        {
+          "text": "P-GATE",
+          "type": "text"
+        }
+      ],
+      "sessionId": "<session>"
+    }
+  },
+  "permission": {
+    "jsonrpc": "2.0",
+    "id": 0,
+    "method": "session/request_permission",
+    "params": {
+      "sessionId": "<session>",
+      "toolCall": {
+        "toolCallId": "<tool-call>",
+        "title": "\u26a0\ufe0f Dangerous command:\n\n  printf '%s\n' sudo > approved-marker.txt\n\nAllow?",
+        "kind": "other",
+        "status": "pending",
+        "rawInput": {
+          "method": "select",
+          "title": "\u26a0\ufe0f Dangerous command:\n\n  printf '%s\n' sudo > approved-marker.txt\n\nAllow?",
+          "options": [
+            "Yes",
+            "No"
+          ]
+        }
+      },
+      "options": [
+        {
+          "optionId": "choice-0",
+          "name": "Yes",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "choice-1",
+          "name": "No",
+          "kind": "reject_once"
+        }
+      ]
+    }
+  },
+  "selected": {
+    "id": 0,
+    "jsonrpc": "2.0",
+    "result": {
+      "outcome": {
+        "optionId": "choice-0",
+        "outcome": "selected"
+      }
+    }
+  },
+  "tool_update": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "<session>",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "toolCallId": "<execution-tool>"
+      }
+    }
+  },
+  "finished": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "stopReason": "end_turn"
+    }
+  },
+  "before": "blocked",
+  "after": "idle",
+  "marker": "approved-marker.txt",
+  "tool_started": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "<session>",
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "<execution-tool>",
+        "title": "bash",
+        "kind": "execute",
+        "status": "pending",
+        "content": [
+          {
+            "type": "terminal",
+            "terminalId": "<execution-tool>"
+          }
+        ],
+        "_meta": {
+          "terminal_info": {
+            "terminal_id": "<execution-tool>",
+            "cwd": "<work>"
+          }
+        }
+      }
+    }
+  }
+}

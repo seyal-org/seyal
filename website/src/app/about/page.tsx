@@ -41,8 +41,7 @@ export default function AboutPage() {
           The name
         </h2>
         <p>
-          Seyal is Tamil for {NAME_ORIGIN.meaning} (<span lang="ta">{NAME_ORIGIN.tamil}</span>). {NAME_ORIGIN.reading}{' '}
-          <a href="https://protamil.com/tamil-dictionaries/chennai-univercity-tamil-lexicon-dictionary/tamil-lexicon-dictionary-1604.html">Tamil Lexicon entry</a>.
+          Seyal means {NAME_ORIGIN.meaning}. {NAME_ORIGIN.reading}
         </p>
       </section>
       <section className={`${styles.card} ${styles.panel}`} aria-labelledby="principles-h">

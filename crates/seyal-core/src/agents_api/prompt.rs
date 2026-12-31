@@ -18,7 +18,7 @@ impl Runtime {
         evidence: StateEvidence,
         text: Option<SubmissionText<'_>>,
         merge: bool,
-        send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
+        send: impl FnOnce(&str) -> Result<T, crate::proto::ErrorBody>,
     ) -> Result<(crate::agent::Submission, T), crate::proto::ErrorBody> {
         // Before the agents lock: reading the manifest takes the locks in the other order.
         if !merge {
@@ -63,7 +63,11 @@ impl Runtime {
         let generation = crate::agent::next_submission_generation()
             .ok_or_else(|| err("limit", "submission generation exhausted"))?;
         let screen = pty.snapshot().screen;
-        let pending = ReportedWork::new(Instant::now(), live_screen_fingerprint(&screen));
+        let pending = ReportedWork::submitted(
+            Instant::now(),
+            live_screen_fingerprint(&screen),
+            evidence.composer.map(|proof| proof.screen_epoch),
+        );
         let typed = text.as_ref().map(|text| match text {
             SubmissionText::Prompt(text) | SubmissionText::Internal(text) => *text,
             SubmissionText::Task { text, .. } => *text,
@@ -78,7 +82,7 @@ impl Runtime {
         {
             return Err(err("foreground_changed", "discovered foreground changed"));
         }
-        let result = send()?;
+        let result = send(&agent.kind)?;
         self.discard_screen_reply(session, None);
         // Report intake needs this same lock, so a reply cannot overtake its accepted prompt.
         if let Some(SubmissionText::Prompt(text) | SubmissionText::Task { text, .. }) = text {
@@ -241,7 +245,7 @@ impl Runtime {
                 },
                 None => SubmissionText::Prompt(&a.text),
             });
-            let result = self.submit_agent_input(&a.agent, &sid, evidence, text, force, || {
+            let result = self.submit_agent_input(&a.agent, &sid, evidence, text, force, |kind| {
                 self.x_inner(|inner| {
                     let holder = inner.per.get(&a.agent).filter(|per| per.session == sid)
                         .and_then(|per| per.holder.as_deref());
@@ -251,7 +255,12 @@ impl Runtime {
                         )));
                     }
                     self.while_granted(grant, || {
-                        s.try_submit_prompt_with_epoch(a.text.clone(), evidence.screen_generation, !force, delay)
+                        s.try_submit_prompt_with_epoch(
+                            a.text.clone(),
+                            evidence.screen_check(&inner.manifest, kind),
+                            !force,
+                            delay,
+                        )
                     })
                     .unwrap_or_else(|| Err(err(
                         "denied",
@@ -342,7 +351,8 @@ impl Runtime {
             let (st, src) = view.lifecycle;
             let now = Instant::now();
             let reports_pending = reports_pending || view.reports_pending;
-            let mut current = false;
+            let current;
+            let screen_current;
             let mut reply = None;
             {
                 let agents = self.agents.locked();
@@ -354,8 +364,15 @@ impl Runtime {
                 {
                     return Err(err("turn_replaced", "another prompt was submitted"));
                 }
-                if view.evidence.check_agent(agent).is_ok() {
-                    current = true;
+                current = view.evidence.check_agent(agent).is_ok();
+                screen_current = current
+                    && (!matches!(
+                        st,
+                        State::Idle | State::Done | State::Failed | State::Blocked
+                    ) || view
+                        .evidence
+                        .matches_screen(self, &s, &agent.kind, view.exited));
+                if current {
                     started |=
                         view.exited || agent.turn_record.activity() || view.submission_settled;
                     reply = agent
@@ -391,9 +408,7 @@ impl Runtime {
             if let Some(mut outcome) = outcome {
                 // A changed screen invalidates both terminal and blocked decisions. No second
                 // lifecycle calculation is made here. Resample through the same reducer.
-                if matches!(outcome, "settled_after_activity" | "blocked")
-                    && !s.matches_screen(view.evidence.screen_generation, view.exited)
-                {
+                if matches!(outcome, "settled_after_activity" | "blocked") && !screen_current {
                     if now < end {
                         continue;
                     }

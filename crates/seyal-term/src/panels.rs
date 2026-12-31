@@ -1412,24 +1412,6 @@ impl PanelsState {
         }
     }
 
-    /// Run detail occupies the Activity tab; only its explicit Git Changes view uses the
-    /// two-column Changes geometry while the tab itself remains Activity.
-    pub(super) fn segment_mode(&self) -> RightMode {
-        if self.run_evidence.is_some() {
-            RightMode::Activity
-        } else {
-            self.mode
-        }
-    }
-
-    pub(super) fn content_mode(&self) -> RightMode {
-        match self.run_evidence.as_ref() {
-            Some(run) if run.view == RunView::Changes && run.git_loaded => RightMode::Changes,
-            Some(_) => RightMode::Activity,
-            None => self.mode,
-        }
-    }
-
     /// The rail is what is drawn: by setting, or because the window is too narrow.
     pub(crate) fn rail_shown(&self) -> bool {
         self.rail || self.rail_fit.get()

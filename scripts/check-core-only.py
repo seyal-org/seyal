@@ -75,6 +75,15 @@ def refused_pack(lines):
     return m[1] if m else None
 
 
+def panic_of(lines):
+    """What the test said as it failed, on one line and cut short, for the report."""
+    text = " ".join(line.strip() for line in lines if line.strip())
+    at = text.find("panicked at ")
+    # The names of the failed tests follow the last one's output.
+    text = text[max(at, 0):].split(" failures: ")[0]
+    return text if len(text) <= 1500 else text[:1500] + "…"
+
+
 def failures(run):
     """(binary, test, refused pack or None) of every failed test."""
     for name, b in sorted(run.items()):
@@ -131,7 +140,8 @@ def judge(run, normal, rows, exists=lambda binary: True):
             if listed:
                 errs.append(f"{b} {t}: listed, but it fails without the policy too")
         else:
-            errs.append(f"CORE NEEDS A PACK: {b} {t} fails with the packs off, without a pack refusal")
+            errs.append(f"CORE NEEDS A PACK: {b} {t} fails with the packs off, without a pack refusal: "
+                        + (panic_of(run[b].output.get(t, [])) or "it said nothing"))
     for (b, t), _ in sorted(rows.items()):
         if b not in run:
             if not exists(b):
@@ -173,6 +183,7 @@ def self_test():
     assert judge(pack, none, {})[0], "an unlisted refusal"
     assert judge(pack, none, {("a", "t"): "remote"})[0], "listed for another pack"
     assert "CORE NEEDS A PACK" in judge(other, ok, {})[0][0]
+    assert judge(other, ok, {})[0][0].endswith("panicked at a.rs:1:1: boom"), "it says why"
     assert "CORE NEEDS A PACK" in judge(other, none, {})[0][0], "never judged without a normal run"
     assert judge(other, other, {}) == ([], ["a t"], [])
     assert judge(other, other, listed)[0] and judge(other, ok, listed)[0], "listed for a wrong reason"

@@ -1,5 +1,5 @@
 // Launch gate: a production build for a real domain must not ship unreviewed transliterations.
-// The canonical brand spelling and the documented Tamil source word are the only exceptions.
+// The canonical brand spelling and the word it was taken from are the only exceptions.
 // Override on purpose with ALLOW_UNREVIEWED_LANGS=1 (the override is printed, so it shows in the build log).
 // Usage: node scripts/launch-gate.mjs            (reads SITE_URL and ALLOW_UNREVIEWED_LANGS from the environment)
 import { fileURLToPath } from 'node:url';
@@ -23,10 +23,10 @@ export function isProductionHost(siteUrl) {
 export function checkLaunchGate(env, langs = PUBLIC_LANGS) {
   const sourceName = (e) =>
     (e.code === 'en' && e.lang === 'en' && e.text === 'Seyal') ||
-    (e.code === 'ta' && e.lang === 'ta' && e.text === 'செயல்' && e.origin === true);
+    (e.code === 'ta' && e.lang === 'ta' && e.text === 'செயல்');
   const unreviewed = langs.filter((e) => !e.reviewed && !sourceName(e)).map((e) => e.code);
   if (!isProductionHost(env.SITE_URL)) return { ok: true, message: `launch gate: ${env.SITE_URL ?? 'no SITE_URL'} is not a production host, skipped` };
-  if (unreviewed.length === 0) return { ok: true, message: 'launch gate: public names are the canonical brand, documented Tamil source, or reviewed entries' };
+  if (unreviewed.length === 0) return { ok: true, message: 'launch gate: public names are the canonical brand, its source word, or reviewed entries' };
   if (env.ALLOW_UNREVIEWED_LANGS === '1') {
     return { ok: true, message: `launch gate: OVERRIDDEN by ALLOW_UNREVIEWED_LANGS=1, ${unreviewed.length} unreviewed entries ship` };
   }

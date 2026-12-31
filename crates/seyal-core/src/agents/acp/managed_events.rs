@@ -4,6 +4,41 @@ use super::*;
 use crate::agent::State;
 use crate::agents::acp::PermissionRequest;
 
+fn safe_value(value: &Value, depth: usize) -> Value {
+    if depth > 4 {
+        return Value::Null;
+    }
+    match value {
+        Value::String(text) => {
+            let (redacted, _) = crate::agents::manifest::redact(text);
+            json!(crate::agents::sanitize(&redacted, 512, false))
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .take(8)
+                .map(|v| safe_value(v, depth + 1))
+                .collect(),
+        ),
+        Value::Object(items) => {
+            let mut safe = serde_json::Map::new();
+            for (key, value) in items.iter().take(16) {
+                let key = crate::agents::sanitize(key, 64, false);
+                safe.insert(key, safe_value(value, depth + 1));
+            }
+            Value::Object(safe)
+        }
+        _ => value.clone(),
+    }
+}
+fn bounded_event(event: Value) -> Value {
+    if serde_json::to_vec(&event).map_or(true, |bytes| bytes.len() > 8 * 1024) {
+        json!({"type":event["type"],"truncated":true,"source":"acp"})
+    } else {
+        event
+    }
+}
+
 pub(super) enum TurnCompletion {
     Ignore,
     CancelRequested,

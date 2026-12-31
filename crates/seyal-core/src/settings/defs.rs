@@ -481,7 +481,7 @@ pub const DEFS: &[Def] = &[
         key: "terminal.pane_env",
         kind: Kind::Text,
         default: || json!(crate::pane_env::DEFAULT_PANE_ENV),
-        description: "Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images and raises OSC 9 notifications, but some programs enable them only for terminals they know by name; the default tells Claude Code to show images anyway and tells Codex (which goes by TERM_PROGRAM) that this is a Ghostty-compatible terminal. Empty adds nothing; applies to panes started afterwards",
+        description: "Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images and raises OSC 9 notifications, but some programs enable them only for terminals they know by name; the default tells agents that go by TERM_PROGRAM that this is a Ghostty-compatible terminal. Each active agent profile adds its own variables to every new pane (launch.pane_env); an entry here with the same name wins. Empty adds nothing from this setting; applies to panes started afterwards",
     },
     Def {
         key: "terminal.click_to_move_cursor",
@@ -618,13 +618,13 @@ pub const DEFS: &[Def] = &[
         key: "integrations.auto_register",
         kind: Kind::Bool,
         default: || json!(true),
-        description: "On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex), only while mcp.grant is also on",
+        description: "On start, register Seyal's MCP server with the installed agent CLIs whose profile declares an MCP registration, only while mcp.grant is also on",
     },
     Def {
         key: "integrations.auto_register_status",
         kind: Kind::Text,
         default: || json!("Not run"),
-        description: "Latest automatic Claude and Codex MCP registration result",
+        description: "Latest automatic MCP registration result",
     },
     Def {
         key: "update.auto_check",

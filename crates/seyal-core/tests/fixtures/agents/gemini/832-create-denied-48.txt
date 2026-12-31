@@ -1,0 +1,23 @@
+      25 line_25 = 125
+      26 line_26 = 126
+      27 line_27 = 127
+      28 line_28 = 128
+      29 line_29 = 129
+      30 line_30 = 130
+
+
+
+ℹ Request cancelled.
+
+Press Ctrl+O to show more lines of the last
+response
+
+────────────────────────────────────────────────
+ Shift+Tab to accept edits
+
+  1 MCP server
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace (/directory)       sandbox
+ ~/work                       no sandbox      …

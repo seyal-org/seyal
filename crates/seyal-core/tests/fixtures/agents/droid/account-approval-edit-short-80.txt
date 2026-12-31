@@ -1,0 +1,24 @@
+   Hooks PreToolUse → 1 completed
+   Edit a-folder-with-a-rather-long-name/and-another-long-folder-name/insi
+        de-it/price.py
+
+   Hooks Notification → permission_prompt
+    └─ /[redacted]/... : Exit code 0
+Edit price.py: (+1 added, -1 removed)
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│   3    3                                                                     │
+│   4    4   def helper_0(x):                                                  │
+│   5            return x + 0                                                  │
+│        5       return x                                                      │
+│   6    6                                                                     │
+│   7    7   def helper_1(x):                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│  Yes, allow                                                                  │
+│  Yes, and always allow low impact commands (file edits and read-only         │
+│commands)                                                                     │
+│  No, cancel                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+  ↑↓ navigate   Enter select   Esc cancel   Ctrl+O expand diff   Alt/Option+E

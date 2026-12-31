@@ -1,0 +1,24 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› escalate
+
+
+✗ You canceled the request to run echo recorded-run > ran.txt
+    ▸ Ran echo recorded-run > ran.txt (exit 1)
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  stub-model default · ~/work · escalate
+  ← for agents · ? for shortcuts                       ⚠ 1 warning · f2 to view

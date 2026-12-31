@@ -1,0 +1,24 @@
+[
+  {
+    "agent": "l-antigravity",
+    "by": "c283",
+    "choice": "approve",
+    "keys": [
+      "Enter"
+    ],
+    "rule": "command-allow-once",
+    "screen_changed": true,
+    "source": "observed"
+  },
+  {
+    "agent": "l-antigravity",
+    "by": "c573",
+    "choice": "deny",
+    "keys": [
+      "Escape"
+    ],
+    "rule": "command-allow-once",
+    "screen_changed": true,
+    "source": "observed"
+  }
+]

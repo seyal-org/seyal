@@ -1,0 +1,40 @@
+
+[Extensions]
+  capture.ts
+
+
+ evidence-slow
+
+
+ Local evidence reply.
+
+
+ evidence-fail
+
+
+ Error: 400: {"code":400,"status":"INVALID_ARGUMENT","message":"Local evidence failure","type":"invalid_request_error"}
+ If this looks like a pi bug, use /bug to send a report to the developers.
+
+
+ evidence-shell
+
+
+
+ $ printf evidence-executed
+
+ evidence-executed
+
+ Took 0.0s
+
+
+ Local evidence reply.
+
+
+ evidence-slow
+
+
+── ⠴ Working ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work
+1.1%/128k (auto)                                                                                          evidence-model

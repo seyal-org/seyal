@@ -1,0 +1,34 @@
+{
+  "action": "handover",
+  "outcome": "passed",
+  "recording": {
+    "outcome": "passed",
+    "reason": "Native receiver delivered its fixture result",
+    "request": {
+      "task": "t1",
+      "delivery": "queued",
+      "from": "fixture-parent",
+      "to": "fixture-claude"
+    },
+    "result_receipt": {
+      "status": "result_ready",
+      "task": "t1",
+      "result": {
+        "at_ms": 1798670602821,
+        "source": "claimed",
+        "text": "live fixture result",
+        "untrusted": true
+      },
+      "result_pending_settlement": true
+    },
+    "native_approval": {
+      "choice": "approve",
+      "keys": [
+        "Enter"
+      ],
+      "rule": "permission-command-variable-once"
+    },
+    "action": "handover",
+    "seyal_commit": "<hex-1>"
+  }
+}

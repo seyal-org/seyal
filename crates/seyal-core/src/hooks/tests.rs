@@ -1,4 +1,5 @@
 use super::*;
+use crate::agents::manifest::HookWait;
 
 pub(super) fn tmp(name: &str) -> PathBuf {
     let d = crate::test_support::root().join(format!("syhook-{}-{name}", std::process::id()));
@@ -67,14 +68,18 @@ fn the_notification_hook_does_not_report_every_notification_as_blocked() {
 fn each_notification_type_maps_to_its_own_state() {
     let note = |ty: &str| {
         map(
-            "claude",
+            CLAUDE,
             "Notification",
             json!({"notification_type": ty, "message": "m"}),
         )
     };
-    let (st, wait) = note("permission_prompt").unwrap();
-    assert_eq!(st, State::Blocked);
-    assert_eq!(wait.unwrap()["kind"], "approval");
+    // A generic notification must not overwrite the tool-specific classification.
+    assert_eq!(note("permission_prompt"), None);
+    for (tool, kind) in [("Bash", "approval"), ("AskUserQuestion", "input")] {
+        let (st, wait) = map(CLAUDE, "PermissionRequest", json!({"tool_name": tool})).unwrap();
+        assert_eq!(st, State::Blocked);
+        assert_eq!(wait.unwrap()["kind"], kind);
+    }
     for ty in ["elicitation_dialog", "elicitation_url_dialog"] {
         let (st, wait) = note(ty).unwrap();
         assert_eq!(st, State::Blocked, "{ty}");
@@ -90,12 +95,12 @@ fn each_notification_type_maps_to_its_own_state() {
     for ty in ["auth_success", "something_new", ""] {
         assert_eq!(note(ty), None, "{ty}");
     }
-    assert_eq!(map("claude", "Notification", json!({})), None);
+    assert_eq!(map(CLAUDE, "Notification", json!({})), None);
     assert_eq!(
-        map("claude", "Notification", json!({"notification_type": 5})),
+        map(CLAUDE, "Notification", json!({"notification_type": 5})),
         None
     );
-    assert_eq!(map("claude", "Notification", Value::Null), None);
+    assert_eq!(map(CLAUDE, "Notification", Value::Null), None);
 }
 
 #[test]
@@ -778,7 +783,11 @@ fn a_reinstall_under_a_smaller_profile_drops_the_event_it_no_longer_lists() {
 
 fn shared_profile(events: &[(&str, &str)]) -> HookProfile {
     HookProfile {
+        shape: Default::default(),
+        matcher_events: vec![],
+        plugin: None,
         opt_in_events: None,
+        shared_server: None,
         correlation: None,
         settings: vec![".shared-agents".into(), "hooks.json".into()],
         events: events
@@ -790,6 +799,7 @@ fn shared_profile(events: &[(&str, &str)]) -> HookProfile {
             .collect(),
         rules: Vec::new(),
         transcript_field: None,
+        session_field: None,
     }
 }
 

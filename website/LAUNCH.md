@@ -66,9 +66,9 @@ privacy text before enabling it. A build counts only on the host of `SITE_URL`.
 
 ## Language review gate
 
-The public hero reads `site/public-langs.ts`, which contains only `Seyal` and the Tamil source word `செயல்` (Tamil Lexicon, p. 1604). The 64 proposed spellings in `site/langs.ts` stay out of the public browser bundle. `scripts/launch-gate.mjs` checks the public list on production builds and rejects any additional unreviewed spelling. After native-speaker review, add a spelling to the public list with `reviewed: true`. `ALLOW_UNREVIEWED_LANGS=1` overrides the gate on purpose and is printed in the build log; leave it unset for production.
+The public hero reads `site/public-langs.ts`, which shows the name in English, Tamil, Malayalam, Hindi and Kannada, all treated alike. The 64 proposed spellings in `site/langs.ts` stay out of the public browser bundle. `scripts/launch-gate.mjs` checks the public list on production builds and rejects an unreviewed spelling other than the brand and its source word. After native-speaker review, set `reviewed: true` in the public list. `ALLOW_UNREVIEWED_LANGS=1` overrides the gate on purpose and is printed in the build log; leave it unset for production.
 
-The Tamil saying stays off the page until the owner confirms its spelling.
+Page text gives the meaning of the name ("Seyal means action") and does not name or favour a language.
 
 ## Manual checks (not automated, cannot be claimed otherwise)
 

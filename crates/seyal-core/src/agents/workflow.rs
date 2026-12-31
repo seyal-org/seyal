@@ -197,6 +197,25 @@ fn physical_dir_identity(path: &std::path::Path) -> std::io::Result<(u64, u64)> 
 }
 
 impl Runtime {
+    /// `x_per` with the profiles held by the same lock.
+    pub(super) fn x_per_with_manifest<T>(
+        &self,
+        name: &str,
+        session: &str,
+        f: impl FnOnce(&mut super::Per, &super::manifest::Store) -> T,
+    ) -> T {
+        crate::lockrank::before_unranked("ext.inner", crate::lockrank::rank::PACK_LEAF);
+        let mut g = self.ext.inner.locked();
+        let super::Inner { per, manifest, .. } = &mut *g;
+        let p = per
+            .entry(name.to_string())
+            .or_insert_with(|| super::Per::new(session));
+        if p.session != session {
+            *p = super::Per::new(session);
+        }
+        f(p, manifest)
+    }
+
     pub(crate) fn workflow_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
             "agent.mail_send" => self.x_mail_send(p),
@@ -383,8 +402,8 @@ impl Runtime {
             return;
         };
         let text = Some(SubmissionText::Internal(&typed));
-        let sent = self.submit_agent_input(n, sid, evidence, text, false, || {
-            self.x_per(n, sid, |p| {
+        let sent = self.submit_agent_input(n, sid, evidence, text, false, |kind| {
+            self.x_per_with_manifest(n, sid, |p, profile| {
                 let held = p.holder.is_some();
                 let q = p
                     .team()
@@ -394,9 +413,9 @@ impl Runtime {
                     .filter(|q| q.id == next && !held)
                     .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
                 let sent = self.while_granted(q.grant.as_deref(), || {
-                    s.try_submit_raw(
+                    s.try_submit_raw_checked(
                         format!("{}\r", q.text).into_bytes(),
-                        evidence.screen_generation,
+                        evidence.screen_check(profile, kind),
                     )
                 });
                 let Some(sent) = sent else {
@@ -572,6 +591,7 @@ impl Runtime {
             resolved.argv[0] = self
                 .resolve_program(&resolved.argv[0], resolved.origin)
                 .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
+            self.add_private_server_flag(active_profile.kind(kind), &mut resolved);
             let profile_sha = (resolved.origin != super::launch::Origin::Explicit)
                 .then(|| active_profile.sha256.clone());
             attempts.push((

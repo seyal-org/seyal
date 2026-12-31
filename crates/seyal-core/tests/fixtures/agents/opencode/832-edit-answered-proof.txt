@@ -1,0 +1,23 @@
+   Recorded local reply.           Recorded local reply.         +
+  ┃
+
+     + 1 edit
+
+     Recorded local reply.
+
+     Build · Recording · 3.4s
+
+  ┃
+  ┃  issue832-edit-prooftwo
+  ┃
+
+     + 1 edit
+
+     Build · Recording · 536ms · interrupted
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Recording local
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ~/work                                     shift+tab agents  ctrl+p commands

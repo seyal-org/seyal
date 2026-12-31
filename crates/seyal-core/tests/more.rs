@@ -159,7 +159,7 @@ fn native_resume_is_explicit_and_honest() {
     assert_eq!(
         code(rt.call(
             "resume.agent",
-            json!({"name": "a1", "kind": "gemini", "id": "abc", "trust": true})
+            json!({"name": "a1", "kind": "fixture-without-resume", "id": "abc", "trust": true})
         )),
         "unsupported"
     );

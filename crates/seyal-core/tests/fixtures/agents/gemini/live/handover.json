@@ -1,0 +1,22 @@
+{
+  "action": "handover",
+  "outcome": "passed",
+  "recording": {
+    "action": "handover",
+    "seyal_commit": "<hex-1>",
+    "kind": "gemini",
+    "cli_version": "0.74.1",
+    "outcome": "passed",
+    "admitted": {
+      "from": "live-lead",
+      "to": "live-worker",
+      "task": "t1",
+      "delivery": "queued"
+    },
+    "settled": {
+      "status": "done",
+      "task": "t1",
+      "result_pending_settlement": false
+    }
+  }
+}
