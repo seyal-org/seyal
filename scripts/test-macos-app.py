@@ -311,7 +311,7 @@ class Seyal:
             read = self.ctl("session.read", {"session": session})
             seen.append((read["cols"], read["rows"]))
             time.sleep(0.5)
-            return seen[-1] in seen[-3:-2]
+            return len(seen) > 2 and len(set(seen[-3:])) == 1
         wait_for("a settled terminal size", settled)
 
     def diagnose(self):

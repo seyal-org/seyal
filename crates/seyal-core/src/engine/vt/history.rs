@@ -109,7 +109,8 @@ impl VtEngine {
     /// Build the handoff replay while the screen and its cell owners still describe one frame.
     pub(crate) fn history_replay(&mut self) -> Result<Replay> {
         let screen = self.screen()?;
-        let replay = replay_screen(&screen, |x, y| {
+        let apart = matches!(self.terminal.mode(Mode::GRAPHEME_CLUSTER), Ok(false));
+        let replay = replay_screen(&screen, apart, |x, y| {
             let at = Point::Viewport(Coordinate {
                 x: x as u16,
                 y: y as u32,
@@ -120,7 +121,7 @@ impl VtEngine {
         let marked = replay.contains(TEMPLATE);
         // The rows only come out again if characters join into cells as they did here. A new
         // terminal joins them (mode 2027), so say otherwise around the redraw.
-        let text = if matches!(self.terminal.mode(Mode::GRAPHEME_CLUSTER), Ok(false)) {
+        let text = if apart {
             let mode = Mode::GRAPHEME_CLUSTER.value();
             format!("\x1b[?{mode}l{replay}\x1b[?{mode}h")
         } else {
@@ -132,7 +133,13 @@ impl VtEngine {
 
 /// VT that redraws a screen of the same size, with optional process-neutral source tags. A row
 /// that continues on the next one is written to its edge and on, so the terminal wraps it again.
-pub(crate) fn replay_screen(s: &Screen, source_at: impl Fn(usize, usize) -> Option<u64>) -> String {
+/// With `apart` the program turned grapheme clustering (mode 2027) off: characters are redrawn
+/// apart, except those in a wide cell, which were joined before it did.
+pub(crate) fn replay_screen(
+    s: &Screen,
+    apart: bool,
+    source_at: impl Fn(usize, usize) -> Option<u64>,
+) -> String {
     let mut o = String::from("\x1b[0m");
     if s.alt_screen {
         o.push_str("\x1b[?1049h");
@@ -214,7 +221,19 @@ pub(crate) fn replay_screen(s: &Screen, source_at: impl Fn(usize, usize) -> Opti
                 }
                 owner = source;
             }
+            // A cell ending in a zero-width joiner was never joined to what follows it.
+            let joined = apart
+                && c.flags & WIDE != 0
+                && c.text.chars().nth(1).is_some()
+                && !c.text.ends_with('\u{200d}');
+            let mode = Mode::GRAPHEME_CLUSTER.value();
+            if joined {
+                o.push_str(&format!("\x1b[?{mode}h"));
+            }
             o.push_str(if c.text.is_empty() { " " } else { &c.text });
+            if joined {
+                o.push_str(&format!("\x1b[?{mode}l"));
+            }
             skip = c.flags & WIDE != 0;
         }
         if unfilled && let Some(x) = edge {

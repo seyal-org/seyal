@@ -100,3 +100,30 @@ fn a_handoff_replay_keeps_the_rows_of_a_program_that_turned_clustering_off() {
     }
     assert!(new.carried_state().contains("\x1b[?2027l"));
 }
+
+#[test]
+fn a_handoff_replay_keeps_characters_joined_before_clustering_was_turned_off() {
+    let family = "ab \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} cdefg";
+    let thumbs = "\u{1f44d}\u{1f3fd}\u{1f44d}\u{1f3fd} abcdef";
+    let heart = "a\u{2764}\u{fe0f}bc";
+    for printed in [family, thumbs, heart] {
+        for off in ["\x1b[?2027l", "\x1bc\x1b[?2027l"] {
+            let mut old = VtEngine::new(12, 6).unwrap();
+            // A reset clears the screen, so it goes first.
+            let (first, last) = if off.starts_with("\x1bc") {
+                (off, "")
+            } else {
+                ("", off)
+            };
+            old.feed(format!("{first}{printed}\r\nnext{last}").as_bytes());
+            let before = old.screen().unwrap();
+            let mut new = VtEngine::new(12, 6).unwrap();
+            new.feed(old.history_replay().unwrap().text.as_bytes());
+            let after = new.screen().unwrap();
+            assert_eq!(after.cursor, before.cursor, "{printed:?}");
+            for y in 0..6 {
+                assert_eq!(text(&after, y), text(&before, y), "{printed:?}: row {y}");
+            }
+        }
+    }
+}

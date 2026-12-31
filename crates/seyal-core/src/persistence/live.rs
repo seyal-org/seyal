@@ -100,7 +100,7 @@ pub fn set_socket(path: &Path) {
 
 /// VT text that redraws `s` on a blank terminal of the same size.
 pub fn replay(s: &Screen) -> String {
-    history::replay_screen(s, |_, _| None)
+    history::replay_screen(s, false, |_, _| None)
 }
 
 fn send_with_fds(

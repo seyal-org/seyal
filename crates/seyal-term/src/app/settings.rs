@@ -62,6 +62,8 @@ impl App {
         let closing = matches!(self.popover_transition, Some((_, false)));
         self.option_as_alt
             && (closing || !self.surface_has_keys())
+            // The comment box stays the typing target while a pop-up over it closes.
+            && !self.composer_focused()
             && self.panels.focus.is_none()
             && !self.copy_mode
             && !self.window_mode
