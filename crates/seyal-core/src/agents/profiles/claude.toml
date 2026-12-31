@@ -1,7 +1,7 @@
 # Built-in profile for the `claude` kind (ADR-0006). Edit a copy in <config>/agents/claude.toml to override it.
 
 id = "claude"
-version = "2026.12.30.1"
+version = "2026.12.31.1"
 engine = 1
 display = "Claude"
 

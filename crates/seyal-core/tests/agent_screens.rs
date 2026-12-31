@@ -310,3 +310,16 @@ fn a_quoted_menu_row_never_lends_its_approve_key_to_another_choice() {
         assert!(approve(kind, &two).is_empty(), "{kind}: two cursors");
     }
 }
+
+#[test]
+fn a_question_needs_input_only_while_its_footer_is_active() {
+    let manifest = Store::default().active;
+    let question = screen("claude-question.txt");
+    let detected = manifest.detect("claude", &question);
+    assert_eq!(
+        detected.rule.unwrap().wait,
+        Some(seyal_core::agents::manifest::HookWait::Input)
+    );
+    let idle = format!("{question}\n{}", screen("claude-idle.txt"));
+    assert_eq!(manifest.detect("claude", &idle).state, "idle");
+}

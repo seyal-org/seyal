@@ -26,7 +26,7 @@ pub(super) struct PaneLine {
     /// The program in the pane, shown at the right of the line.
     pub process: Option<String>,
     pub tile: Option<String>,
-    pub status: Option<Status>,
+    pub status: Option<String>,
 }
 
 pub(super) struct Card {
@@ -69,7 +69,15 @@ impl Card {
                         .filter(|p| !p.is_empty())
                         .map(|p| panels::plain(&p, 40)),
                     tile: meta.and_then(|row| row.tile.clone().or_else(|| row.process.clone())),
-                    status: meta.and_then(panels::PaneRow::agent_status),
+                    // The state the pane's icon shows: its own report, else its agent's state.
+                    status: meta
+                        .and_then(panels::PaneRow::agent_status)
+                        .or_else(|| app.panels.pane_agent_status(pane))
+                        .map(state_word)
+                        .or_else(|| {
+                            meta.filter(|row| row.agent.is_some())
+                                .map(|_| "unknown".into())
+                        }),
                 }
             })
             .collect();
@@ -108,17 +116,9 @@ impl Card {
     }
 }
 
-/// The state a line names after its program, in the design's lower-case words; none for a quiet
-/// pane.
-fn state_word(status: Status) -> Option<String> {
-    match status {
-        Status::Idle
-        | Status::Completed
-        | Status::Succeeded
-        | Status::Exited
-        | Status::Background(_) => None,
-        other => Some(other.label().to_lowercase()),
-    }
+/// The state a line names after its program, in the design's lower-case words.
+fn state_word(status: Status) -> String {
+    status.label().to_lowercase()
 }
 
 /// Where the card goes: under a title-bar capsule, or beside a sidebar row.
@@ -323,16 +323,13 @@ pub(super) fn draw(
         );
         let text_x = x + PAD + TILE + 6.0;
         // One line: the name, then the program with its state ("cargo test · running").
-        let state = pane
-            .status
-            .filter(|_| appearance.show_status)
-            .and_then(state_word);
+        let state = pane.status.as_deref().filter(|_| appearance.show_status);
         let right = match (&pane.process, state) {
             (Some(process), Some(state)) if appearance.show_process => {
                 Some(format!("{process} \u{b7} {state}"))
             }
             (Some(process), None) if appearance.show_process => Some(process.clone()),
-            (_, Some(state)) => Some(state),
+            (_, Some(state)) => Some(state.to_owned()),
             _ => None,
         };
         let right_w = right

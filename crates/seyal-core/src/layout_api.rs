@@ -779,14 +779,64 @@ impl Runtime {
     }
 }
 
-/// Recognises standalone spinner frames in an OSC title before the user's template is expanded.
+/// Removes a standalone status mark from the terminal-supplied part of an agent row title.
 fn title_after_spinner(title: &str) -> Option<&str> {
     let title = title.trim_start();
-    let (prefix, rest) = title.split_once(char::is_whitespace).unwrap_or((title, ""));
-    match prefix {
-        "⠋" | "⠙" | "⠹" | "⠸" | "⠼" | "⠴" | "⠦" | "⠧" | "⠇" | "⠏" | "✻" | "✳" => {
-            Some(rest.trim_start())
+    let (prefix, rest) = if let Some(bracketed) = title.strip_prefix('[') {
+        let (mark, rest) = bracketed.split_once(']')?;
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
         }
-        _ => None,
+        (mark.trim(), rest)
+    } else {
+        title.split_once(char::is_whitespace).unwrap_or((title, ""))
+    };
+    let mut chars = prefix.trim_end_matches(['\u{FE0E}', '\u{FE0F}']).chars();
+    let (Some(mark), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    let symbol = matches!(
+        mark,
+        '\u{2800}'..='\u{28FF}' // braille patterns
+        | '\u{25A0}'..='\u{25FF}' // geometric shapes
+        | '\u{2600}'..='\u{27BF}' // miscellaneous symbols and dingbats
+        | '\u{00B7}'
+    );
+    (symbol || (title.starts_with('[') && matches!(mark, '!' | '?'))).then(|| rest.trim_start())
+}
+
+#[cfg(test)]
+mod spinner_tests {
+    use super::title_after_spinner;
+
+    #[test]
+    fn an_agents_spinner_mark_is_not_part_of_the_shown_title() {
+        for (title, rest) in [
+            ("✳ Fix links", "Fix links"),
+            ("⠂ Fix links", "Fix links"),
+            ("⠋ Fix links", "Fix links"),
+            ("✶ Fix links", "Fix links"),
+            ("· Fix links", "Fix links"),
+            ("◐ Fix links", "Fix links"),
+            ("◓ Fix links", "Fix links"),
+            ("◐\u{FE0F} Fix links", "Fix links"),
+            ("[ ! ] Fix links", "Fix links"),
+            ("[◐] Fix links", "Fix links"),
+        ] {
+            assert_eq!(title_after_spinner(title), Some(rest), "{title}");
+        }
+        for plain in [
+            "Fix links",
+            "- Fix",
+            "ab Fix",
+            "✳Fix",
+            "*",
+            "",
+            "[WIP] Fix",
+            "[x] Fix",
+            "[!]Fix",
+        ] {
+            assert_eq!(title_after_spinner(plain), None, "{plain}");
+        }
     }
 }

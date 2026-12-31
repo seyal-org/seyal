@@ -26,6 +26,7 @@ mod call;
 #[cfg(test)]
 mod call_path_tests;
 pub mod capability;
+mod closed_tabs;
 mod cwd_save;
 mod discovery;
 pub(crate) mod embedder;
@@ -56,7 +57,7 @@ pub mod state;
 pub(crate) use call::call_low;
 
 pub use actions::{ACTIONS, ActionSpec, spec_of};
-pub(crate) use hints::screen_links;
+pub(crate) use hints::{screen_links, strip_location};
 pub use lifecycle::{SHUTDOWN_BOUND, ShutdownReport};
 
 #[derive(Default)]
@@ -286,6 +287,20 @@ struct ClosedPane {
     before: Tab,
     after: Tab,
     expires: Instant,
+    /// Set when the whole tab was closed: one entry per pane shares it, so one reopen brings the
+    /// tab back with all of them.
+    tab_info: Option<ClosedTab>,
+}
+
+/// Where a closed tab sat, and what is left of it when it stayed as the workspace's empty tab.
+#[derive(Clone)]
+struct ClosedTab {
+    workspace: String,
+    index: usize,
+    /// `Some` when the tab stayed behind empty (`mux.last_tab_behavior`): reopening fills it again.
+    kept_empty: Option<Tab>,
+    /// One id per close, shared by the group's entries: two closes of one tab stay two groups.
+    group: u64,
 }
 const MAX_UNDO_CLOSED: usize = 16;
 

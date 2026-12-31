@@ -262,7 +262,6 @@ impl App {
             reduced_motion: false,
             signal_budget: std::cell::Cell::new(0),
             signal_animating: std::cell::Cell::new(false),
-            agent_icon_wake: None,
             clock_epoch: Instant::now(),
             last_signal_frame: Instant::now(),
             transition: None,

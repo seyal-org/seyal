@@ -564,7 +564,6 @@ impl App {
             let mut rows = pane_rows(&state);
             self.retile(&mut rows);
             let mut activity = parse_activity(&state);
-            activity.track_icon_changes(&self.panels.activity, Instant::now());
             activity.runs.clone_from(&self.panels.activity.runs);
             activity
                 .runs_cursor
@@ -1099,10 +1098,6 @@ impl App {
     }
 
     pub(super) fn activate_accessible_navigation(&mut self, target: NavigationTarget) {
-        if target == NavigationTarget::ViewActivity {
-            self.set_panel("activity", true, true);
-            return;
-        }
         if let NavigationTarget::Agent(key) = &target {
             let item = self
                 .panels

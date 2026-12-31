@@ -71,6 +71,8 @@ themes.rs workspace
 userconfig.rs workspace
 userconfig_edit.rs workspace
 runtime/layout_call workspace
+runtime/closed_tabs.rs workspace
+runtime/closed_tabs_tests.rs workspace
 runtime/sessions.rs workspace
 runtime/reopen_pane.rs workspace
 runtime/sessions_tests.rs workspace

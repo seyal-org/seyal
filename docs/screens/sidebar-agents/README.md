@@ -25,3 +25,7 @@ BIN="$PWD/target/release/seyal-term" OUT=/tmp/seyal-sidebar SCENES=kinds \
 Each row name gives the expected state. The status icon shows what Core observed or received from a recorded hook. Idle rows replay styled captures of empty composers and wait for them to settle. Done rows show work first, send the recorded end event with another tab active, then replay the empty composer. For a transcript-backed event, the embedded runner reports the outcome in the paired transcript. Capture logs are saved alongside the PNGs.
 
 Not captured: an agent-started job row (Core refuses `job.start` from a pane program; covered by unit and Core tests), light theme, high contrast, a live agent, hardware-GPU qualification, reduced motion. Rail and title-bar tabs are compact by design: the state shows as a dot on the tile and the word is in the accessible name, in full wording ("Approval", and a background wait with its count). No reference images were refreshed.
+
+## Focused-agent mark
+
+`focus-mark-{before,after}-{sidebar,rail}.png` are the `small` fixture (1280×1100, scale 2). The agent `other` runs in the focused pane, so after the change its row (and its tile on the rail) sits in the raised card. Before is the commit before `cc50291e` (no mark), after is this branch's candidate; both debug builds, rendered with `fixtures/capture.sh` (`SCENES="small-sidebar:1280x1100 small-rail:1280x1100"`). The fixture is synthetic. Not captured: light theme, title-bar tab layout, hardware-GPU qualification.

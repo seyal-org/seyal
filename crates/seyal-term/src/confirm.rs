@@ -700,7 +700,15 @@ fn describe_raw(
                     "Close others",
                 )
             };
-            let mut detail = format!("{} and their shells will end.", panes_word(ids.len()));
+            // A closed tab keeps its shells for the undo window and can be reopened until it ends.
+            let mut detail = if action == "tab.close" {
+                format!(
+                    "{} will close; the tab can be reopened until the undo window ends.",
+                    panes_word(ids.len())
+                )
+            } else {
+                format!("{} and their shells will end.", panes_word(ids.len()))
+            };
             if let Some(p) = programs(&ids) {
                 detail.push_str(&format!(" Running: {p}."));
             }
@@ -963,7 +971,7 @@ mod tests {
         );
         assert_eq!(
             tab.detail,
-            "2 panes and their shells will end. Running: cargo."
+            "2 panes will close; the tab can be reopened until the undo window ends. Running: cargo."
         );
         let others = describe(
             "tab.close_others",

@@ -9,7 +9,7 @@ Put your main shell or coding agent in one pane. Split right for tests or logs, 
 
 ## Follow links in terminal output
 
-Hold **Cmd** on macOS or **Ctrl** on Linux and click a link in agent output. HTTP and HTTPS links open in your browser. Local files and folders are revealed in your file manager when safe. Seyal accepts plain links, OSC 8 hyperlinks, and inline Markdown links such as `[Screenshot](./artifacts/preview.png)`.
+**Unreleased.** Hold **Cmd** on macOS or **Ctrl** on Linux and click a link in agent output. HTTP and HTTPS links open in your browser. Supported local documents, such as Rust source, text, PDFs and images, open in their default app. Other ordinary files and folders are shown in your file manager. Seyal refuses scripts, programs and bundles. Paths like `src/lib.rs:42` work when the file exists. Seyal accepts plain links, OSC 8 hyperlinks, and inline Markdown links such as `[Screenshot](./artifacts/preview.png)`.
 
 A relative path starts from the verified working directory of a local pane. An absolute path or a local `file://` URL names its own location. If a file is missing or a link uses an unsupported scheme, Seyal shows why it could not follow the link. Reference-style Markdown, destinations containing spaces, and file URLs naming another host are unsupported.
 
