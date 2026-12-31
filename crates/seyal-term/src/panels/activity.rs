@@ -84,15 +84,25 @@ impl RunState {
 
     pub(in crate::app) fn label(self) -> &'static str {
         match self {
-            Self::Starting => "starting",
-            Self::Running => "running",
-            Self::Idle => "idle",
-            Self::Waiting => "waiting",
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-            Self::Unknown => "unknown",
+            Self::Starting => "Starting",
+            Self::Running => "Running",
+            Self::Idle => "Idle",
+            Self::Waiting => "Waiting",
+            Self::Completed => "Completed",
+            Self::Failed => "Failed",
+            Self::Cancelled => "Cancelled",
+            Self::Unknown => "Unknown",
         }
+    }
+}
+
+/// How a run's disposition reads to a person (`closed` and `orphaned` are Core's words).
+pub(in crate::app) fn disposition_label(disposition: &str) -> String {
+    match disposition {
+        "live" => "Live".into(),
+        "closed" => "Finished".into(),
+        "orphaned" => "Ended with open tasks".into(),
+        other => plain(other, 24),
     }
 }
 

@@ -1001,11 +1001,9 @@ impl App {
             let items = panels::changes_items(&p.changes.files);
             p.first = panels::changes_keep_file(&items, p.first, p.selected, layout.list[3]);
         }
-        p.act_sel = p
-            .act_sel
-            .min((p.act_agents.len() + p.activity.background.len()).saturating_sub(1));
+        p.act_sel = p.act_sel.min(p.act_row_count().saturating_sub(1));
         // A refresh bounds the wheel offset. Only keyboard navigation follows the selection.
-        p.act_first = p.act_first.min(p.act_items().len().saturating_sub(1));
+        p.act_first = p.act_first.min(p.act_item_count().saturating_sub(1));
         let f = &mut p.files;
         f.selected = f.selected.min(f.row_count().saturating_sub(1));
         f.first = keep_visible(f.first, f.selected, rows, f.row_count());
@@ -1084,10 +1082,17 @@ impl App {
     }
 
     pub(super) fn activate_accessible_activity(&mut self, node: accesskit::NodeId) -> bool {
-        if self.panels.mode != RightMode::Activity
-            || self.panels.run_evidence.is_some()
-            || self.geometry().right_panel.is_none()
+        if self.geometry().right_panel.is_none() {
+            return false;
+        }
+        if node == super::accessibility::A11Y_RUN_BACK
+            && self.panels.run_evidence.is_some()
+            && self.close_agent_changes()
         {
+            self.sync();
+            return true;
+        }
+        if self.panels.mode != RightMode::Activity || self.panels.run_evidence.is_some() {
             return false;
         }
         let Some(place) = self.accessibility_ids.activity_target(node).cloned() else {

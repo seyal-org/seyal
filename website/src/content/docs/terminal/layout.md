@@ -41,6 +41,8 @@ In the full sidebar, rest the pointer on an agent row to read the full title, st
 
 Press **Cmd+Option+0** on macOS or **Ctrl+Alt+0** on Linux. The right-hand **Activity** panel lists terminal programs and managed jobs under **Processes & jobs**. Select a row with a pane to jump there. The two-second age filter (`activity.min_age_secs`) applies to foreground programs. Background programs skip that filter. Use `activity.ignore` to hide matching foreground and background programs from Activity. The [quit and pane-close checks](/terminal/session-state/) still account for background work hidden from Activity.
 
+**Not in release 0.0.1-beta.6.** Activity keeps live agents in the sidebar and lists processes, jobs and agent runs in the right panel. The process row shows its owner or pane first. The default `activity.ignore` hides standalone language-server binaries by name. A value you set replaces that list.
+
 With tabs in the full sidebar, drag the divider to resize **Agents** or click its header to fold it. With tabs in the title bar, the section fills the sidebar. On the rail, agents appear as tiles and **+N** counts agents that do not fit. In a narrow window, the sidebar can shrink to the rail to let the right panel fit. If both still cannot fit, the panel opened last takes precedence.
 
 **Cmd+Backslash** switches the sidebar between full and rail, and **Cmd+Option+Backslash** shows or hides it.

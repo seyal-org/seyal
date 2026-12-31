@@ -845,6 +845,14 @@ fn activity_run_history_keeps_rows_on_error_and_clears_only_on_success() {
             .contains("unavailable")
     );
     assert_eq!(app.panels.act_rows()[0].name, "Run history unavailable");
+    for more in [false, true] {
+        app.panels.activity.runs_more = more;
+        app.panels.act_sel = usize::MAX;
+        app.panels.act_first = usize::MAX;
+        app.clamp_panel_scroll();
+        assert_eq!(app.panels.act_sel + 1, app.panels.act_rows().len());
+        assert_eq!(app.panels.act_first + 1, app.panels.act_items().len());
+    }
 }
 
 #[test]

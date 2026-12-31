@@ -1431,3 +1431,64 @@ fn run_tasks_show_newest_numeric_ids_and_metadata() {
         "running"
     );
 }
+
+#[test]
+fn escape_and_the_back_row_return_from_run_detail_to_the_activity_list() {
+    use crate::app::accessibility::A11Y_RUN_BACK;
+    use crate::app::panels::{RightMode, RunEvidence, RunView};
+
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    for (view, git_loaded) in [
+        (RunView::Now, false),
+        (RunView::Tasks, false),
+        (RunView::Timeline, false),
+        (RunView::Reply, false),
+        (RunView::Changes, false),
+        (RunView::Changes, true),
+    ] {
+        for action in ["key", "pointer", "accessibility"] {
+            app.panels.run_evidence = Some(RunEvidence {
+                run_id: "run-back".into(),
+                view,
+                git_loaded,
+                ..Default::default()
+            });
+            app.panels.focus = Some(PanelFocus::Right);
+            let generation = app.panels.run_view_generation;
+            let geometry = app.geometry();
+            let tree = app.accessible_tree(&mut Default::default(), &[], &geometry);
+            let (_, back) = tree
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == A11Y_RUN_BACK)
+                .expect("each run view exposes its Back button");
+            assert_eq!(back.role(), accesskit::Role::Button);
+            assert_eq!(back.label(), Some("Back to Activity"));
+            assert!(back.supports_action(accesskit::Action::Click));
+            match action {
+                "key" => assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape))),
+                "pointer" => {
+                    let rect = geometry.right_panel.unwrap();
+                    let layout = crate::app::panels::panel_layout(rect, &app.panels);
+                    app.pointer = (
+                        f64::from(layout.back[0] + 6.0),
+                        f64::from(layout.back[1] + 6.0),
+                    );
+                    assert!(app.panel_click_at_pointer());
+                }
+                _ => assert!(app.activate_accessible_activity(A11Y_RUN_BACK)),
+            }
+            assert!(app.panels.run_evidence.is_none(), "{view:?} via {action}");
+            assert_eq!(app.panels.run_view_generation, generation.wrapping_add(1));
+            assert_eq!(app.panels.mode, RightMode::Activity);
+            assert_eq!(app.panels.focus, Some(PanelFocus::Right));
+            assert!(!app.activate_accessible_activity(A11Y_RUN_BACK));
+            let list = app.accessible_tree(&mut Default::default(), &[], &app.geometry());
+            assert!(!list.nodes.iter().any(|(id, _)| *id == A11Y_RUN_BACK));
+        }
+    }
+    // A second Esc, now on the list, hands the keyboard back.
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape)));
+    assert_eq!(app.panels.focus, None);
+}

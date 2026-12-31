@@ -22,8 +22,8 @@ pub(super) use right::agent_changes::{
     AgentChanges, ChangedFile, Changes, READ_ONLY, parse_changes,
 };
 pub(super) use right::{
-    ACT_ROW, ActItem, ActRow, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_agents, act_hit,
-    act_keep_visible, panel_layout, right_hit, right_layout,
+    ACT_ROW, ActItem, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_hit, act_keep_visible,
+    panel_layout, right_hit, right_layout,
 };
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
@@ -1085,9 +1085,7 @@ pub(super) struct PanelsState {
     pub run_io_tickets: std::collections::HashSet<u64>,
     pub run_update_inflight: bool,
     pub run_update_pending: Option<String>,
-    /// The agents of `agent.list` as Activity rows (the right panel's Activity segment).
-    pub act_agents: Vec<ActRow>,
-    /// First item of the Activity list shown, and the selected row (agents, then background).
+    /// First item of the Activity list shown, and the selected row (background work, then runs).
     pub act_first: usize,
     pub act_sel: usize,
     /// Live state of the agent on each pane (the activity list lags behind it).
@@ -1175,7 +1173,6 @@ impl PanelsState {
             run_io_tickets: Default::default(),
             run_update_inflight: false,
             run_update_pending: None,
-            act_agents: Vec::new(),
             act_first: 0,
             act_sel: 0,
             live: Default::default(),
@@ -1408,7 +1405,7 @@ impl PanelsState {
         match self.content_mode() {
             RightMode::Changes => self.changes_rows(),
             RightMode::Files => self.files.row_count(),
-            RightMode::Activity => self.act_rows().len(),
+            RightMode::Activity => self.act_row_count(),
         }
     }
 

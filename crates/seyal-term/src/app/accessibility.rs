@@ -52,6 +52,7 @@ pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
 pub(super) const A11Y_FORM: u64 = 0x7200_0000;
 pub(super) const A11Y_RENAME_CANCEL: NodeId = NodeId(13);
 pub(super) const A11Y_RENAME_ACCEPT: NodeId = NodeId(14);
+pub(super) const A11Y_RUN_BACK: NodeId = NodeId(15);
 /// Node ids of the Settings sheet's controls.
 pub(super) const A11Y_SETTINGS_FIRST: u64 = 0x7300_0000;
 pub(super) const A11Y_NEW_TAB: NodeId = NodeId(A11Y_NAVIGATION + 1);
@@ -988,9 +989,16 @@ pub(super) fn accessibility_tree(
         let mut rows = Vec::new();
         for (row_id, text, selected) in &panel.rows {
             let row = NodeId::from(*row_id);
-            let mut node = Node::new(Role::ListItem);
+            let is_run_back = row == A11Y_RUN_BACK;
+            let mut node = Node::new(if is_run_back {
+                Role::Button
+            } else {
+                Role::ListItem
+            });
             node.set_label(safe_text(text, 600));
-            node.set_selected(*selected);
+            if !is_run_back {
+                node.set_selected(*selected);
+            }
             if panel.id != A11Y_ACTIVITY || *row_id >= A11Y_ACTIVITY_TARGETS {
                 node.add_action(Action::Click);
             }

@@ -2,6 +2,11 @@ use serde_json::json;
 
 use super::{Def, Kind};
 
+/// What `activity.ignore` hides until the person sets it: standalone language-server binaries, which an
+/// editor or an agent starts behind the scenes and nobody launched on purpose. Data, not logic:
+/// the setting replaces it. Quit and pane-close checks still count these programs.
+const DEFAULT_ACTIVITY_IGNORE: &str = "rust-analyzer,gopls,clangd,lua-language-server";
+
 pub const DEFS: &[Def] = &[
     Def {
         key: "confirm.pane",
@@ -408,8 +413,8 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "activity.ignore",
         kind: Kind::Text,
-        default: || json!(""),
-        description: "Program names (comma-separated or JSON array) the inbox's Working group leaves out of background work, e.g. helper processes an agent starts",
+        default: || json!(DEFAULT_ACTIVITY_IGNORE),
+        description: "Program names (comma-separated or JSON array) that Activity and the inbox's Working group leave out of background work, e.g. helper processes an agent starts. The default lists standalone language-server binaries (rust-analyzer, gopls, clangd, lua-language-server); matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces it, so keep any default name you still want hidden",
     },
     Def {
         key: "activity.max_items",

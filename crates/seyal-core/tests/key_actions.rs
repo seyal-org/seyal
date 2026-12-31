@@ -608,6 +608,40 @@ fn work_left_running_behind_the_prompt_counts_and_an_exited_pane_is_not_an_idle_
 }
 
 #[test]
+fn activity_ignore_defaults_to_language_servers_and_a_set_value_replaces_it() {
+    let rt = Runtime::new();
+    let default = rt
+        .call("settings.get", json!({"key":"activity.ignore"}))
+        .unwrap();
+    let list = default["value"].as_str().unwrap_or_default();
+    for name in ["rust-analyzer", "gopls", "clangd", "lua-language-server"] {
+        assert!(list.split(',').any(|n| n == name), "{name} in {list}");
+    }
+    for shell in [
+        "sh",
+        "bash",
+        "zsh",
+        "node",
+        "pyright-langserver",
+        "typescript-language-server",
+    ] {
+        assert!(
+            !list.split(',').any(|n| n == shell),
+            "{shell} must stay visible"
+        );
+    }
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.ignore","value":"sleep"}),
+    )
+    .unwrap();
+    let set = rt
+        .call("settings.get", json!({"key":"activity.ignore"}))
+        .unwrap();
+    assert_eq!(set["value"], "sleep");
+}
+
+#[test]
 fn activity_ignore_filters_session_running_by_default_but_confirmations_can_include_it() {
     let rt = Runtime::new();
     let (pane, session) = new_tab(&rt, json!(["/bin/sh", "-i"]));
