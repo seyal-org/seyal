@@ -70,8 +70,10 @@ last_line = ["enter to confirm · esc to cancel"]
 id = "question-dialog"
 state = "blocked"
 wait = "input"
-tail = 1
-contains = ["↑/↓ to navigate", "enter to select · esc to cancel"]
+last_line = [
+    "↑/↓ to navigate · enter to select · esc to cancel",
+    "↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel",
+]
 
 # The selected first choice is a one-time grant. File paths and diff lines can wrap,
 # so the permission rules use the option labels and footer.

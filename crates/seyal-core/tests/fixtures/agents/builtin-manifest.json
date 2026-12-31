@@ -1528,14 +1528,15 @@
     {
      "approve_keys": [],
      "confidence": "high",
-     "contains": [
-      "↑/↓ to navigate",
-      "enter to select · esc to cancel"
-     ],
+     "contains": [],
      "deny_keys": [],
      "id": "question-dialog",
+     "last_line": [
+      "↑/↓ to navigate · enter to select · esc to cancel",
+      "↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"
+     ],
      "state": "blocked",
-     "tail": 1,
+     "tail": 25,
      "wait": "input"
     },
     {
