@@ -207,6 +207,7 @@ impl App {
                     | Overlay::Workspaces
                     | Overlay::Sessions
                     | Overlay::ConnectionsView
+                    | Overlay::ReviewView
             )
     }
     /// How long a popover takes to appear (240 ms, a dialog 300 ms, both on the spring) or to
@@ -667,7 +668,10 @@ impl App {
             self.session_theme_failed(&session);
         }
         let focus_ring = self.draw_focus_ring(&mut underlay, focused_card, colors);
-        if let Some(cursor) = s.cursor.filter(|_| self.overlay == Overlay::None) {
+        // The input method's text shows where it will go: not at the cursor while a comment
+        // has the keys.
+        let at_cursor = self.overlay == Overlay::None && !self.composer_focused();
+        if let Some(cursor) = s.cursor.filter(|_| at_cursor) {
             let start = usize::from(cursor.y) * cols + usize::from(cursor.x);
             for (offset, ch) in self.preedit.chars().take(cursor_extent).enumerate() {
                 let index = start + offset;
@@ -1074,30 +1078,8 @@ impl App {
                     Instant::now(),
                 );
             }
-            if let (Some(window), Some(cursor)) = (
-                &window,
-                self.screen.as_ref().and_then(|screen| screen.cursor),
-            ) {
-                window.set_ime_cursor_area(
-                    winit::dpi::PhysicalPosition::new(
-                        {
-                            let offset = self.cell_offsets
-                                [usize::from(cursor.y) * cols + usize::from(cursor.x)]
-                            .unwrap_or_default();
-                            f64::from(f32::from(cursor.x) * self.cell.0 + offset[0])
-                        },
-                        {
-                            let offset = self.cell_offsets
-                                [usize::from(cursor.y) * cols + usize::from(cursor.x)]
-                            .unwrap_or_default();
-                            f64::from(f32::from(cursor.y) * self.cell.1 + offset[1])
-                        },
-                    ),
-                    winit::dpi::PhysicalSize::new(
-                        self.cell.0.max(1.0) as u32,
-                        self.cell.1.max(1.0) as u32,
-                    ),
-                );
+            if let Some(window) = &window {
+                self.place_ime(window, cols);
             }
             // Built only when a screen reader is attached: nothing here runs otherwise.
             if let Some(mut adapter) = self.accessibility.take() {
@@ -1171,8 +1153,12 @@ impl App {
                     .join(". ");
                 (text, laid.controls)
             });
-        let mut panel_nodes =
-            panels::accessible_panels(&self.panels, geometry.right_panel.is_some(), ids);
+        // The wide view covers the right panel: a screen reader meets the view instead.
+        let right = geometry.right_panel.is_some() && self.overlay != Overlay::ReviewView;
+        let mut panel_nodes = panels::accessible_panels(&self.panels, right, ids);
+        if right {
+            panel_nodes.extend(panels::accessible_review(&self.panels));
+        }
         // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
         let popups = self.popup_layout();
         if !popups.is_empty() {
@@ -1280,7 +1266,7 @@ impl App {
             };
             format!("{}. {}{undo}", t.toast.title, t.toast.body)
         });
-        accessibility_tree(
+        let mut tree = accessibility_tree(
             ids,
             accessible_panes,
             &self.focused,
@@ -1363,7 +1349,9 @@ impl App {
                 panels: &panel_nodes,
                 tabs: &accessible_tabs,
             },
-        )
+        );
+        self.describe_editors(&mut tree);
+        tree
     }
     /// A frame whose approval text the renderer had to cut did not show the request in full:
     /// forget it, so it cannot be answered from that frame (the refusal text explains where to

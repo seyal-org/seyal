@@ -203,7 +203,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "privacy.delete",
-        "Delete stored data: any of settings, layout, jobs (their logs too, including ones set aside as corrupt), history, timeline (the in-memory pane timeline), tokens, keybindings, work_records, receipts, Review tasks, artifacts, attachments (files too). Teamwork task bodies can be erased separately with what:[] and agent_tasks:true; opaque replay receipts remain. Needs confirm:\"delete\". Run history can be removed separately with what:[] and the digest from an all:true run.prune preview. Answers {deleted, failed:[{what, problems}], complete}: an item that could not be fully removed is in failed, never in deleted",
+        "Delete stored data: any of settings, layout, jobs (their logs too, including ones set aside as corrupt), history, timeline (the in-memory pane timeline), tokens, keybindings, work_records, receipts, Review tasks, artifacts, attachments (files too), review_comments (the Review pack's line comments). Teamwork task bodies can be erased separately with what:[] and agent_tasks:true; opaque replay receipts remain. Needs confirm:\"delete\". Run history can be removed separately with what:[] and the digest from an all:true run.prune preview. Answers {deleted, failed:[{what, problems}], complete}: an item that could not be fully removed is in failed, never in deleted",
         "admin",
         "{what:[settings|layout|jobs|history|timeline|tokens|keybindings|work_records|receipts|tasks|artifacts|attachments], confirm:'delete', run_digest?:string, agent_tasks?:boolean}",
     ),

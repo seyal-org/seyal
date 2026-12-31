@@ -87,6 +87,10 @@ Use the runtime's existing shell integration, OSC and agent signals where availa
 - Exercise simultaneous real agent, Node, Python, file-watcher, build, SSH and ordinary shell sessions. Verify process transitions, independent rename and restart persistence, live theme switches, and unchanged split, zoom, close, keyboard and scrolling behavior.
 - Run the regression and hardware rendering measurements with the exact tested revision. Report skips, missing evidence and material visual differences for maintainer approval.
 
+## Proposed: review view and Changes panel (awaiting owner approval)
+
+Not yet approved. **Not in release 0.0.1-beta.6.** The Changes panel shows one thing at a time: the changed files under folder headings, or one file (‹ All files, position, previous/next, Expand, name and folder) with its diff. Comments show in full under their lines as cards; new and edited comments are written in a box under the lines. The footer counts the comments and has a primary **Send N…** that opens a small sheet (agent, message, Cancel, Send). The wide review view is a card (radius 14, card elevation) over the panes and the right panel, right of the sidebar, with a 40 pt header (title, All changes / New since I sent, Unified / Side by side, Send N comments, close), a file list, the same diff rows and a 30 pt footer. It reuses the existing tokens, segmented control, buttons, text editor and confirmation card. Captures: `docs/screens/review/capture.sh`.
+
 ## Shipped: attention (bell inbox)
 
 The bell opens the inbox (Needs you, Working, Failed, Done); the sidebar Agents section is gone. Approvals are reviewed on the full request card, then allowed there; the inbox rejects inline. See `design-system.md` for the component rules.

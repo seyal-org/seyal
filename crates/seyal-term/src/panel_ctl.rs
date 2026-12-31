@@ -10,9 +10,10 @@ use super::{
     appearance, chrome, links, panels,
     panels::{
         ActItem, NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH,
-        RightHit, RightMode, RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible,
-        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, panel_layout, parent_of,
-        parse_activity, parse_changes, plan, right_hit, right_layout, sidebar_hit,
+        RightHit, RightLayout, RightMode, RightPref, SidebarHit, TreeDepth, act_hit,
+        act_keep_visible, goto_actions, join_path, keep_visible, navigator_rows, pane_rows,
+        panel_layout, parent_of, parse_activity, parse_changes, plan, right_hit, right_layout,
+        sidebar_hit,
     },
     scene::contains,
     workspaces,
@@ -87,8 +88,12 @@ mod run_tasks;
 #[path = "panel_ctl/run_updates.rs"]
 mod run_updates;
 pub(super) use run_io::{RunIoOperation, RunIoReply, RunIoTicket};
+#[path = "panel_ctl/changes_split.rs"]
+mod changes_split;
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
+#[path = "panel_ctl/review.rs"]
+pub(in crate::app) mod review;
 #[path = "panel_ctl/right_resize.rs"]
 mod right_resize;
 #[path = "panel_ctl/sidebar_menu.rs"]
@@ -656,7 +661,7 @@ impl App {
                 self.force_dirty = true;
             }
         } else if self.panels.loading.is_none() {
-            let every = if self.panels.right_shown() {
+            let every = if self.panels.right_shown() || self.review_view_up() {
                 REFRESH_SHOWN
             } else {
                 REFRESH_HIDDEN
@@ -857,7 +862,7 @@ impl App {
         }
     }
 
-    fn request_changes(&mut self, repo: String) {
+    pub(super) fn request_changes(&mut self, repo: String) {
         if self.panels.changes.repo != repo {
             // The panel belongs to the selected worktree. Clear the previous checkout as soon
             // as the selection changes; the new repository name and its files land together.
@@ -867,7 +872,8 @@ impl App {
             self.force_dirty = true;
         }
         self.panels.loading = Some(repo.clone());
-        self.request_changes_with(repo.clone(), json!({"path":repo}));
+        let params = self.changes_params(&repo);
+        self.request_changes_with(repo, params);
     }
 
     /// Asks Core for changes (`params`); the answer comes back under `repo`.
@@ -908,21 +914,75 @@ impl App {
         if current != Some(repo.as_str()) {
             return;
         }
+        self.show_reading(&repo, &value);
+    }
+
+    /// A reading of the checkout on screen: the comments follow it, then the list and the diff.
+    pub(in crate::app) fn show_reading(&mut self, repo: &str, value: &Value) {
+        let reading = parse_changes(repo, value);
+        // A read that fails in passing changes nothing under what is being written.
+        if reading.error.is_some()
+            && self.composer_owns()
+            && reading.repo == self.panels.changes.repo
+        {
+            return;
+        }
+        self.review_reading(repo, value);
+        self.take_changes(reading);
+    }
+
+    /// Shows a new reading, keeping the selected and the open file by path.
+    pub(in crate::app) fn take_changes(&mut self, changes: super::panels::Changes) {
         let before = self.panel_plan();
+        let same = self.panels.changes.repo == changes.repo;
         let kept = self.panels.selected_file().map(|f| f.path.clone());
-        let changes = parse_changes(&repo, &value);
         if changes == self.panels.changes {
             return;
         }
-        self.panels.selected = kept
-            .and_then(|path| changes.files.iter().position(|f| f.path == path))
-            .unwrap_or(0);
+        // The file on screen stays the one on screen when others arrive beside it, and comes
+        // back after a reading that failed in passing.
+        let open = self.panels.file_open || self.panels.shown_file().is_some();
+        if changes.error.is_some()
+            && same
+            && let Some(path) = &kept
+        {
+            self.panels.lost_file = Some((path.clone(), open, self.panels.diff_first));
+        }
+        let lost = (same && changes.error.is_none())
+            .then(|| self.panels.lost_file.take())
+            .flatten();
+        let (kept, open) = match &lost {
+            Some((path, open, _)) => (Some(path.clone()), *open),
+            None => (kept, open),
+        };
+        // The box being written in holds its file on screen.
+        let written = self
+            .panels
+            .review
+            .composer
+            .as_ref()
+            .filter(|c| c.open && c.focused && c.repo == changes.repo)
+            .map(|c| c.place.file().to_owned());
+        let held = written.filter(|path| changes.files.iter().any(|f| f.path == *path));
+        let writing = held.is_some();
+        let kept = held.or(kept);
+        let found = kept.and_then(|path| changes.files.iter().position(|f| f.path == path));
+        // The open file went away: back to the list.
+        self.panels.file_open = same && found.is_some() && (open || writing);
+        self.panels.selected = found.unwrap_or(0);
         if self.panels.changes.diff != changes.diff {
             self.force_dirty = true;
         }
         self.panels.changes = changes;
+        if let Some((_, _, at)) = lost
+            && found.is_some()
+        {
+            self.panels.diff_first = at;
+        }
         self.clamp_panel_scroll();
         self.panels_resized(before);
+        self.composer_reanchor();
+        self.composer_check_shown();
     }
 
     fn clamp_panel_scroll(&mut self) {
@@ -934,7 +994,13 @@ impl App {
         let rows = layout.list_rows();
         let p = &mut self.panels;
         p.selected = p.selected.min(p.changes_rows().saturating_sub(1));
-        p.first = keep_visible(p.first, p.selected, rows, p.changes_rows());
+        if !p.split_changes() {
+            p.first = keep_visible(p.first, p.selected, rows, p.changes_rows());
+        } else if p.shown_file().is_none() {
+            // An open file leaves the list where it was.
+            let items = panels::changes_items(&p.changes.files);
+            p.first = panels::changes_keep_file(&items, p.first, p.selected, layout.list[3]);
+        }
         p.act_sel = p
             .act_sel
             .min((p.act_agents.len() + p.activity.background.len()).saturating_sub(1));
@@ -943,10 +1009,8 @@ impl App {
         let f = &mut p.files;
         f.selected = f.selected.min(f.row_count().saturating_sub(1));
         f.first = keep_visible(f.first, f.selected, rows, f.row_count());
-        let lines = p.selected_file().map_or(0, |file| {
-            super::panels::diff_lines(&p.changes.diff, &file.path).len()
-        });
-        p.diff_first = p.diff_first.min(lines.saturating_sub(layout.diff_rows()));
+        let (area, _, strip) = p.panel_rows(&layout);
+        p.diff_first = strip.first(p.diff_first, area[3]);
     }
 
     /// When the panels should look again, if they should.
@@ -959,7 +1023,7 @@ impl App {
         {
             return None;
         }
-        let every = if showing || self.panels.right_shown() {
+        let every = if showing || self.panels.right_shown() || self.review_view_up() {
             REFRESH_SHOWN
         } else {
             REFRESH_HIDDEN
@@ -1187,7 +1251,7 @@ impl App {
     }
 
     /// Opens the selected changed file's diff in a new pane that pages it.
-    fn open_selected_diff(&mut self) {
+    pub(super) fn open_selected_diff(&mut self) {
         if self
             .panels
             .run_evidence
@@ -1199,6 +1263,10 @@ impl App {
         let Some(file) = self.panels.selected_file().map(|f| f.path.clone()) else {
             return;
         };
+        if !self.panels.changes.usable(&file) {
+            self.review_status(super::panels::READ_ONLY);
+            return;
+        }
         let repo = self.panels.changes.repo.clone();
         if self.proxy.is_some() {
             self.launch_action("diff.view".into(), json!({"path":repo,"file":file}));
@@ -1279,6 +1347,7 @@ impl App {
             ));
         }
         out.extend(self.transfer_rows());
+        out.extend(self.review_palette_rows());
         out.push(palette_rows::settings_row());
         out.push(palette_rows::shortcuts_row());
         out.push(palette_rows::local_row(

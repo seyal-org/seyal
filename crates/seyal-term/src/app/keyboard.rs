@@ -24,6 +24,7 @@ impl From<&winit::event::KeyEvent> for KeyInput {
 
 impl App {
     pub(super) fn switch_relative(&mut self, workspace_delta: i32, tab_delta: i32) {
+        self.release_review_keys();
         let Some(workspaces) = self.last_layout["model"]["workspaces"].as_array() else {
             return;
         };
@@ -108,6 +109,13 @@ impl App {
     }
     /// Puts the focused pane's selected text on the clipboard (nothing when nothing is selected).
     pub(super) fn copy_selection(&mut self, clipboard: &mut impl Clipboard) {
+        // A comment being written has the selection the person means.
+        if self.composer_focused() {
+            if let Some(text) = self.composer_selection() {
+                self.copy_text(clipboard, "The selection", &text);
+            }
+            return;
+        }
         if let Some(session) = self.active_session() {
             let selection = self.call("session.selection", json!({"session":session}));
             if let Some(text) = selection["text"].as_str().filter(|text| !text.is_empty()) {
@@ -117,6 +125,9 @@ impl App {
     }
 
     pub(super) fn handle_paste(&mut self) {
+        if self.composer_focused() {
+            return self.composer_paste();
+        }
         if self.cx_open() {
             return self.cx_paste();
         }
@@ -504,7 +515,8 @@ impl App {
 
     /// Whether keys go to something of the window's own, not to the focused pane's program.
     pub(super) fn surface_has_keys(&mut self) -> bool {
-        self.cx_open()
+        self.composer_focused()
+            || self.cx_open()
             || self.chip_menu_open()
             || (self.overlay != Overlay::None
                 && (self.overlay != Overlay::Attention || self.attention_focused))
@@ -555,7 +567,7 @@ impl App {
     pub(super) fn handle_key(&mut self, input: &KeyInput) {
         let key = input.logical.clone();
         // A held key moves and edits on any surface; it never presses anything.
-        if input.repeat && self.surface_has_keys() && !rules::repeats(&key, self.modifiers) {
+        if input.repeat && self.surface_has_keys() && !self.held_key_goes_on(&key) {
             return;
         }
         self.typed_before = self.last_typed_at;
@@ -577,6 +589,13 @@ impl App {
         }
         if self.is_quit_chord(base) {
             self.request_quit(quit::Verb::Quit);
+            return;
+        }
+        if key == WinitKey::Named(NamedKey::Escape) && self.review_drag_cancel() {
+            return self.sync();
+        }
+        // A comment being written has its keys before any window or pane command.
+        if self.composer_key(input, base) {
             return;
         }
         if self.cx_open() {
@@ -630,6 +649,13 @@ impl App {
                 return;
             }
             self.run_command(command);
+            return;
+        }
+        // A text field's editing shortcuts (undo, redo) are not the window's.
+        if self.form_takes(&key) {
+            self.form_key(&key);
+            self.force_dirty = true;
+            self.sync();
             return;
         }
         let leader = if cfg!(target_os = "macos") {
@@ -1013,7 +1039,8 @@ impl App {
             self.list_is_mine();
             return;
         }
-        if self.overlay == Overlay::None
+        // A request card that has not taken the keys does not send the panel's to the pane.
+        if self.panel_unobstructed()
             && self.panels.focus.is_some()
             && !self.modifiers.super_key()
             && !self.modifiers.control_key()
@@ -1324,6 +1351,9 @@ impl App {
 impl App {
     pub(super) fn ime_commit(&mut self, t: String) {
         self.preedit.clear();
+        if self.composer_focused() {
+            return self.composer_text(&t);
+        }
         // Composed text (dead keys, an input method) is a key press too: the strip swallows it.
         if self.strip_has_keys() {
             return;
