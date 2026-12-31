@@ -90,7 +90,7 @@ impl ReviewBody {
     }
 }
 
-fn wrap_review_text(text: &str, width: f32, size: f32) -> Vec<String> {
+pub(crate) fn wrap_review_text(text: &str, width: f32, size: f32) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     if chars.is_empty() {
         return vec![String::new()];

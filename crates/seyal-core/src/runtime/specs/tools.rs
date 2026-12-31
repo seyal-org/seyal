@@ -172,6 +172,12 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{path, id, preview?, allow_active?, allow_excluded?:[path]}",
     },
     ActionSpec {
+        name: "changes.revert_hunk",
+        description: "Undo one hunk of the diff changes.get showed (its tree, base and @@ line) in the working file only, after a safety checkpoint; or put that file back with the from and tree of the returned undo. Refuses a file that changed since (stale), what cannot be rewritten exactly (unsupported) and while an agent works there (allow_active)",
+        scope: "approve",
+        params: "{path, file, tree, base?:string, hunk?:string, from?:string, allow_active?:bool}",
+    },
+    ActionSpec {
         name: "checkpoint.auto",
         description: "Opt in or out of an automatic checkpoint each time an agent is observed to finish a turn",
         scope: "control",

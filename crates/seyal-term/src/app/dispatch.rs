@@ -242,6 +242,7 @@ impl App {
     }
 
     pub(super) fn change_focus(&mut self, target: FocusTarget) {
+        self.release_review_keys();
         let exact_agent = matches!(&target, FocusTarget::Agent { .. });
         if self.input_transition.pending {
             self.input_transition.push(DeferredInput::Focus(target));

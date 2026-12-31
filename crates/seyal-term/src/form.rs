@@ -3,7 +3,11 @@
 //! validation are tested directly. The schema comes from Core (`args` on an action row: name,
 //! type, choices, and `kind` for references and folders); nothing here names an action.
 
+use std::ops::Range;
+
 use serde_json::{Map, Value, json};
+
+use super::text_edit::{EditCommand, EditLayout, History, Motion, TextEdit, Unit};
 
 /// One option of a choice or a picker.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +77,13 @@ pub(super) struct Field {
     pub text: String,
     /// Byte position in the field. An untouched field starts at the end of its value.
     caret: Option<usize>,
+    /// The other end of a selection, when there is one.
+    anchor: Option<usize>,
+    /// Undo and caret-column state, for the text whose hash is kept beside it.
+    history: History,
+    history_of: u64,
+    /// How far a long single line is scrolled (read and kept by the drawing, hence the cell).
+    pub scroll: std::cell::Cell<f32>,
     pub on: bool,
     /// Selected option of a choice or picker.
     pub index: usize,
@@ -104,6 +115,10 @@ impl Field {
             control,
             text: String::new(),
             caret: None,
+            anchor: None,
+            history: History::default(),
+            history_of: 0,
+            scroll: std::cell::Cell::new(0.0),
             on: false,
             index: 0,
             unset: false,
@@ -123,7 +138,7 @@ impl Field {
         }
     }
 
-    fn accepts_text(&self) -> bool {
+    pub(super) fn accepts_text(&self) -> bool {
         matches!(
             self.control,
             Control::Text
@@ -139,73 +154,71 @@ impl Field {
             .floor_char_boundary(self.caret.unwrap_or(self.text.len()).min(self.text.len()))
     }
 
-    fn move_caret(&mut self, key: &FormKey, selected: bool) -> bool {
-        let at = self.caret();
-        let multiline = matches!(self.control, Control::Multiline { .. });
-        let line_start = if multiline {
-            self.text[..at].rfind('\n').map_or(0, |index| index + 1)
-        } else {
-            0
-        };
-        let line_end = if multiline {
-            self.text[at..]
-                .find('\n')
-                .map_or(self.text.len(), |index| at + index)
-        } else {
-            self.text.len()
-        };
-        let to = match key {
-            FormKey::Home => line_start,
-            FormKey::End => line_end,
-            FormKey::Left if selected => 0,
-            FormKey::Right if selected => self.text.len(),
-            FormKey::Left => self.text[..at]
-                .char_indices()
-                .next_back()
-                .map_or(0, |(i, _)| i),
-            FormKey::Right => at + self.text[at..].chars().next().map_or(0, char::len_utf8),
-            FormKey::Up | FormKey::Down if multiline => {
-                let column = self.text[line_start..at].chars().count();
-                let target_start = if matches!(key, FormKey::Up) {
-                    line_start
-                        .checked_sub(1)
-                        .map(|before| self.text[..before].rfind('\n').map_or(0, |index| index + 1))
-                } else {
-                    (line_end < self.text.len()).then_some(line_end + 1)
-                };
-                let Some(target_start) = target_start else {
-                    return false;
-                };
-                let target_end = self.text[target_start..]
-                    .find('\n')
-                    .map_or(self.text.len(), |index| target_start + index);
-                target_start
-                    + self.text[target_start..target_end]
-                        .char_indices()
-                        .nth(column)
-                        .map_or(target_end - target_start, |(index, _)| index)
-            }
-            _ => return false,
-        };
-        self.caret = Some(to);
-        true
+    pub(super) fn multiline(&self) -> bool {
+        matches!(self.control, Control::Multiline { .. })
     }
 
-    fn insert(&mut self, text: &str) {
-        let at = self.caret();
-        self.text.insert_str(at, text);
-        self.caret = Some(at + text.len());
+    /// Whether the undo history and selection still describe the text (something else may have
+    /// written it: a chosen folder, a name that follows the task).
+    fn current(&self) -> bool {
+        self.history_of == text_hash(&self.text)
     }
 
+    pub(super) fn selection(&self) -> Option<Range<usize>> {
+        let caret = self.caret();
+        let anchor = self.anchor.filter(|_| self.current())?;
+        let anchor = self.text.floor_char_boundary(anchor.min(self.text.len()));
+        (anchor != caret).then(|| anchor.min(caret)..anchor.max(caret))
+    }
+
+    /// The caret sits at the end of a soft-wrapped line.
+    pub(super) fn upstream(&self) -> bool {
+        self.current() && self.history.upstream()
+    }
+
+    /// Runs `edit` on an editor over this field's text, and keeps what it leaves.
+    pub(super) fn with_editor<R>(&mut self, edit: impl FnOnce(&mut TextEdit) -> R) -> R {
+        let current = self.current();
+        let caret = self.caret();
+        let max = match self.control {
+            Control::Multiline { max_bytes, .. } => max_bytes,
+            _ => usize::MAX,
+        };
+        let history = std::mem::take(&mut self.history);
+        let mut editor = TextEdit::resume(
+            std::mem::take(&mut self.text),
+            caret,
+            self.anchor.filter(|_| current).unwrap_or(caret),
+            self.multiline(),
+            max,
+            if current { history } else { History::default() },
+        );
+        let out = edit(&mut editor);
+        let (text, caret, anchor, history) = editor.into_parts();
+        self.history_of = text_hash(&text);
+        self.text = text;
+        self.caret = Some(caret);
+        self.anchor = (anchor != caret).then_some(anchor);
+        self.history = history;
+        out
+    }
+
+    /// Selects the whole text.
+    pub(super) fn select_all(&mut self) {
+        self.with_editor(|e| e.apply(EditCommand::SelectAll));
+    }
+
+    /// Types `text` over the selection, saying why when it does not fit.
     fn insert_checked(&mut self, text: &str) -> bool {
-        if let Control::Multiline { max_bytes, .. } = self.control
-            && self.text.len().saturating_add(text.len()) > max_bytes
-        {
+        let refused = self.with_editor(|e| {
+            let refused = !e.fits(text);
+            e.insert(text);
+            refused
+        });
+        if refused && let Control::Multiline { max_bytes, .. } = self.control {
             self.error = Some(format!("This field is limited to {max_bytes} UTF-8 bytes."));
-            return false;
         }
-        self.insert(text);
-        true
+        !refused
     }
 
     /// The listed repository the text names, if it names one.
@@ -260,6 +273,8 @@ pub(super) enum FormKey {
     /// ⌥⏎: run, opening beside the focused pane instead of in a new tab, where the form offers it.
     AltEnter,
     Escape,
+    /// ⌘⏎ or Ctrl+Enter in a multiline field: run the form, since Enter adds a line there.
+    Submit,
 }
 
 /// What the form does when it runs.
@@ -285,6 +300,8 @@ pub(super) enum Kind {
     /// A form of the Connections Pods view (`connections_pods.rs`): it checks its own values and
     /// Cancel returns to the view.
     Pods,
+    /// Writes or edits a review comment on diff lines (`review_flow.rs`).
+    /// Sends review comments to a running agent (`review_flow.rs`).
     /// The sentence that saves a port forward (`cx/forward_form.rs`).
     Forward(Box<super::cx::forward_form::Sheet>),
 }
@@ -449,6 +466,13 @@ pub(super) fn clean_multiline(text: &str) -> String {
         .collect()
 }
 
+fn text_hash(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn is_blank(text: &str) -> bool {
     text.trim().is_empty()
 }
@@ -545,6 +569,11 @@ impl Form {
                 self.selected = self.fields.get(self.focus).is_some_and(Field::accepts_text);
                 return Outcome::Changed;
             }
+            FormKey::Submit => {
+                self.split = false;
+                self.choose_also(false);
+                return self.try_submit();
+            }
             FormKey::Tab => {
                 self.move_focus(true);
                 return Outcome::Changed;
@@ -630,7 +659,10 @@ impl Form {
                         let held = if replacing {
                             0
                         } else {
-                            field.text.chars().count()
+                            let selected = field
+                                .selection()
+                                .map_or(0, |r| field.text[r].chars().count());
+                            field.text.chars().count() - selected
                         };
                         let number = matches!(field.control, Control::Number { .. });
                         let why = match line(&text).and_then(|line| {
@@ -669,42 +701,91 @@ impl Form {
     /// [`Form::key`] once a paste is known to fit.
     fn put(&mut self, at: usize, key: FormKey) -> Outcome {
         let replacing = std::mem::take(&mut self.selected);
-        if replacing
-            && let Some(field) = self.fields.get_mut(at)
-            && let Control::Multiline { max_bytes, .. } = field.control
-            && let FormKey::Text(text) | FormKey::Paste(text) = &key
-            && clean_multiline(text).len() > max_bytes
-        {
-            field.error = Some(format!("This field is limited to {max_bytes} UTF-8 bytes."));
-            return Outcome::Changed;
-        }
         if let Some(field) = self.fields.get_mut(at)
             && field.accepts_text()
-            && field.move_caret(&key, replacing)
         {
-            return Outcome::Changed;
+            if replacing {
+                field.select_all();
+            }
+            let motion = match key {
+                FormKey::Left => Some(Motion::CharLeft),
+                FormKey::Right => Some(Motion::CharRight),
+                FormKey::Home => Some(Motion::LineStart),
+                FormKey::End => Some(Motion::LineEnd),
+                FormKey::Up if field.multiline() => Some(Motion::LineUp),
+                FormKey::Down if field.multiline() => Some(Motion::LineDown),
+                _ => None,
+            };
+            if let Some(motion) = motion {
+                field.with_editor(|e| e.apply(EditCommand::Move(motion)));
+                return Outcome::Changed;
+            }
         }
-        if replacing
-            && matches!(
-                key,
-                FormKey::Text(_) | FormKey::Paste(_) | FormKey::Backspace
-            )
-            && let Some(field) = self.fields.get_mut(at)
-        {
-            field.text.clear();
-        }
-        let key = if matches!(key, FormKey::Backspace) && replacing {
-            // The field was emptied: whatever follows it follows the empty value too.
-            self.field_changed(at);
-            return Outcome::Changed;
-        } else {
-            key
-        };
         let changed_agent = self.edit(at, key);
         if changed_agent == Outcome::Changed {
             self.field_changed(at);
         }
         changed_agent
+    }
+
+    /// Applies an editing command to the focused text field; `layout` says where its lines
+    /// wrap, for the moves that go by visual lines.
+    pub(super) fn command(&mut self, command: EditCommand, layout: Option<&EditLayout>) -> Outcome {
+        if self.busy || self.on_choose {
+            return Outcome::Nothing;
+        }
+        let at = self.focus;
+        let replacing = std::mem::take(&mut self.selected);
+        let Some(field) = self.fields.get_mut(at).filter(|f| f.accepts_text()) else {
+            return Outcome::Nothing;
+        };
+        field.browsing = false;
+        if replacing {
+            field.select_all();
+        }
+        let before = text_hash(&field.text);
+        let moved = field.with_editor(|e| match layout {
+            Some(layout) => e.apply_in(command, layout),
+            None => e.apply(command),
+        });
+        if text_hash(&field.text) != before {
+            field.error = None;
+            self.field_changed(at);
+        }
+        if moved {
+            Outcome::Changed
+        } else {
+            Outcome::Nothing
+        }
+    }
+
+    /// A pointer put the caret at `byte` of the field at `at`, keeping the selection's other end
+    /// when `extend`.
+    pub(super) fn point(&mut self, at: usize, byte: usize, upstream: bool, extend: bool) {
+        self.focus_field(at);
+        if let Some(field) = self.fields.get_mut(at) {
+            field.browsing = false;
+            field.with_editor(|e| e.point(byte, upstream, extend));
+        }
+    }
+
+    /// A double or triple click (and the drag after it) selects by `unit` from `first` to the
+    /// unit at `byte`.
+    pub(super) fn point_unit(&mut self, at: usize, byte: usize, unit: Unit, first: Range<usize>) {
+        self.focus_field(at);
+        if let Some(field) = self.fields.get_mut(at) {
+            field.browsing = false;
+            field.with_editor(|e| e.drag(byte, unit, first));
+        }
+    }
+
+    /// The selected part of the focused field, all of it after Select All.
+    pub(super) fn selected_text(&self) -> Option<&str> {
+        let field = self.fields.get(self.focus).filter(|f| f.accepts_text())?;
+        if self.selected {
+            return (!field.text.is_empty()).then_some(field.text.as_str());
+        }
+        field.selection().map(|r| &field.text[r])
     }
 
     /// Applies a key to the field at `at`.
@@ -774,11 +855,7 @@ impl Form {
             FormKey::Up if number => step_number(field, 1.0),
             FormKey::Down if number => step_number(field, -1.0),
             FormKey::Backspace if field.accepts_text() => {
-                let at = field.caret();
-                if let Some((before, _)) = field.text[..at].char_indices().next_back() {
-                    field.text.replace_range(before..at, "");
-                    field.caret = Some(before);
-                }
+                field.with_editor(|e| e.apply(EditCommand::Delete(Motion::CharLeft)));
                 Outcome::Changed
             }
             FormKey::Space if field.accepts_text() => {
@@ -796,7 +873,9 @@ impl Form {
                     .chars()
                     .filter(|c| !number || c.is_ascii_digit() || matches!(c, '-' | '.'))
                     .collect();
-                field.insert_checked(&text);
+                if !text.is_empty() {
+                    field.insert_checked(&text);
+                }
                 Outcome::Changed
             }
             FormKey::Text(text) if field.accepts_text() => {
@@ -810,7 +889,9 @@ impl Form {
                     .chars()
                     .filter(|c| !number || c.is_ascii_digit() || matches!(c, '-' | '.'))
                     .collect();
-                field.insert_checked(&text);
+                if !text.is_empty() {
+                    field.insert_checked(&text);
+                }
                 Outcome::Changed
             }
             _ => Outcome::Nothing,
