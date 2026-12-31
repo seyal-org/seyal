@@ -574,13 +574,14 @@ impl App {
         let Some(run) = &self.panels.run_evidence else {
             return false;
         };
-        let Some(segment) = run_segments(run)
+        let Some(view) = run_segments(run)
             .get(index)
             .filter(|segment| segment.enabled && segment.view != run.view)
+            .map(|segment| segment.view)
         else {
             return false;
         };
-        self.show_run_view(segment.view);
+        self.show_run_view(view);
         true
     }
 
