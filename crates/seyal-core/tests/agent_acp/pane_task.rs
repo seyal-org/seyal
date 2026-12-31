@@ -65,11 +65,10 @@ pub(super) fn run() {
         "task":"inspect fixture",
         "request_id":"pane-acp-task-one"
     });
+    let refused = pane.call("agent.task", malformed).unwrap_err();
     assert!(
-        pane.call("agent.task", malformed)
-            .unwrap_err()
-            .to_string()
-            .starts_with("invalid_params")
+        refused.to_string().starts_with("invalid_params"),
+        "{refused:?}"
     );
     let malformed_context = json!({
         "from":"pane_parent",
