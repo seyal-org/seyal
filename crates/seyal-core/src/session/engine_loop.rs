@@ -132,7 +132,10 @@ pub(super) fn run(
                     if let Ok(b) = encoded {
                         let written = !b.is_empty() && writer.write_all(&b).is_ok();
                         awaiting_input_echo |= written;
-                        if written && b == [b'\r'] && let Some(revision) = draft_revision {
+                        if written
+                            && b.as_slice() == b"\r"
+                            && let Some(revision) = draft_revision
+                        {
                             person_draft.clear_if_current(revision);
                         }
                     }

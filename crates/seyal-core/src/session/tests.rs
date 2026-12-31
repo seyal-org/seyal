@@ -246,14 +246,22 @@ fn a_deferred_control_m_does_not_clear_a_newer_draft() {
     session.type_text("new".into());
     resume.send(()).unwrap();
     assert!(wait_for(&session, "6f 6c 64 0d 6e 65 77"));
-    assert!(session.person_unsent(), "the deferred Return cleared newer input");
+    assert!(
+        session.person_unsent(),
+        "the deferred Return cleared newer input"
+    );
 }
 
 #[test]
 fn human_draft_updates_stay_ordered_with_pty_admission() {
     use crate::engine::api::Key;
-    let session =
-        Session::spawn(&["/bin/sh".into(), "-c".into(), "sleep 60".into()], 40, 5, || {}).unwrap();
+    let session = Session::spawn(
+        &["/bin/sh".into(), "-c".into(), "sleep 60".into()],
+        40,
+        5,
+        || {},
+    )
+    .unwrap();
     for source in ["key", "text", "paste"] {
         session.clear_person_unsent();
         let gate = session.input_gate.locked();
@@ -274,7 +282,10 @@ fn human_draft_updates_stay_ordered_with_pty_admission() {
             let draft_recorded = session.person_unsent();
             let still_ordered = session.human.try_lock().is_err();
             drop(gate);
-            assert!(draft_recorded && still_ordered, "{source} admitted out of order");
+            assert!(
+                draft_recorded && still_ordered,
+                "{source} admitted out of order"
+            );
         });
     }
 }
