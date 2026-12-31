@@ -314,6 +314,9 @@ impl Runtime {
             guard,
         };
         let queue_key = (receipt.agent.clone(), receipt.session.clone());
+        // The worker gives each receipt at most `ATTEMPTS` tries, so a full queue has room again
+        // within this many waits.
+        let mut waits = MAX_PENDING_PER_AGENT * ATTEMPTS * 2;
         loop {
             // Admission is per agent. A full queue backpressures this request rather than
             // acknowledging a Stop that will never be checked. The worker takes no pane lock
@@ -325,11 +328,10 @@ impl Runtime {
                 }
                 if slot.worker.is_none() {
                     let weak = Arc::downgrade(self);
-                    let key = queue_key.clone();
                     let marker = Arc::new(());
                     let worker = marker.clone();
                     if !self.life.try_spawn("hook-outcome", move |life| {
-                        drain(&weak, &life, &key, &worker);
+                        drain(&weak, &life, &worker);
                     }) {
                         return Err(crate::runtime::err(
                             "busy",
@@ -345,7 +347,8 @@ impl Runtime {
                 Some(Ok(None)) => break,
                 Some(Ok(Some(returned))) => {
                     receipt = returned;
-                    if !self.life.sleep(RETRY) {
+                    waits -= 1;
+                    if waits == 0 || !self.life.sleep(RETRY) {
                         return Some(Err(crate::runtime::err(
                             "busy",
                             "transcript outcome worker stopped",
@@ -366,31 +369,24 @@ impl Runtime {
     }
 }
 
-fn drain(
-    weak: &Weak<Runtime>,
-    life: &Arc<crate::runtime::lifecycle::Lifecycle>,
-    key: &(String, String),
-    marker: &Arc<()>,
-) {
+fn drain(weak: &Weak<Runtime>, life: &Arc<crate::runtime::lifecycle::Lifecycle>, marker: &Arc<()>) {
     while !life.stopping() {
         let Some(rt) = weak.upgrade() else { return };
-        let next = rt
-            .x_per_of(&key.0, &key.1, |per| {
-                let slot = per.slots.get_mut::<OutcomeSlot>();
-                if !slot
-                    .worker
-                    .as_ref()
+        // A rename moves the slot to the new name, so find it by this worker's marker.
+        let next = rt.x_inner(|inner| {
+            let per = inner.per.values_mut().find(|per| {
+                per.slots
+                    .get::<OutcomeSlot>()
+                    .and_then(|slot| slot.worker.as_ref())
                     .is_some_and(|current| Arc::ptr_eq(current, marker))
-                {
-                    return None;
-                }
-                let next = slot.pending.pop_front();
-                if next.is_none() {
-                    slot.worker = None;
-                }
-                next
-            })
-            .flatten();
+            })?;
+            let slot = per.slots.get_mut::<OutcomeSlot>();
+            let next = slot.pending.pop_front();
+            if next.is_none() {
+                slot.worker = None;
+            }
+            next
+        });
         drop(rt);
         let Some(receipt) = next else { return };
         receipt.retry(weak, life);
@@ -398,9 +394,21 @@ fn drain(
 }
 
 impl PendingOutcome {
+    /// The same agent may have a new name since its Stop arrived.
+    fn follow_rename(&mut self, rt: &Runtime) {
+        if let Some(agent) = rt
+            .agents
+            .locked()
+            .values()
+            .find(|agent| agent.created == self.created && agent.session == self.session)
+        {
+            self.agent.clone_from(&agent.name);
+        }
+    }
+
     fn retry(mut self, weak: &Weak<Runtime>, life: &Arc<crate::runtime::lifecycle::Lifecycle>) {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let Some(recipe) = self.profile.outcome.as_ref() else {
+        let Some(recipe) = self.profile.outcome.clone() else {
             return;
         };
         let token = self.caller.as_ref().and_then(|caller| caller.token.clone());
@@ -413,6 +421,7 @@ impl PendingOutcome {
             if token.as_deref().is_some_and(|id| !rt.grant_alive(id)) {
                 return;
             }
+            self.follow_rename(&rt);
             let current = rt.agents.locked().get(&self.agent).is_some_and(|agent| {
                 agent.created == self.created
                     && agent.session == self.session
@@ -426,7 +435,7 @@ impl PendingOutcome {
             outcome = read_outcome(
                 &self.named.path,
                 &self.profile,
-                recipe,
+                &recipe,
                 home.as_deref(),
                 &self.provider_session,
                 &self.anchor,
@@ -436,6 +445,7 @@ impl PendingOutcome {
             }
         }
         let Some(rt) = weak.upgrade() else { return };
+        self.follow_rename(&rt);
         let Ok(admission) = life.admit() else { return };
         let _scope = admission.enter();
         let caller = self.caller.take();
@@ -699,6 +709,35 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(25));
         }
+    }
+
+    #[test]
+    fn a_rename_keeps_the_pending_stop_and_the_ones_after_it() {
+        let rt = Runtime::new();
+        let (name, caller, params) = prepare_unknown_stop(&rt, 0);
+        let report = |params: Value| {
+            crate::access::with_caller(Some(caller.clone()), || {
+                rt.call("pane.report", params).unwrap()
+            })
+        };
+        let set_aside = |name: &str| {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !rt.agents.locked()[name].report.as_ref().unwrap().set_aside {
+                assert!(Instant::now() < until, "the Stop of {name} did not run");
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        };
+        assert_eq!(
+            report(params.clone())["reason"],
+            "transcript outcome pending"
+        );
+        rt.call("agent.rename", json!({"agent":name,"to":"renamed"}))
+            .unwrap();
+        set_aside("renamed");
+
+        report(json!({"pane":params["pane"],"state":"working"}));
+        assert_eq!(report(params)["reason"], "transcript outcome pending");
+        set_aside("renamed");
     }
 
     #[test]

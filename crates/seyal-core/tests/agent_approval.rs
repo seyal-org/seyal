@@ -65,7 +65,7 @@ fn install_approval_fixtures(rt: &Arc<Runtime>, auto: bool) {
         }))
         .unwrap()
     });
-    for kind in KINDS.into_iter().chain(["generic"]) {
+    for kind in KINDS.into_iter().chain(["generic", "pi"]) {
         let entry = manifest.kinds.entry(kind.to_owned()).or_default();
         entry.rules.retain(|rule| rule.id != confirm.id);
         entry.rules.insert(0, confirm.clone());
@@ -1328,6 +1328,7 @@ fn a_status_line_above_the_prompt_neither_withdraws_nor_repeats_the_request() {
 #[test]
 fn the_digest_from_agent_blocked_still_answers_while_a_status_line_ticks() {
     let rt = Runtime::new();
+    install_approval_fixtures(&rt, false);
     let script = format!(
         "{HEADER} printf 'Bash: ls\\nDo you want to proceed? (y/n) '; {TICKING} read a; echo GOT:$a; sleep 120"
     );

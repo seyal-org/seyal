@@ -31,7 +31,7 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 | Claude Code | `claude` | `~/.claude/settings.json` | `UserPromptSubmit`, `Notification`, `PermissionRequest`, `Stop`, `Interrupt`, `SessionEnd`, `PostToolUse` (opt-in), `StopFailure`, `PermissionDenied`, `SubagentStart`, `SubagentStop` |
 | Codex | `codex` | `~/.codex/hooks.json` | `UserPromptSubmit`, `PermissionRequest`, `Stop`, `Interrupt`, `SessionEnd`, `PostToolUse` (opt-in) |
 | Gemini | `gemini` | `~/.gemini/settings.json` | `AfterAgent` |
-| OpenCode | `opencode` | `~/.config/opencode/plugins/seyal.js` | `session.execution.started`, `session.execution.succeeded`, `session.execution.failed` |
+| OpenCode | `opencode` | `~/.config/opencode/plugins/seyal.js` | `session.execution.started`, `session.execution.succeeded`, `session.execution.failed`, `session.execution.interrupted` |
 | Amp | `amp` | `~/.config/amp/plugins/seyal.ts` | `session.start`, `agent.start`, `agent.end` |
 | Pi | `pi` | `~/.pi/agent/extensions/seyal.ts` | `agent_settled` |
 | Droid | `droid` | `~/.factory/settings.json` | `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` (opt-in), `Notification`, `Stop` |

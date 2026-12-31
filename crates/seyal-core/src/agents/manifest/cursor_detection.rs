@@ -171,6 +171,8 @@ impl Loaded {
                 if !has_keys || rule.selected.is_some() {
                     rule.approve_keys.clear();
                     rule.deny_keys.clear();
+                } else if !super::styled_selection::first_choice_selected(&rule, &low[..n]) {
+                    rule.approve_keys.clear();
                 }
                 return Detection {
                     state: want,

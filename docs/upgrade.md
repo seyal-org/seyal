@@ -2,6 +2,11 @@
 
 Behaviour that changed for existing users. Details are in the linked documents.
 
+## Not in release 0.0.1-beta.6
+
+- **Startup registration covers more agents.** With `integrations.auto_register` and `mcp.grant` on, the app now adds its MCP server to every installed agent CLI whose active profile declares registration, not only Claude Code and Codex. Turn `integrations.auto_register` off before the first start to prevent it. [agent integrations](../website/src/content/docs/agents/integrations.md)
+- **Transcript reads can run the agent's exporter.** `thread.transcript` starts the export command of a profile that sets `transcript.command` (OpenCode and Amp in the bundled profiles). The exporter can use that agent's sign-in and network. Remove the command from the profile to stop it. [transcript reads](design/agent-transcript-read.md)
+
 ## Changes when upgrading from 2026.12.x builds (all in 0.0.1-beta.6)
 
 The changes below apply when upgrading from 2026.12.x builds. All of them are in 0.0.1-beta.6. A later 2026.12.x build may already have some of them. Seyal Beta keeps its own socket, settings and state ([release channels](service.md#release-channels)), so it does not read the state of a production install.

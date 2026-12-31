@@ -55,6 +55,27 @@ impl Loaded {
     }
 }
 
+/// Whether the menu's cursor is on its first option, for a rule whose marker spells that cursor
+/// out (`❯ 1. yes`). A command shown above the menu can quote the marker, so exactly one row may
+/// start with the cursor and a number, and that number must be 1. `rows` are lower-cased.
+pub(super) fn first_choice_selected(rule: &Rule, rows: &[String]) -> bool {
+    let cursor = rule.contains.iter().find_map(|marker| {
+        let mut words = marker.split_whitespace();
+        let cursor = words.next()?;
+        (words.next()? == "1." && !cursor.contains(char::is_alphanumeric)).then_some(cursor)
+    });
+    let Some(cursor) = cursor else {
+        return true;
+    };
+    let mut chosen = rows.iter().filter_map(|row| {
+        let row = row
+            .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '│' | '┃' | '║' | '|'));
+        let number = row.strip_prefix(cursor)?.trim_start().split_once('.')?.0;
+        (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(number)
+    });
+    chosen.next() == Some("1") && chosen.next().is_none()
+}
+
 /// An option group is one marker with separate labels. All its labels must be visible on
 /// one physical row before differences in their backgrounds can establish the active choice.
 pub(super) fn option_group<'a>(markers: &'a [String], selected: &str) -> Option<&'a str> {
