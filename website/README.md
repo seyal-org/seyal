@@ -46,9 +46,8 @@ for a production build), `BASE_PATH` (`''` or e.g. `/seyal`), `HOST_TARGET` (`ge
 
 ## Home hero (slice 3)
 
-`components/scenes/Hero.tsx` is a Server Component: the h1, the sentence under it, both buttons, the status line, the
-two caption lines and the list of names are plain HTML. The word in the terminal window is CSS generated content
-(`.staticWord`) until the WebGL layer has drawn its first frame, so no-JS visitors, crawlers and agents see everything.
+`components/scenes/Hero.tsx` is a Server Component: the h1, the sentence under it, both buttons, the release status are plain HTML. The word in the terminal window is CSS generated content
+(`.staticWord`) until the WebGL layer has drawn its first frame. The multilingual drawing loads with WebGL.
 The copy says "native terminal", not "fast": the plan requires an adjective like that to link a measurement
 (`docs/baseline-perf.md`), and no such page exists on this site yet. Add "fast" back only with that link in the same element.
 
@@ -69,7 +68,7 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   `MAX_TEXTURE_SIZE` (or 2048), no 2d canvas. A lost context is not restored (the event is not cancelled): the static word
   takes over. A change of device pixel ratio (`resolution` media query) rebuilds the canvas; scrolling hides the tooltip.
   Names whose glyphs this machine lacks (the missing-glyph box, or nothing) are left out of the drawing by
-  `isMissingGlyph` in `atlas.ts` and stay in the list. Forced colours: the canvas is hidden and the word is plain text.
+  `isMissingGlyph` in `atlas.ts`. Forced colours: the canvas is hidden and the word is plain text.
 - **Names.** The public hero loads only `site/public-langs.ts`: the name in English, Tamil, Malayalam, Hindi and Kannada, in list order with the same colours. Page text does not name or favour a language. The 64 candidate spellings remain in `site/langs.ts` for later native-speaker review and do not ship in the browser bundle.
 - **Brand assets** come from `scripts/make-icon.py` (repo root) and `scripts/make-wordmark.mjs`; see `ASSETS.md`.
 - **Checks specific to this slice** (`e2e/hero.spec.ts`): no-JS content, non-blank canvas pixels, h1 is the largest contentful
