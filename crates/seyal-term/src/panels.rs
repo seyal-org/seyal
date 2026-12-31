@@ -673,9 +673,13 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 
 #[path = "panels/run.rs"]
 mod run;
-pub(super) use run::{ReplyTurn, RunApproval, RunEvidence, RunTargetKey, RunTask, RunView};
+pub(super) use run::{
+    ReplyTurn, RunApproval, RunEvidence, RunTargetKey, RunTask, RunView, task_is_open,
+};
 #[path = "panels/mail.rs"]
 mod mail;
+#[path = "panels/run_now.rs"]
+pub(super) mod run_now;
 pub(super) use mail::mail_summary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1462,4 +1466,7 @@ pub(super) use review::{
 };
 #[path = "panels/accessibility.rs"]
 mod accessible;
-pub(super) use accessible::{AccessiblePanel, accessible_panels, goto_actions, needs_you_count};
+pub(super) use accessible::{
+    A11Y_RUN_PANEL, AccessiblePanel, RunControl, RunControlState, accessible_panels, goto_actions,
+    needs_you_count,
+};

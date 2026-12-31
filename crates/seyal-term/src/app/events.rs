@@ -283,6 +283,10 @@ impl ApplicationHandler<UserEvent> for App {
                         && (self.overlay == Overlay::None
                             || (self.panel_unobstructed()
                                 && (request.target_node == accessibility::A11Y_RUN_BACK
+                                    || self
+                                        .accessibility_ids
+                                        .run_control(request.target_node)
+                                        .is_some()
                                     || crate::app::panels::changes_node(
                                         request.target_node.0,
                                     )

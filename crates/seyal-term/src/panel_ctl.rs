@@ -1092,7 +1092,39 @@ impl App {
             self.sync();
             return true;
         }
-        if self.panels.mode != RightMode::Activity || self.panels.run_evidence.is_some() {
+        if let Some(run) = self.panels.run_evidence.as_ref() {
+            use panels::RunControl;
+            let Some(action) = self.accessibility_ids.run_target(node, run) else {
+                return false;
+            };
+            let activated = match action {
+                RunControl::Segment(index) => self.click_run_segment(index),
+                RunControl::Needs => self.open_run_attention(),
+                RunControl::View(_) | RunControl::Details if run.view == panels::RunView::Now => {
+                    let summary = panels::run_now::now_summary(run, 0);
+                    summary
+                        .rows
+                        .iter()
+                        .position(|row| match action {
+                            RunControl::Details => row.kind == panels::run_now::NowRowKind::Toggle,
+                            RunControl::View(view) => row.link == Some(view),
+                            _ => false,
+                        })
+                        .is_some_and(|index| {
+                            self.panels.selected = index;
+                            self.activate_now_row(index)
+                        })
+                }
+                _ => false,
+            };
+            if activated {
+                self.clamp_panel_scroll();
+                self.force_dirty = true;
+                self.sync();
+            }
+            return activated;
+        }
+        if self.panels.mode != RightMode::Activity {
             return false;
         }
         let Some(place) = self.accessibility_ids.activity_target(node).cloned() else {

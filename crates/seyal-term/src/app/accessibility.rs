@@ -46,6 +46,8 @@ const MAX_TABS: usize = 0x3fff;
 // The navigation list has its own range below the pane IDs (which start at 1 << 32).
 const A11Y_ACTIVITY: u64 = 0x7900_0000;
 const A11Y_ACTIVITY_TARGETS: u64 = A11Y_ACTIVITY + 0x1000;
+/// Run controls have their own range below the pane IDs.
+const A11Y_RUN_CONTROLS: u64 = 0x7e00_0000;
 pub(super) const A11Y_NAVIGATION: u64 = 0x7100_0000;
 pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
 /// Node ids of the palette's form.
@@ -103,6 +105,9 @@ pub(super) struct AccessibilityIds {
     next_navigation: u64,
     activity: HashMap<(String, panels::Place), u64>,
     next_activity: u64,
+    run_scope: Option<(String, panels::RunView)>,
+    run_controls: Vec<(u64, panels::RunControlState)>,
+    next_run_control: u64,
     pub(super) next: u64,
 }
 pub(super) enum AccessibleOverlay<'a> {
@@ -987,26 +992,57 @@ pub(super) fn accessibility_tree(
             focus = NodeId::from(at);
         }
         let mut rows = Vec::new();
+        let mut run_tabs = Vec::new();
         for (row_id, text, selected) in &panel.rows {
             let row = NodeId::from(*row_id);
-            let is_run_back = row == A11Y_RUN_BACK;
-            let mut node = Node::new(if is_run_back {
-                Role::Button
-            } else {
-                Role::ListItem
-            });
+            let run_control = ids.run_control(row);
+            let role = match run_control.map(|control| control.action) {
+                Some(panels::RunControl::Segment(_)) => Role::Tab,
+                Some(_) => Role::Button,
+                None if row == A11Y_RUN_BACK => Role::Button,
+                None => Role::ListItem,
+            };
+            let mut node = Node::new(role);
             node.set_label(safe_text(text, 600));
-            if !is_run_back {
-                node.set_selected(*selected);
-            }
-            if panel.id != A11Y_ACTIVITY || *row_id >= A11Y_ACTIVITY_TARGETS {
+            if let Some(control) = run_control {
+                if let Some(selected) = control.selected {
+                    node.set_selected(selected);
+                }
+                if let Some(expanded) = control.expanded {
+                    node.set_expanded(expanded);
+                }
+                if control.disabled {
+                    node.set_disabled();
+                } else if control.selected != Some(true) {
+                    node.add_action(Action::Click);
+                }
+            } else if row == A11Y_RUN_BACK {
                 node.add_action(Action::Click);
+            } else {
+                node.set_selected(*selected);
+                if panel.id != panels::A11Y_RUN_PANEL
+                    && (panel.id != A11Y_ACTIVITY || *row_id >= A11Y_ACTIVITY_TARGETS)
+                {
+                    node.add_action(Action::Click);
+                }
             }
             if navigation_nodes.contains(row_id) {
                 node.add_action(Action::ShowContextMenu);
             }
             nodes.push((row, node));
-            rows.push(row);
+            if role == Role::Tab {
+                run_tabs.push(row);
+            } else {
+                rows.push(row);
+            }
+        }
+        if !run_tabs.is_empty() {
+            let tab_list_id = NodeId(panels::A11Y_RUN_PANEL + 1);
+            let mut tabs = Node::new(Role::TabList);
+            tabs.set_label("Run views");
+            tabs.set_children(run_tabs);
+            nodes.push((tab_list_id, tabs));
+            rows.insert(1, tab_list_id);
         }
         group.set_children(rows);
         nodes.push((id, group));
@@ -1242,6 +1278,50 @@ impl AccessibilityIds {
             label: "Activity".into(),
             rows,
         }
+    }
+
+    pub(super) fn set_run_scope(&mut self, run: Option<&panels::RunEvidence>) {
+        let same = run
+            .zip(self.run_scope.as_ref())
+            .is_some_and(|(run, (id, view))| run.run_id == *id && run.view == *view);
+        if !same {
+            self.run_scope = run.map(|run| (run.run_id.clone(), run.view));
+            self.run_controls.clear();
+        }
+    }
+
+    pub(super) fn run_control_id(&mut self, state: panels::RunControlState) -> u64 {
+        if let Some((id, control)) = self
+            .run_controls
+            .iter_mut()
+            .find(|(_, control)| control.action == state.action)
+        {
+            *control = state;
+            return *id;
+        }
+        let id = A11Y_RUN_CONTROLS + self.next_run_control;
+        self.next_run_control += 1;
+        self.run_controls.push((id, state));
+        id
+    }
+
+    pub(super) fn run_control(&self, node: NodeId) -> Option<panels::RunControlState> {
+        self.run_controls
+            .iter()
+            .find_map(|(id, control)| (*id == node.0).then_some(*control))
+    }
+
+    pub(super) fn run_target(
+        &self,
+        node: NodeId,
+        run: &panels::RunEvidence,
+    ) -> Option<panels::RunControl> {
+        let (id, view) = self.run_scope.as_ref()?;
+        (run.run_id == *id && run.view == *view)
+            .then(|| self.run_control(node))
+            .flatten()
+            .filter(|control| !control.disabled && control.selected != Some(true))
+            .map(|control| control.action)
     }
 
     pub(super) fn clear_activity(&mut self) {
