@@ -116,6 +116,23 @@ fn warm_git_version_cache_hit_does_not_probe() {
 }
 
 #[test]
+fn a_budgeted_probe_outlasts_another_thread_reading_the_cache() {
+    let cache = std::sync::Arc::new(std::sync::Mutex::new(Some((2, 50))));
+    let held = cache.lock().unwrap();
+    let reader = cache.clone();
+    let budgeted = std::thread::spawn(move || {
+        super::runner::git_version_from_cache(
+            &reader,
+            super::git_bin().as_os_str(),
+            Some(Instant::now() + Duration::from_secs(4)),
+        )
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    drop(held);
+    assert_eq!(budgeted.join().unwrap(), Some((2, 50)));
+}
+
+#[test]
 fn budgeted_version_probe_does_not_wait_behind_a_normal_cold_probe() {
     let cache = std::sync::Arc::new(std::sync::Mutex::new(None));
     let normal_cache = cache.clone();

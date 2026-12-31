@@ -997,7 +997,9 @@ fn every_ssh_run_is_hardened_including_the_legacy_remote_actions() {
 #[test]
 fn a_key_still_in_flight_is_never_started_twice() {
     let (r, d) = rt_in("inflight");
-    let h = add(&r, "slow", "slow.ok", json!({}));
+    // Not `slow.*`: the fake ssh holds those until released, which outlasts the connect limit on a
+    // loaded machine. Here only the command is slow.
+    let h = add(&r, "slow", "inflight.ok", json!({}));
     ok(&r, "host.connect", json!({"host_id": h}));
     let (begun, side) = (d.join("begun"), d.join("side"));
     let cmd = format!(

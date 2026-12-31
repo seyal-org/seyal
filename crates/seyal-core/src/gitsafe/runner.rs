@@ -49,13 +49,9 @@ pub(super) fn git_version_from_cache(
     program: &std::ffi::OsStr,
     deadline: Option<Instant>,
 ) -> Option<(u32, u32)> {
-    let guard = if deadline.is_some() {
-        cache.try_lock().ok()
-    } else {
-        Some(cache.lock().unwrap_or_else(|e| e.into_inner()))
-    }?;
-    let cached = *guard;
-    drop(guard);
+    // Held only to copy the value, never while git runs: waiting for it cannot overrun a deadline,
+    // and giving up instead reports a budget as spent that was not.
+    let cached = *cache.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(version) = cached {
         return Some(version);
     }
@@ -83,9 +79,7 @@ pub(super) fn git_version_from_cache(
     if version == (0, 0) || deadline.is_some_and(|at| Instant::now() >= at) {
         return None;
     }
-    if let Ok(mut entry) = cache.try_lock() {
-        *entry = Some(version);
-    }
+    *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(version);
     Some(version)
 }
 
