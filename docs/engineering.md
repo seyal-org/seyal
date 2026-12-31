@@ -51,6 +51,8 @@ failing on main" with the commits since the last pass, and the next pass closes 
 `scripts/test-macos-app.py` opens the bundled app on that runner and drives it with real key and pointer events: the Dock
 and Cmd+Tab, the menus, selection, pane colours and live handoff. It takes over the keyboard, pointer and clipboard, so it
 refuses to run anywhere else without `--disposable-mac`. Build the app for it with `make bundle CHANNEL=dev`.
+It also refuses a pre-existing Seyal Dev window and launches a private copy of the bundle. Cleanup signals
+only processes using that copy. Run `python3 -I scripts/test-macos-app.py --self-test` to check ownership without using the desktop.
 
 So a change can reach `main` before any macOS test. Add the `macos` label to a pull request that touches windows,
 rendering, PTYs, the terminal engine or other platform code: it then runs the macOS job on every push, and `ci-gate`

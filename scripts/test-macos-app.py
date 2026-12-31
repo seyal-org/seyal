@@ -99,6 +99,11 @@ def switcher_pids(bundle_prefix=APP_ID):
             if bundle.startswith(bundle_prefix) and kind == "Foreground"]
 
 
+def require_empty_switcher():
+    pids = switcher_pids()
+    assert not pids, f"pre-existing Seyal Dev window(s) in Launch Services: {pids}"
+
+
 def assert_no_dock_entry(service_pid, when):
     # Registering with the Dock can follow the call that causes it, so look for a while.
     for _ in range(6):
@@ -247,15 +252,31 @@ class Seyal:
     def service_pid(self):
         return self.ctl("handoff.snapshot")["snapshot"]["daemon"]["pid"]
 
+    def fixture_window_pids(self):
+        """The foreground processes using this run's private bundle, including an early launch."""
+        owned = []
+        for pid in switcher_pids():
+            command = run("/bin/ps", "-ww", "-p", pid, "-o", "comm=", check=False).strip()
+            if command and Path(command).resolve() == self.bin:
+                owned.append(pid)
+        return owned
+
+    def close_fixture_windows(self):
+        for pid in self.fixture_window_pids():
+            run("/bin/kill", pid, check=False)
+
     def open_window(self):
         """What a click on the app in Finder or the Dock does; returns the window's process."""
+        require_empty_switcher()
         extra = [arg for item in self.env.items() for arg in ("--env", "=".join(item))]
         run("open", *extra, self.app)
-        wait_for("a focused window", lambda: any(w["focused"] for w in self.try_ctl("window.list") or []), 60)
-        pids = wait_for("the window in Launch Services", switcher_pids)
-        assert len(pids) == 1, launch_services()
+        pids = wait_for("the fixture window in Launch Services", self.fixture_window_pids)
+        assert len(pids) == 1 and pids == switcher_pids(), launch_services()
+        pid = pids[0]
+        wait_for("the fixture's focused window", lambda: any(
+            w["focused"] and w["id"] == f"window-{pid}" for w in self.try_ctl("window.list") or []), 60)
         wait_for("the window in the Dock", lambda: [n for n in running_in_dock() if "seyal" in n.lower()])
-        return pids[0]
+        return pid
 
     def tab(self, script, *args):
         """A new tab, shown in the window, whose terminal runs this shell script."""
@@ -485,25 +506,68 @@ def check_panes_after_handoff(seyal, hid):
     return pid
 
 
-def main():
+def self_test():
+    """Check preflight and cleanup without launching a window or signalling a process."""
+    from unittest.mock import patch
+
+    with (patch.object(sys, "platform", "darwin"),
+          patch.object(sys.modules[__name__], "switcher_pids", return_value=[123]),
+          patch.object(sys.modules[__name__], "Input") as input_class,
+          patch.object(sys.modules[__name__], "run") as command):
+        try:
+            main(["--disposable-mac"])
+        except AssertionError as error:
+            assert "pre-existing Seyal Dev" in str(error), error
+        else:
+            raise AssertionError("a pre-existing window did not stop the test")
+        input_class.assert_not_called()
+        command.assert_not_called()
+
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve()
+        seyal = Seyal(root / "Seyal-Dev.app", root)
+        with (patch.object(sys.modules[__name__], "switcher_pids", return_value=[123, 456, 789]),
+              patch.object(sys.modules[__name__], "run", side_effect=[
+                  "/Applications/Seyal-Dev.app/Contents/MacOS/seyal-term\n",
+                  str(seyal.bin) + "\n",
+                  "",  # a foreground process that exited while being inspected
+                  "",
+              ]) as command):
+            seyal.close_fixture_windows()
+            assert [call.args for call in command.call_args_list if call.args[0] == "/bin/kill"] == [
+                ("/bin/kill", 456),
+            ]
+    print("macOS app fixture ownership self-test passed")
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("app", type=Path, nargs="?", default=Path("target/Seyal-Dev.app"))
     parser.add_argument("--disposable-mac", action="store_true",
                         help="this Mac's keyboard, pointer and clipboard may be used")
-    args = parser.parse_args()
+    parser.add_argument("--self-test", action="store_true", help="check process ownership without using the desktop")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        self_test()
+        return
     if sys.platform != "darwin":
         sys.exit("macOS only")
     if not args.disposable_mac and os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         sys.exit("this takes over the keyboard, pointer and clipboard: pass --disposable-mac to allow it")
+    require_empty_switcher()
     hid = Input()
     assert "Finder" in running_in_dock(), "the Dock could not be read (Accessibility permission)"
     with (tempfile.TemporaryDirectory(prefix="seyal-app-", dir="/tmp", ignore_cleanup_errors=True) as scratch,
           ExitStack() as stack):
         root = Path(scratch).resolve()
         (root / "old").mkdir()
-        seyal = Seyal(args.app.resolve(), root)
+        app = args.app.resolve()
+        fixture = root / app.name
+        shutil.copytree(app, fixture, symlinks=True)
+        seyal = Seyal(fixture, root)
+        assert seyal.bin.is_file() and seyal.bin.resolve() == seyal.bin, "the fixture needs its own executable"
         stack.callback(lambda: run(seyal.bin, "--stop-all", env=seyal.env, check=False))
-        stack.callback(lambda: [subprocess.run(["kill", str(pid)]) for pid in switcher_pids()])
+        stack.callback(seyal.close_fixture_windows)
 
         try:
             with (root / "old.log").open("w") as log:
