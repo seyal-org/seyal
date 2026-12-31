@@ -5,7 +5,9 @@
 //!
 //! `cargo run --release --locked -p seyal-core --example soak_load -- <scenario> --socket PATH [--scale N]`
 //!
-//! Scenarios: session-churn, client-churn, event-churn, job-spool, hook-storm, bulk.
+//! Scenarios: session-churn, client-churn, event-churn, job-spool, hook-storm, bulk. And
+//! `pane-cycles [--cycles N] [--undo-secs N] --pid PID --out CSV`, which samples the service's
+//! memory itself because the slope per closed pane is the result (#390).
 //! Exit 0: every operation either worked or was refused with a typed, expected error (`busy`,
 //! `too_large`). Exit 1: an unexpected failure (a dropped link, an untyped error, a leftover).
 //! Exit 64: bad arguments. Not part of `make test`.
@@ -23,7 +25,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use seyal_client::ClientError;
+use seyal_client::{ClientError, screen_client::ScreenFollower};
 use seyal_core::client::Client;
 use seyal_protocol::{
     Cursor, Frame, Request, encode_frame, limits::BULK_CHUNK_BYTES, screen_sync::b64_encode,
@@ -518,6 +520,138 @@ fn bulk(sock: &Path, scale: usize, t: &Tally) {
     );
 }
 
+/// The value after `name` on the command line.
+fn flag(name: &str) -> Option<String> {
+    let mut args = std::env::args().skip_while(|a| a != name);
+    args.next();
+    args.next()
+}
+
+fn rss_kb(pid: &str) -> Option<u64> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", pid])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// Panes made and closed in every cycle, and the lines each one prints (#390).
+const CYCLE_PANES: usize = 9;
+const CYCLE_LINES: usize = 3000;
+
+/// The workload of #390: open nine panes that each print 3000 lines, close them, sample. One
+/// follower stays connected for the whole run and mirrors and sizes every pane, as a window does. Even
+/// panes run the program directly, odd ones have it typed into the default shell. One pane stays
+/// open throughout, so the tab the others are split from is never closed.
+fn pane_cycles(sock: &Path, t: &Tally) {
+    let number = |name: &str, or: usize| flag(name).map_or(or, |v| v.parse().expect(name));
+    let cycles = number("--cycles", 1100);
+    let pid = flag("--pid").expect("--pid");
+    let mut out = std::fs::File::create(flag("--out").expect("--out")).expect("sample file");
+    writeln!(out, "cycle,rss_kb,sessions,panes,tabs").expect("write sample");
+    let mut c = connect(sock);
+    if flag("--undo-secs").is_some() {
+        let value = number("--undo-secs", 10);
+        t.note(
+            "settings.set",
+            c.call(
+                "settings.set",
+                json!({"key": "mux.undo_close_secs", "value": value}),
+            ),
+        );
+    }
+    let follower = {
+        let sock = sock.to_path_buf();
+        ScreenFollower::start(move || Client::connect(&sock), || {})
+    };
+    // The end marker is not spelled in the typed text, whose echo would match otherwise.
+    let print = format!(
+        "awk 'BEGIN {{ for (i = 0; i < {CYCLE_LINES}; i++) print \"line\", i, \"the quick brown fox jumps over the lazy dog\" }}'; printf 'cycle%s\\n' -printed"
+    );
+    // `(panes, tabs)` in the layout: both must stay where they started.
+    let layout = |c: &mut Client| {
+        let v = t.note("layout.get", c.call("layout.get", json!({})));
+        let model = v.map(|mut v| v["model"].take()).unwrap_or_default();
+        let len = |v: &Value| v.as_array().map_or(0, Vec::len);
+        let tabs = model["workspaces"].as_array();
+        let tabs = tabs.map_or(0, |w| w.iter().map(|w| len(&w["tabs"])).sum::<usize>());
+        (len(&model["panes"]), tabs)
+    };
+    // A second run against the same service finds the first one's.
+    if layout(&mut c).0 == 0 {
+        t.note("pane.new", c.call("pane.new", sleeper()));
+    }
+    for cycle in 1..=cycles {
+        let mut open = vec![];
+        for n in 0..CYCLE_PANES {
+            let params = if n % 2 == 0 {
+                json!({"argv": ["/bin/sh", "-c", format!("{print}; exec sleep 100000")]})
+            } else {
+                json!({})
+            };
+            let Some(made) = t.note("pane.new", c.call("pane.new", params)) else {
+                continue;
+            };
+            let id = |k: &str| made[k].as_str().unwrap_or_default().to_owned();
+            // A window sizes each pane it draws, which also makes it the pane's resize owner.
+            t.note(
+                "session.resize",
+                c.call(
+                    "session.resize",
+                    json!({"session": id("session"), "cols": 100, "rows": 30, "client": "soak-window"}),
+                ),
+            );
+            if n % 2 != 0 {
+                t.note(
+                    "session.send_text",
+                    c.call(
+                        "session.send_text",
+                        json!({"session": id("session"), "text": format!("{print}\n")}),
+                    ),
+                );
+            }
+            open.push((id("pane"), id("session")));
+        }
+        if open.is_empty() {
+            // Not a cycle to measure, and the next ones would fail the same way.
+            eprintln!("soak_load: cycle {cycle}: no pane could be opened");
+            return;
+        }
+        follower.follow(open.iter().map(|(_, s)| s.clone()).collect());
+        for (_, session) in &open {
+            let waited = t.note(
+                "session.wait",
+                c.call(
+                    "session.wait",
+                    json!({"session": session, "contains": "cycle-printed", "timeout_ms": 10_000}),
+                ),
+            );
+            if waited.is_some_and(|w| w["matched"] != true) {
+                t.unexpected.fetch_add(1, Relaxed);
+                eprintln!("soak_load: cycle {cycle}: {session} did not finish printing");
+            }
+        }
+        follower.follow(vec![]);
+        for (pane, _) in open {
+            t.note(
+                "pane.close",
+                c.call("pane.close", json!({"pane": pane, "confirm": true})),
+            );
+        }
+        if cycle % 5 == 0 || cycle == cycles {
+            let listed = t.note("session.list", c.call("session.list", json!({})));
+            let sessions = listed.map_or(0, |v| v.as_array().map_or(0, Vec::len));
+            let (panes, tabs) = layout(&mut c);
+            let Some(rss) = rss_kb(&pid) else {
+                t.unexpected.fetch_add(1, Relaxed);
+                eprintln!("soak_load: no process {pid} at cycle {cycle}");
+                return;
+            };
+            writeln!(out, "{cycle},{rss},{sessions},{panes},{tabs}").expect("write sample");
+        }
+    }
+}
+
 /// What must be true after every scenario, whatever it did.
 fn leftovers(sock: &Path, t: &Tally) {
     let mut c = connect(sock);
@@ -544,7 +678,7 @@ fn main() -> ExitCode {
             .map(PathBuf::from),
     ) else {
         eprintln!(
-            "usage: soak_load <session-churn|client-churn|event-churn|job-spool|hook-storm|bulk> --socket PATH [--scale N]"
+            "usage: soak_load <session-churn|client-churn|event-churn|job-spool|hook-storm|bulk|pane-cycles> --socket PATH [--scale N]"
         );
         return ExitCode::from(64);
     };
@@ -563,6 +697,7 @@ fn main() -> ExitCode {
         "job-spool" => job_spool(&sock, scale, &t),
         "hook-storm" => hook_storm(&sock, scale, &t),
         "bulk" => bulk(&sock, scale, &t),
+        "pane-cycles" => pane_cycles(&sock, &t),
         other => {
             eprintln!("unknown scenario {other}");
             return ExitCode::from(64);

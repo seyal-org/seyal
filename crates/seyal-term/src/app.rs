@@ -728,6 +728,9 @@ struct App {
     attention_focused: bool,
     attention_query: String,
     focus_follows_pointer: bool,
+    option_as_alt: bool,
+    #[cfg(target_os = "macos")]
+    option_as_alt_retry: Option<Instant>,
     window_mode: bool,
     last_header_click: Option<(String, Instant)>,
     attention_shown_at: Option<Instant>,

@@ -171,6 +171,125 @@ fn ordinary_key_input_retires_its_screen_update_and_keeps_readiness_live() {
     assert!(!session.matches_screen(before, false));
 }
 
+fn control_m() -> KeyPress {
+    use crate::engine::api::{Key, Mods};
+    KeyPress {
+        key: Key::Char('m'),
+        mods: Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+        text: None,
+    }
+}
+
+fn session_reading_key_bytes(
+    protocol: &str,
+    count: usize,
+    wake: impl Fn() + Send + 'static,
+) -> Session {
+    let command = format!(
+        "stty raw -echo; printf '{protocol}ready\\r\\n'; od -An -v -tx1 -N {count} | tr -s ' '"
+    );
+    let session = Session::spawn(&["/bin/sh".into(), "-c".into(), command], 90, 10, wake).unwrap();
+    assert!(wait_for(&session, "ready"));
+    session
+}
+
+#[test]
+fn a_human_control_m_clears_the_draft_only_if_it_writes_return() {
+    for (protocol, automated, key_bytes) in [
+        ("", false, b"\r".as_slice()),
+        (r"\033[>1u", false, b"\x1b[109;5u".as_slice()),
+        (r"\033[>4;2m", false, b"\x1b[27;5;109~".as_slice()),
+        ("", true, b"\r".as_slice()),
+    ] {
+        let draft = "draft";
+        let session = session_reading_key_bytes(protocol, draft.len() + key_bytes.len(), || {});
+        session.type_text(draft.into());
+        assert!(session.person_unsent());
+        if automated {
+            session.key_automated(control_m());
+        } else {
+            session.key(control_m());
+        }
+        let read = draft
+            .as_bytes()
+            .iter()
+            .chain(key_bytes)
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(wait_for(&session, &read), "did not read {read}");
+        assert_eq!(session.person_unsent(), automated || !protocol.is_empty());
+    }
+}
+
+#[test]
+fn a_deferred_control_m_does_not_clear_a_newer_draft() {
+    use std::sync::atomic::AtomicBool;
+    let pause = Arc::new(AtomicBool::new(false));
+    let engine_pause = pause.clone();
+    let (paused, waiting) = mpsc::channel();
+    let (resume, release) = mpsc::channel();
+    let session = session_reading_key_bytes("", 7, move || {
+        if engine_pause.swap(false, Ordering::AcqRel) {
+            let _ = paused.send(());
+            let _ = release.recv_timeout(Duration::from_secs(15));
+        }
+    });
+    session.type_text("old".into());
+    pause.store(true, Ordering::Release);
+    session.inject_output(b"pause".to_vec());
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+    session.key(control_m());
+    session.type_text("new".into());
+    resume.send(()).unwrap();
+    assert!(wait_for(&session, "6f 6c 64 0d 6e 65 77"));
+    assert!(
+        session.person_unsent(),
+        "the deferred Return cleared newer input"
+    );
+}
+
+#[test]
+fn human_draft_updates_stay_ordered_with_pty_admission() {
+    use crate::engine::api::Key;
+    let session = Session::spawn(
+        &["/bin/sh".into(), "-c".into(), "sleep 60".into()],
+        40,
+        5,
+        || {},
+    )
+    .unwrap();
+    for source in ["key", "text", "paste"] {
+        session.clear_person_unsent();
+        let gate = session.input_gate.locked();
+        std::thread::scope(|scope| {
+            scope.spawn(|| match source {
+                "key" => session.key(KeyPress {
+                    key: Key::Char('a'),
+                    mods: Default::default(),
+                    text: None,
+                }),
+                "text" => session.type_text("draft".into()),
+                _ => session.paste("draft".into()),
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !session.person_unsent() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(1));
+            }
+            let draft_recorded = session.person_unsent();
+            let still_ordered = session.human.try_lock().is_err();
+            drop(gate);
+            assert!(
+                draft_recorded && still_ordered,
+                "{source} admitted out of order"
+            );
+        });
+    }
+}
+
 #[test]
 fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
     let argv = [

@@ -234,6 +234,8 @@ version = 1
 # cursor_blink = true
 # Scrollback limit per pane in bytes (whole number 100000 to 1000000000)
 # scrollback_bytes = 10000000
+# On macOS, send Option as the terminal Alt modifier instead of composing characters (true or false)
+# option_as_alt = false
 # Disable animations (also honors the OS setting) (true or false)
 # reduced_motion = false
 # Enable pane and popover animations (true or false)

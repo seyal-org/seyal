@@ -37,6 +37,9 @@ struct KeyArgs {
     /// composes a symbol; Shift-1 types "!"). Only used with Alt; a plain key types its own character.
     #[serde(default)]
     text: Option<String>,
+    /// The macOS client supplied the key text without Option composition.
+    #[serde(default)]
+    option_as_alt: bool,
 }
 #[derive(Deserialize)]
 struct Size {
@@ -397,11 +400,7 @@ impl Runtime {
                 };
                 let automated = automated_caller();
                 let session = self.get(&a.session)?;
-                if automated {
-                    session.key_automated(press);
-                } else {
-                    session.key(press);
-                }
+                session.key_from_client(press, a.option_as_alt, automated);
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }

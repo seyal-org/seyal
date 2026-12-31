@@ -776,6 +776,12 @@ pub const DEFS: &[Def] = &[
         description: "MCP tool names (comma separated) to leave out of the tool list. List only, not a block: a call by name is still governed by the grant, not by this list",
     },
     Def {
+        key: "term.option_as_alt",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "On macOS, send Option as the terminal Alt modifier instead of composing characters",
+    },
+    Def {
         key: "term.reduced_motion",
         kind: Kind::Bool,
         default: || json!(false),

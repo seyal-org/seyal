@@ -2,6 +2,31 @@
 
 use super::{Arc, ENGINE_REPLY_TIMEOUT, Msg, Session};
 use crate::sync::LockExt;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// The low bit says whether a draft is pending. The other bits version it so
+/// the engine can clear an older key's draft without racing newer human input.
+#[derive(Default)]
+pub(super) struct PersonDraft(AtomicU64);
+
+impl PersonDraft {
+    pub(super) fn set(&self, pending: bool) {
+        let _ = self.0.try_update(Relaxed, Relaxed, |state| {
+            Some((state.wrapping_add(2) & !1) | u64::from(pending))
+        });
+    }
+
+    pub(super) fn pending_revision(&self) -> Option<u64> {
+        let state = self.0.load(Relaxed);
+        (state & 1 != 0).then_some(state)
+    }
+
+    pub(super) fn clear_if_current(&self, revision: u64) {
+        let _ = self
+            .0
+            .compare_exchange(revision, revision & !1, Relaxed, Relaxed);
+    }
+}
 
 impl Session {
     /// Reports whether the ordered PTY writer queue accepted this input. The engine never
@@ -38,8 +63,7 @@ impl Session {
             Some(Ok(())) => {
                 if let Some(human) = human.as_mut() {
                     **human = Some(std::time::Instant::now());
-                    self.person_unsent
-                        .store(unsent, std::sync::atomic::Ordering::Relaxed);
+                    self.person_draft.set(unsent);
                 }
                 Ok(())
             }

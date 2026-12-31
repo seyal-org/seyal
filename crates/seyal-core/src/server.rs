@@ -1020,7 +1020,7 @@ fn gone_probe(
     rt: &Arc<Runtime>,
     conn: &UnixStream,
     grant: Option<String>,
-) -> Option<impl Fn() -> bool + 'static> {
+) -> Option<impl Fn() -> bool + Send + Sync + 'static> {
     let conn = conn.try_clone().ok()?;
     let rt = Arc::clone(rt);
     Some(move || {
@@ -1029,7 +1029,7 @@ fn gone_probe(
 }
 
 /// Runs `f` under `probe` when there is one.
-fn within<T>(probe: Option<impl Fn() -> bool + 'static>, f: impl FnOnce() -> T) -> T {
+fn within<T>(probe: Option<impl Fn() -> bool + Send + Sync + 'static>, f: impl FnOnce() -> T) -> T {
     match probe {
         Some(p) => crate::runtime::lifecycle::with_gone_probe(p, f),
         None => f(),
