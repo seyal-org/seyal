@@ -24,7 +24,7 @@ If the installer prints `written` followed by the warning below, it wrote the ho
 warning: no seyalctl was found next to this program or at the path in SEYAL_CLI, so the installed hooks cannot report anything yet; install seyalctl (it ships with the app) or set SEYAL_CLI to its path
 ```
 
-**Not in release 0.0.1-beta.6.** The development profiles install the hooks below. Substitute the listed kind in `seyal --ctl hook install <kind>` or `seyalctl hook install <kind>`. Post-tool events marked opt-in require `agent.hook_post_tool` to be enabled.
+**Not in release 0.0.1-beta.6.** Beta.6 installs hooks for `claude`, `codex` and `bob` only. Later builds install all the hooks below. Substitute the listed kind in `seyal --ctl hook install <kind>` or `seyalctl hook install <kind>`. Post-tool events marked opt-in require `agent.hook_post_tool` to be enabled.
 
 | Agent | Kind | File written | Events |
 |---|---|---|---|
@@ -39,7 +39,7 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 | IBM Bob Shell | `bob` | `~/.bob/settings/settings.json` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` (opt-in), `PreCompact`, `PostCompact`, `Stop`, `SessionEnd` |
 | Antigravity | `antigravity` | `~/.gemini/config/hooks.json` | `SessionStart`, `PreInvocation`, `PostInvocation`, `PostToolUse` (opt-in), `Stop` |
 
-Restart Amp or run its **Reload Configuration** command to load its plugin. The plugin reports the focused thread's ID and turn status. Reading that thread with `thread.transcript` runs `amp threads export` on demand using your Amp sign-in.
+**Not in release 0.0.1-beta.6.** Restart Amp or run its **Reload Configuration** command to load its plugin. The plugin reports the focused thread's ID and turn status. Reading that thread with `thread.transcript` runs `amp threads export` on demand using your Amp sign-in.
 
 **Not in release 0.0.1-beta.6.** When Seyal can still see an Amp approval dialog or queued approval but cannot verify the full menu, it holds managed prompts and leaves the decision to you in the pane.
 
@@ -145,7 +145,7 @@ If the profile has no removal command, `seyalctl setup <kind> --remove` reports 
 
 Use the provider session ID as `resume` in `agent.start`. This is the ID assigned by the provider. Keep the provider's resume instructions available when recovering after a service restart.
 
-**Not in release 0.0.1-beta.6.** The development profiles declare the following resume commands. Seyal substitutes the supplied ID for `{session}` and can select an advertised private-server option when the profile declares one. A declared command is a launch recipe. Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for replay coverage.
+**Not in release 0.0.1-beta.6.** Beta.6 declares resume commands for Claude Code, Codex and IBM Bob Shell only. Later builds declare all the commands below. Seyal substitutes the supplied ID for `{session}` and can select an advertised private-server option when the profile declares one. A declared command is a launch recipe. Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for replay coverage.
 
 | Agent | Declared resume command |
 |---|---|
@@ -172,14 +172,14 @@ Session start and end events do not make a prompt ready. The profile can report 
 
 Copy the full built-in profile for your agent to `<config>/agents/<kind>.toml`. Add the matching `[drivers.acp]` block below. If the block exists, update its command. A local profile replaces the complete built-in profile, so keep its launch and detection settings.
 
-**Not in release 0.0.1-beta.6.** The development profiles look for the community [Pi ACP adapter](https://github.com/svkozak/pi-acp) as `pi-acp` and the community [Amp ACP adapter](https://github.com/tao12345666333/amp-acp) as `amp-acp` on the service’s PATH. Install the adapter you want separately. Seyal never downloads either adapter. The tested versions were Pi ACP 0.0.36 and Amp ACP 0.15.0.
+**Not in release 0.0.1-beta.6.** The built-in profiles look for the community [Pi ACP adapter](https://github.com/svkozak/pi-acp) as `pi-acp` and the community [Amp ACP adapter](https://github.com/tao12345666333/amp-acp) as `amp-acp` on the service’s PATH. Install the adapter you want separately. Seyal never downloads either adapter. The tested versions were Pi ACP 0.0.36 and Amp ACP 0.15.0.
 
 ```sh
 npm install -g pi-acp
 npm install -g amp-acp
 ```
 
-Select `driver: "acp"` and give the worker an absolute `cwd`. Pi uses the model provider configured in Pi. Development verification covered starting Pi, a prompt and permission denial, cancellation, and close against a loopback model. One signed-in local Amp turn streamed an opening message and a tool call into Seyal, then failed because the account’s credit balance was low. No turn has been verified to completion.
+Select `driver: "acp"` and give the worker an absolute `cwd`. Pi uses the model provider configured in Pi. Our checks covered starting Pi, a prompt and permission denial, cancellation, and close against a loopback model. One signed-in local Amp turn streamed an opening message and a tool call into Seyal, then failed because the account’s credit balance was low. No turn has been verified to completion.
 
 Amp’s adapter did not pass an approval request to Seyal in that turn. When an Amp permission rule said to ask, Amp rejected the command itself. Start Amp in a pane when you want to approve its commands from Seyal. Follow the adapter’s authentication instructions before sending Amp work.
 

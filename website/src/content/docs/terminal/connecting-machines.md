@@ -248,7 +248,7 @@ seyal --ctl host.status '{"host_id":"HOST_ID"}'
 
 Use `host.connect` to reconnect after a drop. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
 
-**Unreleased.** If a managed connection does not answer its check during `host.connect`, Seyal keeps the connection and its forwards. Retry Connect when the host responds again.
+**Not in release 0.0.1-beta.6.** If a managed connection does not answer its check during `host.connect`, Seyal keeps the connection and its forwards. Retry Connect when the host responds again.
 
 ### Known limit
 

@@ -27,6 +27,35 @@ seyal --ctl job.output '{"job":"JOB_ID","tail_bytes":4096}'
 
 A wait timeout leaves the job running. Use `job.get` to check its state and exit result. Use `job.cancel` if you intend to terminate it, and inspect the result for any surviving processes. Job output is bounded and retained for a limited time. Save logs you need for longer outside Seyal.
 
+## Run an action on a schedule
+
+A schedule runs one action at a fixed interval (`every_ms`) or once at a given time (`at_ms`, in milliseconds since 1970). It runs while the service runs, and it is still there after a restart.
+
+```sh
+seyal --ctl schedule.add '{"name":"hourly tests","action":"job.start","params":{"argv":["./test.sh"],"cwd":"/absolute/path/to/project"},"every_ms":3600000}'
+seyal --ctl schedule.list
+```
+
+An action that only reads runs without approval. Any other action waits until you approve it. The approval covers that exact action and its parameters. Replace `SCHEDULE_ID` with the returned `schedule` value:
+
+```sh
+seyal --ctl schedule.approve '{"id":"SCHEDULE_ID"}'
+seyal --ctl schedule.remove '{"id":"SCHEDULE_ID"}'
+```
+
+By default, a run missed while the service was stopped is skipped. Set `"catchup":"run_once"` to run it once afterwards. Set `max_runs` to stop after a number of runs. `schedule.list` shows the next run, the number of runs and the last outcome.
+
+## Give a job a secret
+
+Register where the secret is kept and which programs may receive it. Seyal stores the reference and never the value. The source can be a macOS keychain item, a file, or an environment variable of the service.
+
+```sh
+seyal --ctl secret.set '{"name":"deploy-token","source":{"kind":"keychain","service":"deploy","account":"me"},"allow":["/absolute/path/to/deploy"]}'
+seyal --ctl secret.job '{"argv":["/absolute/path/to/deploy"],"secrets":[{"name":"deploy-token","env":"DEPLOY_TOKEN"}]}'
+```
+
+The job receives the value as an environment variable. It can still print it, so allow only programs you trust.
+
 ## Run without a window
 
 Jobs keep running after you close the desktop window if the service stays up. See [session state](/terminal/session-state/). To run jobs on a machine without a desktop window, use [Seyal Core](/reference/headless/) and replace `seyal --ctl` with `seyalctl`. A caller needs the appropriate [MCP grant](/reference/mcp/) or CLI scope to start or cancel jobs.

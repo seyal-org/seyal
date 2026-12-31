@@ -63,4 +63,6 @@ New to Seyal? Read the [product overview](/start/overview/) first.
 
 Pages describe what Seyal does today. Anything planned lives on the [release status](/help/release-status/) page, not in the guides. Release status links each claim to its evidence.
 
+These guides were checked against 0.0.1-beta.6. A feature added after that beta says **Not in release 0.0.1-beta.6** beside it. If you run that beta or an older one, you do not have it. See [what was added since](/help/release-status/#added-after-this-release).
+
 For your assistant, use the [agent guide](/agents/agent-guide/) ([Markdown](/raw/agents/agent-guide.md)).

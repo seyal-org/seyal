@@ -3,7 +3,7 @@ title: Release status
 description: What Seyal 0.0.1-beta.6 supports, what is experimental, what is not built, and the evidence behind each claim.
 ---
 
-This page covers release **0.0.1-beta.6** (tag `v0.0.1-beta.6`, commit `d6d7ae573`, macOS on Apple Silicon), published on December 30, 2026. The first stable release is cut from the same features; the [releases page](https://github.com/seyal-org/seyal/releases) shows what is published. A feature that exists is not the same as a feature that has been verified, so the tables separate them.
+This page covers release **0.0.1-beta.6** (tag `v0.0.1-beta.6`, commit `d6d7ae573`, macOS on Apple Silicon), published on December 30, 2026. The [releases page](https://github.com/seyal-org/seyal/releases) shows what is published, and [Added after this release](#added-after-this-release) lists what a later release cut from the current source also contains. A feature that exists is not the same as a feature that has been verified, so the tables separate them.
 
 Current releases are signed with an Apple Developer ID and notarized by Apple. Each is published with a checksum, a dependency inventory (SBOM), third-party notices, a verification receipt and signed build provenance. See [how to verify a release](https://github.com/seyal-org/seyal/blob/main/docs/homebrew.md#verify-public-release-evidence).
 
@@ -44,6 +44,20 @@ Present in the release, with limited verification. Check the result yourself bef
 | Remote network transport | None. The service listens on a local socket only. |
 | In-app installer | None. Seyal can check for a newer release, and you install it with Homebrew or a new archive. |
 | Cloud accounts, or one command on many hosts | Not built. |
+
+## Added after this release
+
+These are in the source after 0.0.1-beta.6. They are not in that beta, and the guides mark them **Not in release 0.0.1-beta.6**.
+
+| Change | Where to read about it |
+| --- | --- |
+| Comment on a diff, send the comments to an agent, see what changed since, and undo one block | [Worktrees and diffs](/terminal/git-review/#comment-on-a-diff-and-send-it-to-an-agent) |
+| Reopen a closed tab with its shells | [Session state](/terminal/session-state/) |
+| Open supported documents and `file:line` links from terminal output | [Everyday workflows](/terminal/workflows/#follow-links-in-terminal-output) |
+| A run Summary in Activity, and clearer process rows | [Notifications and activity](/terminal/notifications/#activity-rows-and-the-run-summary) |
+| Antigravity CLI, and hooks, resume and tool registration for more agents. What was tested differs per agent | [Agent integrations](/agents/integrations/) and the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) |
+| Use Option as Alt on macOS, and text editing keys in forms | [Keyboard shortcuts](/start/keyboard/) |
+| Pane colors in the diagnostics report, and colors and input modes kept across a live handoff | [Support](/help/support/#report-wrong-terminal-colors) and [updates](/help/updates/#before-restarting-the-service) |
 
 ## Planned
 

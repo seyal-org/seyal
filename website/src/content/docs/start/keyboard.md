@@ -3,14 +3,27 @@ title: "Keyboard shortcuts"
 description: "Find the default shortcuts and inspect your effective bindings."
 ---
 
+These are the macOS defaults. Linux keys are in the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/main/docs/term-keys.md).
+
+## Windows, tabs and panes
+
 | Task | macOS default |
 | --- | --- |
 | New workspace | Cmd+Shift+N |
 | New tab | Cmd+T |
 | [New Agent Task](/agents/) (no default on Linux) | Cmd+Option+N |
+| Go to tab 1–9 | Cmd+1 to Cmd+9 |
+| Next / previous tab | Cmd+Shift+] / Cmd+Shift+[ |
+| Go to the workspace in quick slot 1–9 | Cmd+Option+1 to Cmd+Option+9 |
+| List all tabs | Cmd+Shift+S |
 | Split right / down | Cmd+D / Cmd+Shift+D |
+| Next / previous pane | Cmd+] / Cmd+[ |
+| Focus the pane to the left / right | Cmd+Option+Left / Cmd+Option+Right |
+| Zoom the pane, or restore the split | Cmd+Z |
+| Move the pane to another tab | Cmd+I |
+| Close the pane | Cmd+W |
+| Full screen | Ctrl+Cmd+F or F11 |
 | Pop the focused pane out to float, or back in | Cmd+Option+O |
-| Search terminal scrollback | Cmd+F |
 | Open the action palette | Cmd+Shift+P |
 | Open Settings (Ctrl+, on Linux) | Cmd+, |
 | Switch the sidebar between full and rail | Cmd+Backslash |
@@ -24,9 +37,30 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
 | Jump to the next blocked agent or pane with a pending request | Cmd+J |
+| Dismiss the newest pop-up | Cmd+Shift+Backspace |
+| Open pending requests | Cmd+Shift+A |
 | Inspect effective shortcuts | Cmd+? |
 
-Use the palette for actions such as resizing or choosing a layout. See [moving a running terminal](/terminal/layout/#move-a-running-terminal) to move a pane to another tab. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/main/docs/term-keys.md).
+## Terminal
+
+| Task | macOS default |
+| --- | --- |
+| Copy / paste | Cmd+C / Cmd+V |
+| [Search terminal scrollback](/terminal/terminal-output/#find-text-in-a-pane) | Cmd+F |
+| Search all panes by name | Cmd+/ |
+| [Select text with the keyboard](/terminal/terminal-output/#select-text-with-the-keyboard) | Cmd+Y |
+| [List visible links, paths and hashes](/terminal/terminal-output/#pick-a-link-path-or-hash) | Cmd+Shift+H |
+| Previous / next prompt | Cmd+Option+Up / Cmd+Option+Down |
+| Scroll one line | Cmd+Up / Cmd+Down |
+| Scroll one page | Shift+Page Up / Shift+Page Down |
+| Scroll to the top / bottom | Shift+Home / Shift+End |
+| Larger / smaller / default text size | Cmd+= / Cmd+- / Cmd+0 |
+| [Type in all panes of the tab](/terminal/terminal-output/#type-into-several-panes-at-once) | Cmd+Option+I |
+| Start / end of the command line | Cmd+Left / Cmd+Right |
+| Back / forward one word | Option+Left / Option+Right |
+| Delete to the start of the line / delete the previous word | Cmd+Backspace / Option+Backspace |
+
+Use the palette for actions such as resizing or choosing a layout. See [moving a running terminal](/terminal/layout/#move-a-running-terminal) to move a pane to another tab.
 
 Hold **Cmd** on macOS or **Ctrl+Shift** elsewhere for about half a second. Badges appear on visible tabs 1–9 of the active workspace, workspaces with quick slots, and the Sidebar, Changes, Notifications and New Tab controls when shown. Press another key, click, or switch away to hide them. Turn them off with `ui.shortcut_hints`.
 
@@ -34,7 +68,7 @@ Hold **Cmd** on macOS or **Ctrl+Shift** elsewhere for about half a second. Badge
 
 Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a terminal program captures the mouse, hold **Shift** while selecting. **Cmd+F** searches scrollback. Use **Enter** or **Shift+Enter** to move between matches and **Esc** to close search.
 
-Click once in the text area to clear a Seyal drag selection, including when you click where the drag began. When the terminal program handles the mouse, a plain left click clears Seyal’s highlight in that pane and still reaches the program. Holding **Shift** while dragging also works when no program has the mouse: it extends the last selection, or starts one if there is nothing to extend.
+Click once in the text area to clear a Seyal drag selection, including when you click where the drag began. When the terminal program handles the mouse, a plain left click clears Seyal’s highlight in that pane and still reaches the program. Holding **Shift** while dragging also works when no program has the mouse: it extends the last selection. If there is nothing to extend, it starts one (**Not in release 0.0.1-beta.6**).
 
 On macOS, **Settings → Terminal → Use Option as Alt** makes Option send Alt while a terminal pane has keyboard focus. Text fields such as the command palette still use macOS character composition. The setting takes effect while the window is open. (**Not in release 0.0.1-beta.6**.)
 

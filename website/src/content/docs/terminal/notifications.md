@@ -8,7 +8,7 @@ description: Find blocked agents, finished work, and recent changes.
 Click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has four groups.
 
 - **Needs you** lists requests, agents waiting for input, problems and [mail that didn’t wake its recipient](/agents/coordination/#read-agent-mail). Use **Review** to open an approval or **Reject** to decline it. A question has **Answer**. **Show** opens the agent’s pane without acknowledging mail.
-- **Working** lists agents marked as working and background processes associated with an agent. Agents themselves are listed in the sidebar, not in **Activity**. Use the right panel’s **Activity** for other terminal programs and running jobs.
+- **Working** lists agents marked as working and background processes associated with an agent. Use the right panel’s **Activity** for other terminal programs and running jobs.
 - **Failed** lists failed agents. If an agent has mail that did not wake it, its row stays under **Needs you**.
 - **Done** lists agents that finished and unread alerts for finished turns. Core raises a finished-turn alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle. Seeing or clearing the alert removes the entry.
 
@@ -66,7 +66,57 @@ For scripts and headless clients, `attention.list` shows blocked agents and pend
 
 ## Review activity and changes
 
-**Cmd+Option+0** opens or closes **Activity** in the right panel. To jump to a pane, click a row linked to that pane or select it and press **Enter**. **Not in release 0.0.1-beta.6.** **Processes & jobs** lists each row with its owner (the agent that started it) or its pane first, then where it runs and how long it has run. Standalone language-server binaries (matched by the program's own name) are hidden by default; see `activity.ignore`. **Agent runs** follow, each marked **Live**, **Finished**, **Failed**, **Ended** (closed without a recorded outcome, so it may have unfinished work) or **Ended at restart** (the service restarted under it). Runs are grouped by exact root and ordered parent before child. A missing parent stays labelled as not loaded. Select **More run history** to request the next bounded page; the page cursor keeps the list stable while newer runs arrive, and an error leaves the previous rows available for retry. Select a run and press **Enter** to open its retained details in the existing **Changes** surface, even when the run has no Git evidence. The run opens on its **Summary** (press **N**): the agent’s name, a state label such as **Waiting for you**, **Working**, **Finished**, **Failed** or **Ended**, a line of known facts, a **Needs you** card when an approval or question is pending, and rows for what the run recorded: **Changed**, **Last reply** (after you have opened the reply, and only while it shows the newest turn), **Tasks**, **Activity** (turns and tool calls) and **Usage**. When the **Needs you** card offers review, click it or press **K** to open Tasks. Press **Enter** or click **Changed**, **Last reply** or **Tasks** to open its view; **Activity** and **Usage** are plain rows. A run that recorded no turns, tools, file changes or tasks says so in one sentence. **Details** is collapsed; press **Enter** on it to see the run id, state words, lineage, driver, worktree, run home, adapter health, plan, known files and subagents. A row of segments, **Summary**, **Timeline**, **Changes**, **Reply** and **Tasks**, sits on every run view. Click one, or press its key (**N**, **T**, **C**, **V**, **K**), or press **Left** or **Right** in Summary, Timeline and Tasks. A view with nothing recorded is dimmed, and **Tasks** shows how many tasks and approvals are open. The Tasks view itself counts its receipts and how many are open. Press **T** for the source-labelled timeline. **Page Down** loads more events when available. Press **T** again to return to Changes. Every run view has a **‹ Back to Activity** row at the top, above the segments; click it or press **Esc** to return to the Activity list. A second **Esc** hands the keyboard back to the terminal. Press **V** to request the [run reply](/agents/coordination/#read-an-agents-reply). A saved prompt excerpt appears only when its turn matches and the corresponding timeline entry is available. Press **V** again to return to the current state. Press **K** for task receipts and pending approvals. Select a task or approval and press **Enter** to open its exact Core record or current approval card. Press **C** for recorded Git changes. For runs with several recorded worktrees, use **Left** or **Right** in Changes to switch worktrees. Press **E** on a selected run in Activity to copy its Markdown export to the clipboard; large exports continue through the same retained snapshot, and an incomplete export is not copied. Live Git evidence is scanned only when you press **R**; the view identifies the recorded worktree link and says when evidence may be stale or its writer was not verified. Press **Space** to pin or unpin the selected run. Press **Delete** to preview pruning; confirm the exact preview on the card to apply it. Pruning affects retained run records only, not worktrees or branches.
+**Cmd+Option+0** (**Ctrl+Alt+0** on Linux) opens or closes **Activity** in the right panel. To jump to a pane, click a row linked to that pane or select it and press **Enter**.
+
+Agent runs are listed after the live rows, grouped by the run that started them, with parents before children. A missing parent stays labelled as not loaded. Select **More run history** to load the next page. If loading fails, the rows you have stay and you can retry.
+
+Select a run and press **Enter** to open its saved details, even when the run has no Git evidence. Then use these keys:
+
+| Key | What it does |
+| --- | --- |
+| **N** | Show the run’s state and what it recorded |
+| **T** | Show the timeline, with the source of each event. **Page Down** loads more events when available. Press **T** again to return to Changes |
+| **V** | Request the [run reply](/agents/coordination/#read-an-agents-reply). A saved prompt excerpt appears only when its turn matches and its timeline entry is available. Press **V** again to return to the current state |
+| **K** | Show task receipts and pending approvals. Select one and press **Enter** to open its exact record or approval card |
+| **C** | Show recorded Git changes. With several recorded worktrees, **Left** and **Right** switch between them |
+| **R** | Scan live Git evidence. Seyal never scans it on its own. The view names the recorded worktree and says when evidence may be stale or its writer was not verified |
+
+On a selected run in Activity:
+
+| Key | What it does |
+| --- | --- |
+| **E** | Copy the run’s Markdown export to the clipboard. An incomplete export is not copied |
+| **Space** | Pin or unpin the run |
+| **Delete** | Preview pruning. Confirm the preview on the card to apply it. Pruning removes retained run records only, not worktrees or branches |
+
+### Activity rows and the run Summary
+
+**Not in release 0.0.1-beta.6.** The rest of this section describes a newer layout of Activity and run details.
+
+**Processes & jobs** lists each row with its owner (the agent that started it) or its pane first, then where it runs and how long it has run. Standalone language-server binaries (matched by the program's own name) are hidden by default; see `activity.ignore` in the [settings reference](/configure/config-reference/).
+
+**Agent runs** follow, each with one of these labels:
+
+| Label | Meaning |
+| --- | --- |
+| **Live** | The run is still going |
+| **Finished** or **Failed** | The run recorded this outcome |
+| **Ended** | It closed without a recorded outcome, so it may have unfinished work |
+| **Ended at restart** | The service restarted under it |
+
+A run opens on its **Summary**. It shows the agent’s name, a state such as **Waiting for you** or **Working**, and a line of known facts. A **Needs you** card appears when an approval or question is pending. When the card offers review, click it or press **K**.
+
+Below that are rows for what the run recorded:
+
+- **Changed**, **Last reply** and **Tasks** open their view when you click them or press **Enter**. **Last reply** appears after you have opened the reply, and only while it shows the newest turn.
+- **Activity** (turns and tool calls) and **Usage** are plain rows.
+- **Details** is collapsed. Press **Enter** on it for the run ID, lineage, driver, worktree, run home, adapter health, plan, known files and subagents.
+
+A run that recorded no turns, tools, file changes or tasks says so in one sentence.
+
+A row of segments sits on every run view: **Summary**, **Timeline**, **Changes**, **Reply** and **Tasks**. Click one, press its key (**N**, **T**, **C**, **V**, **K**), or press **Left** or **Right** in Summary, Timeline and Tasks. A view with nothing recorded is dimmed. **Tasks** shows how many tasks and approvals are open.
+
+Click **‹ Back to Activity** above the segments or press **Esc** to return to the list. A second **Esc** hands the keyboard back to the terminal.
 
 See [how agent status works](/agents/).
 
