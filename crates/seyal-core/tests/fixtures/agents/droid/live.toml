@@ -84,7 +84,7 @@ seyal_commit = "dacb8d0da69b51baa076505776ad6a088f4f32ac"
 outcome = "passed"
 evidence = "live/worktree.json"
 origin = "stub-model"
-limitation = "Signed-in CLI with a local stand-in model. The initial response records separate checkouts. The completed repeat reached result_ready with the claimed result “handed” and returned to idle."
+limitation = "Signed-in CLI with a local stand-in model. The start response still carries the shared-folder warning, which Seyal computes from the source folder; separate checkouts are shown by the first run."
 
 [[record]]
 action = "access"

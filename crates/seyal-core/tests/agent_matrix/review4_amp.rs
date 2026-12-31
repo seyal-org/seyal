@@ -6,6 +6,12 @@ use seyal_core::{
 };
 use seyal_protocol::screen::{Cell, FAINT, Screen};
 
+const QUEUE_SCREENS: [&str; 3] = [
+    "queue-shell-80.cells.json",
+    "queue-create-80.cells.json",
+    "queue-create-48.cells.json",
+];
+
 pub(super) fn recorded_queue(file: &str) -> Screen {
     styled_screen(&std::fs::read_to_string(dir("amp").join(file)).unwrap())
 }
@@ -96,11 +102,7 @@ fn review4_amp_indented_quote_stays_working() {
 #[test]
 fn review4_amp_recorded_queues_and_damaged_borders() {
     let runtime = Runtime::new();
-    for file in [
-        "queue-shell-80.cells.json",
-        "queue-create-80.cells.json",
-        "queue-create-48.cells.json",
-    ] {
+    for file in QUEUE_SCREENS {
         let mut screen = recorded_queue(file);
         let manifest = Store::default().active;
         let native = manifest.detect_live("amp", &screen).rule.unwrap();
@@ -198,12 +200,13 @@ fn review4_amp_clipped_queue_needs_native_summaries() {
 
 #[test]
 fn review4_amp_prompt_cannot_type_through_an_overflowing_queue() {
-    assert_prompt_refused(9, 40);
-    assert_prompt_refused(36, 24);
+    for (size, height) in [(9, 40), (36, 24)] {
+        let screen = running_queue(QUEUE_SCREENS[0], size, height);
+        assert_prompt_refused(&screen, height, &format!("{}. Approval Required", size + 1));
+    }
 }
 
-fn assert_prompt_refused(size: usize, height: usize) {
-    let screen = running_queue("queue-shell-80.cells.json", size, height);
+fn assert_prompt_refused(screen: &Screen, height: usize, last: &str) {
     let rows: Vec<_> = screen
         .rows
         .iter()
@@ -230,11 +233,10 @@ fn assert_prompt_refused(size: usize, height: usize) {
     runtime
         .call(
             "session.resize",
-            json!({"session":started["session"],"cols":80,"rows":height}),
+            json!({"session":started["session"],"cols":screen.cols,"rows":height}),
         )
         .unwrap();
     std::fs::write(work.join("draw"), []).unwrap();
-    let last = format!("{}. Approval Required", size + 1);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
     loop {
         let view = runtime
@@ -242,7 +244,7 @@ fn assert_prompt_refused(size: usize, height: usize) {
             .unwrap();
         if view["text"]
             .as_str()
-            .is_some_and(|text| text.contains(&last) && text.contains("Running Tools"))
+            .is_some_and(|text| text.contains(last) && text.contains("Running Tools"))
         {
             assert_eq!(view["state"], "blocked", "{view}");
             assert_eq!(view["wait"]["kind"], "approval", "{view}");
@@ -263,4 +265,189 @@ fn assert_prompt_refused(size: usize, height: usize) {
     runtime
         .call("session.close", json!({"session":started["session"]}))
         .unwrap();
+}
+
+#[test]
+fn review5_amp_retains_approval_with_damaged_or_clipped_frames() {
+    let manifest = Store::default().active;
+    let mut failures = Vec::new();
+    for file in QUEUE_SCREENS {
+        let screen = recorded_queue(file);
+        let bottom = screen.rows.len() - 1;
+        let top = bottom - 4;
+        let right = usize::from(screen.cols) - 1;
+        let check = |screen: &Screen, label: &str, failures: &mut Vec<_>| {
+            let found = manifest.detect_live("amp", screen);
+            let rule = found.rule.as_ref();
+            if found.state != "blocked"
+                || rule.is_none_or(|r| {
+                    r.wait != Some(HookWait::Approval)
+                        || !r.approve_keys.is_empty()
+                        || !r.deny_keys.is_empty()
+                })
+            {
+                failures.push(format!("{file}, {label}: {} {rule:?}", found.state));
+            }
+        };
+        for (row, col) in [
+            (top, 0),
+            (top, right),
+            (bottom, 0),
+            (bottom, right),
+            (bottom - 1, 0),
+            (bottom - 1, right),
+            (top, 1),
+            (top, right - 1),
+        ] {
+            let mut damaged = screen.clone();
+            damaged.rows[row][col] = Cell::default();
+            check(&damaged, &format!("cell {row},{col}"), &mut failures);
+        }
+        let mut cropped = screen.clone();
+        let footer = top - 3;
+        for cell in &mut cropped.rows[footer][right - 10..right] {
+            *cell = Cell::default();
+        }
+        check(&cropped, "short menu footer", &mut failures);
+        let mut cropped = screen.clone();
+        let option = cropped
+            .rows
+            .iter()
+            .position(|row| row[2].text == "‣")
+            .unwrap();
+        for cell in &mut cropped.rows[option][7..right] {
+            *cell = Cell::default();
+        }
+        check(&cropped, "short option label", &mut failures);
+        for size in [1, 2] {
+            check(
+                &running_queue(file, size, 6),
+                &format!("six rows, {size} queued"),
+                &mut failures,
+            );
+        }
+        let mut cropped = running_queue(file, 1, 6);
+        set_queue_row(&mut cropped.rows[0], "1. Approval Required");
+        cropped.rows[0].rotate_right(2);
+        cropped.rows[0][..2].fill(Cell::default());
+        check(&cropped, "six rows, indented native item", &mut failures);
+        let text = cropped
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| cell.text.as_str())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            manifest.detect("amp", &text).state,
+            "working",
+            "{file}, text-only crop"
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn review5_amp_single_cell_damage_and_every_crop_hold_input() {
+    let manifest = Store::default().active;
+    for file in QUEUE_SCREENS {
+        let mut screen = recorded_queue(file);
+        let rows = screen.rows.len();
+        let right = usize::from(screen.cols) - 1;
+        let composer = rows - 5;
+        let header = composer - 2;
+        for y in 0..rows {
+            let option = screen.rows[y][0].text == "│" && (header - 6..header - 2).contains(&y);
+            for x in 0..=right {
+                let saved = screen.rows[y][x].clone();
+                // Damage the border, native queue metadata, and option text, but
+                // allow keys if only the command preview or a dynamic label changed.
+                let edge = (y < header || y >= composer) && (x == 0 || x == right);
+                let rail = matches!(y, 0) || y == header - 1 || y == composer || y == rows - 1;
+                let header_text = y == header && (2..13).contains(&x);
+                let item_label =
+                    y == header + 1 && (2..2 + "2. Approval Required".len()).contains(&x);
+                let critical = edge
+                    || (rail && saved.text == "─")
+                    || header_text
+                    || item_label
+                    || (option && !saved.text.trim().is_empty());
+                let mut replacements = vec![
+                    Cell {
+                        fg: seyal_protocol::screen::Rgb(saved.fg.0 ^ 1, saved.fg.1, saved.fg.2),
+                        ..saved.clone()
+                    },
+                    Cell {
+                        text: if saved.text == "x" { "y" } else { "x" }.into(),
+                        ..saved.clone()
+                    },
+                ];
+                if rail && saved.text == "─" {
+                    replacements.push(Cell::default());
+                }
+                for (damage, replacement) in replacements.into_iter().enumerate() {
+                    screen.rows[y][x] = replacement;
+                    let found = manifest.detect_live("amp", &screen);
+                    assert_eq!(
+                        found.state, "blocked",
+                        "{file} cell {y},{x}, damage={damage}"
+                    );
+                    let rule = found.rule.unwrap();
+                    assert_eq!(rule.wait, Some(HookWait::Approval));
+                    if critical && (damage != 0 || !saved.text.trim().is_empty()) {
+                        assert!(
+                            rule.approve_keys.is_empty() && rule.deny_keys.is_empty(),
+                            "{file} critical cell {y},{x}, damage={damage}, was {saved:?}"
+                        );
+                    }
+                    screen.rows[y][x] = saved.clone();
+                }
+            }
+        }
+        for height in 4..=rows {
+            let mut cropped = screen.clone();
+            cropped.rows.drain(..rows - height);
+            let found = manifest.detect_live("amp", &cropped);
+            if height > rows - composer {
+                assert_eq!(found.state, "blocked", "{file} crop of {height} rows");
+                let rule = found.rule.unwrap();
+                assert_eq!(rule.wait, Some(HookWait::Approval));
+                if height < rows {
+                    assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+                }
+            } else {
+                assert_ne!(found.state, "blocked", "{file} composer-only crop");
+            }
+        }
+    }
+}
+
+#[test]
+fn review5_amp_recoloured_quote_stays_working() {
+    let mut screen = recorded_queue(QUEUE_SCREENS[0]);
+    let composer = screen.rows.len() - 5;
+    for row in &mut screen.rows[..composer] {
+        for cell in row {
+            cell.fg.0 ^= 1;
+        }
+    }
+    let manifest = Store::default().active;
+    let found = manifest.detect_live("amp", &screen);
+    assert_eq!(found.state, "working", "{:?}", found.rule);
+    // Even if a quote preserves the faint ordinal's colour, its label must
+    // belong to the same native frame.
+    screen.rows[composer - 1][2].fg.0 ^= 1;
+    screen.rows[composer - 1][3].fg.0 ^= 1;
+    let found = manifest.detect_live("amp", &screen);
+    assert_eq!(found.state, "working", "{:?}", found.rule);
+}
+
+#[test]
+fn review5_amp_prompt_cannot_type_through_a_damaged_frame() {
+    let mut screen = recorded_queue(QUEUE_SCREENS[0]);
+    screen.rows.last_mut().unwrap()[0] = Cell::default();
+    assert_prompt_refused(&screen, 24, "2. Approval Required");
 }

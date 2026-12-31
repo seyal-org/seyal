@@ -32,16 +32,19 @@ origin = "no-account"
 state = "approval"
 file = "queue-shell-80.cells.json"
 origin = "account"
+answer = { approve = ["Enter"], deny = ["Escape"] }
 
 [[case]]
 state = "approval"
 file = "queue-create-80.cells.json"
 origin = "account"
+answer = { approve = ["Enter"], deny = ["Escape"] }
 
 [[case]]
 state = "approval"
 file = "queue-create-48.cells.json"
 origin = "account"
+answer = { approve = ["Enter"], deny = ["Escape"] }
 
 [[case]]
 state = "idle"
