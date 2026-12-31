@@ -341,7 +341,7 @@ fn one_codex_agent_and_eight_processes_use_one_sidebar_row() {
     let rect = [0.0, 0.0, 260.0, 700.0];
     assert_eq!(state.sidebar_view(rect).agents.rows.len(), 1);
     let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
-    for word in ["Agents", "1", "Codex", "View activity"] {
+    for word in ["Agents", "1", "Codex"] {
         assert!(words.iter().any(|text| text == word), "{word}: {words:?}");
     }
     assert!(words.iter().any(|text| text.contains("1 subagent")));
@@ -496,9 +496,8 @@ fn an_agent_row_keeps_its_details_and_has_no_redundant_button_on_hover() {
 }
 
 #[test]
-fn every_agent_state_has_a_distinct_icon_at_the_minimum_width_and_an_accessible_word() {
+fn agent_rows_have_an_accessible_state_without_a_trailing_icon() {
     use crate::app::agent_ui::Dot;
-    use crate::app::{appearance::Appearance, gpu::Motion};
     let mut state = agents_across_tabs();
     state.activity = parse_activity(&json!({"activity":{"agents":[
         {"agent":"a","kind":"claude","state":"idle","pane":"p1","tab":"t1","workspace":"w1"},
@@ -517,8 +516,6 @@ fn every_agent_state_has_a_distinct_icon_at_the_minimum_width_and_an_accessible_
         (Dot::Idle, "Idle"),
         (Dot::Unknown, "Unknown"),
     ];
-    let colors = Appearance::default().colors(false, false);
-    let mut glyphs = Vec::new();
     for (dot, word) in cases {
         for agent in &mut state.activity.agents {
             agent.dot = dot;
@@ -538,21 +535,8 @@ fn every_agent_state_has_a_distinct_icon_at_the_minimum_width_and_an_accessible_
             assert!(!words_of(&scene).iter().any(|w| w == word));
             let [x, y, w, _] = deepest;
             let badge = [x + w - 8.0 - 22.0, y + 4.0, 22.0, 22.0];
-            assert!(scene.shapes().iter().any(|shape| shape.rect == badge));
+            assert!(!scene.shapes().iter().any(|shape| shape.rect == badge));
         }
-        let mut scene = UiScene::default();
-        super::agents::draw_status_icon(&mut scene, [0.0, 0.0], dot, Motion::Pulse, colors);
-        let shapes = scene.shapes();
-        assert!(shapes.iter().any(|shape| shape.motion == Motion::Pulse));
-        let glyph: Vec<_> = shapes[1..]
-            .iter()
-            .map(|shape| (shape.rect, shape.segment))
-            .collect();
-        assert!(
-            !glyphs.contains(&glyph),
-            "{word} should have its own silhouette"
-        );
-        glyphs.push(glyph);
     }
 }
 
@@ -592,11 +576,10 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
             crate::app::appearance::Appearance::default().colors(false, false),
             &crate::app::appearance::Appearance::default(),
             true,
-            crate::app::gpu::Motion::None,
         );
         assert!(
-            !words_of(&scene).iter().any(|text| text == word),
-            "the tab row draws an icon, not the word {word}"
+            words_of(&scene).iter().any(|text| text == word),
+            "the tab row draws the word {word}"
         );
     }
     // A tab holding several agents reads the most urgent one's word, and a plain tab has none.

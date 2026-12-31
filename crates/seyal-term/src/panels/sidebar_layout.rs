@@ -370,7 +370,6 @@ pub(in crate::app) enum SidebarHit {
     Agent(super::AgentItem),
     /// The section's header: folds or opens it.
     AgentsHeader,
-    ViewActivity,
     /// The strip between the tabs and the section that resizes it.
     AgentsDivider,
     /// The host chip in the footer: opens Connections.
@@ -387,12 +386,6 @@ pub(in crate::app) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Optio
     }
     if contains(agents.header, point) {
         return Some(SidebarHit::AgentsHeader);
-    }
-    if agents
-        .activity_link
-        .is_some_and(|rect| contains(rect, point))
-    {
-        return Some(SidebarHit::ViewActivity);
     }
     if let Some((_, item)) = agents.rows.iter().find(|(r, _)| contains(*r, point)) {
         return Some(SidebarHit::Agent(*item));

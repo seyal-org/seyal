@@ -20,7 +20,7 @@ window side; both have tests).
   workspaces themselves are in the title-bar dropdown (right-click a workspace there to rename it, change
   its colour, close it, copy its ID or reveal its folder). Each tab row has a process tile, the tab name,
   `path · program` (the tilde path, its start elided so the folder stays visible) and, for a verified
-  agent state, a status icon. Hover a tab to read its panes’ states. The active tab is the raised lens. A tab with more than
+  agent state, a status badge. Hover a tab to read its panes’ states. The active tab is the raised lens. A tab with more than
   one pane shows a disclosure chevron and its panes nested below it as small rows, the focused pane
   carrying the lens (`ui.sidebar_mode = panes`; `tabs` lists only tabs); a tab with one pane has no
   chevron and no rows. With `ui.sidebar_mode = workspaces` (Settings: **Workspaces & tabs**) the header
@@ -68,7 +68,7 @@ window side; both have tests).
   workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
   hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar.
 - **Agents.** The visible sidebar lists every agent in every workspace and tab (up to `activity.max_items`, 100 by default, needing-you first),
-  including agents started by another agent and agents Seyal only observes, in any state. An agent row shows its task name with a state icon, then its agent kind, workspace, branch and folder when known. Hover the row for the full title, state in words, agent identity, workspace, tab, pane, and working location, plus available program, branch, subagent and reported details. Working and background-wait icons sweep. Approval and input icons pulse until answered. Other states animate briefly when they appear or change, and reduced motion keeps the icons still. Click the row to open its workspace, tab and pane. The agent in the focused pane sits in the same raised card as the active tab, in the list and on the rail; when several agents share the pane, only the one the pane row names is raised (by name, falling back to the pane when it names none or an unlisted one). Tab rows in the sidebar show the tab's state as the same icon at the right end of their first line, then program, branch and last folder; the word stays in the accessible name. An agent's own spinner mark at the start of its terminal title (such as `◐` or `✳`) is not shown, so the icon is the only indicator. The rail and title-bar tabs show the state as a dot and include its wording in the accessible name. Accessible names distinguish "Approval" from "Needs input", and background waits include the count when known. A row is
+  including agents started by another agent and agents Seyal only observes, in any state. An agent row shows its task name followed by its agent kind, workspace, branch and folder when known. Hover the row for the full title, state in words, agent identity, workspace, tab, pane, and working location, plus available program, branch, subagent and reported details. Click the row to open its workspace, tab and pane. The agent in the focused pane sits in the same raised card as the active tab, in the list and on the rail; when several agents share the pane, only the one the pane row names is raised (by name, falling back to the pane when it names none or an unlisted one). Tab rows in the sidebar show the tab's state in words at the right end of their first line, then program, branch and last folder; the word stays in the accessible name. An agent's own spinner mark at the start of its terminal title (such as `◐` or `✳`) is not shown. The rail and title-bar tabs show the state as a dot and include its wording in the accessible name. Accessible names distinguish "Approval" from "Needs input", and background waits include the count when known. A row is
   named by the agent's own name, else the title of its pane. An agent that another agent started
   is indented under it (by the real parent link, never by name) and stays a row of its own.
   Subagents reported through an agent's hooks appear as a count on that agent's row.
@@ -76,8 +76,8 @@ window side; both have tests).
   to fold it and drag the divider above the open section to resize it. Seyal remembers the height
   (`ui.agents_height`) and folded state. With `ui.tabs = titlebar`, the section fills the sidebar.
   On the rail, agents are small tiles and **+N** counts agents that do not fit.
-  **View activity** in the expanded section opens the right-side **Activity** panel through
-  `panel.toggle` with `panel: "activity", on: true`. Its **Processes & jobs** section lists running
+  Open the right-side **Activity** panel with Cmd+Option+0 on macOS or Ctrl+Alt+0 on Linux.
+  Its **Processes & jobs** section lists running
   terminal work and managed jobs. It shows the agent's name for processes Core attributes to an
   agent and can jump to the associated pane. The Activity shortcut also works with the sidebar
   collapsed or hidden.

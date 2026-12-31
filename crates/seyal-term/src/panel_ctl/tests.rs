@@ -746,7 +746,6 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
         depth: 0,
         message: None,
         dot: crate::app::agent_ui::Dot::Working,
-        icon_until: None,
         parent: None,
         place: None,
         subagents: vec![],
@@ -775,39 +774,6 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
     app.panels.focus = Some(PanelFocus::Right);
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape)));
     assert!(app.panels.agent_changes.is_none());
-}
-
-#[test]
-fn view_activity_from_the_sidebar_opens_and_focuses_the_right_panel() {
-    let mut app = sidebar_app();
-    let pane = app.focused.clone();
-    let sidebar = app.geometry().left_panel.unwrap();
-    let link = app
-        .panels
-        .sidebar_view(sidebar)
-        .agents
-        .activity_link
-        .unwrap();
-    app.pointer = (f64::from(link[0] + 8.0), f64::from(link[1] + 8.0));
-    assert!(app.panel_click_at_pointer());
-    assert_eq!(app.panels.mode, RightMode::Activity);
-    assert_eq!(app.panels.focus, Some(PanelFocus::Right));
-    assert!(app.geometry().right_panel.is_some());
-    assert_eq!(app.focused, pane);
-
-    let tree = app.accessible_tree(&mut Default::default(), &[], &app.geometry());
-    let (_, link) = tree
-        .nodes
-        .iter()
-        .find(|(_, node)| node.label() == Some("View activity"))
-        .unwrap();
-    assert!(link.supports_action(accesskit::Action::Click));
-    assert!(!link.supports_action(accesskit::Action::ShowContextMenu));
-
-    app.set_panel("activity", false, false);
-    app.activate_accessible_navigation(NavigationTarget::ViewActivity);
-    assert_eq!(app.panels.mode, RightMode::Activity);
-    assert_eq!(app.panels.focus, Some(PanelFocus::Right));
 }
 
 #[test]

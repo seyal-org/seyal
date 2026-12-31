@@ -12,23 +12,16 @@
 use super::*;
 use crate::app::chrome::{Icon, icon};
 use crate::app::tabstrip;
-#[path = "agents/status_icons.rs"]
-mod status_icons;
-pub(in crate::app) use status_icons::AgentIconMotion;
-pub(super) use status_icons::{STATUS_ICON_SIZE, dot_for, draw_status_icon};
-
 /// The header of the section (title, count, fold chevron).
 pub(in crate::app) const AGENTS_HEADER: f32 = 34.0;
 /// The height the section opens at when the person never dragged its divider: it is also the
 /// least it keeps (for as much content) when the tab list is long. A section at this height is
 /// "automatic": it follows its content. Any other saved height was dragged and is kept.
 pub(in crate::app) const AGENTS_DEFAULT: f32 = 224.0;
-/// The least the open section keeps: an agent row, the Activity link and padding.
-const MIN_BODY: f32 = AGENT_ROW + ACTIVITY_LINK + PAD;
+/// The least the open section keeps: an agent row and padding.
+const MIN_BODY: f32 = AGENT_ROW + PAD;
 /// An agent row has a third line (workspace and branch, then the folder), so it is taller.
 const AGENT_ROW: f32 = 62.0;
-const ACTIVITY_LINK: f32 = 30.0;
-pub(in crate::app) const VIEW_ACTIVITY: &str = "View activity";
 const PAD: f32 = 8.0;
 /// A rail item: a 28 pt tile with room around it.
 const RAIL_ROW: f32 = 44.0;
@@ -55,7 +48,6 @@ pub(in crate::app) struct AgentsLayout {
     /// The header; a click on it folds or opens the section (empty on the rail).
     pub header: Rect,
     pub rows: Vec<(Rect, Item)>,
-    pub activity_link: Option<Rect>,
     /// Where the "nothing running" text (or the rail's empty tile) goes.
     pub empty: Option<Rect>,
     /// The "N more" cue under a list that overflows (the rail's "+N" tile): where, and how many
@@ -189,7 +181,7 @@ impl PanelsState {
         } else {
             count as f32 * AGENT_ROW
         };
-        AGENTS_HEADER + body + ACTIVITY_LINK + PAD
+        AGENTS_HEADER + body + PAD
     }
 
     pub(in crate::app) fn agents_count(&self) -> usize {
@@ -303,22 +295,15 @@ impl PanelsState {
         }
         let body_top = y + AGENTS_HEADER;
         let body_bottom = (y + h - PAD).max(body_top);
-        let link_height = if body_bottom - body_top >= ACTIVITY_LINK {
-            ACTIVITY_LINK
-        } else {
-            0.0
-        };
-        let rows_bottom = body_bottom - link_height;
         let row_rect = |top, height| [x + PAD, top, (w - 2.0 * PAD).max(0.0), height];
         let mut cursor = body_top;
         if agents.is_empty() {
-            let height = (rows_bottom - cursor).min(40.0);
+            let height = (body_bottom - cursor).min(40.0);
             if height >= 20.0 {
                 layout.empty = Some([x + 14.0, cursor + 4.0, (w - 28.0).max(0.0), height - 4.0]);
-                cursor += height;
             }
         } else {
-            let room = rows_bottom - body_top;
+            let room = body_bottom - body_top;
             let total = agents.len();
             let overflow = total as f32 * AGENT_ROW > room;
             let cue = if overflow && room >= AGENT_ROW + MORE_CUE {
@@ -335,11 +320,7 @@ impl PanelsState {
             layout.visible = layout.rows.len();
             if cue > 0.0 {
                 layout.more = Some((row_rect(cursor, cue), total - layout.visible));
-                cursor += cue;
             }
-        }
-        if link_height > 0.0 {
-            layout.activity_link = Some(row_rect(cursor, link_height));
         }
         layout
     }
@@ -469,7 +450,7 @@ impl PanelsState {
         .join(" \u{203a} ")
     }
 
-    pub(super) fn tab_agent(&self, tab: &super::navigator::TabRow) -> Option<&AgentNode> {
+    fn tab_agent(&self, tab: &super::navigator::TabRow) -> Option<&AgentNode> {
         self.activity
             .agents
             .iter()
@@ -697,7 +678,6 @@ pub(in crate::app) fn draw_agents(
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
-    motion: &mut AgentIconMotion,
 ) {
     use crate::app::tokens;
     let [x, y, w, _] = layout.section;
@@ -789,7 +769,7 @@ pub(in crate::app) fn draw_agents(
     let labels = state.agent_labels();
     for &(rect, item) in &layout.rows {
         draw_row(
-            scene, rect, item, state, &labels, pointer, colors, appearance, motion,
+            scene, rect, item, state, &labels, pointer, colors, appearance,
         );
     }
     if let Some((rect, hidden)) = layout.more
@@ -803,21 +783,6 @@ pub(in crate::app) fn draw_agents(
             t2,
             false,
         );
-    }
-    if let Some(rect) = layout.activity_link {
-        if contains(rect, pointer) {
-            shape(scene, rect, 7.0, tokens::row_hover(colors.dark), NONE);
-        }
-        let [x, y, w, h] = rect;
-        label(
-            scene,
-            [x + 6.0, y, w - 28.0, h],
-            VIEW_ACTIVITY,
-            11.5,
-            t2,
-            false,
-        );
-        icon(scene, [x + w - 12.0, y + h * 0.5], Icon::ChevronRight, t2);
     }
 }
 
@@ -897,7 +862,6 @@ fn draw_row(
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
-    motion: &mut AgentIconMotion,
 ) {
     use crate::app::tokens;
     let [x, y, w, h] = rect;
@@ -930,7 +894,6 @@ fn draw_row(
     let tile_size = crate::app::icon_metrics::TILE_ROW;
     let indent = agent.depth as f32 * INDENT;
     let tile_x = x + 8.0 + indent;
-    // The status glyph sits at the end of the title. The tile identifies the agent.
     super::draw::tile(
         scene,
         [tile_x, y + (h - tile_size) * 0.5],
@@ -943,18 +906,10 @@ fn draw_row(
     );
     let text_x = tile_x + tile_size + 10.0;
     let right = x + w - 8.0;
-    draw_status_icon(
-        scene,
-        [right - STATUS_ICON_SIZE, y + 4.0],
-        agent.dot,
-        motion.for_agent(agent),
-        colors,
-    );
-    let text_w = (right - STATUS_ICON_SIZE - 6.0 - text_x).max(0.0);
     let full_w = (right - text_x).max(0.0);
     let muted = if hovered { t2 } else { colors.sidebar_muted };
     scene.text(UiText {
-        rect: [text_x, y + 6.0, text_w, 18.0],
+        rect: [text_x, y + 6.0, full_w, 18.0],
         text: title,
         color: colors.sidebar_text,
         size: 13.0,

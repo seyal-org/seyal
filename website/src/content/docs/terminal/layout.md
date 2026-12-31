@@ -35,24 +35,11 @@ Choose **Tabs: In the Title Bar** in the action palette to put the tabs in the t
 
 **Agents** lists tracked agents across workspaces and tabs, with those needing attention first. Each tracked agent has one row named for the agent or its pane. When Seyal records that one agent started another tracked agent, the child is indented under its parent and has its own row. Subagents reported by an agent’s hooks appear as a count on that agent’s row. Select a row with a pane to jump there. **Unreleased.** The agent in the pane you are working in sits in a raised card, in the list and on the rail, so you can tell which agent you are in. When a pane lists several agents, only the one that pane names is raised. The list shows up to `activity.max_items` agents (100 by default).
 
-In the full sidebar, a glyph beside the task name shows the agent's state. Rest the pointer on the row to read the full title, state, agent, workspace, tab, pane and working location, with the program, branch, subagent count and reported details when available. Click the row to open its tab and pane. The compact lines below the title show the agent, workspace, branch and folder when known. Agent tiles identify the agent, and the separate state glyphs show what it is doing.
+In the full sidebar, rest the pointer on an agent row to read the full title, state, agent, workspace, tab, pane and working location. The card also shows the program, branch, subagent count and reported details when available. Click the row to open its tab and pane. The compact lines below the title show the agent, workspace, branch and folder when known.
 
-| Icon | Agent state |
-| --- | --- |
-| Activity bars | Working |
-| Circled exclamation | Approval is needed |
-| Speech bubble | Input is needed |
-| Clock | Waiting for background work |
-| Circled cross | Failed |
-| Circled check | Done |
-| Pause bars | Idle |
-| Question mark | Unknown |
+**Unreleased.** Agent rows drop the trailing status icon and keep the state in the hover card and screen-reader description. Hover over a tab row to read the states of its panes. The sidebar's Activity link is removed.
 
-The activity bars and clock sweep while their work continues. Other glyphs pulse briefly as the agent enters that state. Reduced motion keeps every glyph still.
-
-**Unreleased.** Sidebar tab rows use the same status icons as **Agents**. Rest the pointer on a tab to read the states of its panes. The approval and input icons pulse while the agent needs a response.
-
-Select **View activity** below the agent list or press **Cmd+Option+0** on macOS or **Ctrl+Alt+0** on Linux. The right-hand **Activity** panel lists terminal programs and managed jobs under **Processes & jobs**. Select a row with a pane to jump there. The two-second age filter (`activity.min_age_secs`) applies to foreground programs. Background programs skip that filter. Use `activity.ignore` to hide matching foreground and background programs from Activity. The [quit and pane-close checks](/terminal/session-state/) still account for background work hidden from Activity.
+Press **Cmd+Option+0** on macOS or **Ctrl+Alt+0** on Linux. The right-hand **Activity** panel lists terminal programs and managed jobs under **Processes & jobs**. Select a row with a pane to jump there. The two-second age filter (`activity.min_age_secs`) applies to foreground programs. Background programs skip that filter. Use `activity.ignore` to hide matching foreground and background programs from Activity. The [quit and pane-close checks](/terminal/session-state/) still account for background work hidden from Activity.
 
 With tabs in the full sidebar, drag the divider to resize **Agents** or click its header to fold it. With tabs in the title bar, the section fills the sidebar. On the rail, agents appear as tiles and **+N** counts agents that do not fit. In a narrow window, the sidebar can shrink to the rail to let the right panel fit. If both still cannot fit, the panel opened last takes precedence.
 

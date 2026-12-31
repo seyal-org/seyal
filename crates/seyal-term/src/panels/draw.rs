@@ -117,7 +117,6 @@ pub(super) fn draw_tab_row_with(
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
     own_lens: bool,
-    motion: crate::app::gpu::Motion,
 ) {
     let [x, y, w, h] = r;
     let mid = y + h * 0.5;
@@ -136,9 +135,7 @@ pub(super) fn draw_tab_row_with(
     };
     let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
-    // The state is one icon at the right end, as in the agent rows: it takes its width first and
-    // the title gives way. It is the agent row's own state (the most urgent agent of the tab),
-    // never a second reading; the word stays in the accessible description.
+    // Reserve space for the tab state before drawing the title.
     let status = word
         .or_else(|| tab.status.map(|status| (status, status.tag())))
         .filter(|_| appearance.show_status);
@@ -153,15 +150,15 @@ pub(super) fn draw_tab_row_with(
         appearance,
     );
     if let Some((status, word)) = status {
-        let size = super::agents::STATUS_ICON_SIZE;
-        super::agents::draw_status_icon(
+        let width = super::agents::tag_width(&word);
+        crate::app::chrome::status_pill_words(
             scene,
-            [right - size, mid - size * 0.5],
-            super::agents::dot_for(status, &word),
-            motion,
+            [right - width, y, width, h],
+            status,
+            &word,
             colors,
         );
-        right -= size + 6.0;
+        right -= width + 6.0;
     }
     // CONN-004: the environment badge, compact (label and lock, no "Protected" word), only
     // while the title keeps room.
@@ -436,7 +433,6 @@ pub(in crate::app) fn draw_sidebar_with(
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
     mut glide: Option<LensGlide<'_>>,
-    agent_motion: &mut super::agents::AgentIconMotion,
 ) {
     let text_size = colors.metrics.text_size;
     // No edge line: the sidebar's tint and the pane cards' gap separate it from the panes.
@@ -555,17 +551,16 @@ pub(in crate::app) fn draw_sidebar_with(
                 draw_rail_item(scene, row_rect, tab, keyed, pointer, colors, appearance);
             }
             NavigatorRow::Tab(tab) => {
-                let word = state.tab_word(tab);
-                let motion = match word.as_ref().filter(|_| appearance.show_status) {
-                    Some((status, _)) => match state.tab_agent(tab) {
-                        Some(agent) => agent_motion.for_agent(agent),
-                        None => agent_motion.for_status(*status),
-                    },
-                    None => crate::app::gpu::Motion::None,
-                };
                 draw_tab_row_with(
-                    scene, row_rect, tab, word, keyed, pointer, colors, appearance, own_lens,
-                    motion,
+                    scene,
+                    row_rect,
+                    tab,
+                    state.tab_word(tab),
+                    keyed,
+                    pointer,
+                    colors,
+                    appearance,
+                    own_lens,
                 );
             }
             NavigatorRow::Pane(pane) => {
@@ -612,15 +607,7 @@ pub(in crate::app) fn draw_sidebar_with(
             colors,
         );
     }
-    draw_agents(
-        scene,
-        &layout.agents,
-        state,
-        pointer,
-        colors,
-        appearance,
-        agent_motion,
-    );
+    draw_agents(scene, &layout.agents, state, pointer, colors, appearance);
 }
 
 pub(in crate::app) fn draw_workspace_menu(

@@ -179,7 +179,6 @@ impl App {
             ],
             NavigationTarget::TabTray => vec![MoveTabsToSidebar],
             NavigationTarget::Agent(_) => vec![ShowAgentChanges],
-            NavigationTarget::ViewActivity => return,
         };
         self.panels.workspace_menu = Some(SidebarMenu {
             target,
@@ -475,7 +474,6 @@ impl App {
                 }
                 Some(SidebarHit::NewTab) => self.new_tab(),
                 Some(SidebarHit::Agent(item)) => self.activate_agent_item(item),
-                Some(SidebarHit::ViewActivity) => self.set_panel("activity", true, true),
                 Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
                 Some(SidebarHit::AgentsDivider) => {}
                 Some(SidebarHit::Host) => self.open_connections_at_focus(),

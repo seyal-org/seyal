@@ -11,7 +11,6 @@ pub(super) fn drawn_sidebar(state: &PanelsState, rect: Rect, pointer: Point) -> 
         colors,
         &super::super::super::appearance::Appearance::default(),
         None,
-        &mut super::super::agents::AgentIconMotion::default(),
     );
     scene
 }
@@ -34,17 +33,16 @@ fn the_agents_section_is_pinned_under_the_tabs_and_the_tab_list_keeps_the_rest()
     );
     assert!(layout.rows.iter().all(|(row, _)| row[1] + row[3] <= sy));
     assert_eq!(layout.agents.rows.len(), 3);
-    let link = layout.agents.activity_link.unwrap();
-    assert_eq!(
-        sidebar_hit(&layout, [link[0] + 4.0, link[1] + 4.0]),
-        Some(SidebarHit::ViewActivity)
-    );
     let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
-    for word in ["Agents", "a0", "a2", "View activity"] {
+    for word in ["Agents", "a0", "a2"] {
         assert!(words.iter().any(|w| w == word), "{word} in {words:?}");
     }
     assert_eq!(words.iter().filter(|word| *word == "Agents").count(), 1);
-    assert!(words.iter().all(|word| word != "job0" && word != "job1"));
+    assert!(
+        words
+            .iter()
+            .all(|word| word != "job0" && word != "job1" && word != "View activity")
+    );
 }
 
 #[test]
@@ -55,7 +53,6 @@ fn the_agents_section_folds_to_its_header_and_never_disappears() {
     state.agents_collapsed = true;
     let folded = state.sidebar_view(rect).agents;
     assert!(folded.rows.is_empty());
-    assert!(folded.activity_link.is_none());
     assert!(
         folded.section[3] >= super::agents::AGENTS_HEADER && folded.section[3] < open.section[3]
     );
@@ -116,7 +113,6 @@ fn on_the_rail_agents_are_small_tiles_below_the_tabs() {
     let layout = state.sidebar_view(rect);
     assert_eq!(layout.agents.rows.len(), 2, "only agents get tiles");
     assert!(layout.agents.rows.iter().all(|(r, _)| r[2] <= 80.0 - 16.0));
-    assert!(layout.agents.activity_link.is_none());
     state.activity = Activity::default();
     assert!(
         state.sidebar_view(rect).agents.empty.is_some(),
@@ -249,7 +245,7 @@ fn tab_rows_project_folder_process_and_verified_status() {
 }
 
 #[test]
-fn a_tab_row_draws_its_process_tile_and_a_status_icon_without_a_word() {
+fn a_tab_row_draws_its_process_tile_and_a_status_badge() {
     use crate::app::appearance::Appearance;
     let colors = Appearance::default().colors(false, false);
     let appearance = Appearance::default();
@@ -281,7 +277,6 @@ fn a_tab_row_draws_its_process_tile_and_a_status_icon_without_a_word() {
             colors,
             &appearance,
             true,
-            crate::app::gpu::Motion::None,
         );
         scene
             .texts()
@@ -296,8 +291,8 @@ fn a_tab_row_draws_its_process_tile_and_a_status_icon_without_a_word() {
     );
     assert!(words.contains(&"api".to_owned()));
     assert!(
-        !words.iter().any(|t| t.contains("Needs you")),
-        "the state is an icon, not a word: {words:?}"
+        words.iter().any(|t| t.contains("Needs you")),
+        "the state badge is readable: {words:?}"
     );
     assert!(words.iter().any(|t| t == "node \u{b7} api"), "{words:?}");
     let unknown = text_of(&tab(None, None));
@@ -355,7 +350,6 @@ fn the_tab_subtitle_is_the_program_then_the_branch_then_the_last_folder() {
         colors,
         &appearance,
         true,
-        crate::app::gpu::Motion::None,
     );
     let subtitle = scene
         .texts()
@@ -382,7 +376,6 @@ fn drawn_tab(tab: &navigator::TabRow, width: f32) -> UiScene {
         colors,
         &appearance,
         true,
-        crate::app::gpu::Motion::None,
     );
     scene
 }
@@ -985,7 +978,6 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
             colors,
             &appearance,
             true,
-            crate::app::gpu::Motion::None,
         );
         scene
     };
@@ -1038,7 +1030,6 @@ fn the_sidebar_lens_is_asked_for_once_and_follows_the_rect_it_is_given() {
         colors,
         &appearance,
         Some(&mut glide),
-        &mut super::super::agents::AgentIconMotion::default(),
     );
     assert_eq!(asked.len(), 1, "one lens for the whole list");
     assert_eq!(

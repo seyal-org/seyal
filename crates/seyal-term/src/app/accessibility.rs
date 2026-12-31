@@ -68,7 +68,6 @@ pub(super) enum NavigationTarget {
     TabTray,
     /// An agent in the sidebar’s pinned section.
     Agent(String),
-    ViewActivity,
 }
 
 /// Text from a terminal, a program or a remote host, made safe for a screen reader: control,
@@ -660,7 +659,6 @@ pub(super) fn accessibility_tree(
                 NavigationTarget::Sidebar => "Sidebar actions",
                 NavigationTarget::TabTray => "Tab placement",
                 NavigationTarget::Agent(_) => "Agent actions",
-                NavigationTarget::ViewActivity => panels::VIEW_ACTIVITY,
             });
             let options: Vec<_> = context
                 .actions
@@ -951,11 +949,7 @@ pub(super) fn accessibility_tree(
     status.set_value(safe_text(announcement, 400));
     nodes.push((status_id, status));
     children.push(status_id);
-    let navigation_nodes: HashSet<_> = ids
-        .navigation
-        .iter()
-        .filter_map(|(target, &id)| (*target != NavigationTarget::ViewActivity).then_some(id))
-        .collect();
+    let navigation_nodes: HashSet<_> = ids.navigation.values().copied().collect();
     for panel in panels {
         let id = NodeId::from(panel.id);
         let mut group = Node::new(Role::List);
@@ -1068,7 +1062,6 @@ impl AccessibilityIds {
         &mut self,
         state: &panels::PanelsState,
         appearance: Appearance,
-        show_activity_link: bool,
     ) -> panels::AccessiblePanel {
         let mut previous = std::mem::take(&mut self.navigation);
         let mut rows = vec![(A11Y_NEW_TAB.0, "New tab".into(), false)];
@@ -1167,18 +1160,6 @@ impl AccessibilityIds {
             }
             rows.push((id, text, false));
             self.navigation.insert(target, id);
-        }
-        if show_activity_link {
-            let target = NavigationTarget::ViewActivity;
-            let id = previous.remove(&target).unwrap_or_else(|| {
-                let id = A11Y_NAVIGATION + 2 + self.next_navigation;
-                self.next_navigation += 1;
-                id
-            });
-            if id < A11Y_NAVIGATION_LIMIT {
-                rows.push((id, panels::VIEW_ACTIVITY.into(), false));
-                self.navigation.insert(target, id);
-            }
         }
         panels::AccessiblePanel {
             id: A11Y_NAVIGATION,

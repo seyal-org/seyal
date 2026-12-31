@@ -157,7 +157,6 @@ Rules:
 - Layout snaps immediately; the PTY resize uses the final rect. Only the lens and the ring interpolate toward the new rect, on their own layer, so text never animates.
 - No frames while idle. Every tween ends with one final frame at rest.
 - Motion is allowed only when `term.animations` is on, `term.reduced_motion` is off, and the OS reduce-motion and increase-contrast settings are off. Otherwise every transition is instant and pulses become static.
-- The expanded sidebar's agent glyphs use the same GPU clock. Activity bars and the background clock sweep while their work continues. The approval ring, input bubble, failure cross, completion check, pause bars and question mark pulse on entry and settle after 2.5 seconds. At most eight visible agent icons animate in a focused window.
 - Input and PTY I/O are never delayed by animation.
 
 ## 7. Layout and placement
