@@ -305,6 +305,66 @@ impl Runtime {
         }
     }
 
+    /// Successful top-level help for the exact installed executable. A replacement at the
+    /// same pathname must advertise its own capabilities.
+    fn launch_help(&self, executable: &std::path::Path) -> Option<String> {
+        use std::os::unix::fs::MetadataExt;
+        let key_for = || {
+            let m = std::fs::metadata(executable).ok()?;
+            Some(format!(
+                "launch:{}:{}:{}:{}:{}:{}:{}:{}",
+                executable.display(),
+                m.dev(),
+                m.ino(),
+                m.len(),
+                m.mtime(),
+                m.mtime_nsec(),
+                m.ctime(),
+                m.ctime_nsec()
+            ))
+        };
+        let key = key_for()?;
+        if let Some(help) = self.x_inner(|i| i.probes.get(&key).cloned().flatten()) {
+            return Some(help);
+        }
+        self.probe_output(key.clone(), || {
+            let setting = self.setting_str("agents.command_path");
+            let path = agent_path::child_path(&setting);
+            let probe = |arg| {
+                let mut command = agent_path::command(executable, path.as_deref());
+                command.arg(arg);
+                let result = crate::childenv::run_output(
+                    command,
+                    std::time::Duration::from_secs(3),
+                    256 * 1024,
+                )
+                .ok()?;
+                (result.complete && result.success())
+                    .then(|| result.stdout_text() + &result.stderr_text())
+                    .filter(|s| !s.trim().is_empty())
+            };
+            probe("--version")?;
+            let help = probe("--help")?;
+            (key_for().as_ref() == Some(&key)).then_some(help)
+        })
+    }
+
+    pub(super) fn add_private_server_flag(
+        &self,
+        kind: Option<&super::manifest::KindManifest>,
+        launch: &mut super::launch::Resolved,
+    ) {
+        if launch.origin != super::launch::Origin::Explicit
+            && let Some(flag) = kind.and_then(|kind| kind.private_server_flag.as_ref())
+            && !launch.argv[1..].contains(flag)
+            && self
+                .launch_help(std::path::Path::new(&launch.argv[0]))
+                .is_some_and(|help| documents_option(&help, std::slice::from_ref(flag)))
+        {
+            launch.argv.insert(1, flag.clone());
+        }
+    }
+
     /// With `verify`, asks each installed harness for its own `--help` and checks that every
     /// flag and value a preset passes is something that build documents. `supported:null`
     /// means it could not be checked (not installed or no help text), never "assumed fine".
@@ -321,6 +381,10 @@ impl Runtime {
         json!(kinds.into_iter().map(|(k, km)| {
             let executable = agent_path::find_for_inventory(&km.command[0], &setting);
             let installed = executable.is_some();
+            let launch_help = executable.as_deref().filter(|_| {
+                verify && (km.private_server_flag.is_some()
+                    || km.permissions.iter().any(|p| !p.verified_fallbacks.is_empty()))
+            }).and_then(|exe| self.launch_help(exe));
             let help = executable.filter(|_| verify).map(|exe| {
                 let args = &km.command[1..];
                 self.probe_output(format!("help:{}\u{1f}{}", exe.display(), args.join("\u{1f}")), || {
@@ -346,11 +410,19 @@ impl Runtime {
             "models": km.models, "efforts": km.efforts,
             "permissions": km.permissions.iter().map(|p| {
                 let mut o = json!({"name": p.name, "weakens_approvals": p.weakens, "about": p.about});
-                if verify { o["verified"] = check(&p.args); }
+                if verify {
+                    o["verified"] = if p.verified_fallbacks.is_empty() {
+                        check(&p.args)
+                    } else {
+                        json!({"supported": launch_help.as_ref().map(|h| permission_form(p, h).is_some())})
+                    };
+                }
                 o
             }).collect::<Vec<_>>(),
             "options": verify.then(|| json!({"model": check(&km.model_args), "effort": check(&km.effort_args)})),
             "default_permission": km.default_permission, "hosts": ["local"],
+            "private_server": km.private_server_flag.as_ref().and_then(|flag|
+                launch_help.as_ref().map(|h| documents_option(h, std::slice::from_ref(flag)))) ,
             "verified_against": help.as_ref().map(|h| h.is_some())})}).collect::<Vec<_>>())
     }
 
@@ -417,7 +489,26 @@ impl Runtime {
                     ),
                 ));
             }
-            argv.extend(pm.args.clone());
+            if pm.verified_fallbacks.is_empty() {
+                argv.extend(pm.args.clone());
+            } else {
+                let exe = self.resolve_program(&argv[0], super::launch::Origin::Kind)?;
+                let help = self.launch_help(std::path::Path::new(&exe));
+                let args = help
+                    .as_deref()
+                    .and_then(|help| permission_form(pm, help))
+                    .ok_or_else(|| {
+                        err(
+                            "unsupported_option",
+                            format!(
+                                "the installed {kind} does not advertise a compatible {pn} mode"
+                            ),
+                        )
+                    })?;
+                argv.extend(args.iter().cloned());
+                // Bind the option check and the execution to the same resolved program.
+                argv[0] = exe;
+            }
             applied.push(json!({"permission": pn, "weakens_approvals": pm.weakens}));
         }
         Ok((argv, applied))
@@ -454,10 +545,14 @@ impl Runtime {
         }
         let mut launch_argv = argv.clone();
         launch_argv[0] = self.resolve_program(&launch_argv[0], super::launch::Origin::Kind)?;
-        let resolved = super::launch::Resolved {
+        let mut resolved = super::launch::Resolved {
             argv: launch_argv,
             origin: super::launch::Origin::Kind,
         };
+        self.add_private_server_flag(active_profile.kind(kind), &mut resolved);
+        let argv = std::iter::once(argv[0].clone())
+            .chain(resolved.argv[1..].iter().cloned())
+            .collect::<Vec<_>>();
         let profile_sha256 = active_profile.sha256.clone();
         let name = sp["name"].as_str().map(str::to_owned);
         let mut r = super::launch::with_resolved(
@@ -472,4 +567,50 @@ impl Runtime {
         r["preset"] = json!({"applied": applied, "argv": argv});
         Ok(r)
     }
+}
+
+/// Match a flag on its help option line, and values within that option's block.
+fn documents_option(help: &str, args: &[String]) -> bool {
+    let Some((flag, values)) = args.split_first() else {
+        return false;
+    };
+    let tokens = |line: &str| {
+        line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let mut section = false;
+    let mut seen = Vec::new();
+    for raw in help.lines() {
+        let line = raw.trim();
+        if line.starts_with('-') {
+            let names = line.split("  ").next().unwrap_or(line);
+            section = tokens(names).contains(flag);
+            seen.clear();
+        } else if !line.is_empty() && !raw.starts_with(char::is_whitespace) {
+            section = false;
+        }
+        if section {
+            seen.extend(tokens(line));
+            if values.is_empty()
+                || seen
+                    .iter()
+                    .position(|word| word == "choices")
+                    .is_some_and(|start| {
+                        values.iter().all(|value| seen[start + 1..].contains(value))
+                    })
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn permission_form<'a>(perm: &'a super::manifest::Perm, help: &str) -> Option<&'a [String]> {
+    std::iter::once(&perm.args)
+        .chain(&perm.verified_fallbacks)
+        .find(|args| documents_option(help, args))
+        .map(Vec::as_slice)
 }

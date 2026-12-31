@@ -1,0 +1,24 @@
+
+                         ╭─ Amp Security Advisory ────────────────────────────╮
+                         │                                                    │
+                         │  If you use Node.js 26, you may be impacted by     │
+                         │ [redacted] │
+                         │ [redacted] │
+                         │                                                    │
+                         │ [redacted] │
+                         │  43945                                             │
+                         │                                                    │
+ ┃ Use your shell tool to╰──────────────────────────────────── Ctrl+. dismiss─╯
+ ┃ approval-probe.txt
+
+ Running the command now.
+
+ ✓ Ran 1 command ▸
+
+ I ran touch approval-probe.txt and it worked (exit code 0). The working
+ directory now has an empty approval-probe.txt.
+╭─────────────────────────────────────────────────────────── ••••• ─ opus 5.5 ─╮
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰───────────────────────────────────────────── [redacted]              (main) ─╯

@@ -1,0 +1,16 @@
+{
+ "cli_version": "1.42.0",
+ "seyal_commit": "dacb8d0da69b51baa076505776ad6a088f4f32ac",
+ "response": {
+  "approve": {
+   "answer": null,
+   "after": "idle",
+   "file_exists": true
+  },
+  "deny": {
+   "answer": null,
+   "after": "idle",
+   "file_exists": false
+  }
+ }
+}

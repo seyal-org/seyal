@@ -156,18 +156,25 @@ impl InputQueue {
     ) -> std::io::Result<()> {
         if delay.is_zero() {
             paste.extend(enter);
-            return self.enqueue(InputMsg::Bytes(paste));
+            return self.enqueue(InputMsg::Bytes(paste), true);
         }
-        self.enqueue(InputMsg::DelayedSubmit(paste, enter, delay))
+        self.enqueue(InputMsg::DelayedSubmit(paste, enter, delay), true)
     }
 
-    fn enqueue(&self, message: InputMsg) -> std::io::Result<()> {
+    /// Admits an owned input chunk. A caller receives any refusal directly.
+    pub(crate) fn try_write_bytes(&self, bytes: Vec<u8>) -> std::io::Result<()> {
+        self.enqueue(InputMsg::Bytes(bytes), false)
+    }
+
+    fn enqueue(&self, message: InputMsg, count_drop: bool) -> std::io::Result<()> {
         self.1.pending.fetch_add(1, Ordering::Relaxed);
         match self.0.try_send(message) {
             Ok(()) => Ok(()),
             Err(mpsc::TrySendError::Full(_)) => {
                 self.1.pending.fetch_sub(1, Ordering::Relaxed);
-                self.1.dropped.fetch_add(1, Ordering::Relaxed);
+                if count_drop {
+                    self.1.dropped.fetch_add(1, Ordering::Relaxed);
+                }
                 Err(std::io::ErrorKind::WouldBlock.into())
             }
             Err(mpsc::TrySendError::Disconnected(_)) => {
@@ -180,7 +187,7 @@ impl InputQueue {
 
 impl Write for InputQueue {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.enqueue(InputMsg::Bytes(buf.to_vec()))
+        self.enqueue(InputMsg::Bytes(buf.to_vec()), true)
             .map(|()| buf.len())
     }
 
@@ -324,7 +331,40 @@ mod tests {
         assert!(refused >= 9, "refused {refused}");
         assert_eq!(gauge.dropped(), refused);
         assert!(!gauge.has_room(1));
+        assert_eq!(
+            w.try_write_bytes(b"reported".to_vec()).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(gauge.dropped(), refused, "the caller got the refusal");
         drop(release);
+    }
+
+    /// The writer may take a chunk the moment it is queued: the count is never below zero, which
+    /// would read as an overflow.
+    #[test]
+    fn the_queue_count_never_drops_below_zero_while_the_writer_races() {
+        let (mut queue, writer, gauge, control) =
+            spawn_input_writer(Box::new(std::io::sink()), false).unwrap();
+        let watched = Arc::clone(&gauge);
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = Arc::clone(&done);
+        let watcher = thread::spawn(move || {
+            let mut most = 0;
+            while !stop.load(Ordering::Relaxed) {
+                most = most.max(watched.pending.load(Ordering::SeqCst));
+            }
+            most
+        });
+        for _ in 0..200_000 {
+            let _ = queue.write(b"x");
+        }
+        done.store(true, Ordering::Relaxed);
+        let most = watcher.join().unwrap();
+        drop(queue);
+        drop(control);
+        writer.join().unwrap();
+        assert!(most <= INPUT_QUEUE + 2, "count wrapped: {most}");
+        assert_eq!(gauge.pending.load(Ordering::SeqCst), 0);
     }
 
     #[test]

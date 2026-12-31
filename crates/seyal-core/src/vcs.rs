@@ -1,15 +1,22 @@
 //! Worktrees, change review and checkpoints on top of the git CLI (an established tool).
 //! Checkpoints never touch the real index or branches: they are commits in the channel’s private Git refs.
 
+pub(crate) mod hunk;
 pub(crate) mod run_refs;
 pub mod worktree;
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 type R<T> = Result<T, String>;
 
 pub(crate) const MAX_DIFF: usize = 256 * 1024;
 
+/// Cap for the small `.git` pointer/`HEAD` files read directly: they are a line or two, and a
+/// repository a stranger controls must not be able to make this read hang or grow unbounded.
+const GIT_META_CAP: u64 = 4096;
 /// The production namespace stays at `refs/seyal/` for existing repository data.
 pub(crate) fn private_ref(name: impl std::fmt::Display) -> String {
     format!("refs/{}/{name}", seyal_client::channel::DIR)
@@ -26,7 +33,10 @@ pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
         let git_dir = if meta.is_dir() {
             dot
         } else if meta.is_file() {
-            let text = std::fs::read_to_string(&dot).ok()?;
+            // A repository is a tree a stranger may control: a `.git` that is a symlink to
+            // `/dev/zero` or a FIFO must never be read through (it would hang or exhaust memory).
+            let text = crate::private::read_regular(&dot, GIT_META_CAP)
+                .and_then(|b| String::from_utf8(b).ok())?;
             let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
             let target = Path::new(target);
             if target.is_absolute() {
@@ -37,7 +47,7 @@ pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
         } else {
             continue;
         };
-        let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+        let head = read_head(&git_dir.join("HEAD"))?;
         let head = head.trim();
         let branch = match head.strip_prefix("ref: ") {
             Some(r) => r.strip_prefix("refs/heads/").unwrap_or(r).to_string(),
@@ -53,10 +63,31 @@ pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
     None
 }
 
+/// The text of a `HEAD` file. A symbolic-link `HEAD` (`core.preferSymlinkRefs`) is read as the
+/// ref it names, never followed: any other link, a device or a pipe is refused.
+fn read_head(head: &Path) -> Option<String> {
+    if head.symlink_metadata().ok()?.is_symlink() {
+        let to = std::fs::read_link(head).ok()?;
+        let to = to.to_str().filter(|t| t.starts_with("refs/"))?;
+        return Some(format!("ref: {to}"));
+    }
+    crate::private::read_regular(head, GIT_META_CAP).and_then(|b| String::from_utf8(b).ok())
+}
+
 pub(crate) fn git(dir: &Path, args: &[&str], index: Option<&Path>) -> R<String> {
+    let args: Vec<&OsStr> = crate::gitsafe::read_args(args)
+        .into_iter()
+        .map(OsStr::new)
+        .collect();
+    let out = git_bytes(dir, &args, index)?;
+    Ok(String::from_utf8_lossy(&out).trim_end().to_string())
+}
+
+/// What git printed, byte for byte: file names need not be UTF-8.
+pub(crate) fn git_bytes(dir: &Path, args: &[&OsStr], index: Option<&Path>) -> R<Vec<u8>> {
     // Whatever the repository defines that would run (hooks, filters, drivers) stays off.
     let mut c = crate::gitsafe::command(dir, crate::gitsafe::Profile::Read);
-    c.args(crate::gitsafe::read_args(args));
+    c.args(args);
     if let Some(i) = index {
         c.env("GIT_INDEX_FILE", i);
     }
@@ -81,7 +112,7 @@ pub(crate) fn git(dir: &Path, args: &[&str], index: Option<&Path>) -> R<String> 
     } else if !o.complete {
         Err("git output was incomplete; refusing to use it".into())
     } else if o.success() {
-        Ok(String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+        Ok(o.stdout)
     } else {
         Err(crate::redact::sanitize_text(
             String::from_utf8_lossy(&o.stderr).trim(),
@@ -107,6 +138,17 @@ pub(crate) fn resolve(dir: &Path, rev: &str) -> R<String> {
         ],
         None,
     )
+}
+
+/// A name of a file inside a checkout as a caller may give it: relative, without `..`, not
+/// readable as an option, no control characters.
+pub(crate) fn file_ok(f: &str) -> bool {
+    !f.is_empty()
+        && f.len() <= 512
+        && !f.starts_with('/')
+        && !f.starts_with('-')
+        && !f.split('/').any(|c| c == ".." || c.is_empty())
+        && !f.chars().any(|c| c.is_control())
 }
 
 pub(crate) fn valid(name: &str) -> bool {
@@ -516,6 +558,8 @@ pub fn checkpoint_restore_report(path: &Path, id: &str) -> std::io::Result<(Stri
 }
 
 #[cfg(test)]
+mod snapshot_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
@@ -545,6 +589,35 @@ mod tests {
         )
         .unwrap();
         d
+    }
+
+    /// SEC-021 residual: a repository a stranger controls must not make `repo_of` hang or grow
+    /// unbounded. A `.git/HEAD` that is a symlink to `/dev/zero`, or a FIFO, is refused (read
+    /// bounded, never followed into a device, never blocking on a pipe).
+    #[test]
+    fn repo_of_never_reads_a_volatile_head_through() {
+        let d = crate::test_support::root().join(format!("syvhead{}-{}", std::process::id(), {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        }));
+        let _ = crate::test_support::remove_own(&d);
+        let git = d.join(".git");
+        fs::create_dir_all(&git).unwrap();
+        // HEAD -> /dev/zero: following it would read without end; O_NOFOLLOW refuses the link.
+        std::os::unix::fs::symlink("/dev/zero", git.join("HEAD")).unwrap();
+        assert_eq!(repo_of(&d), None, "a /dev/zero HEAD link was read through");
+        // HEAD a FIFO: opening it blocks with no writer; O_NONBLOCK and the regular-file check
+        // refuse it. (Skipped where the platform cannot make a FIFO.)
+        fs::remove_file(git.join("HEAD")).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(git.join("HEAD"))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if made {
+            assert_eq!(repo_of(&d), None, "a FIFO HEAD was opened");
+        }
+        let _ = crate::test_support::remove_own(&d);
     }
 
     #[test]
@@ -658,6 +731,40 @@ mod tests {
             !r.join("secret.env").exists(),
             "the file the agent added at the root is removed"
         );
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn a_tracked_file_that_matches_gitignore_is_still_snapshotted() {
+        let r = repo();
+        // Track a file, then add an ignore rule that matches it: it stays tracked, so every
+        // snapshot must keep it (an empty private index would drop it as "ignored").
+        fs::write(r.join("build.log"), "one\n").unwrap();
+        git(&r, &["add", "build.log"], None).unwrap();
+        fs::write(r.join(".gitignore"), "*.log\n").unwrap();
+        commit_all(&r);
+        // A review against HEAD must not report it deleted, and the snapshot tree must contain it.
+        let c = changes(&r, Some("HEAD")).unwrap();
+        assert!(
+            !c.files
+                .iter()
+                .any(|(f, s)| f == "build.log" && s.starts_with('D')),
+            "tracked-but-ignored file wrongly shown deleted: {:?}",
+            c.files
+        );
+        let tree = snapshot_tree(&r).unwrap();
+        assert!(
+            git(&r, &["ls-tree", "-r", "--name-only", &tree], None)
+                .unwrap()
+                .lines()
+                .any(|l| l == "build.log"),
+            "snapshot tree is missing the tracked-but-ignored file"
+        );
+        // A checkpoint/restore round-trip keeps its content rather than treating it as deleted.
+        let cp = checkpoint_create(&r, "withlog").unwrap();
+        fs::write(r.join("build.log"), "two\n").unwrap();
+        checkpoint_restore(&r, &cp).unwrap();
+        assert_eq!(fs::read_to_string(r.join("build.log")).unwrap(), "one\n");
         let _ = crate::test_support::remove_own(r);
     }
 
@@ -841,6 +948,157 @@ mod tests {
         assert!(safety.starts_with("pre-restore"));
         assert_eq!(fs::read_to_string(r.join("a.txt")).unwrap(), "one\n");
         assert!(!r.join("z-agent.txt").exists());
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn restore_preview_flags_a_non_ascii_ignored_file_it_would_overwrite() {
+        let r = repo();
+        let name = "café.conf";
+        fs::write(r.join(name), "tracked\n").unwrap();
+        git(&r, &["add", name], None).unwrap();
+        commit_all(&r);
+        let cp = checkpoint_create(&r, "base").unwrap();
+        // Untrack and ignore it; the working copy now holds the user's own content.
+        git(&r, &["rm", "--cached", name], None).unwrap();
+        fs::write(r.join(".gitignore"), format!("{name}\n")).unwrap();
+        fs::write(r.join(name), "user edits\n").unwrap();
+        commit_all(&r);
+        let pv = worktree::restore_preview(&r, &cp).unwrap();
+        assert!(
+            pv.excluded_conflicts.iter().any(|f| f == name),
+            "a non-ASCII ignored file a restore would overwrite must be reported (got {:?}); without -z its quoted name never matches the file on disk",
+            pv.excluded_conflicts
+        );
+        let e = worktree::restore_checked(&r, &cp, &[]).unwrap_err();
+        assert!(e.starts_with("excluded_overwrite"), "{e}");
+        assert_eq!(fs::read_to_string(r.join(name)).unwrap(), "user edits\n");
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn restore_preview_flags_an_ignored_parent_file_a_write_would_replace() {
+        let r = repo();
+        fs::create_dir_all(r.join("d")).unwrap();
+        fs::write(r.join("d/x.txt"), "x\n").unwrap();
+        commit_all(&r);
+        let cp = checkpoint_create(&r, "base").unwrap();
+        // Replace the directory with an ignored file of the same name holding the user's data.
+        crate::test_support::remove_own(r.join("d")).unwrap();
+        fs::write(r.join("d"), "user file\n").unwrap();
+        fs::write(r.join(".gitignore"), "/d\n").unwrap();
+        commit_all(&r);
+        let pv = worktree::restore_preview(&r, &cp).unwrap();
+        assert!(
+            pv.excluded_conflicts.iter().any(|f| f == "d/x.txt"),
+            "a write whose parent is an ignored file that would be replaced must be flagged (got {:?})",
+            pv.excluded_conflicts
+        );
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn list_matches_provenance_by_path_not_basename() {
+        let r = repo();
+        let custom = r
+            .parent()
+            .unwrap()
+            .join(format!("wt-custom-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&custom);
+        let made = worktree::create(
+            &r,
+            &worktree::Create {
+                name: "feat",
+                base: None,
+                branch: None,
+                path: Some(custom.to_str().unwrap()),
+                group: None,
+                by: None,
+            },
+        )
+        .unwrap();
+        // The folder basename ("wt-custom-<pid>") differs from the worktree name ("feat").
+        let listing = worktree::list(&r, &[]).unwrap();
+        let entry = listing["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| {
+                e["path"].as_str().and_then(|p| fs::canonicalize(p).ok())
+                    == fs::canonicalize(&made.path).ok()
+            })
+            .expect("the custom-path worktree is listed")
+            .clone();
+        assert_eq!(
+            entry["provenance"]["name"], "feat",
+            "provenance must be matched by path, not the folder basename: {entry}"
+        );
+        // The recorded baseline must also resolve by path, even after the branch advances past it.
+        fs::write(made.path.join("a.txt"), "two\n").unwrap();
+        git(&made.path, &["add", "."], None).unwrap();
+        git(
+            &made.path,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "adv",
+            ],
+            None,
+        )
+        .unwrap();
+        let base = baseline_of(&made.path, None).unwrap();
+        assert_eq!(
+            base, made.baseline,
+            "baseline must come from the path-matched record, not the advanced HEAD"
+        );
+        assert_ne!(
+            base,
+            git(&made.path, &["rev-parse", "HEAD"], None).unwrap(),
+            "the branch advanced, so the baseline differs from HEAD"
+        );
+        worktree::remove(&r, "feat", true).unwrap();
+        let _ = crate::test_support::remove_own(&custom);
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn a_failed_create_cleans_up_and_leaves_no_half_record() {
+        let r = repo();
+        // A file sits where the new worktree's parent directory should be, so `worktree add`
+        // cannot create the checkout under it and create fails after writing its intent record.
+        let afile = r
+            .parent()
+            .unwrap()
+            .join(format!("afile-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&afile);
+        fs::write(&afile, "x").unwrap();
+        let bad = afile.join("wt");
+        let made = worktree::create(
+            &r,
+            &worktree::Create {
+                name: "halfmade",
+                base: None,
+                branch: None,
+                path: Some(bad.to_str().unwrap()),
+                group: None,
+                by: None,
+            },
+        );
+        assert!(made.is_err(), "create must fail for an unusable path");
+        let cr = fs::canonicalize(&r).unwrap();
+        assert!(
+            !cr.join(".git")
+                .join(seyal_client::channel::DIR)
+                .join("worktrees/halfmade.json")
+                .exists(),
+            "a failed create must not leave its intent record behind"
+        );
+        assert!(!bad.exists(), "no checkout directory should remain");
+        let _ = fs::remove_file(&afile);
         let _ = crate::test_support::remove_own(r);
     }
 

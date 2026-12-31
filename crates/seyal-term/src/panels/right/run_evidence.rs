@@ -5,6 +5,26 @@ use crate::app::appearance::Status;
 use crate::app::chrome;
 use crate::app::panels::run_now::{NowRowKind, now_ms, now_summary, run_segments, tasks_heading};
 
+impl PanelsState {
+    /// Run detail occupies the Activity tab; only its explicit Git Changes view uses the
+    /// two-column Changes geometry while the tab itself remains Activity.
+    pub(crate) fn segment_mode(&self) -> RightMode {
+        if self.run_evidence.is_some() {
+            RightMode::Activity
+        } else {
+            self.mode
+        }
+    }
+
+    pub(crate) fn content_mode(&self) -> RightMode {
+        match self.run_evidence.as_ref() {
+            Some(run) if run.view == RunView::Changes && run.git_loaded => RightMode::Changes,
+            Some(_) => RightMode::Activity,
+            None => self.mode,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "run_evidence_tests.rs"]
 mod context_tests;
@@ -80,8 +100,7 @@ pub(super) fn draw(
         RunView::Timeline => "Timeline".into(),
         RunView::Reply => "Reply".into(),
         RunView::Changes => "Changes".into(),
-        // Says what it counts: the segment's badge is only what needs attention.
-        RunView::Tasks => tasks_heading(run),
+        RunView::Tasks => "Tasks".into(),
         RunView::Now => String::new(),
     };
     let hint: Option<&str> = match run.view {
@@ -198,9 +217,9 @@ fn draw_identity(
     text(
         scene,
         [
-            layout.head[0] + 8.0,
-            layout.head[1],
-            layout.head[2] - 16.0,
+            layout.run_head[0] + 8.0,
+            layout.run_head[1],
+            layout.run_head[2] - 16.0,
             CONTEXT_LINE_HEIGHT,
         ],
         &identity,
@@ -256,11 +275,13 @@ fn context_notes(run: &RunEvidence, width: f32) -> Vec<String> {
             notes
         }
         RunView::Tasks => {
-            let mut notes = vec![format!(
+            // Leave the heading room for its keyboard hint; let the totals wrap below it.
+            let mut notes = kit::wrap_lines(&tasks_heading(run), width, 10.5, 3);
+            notes.push(format!(
                 "Showing {} of {} task receipts",
                 run.tasks.len(),
                 run.task_count.unwrap_or(run.tasks.len())
-            )];
+            ));
             if run.unresolved_tasks_omitted > 0 {
                 notes.push(format!(
                     "{} older unresolved hidden",
@@ -328,7 +349,7 @@ fn draw_now(
 ) {
     let summary = now_summary(run, now_ms());
     // Header: the agent on the left, its state on the right, then the facts that are known.
-    let head = layout.head;
+    let head = layout.run_head;
     let pill_room = [head[0], head[1], head[2] - 8.0, NAME_ROW];
     let pill_w = chrome::status_pill_words(
         scene,

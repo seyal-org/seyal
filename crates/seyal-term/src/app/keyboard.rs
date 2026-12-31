@@ -24,6 +24,7 @@ impl From<&winit::event::KeyEvent> for KeyInput {
 
 impl App {
     pub(super) fn switch_relative(&mut self, workspace_delta: i32, tab_delta: i32) {
+        self.release_review_keys();
         let Some(workspaces) = self.last_layout["model"]["workspaces"].as_array() else {
             return;
         };
@@ -108,6 +109,13 @@ impl App {
     }
     /// Puts the focused pane's selected text on the clipboard (nothing when nothing is selected).
     pub(super) fn copy_selection(&mut self, clipboard: &mut impl Clipboard) {
+        // A comment being written has the selection the person means.
+        if self.composer_focused() {
+            if let Some(text) = self.composer_selection() {
+                self.copy_text(clipboard, "The selection", &text);
+            }
+            return;
+        }
         if let Some(session) = self.active_session() {
             let selection = self.call("session.selection", json!({"session":session}));
             if let Some(text) = selection["text"].as_str().filter(|text| !text.is_empty()) {
@@ -117,6 +125,9 @@ impl App {
     }
 
     pub(super) fn handle_paste(&mut self) {
+        if self.composer_focused() {
+            return self.composer_paste();
+        }
         if self.cx_open() {
             return self.cx_paste();
         }
@@ -371,18 +382,29 @@ pub(super) enum KeySequenceStep {
     Prefix(String),
     None,
 }
+/// Whether a binding is one of a key mode (`focus`, `tab`, `pane`) for a key that types: the
+/// window has no key modes, so it must not swallow that key in every terminal.
+fn typed_in_a_mode(binding: &Value) -> bool {
+    matches!(binding["context"].as_str(), Some("focus" | "tab" | "pane"))
+        && binding["chord"].as_str().is_some_and(|chord| {
+            let first = chord.split(' ').next().unwrap_or("");
+            first.chars().count() == 1 || first == "escape"
+        })
+}
 pub(super) fn key_sequence_step(bindings: &[Value], candidate: &str) -> KeySequenceStep {
-    if let Some(binding) = bindings
-        .iter()
-        .find(|binding| binding["default"] == false && binding["chord"] == candidate)
-    {
+    let active = || {
+        bindings
+            .iter()
+            .filter(|binding| binding["default"] == false && !typed_in_a_mode(binding))
+    };
+    if let Some(binding) = active().find(|binding| binding["chord"] == candidate) {
         return KeySequenceStep::Exact(binding.clone());
     }
-    if bindings.iter().any(|binding| {
-        binding["default"] == false
-            && binding["chord"]
-                .as_str()
-                .is_some_and(|chord| chord.starts_with(&format!("{candidate} ")))
+    let prefix = format!("{candidate} ");
+    if active().any(|binding| {
+        binding["chord"]
+            .as_str()
+            .is_some_and(|chord| chord.starts_with(&prefix))
     }) {
         return KeySequenceStep::Prefix(candidate.to_owned());
     }
@@ -453,22 +475,28 @@ impl App {
 
     /// Opens the key bindings overlay with the current bindings and their conflicts.
     pub(super) fn open_keymap(&mut self) {
-        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let actions = self.call("actions.list", json!({"presentation": true}));
-        super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
-        self.user_bindings = self.key_bindings.clone();
-        let conflicts = self.call("keys.conflicts", json!({}));
-        self.key_conflicts = conflicts["conflicts"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        self.key_problems = conflicts["problems"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        // Keep the current bindings if the read does not answer -- a slow action holding the
+        // window connection returns busy, and coercing that to an empty list would both show an
+        // empty keymap and wipe the active custom bindings until the next reload (#420).
+        if let Some(bindings) = self.read_bindings() {
+            self.key_bindings = bindings;
+            let actions = self.call("actions.list", json!({"presentation": true}));
+            super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
+            self.user_bindings = self.key_bindings.clone();
+            self.warm_param_cache();
+        }
+        if let Some(conflicts) = self.read_answer("keys.conflicts", json!({})) {
+            self.key_conflicts = conflicts["conflicts"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            self.key_problems = conflicts["problems"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+        } else {
+            self.reread_failed(super::reread::what::BINDINGS);
+        }
         self.selected = 0;
         self.set_overlay(Overlay::Keymap);
     }
@@ -487,7 +515,8 @@ impl App {
 
     /// Whether keys go to something of the window's own, not to the focused pane's program.
     pub(super) fn surface_has_keys(&mut self) -> bool {
-        self.cx_open()
+        self.composer_focused()
+            || self.cx_open()
             || self.chip_menu_open()
             || (self.overlay != Overlay::None
                 && (self.overlay != Overlay::Attention || self.attention_focused))
@@ -538,7 +567,7 @@ impl App {
     pub(super) fn handle_key(&mut self, input: &KeyInput) {
         let key = input.logical.clone();
         // A held key moves and edits on any surface; it never presses anything.
-        if input.repeat && self.surface_has_keys() && !rules::repeats(&key, self.modifiers) {
+        if input.repeat && self.surface_has_keys() && !self.held_key_goes_on(&key) {
             return;
         }
         self.typed_before = self.last_typed_at;
@@ -560,6 +589,13 @@ impl App {
         }
         if self.is_quit_chord(base) {
             self.request_quit(quit::Verb::Quit);
+            return;
+        }
+        if key == WinitKey::Named(NamedKey::Escape) && self.review_drag_cancel() {
+            return self.sync();
+        }
+        // A comment being written has its keys before any window or pane command.
+        if self.composer_key(input, base) {
             return;
         }
         if self.cx_open() {
@@ -613,6 +649,13 @@ impl App {
                 return;
             }
             self.run_command(command);
+            return;
+        }
+        // A text field's editing shortcuts (undo, redo) are not the window's.
+        if self.form_takes(&key) {
+            self.form_key(&key);
+            self.force_dirty = true;
+            self.sync();
             return;
         }
         let leader = if cfg!(target_os = "macos") {
@@ -732,15 +775,12 @@ impl App {
                     KeySequenceStep::Exact(binding) => {
                         let action = binding["action"].as_str().unwrap_or("").to_owned();
                         let params = binding["params"].clone();
-                        if self.rename_focused(&action, &params) {
-                            self.sync();
-                            return;
-                        }
-                        if params.is_object() {
-                            self.action(&action, params);
-                            self.sync();
-                            return;
-                        }
+                        // One path runs the binding: null params become `{}`, the scope the action
+                        // declares is filled in, destructive window actions ask first, and a matched
+                        // chord is always consumed (never leaked on to the shell).
+                        self.run_user_binding(&action, &params);
+                        self.sync();
+                        return;
                     }
                     KeySequenceStep::Prefix(prefix) => {
                         self.pending_key_sequence = Some((prefix, Instant::now()));
@@ -999,7 +1039,8 @@ impl App {
             self.list_is_mine();
             return;
         }
-        if self.overlay == Overlay::None
+        // A request card that has not taken the keys does not send the panel's to the pane.
+        if self.panel_unobstructed()
             && self.panels.focus.is_some()
             && !self.modifiers.super_key()
             && !self.modifiers.control_key()
@@ -1310,6 +1351,9 @@ impl App {
 impl App {
     pub(super) fn ime_commit(&mut self, t: String) {
         self.preedit.clear();
+        if self.composer_focused() {
+            return self.composer_text(&t);
+        }
         // Composed text (dead keys, an input method) is a key press too: the strip swallows it.
         if self.strip_has_keys() {
             return;

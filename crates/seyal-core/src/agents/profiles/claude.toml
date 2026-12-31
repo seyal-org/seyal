@@ -1,7 +1,7 @@
 # Built-in profile for the `claude` kind (ADR-0006). Edit a copy in <config>/agents/claude.toml to override it.
 
 id = "claude"
-version = "2026.12.29.1"
+version = "2026.12.31.1"
 engine = 1
 display = "Claude"
 
@@ -10,19 +10,238 @@ order = 1
 [detect]
 process_names = ["claude"]
 identify = ["claude"]
+# Every screen rule below was read from a real screen (tests/fixtures/agents/claude). The shared
+# rules would also match ordinary output that quotes "(y/n)", "do you want to" or "thinking", and
+# some answer a prompt with a key that picks a persistent choice here.
+drop_rules = ["*"]
 
+# Questions and first-run choices: the person has to answer (input). The picker and dialog rules
+# below check the footer, so output that quotes their words above the composer never matches.
 [[detect.rules]]
 id = "trust-folder"
 state = "blocked"
-contains = ["quick safety check", "enter to confirm"]
+wait = "input"
+tail = 14
+contains = ["quick safety check", "yes, i trust this folder"]
+last_line = ["enter to confirm · esc to cancel", "|  enter to confirm · esc to cancel"]
+
+[[detect.rules]]
+id = "first-run-theme"
+state = "blocked"
+wait = "input"
+tail = 24
+contains = ["choose the text style"]
+last_line = ["↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting"]
+
+[[detect.rules]]
+id = "first-run-api-key"
+state = "blocked"
+wait = "input"
+tail = 14
+contains = ["detected a custom api key", "do you want to use this api key?"]
+last_line = ["enter to confirm · esc to cancel"]
+
+[[detect.rules]]
+id = "first-run-security-notes"
+state = "blocked"
+wait = "input"
+tail = 14
+contains = ["security notes:"]
+last_line = ["press enter to continue"]
+
+[[detect.rules]]
+id = "login-method"
+state = "blocked"
+wait = "input"
+tail = 10
+contains = ["select login method:", "claude account with subscription", "anthropic console account"]
+
+[[detect.rules]]
+id = "bypass-confirmation"
+state = "blocked"
+wait = "input"
+tail = 20
+contains = ["running in bypass permissions mode", "yes, i accept", "no, exit"]
+last_line = ["enter to confirm · esc to cancel"]
+
+# A multiple-choice question or a picker (a model list, the question tool): its footer says how to
+# navigate. A permission prompt has no such footer, so it must come after this rule.
+[[detect.rules]]
+id = "question-dialog"
+state = "blocked"
+wait = "input"
+last_line = [
+    "↑/↓ to navigate · enter to select · esc to cancel",
+    "↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel",
+]
+
+# The selected first choice is a one-time grant. File paths and diff lines can wrap,
+# so the permission rules use the option labels and footer.
+[[detect.rules]]
+id = "permission-file-once"
+state = "blocked"
+wait = "approval"
+tail = 13
+contains = ["❯ 1. yes", "yes, and switch to accept edits", "3. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
 deny_keys = ["Escape"]
 
-# The input box: a mark line between two rules, with a footer that changes with its mode. Work and
-# blocks outrank this rule (recorded screen, tests/fixtures/screens).
+[[detect.rules]]
+id = "permission-command-once"
+state = "blocked"
+wait = "approval"
+tail = 18
+contains = ["❯ 1. yes", "yes, and always allow access", "4. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-read-once"
+state = "blocked"
+wait = "approval"
+tail = 18
+contains = ["❯ 1. yes", "yes, allow reading from", "during this session", "3. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-fetch-once"
+state = "blocked"
+wait = "approval"
+tail = 13
+contains = ["allow claude to fetch this", "❯ 1. yes", "yes, and don't ask again for", "no, and tell claude what to do differently"]
+last_line = ["enter to confirm · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-mcp-once"
+state = "blocked"
+wait = "approval"
+tail = 16
+contains = ["(mcp)", "❯ 1. yes", "yes, and don't ask again for", "3. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+# These Bash dialogs offer a one-time choice ahead of a broader grant or a denial.
+# Keep the exact option order and terminal footer when assigning keys.
+[[detect.rules]]
+id = "permission-path-access-once"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["do you want to proceed?", "❯ 1. yes 2. yes, and always allow access to", "from this project", "3. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-command-variable-once"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["a variable in this command can't be checked before it runs", "do you want to proceed?", "❯ 1. yes 2. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-command-remember-once"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["do you want to proceed?", "❯ 1. yes 2. yes, and don’t ask again for:", "3. no"]
+last_line = ["tab to amend · esc to cancel"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission-choice-2"
+state = "blocked"
+wait = "approval"
+tail = 18
+contains = ["❯ 2.", "1. yes"]
+last_line = ["tab to amend · esc to cancel", "enter to confirm · esc to cancel", "esc to cancel"]
+
+[[detect.rules]]
+id = "permission-choice-3"
+state = "blocked"
+wait = "approval"
+tail = 18
+contains = ["❯ 3.", "1. yes"]
+last_line = ["tab to amend · esc to cancel", "enter to confirm · esc to cancel", "esc to cancel"]
+
+[[detect.rules]]
+id = "permission-choice-4"
+state = "blocked"
+wait = "approval"
+tail = 18
+contains = ["❯ 4.", "1. yes"]
+last_line = ["tab to amend · esc to cancel", "enter to confirm · esc to cancel", "esc to cancel"]
+
+# The fallback approval uses unnumbered choices. Keep it for manual review.
+[[detect.rules]]
+id = "auto-check-unavailable"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["so this one needs your", "do you want to proceed?", "❯ no"]
+last_line = ["tab to amend · esc to cancel"]
+
+# The footer of the input box shows the interrupt hint while a reply is written or a tool runs.
+[[detect.rules]]
+id = "working-footer"
+state = "working"
+tail = 3
+contains = ["esc to interrupt"]
+
+[[detect.rules]]
+id = "api-error"
+state = "failed"
+tail = 8
+contains = ["api error:"]
+
+[[detect.rules]]
+id = "permission-path-access"
+state = "blocked"
+wait = "approval"
+tail = 9
+contains = ["do you want to proceed?", "1. yes", "yes, and always allow access to", "from this project", "3. no", "tab to amend · esc to cancel"]
+
+[[detect.rules]]
+id = "background-shell"
+state = "idle"
+wait = "background"
+background_row = { offset = 0, before = "", after = " shell · ↓ to manage", alternate_after = [" shell · ← for agents · ↓ to manage", " shells · ↓ to manage", " shells · ← for agents · ↓ to manage"] }
+tail = 6
+contains = ["❯", "────────", "↓ to manage"]
+
+# The input box is a mark line between two rules, with a footer that changes with its mode.
 [[detect.rules]]
 id = "composer-idle"
 state = "idle"
+tail = 8
 contains = ["❯", "────────"]
+
+[input]
+marks = ["❯"]
+placeholders = ["Send a message to try again"]
+
+[input.rendered_cursor]
+inverted_hint = true
+column = 2
+footer_rows = 0
+footer_rows_max = 4
+footer_indent = 2
+separators = ["─"]
+
+[input.failure]
+chrome = ["─"]
+optional_chrome = ["○ low · /effort", "◐ medium · /effort", "● high · /effort", "◈ max · /effort"]
 
 [input.painted_suggestion]
 border = "─"
@@ -32,31 +251,44 @@ plain_foreground = [95, 95, 95]
 command = ["claude"]
 resume = ["claude", "--resume", "{session}"]
 model_args = ["--model", "{value}"]
-default_permission = "default"
+# Shows an image preview in a terminal this agent does not list by name; Seyal draws images.
+# Every new pane gets it (a person can type the agent's name in a plain shell).
+pane_env = ["CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1"]
+default_permission = "manual"
 
 [[launch.permissions]]
 name = "default"
 args = []
+weakens = true
+about = "Uses Claude’s configured mode, which may allow edits and commands automatically"
+
+[[launch.permissions]]
+name = "manual"
+args = ["--permission-mode", "manual"]
+verified_fallbacks = [["--permission-mode", "default"]]
 weakens = false
-about = "Asks before editing files or running commands"
+about = "Uses manual approval for tools that require permission"
 
 [[launch.permissions]]
 name = "plan"
 args = ["--permission-mode", "plan"]
 weakens = false
-about = "Reads and plans; changes nothing until you approve"
+about = "Uses plan mode. Tool access follows Claude’s permission policy"
 
 [[launch.permissions]]
 name = "accept-edits"
 args = ["--permission-mode", "acceptEdits"]
 weakens = true
-about = "Edits files without asking; still asks before commands"
+about = "Allows file edits and common shell commands without asking"
 
 [[launch.permissions]]
 name = "bypass"
 args = ["--dangerously-skip-permissions"]
 weakens = true
-about = "Never asks: edits files and runs any command"
+about = "Disables tool permission checks after Claude’s startup confirmation"
+
+[drivers.acp]
+command = ["claude-agent-acp"]
 
 [mcp]
 register = ["claude", "mcp", "add", "--scope", "user", "{name}", "--", "{launch...}"]
@@ -72,6 +304,7 @@ mechanism = "json-hooks"
 [integration.hooks]
 settings = [".claude", "settings.json"]
 transcript_field = "transcript_path"
+session_field = "session_id"
 
 [integration.hooks.correlation]
 submit_event = "UserPromptSubmit"
@@ -132,11 +365,6 @@ out = { state = "working" }
 
 [[integration.hooks.rules]]
 event = "Notification"
-when = { field = "notification_type", values = ["permission_prompt"] }
-out = { state = "blocked", wait = "approval" }
-
-[[integration.hooks.rules]]
-event = "Notification"
 when = { field = "notification_type", values = ["elicitation_dialog", "elicitation_url_dialog"] }
 out = { state = "blocked", wait = "input" }
 
@@ -149,6 +377,15 @@ out = { state = "working" }
 event = "Notification"
 when = { field = "notification_type", values = ["idle_prompt"] }
 out = { state = "idle" }
+
+# The question tool asks through the same event as a command or a file write, and its
+# `permission_prompt` notification says only "Claude needs your permission", so the tool name
+# decides. There is deliberately no rule for that notification: it would turn a question into an
+# approval after the event above set it (tests/fixtures/agents/claude, payload and screen).
+[[integration.hooks.rules]]
+event = "PermissionRequest"
+when = { field = "tool_name", values = ["AskUserQuestion"] }
+out = { state = "blocked", wait = "input", detail = "tool_name" }
 
 [[integration.hooks.rules]]
 event = "PermissionRequest"

@@ -1,0 +1,160 @@
+{
+  "action": "answer",
+  "outcome": "passed",
+  "recording": {
+    "action": "answer",
+    "outcome": "passed",
+    "seyal_commit": "<hex-1>",
+    "approve": {
+      "outcome": "passed",
+      "detail": "Answer sent, marker changed, and pane settled",
+      "pressed": [
+        "Enter"
+      ],
+      "native_menu": "   Recorded local reply live-slo ! Recorded local reply live-app +\n  ┃  live-approve\n     Press ctrl+b to move running work to the background\n  ┃  △ Permission required",
+      "marker": "changed",
+      "mtime_unchanged": false,
+      "followup_prompt_succeeded": null,
+      "followup_close": null,
+      "terminal": [
+        {
+          "approval_pending": false,
+          "detection": {
+            "inferred": true,
+            "rule": "permission"
+          },
+          "lifecycle_source": "observed",
+          "lifecycle_state": "blocked",
+          "observed_provider_session": "<native-id-4>",
+          "pane": "p4",
+          "person_draft": false,
+          "report": {
+            "seq": 0,
+            "stale": false,
+            "state": "working",
+            "via": "pane",
+            "wait": null
+          },
+          "session": "s2",
+          "source": "observed",
+          "state": "blocked",
+          "submission": null,
+          "submission_settled": false,
+          "wait": {
+            "confidence": "low",
+            "kind": "approval",
+            "since_ms": 3370,
+            "source": "observed"
+          }
+        },
+        {
+          "approval_pending": false,
+          "detection": {
+            "inferred": true,
+            "rule": "composer-idle"
+          },
+          "lifecycle_source": "observed",
+          "lifecycle_state": "idle",
+          "observed_provider_session": "<native-id-4>",
+          "pane": "p4",
+          "person_draft": false,
+          "report": {
+            "seq": 0,
+            "stale": false,
+            "state": "idle",
+            "via": "pane",
+            "wait": null
+          },
+          "session": "s2",
+          "source": "reported",
+          "state": "idle",
+          "submission": null,
+          "submission_settled": false,
+          "wait": null
+        }
+      ]
+    },
+    "deny": {
+      "outcome": "passed",
+      "detail": "Escape preserved bytes and mtime; fresh managed turn and close succeeded",
+      "pressed": [
+        "Escape"
+      ],
+      "native_menu": "   Recorded local reply live-slo   Recorded local reply live-app ! Recorded local reply live-den +\n  ┃  live-deny\n     Press ctrl+b to move running work to the background\n  ┃  △ Permission required",
+      "marker": "initial",
+      "mtime_unchanged": true,
+      "followup_prompt_succeeded": true,
+      "followup_close": {
+        "agent": "case-deny",
+        "detached_children": [],
+        "mode": "close",
+        "orphaned_tasks": {
+          "child_closed": [],
+          "parent_closed": []
+        },
+        "pane": "p6",
+        "persistence_debt": [],
+        "reason": "closed",
+        "run_id": "<native-id-6>",
+        "session": "s3"
+      },
+      "terminal": [
+        {
+          "approval_pending": false,
+          "detection": {
+            "inferred": true,
+            "rule": "permission"
+          },
+          "lifecycle_source": "observed",
+          "lifecycle_state": "blocked",
+          "observed_provider_session": "<native-id-5>",
+          "pane": "p6",
+          "person_draft": false,
+          "report": {
+            "seq": 0,
+            "stale": false,
+            "state": "working",
+            "via": "pane",
+            "wait": null
+          },
+          "session": "s3",
+          "source": "observed",
+          "state": "blocked",
+          "submission": null,
+          "submission_settled": false,
+          "wait": {
+            "confidence": "low",
+            "kind": "approval",
+            "since_ms": 3417,
+            "source": "observed"
+          }
+        },
+        {
+          "approval_pending": false,
+          "detection": {
+            "inferred": true,
+            "rule": "composer-idle"
+          },
+          "lifecycle_source": "observed",
+          "lifecycle_state": "idle",
+          "observed_provider_session": "<native-id-5>",
+          "pane": "p6",
+          "person_draft": false,
+          "report": {
+            "seq": 0,
+            "stale": false,
+            "state": "idle",
+            "via": "pane",
+            "wait": null
+          },
+          "session": "s3",
+          "source": "reported",
+          "state": "idle",
+          "submission": null,
+          "submission_settled": false,
+          "wait": null
+        }
+      ]
+    }
+  }
+}

@@ -189,7 +189,6 @@ impl App {
         };
         run.reply_loading = false;
         run.reply_loaded = true;
-        run.reply_text_turns = run.turns;
         if result.get("error").is_some() {
             run.reply_availability = "unavailable".into();
             run.reply_text = None;

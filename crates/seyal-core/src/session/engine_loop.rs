@@ -132,8 +132,46 @@ pub(super) fn run(
                     engine.scroll(Scroll::Bottom);
                     dirty = true;
                 }
+                Msg::ApprovalKeys(keys, foreground) => {
+                    let mut bytes = Vec::new();
+                    for key in keys {
+                        match key.key {
+                            crate::engine::api::Key::Char(c) if key.mods.alt && !key.mods.ctrl => {
+                                let c = if key.mods.shift {
+                                    c.to_ascii_uppercase()
+                                } else {
+                                    c
+                                };
+                                bytes.push(0x1b);
+                                bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+                            }
+                            _ => {
+                                if let Ok(encoded) = engine.encode_key(&key) {
+                                    bytes.extend(encoded);
+                                }
+                            }
+                        }
+                    }
+                    if !bytes.is_empty() && pty.locked().foreground() == Some(foreground) {
+                        awaiting_input_echo |= writer.write_all(&bytes).is_ok();
+                        engine.scroll(Scroll::Bottom);
+                        dirty = true;
+                    }
+                }
                 Msg::Raw(b) => {
                     awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
+                }
+                Msg::RawAdmitted(bytes, reply, cancel) => {
+                    if !cancel.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        let has_bytes = !bytes.is_empty();
+                        let result = if has_bytes {
+                            writer.try_write_bytes(bytes)
+                        } else {
+                            Ok(())
+                        };
+                        awaiting_input_echo |= has_bytes && result.is_ok();
+                        let _ = reply.send(result);
+                    }
                 }
                 Msg::Paste(t) => {
                     if let Ok(b) = engine.encode_paste(&t) {
@@ -371,12 +409,18 @@ pub(super) fn run(
                 });
             published_view = view;
             let mut s = shared.0.locked();
+            s.generation = s.generation.saturating_add(1);
+            if let Some(mut watch) = s.composer_watch
+                && watch.changed_in(&s.screen, &screen)
+            {
+                watch.changed = s.generation;
+                s.composer_watch = Some(watch);
+            }
             s.screen = Arc::new(screen);
             s.colors.note(Cause::Program, colors);
             s.shell_phase = engine.shell_phase();
             s.kube_front = engine.kube_front();
             s.kube_fresh = engine.kube_fresh();
-            s.generation = s.generation.saturating_add(1);
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;
             // A status and the screen that accompanies it become visible together.

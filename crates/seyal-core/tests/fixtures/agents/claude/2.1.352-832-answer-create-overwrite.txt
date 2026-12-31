@@ -1,0 +1,28 @@
+      3 price_02 = 02  # updated fixture
+        line for a readable diff
+      4 price_03 = 03  # updated fixture
+        line for a readable diff
+      5 price_04 = 04  # updated fixture
+        line for a readable diff
+     … +11 lines
+
+⏺ Write(repea…/new-price-calculation-fixture.py)
+
+────────────────────────────────────────────────
+ Overwrite file
+ │ repeated-directory-name-for-wrapping/another
+ │ -long-directory-for-wrapping/new-price-calcu
+ │ lation-fixture.py
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to overwrite
+ new-price-calculation-fixture.py?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits
+      (auto-approve file edits and common file
+      commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel

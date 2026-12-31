@@ -379,6 +379,13 @@ fn transfer_layout_modes_templates_and_session_names_preserve_ids() {
     let adjusted = rt.call("layout.get", json!({})).unwrap()["rects"][tab2.as_str()].clone();
     let master = &adjusted.as_array().unwrap()[0];
     assert!((master["rect"][2].as_f64().unwrap() - 0.7).abs() < 0.001);
+    rt.call("pane.rotate_split", json!({"pane":master["pane"]}))
+        .unwrap();
+    let rotated = rt.call("layout.get", json!({})).unwrap();
+    let rotated_master = &rotated["rects"][tab2.as_str()][0];
+    assert_eq!(rotated_master["pane"], master["pane"]);
+    assert_eq!(rotated_master["rect"][2], 1.0);
+    assert!((rotated_master["rect"][3].as_f64().unwrap() - 0.7).abs() < 0.001);
     rt.call("layout.master_stack", json!({"tab":tab2,"ratio":0.7}))
         .unwrap();
     assert_eq!(
@@ -1046,7 +1053,7 @@ fn closing_a_workspace_forgets_the_undo_entries_of_its_vanished_tabs() {
 }
 
 #[test]
-fn closing_a_tab_forgets_the_undo_entries_that_pointed_at_it() {
+fn reopening_a_tab_preserves_older_undo_entries_and_discards_stale_splits() {
     let rt = Runtime::new();
     let (older, older_kept) = workspace_with_pane(&rt, "older");
     let split = rt
@@ -1069,7 +1076,10 @@ fn closing_a_tab_forgets_the_undo_entries_that_pointed_at_it() {
     rt.call("tab.close", json!({"tab":tab["tab"],"confirm":true}))
         .unwrap();
     let reopened = rt.call("pane.reopen", json!({})).unwrap();
-    assert_eq!(reopened["pane"], split, "{reopened}");
+    assert_eq!(reopened["pane"], tab["pane"], "{reopened}");
+    assert_eq!(reopened["panes"], json!([tab["pane"]]), "{reopened}");
+    let older_reopened = rt.call("pane.reopen", json!({})).unwrap();
+    assert_eq!(older_reopened["pane"], split, "{older_reopened}");
 }
 
 #[test]

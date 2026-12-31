@@ -282,6 +282,15 @@ impl App {
             cursor,
             operation,
         };
+        if matches!(operation, RunIoOperation::Reply { .. })
+            && let Some(run) = self
+                .panels
+                .run_evidence
+                .as_mut()
+                .filter(|run| run.run_id == run_id)
+        {
+            run.reply_text_turns = run.turns;
+        }
         self.panels.run_io_tickets.insert(ticket.id);
         if is_update {
             self.panels.run_update_inflight = true;
@@ -1232,6 +1241,7 @@ impl App {
             return;
         }
         let path = changes["path"].as_str().unwrap_or("").to_owned();
+        self.review_reading(&path, changes);
         self.panels.changes = Changes {
             repo: path.clone(),
             files: changes["files"]
@@ -1255,9 +1265,10 @@ impl App {
                     })
                 })
                 .collect(),
-            diff: changes["diff"].as_str().unwrap_or("").to_owned(),
+            diff: changes["diff"].as_str().unwrap_or("").into(),
             truncated: changes["truncated"] == true,
             error: None,
+            unusable: Vec::new(),
         };
         if let Some(run) = self
             .panels
@@ -1435,7 +1446,7 @@ impl App {
     }
 
     /// Back to the focused pane's changes. False when no agent's were shown.
-    pub(super) fn close_agent_changes(&mut self) -> bool {
+    pub(in crate::app) fn close_agent_changes(&mut self) -> bool {
         if self.panels.agent_changes.take().is_none() && self.panels.run_evidence.take().is_none() {
             return false;
         }

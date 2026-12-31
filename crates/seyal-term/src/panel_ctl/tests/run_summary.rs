@@ -180,3 +180,78 @@ fn summary_accessibility_label_carries_the_run_id_once() {
     assert!(label.contains("run-01234567"), "{label}");
     assert!(!label.contains("run run-"), "{label}");
 }
+
+#[test]
+fn accessible_run_controls_activate_and_reject_disabled_and_stale_targets() {
+    use crate::app::accessibility::A11Y_RUN_BACK;
+    use crate::app::panels::{RunApproval, RunEvidence, RunView};
+    use accesskit::{Action, Role};
+
+    let mut app = summary_app(RunEvidence {
+        run_id: "accessible-run".into(),
+        disposition: "live".into(),
+        worktrees_known: true,
+        turns: Some(1),
+        tools: Some(1),
+        timeline: vec!["Retained activity".into()],
+        approvals: vec![RunApproval {
+            id: "approval-1".into(),
+            title: "Review request".into(),
+            kind: "approval".into(),
+        }],
+        ..Default::default()
+    });
+    let tree = |app: &mut App| {
+        let mut ids = std::mem::take(&mut app.accessibility_ids);
+        let tree = app.accessible_tree(&mut ids, &[], &app.geometry());
+        app.accessibility_ids = ids;
+        tree
+    };
+    let find = |tree: &accesskit::TreeUpdate, name: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, node)| node.label().is_some_and(|label| label.starts_with(name)))
+            .map(|(id, node)| {
+                (
+                    *id,
+                    node.role(),
+                    node.supports_action(Action::Click),
+                    node.is_disabled(),
+                )
+            })
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let summary = tree(&mut app);
+    assert_eq!(find(&summary, "Summary, current view").1, Role::Tab);
+    assert!(!find(&summary, "Summary, current view").2);
+    let disabled = find(&summary, "Changes, nothing recorded");
+    assert_eq!(
+        (disabled.1, disabled.2, disabled.3),
+        (Role::Tab, false, true)
+    );
+    assert!(!app.activate_accessible_activity(disabled.0));
+    assert!(!find(&summary, "Activity:").2);
+    let details = find(&summary, "Details, collapsed");
+    assert_eq!((details.1, details.2), (Role::Button, true));
+    assert!(app.activate_accessible_activity(details.0));
+    assert!(app.panels.run_evidence.as_ref().unwrap().details_open);
+
+    let needs = find(&summary, "Needs you:");
+    assert!(needs.2 && app.activate_accessible_activity(needs.0));
+    assert_eq!(
+        app.panels.run_evidence.as_ref().unwrap().view,
+        RunView::Tasks
+    );
+    assert!(!app.activate_accessible_activity(details.0));
+
+    let run = app.panels.run_evidence.as_mut().unwrap();
+    run.view = RunView::Changes;
+    run.git_loaded = true;
+    let changes = tree(&mut app);
+    assert_eq!(find(&changes, "Back to Activity").0, A11Y_RUN_BACK);
+    let link = find(&changes, "Summary");
+    assert_eq!((link.1, link.2), (Role::Tab, true));
+    assert!(app.activate_accessible_activity(link.0));
+    assert_eq!(app.panels.run_evidence.as_ref().unwrap().view, RunView::Now);
+    assert!(!app.activate_accessible_activity(link.0));
+}

@@ -1,0 +1,20 @@
+{
+  "action": "start",
+  "outcome": "passed",
+  "recording": {
+    "outcome": "passed",
+    "reason": "Started native installed CLI by kind",
+    "launch": {
+      "agent": "fixture-claude",
+      "kind": "claude",
+      "driver": "pty",
+      "session": "s1",
+      "pane": "p2"
+    },
+    "exact_installed_native_process": true,
+    "private_provider_mode": null,
+    "first_launch_host_metadata_unchanged": true,
+    "action": "start",
+    "seyal_commit": "<hex-1>"
+  }
+}

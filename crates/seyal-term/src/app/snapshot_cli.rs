@@ -315,7 +315,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "right" => app.open_workspace_row_menu(),
                 "down" if app.link_modifier_held() => app.press_with_modifier(),
                 "down" => {
-                    if !app.cx_press()
+                    if !app.composer_press()
+                        && !app.cx_press()
                         && !app.activate_toolbar_at_pointer()
                         && !app.begin_float_drag()
                         && !app.begin_divider_drag()
@@ -324,12 +325,15 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                         app.recovery_press();
                     }
                 }
+                "move" if app.panels.review.drag.is_some() => app.review_drag_moved(),
+                "move" if app.composer_drag() => {}
                 "move" if app.tab_drag.is_some() => app.update_tab_drag(),
                 "move" if app.resize_drag.is_some() => app.update_divider_drag(),
                 "move" if app.float_drag.is_some() => app.update_float_drag(),
                 "move" if app.pane_drag.is_some() => app.update_pane_drag_at_pointer(),
                 "move" if app.cx_open() => app.cx_hover(),
                 "move" => app.update_hover_link(),
+                "up" if app.review_drag_release() => app.composer_release(),
                 "up" if app.tab_drag.is_some() => app.finish_tab_drag(),
                 "up" if app.resize_drag.is_some() => app.end_divider_drag(),
                 "up" if app.float_drag.is_some() => app.end_float_drag(),
@@ -489,6 +493,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.settings_activate(hit.target);
         } else if step["type"].as_str() == Some("text") && app.settings_open() {
             app.settings_text(step["text"].as_str().unwrap_or(""));
+        } else if step["type"].as_str() == Some("text") && app.composer_focused() {
+            app.composer_text(step["text"].as_str().unwrap_or(""));
         } else if step["type"].as_str() == Some("text") && app.cx_open() {
             app.cx_text(step["text"].as_str().unwrap_or(""));
         } else if step["type"].as_str() == Some("text") {
@@ -671,6 +677,14 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             {
                 continue;
             }
+            // The line cursor and comment list of the Changes view.
+            if app.overlay == Overlay::None
+                && app.panels.focus == Some(PanelFocus::Right)
+                && matches!(key, "m" | "l" | "s")
+                && app.panel_key(&WinitKey::Character(key.to_owned().into()))
+            {
+                continue;
+            }
             if key.eq_ignore_ascii_case("Bell") {
                 app.open_bell();
             } else if key.eq_ignore_ascii_case("Workspaces") {
@@ -752,6 +766,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     .call("pane.rotate_split", json!({"pane":app.focused}));
                 app.refresh_layout();
                 app.force_dirty = true;
+            } else if key.eq_ignore_ascii_case("Changes") {
+                app.toggle_panel("changes");
             } else if key.eq_ignore_ascii_case("Activity") {
                 app.toggle_panel("activity");
             } else if key == "CloseWindow" {
@@ -853,6 +869,15 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     "snapshot step {step_index} expected run view {expected}, found {actual:?}"
                 ));
             }
+        } else if let Some(agent) = step["assert_agent_state"]["agent"].as_str() {
+            let current = app.call("agent.get", json!({"agent": agent}));
+            let expected = &step["assert_agent_state"]["state"];
+            if &current["state"] != expected {
+                return Err(format!(
+                    "snapshot step {step_index} expected agent {agent} in state {expected}, found {}",
+                    current["state"]
+                ));
+            }
         } else if let Some(agent) = step["assert_agent_focused"].as_str() {
             let current = app.call("agent.get", json!({"agent":agent}));
             if current.get("error").is_some()
@@ -909,6 +934,29 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
         } else if let Some(action) = step["action"].as_str() {
             let mut params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+            if let Some(agent) = step["assert_unfocused"].as_str() {
+                let current = app.call("agent.get", json!({"agent": agent}));
+                if current["pane"]
+                    .as_str()
+                    .is_none_or(|pane| pane == app.focused)
+                {
+                    return Err(format!(
+                        "snapshot step {step_index} expected {agent} off focus"
+                    ));
+                }
+            }
+            if let Some(agent) = step["target_agent"].as_str() {
+                let target = if action.starts_with("pane.") {
+                    "pane"
+                } else {
+                    "session"
+                };
+                let current = app.call("agent.get", json!({"agent": agent}));
+                let id = current[target].as_str().ok_or_else(|| {
+                    format!("snapshot step {step_index} expected a {target} for agent {agent}")
+                })?;
+                params[target] = json!(id);
+            }
             if action.starts_with("pane.") && params["pane"] == "initial" {
                 params["pane"] = json!(initial_pane);
             }
@@ -959,7 +1007,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 continue;
             }
             app.action(action, params.clone());
-            if matches!(action, "agent.start" | "agent.report" | "agent.mark_unread") {
+            if matches!(
+                action,
+                "agent.start" | "agent.report" | "agent.mark_unread" | "pane.report"
+            ) {
                 app.refresh_agent_status();
             }
             if matches!(

@@ -190,11 +190,19 @@ impl Lifecycle {
         name: &str,
         f: impl FnOnce(Arc<Lifecycle>) + Send + 'static,
     ) {
+        self.try_spawn(name, f);
+    }
+
+    pub(crate) fn try_spawn(
+        self: &Arc<Self>,
+        name: &str,
+        f: impl FnOnce(Arc<Lifecycle>) + Send + 'static,
+    ) -> bool {
         // The check and the registration are one step under the list's lock, and `join_threads`
         // takes the list only after shutdown has begun: a thread is either joined or never started.
         let mut threads = self.threads.locked();
         if self.stopping() {
-            return;
+            return false;
         }
         // Finished owned threads (a pump that ran out of work, a delivered handover) need no
         // join; dropping their handles keeps the list bounded however many are started.
@@ -205,6 +213,9 @@ impl Lifecycle {
             .spawn(move || f(me))
         {
             threads.push((name.into(), handle));
+            true
+        } else {
+            false
         }
     }
 

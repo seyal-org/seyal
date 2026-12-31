@@ -1,13 +1,12 @@
 // The product name written in 64 languages. These are TRANSLITERATIONS of the name as pronounced, never
 // translations. Every entry needs a native-speaker review before launch (reviewed:false; slice 12 gates on it).
-// Tamil is special: செயல் is an ordinary Tamil word meaning action, and it is where the name comes from.
 // Bengali is left out on purpose: the usual spelling collides with the word for jackal.
 // Font risk: Syriac, Ol Chiki, N'Ko, Tifinagh, Javanese (and to a lesser degree Thaana and Tibetan) are not in every
 // system font stack. If these candidates are later published, the hero atlas leaves out any name whose glyphs
 // come out as the missing-glyph box or as nothing (atlas.ts isMissingGlyph), so no empty box is ever baked into the
 // word. Left-out names stay in the page's list of names. The lang tag carries the script subtag whenever the text is
 // not in the language's usual script (jv-Java); tests/langs.test.ts checks every tag against the text.
-// This module is unpublished candidate data; the public hero imports public-langs.ts instead.
+// This module is candidate data for the full set; the public hero imports public-langs.ts instead.
 
 export type LangEntry = {
   /** Stable key, unique in the list. */
@@ -19,8 +18,6 @@ export type LangEntry = {
   /** BCP-47 tag for the lang attribute. */
   readonly lang: string;
   readonly reviewed: boolean;
-  /** Only Tamil: the language the name comes from. */
-  readonly origin?: true;
 };
 
 export const LANGS: readonly LangEntry[] = [
@@ -66,10 +63,10 @@ export const LANGS: readonly LangEntry[] = [
   { code: "pa", language: "Punjabi", script: "Gurmukhi", text: "ਸੇਯਲ", lang: "pa", reviewed: false },
   { code: "gu", language: "Gujarati", script: "Gujarati", text: "સેયલ", lang: "gu", reviewed: false },
   { code: "or", language: "Odia", script: "Odia", text: "ସେୟଲ୍", lang: "or", reviewed: false },
-  { code: "ta", language: "Tamil", script: "Tamil", text: "செயல்", lang: "ta", reviewed: false, origin: true },
+  { code: "ta", language: "Tamil", script: "Tamil", text: "செயல்", lang: "ta", reviewed: false },
   { code: "te", language: "Telugu", script: "Telugu", text: "సేయల్", lang: "te", reviewed: false },
-  { code: "kn", language: "Kannada", script: "Kannada", text: "ಸೇಯಲ್", lang: "kn", reviewed: false },
-  { code: "ml", language: "Malayalam", script: "Malayalam", text: "സേയൽ", lang: "ml", reviewed: false },
+  { code: "kn", language: "Kannada", script: "Kannada", text: "ಸೆಯಲ್", lang: "kn", reviewed: false },
+  { code: "ml", language: "Malayalam", script: "Malayalam", text: "സെയൽ", lang: "ml", reviewed: false },
   { code: "si", language: "Sinhala", script: "Sinhala", text: "සෙයල්", lang: "si", reviewed: false },
   { code: "th", language: "Thai", script: "Thai", text: "เซยัล", lang: "th", reviewed: false },
   { code: "lo", language: "Lao", script: "Lao", text: "ເຊຢາລ", lang: "lo", reviewed: false },

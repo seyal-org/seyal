@@ -29,7 +29,10 @@ use crate::{
     pty::{self, Child, Pty},
 };
 
+pub(crate) use composer_watch::ScreenMatch;
 use handoff::ReaderControl;
+
+mod composer_watch;
 use interest::Interest;
 pub(crate) use interest::internal;
 pub use reap::REAP_CHECKS;
@@ -80,10 +83,16 @@ enum Msg {
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
     ChildExited(u32, Option<String>),
     Key(KeyPress),
+    ApprovalKeys(Vec<KeyPress>, i32),
     Paste(String),
     /// Paste text and submit (send Enter key) as one atomic operation.
     PasteAndSubmit(String, std::time::Duration),
     Raw(Vec<u8>),
+    RawAdmitted(
+        Vec<u8>,
+        mpsc::Sender<std::io::Result<()>>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ),
     Mouse(MouseEvent),
     Wheel(WheelEvent),
     Scroll(Scroll),
@@ -137,9 +146,11 @@ impl Msg {
         matches!(
             self,
             Self::Key(_)
+                | Self::ApprovalKeys(..)
                 | Self::Paste(_)
                 | Self::PasteAndSubmit(..)
                 | Self::Raw(_)
+                | Self::RawAdmitted(..)
                 | Self::Mouse(_)
                 | Self::Wheel(_)
                 | Self::Focus(_)
@@ -151,6 +162,7 @@ impl Msg {
         matches!(
             self,
             Self::Key(_)
+                | Self::ApprovalKeys(..)
                 | Self::PasteAndSubmit(..)
                 | Self::Wheel(_)
                 | Self::Scroll(_)
@@ -198,6 +210,7 @@ struct Shared {
     kube_fresh: bool,
     /// Bumps whenever `screen` changes.
     generation: u64,
+    composer_watch: Option<composer_watch::ComposerWatch>,
     /// The child has exited and its output is drained: `eof && exit.is_some()`. End of output
     /// alone proves nothing (a child can close its terminal and keep running).
     exited: bool,
@@ -325,9 +338,17 @@ pub struct Session {
     /// peer classification (`LEFTOVERS_SETTLED`), or how many reads of the process table failed.
     /// Per session, so a later child reusing this one's pid is never taken for it.
     leftovers: std::sync::atomic::AtomicU8,
+    /// What must last as long as the session (files its program runs from), dropped with it.
+    kept: std::sync::OnceLock<Box<dyn Held>>,
 }
 
 const LEFTOVERS_SETTLED: u8 = u8::MAX;
+
+/// Something a session owns for as long as its program may run.
+pub(crate) trait Held: Send + Sync {
+    /// Ownership has moved to another service: dropping this must leave it in place.
+    fn give_up(&self);
+}
 
 /// A copy of the screen and the generation it belongs to.
 pub struct Snapshot {
@@ -524,6 +545,7 @@ impl Session {
         let shared = Arc::new((
             Mutex::new(Shared {
                 generation: handoff_generation.unwrap_or(0),
+                composer_watch: None,
                 ..Shared::default()
             }),
             Condvar::new(),
@@ -690,6 +712,7 @@ impl Session {
             writer_thread: Some(writer_thread),
             input_gauge,
             login_shell,
+            kept: Default::default(),
             leftovers: std::sync::atomic::AtomicU8::new(0),
         })
     }
@@ -883,6 +906,18 @@ impl Session {
         (child, tty)
     }
 
+    /// Keeps `value` until this session is dropped (the first one given).
+    pub(crate) fn hold(&self, value: Box<dyn Held>) {
+        let _ = self.kept.set(value);
+    }
+
+    /// Another service has taken the running program over: what it needs stays behind.
+    pub(crate) fn give_up_held(&self) {
+        if let Some(h) = self.kept.get() {
+            h.give_up();
+        }
+    }
+
     /// The child's pid (it leads the session's terminal session), with the child lock only.
     pub(crate) fn leader_pid(&self) -> Option<i32> {
         self.child
@@ -977,6 +1012,7 @@ impl Session {
     pub fn write_raw(&self, bytes: Vec<u8>) {
         self.send(Msg::Raw(bytes));
     }
+
     /// Send committed human text while protecting the current draft from automation.
     pub fn type_text(&self, text: String) {
         *self.human.locked() = Some(std::time::Instant::now());
@@ -1006,7 +1042,7 @@ impl Session {
     ) -> Result<(), crate::proto::ErrorBody> {
         self.try_submit(
             Msg::PasteAndSubmit(text, std::time::Duration::ZERO),
-            expected_screen,
+            |generation, _, _| exact_screen(generation, expected_screen),
             protect_draft,
         )
         .map(|_| ())
@@ -1015,25 +1051,27 @@ impl Session {
     pub(crate) fn try_submit_prompt_with_epoch(
         &self,
         text: String,
-        expected_screen: u64,
+        screen_check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
         protect_draft: bool,
         delay: std::time::Duration,
     ) -> Result<u64, crate::proto::ErrorBody> {
         self.try_submit(
             Msg::PasteAndSubmit(text, delay),
-            expected_screen,
+            screen_check,
             protect_draft,
         )
     }
 
     /// Enqueue a line as literal input, including the caller's submit bytes.
+    #[cfg(test)]
     pub(crate) fn try_submit_raw(
         &self,
         bytes: Vec<u8>,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Raw(bytes), expected_screen, true)
-            .map(|_| ())
+        self.try_submit_raw_checked(bytes, |generation, _, _| {
+            exact_screen(generation, expected_screen)
+        })
     }
 
     /// Queue an automated interrupt against the live screen that allowed it.
@@ -1042,14 +1080,18 @@ impl Session {
         key: KeyPress,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Key(key), expected_screen, false)
-            .map(|_| ())
+        self.try_submit(
+            Msg::Key(key),
+            |generation, _, _| exact_screen(generation, expected_screen),
+            false,
+        )
+        .map(|_| ())
     }
 
     fn try_submit(
         &self,
         msg: Msg,
-        expected_screen: u64,
+        screen_check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
         protect_draft: bool,
     ) -> Result<u64, crate::proto::ErrorBody> {
         let human = self.human.locked();
@@ -1072,20 +1114,32 @@ impl Session {
         // cannot get in front of a submission authorized by an older snapshot.
         let mut shared = self.shared.0.locked();
         if shared.exited
-            || expected_screen != shared.generation
             || !shared.screen_ready_for_input()
             || shared.screen.scroll.offset != 0
+            || !shared.check_screen(screen_check)
         {
             return Err(crate::runtime::err(
                 "not_ready",
                 "terminal changed before input was queued",
             ));
         }
+        if let Msg::ApprovalKeys(_, expected) = &msg
+            && self.pty.locked().foreground() != Some(*expected)
+        {
+            return Err(crate::runtime::err(
+                "foreground_changed",
+                "terminal foreground changed",
+            ));
+        }
         if !self.input_gauge.has_room(1) {
             return Err(crate::runtime::err("busy", "terminal input queue is full"));
         }
-        let leaves_draft =
-            matches!(&msg, Msg::Key(press) if press.key == crate::engine::api::Key::Escape);
+        let escape = |press: &KeyPress| press.key == crate::engine::api::Key::Escape;
+        let leaves_draft = match &msg {
+            Msg::Key(press) => escape(press),
+            Msg::ApprovalKeys(keys, _) => matches!(keys.as_slice(), [press] if escape(press)),
+            _ => false,
+        };
         let sent = self
             .try_send_screen_update(msg, &mut shared)
             .map_err(|e| match e {
@@ -1111,6 +1165,17 @@ impl Session {
     /// Why the engine thread ended, when it panicked (the session then counts as exited).
     pub fn engine_fault(&self) -> Option<String> {
         self.shared.0.locked().fault.clone()
+    }
+
+    /// Test only: simulate an engine-thread panic (SYS-05) without inducing a real one, exactly as
+    /// the engine loop's `catch_unwind` arm records it: a fault message, exited, eof, exit code 0.
+    #[cfg(test)]
+    pub(crate) fn inject_engine_fault(&self, message: &str) {
+        let mut s = self.shared.0.locked();
+        s.fault = Some(message.chars().take(256).collect());
+        s.eof = true;
+        s.exited = true;
+        s.exit.get_or_insert(0);
     }
 
     /// Chunks of input the PTY queue refused because the program was not reading.
@@ -1325,34 +1390,6 @@ impl Session {
         self.shared.0.locked().generation
     }
 
-    pub(crate) fn matches_screen(&self, generation: u64, exited: bool) -> bool {
-        self.watch();
-        let shared = self.shared.0.locked();
-        shared.generation == generation
-            && shared.exited == exited
-            && shared.screen_ready_for_input()
-    }
-
-    /// Authorize a bounded control-channel append against a live terminal publication.
-    pub(crate) fn with_current_screen<T>(
-        &self,
-        expected: u64,
-        send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
-    ) -> Result<T, crate::proto::ErrorBody> {
-        let shared = self.shared.0.locked();
-        if shared.generation != expected
-            || shared.exited
-            || !shared.screen_ready_for_input()
-            || shared.screen.scroll.offset != 0
-        {
-            return Err(crate::runtime::err(
-                "screen_changed",
-                "terminal changed before cancellation",
-            ));
-        }
-        send()
-    }
-
     pub(crate) fn begin_file_report_poll(&self) -> Option<FileReportPoll<'_>> {
         FileReportPoll::begin(&self.shared.0)
     }
@@ -1439,10 +1476,13 @@ pub(crate) fn screen_fingerprint(text: &str) -> u64 {
 mod colors;
 mod engine_loop;
 mod handoff;
+mod input;
 mod interest;
 mod reap;
 mod rejected;
 mod report_poll;
+mod screen_check;
+use screen_check::exact_screen;
 mod termination;
 #[cfg(test)]
 mod tests;

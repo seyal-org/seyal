@@ -1,0 +1,104 @@
+{
+  "initialize": {
+    "jsonrpc": "2.0",
+    "result": {
+      "protocolVersion": 1,
+      "agentInfo": {
+        "name": "Antigravity ACP Server",
+        "version": "1.6.6"
+      }
+    },
+    "id": 1
+  },
+  "session_new": {
+    "jsonrpc": "2.0",
+    "result": {
+      "sessionId": "<session>"
+    },
+    "id": 2
+  },
+  "prompt": {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "method": "session/prompt",
+    "params": {
+      "prompt": [
+        {
+          "text": "antigravity-evidence-approval",
+          "type": "text"
+        }
+      ],
+      "sessionId": "<session>"
+    }
+  },
+  "permission": {
+    "jsonrpc": "2.0",
+    "method": "session/request_permission",
+    "params": {
+      "sessionId": "<session>",
+      "toolCall": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "<tool-call>",
+        "name": "run_command",
+        "args": {
+          "CommandLine": "touch antigravity-evidence-marker",
+          "WaitMsBeforeAsync": 1000,
+          "toolSummary": "Create recording marker"
+        },
+        "status": "pending",
+        "kind": "execute",
+        "title": "touch antigravity-evidence-marker",
+        "rawInput": {
+          "CommandLine": "touch antigravity-evidence-marker",
+          "WaitMsBeforeAsync": 1000,
+          "toolSummary": "Create recording marker"
+        }
+      },
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "deny",
+          "name": "Deny",
+          "kind": "reject_once"
+        }
+      ]
+    },
+    "id": "1"
+  },
+  "selected": {
+    "id": "1",
+    "jsonrpc": "2.0",
+    "result": {
+      "outcome": {
+        "optionId": "allow",
+        "outcome": "selected"
+      }
+    }
+  },
+  "tool_update": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+      "sessionId": "<session>",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "toolCallId": "<tool-call>"
+      }
+    }
+  },
+  "finished": {
+    "jsonrpc": "2.0",
+    "result": {
+      "stopReason": "end_turn"
+    },
+    "id": 3
+  },
+  "before": "blocked",
+  "after": "idle",
+  "marker": "antigravity-evidence-marker"
+}

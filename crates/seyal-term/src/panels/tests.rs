@@ -598,21 +598,36 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
         let mut scene = UiScene::default();
         draw_right(&mut scene, rect, &changes_state(), [0.0, 0.0], colors(dark));
         let texts = texts_of(&scene);
+        // Two files: the list, under their folders, with their line counts.
         for want in [
+            "2 changed files",
             "M",
             "A",
+            "src",
+            "/app",
             "pane_header.rs",
-            "src/app",
-            "@@ -1,2 +1,2 @@",
-            "-old",
-            "+new",
+            "tokens.rs",
+            "+1",
         ] {
             assert!(has(&texts, want), "{want} missing from {texts:?}");
         }
-        assert!(
-            has(&texts, "\u{23ce} open in pane"),
-            "the open hint is a key cap"
-        );
+        let mut open = changes_state();
+        open.file_open = true;
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, &open, [0.0, 0.0], colors(dark));
+        let texts = texts_of(&scene);
+        for want in [
+            "\u{2039} All files",
+            "2 of 2",
+            "pane_header.rs",
+            "src/app",
+            "Lines 1\u{2013}2",
+            "- old",
+            "+ new",
+            "O open in pane",
+        ] {
+            assert!(has(&texts, want), "{want} missing from {texts:?}");
+        }
         for banned in ["diff --git", "index ", "---", "+++"] {
             assert!(
                 !texts.iter().any(|t| t.starts_with(banned)),
@@ -631,7 +646,6 @@ fn mover() -> AgentNode {
         depth: 0,
         message: None,
         dot: Dot::Working,
-        icon_until: None,
         parent: None,
         place: None,
         subagents: vec![],
@@ -826,7 +840,7 @@ fn act_items_for(background: usize, runs: usize) -> Vec<right::ActItem> {
 }
 
 #[test]
-fn past_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
+fn agent_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
     let mut state = PanelsState::new();
     state.mode = RightMode::Activity;
     state.activity.runs = super::activity::parse_runs(&serde_json::json!({"items":[
@@ -860,7 +874,7 @@ fn past_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
     }
     assert_eq!(
         state.act_items()[0],
-        right::ActItem::Caption("Past agent runs \u{b7} E exports")
+        right::ActItem::Caption("Agent runs \u{b7} E exports")
     );
 }
 

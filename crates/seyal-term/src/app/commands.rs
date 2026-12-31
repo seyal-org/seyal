@@ -9,7 +9,7 @@ impl App {
     /// [`App::launch_action`] for a request whose identity comes back on the reply
     /// (`cx::requests`): an answer is then never taken for another request's.
     pub(in crate::app) fn launch_asked(&mut self, name: String, params: Value, asked: Value) {
-        if self.cx_action(&name, &params) {
+        if self.cx_action(&name, &params) || self.review_action(&name, &params) {
             return;
         }
         if name == "tab.create" {

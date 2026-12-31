@@ -17,7 +17,7 @@ pub(in crate::app) struct AccessiblePanel {
     pub rows: Vec<(u64, String, bool)>,
 }
 
-fn status_word(status: char) -> &'static str {
+pub(super) fn status_word(status: char) -> &'static str {
     match status {
         'A' => "Added",
         'M' => "Modified",
@@ -48,26 +48,49 @@ pub(in crate::app) fn goto_actions(
     out
 }
 
-/// The Back row and the segments that switch a run's views, first in every run view's panel.
-fn run_nav_rows(run: &RunEvidence) -> Vec<(u64, String, bool)> {
-    std::iter::once((
-        A11Y_RIGHT + 0x2000,
-        "Back to Activity. Press Escape.".to_owned(),
+pub(in crate::app) const A11Y_RUN_PANEL: u64 = 0x7000_9000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum RunControl {
+    Segment(usize),
+    Needs,
+    View(RunView),
+    Details,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::app) struct RunControlState {
+    pub action: RunControl,
+    pub disabled: bool,
+    pub selected: Option<bool>,
+    pub expanded: Option<bool>,
+}
+
+fn run_nav_rows(
+    ids: &mut crate::app::accessibility::AccessibilityIds,
+    run: &RunEvidence,
+) -> Vec<(u64, String, bool)> {
+    let mut rows = vec![(
+        crate::app::accessibility::A11Y_RUN_BACK.0,
+        "Back to Activity".into(),
         false,
-    ))
-    .chain(
+    )];
+    rows.extend(
         run_now::run_segments(run)
             .iter()
             .enumerate()
             .map(|(i, segment)| {
-                (
-                    A11Y_RIGHT + 0x2001 + i as u64,
-                    segment.spoken(segment.view == run.view),
-                    false,
-                )
+                let current = segment.view == run.view;
+                let id = ids.run_control_id(RunControlState {
+                    action: RunControl::Segment(i),
+                    disabled: !segment.enabled,
+                    selected: Some(current),
+                    expanded: None,
+                });
+                (id, segment.spoken(current), current)
             }),
-    )
-    .collect()
+    );
+    rows
 }
 
 pub(in crate::app) fn accessible_panels(
@@ -75,6 +98,7 @@ pub(in crate::app) fn accessible_panels(
     right: bool,
     ids: &mut crate::app::accessibility::AccessibilityIds,
 ) -> Vec<AccessiblePanel> {
+    ids.set_run_scope(right.then_some(state.run_evidence.as_ref()).flatten());
     if right && state.mode == RightMode::Activity && state.run_evidence.is_none() {
         return vec![ids.activity_panel(state)];
     }
@@ -101,8 +125,18 @@ pub(in crate::app) fn accessible_panels(
                         false,
                     )];
                     if let Some(needs) = &summary.needs {
+                        let id = if needs.hint.is_some() {
+                            ids.run_control_id(RunControlState {
+                                action: RunControl::Needs,
+                                disabled: false,
+                                selected: None,
+                                expanded: None,
+                            })
+                        } else {
+                            A11Y_RIGHT + 2
+                        };
                         rows.push((
-                            A11Y_RIGHT + 2,
+                            id,
                             format!(
                                 "Needs you: {}.{}",
                                 needs.title,
@@ -147,7 +181,20 @@ pub(in crate::app) fn accessible_panels(
                                 ))
                             ),
                         };
-                        (A11Y_RIGHT + 16 + i as u64, text, i == state.selected)
+                        let action = match row.kind {
+                            run_now::NowRowKind::Toggle => Some(RunControl::Details),
+                            _ => row.link.map(RunControl::View),
+                        };
+                        let id = action.map_or(A11Y_RIGHT + 16 + i as u64, |action| {
+                            ids.run_control_id(RunControlState {
+                                action,
+                                disabled: false,
+                                selected: None,
+                                expanded: (action == RunControl::Details)
+                                    .then_some(summary.details_open),
+                            })
+                        });
+                        (id, text, i == state.selected)
                     }));
                     rows.push((
                         A11Y_RIGHT + 15,
@@ -276,16 +323,18 @@ pub(in crate::app) fn accessible_panels(
                         true,
                     )],
                 ),
-                RunView::Changes => {
-                    out.push(AccessiblePanel {
-                        id: A11Y_RIGHT,
-                        label: format!("Git changes for run {}", run.run_id),
-                        rows: run_nav_rows(run),
-                    });
-                    return out;
-                }
+                RunView::Changes => (format!("Git changes for run {}", run.run_id), Vec::new()),
             };
-            let rows = run_nav_rows(run).into_iter().chain(rows).collect();
+            let rows = run_nav_rows(ids, run).into_iter().chain(rows).collect();
+            out.push(AccessiblePanel {
+                id: A11Y_RUN_PANEL,
+                label,
+                rows,
+            });
+            return out;
+        }
+        if state.split_changes() {
+            let (label, rows) = super::changes_split::accessible_rows(state);
             out.push(AccessiblePanel {
                 id: A11Y_RIGHT,
                 label,

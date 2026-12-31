@@ -6,7 +6,7 @@ This note records a change to **read authority**: for the first time Core opens 
 
 ## What it is
 
-`thread.transcript {agent, limit?}` returns the newest assistant messages (`limit` 1 to 20, default 1) from the provider's own transcript file for that agent:
+`thread.transcript {agent, limit?}` returns the newest assistant messages (`limit` 1 to 20, default 1) from the provider's own transcript file or command export for that agent:
 
 ```json
 {"agent": "kid", "available": true, "entries": [{"text": "..."}], "truncated": false,
@@ -62,6 +62,12 @@ Roots are manifest data: built in `~/.claude/projects` (claude) and `~/.codex/se
 - A line is selected by manifest data `transcript.select {path, equals}` (claude-like: `message.role` equals `assistant`; codex-like: `payload.role`), and its text taken by `transcript.text {path, item_types, field}` (claude-like: items of type `text`; codex-like: `output_text`). Tool input and output, thinking and other item types are never read.
 - Each message is masked (`redact::scrub` with the runtime's secret literals), then cut to **8 KiB**; all messages together to **64 KiB**, newest first. `truncated` says that a message or a whole message was left out for size.
 - The reply is in the screen frame class (4 MiB limit) by name, far under it by construction.
+
+## Command exports
+
+An approved transcript profile can supply argv for the kind’s launch executable with a final whole `{session}` argument. Only a matching authenticated pane hook can supply the session ID. Core validates it before spawning the executable in the verified local pane directory, with stdin closed and Seyal routing variables removed. No shell interpolates the arguments. A read may contact the provider’s service using the CLI’s existing sign-in.
+
+Only `thread.transcript` starts an export. Core admits two concurrent exports, caps each output stream at 4 MiB and kills the process group at the 10-second deadline. A profile selects the message array within a JSON document or accepts JSONL, and can require an exact session ID in the document or first record. Assistant selection and redaction are shared with the file reader. Core rechecks the occupant, active profile, session binding and directory before returning data. Command output cannot contribute a managed turn reply.
 
 ## Deliberately not built
 

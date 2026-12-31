@@ -581,6 +581,11 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     // A complete release frame commits PTY ownership. The predecessor must not resume I/O
     // after this point, even if the successor subsequently dies.
     relock.1 = false;
+    // What the programs run from is the successor's too. (The paths above that leave this
+    // process paused keep both, and so does an abort.)
+    for session in &session_fence.prepared {
+        session.give_up_held();
+    }
     admission_pause.commit();
     session_fence.commit();
     cleanup();
@@ -880,6 +885,20 @@ pub fn serving(conn: &mut UnixStream) -> bool {
 }
 
 impl Runtime {
+    /// Successor, once the handoff is committed: takes ownership of the private copies the
+    /// adopted programs run from. Not before, so that an aborted handoff leaves them with the
+    /// predecessor.
+    pub(crate) fn claim_pane_copies(&self) {
+        let sessions: Vec<_> = self.sessions.locked().values().cloned().collect();
+        for s in sessions {
+            if let Some(pid) = s.leader_pid()
+                && let Some(copy) = self.px().host.claim_pane_copy(pid)
+            {
+                copy.hand_to(&s);
+            }
+        }
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "one argument per adopted PTY field plus the metadata published with it"

@@ -266,7 +266,11 @@ fn needs_you(run: &RunEvidence) -> Option<NeedsYou> {
     if let Some(attention) = &run.attention {
         return Some(NeedsYou {
             title: plain(&attention.replace('_', " "), 80),
-            hint: Some("Press K to review"),
+            hint: run
+                .tasks
+                .iter()
+                .any(|task| super::task_is_open(&task.status))
+                .then_some("Press K to review"),
         });
     }
     run.run_state
@@ -289,7 +293,7 @@ fn nothing_note(run: &RunEvidence) -> Option<String> {
     if run.tools == Some(0) {
         absent.push("tools");
     }
-    if run.worktrees_known {
+    if run.worktrees_known && run.worktrees == 0 {
         absent.push("file changes");
     }
     if run.task_count == Some(0) {
@@ -340,16 +344,21 @@ pub(in crate::app) fn tasks_heading(run: &RunEvidence) -> String {
 }
 
 fn reply_is_latest(run: &RunEvidence) -> bool {
-    // A reply loaded before the agent finished another turn is no longer the last one.
-    run.reply_text_turns == run.turns
-        && (run.reply_follow_latest
-            || run.reply_selected_turn.is_some_and(|selected| {
-                run.reply_turns
-                    .iter()
-                    .map(|turn| turn.generation)
-                    .max()
-                    .is_some_and(|newest| newest == selected)
-            }))
+    if run.reply_loading
+        || run.reply_refresh_pending
+        || run.reply_history_refresh_pending
+        || run.reply_text_turns != run.turns
+    {
+        return false;
+    }
+    let newest = run.reply_turns.iter().map(|turn| turn.generation).max();
+    match (run.reply_generation, newest) {
+        (Some(loaded), Some(newest)) => {
+            loaded == newest || (run.reply_follow_latest && loaded > newest)
+        }
+        (_, None) => run.reply_follow_latest && run.reply_text_turns.is_some(),
+        (None, Some(_)) => false,
+    }
 }
 
 fn fact_rows(run: &RunEvidence) -> Vec<NowRow> {
@@ -361,16 +370,13 @@ fn fact_rows(run: &RunEvidence) -> Vec<NowRow> {
     };
     let mut rows = Vec::new();
     if run.worktrees_known && run.worktrees > 0 {
-        let place = leaf(&run.path);
-        let place = if place.is_empty() {
-            String::new()
-        } else {
-            format!(" in {}", plain(place, 32))
-        };
         let value = match run.files_touched {
-            Some(0) => format!("No files changed{place}"),
-            Some(count) => format!("{}{place}", plural(count as u64, "file", "files")),
-            None => format!("Git evidence recorded{place}"),
+            Some(0) => "No file changes recorded".into(),
+            Some(count) => format!(
+                "{} recorded across the run",
+                plural(count as u64, "file", "files")
+            ),
+            None => "File change count unavailable".into(),
         };
         rows.push(fact("Changed", value, Some(RunView::Changes)));
     }

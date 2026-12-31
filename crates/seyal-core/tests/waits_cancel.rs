@@ -177,6 +177,11 @@ fn many_abandoned_waits_cannot_exhaust_the_waiting_slots() {
     for w in workers {
         w.join().unwrap();
     }
+    // Connections are taken in order, so once a later one is answered none of the churn is still
+    // queued, where the gauges cannot see it.
+    until("the service to reach the end of the queue", || {
+        Client::connect(&sock).is_ok_and(|mut c| c.call("core.info", json!({})).is_ok())
+    });
     until("the churn to leave nothing behind", || at_baseline(&g));
     // A legitimate wait is answered, not refused `busy`.
     let mut d = Client::connect(&sock).unwrap();

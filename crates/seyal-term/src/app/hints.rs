@@ -13,7 +13,13 @@ use winit::keyboard::ModifiersState;
 
 /// How long the pointer rests on a control or agent row before its details show.
 pub(super) const TOOLTIP_DELAY: Duration = Duration::from_millis(450);
-pub(super) const DEFAULT_HINT_DELAY_MS: u64 = 450;
+/// The settings the hints follow.
+pub(super) const HINT_KEYS: &[&str] = &[
+    "ui.shortcut_hints",
+    "ui.shortcut_hints_delay_ms",
+    "ui.tab_hover_delay_ms",
+];
+const DEFAULT_HINT_DELAY_MS: u64 = 450;
 pub(super) const DEFAULT_CARD_DELAY_MS: u64 = 600;
 
 /// A target being waited on.
@@ -99,6 +105,8 @@ impl<T: PartialEq> Dwell<T> {
 pub(super) enum Tip {
     Control(Tool),
     Agent(String),
+    /// The whole path of a changed file whose name is cut off.
+    Path(String),
 }
 
 pub(super) struct Hints {
@@ -284,6 +292,12 @@ impl App {
                 });
             return (None, tab);
         }
+        if let Some(rect) = geometry.right_panel.filter(|rect| contains(*rect, point)) {
+            let layout = panels::panel_layout(rect, &self.panels);
+            if let Some((path, _)) = panels::changes_cut_name(&layout, &self.panels, point) {
+                return (Some(Tip::Path(path)), None);
+            }
+        }
         (None, None)
     }
 
@@ -317,18 +331,17 @@ impl App {
         .min()
     }
 
-    /// Reads `ui.shortcut_hints`, `ui.shortcut_hints_delay_ms` and `ui.tab_hover_delay_ms`.
-    pub(super) fn read_hint_settings(&mut self) {
-        let get =
-            |app: &Self, key: &str| app.call("settings.get", json!({"key": key}))["value"].clone();
-        self.hints.enabled = get(self, "ui.shortcut_hints").as_bool().unwrap_or(true);
+    /// Applies `ui.shortcut_hints`, `ui.shortcut_hints_delay_ms` and `ui.tab_hover_delay_ms`.
+    pub(super) fn apply_hint_settings(&mut self, values: &HashMap<&'static str, Value>) {
+        let get = |key: &str| values.get(key).unwrap_or(&Value::Null);
+        self.hints.enabled = get("ui.shortcut_hints").as_bool().unwrap_or(true);
         self.hints.hold_delay = Duration::from_millis(
-            get(self, "ui.shortcut_hints_delay_ms")
+            get("ui.shortcut_hints_delay_ms")
                 .as_u64()
                 .unwrap_or(DEFAULT_HINT_DELAY_MS),
         );
         self.hints.card_delay = Duration::from_millis(
-            get(self, "ui.tab_hover_delay_ms")
+            get("ui.tab_hover_delay_ms")
                 .as_u64()
                 .unwrap_or(DEFAULT_CARD_DELAY_MS),
         );
@@ -396,6 +409,18 @@ impl App {
                     [rect[0], rect[1] + rect[3] + 6.0]
                 };
                 kit::tooltip(scene, at, text, chord.as_deref(), geometry.viewport);
+                Some(at)
+            }
+            Tip::Path(path) => {
+                let rect = geometry.right_panel?;
+                let layout = panels::panel_layout(rect, &self.panels);
+                let (found, row) =
+                    panels::changes_cut_name(&layout, &self.panels, self.logical_pointer())?;
+                if found != *path {
+                    return None;
+                }
+                let at = [row[0] + 8.0, row[1] + row[3] + 2.0];
+                kit::tooltip(scene, at, path, None, geometry.viewport);
                 Some(at)
             }
             Tip::Agent(name) => {

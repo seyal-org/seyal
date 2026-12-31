@@ -1,0 +1,16 @@
+{
+  "action": "result",
+  "outcome": "passed",
+  "recording": {
+    "action": "result",
+    "seyal_commit": "<hex-1>",
+    "kind": "copilot",
+    "cli_version": "1.0.129",
+    "outcome": "passed",
+    "claim": {
+      "text": "live fixture handover result",
+      "source": "claimed",
+      "untrusted": true
+    }
+  }
+}

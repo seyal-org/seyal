@@ -1,0 +1,22 @@
+{
+  "action": "resume",
+  "outcome": "passed",
+  "recording": {
+    "outcome": "passed",
+    "reason": "Native resume retained provider session and settled a new turn",
+    "close_outcome": "passed",
+    "same_provider_session": true,
+    "close_reason": "Native pane closed",
+    "resumed_state": {
+      "state": "idle",
+      "lifecycle_state": "idle",
+      "lifecycle_source": "observed",
+      "approval_pending": false,
+      "person_draft": false,
+      "wait": null
+    },
+    "new_turn_verified": true,
+    "action": "resume",
+    "seyal_commit": "<hex-1>"
+  }
+}

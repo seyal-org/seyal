@@ -1,7 +1,7 @@
 # Agent activity in the sidebar
 
 **Goal.** The sidebar lists tracked agents across workspaces and indents child agents under their
-recorded parent. **View activity** opens the right panel, where **Processes & jobs** lists running
+recorded parent. **Cmd+Option+0** on macOS or **Ctrl+Alt+0** on Linux opens the right panel, where **Processes & jobs** lists running
 terminal work and managed jobs.
 
 ## Options
@@ -24,9 +24,9 @@ terminal work and managed jobs.
   process group and are not the foreground group (a `cmd &`, a dev server an agent started). One `ps`
   snapshot per call, bounded (`activity.max_items`, default 100).
 - **Noise control is data:** `activity.ignore` (comma list of program names; the default lists standalone language-server binaries, matched by the program's own name, and a set value replaces it) hides
-  matching background processes and foreground
-  programs in **Activity**. The [quit](quit-and-background.md) and
-  [pane-close](../term-keys.md) checks apply the filter only to background processes. No program name is built into the logic: the default is the setting's data.
+  matching background processes and foreground programs in **Activity**. The
+  [quit](quit-and-background.md) and [pane-close](../term-keys.md) checks still count background
+  work hidden by this filter.
 
 ## Run Summary
 Opening a run from Activity lands on its Summary, a Term-only view of one `run.get` read (no Core

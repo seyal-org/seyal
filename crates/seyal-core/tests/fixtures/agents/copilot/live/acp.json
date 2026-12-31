@@ -1,0 +1,42 @@
+{
+  "action": "acp",
+  "outcome": "passed",
+  "recording": {
+    "action": "acp",
+    "seyal_commit": "<hex-1>",
+    "kind": "copilot",
+    "cli_version": "1.0.129",
+    "outcome": "passed",
+    "allow_once": {
+      "outcome": "passed",
+      "tool_title": "touch live-acp.marker",
+      "option": {
+        "kind": "allow_once",
+        "name": "Allow once",
+        "option_id": "allow_once"
+      },
+      "decision_dispatched": true,
+      "marker_matches": true,
+      "marker_exists": true,
+      "tool_status": "completed",
+      "state": "idle",
+      "stop_reason": "end_turn"
+    },
+    "reject_once": {
+      "outcome": "passed",
+      "tool_title": "touch live-acp.marker",
+      "option": {
+        "kind": "reject_once",
+        "name": "Deny",
+        "option_id": "reject_once"
+      },
+      "decision_dispatched": true,
+      "marker_matches": true,
+      "marker_exists": false,
+      "tool_status": "failed",
+      "state": "idle",
+      "stop_reason": "end_turn"
+    },
+    "native_provider_config": "private providers.json"
+  }
+}

@@ -7,8 +7,9 @@
 use std::{
     ffi::OsStr,
     io::Read,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
     time::{Duration, Instant},
 };
 
@@ -103,6 +104,19 @@ pub fn is_refused_env_name_with(name: &str, extra: &[String]) -> bool {
         Some(prefix) => upper.starts_with(prefix),
         None => upper == *e,
     })
+}
+
+/// One `NAME=value` entry, or `None` for a malformed one, a name that is not a plain identifier,
+/// a name on the safety floor or in `extra`, or a value holding a NUL.
+pub(crate) fn parse_env_entry(entry: &str, extra: &[String]) -> Option<(String, String)> {
+    let (name, value) = entry.split_once('=')?;
+    let (name, value) = (name.trim(), value.trim());
+    let plain = name
+        .chars()
+        .enumerate()
+        .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
+    (plain && !name.is_empty() && !is_refused_env_name_with(name, extra) && !value.contains('\0'))
+        .then(|| (name.to_string(), value.to_string()))
 }
 
 /// Whether an environment variable name carries the socket path.
@@ -200,6 +214,10 @@ pub struct Ran {
 /// the group may hold the pipe open for a long time).
 const READER_GRACE: Duration = Duration::from_millis(250);
 
+/// The most a reader gets to take what is already in its pipe. On a busy machine it can fall
+/// behind by more than the grace, and output cut there would pass for the whole of it.
+const READER_DRAIN: Duration = Duration::from_secs(2);
+
 const PIPE_OPEN: u8 = 0;
 const PIPE_EOF: u8 = 1;
 const PIPE_ERROR: u8 = 2;
@@ -226,16 +244,42 @@ pub fn kill_group(child: &mut std::process::Child) {
 pub struct Capture {
     buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     pipe: std::sync::Arc<AtomicU8>,
+    /// A second handle on the pipe, to see whether anything is left in it. The reader closes it
+    /// when it ends, so a writer past the cap still finds the pipe closed.
+    watch: std::sync::Arc<std::sync::Mutex<Option<OwnedFd>>>,
+    /// Set while the reader holds bytes it has taken from the pipe and not stored yet.
+    busy: std::sync::Arc<AtomicBool>,
     thread: std::thread::JoinHandle<()>,
 }
 
+/// Whether `fd` has something to read or has ended; waits for it when `wait` is set.
+fn readable(fd: BorrowedFd<'_>, wait: bool) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let mut fds = [PollFd::from_borrowed_fd(fd, PollFlags::IN)];
+    poll(&mut fds, (!wait).then_some(&now)).is_ok_and(|n| n > 0)
+}
+
 impl Capture {
-    pub fn spawn(r: Option<impl Read + Send + 'static>, cap: usize) -> Capture {
+    pub fn spawn(r: Option<impl Read + AsFd + Send + 'static>, cap: usize) -> Capture {
+        let watch = r.as_ref().and_then(|r| r.as_fd().try_clone_to_owned().ok());
+        Capture::start(r, watch, cap)
+    }
+
+    fn start(r: Option<impl Read + Send + 'static>, watch: Option<OwnedFd>, cap: usize) -> Capture {
+        let waits = watch.as_ref().and_then(|fd| fd.try_clone().ok());
+        let watch = std::sync::Arc::new(std::sync::Mutex::new(watch));
+        let closes = watch.clone();
+        let busy = std::sync::Arc::new(AtomicBool::new(false));
+        let taking = busy.clone();
         let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let mine = buf.clone();
         let pipe = std::sync::Arc::new(AtomicU8::new(PIPE_OPEN));
         let status = pipe.clone();
-        let thread = std::thread::spawn(move || {
+        let read = move || {
             let Some(mut r) = r else {
                 status.store(PIPE_ERROR, Ordering::Release);
                 return;
@@ -247,6 +291,10 @@ impl Capture {
                     status.store(PIPE_OVERFLOW, Ordering::Release);
                     return;
                 }
+                if let Some(fd) = &waits {
+                    readable(fd.as_fd(), true);
+                }
+                taking.store(true, Ordering::SeqCst);
                 match r.read(&mut chunk[..room.min(8192)]) {
                     Ok(0) => {
                         status.store(PIPE_EOF, Ordering::Release);
@@ -263,11 +311,34 @@ impl Capture {
                             status.store(PIPE_ERROR, Ordering::Release);
                             return;
                         }
+                        taking.store(false, Ordering::SeqCst);
                     }
                 }
             }
+        };
+        let thread = std::thread::spawn(move || {
+            read();
+            closes.lock().unwrap_or_else(|e| e.into_inner()).take();
         });
-        Capture { buf, pipe, thread }
+        Capture {
+            buf,
+            pipe,
+            watch,
+            busy,
+            thread,
+        }
+    }
+
+    /// Whether everything written to the pipe so far has been stored. The pipe is looked at
+    /// before `busy`: bytes no longer in it are then either stored or still being taken.
+    fn drained(&self) -> bool {
+        let left = self
+            .watch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|fd| readable(fd.as_fd(), false));
+        !left && !self.busy.load(Ordering::SeqCst)
     }
 
     /// Whether the pipe has closed (or the cap was reached).
@@ -314,21 +385,27 @@ impl Capture {
 /// After the child has exited or been killed: gives both readers a short grace to reach end of
 /// file and returns what they have read. A descendant that still holds a pipe (and survived the
 /// group kill, or the child exited on its own) is not waited for and not signalled: its group may
-/// be gone and its id reused once the child is reaped, so nothing here sends a signal. The wait
-/// is bounded by the grace.
+/// be gone and its id reused once the child is reaped, so nothing here sends a signal. What the
+/// child wrote is still taken when a reader has fallen behind, within [`READER_DRAIN`].
 pub fn collect(o: Capture, e: Capture) -> (Vec<u8>, Vec<u8>) {
-    let end = Instant::now() + READER_GRACE;
-    while !(o.is_finished() && e.is_finished()) && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    settle(&o, &e, Capture::is_finished);
     (o.finish(Duration::ZERO), e.finish(Duration::ZERO))
 }
 
-fn collect_complete(o: Capture, e: Capture, cap: usize) -> (Vec<u8>, Vec<u8>, bool) {
-    let end = Instant::now() + READER_GRACE;
-    while !(o.pipe_finished() && e.pipe_finished()) && Instant::now() < end {
+fn settle(o: &Capture, e: &Capture, finished: fn(&Capture) -> bool) {
+    let begun = Instant::now();
+    while !(finished(o) && finished(e)) {
+        let waited = begun.elapsed();
+        let drained = || (finished(o) || o.drained()) && (finished(e) || e.drained());
+        if waited >= READER_DRAIN || (waited >= READER_GRACE && drained()) {
+            return;
+        }
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+fn collect_complete(o: Capture, e: Capture, cap: usize) -> (Vec<u8>, Vec<u8>, bool) {
+    settle(&o, &e, Capture::pipe_finished);
     let (out, out_complete) = o.finish_complete(Duration::ZERO, cap);
     let (err, err_complete) = e.finish_complete(Duration::ZERO, cap);
     (out, err, out_complete && err_complete)
@@ -597,10 +674,44 @@ mod bound_tests {
                 Err(std::io::Error::other("fixture read failure"))
             }
         }
-        let capture = Capture::spawn(Some(Fails), 8);
+        let capture = Capture::start(Some(Fails), None, 8);
         let (bytes, complete) = capture.finish_complete(Duration::from_secs(1), 8);
         assert!(bytes.is_empty());
         assert!(!complete);
+    }
+
+    /// A reader that gets no processor time for longer than the grace still delivers all the
+    /// child wrote, also while a descendant keeps the pipe open; a quiet pipe is not waited for.
+    #[test]
+    fn a_reader_that_falls_behind_does_not_cut_the_output() {
+        struct Late(std::process::ChildStdout, Duration);
+        impl Read for Late {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(std::mem::take(&mut self.1));
+                self.0.read(&mut buf[..1]) // slowly, in many steps
+            }
+        }
+        impl AsFd for Late {
+            fn as_fd(&self) -> BorrowedFd<'_> {
+                self.0.as_fd()
+            }
+        }
+        for (late, within) in [(700, 1900), (0, 600)] {
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", "sleep 5 & echo first; echo last"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let out = Late(child.stdout.take().unwrap(), Duration::from_millis(late));
+            let o = Capture::spawn(Some(out), 64);
+            let e = Capture::spawn(child.stderr.take(), 64);
+            child.wait().unwrap();
+            let begun = Instant::now();
+            let (out, _) = collect(o, e);
+            assert_eq!(String::from_utf8_lossy(&out), "first\nlast\n", "{late}");
+            assert!(begun.elapsed() < Duration::from_millis(within), "{late}");
+        }
     }
 
     #[test]
@@ -633,11 +744,12 @@ mod bound_tests {
         let (dropped_tx, dropped_rx) = sync_channel(1);
         let (release_tx, release_rx) = sync_channel(1);
         let release = ReleaseOnDrop(release_tx);
-        let capture = Capture::spawn(
+        let capture = Capture::start(
             Some(PausedAfterEof {
                 dropped: dropped_tx,
                 release: release_rx,
             }),
+            None,
             8,
         );
         assert!(dropped_rx.recv_timeout(Duration::from_secs(1)).is_ok());

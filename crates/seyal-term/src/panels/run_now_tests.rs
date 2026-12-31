@@ -113,6 +113,7 @@ fn last_reply_hides_when_reply_shows_an_older_turn() {
         reply_text: Some("old words".into()),
         reply_turns: vec![turn(1), turn(2), turn(3)],
         reply_selected_turn: Some(2),
+        reply_generation: Some(2),
         reply_follow_latest: false,
         ..base()
     };
@@ -124,10 +125,18 @@ fn last_reply_hides_when_reply_shows_an_older_turn() {
     };
     assert!(!has(&run));
     run.reply_selected_turn = Some(3);
+    run.reply_generation = Some(3);
     assert!(has(&run), "the newest turn is the last reply");
     run.reply_selected_turn = Some(1);
+    run.reply_generation = Some(1);
     run.reply_follow_latest = true;
-    assert!(has(&run));
+    assert!(
+        !has(&run),
+        "following the latest turn does not refresh the cached payload"
+    );
+    run.reply_generation = Some(3);
+    run.reply_refresh_pending = true;
+    assert!(!has(&run), "an outstanding refresh invalidates the preview");
 }
 
 #[test]
@@ -135,6 +144,7 @@ fn last_reply_hides_after_another_turn_finished_while_reply_was_closed() {
     use crate::app::panels::ReplyTurn;
     let mut run = RunEvidence {
         reply_text: Some("first answer".into()),
+        reply_generation: Some(1),
         reply_turns: vec![ReplyTurn {
             generation: 1,
             ..Default::default()
@@ -160,6 +170,7 @@ fn last_reply_hides_after_another_turn_finished_while_reply_was_closed() {
     // Reopening Reply loads turn 2 and records it.
     run.reply_text = Some("second answer".into());
     run.reply_text_turns = Some(2);
+    run.reply_generation = Some(2);
     assert!(has(&run));
 }
 
@@ -243,7 +254,7 @@ fn rich_run_links_changes_reply_tasks_and_usage() {
     };
     let summary = now_summary(&run, NOW);
     let row = |label: &str| summary.rows.iter().find(|r| r.label == label).unwrap();
-    assert_eq!(row("Changed").value, "3 files in seyal-app");
+    assert_eq!(row("Changed").value, "3 files recorded across the run");
     assert_eq!(row("Changed").link, Some(RunView::Changes));
     assert_eq!(
         row("Last reply").value,
@@ -506,4 +517,25 @@ fn segments_disable_views_with_nothing_recorded_but_never_the_current_one() {
         run_segments(&run)[1].spoken(false),
         "Timeline, nothing recorded. Press T."
     );
+}
+
+#[test]
+fn git_candidates_and_non_reviewable_attention_make_no_claim_about_an_outcome() {
+    let run = RunEvidence {
+        worktrees_known: true,
+        worktrees: 2,
+        files_touched: Some(0),
+        attention: Some("waiting_for_input".into()),
+        path: "/synthetic/one-checkout".into(),
+        ..base()
+    };
+    let summary = now_summary(&run, NOW);
+    let changed = summary
+        .rows
+        .iter()
+        .find(|row| row.label == "Changed")
+        .unwrap();
+    assert_eq!(changed.value, "No file changes recorded");
+    assert!(summary.nothing_note.is_none());
+    assert!(summary.needs.unwrap().hint.is_none());
 }

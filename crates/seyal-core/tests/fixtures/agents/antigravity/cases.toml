@@ -1,0 +1,331 @@
+recorded_with = "agy 1.6.6"
+
+[[case]]
+state = "working"
+file = "1.6.6-working-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "working"
+file = "1.6.6-working-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "1.6.6-approval-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "1.6.6-approval-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "1.6.6-session-allow-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "1.6.6-persistent-allow-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "approval"
+file = "1.6.6-reject-selected-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "1.6.6-sign-in-80.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "1.6.6-sign-in-120.txt"
+origin = "no-account"
+
+[[case]]
+state = "input"
+file = "1.6.6-color-scheme-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "1.6.6-data-use-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "1.6.6-trust-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "1.6.6-question-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "input"
+file = "1.6.6-question-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "1.6.6-idle-80.txt"
+origin = "stub-model"
+
+[[case]]
+state = "idle"
+file = "1.6.6-idle-120.txt"
+origin = "stub-model"
+
+[[case]]
+state = "background"
+file = "account-background-80.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "idle"
+file = "1.6.6-plan.txt"
+origin = "stub-model"
+
+[[case]]
+state = "unknown"
+file = "1.6.6-version.txt"
+origin = "no-account"
+
+[[case]]
+state = "approval"
+file = "account-approval-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-80.txt"
+origin = "account"
+
+[[case]]
+state = "approval"
+file = "account-approval-edit-48.txt"
+origin = "account"
+
+[[case]]
+state = "idle"
+file = "account-approval-create-80.txt"
+origin = "account"
+cursor = [17, 3]
+
+[[case]]
+state = "input"
+file = "account-input-question-80.txt"
+origin = "account"
+
+[[case]]
+state = "input"
+file = "account-input-trust-80.txt"
+origin = "account"
+
+[[case]]
+state = "working"
+file = "account-working-80.txt"
+origin = "account"
+
+[[case]]
+state = "idle"
+file = "account-idle-80.txt"
+origin = "account"
+cursor = [17, 3]
+
+[[case]]
+state = "unknown"
+file = "account-draft-80.txt"
+origin = "account"
+cursor = [19, 20]
+
+[[case]]
+state = "idle"
+file = "account-after-deny-80.txt"
+origin = "account"
+cursor = [19, 3]
+
+[[case]]
+state = "idle"
+file = "account-resume-80.txt"
+origin = "account"
+cursor = [22, 3]
+
+[[case]]
+state = "approval"
+file = "antigravity-approval-create-ask.txt"
+origin = "account"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+
+[[case]]
+state = "approval"
+file = "antigravity-approval-edit-short.txt"
+origin = "account"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+
+[[case]]
+state = "approval"
+file = "antigravity-approval-edit-reject-selected.txt"
+origin = "account"
+answer = { approve = [], deny = [] }
+
+
+[[case]]
+state = "approval"
+file = "antigravity-approval-read.txt"
+origin = "account"
+answer = { approve = ["Enter"], deny = ["Escape"] }
+
+
+[[case]]
+state = "working"
+file = "1.6.6-pre-invocation.json"
+origin = "stub-model"
+event = "PreInvocation"
+
+
+[[case]]
+state = "done"
+file = "1.6.6-stop-success.json"
+origin = "stub-model"
+event = "Stop"
+
+
+[[case]]
+state = "failed"
+file = "1.6.6-stop-failed.json"
+origin = "stub-model"
+event = "Stop"
+
+
+[[case]]
+state = "background"
+file = "account-hook-stop-background.json"
+origin = "account"
+event = "Stop"
+
+
+[[case]]
+state = "failed"
+file = "executor-failure-80.cells.json"
+origin = "account"
+styled = true
+
+[actions.access]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.acp]
+status = "tested"
+evidence = "acp-permission-turn.json"
+replay = "recorded_acp_permission_turns_replay_through_seyal"
+origin = "stub-model"
+
+[actions.answer]
+status = "tested"
+evidence = "1.6.6-approval-80.txt"
+replay = "recorded_approval_choices_write_exact_pty_bytes"
+origin = "stub-model"
+
+[actions.handover]
+status = "tested"
+evidence = "1.6.6-handover.json"
+replay = "recorded_idle_composers_take_the_handover_over_the_pty"
+origin = "stub-model"
+
+[actions.hooks]
+status = "tested"
+evidence = "1.6.6-pre-invocation.json"
+replay = "recorded_hook_payloads_reach_agent_state_through_seyalctl"
+origin = "stub-model"
+
+[actions.mail]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.mcp]
+status = "tested"
+evidence = "1.6.6-mcp.txt"
+replay = "recorded_mcp_listings_drive_registration_and_removal"
+origin = "stub-model"
+
+[actions.reply]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.result]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.resume]
+status = "tested"
+evidence = "account-resume-80.txt"
+replay = "recorded_native_resume_reopens_history_in_a_new_pane"
+origin = "account"
+
+[actions.start]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.transcript]
+status = "tested"
+evidence = "account-transcript-reply.jsonl"
+replay = "recorded_provider_transcripts_are_read_through_the_bundled_profiles"
+origin = "account"
+
+[actions.wait]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[actions.worktree]
+status = "stand-in"
+evidence = "agent_every_kind::start_wait_mail_worktree_and_access_work_for_every_kind"
+
+[[case]]
+state = "background"
+file = "1.6.6-background-two-80.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "background"
+file = "1.6.6-background-two-48.cells.json"
+origin = "stub-model"
+styled = true
+
+[[case]]
+state = "working"
+file = "spinner-loading.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "working"
+file = "spinner-command.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "working"
+file = "spinner-model.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "idle"
+file = "spinner-ended.cells.json"
+origin = "account"
+styled = true
+
+[[case]]
+state = "idle"
+file = "1.6.6-scene-idle-80.cells.json"
+origin = "account"
+styled = true

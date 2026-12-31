@@ -49,6 +49,9 @@ mod orch;
 pub(crate) mod places;
 pub mod profile;
 mod profile_store;
+pub(crate) mod review;
+mod review_anchor;
+mod review_send;
 pub(crate) mod runs;
 pub(crate) mod ship;
 pub(crate) mod spawn;
@@ -158,6 +161,10 @@ pub(crate) const NAMES: &[&str] = &[
     "review.comment",
     "review.list",
     "review.send",
+    "review.edit",
+    "review.resolve",
+    "review.fixed",
+    "review.delete",
     "ship.preview",
     "ship.commit",
     "ship.push",
@@ -386,16 +393,7 @@ impl Runtime {
 
     /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
     pub(crate) fn x_per<T>(&self, name: &str, session: &str, f: impl FnOnce(&mut Per) -> T) -> T {
-        crate::lockrank::before_unranked("ext.inner", crate::lockrank::rank::PACK_LEAF);
-        let mut g = self.ext.inner.locked();
-        let p = g
-            .per
-            .entry(name.to_string())
-            .or_insert_with(|| Per::new(session));
-        if p.session != session {
-            *p = Per::new(session);
-        }
-        f(p)
+        self.x_per_with_manifest(name, session, |per, _| f(per))
     }
 
     /// Like [`Self::x_per`] for a caller that looked the session up earlier: does nothing when
@@ -470,7 +468,7 @@ impl Runtime {
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         self.check_agent_session(name, &agent.session, Some(sid))?;
         evidence.check_agent(agent)?;
-        if st == "idle" && !session.matches_screen(evidence.screen_generation, false) {
+        if st == "idle" && !evidence.matches_screen(self, &session, &agent.kind, false) {
             return Err(err(
                 "screen_changed",
                 "terminal changed during state sampling",
@@ -932,13 +930,14 @@ impl Runtime {
     }
 
     fn ext_start_made(self: &Arc<Self>, p: Value) -> CallResult {
-        self.ext_start_made_with_run(p, None)
+        self.ext_start_made_with_run(p, None, None)
     }
 
     pub(crate) fn ext_start_made_with_run(
         self: &Arc<Self>,
         p: Value,
         stable_identity: Option<&runs::Identity>,
+        takeover_session: Option<&str>,
     ) -> CallResult {
         let prompt = p["prompt"].as_str().map(String::from);
         let name = p["agent_name"]
@@ -978,6 +977,7 @@ impl Runtime {
         }) {
             Ok(mut launch) => {
                 launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
+                self.add_private_server_flag(active_profile.kind(&kind_name), &mut launch);
                 Some(launch)
             }
             Err(e) if resume.is_none() && e.code == "invalid_params" && explicit.is_none() => None,
@@ -1040,7 +1040,7 @@ impl Runtime {
             .flatten();
         let r = {
             let _g = EnvGuard::set(self, run_id.clone(), env);
-            self.start_agent_pty(p.clone(), launch)
+            self.start_agent_pty(p.clone(), launch, takeover_session)
         };
         let mut r = r?;
         let sid = r["session"].as_str().unwrap_or("").to_string();
@@ -1292,6 +1292,18 @@ impl Runtime {
     }
 }
 
+/// What a check of the tree at `wt` is bound to: its commit and content, or, where the content is
+/// more than a fingerprint reads, its commit and which paths show as changed.
+pub(crate) fn tree_mark(wt: &std::path::Path) -> Option<String> {
+    if let Ok((_, content)) = crate::gitsafe::tree_state(&wt.display().to_string()) {
+        return Some(content);
+    }
+    git_out(wt, &["status", "--porcelain"])
+        .ok()
+        .zip(git_out(wt, &["rev-parse", "HEAD"]).ok())
+        .map(|(s, h)| sha_hex(&[&h, &s]))
+}
+
 /// What a blocked agent is asking, for whoever must decide: the last lines of its screen
 /// (masked, bounded) and how to answer. It is never answered for the person.
 pub(crate) fn blocked_prompt(screen: &str, rule: Option<&str>) -> Value {
@@ -1405,6 +1417,24 @@ fn git_out_as(
     } else {
         args.to_vec()
     };
+    git_out_raw(dir, args, profile)
+        .map(|out| String::from_utf8_lossy(&out).trim_end().to_string())
+        .map_err(|e| e.message)
+}
+
+/// Publish output with NUL-delimited paths intact, including paths outside UTF-8.
+fn git_out_publish_bytes(
+    dir: &std::path::Path,
+    args: &[&std::ffi::OsStr],
+) -> Result<Vec<u8>, ErrorBody> {
+    git_out_raw(dir, args, crate::gitsafe::Profile::Publish)
+}
+
+fn git_out_raw(
+    dir: &std::path::Path,
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    profile: crate::gitsafe::Profile,
+) -> Result<Vec<u8>, ErrorBody> {
     let mut c = crate::gitsafe::command(dir, profile);
     c.args(args);
     // A publish step may reach a network (a push, hooks): it gets the longer deadline.
@@ -1414,27 +1444,25 @@ fn git_out_as(
         crate::childenv::NETWORK_TIMEOUT
     };
     let o = crate::childenv::run_output(c, limit, crate::childenv::OUTPUT_CAP)
-        .map_err(|e| format!("git: {e}"))?;
+        .map_err(|e| err("git_failed", format!("git: {e}")))?;
     if o.timed_out {
-        return Err(format!(
-            "git did not finish within {} s and was stopped",
-            limit.as_secs()
-        ));
+        return Err(crate::childenv::timeout_error("git", limit));
     }
     if o.success() && !o.complete {
-        return Err(
-            "git completed but its output was incomplete; reconcile before retrying".into(),
-        );
+        return Err(err(
+            "outcome_uncertain",
+            "git completed but its output was incomplete; reconcile before retrying",
+        ));
     }
     if o.success() {
-        Ok(String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+        Ok(o.stdout)
     } else {
         let mut m = String::from_utf8_lossy(&o.stderr).trim().to_string();
         if m.is_empty() {
             m = String::from_utf8_lossy(&o.stdout).trim().to_string();
         }
         // Child text can carry escapes and a remote's credentials: never shown raw (BIN-01).
-        Err(sanitize(&m, 2000, true))
+        Err(err("git_failed", sanitize(&m, 2000, true)))
     }
 }
 

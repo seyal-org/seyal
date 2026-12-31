@@ -3,20 +3,23 @@
 //! `diff.view`, `files.list`, `session.insert_path`); the panels hold no behaviour of their own.
 
 use super::palette_rows;
+use super::reread::what;
 use super::{
     App, Overlay, UserEvent,
     accessibility::NavigationTarget,
     appearance, chrome, links, panels,
     panels::{
         ActItem, NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH,
-        RightHit, RightMode, RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible,
-        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, panel_layout, parent_of,
-        parse_activity, parse_changes, parse_entries, plan, right_hit, right_layout, sidebar_hit,
+        RightHit, RightLayout, RightMode, RightPref, SidebarHit, TreeDepth, act_hit,
+        act_keep_visible, goto_actions, join_path, keep_visible, navigator_rows, pane_rows,
+        panel_layout, parent_of, parse_activity, parse_changes, plan, right_hit, right_layout,
+        sidebar_hit,
     },
     scene::contains,
     workspaces,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
@@ -42,6 +45,19 @@ const REFRESH_IDLE: Duration = Duration::from_secs(60);
 /// Points one stored sidebar width step takes; Core's settings presentation carries the same
 /// number for display (a test in the settings window keeps them equal).
 pub(crate) const SIDEBAR_CELL_WIDTH: f32 = 174.0 / 28.0;
+/// The settings the panels are laid out from.
+pub(super) const PANEL_KEYS: &[&str] = &[
+    "ui.sidebar",
+    "ui.tabs",
+    "ui.sidebar_mode",
+    "ui.sidebar_width",
+    "ui.sidebar_padding",
+    "ui.sidebar_spacing",
+    "ui.agents_height",
+    "ui.agents_collapsed",
+    "ui.right_panel_width",
+    "ui.right_panel",
+];
 #[path = "panel_ctl/dimensions.rs"]
 mod dimensions;
 
@@ -59,6 +75,8 @@ pub(super) struct SidebarDrag {
 
 #[path = "panel_ctl/agent_changes.rs"]
 mod agent_changes;
+#[path = "panel_ctl/files_load.rs"]
+mod files_load;
 #[path = "panel_ctl/outcomes.rs"]
 mod outcomes;
 #[path = "panel_ctl/run_io.rs"]
@@ -70,8 +88,12 @@ mod run_tasks;
 #[path = "panel_ctl/run_updates.rs"]
 mod run_updates;
 pub(super) use run_io::{RunIoOperation, RunIoReply, RunIoTicket};
+#[path = "panel_ctl/changes_split.rs"]
+mod changes_split;
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
+#[path = "panel_ctl/review.rs"]
+pub(in crate::app) mod review;
 #[path = "panel_ctl/right_resize.rs"]
 mod right_resize;
 #[path = "panel_ctl/sidebar_menu.rs"]
@@ -263,17 +285,23 @@ impl App {
         self.sync();
     }
 
-    /// Reads `ui.sidebar` and `ui.right_panel`; true when what is shown changed.
+    /// Reads `ui.sidebar` and `ui.right_panel`; true when what is shown changed. Nothing changes
+    /// unless every one of them answered.
     pub(super) fn read_panel_settings(&mut self) -> bool {
-        let before = self.panel_plan();
-        let setting = |app: &Self, key: &str| {
-            app.call("settings.get", json!({"key":key}))["value"]
-                .as_str()
-                .unwrap_or("")
-                .to_owned()
+        let Some(values) = self.read_values(PANEL_KEYS) else {
+            self.reread_failed(what::PANELS);
+            return false;
         };
-        let sidebar = setting(self, "ui.sidebar");
-        let titlebar = setting(self, "ui.tabs") == "titlebar";
+        self.reread_answered(what::PANELS);
+        self.apply_panel_settings(&values)
+    }
+
+    pub(super) fn apply_panel_settings(&mut self, values: &HashMap<&'static str, Value>) -> bool {
+        let before = self.panel_plan();
+        let value = |key: &str| values.get(key).unwrap_or(&Value::Null);
+        let setting = |key: &str| value(key).as_str().unwrap_or("").to_owned();
+        let sidebar = setting("ui.sidebar");
+        let titlebar = setting("ui.tabs") == "titlebar";
         if titlebar && !self.panels.tabs_titlebar {
             self.tray_at = Some(Instant::now());
         }
@@ -289,35 +317,23 @@ impl App {
         let old_rail = self.panels.rail;
         self.panels.rail = sidebar == "collapsed";
         let old_depth = self.panels.tree_depth;
-        self.panels.tree_depth = TreeDepth::parse(&setting(self, "ui.sidebar_mode"));
-        let number = |app: &Self, key: &str, default: f32| {
-            app.call("settings.get", json!({"key":key}))["value"]
-                .as_f64()
-                .map_or(default, |n| n as f32)
-        };
-        let cells = number(self, "ui.sidebar_width", SIDEBAR_DEFAULT_CELLS);
+        self.panels.tree_depth = TreeDepth::parse(&setting("ui.sidebar_mode"));
+        let number = |key: &str, default: f32| value(key).as_f64().map_or(default, |n| n as f32);
+        let cells = number("ui.sidebar_width", SIDEBAR_DEFAULT_CELLS);
         self.panels.sidebar_width = sidebar_width(cells);
         self.panels.sidebar_metrics = super::panels::SidebarMetrics {
-            padding: number(self, "ui.sidebar_padding", 14.0),
-            spacing: number(self, "ui.sidebar_spacing", 2.0),
+            padding: number("ui.sidebar_padding", 14.0),
+            spacing: number("ui.sidebar_spacing", 2.0),
             text: self.appearance.metrics.sidebar_title_size(),
             rail: self.panels.rail,
         };
         if self.panels.agents_drag.is_none() {
-            self.panels.agents_height =
-                number(self, "ui.agents_height", super::panels::AGENTS_DEFAULT);
-            self.panels.agents_collapsed = self
-                .call("settings.get", json!({"key":"ui.agents_collapsed"}))["value"]
-                .as_bool()
-                .unwrap_or(false);
+            self.panels.agents_height = number("ui.agents_height", super::panels::AGENTS_DEFAULT);
+            self.panels.agents_collapsed = value("ui.agents_collapsed").as_bool().unwrap_or(false);
         }
-        self.panels.right_width = number(
-            self,
-            "ui.right_panel_width",
-            right_resize::RIGHT_DEFAULT_WIDTH,
-        );
+        self.panels.right_width = number("ui.right_panel_width", right_resize::RIGHT_DEFAULT_WIDTH);
         let was_pref = self.panels.pref;
-        self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
+        self.panels.pref = RightPref::parse(&setting("ui.right_panel"));
         if self.panels.pref != was_pref && self.panels.pref != RightPref::Hidden {
             self.panels.right_first = true;
         }
@@ -548,7 +564,6 @@ impl App {
             let mut rows = pane_rows(&state);
             self.retile(&mut rows);
             let mut activity = parse_activity(&state);
-            activity.track_icon_changes(&self.panels.activity, Instant::now());
             activity.runs.clone_from(&self.panels.activity.runs);
             activity
                 .runs_cursor
@@ -646,7 +661,7 @@ impl App {
                 self.force_dirty = true;
             }
         } else if self.panels.loading.is_none() {
-            let every = if self.panels.right_shown() {
+            let every = if self.panels.right_shown() || self.review_view_up() {
                 REFRESH_SHOWN
             } else {
                 REFRESH_HIDDEN
@@ -847,7 +862,7 @@ impl App {
         }
     }
 
-    fn request_changes(&mut self, repo: String) {
+    pub(super) fn request_changes(&mut self, repo: String) {
         if self.panels.changes.repo != repo {
             // The panel belongs to the selected worktree. Clear the previous checkout as soon
             // as the selection changes; the new repository name and its files land together.
@@ -857,7 +872,8 @@ impl App {
             self.force_dirty = true;
         }
         self.panels.loading = Some(repo.clone());
-        self.request_changes_with(repo.clone(), json!({"path":repo}));
+        let params = self.changes_params(&repo);
+        self.request_changes_with(repo, params);
     }
 
     /// Asks Core for changes (`params`); the answer comes back under `repo`.
@@ -898,105 +914,75 @@ impl App {
         if current != Some(repo.as_str()) {
             return;
         }
+        self.show_reading(&repo, &value);
+    }
+
+    /// A reading of the checkout on screen: the comments follow it, then the list and the diff.
+    pub(in crate::app) fn show_reading(&mut self, repo: &str, value: &Value) {
+        let reading = parse_changes(repo, value);
+        // A read that fails in passing changes nothing under what is being written.
+        if reading.error.is_some()
+            && self.composer_owns()
+            && reading.repo == self.panels.changes.repo
+        {
+            return;
+        }
+        self.review_reading(repo, value);
+        self.take_changes(reading);
+    }
+
+    /// Shows a new reading, keeping the selected and the open file by path.
+    pub(in crate::app) fn take_changes(&mut self, changes: super::panels::Changes) {
         let before = self.panel_plan();
+        let same = self.panels.changes.repo == changes.repo;
         let kept = self.panels.selected_file().map(|f| f.path.clone());
-        let changes = parse_changes(&repo, &value);
         if changes == self.panels.changes {
             return;
         }
-        self.panels.selected = kept
-            .and_then(|path| changes.files.iter().position(|f| f.path == path))
-            .unwrap_or(0);
+        // The file on screen stays the one on screen when others arrive beside it, and comes
+        // back after a reading that failed in passing.
+        let open = self.panels.file_open || self.panels.shown_file().is_some();
+        if changes.error.is_some()
+            && same
+            && let Some(path) = &kept
+        {
+            self.panels.lost_file = Some((path.clone(), open, self.panels.diff_first));
+        }
+        let lost = (same && changes.error.is_none())
+            .then(|| self.panels.lost_file.take())
+            .flatten();
+        let (kept, open) = match &lost {
+            Some((path, open, _)) => (Some(path.clone()), *open),
+            None => (kept, open),
+        };
+        // The box being written in holds its file on screen.
+        let written = self
+            .panels
+            .review
+            .composer
+            .as_ref()
+            .filter(|c| c.open && c.focused && c.repo == changes.repo)
+            .map(|c| c.place.file().to_owned());
+        let held = written.filter(|path| changes.files.iter().any(|f| f.path == *path));
+        let writing = held.is_some();
+        let kept = held.or(kept);
+        let found = kept.and_then(|path| changes.files.iter().position(|f| f.path == path));
+        // The open file went away: back to the list.
+        self.panels.file_open = same && found.is_some() && (open || writing);
+        self.panels.selected = found.unwrap_or(0);
         if self.panels.changes.diff != changes.diff {
             self.force_dirty = true;
         }
         self.panels.changes = changes;
+        if let Some((_, _, at)) = lost
+            && found.is_some()
+        {
+            self.panels.diff_first = at;
+        }
         self.clamp_panel_scroll();
         self.panels_resized(before);
-    }
-
-    fn load_files(&mut self, dir: String) {
-        self.load_files_with_root(dir, None);
-    }
-
-    fn load_files_with_root(&mut self, dir: String, allowed: Option<String>) {
-        let roots = self
-            .panels
-            .focused_row()
-            .into_iter()
-            .flat_map(|row| [row.cwd.as_ref(), row.repo.as_ref()])
-            .flatten()
-            .chain(allowed.as_ref())
-            .map(|path| json!(path))
-            .collect();
-        let files = &mut self.panels.files;
-        files.dir = dir.clone();
-        files.selected = 0;
-        files.first = 0;
-        files.entries.clear();
-        files.error = None;
-        files.denied = false;
-        self.force_dirty = true;
-        self.panels.files_requested = Some((dir, roots));
-        self.start_files_load();
-    }
-
-    fn start_files_load(&mut self) {
-        if self.panels.files_loading {
-            return;
-        }
-        let Some((dir, to_add)) = self.panels.files_requested.take() else {
-            return;
-        };
-        let request = move |call: &mut dyn FnMut(&str, Value) -> super::backend::CallResult| {
-            // Preserve the focused pane's default access before listing the requested directory.
-            if !to_add.is_empty() {
-                let mut roots = call("files.roots", json!({}))?["roots"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                let count = roots.len();
-                for path in to_add {
-                    if !roots.contains(&path) {
-                        roots.push(path);
-                    }
-                }
-                if roots.len() != count {
-                    call("files.roots", json!({"set":roots}))?;
-                }
-            }
-            call("files.list", json!({"path":dir}))
-        };
-        self.panels.files_loading = true;
-        let requested_dir = self.panels.files.dir.clone();
-        if let Some(proxy) = self.proxy.clone() {
-            let rt = self.rt.clone();
-            std::thread::spawn(move || {
-                let result = request(&mut |method, params| rt.call_background(method, params));
-                let _ = proxy.send_event(UserEvent::FilesReady(requested_dir, result));
-            });
-        } else {
-            let result = request(&mut |method, params| self.rt.call(method, params));
-            self.finish_files(requested_dir, result);
-        }
-    }
-
-    pub(super) fn finish_files(&mut self, dir: String, result: super::backend::CallResult) {
-        self.panels.files_loading = false;
-        if self.panels.files_requested.is_some() {
-            self.start_files_load();
-            return;
-        }
-        let files = &mut self.panels.files;
-        if files.dir != dir {
-            return;
-        }
-        match result {
-            Ok(value) => files.entries = parse_entries(&value),
-            Err(e) if e.code == "denied" => files.denied = true,
-            Err(e) => files.error = Some(super::panels::plain(&e.message, 120)),
-        }
-        self.force_dirty = true;
+        self.composer_reanchor();
+        self.composer_check_shown();
     }
 
     fn clamp_panel_scroll(&mut self) {
@@ -1008,17 +994,21 @@ impl App {
         let rows = layout.list_rows();
         let p = &mut self.panels;
         p.selected = p.selected.min(p.changes_rows().saturating_sub(1));
-        p.first = keep_visible(p.first, p.selected, rows, p.changes_rows());
-        p.act_sel = p.act_sel.min(p.act_rows().len().saturating_sub(1));
+        if !p.split_changes() {
+            p.first = keep_visible(p.first, p.selected, rows, p.changes_rows());
+        } else if p.shown_file().is_none() {
+            // An open file leaves the list where it was.
+            let items = panels::changes_items(&p.changes.files);
+            p.first = panels::changes_keep_file(&items, p.first, p.selected, layout.list[3]);
+        }
+        p.act_sel = p.act_sel.min(p.act_row_count().saturating_sub(1));
         // A refresh bounds the wheel offset. Only keyboard navigation follows the selection.
-        p.act_first = p.act_first.min(p.act_items().len().saturating_sub(1));
+        p.act_first = p.act_first.min(p.act_item_count().saturating_sub(1));
         let f = &mut p.files;
         f.selected = f.selected.min(f.row_count().saturating_sub(1));
         f.first = keep_visible(f.first, f.selected, rows, f.row_count());
-        let lines = p.selected_file().map_or(0, |file| {
-            super::panels::diff_lines(&p.changes.diff, &file.path).len()
-        });
-        p.diff_first = p.diff_first.min(lines.saturating_sub(layout.diff_rows()));
+        let (area, _, strip) = p.panel_rows(&layout);
+        p.diff_first = strip.first(p.diff_first, area[3]);
     }
 
     /// When the panels should look again, if they should.
@@ -1031,7 +1021,7 @@ impl App {
         {
             return None;
         }
-        let every = if showing || self.panels.right_shown() {
+        let every = if showing || self.panels.right_shown() || self.review_view_up() {
             REFRESH_SHOWN
         } else {
             REFRESH_HIDDEN
@@ -1092,10 +1082,49 @@ impl App {
     }
 
     pub(super) fn activate_accessible_activity(&mut self, node: accesskit::NodeId) -> bool {
-        if self.panels.mode != RightMode::Activity
-            || self.panels.run_evidence.is_some()
-            || self.geometry().right_panel.is_none()
+        if self.geometry().right_panel.is_none() {
+            return false;
+        }
+        if node == super::accessibility::A11Y_RUN_BACK
+            && self.panels.run_evidence.is_some()
+            && self.close_agent_changes()
         {
+            self.sync();
+            return true;
+        }
+        if let Some(run) = self.panels.run_evidence.as_ref() {
+            use panels::RunControl;
+            let Some(action) = self.accessibility_ids.run_target(node, run) else {
+                return false;
+            };
+            let activated = match action {
+                RunControl::Segment(index) => self.click_run_segment(index),
+                RunControl::Needs => self.open_run_attention(),
+                RunControl::View(_) | RunControl::Details if run.view == panels::RunView::Now => {
+                    let summary = panels::run_now::now_summary(run, 0);
+                    summary
+                        .rows
+                        .iter()
+                        .position(|row| match action {
+                            RunControl::Details => row.kind == panels::run_now::NowRowKind::Toggle,
+                            RunControl::View(view) => row.link == Some(view),
+                            _ => false,
+                        })
+                        .is_some_and(|index| {
+                            self.panels.selected = index;
+                            self.activate_now_row(index)
+                        })
+                }
+                _ => false,
+            };
+            if activated {
+                self.clamp_panel_scroll();
+                self.force_dirty = true;
+                self.sync();
+            }
+            return activated;
+        }
+        if self.panels.mode != RightMode::Activity {
             return false;
         }
         let Some(place) = self.accessibility_ids.activity_target(node).cloned() else {
@@ -1106,10 +1135,6 @@ impl App {
     }
 
     pub(super) fn activate_accessible_navigation(&mut self, target: NavigationTarget) {
-        if target == NavigationTarget::ViewActivity {
-            self.set_panel("activity", true, true);
-            return;
-        }
         if let NavigationTarget::Agent(key) = &target {
             let item = self
                 .panels
@@ -1263,7 +1288,7 @@ impl App {
     }
 
     /// Opens the selected changed file's diff in a new pane that pages it.
-    fn open_selected_diff(&mut self) {
+    pub(super) fn open_selected_diff(&mut self) {
         if self
             .panels
             .run_evidence
@@ -1275,6 +1300,10 @@ impl App {
         let Some(file) = self.panels.selected_file().map(|f| f.path.clone()) else {
             return;
         };
+        if !self.panels.changes.usable(&file) {
+            self.review_status(super::panels::READ_ONLY);
+            return;
+        }
         let repo = self.panels.changes.repo.clone();
         if self.proxy.is_some() {
             self.launch_action("diff.view".into(), json!({"path":repo,"file":file}));
@@ -1355,6 +1384,7 @@ impl App {
             ));
         }
         out.extend(self.transfer_rows());
+        out.extend(self.review_palette_rows());
         out.push(palette_rows::settings_row());
         out.push(palette_rows::shortcuts_row());
         out.push(palette_rows::local_row(

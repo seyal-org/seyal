@@ -1,0 +1,72 @@
+{
+  "action": "resume",
+  "outcome": "passed",
+  "recording": {
+    "action": "resume",
+    "outcome": "passed",
+    "seyal_commit": "<hex-1>",
+    "close": {
+      "outcome": "passed",
+      "detail": "Native pane closed and agent lookup became absent",
+      "response": {
+        "agent": "handoff-worker",
+        "detached_children": [],
+        "mode": "close",
+        "orphaned_tasks": {
+          "child_closed": [],
+          "parent_closed": []
+        },
+        "pane": "p20",
+        "persistence_debt": [],
+        "reason": "closed",
+        "run_id": "<native-id-7>",
+        "session": "s10"
+      },
+      "lookup_after": {
+        "error": "not_found: no agent handoff-worker",
+        "code": "not_found"
+      }
+    },
+    "resume": {
+      "outcome": "passed",
+      "detail": "Previous native session identity matched=True; previous assistant output visible=True",
+      "native_session_matches": "<native-id-10>",
+      "state_edges": [
+        {
+          "approval_pending": false,
+          "lifecycle_source": "observed",
+          "lifecycle_state": "unknown",
+          "observed_provider_session": null,
+          "pane": "p26",
+          "person_draft": false,
+          "report": null,
+          "session": "s13",
+          "source": "observed",
+          "state": "unknown",
+          "submission": null,
+          "submission_settled": false,
+          "wait": null
+        },
+        {
+          "approval_pending": false,
+          "detection": {
+            "inferred": true,
+            "rule": "composer-idle"
+          },
+          "lifecycle_source": "observed",
+          "lifecycle_state": "idle",
+          "observed_provider_session": null,
+          "pane": "p26",
+          "person_draft": false,
+          "report": null,
+          "session": "s13",
+          "source": "observed",
+          "state": "idle",
+          "submission": null,
+          "submission_settled": false,
+          "wait": null
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,23 @@
+ P-CMD
+
+
+
+ $ wc -l
+ "a-folder-with-a-deliberately-long-name/another-folder-long-enough-to-wrap/nes
+ ted-project-directory/price.py" && printf "local command marker\n"
+
+ 30
+ a-folder-with-a-deliberately-long-name/another-folder-long-enough-to-wrap/nest
+ ed-project-directory/price.py
+ local command marker
+
+ Took 0.0s
+
+
+ Local fixture turn complete.
+
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+~/work
+2.5%/128k (auto)                                                  evidence-model

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    agents::{attrib, dispatch, integ},
+    agents::{attrib, dispatch, integ, review},
     events::{notify, sched},
     persistence::restore,
     plugins::market,
@@ -28,7 +28,8 @@ use crate::{
 
 type Extra = serde_json::Map<String, Value>;
 
-/// Review's file (`more/review.json`): quality gates, trusted repositories, worktree repositories.
+/// Review's file (`more/review.json`): quality gates, trusted repositories, worktree repositories
+/// and review comments.
 #[derive(Serialize, Deserialize, Default)]
 pub(crate) struct ReviewData {
     #[serde(default)]
@@ -38,8 +39,31 @@ pub(crate) struct ReviewData {
     /// Repositories where a worktree was created, newest first.
     #[serde(default)]
     pub worktree_repos: Vec<String>,
+    /// Review line comments, at most 256.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_comments: Vec<review::Stored>,
+    /// The last comment id given out, so none is used again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_next_id: Option<u64>,
+    /// The checkouts that may keep a snapshot of their last review send, at most 256.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent_roots: Vec<SentRoot>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// Where the snapshot of one checkout's last review send is kept, so that it can be removed when
+/// the checkout is gone.
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub(crate) struct SentRoot {
+    #[serde(default)]
+    pub root: String,
+    /// The repository that holds the ref: the git common directory.
+    #[serde(default)]
+    pub common: String,
+    /// The commit that stands for the last send; empty once it no longer does.
+    #[serde(default)]
+    pub commit: String,
 }
 
 /// Automation's file (`more/automation.json`): schedules, subscriptions and saved tools.
@@ -131,7 +155,14 @@ struct LegacyData {
 const REVIEW: Spec = Spec {
     name: "review",
     file: "review.json",
-    local: &[&["attrib"], &["gittrust"], &["worktree_repos"]],
+    local: &[
+        &["attrib"],
+        &["gittrust"],
+        &["worktree_repos"],
+        &["review_comments"],
+        &["review_next_id"],
+        &["sent_roots"],
+    ],
 };
 const REMOTE: Spec = Spec {
     name: "remote",
@@ -183,6 +214,9 @@ fn split(
             attrib: l.attrib,
             gittrust: l.gittrust,
             worktree_repos: l.worktree_repos,
+            review_comments: Vec::new(),
+            review_next_id: None,
+            sent_roots: Vec::new(),
             extra: Extra::new(),
         },
         RemoteData {

@@ -280,7 +280,21 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
-                        && self.overlay == Overlay::None =>
+                        && (self.overlay == Overlay::None
+                            || (self.panel_unobstructed()
+                                && (request.target_node == accessibility::A11Y_RUN_BACK
+                                    || self
+                                        .accessibility_ids
+                                        .run_control(request.target_node)
+                                        .is_some()
+                                    || crate::app::panels::changes_node(
+                                        request.target_node.0,
+                                    )
+                                    .is_some()
+                                    || crate::app::panels::review_node(
+                                        request.target_node.0,
+                                    )
+                                    .is_some()))) =>
                 {
                     if request.target_node == accessibility::A11Y_NEW_TAB
                         && self.geometry().left_panel.is_some()
@@ -292,6 +306,10 @@ impl ApplicationHandler<UserEvent> for App {
                         .navigation_target(request.target_node)
                     {
                         self.activate_accessible_navigation(target);
+                    } else if self.changes_accessible_click(request.target_node.0)
+                        || self.review_accessible_click(request.target_node.0)
+                    {
+                        // Changed files and review actions, by their own id ranges.
                     } else if self.activate_accessible_activity(request.target_node) {
                         // Activity rows own their stable targets independently of the sidebar.
                     } else if let Some(id) = self
@@ -384,6 +402,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ServiceStopped => el.exit(),
             UserEvent::PanelChanges(ticket, repo, value) => {
                 self.apply_changes_response(ticket, repo, value);
+                self.sync();
+            }
+            UserEvent::Review(reply) => {
+                self.review_finished(reply);
                 self.sync();
             }
             UserEvent::InputError(epoch, message) => {
@@ -613,6 +635,11 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
+                self.panels.review.preedit = if self.composer_focused() {
+                    text.clone()
+                } else {
+                    String::new()
+                };
                 self.preedit = text;
                 self.force_dirty = true;
                 self.sync();
@@ -653,7 +680,8 @@ impl ApplicationHandler<UserEvent> for App {
                     && self.resize_drag.is_none()
                     && self.float_drag.is_none()
                     && self.sidebar_drag.is_none()
-                    && self.right_drag.is_none() =>
+                    && self.right_drag.is_none()
+                    && self.panels.review.drag.is_none() =>
             {
                 self.move_pointer((-1.0, -1.0));
             }
@@ -687,29 +715,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
                 self.sync();
             }
-            WindowEvent::Focused(focused) => {
-                self.window_focused = focused;
-                self.force_dirty |= !self.panels.activity.agents.is_empty();
-                self.hints_modifiers_changed();
-                if focused {
-                    // X11 leaves the urgency hint set until the client clears it.
-                    if let Some(window) = &self.window {
-                        window.request_user_attention(None);
-                    }
-                    self.panels.seen_pane = None;
-                    self.mark_focused_seen();
-                    self.take_over_sizing();
-                } else {
-                    self.end_sidebar_drag(false);
-                    self.end_right_drag(false);
-                }
-                self.publish_window_state();
-                self.cursor_visible = true;
-                self.last_cursor_blink = Instant::now();
-                if let Some(w) = &self.window {
-                    w.request_redraw();
-                }
-            }
+            WindowEvent::Focused(focused) => self.window_focus_changed(focused),
             _ => {}
         }
     }
@@ -717,13 +723,6 @@ impl ApplicationHandler<UserEvent> for App {
         if self.close_window {
             el.exit();
             return;
-        }
-        if self
-            .agent_icon_wake
-            .is_some_and(|end| end <= Instant::now())
-        {
-            self.agent_icon_wake = None;
-            self.force_dirty = true;
         }
         if self
             .pending_key_sequence
@@ -804,7 +803,9 @@ impl ApplicationHandler<UserEvent> for App {
         self.open_attention_if_allowed();
         self.toast_tick(Instant::now());
         let hints_due = self.hints_tick(Instant::now());
+        let reread_due = self.reread_tick(Instant::now());
         self.settings_poll();
+        let drag_due = self.review_drag_tick(Instant::now());
         let active = self.active_transition();
         let settings_frame = self.settings_frame_due();
         if settings_frame {
@@ -919,12 +920,13 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = hints_due.map_or(next, |due| next.min(due));
+            let next = reread_due.map_or(next, |due| next.min(due.max(now)));
             let next = self.cx_tick(now).map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self
                 .needs_pulse_tick(now)
                 .map_or(next, |wake| next.min(wake));
-            let next = self.agent_icon_wake.map_or(next, |wake| next.min(wake));
+            let next = drag_due.map_or(next, |due| next.min(due));
             let next = self
                 .pending_key_sequence
                 .as_ref()
@@ -956,6 +958,36 @@ impl ApplicationHandler<UserEvent> for App {
                 .due()
                 .map_or(next, |due| next.min(due.max(now)));
             el.set_control_flow(ControlFlow::WaitUntil(next))
+        }
+    }
+}
+
+impl App {
+    /// The window gained or lost the keyboard.
+    pub(super) fn window_focus_changed(&mut self, focused: bool) {
+        self.window_focused = focused;
+        self.force_dirty |= !self.panels.activity.agents.is_empty();
+        self.hints_modifiers_changed();
+        if focused {
+            // X11 leaves the urgency hint set until the client clears it.
+            if let Some(window) = &self.window {
+                window.request_user_attention(None);
+            }
+            self.panels.seen_pane = None;
+            self.mark_focused_seen();
+            self.take_over_sizing();
+        } else {
+            self.end_sidebar_drag(false);
+            self.end_right_drag(false);
+            self.review_drag_cancel();
+            self.composer_release();
+            self.form_release();
+        }
+        self.publish_window_state();
+        self.cursor_visible = true;
+        self.last_cursor_blink = Instant::now();
+        if let Some(w) = &self.window {
+            w.request_redraw();
         }
     }
 }

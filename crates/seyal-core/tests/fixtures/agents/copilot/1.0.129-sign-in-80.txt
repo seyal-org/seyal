@@ -1,0 +1,24 @@
+  Current   Sessions   Issues   Pull requests   Gists
+
+╭────────────────────────────────────────────────────────────────────────────╮
+│                                                                            │
+│  ╭─╮╭─╮                             │  Getting started                     │
+│  ╰─╯╰─╯  Copilot v1.0.129 uses AI.  │  Use the tabs above to explore your… │
+│  █ ▘▝ █  Check for mistakes.        │  /model — Switch models across prov… │
+│   ▔▔▔▔                              │                                      │
+│                                                                            │
+╰────────────────────────────────────────────────────────────────────────────╯
+
+ ● MCP Servers reloaded: 0 servers connected
+
+
+
+
+
+
+Please use /login to sign in to use Copilot
+ <work>                         Run on: This computer ctrl+e change environment
+╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+┃
+╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ ← open sidebar · Interactive · Manual Approval · / commands · tab next tab

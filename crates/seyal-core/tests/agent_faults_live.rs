@@ -78,9 +78,13 @@ fn seyald(sock: &Path, args: &[&str]) -> (i32, String) {
 const STANDIN: &str = "printf 'ID=%s\\nPTOK=%s\\nTOK=%s\\nRPT=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL_PANE_TOKEN\" \"$SEYAL_AGENT_TOKEN\" \"$SEYAL_AGENT_REPORT\"; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
 
 fn screen(c: &mut Client, agent: &str) -> String {
-    c.call("agent.read", json!({"agent": agent, "redact": false}))
-        .map(|v| v["text"].as_str().unwrap_or("").to_string())
-        .unwrap_or_default()
+    // The fixture parses paths from the screen, including paths wrapped by the PTY width.
+    c.call(
+        "agent.read",
+        json!({"agent": agent, "redact": false, "unwrap": true}),
+    )
+    .map(|v| v["text"].as_str().unwrap_or("").to_string())
+    .unwrap_or_default()
 }
 
 /// Starts a stand-in agent in its own tab and waits until it is idle. Returns (pane, session).
@@ -557,12 +561,12 @@ fn f_c2_a_task_id_that_was_issued_is_not_issued_again_after_a_live_update() {
     let mut c = Client::connect(&sock).unwrap();
     start_standin(&mut c, "lead");
     start_standin(&mut c, "w1");
+    let worker_token = printed(&mut c, "w1", "TOK=");
     let first = hand(&mut c, "lead", "w1", "alpha job");
     assert_eq!(first, "t1");
     let refused = c.call("handoff.live", json!({})).unwrap_err();
     assert!(refused.to_string().contains("busy"), "{refused}");
     assert!(c.call("agent.get", json!({"agent": "w1"})).is_ok());
-    let worker_token = printed(&mut c, "w1", "TOK=");
     c.call(
         "agent.result",
         json!({"task": first, "result": "alpha done", "token": worker_token}),
