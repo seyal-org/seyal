@@ -1,11 +1,7 @@
 //! ssh argument building, failure classification and the transport used by copy and bridge.
 //! Nothing here interpolates into a shell except `remote::quote`d values.
 
-use std::{
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 
 use crate::remote::{Output, run};
 
@@ -285,28 +281,7 @@ pub trait Transport {
 }
 
 pub struct SshTransport {
-    args: Vec<String>,
-    link_failed: AtomicBool,
-}
-
-impl SshTransport {
-    pub fn new(args: Vec<String>) -> Self {
-        Self {
-            args,
-            link_failed: AtomicBool::new(false),
-        }
-    }
-
-    /// Whether ssh itself failed the last time (exit 255). Only then does an error speak of the
-    /// connection: a command there may say "Permission denied" about a file.
-    pub fn link_failed(&self) -> bool {
-        self.link_failed.load(Ordering::SeqCst)
-    }
-
-    fn note(&self, status: Option<i32>) {
-        self.link_failed
-            .store(status == Some(255), Ordering::SeqCst);
-    }
+    pub args: Vec<String>,
 }
 
 impl Transport for SshTransport {
@@ -314,9 +289,7 @@ impl Transport for SshTransport {
         // census: helper (SshTransport: its callers carry the action)
         let mut c = crate::childenv::command(program());
         c.args(&self.args).arg(command);
-        let res = run(c, input, timeout);
-        self.note(res.as_ref().ok().and_then(|o| o.status));
-        res
+        run(c, input, timeout)
     }
 }
 
@@ -387,18 +360,6 @@ pub(crate) mod tests {
             source: None,
             ..Profile::default()
         }
-    }
-
-    #[test]
-    fn only_a_failure_of_ssh_itself_speaks_of_the_link() {
-        let t = SshTransport::new(vec![]);
-        let after = |status| {
-            t.note(status);
-            t.link_failed()
-        };
-        assert!(!after(Some(1)), "a command there could not write its file");
-        assert!(after(Some(255)), "ssh could not sign in");
-        assert!(!after(None), "it was stopped: the last run counts");
     }
 
     #[test]

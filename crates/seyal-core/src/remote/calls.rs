@@ -614,7 +614,7 @@ impl Runtime {
                         return err("copy_failed", remote.to_string());
                     }
                     let f = ssh::classify(&e);
-                    if t.link_failed() && matches!(f, Fail::Auth | Fail::HostKey) {
+                    if matches!(f, Fail::Auth | Fail::HostKey) {
                         self.note_fail(&prof.id, f, &e);
                         fail_err(f, &e)
                     } else {
