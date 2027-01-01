@@ -34,7 +34,7 @@ test('needs-you board plays when asked', async ({ page }) => {
   await play.scrollIntoViewIfNeeded();
   await expect(page.locator('[data-row="refactor"]')).toBeVisible();
   await expect(page.locator('[data-row="refactor"]')).toHaveAttribute('data-state', 'needs', { timeout: 30_000 });
-  await expect(page.getByRole('status')).toContainText('refactor: Needs input, observed', { timeout: 30_000 });
+  await expect(page.getByRole('status')).toContainText('refactor: Needs you, observed', { timeout: 30_000 });
 });
 
 test('docs page renders with sidebar, headings and a working search palette', async ({ page }) => {

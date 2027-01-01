@@ -479,10 +479,32 @@ impl Runtime {
         let Some(id) = receipt["id"].as_str() else {
             return;
         };
-        let data=self.redact_value(&json!({"id":id,"kind":receipt["kind"],"status":receipt["status"],
-            "delivery":receipt["delivery"],"submission_generation":receipt["submission"],
-            "source":receipt["source"],"inferred_source":receipt["inferred"]["source"],
-            "run_id":receipt["run_id"],"verified":receipt["verified"]["passed"], "thread":receipt["thread"]}));
+        let mut data = json!({
+            "id": id,
+            "kind": receipt["kind"],
+            "status": receipt["status"],
+            "delivery": receipt["delivery"],
+            "submission_generation": receipt["submission"],
+            "source": receipt["source"],
+            "inferred_source": receipt["inferred"]["source"],
+            "run_id": receipt["run_id"],
+            "verified": receipt["verified"]["passed"],
+            "thread": receipt["thread"]
+        });
+        for field in ["terminal_cause", "status_before_uncertain"] {
+            if let Some(value) = receipt.get(field).and_then(Value::as_str) {
+                data[field] = json!(value);
+            }
+        }
+        if receipt["kind"] == "handover"
+            && receipt["status"] == "running"
+            && receipt["delivery"] == "delivered"
+            && receipt["result"].is_null()
+            && receipt["inferred"]["source"].is_string()
+        {
+            data["handover_unreported"] = json!(true);
+        }
+        let data = self.redact_value(&data);
         let mut book = self.runs.locked();
         let mut changed = Vec::new();
         for row in book.rows.values_mut().filter(|r| {

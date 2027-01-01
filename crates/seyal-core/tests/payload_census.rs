@@ -861,7 +861,8 @@ fn every_action_that_can_block_on_a_timeout_is_a_waiting_method_or_a_reviewed_ex
 const WAIT_SITES: &[(&str, &[&str])] = &[
     // The browser actions wait inside the seyal-browser crate (a DevTools reply, the event feed);
     // browser.open, navigate, wait, events and pick are waiting methods for that reason.
-    ("agents_api.rs", &["agent.prompt", "agent.cancel"]),
+    // The action dispatch split out of agents_api.rs, with the waits it held there.
+    ("agents_api/actions.rs", &["agent.prompt", "agent.cancel"]),
     // A bounded target-indexed subscription holds the Core wait action.
     ("agent_wait.rs", &["agent.wait"]),
     ("agents_api/wait.rs", &["agent.wait"]),
