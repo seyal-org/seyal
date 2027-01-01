@@ -75,7 +75,10 @@ fn quoted(value: &str, shell: Shell) -> String {
     let mut out = String::from("'");
     for c in value.chars() {
         match (shell, c) {
-            (Shell::Fish, '\'' | '\\') => out.push('\\'),
+            (Shell::Fish, '\'' | '\\') => {
+                out.push('\\');
+                out.push(c);
+            }
             (Shell::Bash | Shell::Zsh, '\'') => out.push_str("'\\''"),
             _ => out.push(c),
         }
@@ -433,4 +436,18 @@ pub(super) fn render(
         environment,
         notes,
     })
+}
+
+#[cfg(test)]
+mod quoting {
+    use super::*;
+
+    #[test]
+    fn a_quote_and_a_backslash_in_a_value_survive_in_every_shell() {
+        let value = r"it's a\b";
+        assert_eq!(quoted(value, Shell::Fish), r"'it\'s a\\b'");
+        for shell in [Shell::Bash, Shell::Zsh] {
+            assert_eq!(quoted(value, shell), r"'it'\''s a\b'");
+        }
+    }
 }

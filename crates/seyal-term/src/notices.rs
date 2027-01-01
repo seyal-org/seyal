@@ -344,7 +344,7 @@ impl Notices {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     pub(super) fn len(&self) -> usize {
         self.recent().count()
     }
