@@ -1171,6 +1171,7 @@ impl Runtime {
             via,
         };
         let starts_turn = submission.is_none() && x.starts_reported_turn(a.state);
+        let previous_generation = x.submission_generation;
         x.record_report(
             report,
             correlated,
@@ -1183,6 +1184,11 @@ impl Runtime {
         }
         self.run_report(x, correlated);
         drop(model);
+        let expired = if a.state == State::Working {
+            self.recheck_failed_turns(x, previous_generation, true)
+        } else {
+            Vec::new()
+        };
         let completion = if correlated {
             session_handle
                 .as_deref()
@@ -1204,6 +1210,7 @@ impl Runtime {
         }
         drop(ag);
         drop(dispatch);
+        self.persist_expired_failures(expired);
         self.publish_team_wait();
         self.agent_wait
             .publish_target(&crate::agent_wait::WaitTarget {

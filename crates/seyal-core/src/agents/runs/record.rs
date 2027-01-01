@@ -1,7 +1,7 @@
 //! The bounded, owner-only history of one occupancy. Core publishes the same decisions it
 //! gives live readers. This projection never drives input, replays effects, or authorizes a path.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,8 +19,10 @@ pub(super) const MAX_FILE_BYTES: usize = 512 << 10;
 #[derive(Default)]
 pub(crate) struct Book {
     pub(super) rows: BTreeMap<String, Record>,
-    /// Task IDs and their exact run and submission, carried from task recovery until archive open.
-    pub(super) interrupted_tasks: BTreeMap<String, (String, Option<u64>)>,
+    /// Task recovery evidence awaiting a complete archive scan.
+    pub(super) interrupted_tasks: BTreeMap<String, super::InterruptedTask>,
+    /// Journal evidence that cannot be compacted until each matching archive row is saved.
+    pub(super) restart_writes: BTreeMap<String, BTreeSet<String>>,
     /// Run ids whose bounded projection changed since the last owner event cycle.
     pub(super) pending_updates: std::collections::BTreeSet<String>,
     /// Core-issued, scoped to the launch guard. Never copied from extra_env or a report.

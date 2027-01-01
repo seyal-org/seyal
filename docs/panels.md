@@ -147,7 +147,7 @@ window side; both have tests).
   with nothing recorded is dimmed, and **Tasks** carries a count of open tasks and pending approvals.
   Click a segment, press N, T, C, V or K, or press Left or Right in Summary, Timeline and Tasks (Reply
   and Changes keep Left and Right for turns and worktrees). The **Summary** (the `N` view) has the agent
-  name and a state pill in plain words (**Waiting for you**, **Working**, **Finished · 4m ago**,
+  name and a state pill in plain words (**Needs you**, **Working**, **Done · 4m ago**,
   **Failed**, **Ended** (closed without a recorded outcome), **Ended at restart**, **Stalled**, **State unknown**), one line of known facts, a
   **Needs you** card when an approval or question is pending. If the card offers review, click it
   or press K to open Tasks. The summary then lists rows

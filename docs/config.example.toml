@@ -146,8 +146,6 @@ version = 1
 #   words = ["ssh", "host", "box"]
 
 [agents]
-# Not in release 1.0.0. Set to 0 to end a task immediately after a settled turn fails.
-# failed_turn_grace_secs = 30
 # Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) (whole number 0 to 64)
 # auto_tab_cap = 4
 # Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme (one of longest_side, tab)
@@ -170,6 +168,8 @@ version = 1
 # autodetect = true
 # How often the supervisor checks for auto-detectable agents; 0 disables detection (whole number 0 to 60000)
 # detect_interval_ms = 1000
+# How long a settled terminal-agent failure without a result can recover before its task ends as failed. Zero ends it immediately. (whole number 0 to 86400)
+# failed_turn_grace_secs = 30
 
 [activity]
 # Program names (comma-separated or JSON array) that Activity and the inbox's Working group leave out of background work, e.g. helper processes an agent starts. The default lists standalone language-server binaries (rust-analyzer, gopls, clangd, lua-language-server); matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces it, so keep any default name you still want hidden (text)
