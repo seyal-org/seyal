@@ -655,7 +655,7 @@ impl Runtime {
         self.pane_titles_inner(tab, false)
     }
 
-    /// Sidebar titles also carry a display version for agent rows when the OSC title has a spinner.
+    /// Sidebar titles also carry the current display title for agent rows.
     pub(crate) fn panel_titles(&self) -> Result<Vec<Value>, ErrorBody> {
         self.pane_titles_inner(None, true)
     }
@@ -743,8 +743,31 @@ impl Runtime {
             let mut row = json!({"pane": p.id, "session": p.session, "title": text, "source": source,
                 "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(&cwd),
                 "saved_host": p.saved_host});
-            if panel && source == "template" && template.contains("{title}") {
-                let clean = title_after_spinner(&title).unwrap_or(&title);
+            let agent_title = panel.then(|| {
+                self.pane_agent_title(
+                    &p.id,
+                    &p.session,
+                    p.title_override.as_deref(),
+                    if cwd.is_empty() {
+                        p.cwd.as_deref()
+                    } else {
+                        Some(&cwd)
+                    },
+                )
+            });
+            if let Some(agent_title) = agent_title
+                && (source != "manual" || agent_title.generated)
+            {
+                let clean = title_after_spinner(&title).unwrap_or(&title).trim();
+                let clean = clean
+                    .split_once(char::is_whitespace)
+                    .filter(|(prefix, _)| matches!(*prefix, ">" | ">>>" | "❯" | "›" | "$"))
+                    .map_or(clean, |(_, rest)| rest.trim_start());
+                let clean = if matches!(clean, ">" | ">>>" | "❯" | "›" | "$") {
+                    ""
+                } else {
+                    clean
+                };
                 let clean = if let Some((task, suffix)) = clean.rsplit_once(" | ") {
                     let verified = session
                         .as_ref()
@@ -766,11 +789,22 @@ impl Runtime {
                 } else {
                     clean
                 };
-                if clean != title {
-                    let agent_title = fill_title(clean);
-                    if agent_title != text {
-                        row["agent_title"] = json!(agent_title);
-                    }
+                let reported = || crate::agents::titles::short_title(&self.scrub_text(clean));
+                let label = agent_title
+                    .renamed
+                    .or(agent_title.assignment)
+                    .or_else(|| {
+                        if template == "{title}" {
+                            reported()
+                        } else if template.contains("{title}") {
+                            reported().map(|title| fill_title(&title))
+                        } else {
+                            None
+                        }
+                    })
+                    .or_else(|| agent_title.fallback.filter(|_| template == "{title}"));
+                if let Some(label) = label.filter(|label| label != &text && !label.is_empty()) {
+                    row["agent_title"] = json!(label);
                 }
             }
             out.push(row);
@@ -808,6 +842,57 @@ fn title_after_spinner(title: &str) -> Option<&str> {
 #[cfg(test)]
 mod spinner_tests {
     use super::title_after_spinner;
+
+    #[test]
+    fn p04_terminal_titles_lose_the_spinner_and_prompt_and_keep_whole_words() {
+        use serde_json::json;
+        use std::time::{Duration, Instant};
+        let rt = crate::runtime::Runtime::new();
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "kind":"generic","argv":["/bin/cat"],"placement":"tab"
+                }),
+            )
+            .unwrap();
+        let session = rt.session(started["session"].as_str().unwrap()).unwrap();
+        session.inject_output(b"\x1b]7;file://localhost/work/shop\x07".to_vec());
+        let spaced = format!("Build{}refunds", " ".repeat(154));
+        for (osc, expected) in [
+            (
+                "✳ ❯ Implement the refund endpoint in the checkout service",
+                "Implement the refund endpoint in the…",
+            ),
+            (
+                "[◐] > I will start by reading the test helpers used in this repo",
+                "I will start by reading the test…",
+            ),
+            (spaced.as_str(), "Build refunds"),
+            ("❯", "generic in shop"),
+            (
+                "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                "generic in shop",
+            ),
+        ] {
+            session.inject_output(format!("\x1b]2;{osc}\x07").into_bytes());
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while session.snapshot().screen.title != osc {
+                assert!(
+                    Instant::now() < deadline,
+                    "OSC title never reached the terminal"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let rows = rt.panel_titles().unwrap();
+            let row = rows
+                .iter()
+                .find(|row| row["pane"] == started["pane"])
+                .unwrap();
+            assert_eq!(row["agent_title"], expected, "{row}");
+        }
+        let _ = rt.shutdown(Duration::from_secs(2));
+    }
 
     #[test]
     fn an_agents_spinner_mark_is_not_part_of_the_shown_title() {

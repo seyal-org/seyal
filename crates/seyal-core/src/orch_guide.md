@@ -33,6 +33,7 @@ With Teamwork enabled, submit a separate assignment for each worker. For example
 "$SEYAL_CLI" agent.await '{"tasks":["t1"],"timeout_ms":30000}'
 ```
 
+- **Not in release 1.0.0.** Give each task an optional `title` of up to 40 characters. Use a verb and a thing, such as “Review changes”.
 - Replace `t1` with the returned task ID. Use a unique `request_id` to identify one exact request. A retained duplicate returns the same task. If delivery is uncertain, inspect it before taking any more action. Never resend it under a new ID automatically.
 - Use `to` for an existing agent or `thread` with a previous task ID to send a new follow-up to that same worker. New workers default to visible PTYs. Request `driver:"acp"` only for a profile with a configured adapter. A failed start can leave a live worker.
 - Use `worktree:true` with a new worker for independent edits. The default access is write. `access:"read"` declares intent and gives no filesystem protection. `share:true` accepts mixed changes in a shared folder. If a request needs confirmation, wait for the person's decision before repeating that exact request.

@@ -326,7 +326,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "seyal_agent_task",
         how: How::Direct("agent.task"),
-        description: "Assign work to an existing agent (to), a new one (new) or the same worker as an earlier task (thread). Use separate worktrees for independent edits. Wait with seyal_agent_await, inspect the result and verification, then use thread for a follow-up.",
+        description: "Assign work to an existing agent (to), a new one (new) or the same worker as an earlier task (thread). Give the task a short title with a verb and a thing, such as Add refund tests. Use separate worktrees for independent edits. Wait with seyal_agent_await, inspect the result and verification, then use thread for a follow-up.",
         schema: || {
             obj(
                 json!({
@@ -334,6 +334,7 @@ const TOOLS: &[Tool] = &[
                     "new": json!({"type": "object", "description": "Start a new agent: {kind|argv, name, placement: split|tab|auto, cwd, worktree}. It does not take focus."}),
                     "thread": s("An earlier task id: send to the same agent."),
                     "task": s("What the agent should do."),
+                    "title": json!({"type": "string", "maxLength": 40, "description": "Optional title for the assignment. Use a verb and a thing."}),
                     "request_id": s("Stable id for this exact request. Reuse unchanged only when reconciling the same retained task."),
                     "driver": execution_driver(),
                     "access": task_access(),
@@ -761,6 +762,13 @@ mod tests {
             );
         }
         assert_eq!(schema("seyal_agent_task")["request_id"]["type"], "string");
+        assert_eq!(schema("seyal_agent_task")["title"]["maxLength"], 40);
+        assert!(
+            schema("seyal_agent_task")["title"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("verb and a thing")
+        );
         assert_eq!(schema("seyal_agent_task")["wake"]["type"], "boolean");
     }
 
