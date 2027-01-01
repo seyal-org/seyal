@@ -694,37 +694,49 @@ pub(in crate::app) fn draw_workspace_menu(
             }
             continue;
         }
-        let leading = match action {
-            SidebarMenuAction::RenameWorkspace
-            | SidebarMenuAction::RenameTab
-            | SidebarMenuAction::CustomColor
-            | SidebarMenuAction::RenamePane => Leading::Glyph(Glyph::Pen),
-            SidebarMenuAction::ShowAgentChanges | SidebarMenuAction::ShowAgentRun => {
-                Leading::Glyph(Glyph::Lines)
+        // The terminal's menu and a tab's menu are words and keys, with no icons: the labels
+        // line up.
+        let plain = menu.actions.iter().any(|a| {
+            matches!(
+                a,
+                SidebarMenuAction::CopySelection | SidebarMenuAction::MoveTab
+            )
+        });
+        let leading = if plain {
+            Leading::None
+        } else {
+            match action {
+                SidebarMenuAction::RenameWorkspace
+                | SidebarMenuAction::RenameTab
+                | SidebarMenuAction::CustomColor
+                | SidebarMenuAction::RenamePane => Leading::Glyph(Glyph::Pen),
+                SidebarMenuAction::ShowAgentChanges | SidebarMenuAction::ShowAgentRun => {
+                    Leading::Glyph(Glyph::Lines)
+                }
+                SidebarMenuAction::MovePaneToTab | SidebarMenuAction::MoveTab => {
+                    Leading::Glyph(Glyph::Arrows)
+                }
+                SidebarMenuAction::CopySelection
+                | SidebarMenuAction::PasteText
+                | SidebarMenuAction::FindInPane
+                | SidebarMenuAction::SplitPaneRight
+                | SidebarMenuAction::SplitPaneDown
+                | SidebarMenuAction::ZoomPane
+                | SidebarMenuAction::CloseOtherTabs => Leading::None,
+                SidebarMenuAction::CloseTab | SidebarMenuAction::ClosePane => {
+                    Leading::Icon(Icon::Close)
+                }
+                SidebarMenuAction::RevealDirectory | SidebarMenuAction::DownloadFromHost => {
+                    Leading::Glyph(Glyph::Folder)
+                }
+                SidebarMenuAction::CopyWorkspaceId => Leading::Glyph(Glyph::Copy),
+                SidebarMenuAction::CloseWorkspace => Leading::Glyph(Glyph::Trash),
+                SidebarMenuAction::MoveTabsToTitleBar => Leading::Glyph(Glyph::TitleBar),
+                SidebarMenuAction::NewTab => Leading::Icon(Icon::Add),
+                SidebarMenuAction::ClearStatus => Leading::Icon(Icon::Close),
+                SidebarMenuAction::SnoozeStatus | SidebarMenuAction::RestoreStatus => Leading::None,
+                _ => Leading::Icon(Icon::Sidebar),
             }
-            SidebarMenuAction::MovePaneToTab | SidebarMenuAction::MoveTab => {
-                Leading::Glyph(Glyph::Arrows)
-            }
-            SidebarMenuAction::CopySelection
-            | SidebarMenuAction::PasteText
-            | SidebarMenuAction::FindInPane
-            | SidebarMenuAction::SplitPaneRight
-            | SidebarMenuAction::SplitPaneDown
-            | SidebarMenuAction::ZoomPane
-            | SidebarMenuAction::CloseOtherTabs => Leading::None,
-            SidebarMenuAction::CloseTab | SidebarMenuAction::ClosePane => {
-                Leading::Icon(Icon::Close)
-            }
-            SidebarMenuAction::RevealDirectory | SidebarMenuAction::DownloadFromHost => {
-                Leading::Glyph(Glyph::Folder)
-            }
-            SidebarMenuAction::CopyWorkspaceId => Leading::Glyph(Glyph::Copy),
-            SidebarMenuAction::CloseWorkspace => Leading::Glyph(Glyph::Trash),
-            SidebarMenuAction::MoveTabsToTitleBar => Leading::Glyph(Glyph::TitleBar),
-            SidebarMenuAction::NewTab => Leading::Icon(Icon::Add),
-            SidebarMenuAction::ClearStatus => Leading::Icon(Icon::Close),
-            SidebarMenuAction::SnoozeStatus | SidebarMenuAction::RestoreStatus => Leading::None,
-            _ => Leading::Icon(Icon::Sidebar),
         };
         let hint = action
             .chord()

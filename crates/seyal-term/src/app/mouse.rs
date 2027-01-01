@@ -688,15 +688,6 @@ pub(super) fn should_focus_follows_pointer(
 ) -> bool {
     enabled && overlay == Overlay::None && !selecting && !dragging
 }
-pub(super) fn pane_drop_indicator([x, y, w, h]: Rect, edge: &str) -> Rect {
-    match edge {
-        "left" => [x, y, w * 0.32, h],
-        "right" => [x + w * 0.68, y, w * 0.32, h],
-        "top" => [x, y, w, h * 0.32],
-        "bottom" => [x, y + h * 0.68, w, h * 0.32],
-        _ => [x, y, w, h],
-    }
-}
 pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
     if (0.25..=0.75).contains(&x) && (0.25..=0.75).contains(&y) {
         return "center";

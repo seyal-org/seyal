@@ -285,6 +285,18 @@ impl App {
             self.force_dirty = true;
             return;
         }
+        if let WinitKey::Named(named @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) = key
+            && self.query.is_empty()
+            && self.pick.as_ref().is_some_and(|p| p.mover.is_some())
+        {
+            let edge = if *named == NamedKey::ArrowLeft {
+                "left"
+            } else {
+                "right"
+            };
+            self.move_beside_reference(edge);
+            return;
+        }
         if self.is_actions_key(key) {
             if let Some(pick) = self.pick.as_ref().filter(|pick| pick.saves_layout()) {
                 let saved = pick::Saved {

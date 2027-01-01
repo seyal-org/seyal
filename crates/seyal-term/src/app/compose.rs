@@ -632,7 +632,7 @@ impl App {
         if let Some((target, edge)) = &self.drop_preview
             && let Some(view) = self.views.iter().find(|view| &view.pane == target)
         {
-            let rect = pane_drop_indicator(geometry.view(view).card, edge);
+            let rect = move_drop::half_rect(geometry.view(view).card, edge);
             let [r, g, b, _] = colors.accent;
             chrome::shape(&mut chrome, rect, 8.0, [r, g, b, 57], colors.accent);
         }
@@ -656,7 +656,6 @@ impl App {
                 "Drop to move into a new tab",
             );
         }
-        self.draw_move_drop(&mut chrome, colors);
         if let Some(drag) = self.tab_drag.as_ref().filter(|d| d.moved)
             && let Some(to) = drag.to
         {
@@ -798,6 +797,7 @@ impl App {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
             fade_with_width(&mut chrome, start, rect, panel_full[1]);
         }
+        self.draw_move_drop(&mut chrome, colors);
         if let Some(ring) = focus_ring {
             let surfaces = [
                 Some(chrome::toolbar_surface(self, geometry)),

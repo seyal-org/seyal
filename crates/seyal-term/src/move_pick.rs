@@ -20,6 +20,8 @@ pub(super) struct TabRef {
     pub workspace_id: String,
     pub title: String,
     pub panes: Vec<PaneRef>,
+    /// The program that gives the tab its icon.
+    pub process: Option<String>,
 }
 
 /// What the picker knows about the layout now.
@@ -61,6 +63,45 @@ pub(super) struct Entry {
     pub reason: Option<&'static str>,
     /// What the notice says once it is done.
     pub done: String,
+    /// The small picture and the words under the preview.
+    pub shape: Shape,
+    pub caption: String,
+    /// The program whose icon leads a tab row.
+    pub process: Option<String>,
+}
+
+/// How the moved pane sits afterwards, for the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shape {
+    Whole,
+    Beside(&'static str),
+    Tab,
+    Workspace,
+}
+
+impl Shape {
+    /// The rectangles of the picture in a unit box: (rect, is the moved one).
+    pub(super) fn picture(self) -> Vec<([f32; 4], bool)> {
+        match self {
+            Self::Whole | Self::Tab | Self::Workspace => vec![([0.0, 0.0, 1.0, 1.0], true)],
+            Self::Beside("right") => vec![
+                ([0.0, 0.0, 0.47, 1.0], false),
+                ([0.53, 0.0, 0.47, 1.0], true),
+            ],
+            Self::Beside("left") => vec![
+                ([0.0, 0.0, 0.47, 1.0], true),
+                ([0.53, 0.0, 0.47, 1.0], false),
+            ],
+            Self::Beside("bottom") => vec![
+                ([0.0, 0.0, 1.0, 0.44], false),
+                ([0.0, 0.56, 1.0, 0.44], true),
+            ],
+            Self::Beside(_) => vec![
+                ([0.0, 0.0, 1.0, 0.44], true),
+                ([0.0, 0.56, 1.0, 0.44], false),
+            ],
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,13 +152,16 @@ impl MovePick {
                 destination: json!({"kind":"new_tab","workspace":home.workspace_id,"index":index}),
                 reason: lone.then_some("It is the only pane in its tab."),
                 done: format!("{name} has its own tab"),
+                shape: Shape::Whole,
+                caption: format!("{name}, in a tab of its own"),
+                process: None,
             });
             for other in home.panes.iter().filter(|pane| Some(*pane) != moved_pane) {
-                for (word, edge) in [
-                    ("Right of", "right"),
-                    ("Below", "bottom"),
-                    ("Left of", "left"),
-                    ("Above", "top"),
+                for (word, edge, half) in [
+                    ("Right of", "right", "right half"),
+                    ("Below", "bottom", "bottom half"),
+                    ("Left of", "left", "left half"),
+                    ("Above", "top", "top half"),
                 ] {
                     entries.push(Entry {
                         section: IN_TAB,
@@ -126,6 +170,9 @@ impl MovePick {
                         destination: json!({"kind":"beside","pane":other.id,"edge":edge}),
                         reason: None,
                         done: format!("{name} is {} {}", word.to_lowercase(), other.title),
+                        shape: Shape::Beside(edge),
+                        caption: format!("{name}, {half}"),
+                        process: None,
                     });
                 }
             }
@@ -148,6 +195,9 @@ impl MovePick {
                 destination: json!({"kind":"tab","tab":tab.id}),
                 reason: None,
                 done: format!("{name} is in {}", tab.title),
+                shape: Shape::Tab,
+                caption: format!("{name}, into {}", tab.title),
+                process: tab.process.clone(),
             });
         }
         if let Source::Tab(_) = source {
@@ -168,6 +218,9 @@ impl MovePick {
                     destination: json!({"kind":"new_tab","workspace":id,"index":count}),
                     reason: None,
                     done: format!("{name} is in {workspace}"),
+                    shape: Shape::Workspace,
+                    caption: format!("{name}, into {workspace}"),
+                    process: None,
                 });
             }
         }
@@ -187,6 +240,9 @@ impl MovePick {
                 || lone && layout.tabs.len() == 1)
                 .then_some("It is all there is in this workspace."),
             done: format!("{name} has its own workspace"),
+            shape: Shape::Workspace,
+            caption: format!("{name}, in a workspace of its own"),
+            process: None,
         });
         Ok(Self {
             source,
@@ -222,8 +278,11 @@ impl MovePick {
                 "available": available,
                 "reason": entry.reason,
                 "pick": at,
+                "mover_tab": entry.shape == Shape::Tab,
+                "process": entry.process,
             });
-            if entry.section != last {
+            let alone = matches!(entry.section, NEW_TAB | NEW_WORKSPACE);
+            if entry.section != last && !alone {
                 row["section"] = json!(entry.section);
                 last = entry.section;
             }
@@ -253,18 +312,21 @@ mod tests {
                     workspace_id: "w1".into(),
                     title: "Add refunds".into(),
                     panes: vec![pane("p1", "Add refunds"), pane("p2", "Write refund tests")],
+                    process: None,
                 },
                 TabRef {
                     id: "t2".into(),
                     workspace_id: "w1".into(),
                     title: "shop".into(),
                     panes: vec![pane("p3", "shop")],
+                    process: None,
                 },
                 TabRef {
                     id: "t3".into(),
                     workspace_id: "w2".into(),
                     title: "staging".into(),
                     panes: vec![pane("p4", "a"), pane("p5", "b")],
+                    process: None,
                 },
             ],
         }
@@ -284,10 +346,8 @@ mod tests {
         assert_eq!(
             sections(&rows),
             [
-                ("New tab", "New tab"),
                 ("In this tab", "Right of Add refunds"),
                 ("Another tab", "shop"),
-                ("New workspace", "New workspace"),
             ]
         );
         let titles: Vec<_> = rows.iter().map(|r| r["title"].as_str().unwrap()).collect();
@@ -333,11 +393,7 @@ mod tests {
         let rows = pick.rows("");
         assert_eq!(
             sections(&rows),
-            [
-                ("Another tab", "Add refunds"),
-                ("Another workspace", "ops"),
-                ("New workspace", "New workspace"),
-            ]
+            [("Another tab", "Add refunds"), ("Another workspace", "ops"),]
         );
         assert_eq!(
             pick.entries[2].destination,

@@ -175,6 +175,8 @@ mod move_drop;
 mod move_flow;
 #[path = "move_pick.rs"]
 mod move_pick;
+#[path = "move_pick_draw.rs"]
+mod move_pick_draw;
 #[cfg(test)]
 #[path = "app/notice_flow_tests.rs"]
 mod notice_flow_tests;
@@ -331,6 +333,7 @@ use self::commands::{FindState, HoverLink, TabDrag};
 use self::dispatch::{DeferredInput, Dispatch, FocusTarget, InputTransition};
 use self::keyboard::*;
 pub(crate) use self::launch::run;
+#[cfg(test)]
 use self::mouse::*;
 use self::overlays::*;
 use self::palette::{action_matches, rank_actions};

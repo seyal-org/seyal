@@ -2,9 +2,11 @@
 //! tabs (it gets a tab of its own there), in the title bar and in the sidebar alike. Also the
 //! drop of a dragged tab on a pane. Every drop ends in [`App::move_layout`].
 
+use super::gpu::{UiColor, UiText};
 use super::move_pick::Source;
 use super::panels::NavigatorRow;
 use super::*;
+use super::{kit, tokens};
 
 /// The separator of a gap preview: `workspace<US>index`.
 const US: char = '\u{1f}';
@@ -266,24 +268,197 @@ impl App {
         );
     }
 
-    /// The accent line of a gap preview and the banner of a tab drop.
+    /// While something is carried: the row that follows the pointer, the dashed place it came
+    /// from, the dashed place it will land with its words, and the line of a gap. Drawn only
+    /// while a drag is on, so an idle window draws nothing new.
     pub(super) fn draw_move_drop(&self, scene: &mut UiScene, colors: ChromeColors) {
+        let geometry = self.geometry();
+        let pane_moving = self.pane_drag.is_some() && self.pane_drag_moved;
+        let tab_moving = self.tab_drag.as_ref().is_some_and(|d| d.moved);
+        if pane_moving || tab_moving {
+            self.draw_carried(scene, colors, pane_moving);
+        }
         let Some((target, kind)) = &self.drop_preview else {
             return;
         };
-        if kind == "gap"
-            && let Some((workspace, index)) = target.split_once(US)
-            && let Some(line) = self.gap_line(workspace, index.parse().unwrap_or(0))
-        {
-            chrome::shape(scene, line, 1.5, colors.accent, [0; 4]);
+        if kind == "gap" {
+            if let Some((workspace, index)) = target.split_once(US)
+                && let Some(line) = self.gap_line(workspace, index.parse().unwrap_or(0))
+            {
+                chrome::shape(scene, line, 1.5, colors.accent, [0; 4]);
+                let label = "Drop for a new tab";
+                let width = kit::text_width(label, 12.0) + 8.0;
+                let at = if line[2] > line[3] {
+                    [line[0] + 6.0, line[1] + 4.0]
+                } else {
+                    [line[0] + 6.0, line[1] + line[3] + 2.0]
+                };
+                chrome::shape(
+                    scene,
+                    [at[0] - 4.0, at[1] - 1.0, width + 4.0, 18.0],
+                    9.0,
+                    kit::surface_fill(colors),
+                    colors.accent,
+                );
+                scene.text(UiText {
+                    rect: [at[0], at[1], width, 16.0],
+                    text: label.into(),
+                    color: colors.accent,
+                    size: 12.0,
+                    ..Default::default()
+                });
+            }
             return;
         }
-        if self.tab_drag.as_ref().is_some_and(|d| d.moved)
-            && !matches!(kind.as_str(), "gap" | "tab" | "newtab")
-        {
-            let text = format!("Drop to open the tab beside {}", self.move_pane_name(target));
-            chrome::banner(scene, self.geometry().workspace, colors, &text);
+        if matches!(kind.as_str(), "tab" | "newtab" | "center") {
+            return;
         }
+        let Some(view) = self.views.iter().find(|v| &v.pane == target) else {
+            return;
+        };
+        let card = geometry.view(view).card;
+        let half = half_rect(card, kind);
+        dashed(scene, half, colors.accent);
+        if half[2] < 180.0 || half[3] < 90.0 {
+            return;
+        }
+        let carried = if tab_moving {
+            self.tab_drag.as_ref().map(|d| self.tab_name(&d.tab))
+        } else {
+            self.pane_drag.as_ref().map(|p| self.move_pane_name(p))
+        }
+        .unwrap_or_default();
+        let words = format!(
+            "Drop to open {carried} beside {}",
+            self.move_pane_name(target)
+        );
+        let mid = half[1] + half[3] * 0.72;
+        scene.text(UiText {
+            rect: [half[0] + 8.0, mid - 6.0, half[2] - 16.0, 22.0],
+            text: words,
+            color: colors.text,
+            size: 15.0,
+            align_center: true,
+            ..Default::default()
+        });
+        scene.text(UiText {
+            rect: [half[0] + 8.0, mid + 20.0, half[2] - 16.0, 18.0],
+            text: "It keeps running while it moves.".into(),
+            color: tokens::text_secondary(colors.dark),
+            size: 12.0,
+            align_center: true,
+            ..Default::default()
+        });
+    }
+
+    fn tab_name(&self, id: &str) -> String {
+        self.tab_title(id)
+    }
+
+    /// The carried row at the pointer, and the dashed place it left.
+    fn draw_carried(&self, scene: &mut UiScene, colors: ChromeColors, pane: bool) {
+        let geometry = self.geometry();
+        let (name, detail) = if pane {
+            let id = self.pane_drag.clone().unwrap_or_default();
+            if let Some(view) = self.views.iter().find(|v| v.pane == id) {
+                let card = geometry.view(view).card;
+                kit::popover_surface(scene, card, kit::Radius::Popover, colors);
+                dashed(scene, card, tokens::text_tertiary(colors.dark));
+                let name = self.move_pane_name(&id);
+                scene.text(UiText {
+                    rect: [card[0], card[1] + card[3] * 0.5 - 9.0, card[2], 18.0],
+                    text: format!("{name} is moving"),
+                    color: tokens::text_secondary(colors.dark),
+                    size: 13.0,
+                    align_center: true,
+                    ..Default::default()
+                });
+            }
+            let folder = self
+                .panels
+                .rows
+                .iter()
+                .find(|r| r.pane == id)
+                .and_then(|r| r.cwd.as_deref())
+                .map(tabstrip::cwd_name)
+                .unwrap_or_default();
+            (self.move_pane_name(&id), folder)
+        } else {
+            let id = self
+                .tab_drag
+                .as_ref()
+                .map(|d| d.tab.clone())
+                .unwrap_or_default();
+            if let Some(rect) = geometry.left_panel.filter(|_| !self.panels.tabs_titlebar) {
+                let layout = self.panels.sidebar_view(rect);
+                if let Some((row, _)) = layout.rows.iter().find(|(_, i)| {
+                    matches!(self.panels.navigator.get(*i), Some(NavigatorRow::Tab(t)) if t.id == id)
+                }) {
+                    dashed(scene, *row, tokens::text_tertiary(colors.dark));
+                }
+            }
+            (self.tab_name(&id), String::new())
+        };
+        let point = self.logical_pointer();
+        let width = (kit::text_width(&name, 13.0) + 48.0).clamp(150.0, 260.0);
+        let viewport = geometry.viewport;
+        let card = [
+            (point[0] - width * 0.5).clamp(4.0, (viewport[2] - width - 4.0).max(4.0)),
+            (point[1] - 22.0).clamp(4.0, (viewport[3] - 48.0).max(4.0)),
+            width,
+            44.0,
+        ];
+        kit::popover_surface(scene, card, kit::Radius::Popover, colors);
+        scene.text(UiText {
+            rect: [card[0] + 14.0, card[1] + 6.0, width - 28.0, 18.0],
+            text: name,
+            color: colors.text,
+            size: 13.0,
+            ..Default::default()
+        });
+        if !detail.is_empty() {
+            scene.text(UiText {
+                rect: [card[0] + 14.0, card[1] + 24.0, width - 28.0, 16.0],
+                text: detail,
+                color: tokens::text_secondary(colors.dark),
+                size: 11.0,
+                ..Default::default()
+            });
+        }
+    }
+}
+
+/// The half of a pane a drop on `edge` takes.
+pub(super) fn half_rect(card: Rect, edge: &str) -> Rect {
+    match edge {
+        "left" => [card[0], card[1], card[2] * 0.5, card[3]],
+        "right" => [card[0] + card[2] * 0.5, card[1], card[2] * 0.5, card[3]],
+        "top" => [card[0], card[1], card[2], card[3] * 0.5],
+        "bottom" => [card[0], card[1] + card[3] * 0.5, card[2], card[3] * 0.5],
+        _ => card,
+    }
+}
+
+/// A dashed outline: short strokes along the four sides.
+fn dashed(scene: &mut UiScene, [x, y, w, h]: Rect, color: UiColor) {
+    const DASH: f32 = 7.0;
+    const GAP: f32 = 5.0;
+    const WIDTH: f32 = 1.5;
+    let mut at = 0.0;
+    while at < w {
+        let len = DASH.min(w - at);
+        for edge in [y, y + h - WIDTH] {
+            chrome::shape(scene, [x + at, edge, len, WIDTH], 0.0, color, [0; 4]);
+        }
+        at += DASH + GAP;
+    }
+    let mut at = 0.0;
+    while at < h {
+        let len = DASH.min(h - at);
+        for edge in [x, x + w - WIDTH] {
+            chrome::shape(scene, [edge, y + at, WIDTH, len], 0.0, color, [0; 4]);
+        }
+        at += DASH + GAP;
     }
 }
 

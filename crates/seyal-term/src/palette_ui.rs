@@ -89,6 +89,8 @@ enum Note {
 }
 
 pub(super) struct Layout {
+    /// The move picker's preview, right of its rows (left out in a narrow window).
+    pub preview: Option<UiRect>,
     pub panel: UiRect,
     pub head: UiRect,
     note: Note,
@@ -204,8 +206,18 @@ fn text_scale(app: &App) -> f32 {
     }
 }
 
+fn mover(app: &App) -> Option<&crate::app::move_pick::MovePick> {
+    app.pick.as_ref().and_then(|pick| pick.mover.as_ref())
+}
+
 pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
-    let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
+    let mover_on = mover(app).is_some();
+    let w = (width - 2.0 * MARGIN).clamp(0.0, if mover_on { 760.0 } else { WIDTH });
+    let preview_w = if mover_on && width >= crate::app::move_pick_draw::PREVIEW_AT {
+        (w * 0.4).round()
+    } else {
+        0.0
+    };
     let x = (width - w) * 0.5;
     let top = TOP.min((height * 0.1).max(MARGIN));
     let note = note(app);
@@ -260,7 +272,12 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
             }
             break;
         }
-        let rect = [x + LIST_PAD, y, w - 2.0 * LIST_PAD - lane, line.height()];
+        let rect = [
+            x + LIST_PAD,
+            y,
+            w - 2.0 * LIST_PAD - lane - preview_w,
+            line.height(),
+        ];
         match line {
             Line::Section(name) => sections.push((name.clone(), rect)),
             Line::Row(i) | Line::Closed(i, _) | Line::Scope(i, _) => rows.push((*i, rect)),
@@ -268,14 +285,23 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
         y += line.height();
         used += line.height();
     }
-    let body_end = if app.filtered.is_empty() {
+    let mut body_end = if app.filtered.is_empty() {
         list_top
     } else {
         y + LIST_PAD
     };
+    if preview_w > 0.0 {
+        body_end = body_end.max(list_top + crate::app::move_pick_draw::PREVIEW_HEIGHT);
+    }
     let footer = [x, body_end, w, foot];
     let panel = [x, top, w, footer[1] + foot - top];
     Layout {
+        preview: (preview_w > 0.0).then_some([
+            x + w - preview_w,
+            top + head,
+            preview_w,
+            body_end - top - head,
+        ]),
         panel,
         head: [x, top, w, head],
         note,
@@ -563,6 +589,10 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             recently_closed::draw::row(scene, *rect, row, chosen, chrome, text_scale);
             continue;
         }
+        if let Some(mover) = mover(app) {
+            crate::app::move_pick_draw::row(scene, *rect, row, mover, chosen, chrome);
+            continue;
+        }
         match scope_item(app, row) {
             Some(Item::Row(item)) => {
                 scope_row(app, scene, item, *rect, chosen, &[], chrome);
@@ -570,6 +600,15 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             Some(item) => scope_line(app, scene, item, *rect, chrome),
             None => draw_row(scene, *rect, row, chosen, app, chrome),
         }
+    }
+    if let (Some(area), Some(mover)) = (l.preview, mover(app)) {
+        crate::app::move_pick_draw::preview(
+            scene,
+            area,
+            mover,
+            app.filtered.get(app.selected),
+            chrome,
+        );
     }
     // The thumb rides in the margin right of the rows, against the panel's edge, so it clears the
     // selected row and its glow (the kit draws it 3 pt in from the rect's right edge).
@@ -597,6 +636,10 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     // header's cap. Nothing to select or run, no hint.
     let mid = l.footer[1] + FOOT * 0.5;
     let mut x = l.footer[0] + 16.0;
+    if mover(app).is_some() {
+        crate::app::move_pick_draw::footer(scene, l.footer, chrome);
+        return;
+    }
     if closed {
         if app.filtered.iter().any(|row| row["available"] == true) {
             x += hint(scene, x, mid, "↵", "bring back", chrome);

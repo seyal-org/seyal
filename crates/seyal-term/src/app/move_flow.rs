@@ -34,6 +34,11 @@ impl App {
                     tabstrip::collect(&tab["root"], &mut leaves);
                 }
                 move_pick::TabRef {
+                    process: self
+                        .panels
+                        .tab_tile(&entry.id)
+                        .or_else(|| self.panels.tab_process(&entry.id))
+                        .map(str::to_owned),
                     id: entry.id,
                     workspace_id: entry.workspace_id,
                     title: entry.title,
@@ -50,13 +55,79 @@ impl App {
         move_pick::Layout { workspaces, tabs }
     }
 
-    /// The name the sidebar shows for a pane, else the title the pane has.
+    /// The name the header and the close question show for a pane.
+    fn pane_base_name(&self, id: &str) -> String {
+        let pane = self.last_layout["model"]["panes"]
+            .as_array()
+            .and_then(|all| all.iter().find(|p| p["id"] == id));
+        if let Some(title) = pane
+            .and_then(|p| p["title_override"].as_str())
+            .filter(|t| !t.is_empty())
+        {
+            return text_safe::clean(title);
+        }
+        if let Some((name, _, _)) = self.agent_status.get(id).filter(|(n, _, _)| !n.is_empty()) {
+            return text_safe::clean(name);
+        }
+        // Otherwise the folder, spelled as the header and the sidebar spell it.
+        let cwd = self
+            .panels
+            .pane_metadata(id)
+            .and_then(|m| m.cwd.as_deref())
+            .or_else(|| pane.and_then(|p| p["cwd"].as_str()));
+        match cwd {
+            Some(cwd) => text_safe::clean(&tabstrip::cwd_name(cwd)),
+            None => "Terminal".into(),
+        }
+    }
+
+    /// [`Self::pane_base_name`], with where the pane is when another pane of its tab has the
+    /// same name ("Home, left").
     pub(super) fn move_pane_name(&self, id: &str) -> String {
-        self.panels
-            .rows
+        let name = self.pane_base_name(id);
+        let mut siblings = Vec::new();
+        for tab in self.last_layout["model"]["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|w| w["tabs"].as_array().into_iter().flatten())
+        {
+            let mut leaves = Vec::new();
+            tabstrip::collect(&tab["root"], &mut leaves);
+            if leaves.iter().any(|l| l == id) {
+                siblings = leaves;
+            }
+        }
+        let same: Vec<&String> = siblings
             .iter()
-            .find(|row| row.pane == id && !row.title.is_empty())
-            .map_or_else(|| self.pane_title(id), |row| row.title.clone())
+            .filter(|s| self.pane_base_name(s) == name)
+            .collect();
+        if same.len() < 2 {
+            return name;
+        }
+        let at = |pane: &str| {
+            self.views
+                .iter()
+                .find(|v| v.pane == pane)
+                .map(|v| [v.rect[0], v.rect[1]])
+        };
+        if same.len() == 2
+            && let (Some(me), Some(other)) = (
+                at(id),
+                same.iter().find(|s| s.as_str() != id).and_then(|s| at(s)),
+            )
+        {
+            let word = if (me[0] - other[0]).abs() >= (me[1] - other[1]).abs() {
+                if me[0] < other[0] { "left" } else { "right" }
+            } else if me[1] < other[1] {
+                "top"
+            } else {
+                "bottom"
+            };
+            return format!("{name}, {word}");
+        }
+        let number = same.iter().position(|s| s.as_str() == id).unwrap_or(0) + 1;
+        format!("{name}, {number} of {}", same.len())
     }
 
     /// Opens the picker for `source` in the palette's place.
@@ -78,6 +149,27 @@ impl App {
             Source::Pane(self.focused.clone())
         };
         self.open_move_picker(source);
+    }
+
+    /// Left or Right in the picker: the pane goes directly beside the first other pane of its
+    /// tab, on that side.
+    pub(super) fn move_beside_reference(&mut self, edge: &str) {
+        let Some(mover) = self.pick.as_ref().and_then(|p| p.mover.clone()) else {
+            return;
+        };
+        let wanted = move_pick::Shape::Beside(match edge {
+            "left" => "left",
+            _ => "right",
+        });
+        if let Some(row) = self.filtered.iter().position(|row| {
+            row["pick"]
+                .as_u64()
+                .and_then(|at| mover.entries.get(at as usize))
+                .is_some_and(|entry| entry.shape == wanted)
+        }) {
+            self.selected = row;
+            self.choose_move(&mover, row);
+        }
     }
 
     /// Enter on a destination of the picker.

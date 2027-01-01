@@ -1,6 +1,7 @@
 //! Pointer policy through the handlers the window's mouse events call: real moves, presses,
 //! drags and wheel turns in, observable layout, selection, overlay and screen state out.
 
+use super::move_drop::half_rect;
 use super::ui_tests::{screen_text_of, serve_for_window_tests, window_on};
 use super::*;
 use winit::dpi::PhysicalPosition;
@@ -279,11 +280,11 @@ fn drop_edges_follow_the_nearest_side_and_the_middle_swaps() {
     assert_eq!(drop_edge(0.5, 0.95), "bottom");
     assert_eq!(drop_edge(0.1, 0.9), "left");
     let rect = [10.0, 20.0, 100.0, 50.0];
-    assert_eq!(pane_drop_indicator(rect, "left"), [10.0, 20.0, 32.0, 50.0]);
-    assert_eq!(pane_drop_indicator(rect, "right"), [78.0, 20.0, 32.0, 50.0]);
-    assert_eq!(pane_drop_indicator(rect, "top"), [10.0, 20.0, 100.0, 16.0]);
-    assert_eq!(pane_drop_indicator(rect, "bottom")[1], 54.0);
-    assert_eq!(pane_drop_indicator(rect, "center"), rect);
+    assert_eq!(half_rect(rect, "left"), [10.0, 20.0, 50.0, 50.0]);
+    assert_eq!(half_rect(rect, "right"), [60.0, 20.0, 50.0, 50.0]);
+    assert_eq!(half_rect(rect, "top"), [10.0, 20.0, 100.0, 25.0]);
+    assert_eq!(half_rect(rect, "bottom")[1], 45.0);
+    assert_eq!(half_rect(rect, "center"), rect);
 }
 
 #[test]

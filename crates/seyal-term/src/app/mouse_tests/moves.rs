@@ -331,3 +331,31 @@ fn the_move_key_opens_one_picker_that_works_by_keyboard_and_undo_follows_its_key
     again.pick_key(&WinitKey::Named(NamedKey::Escape), false);
     assert!(again.pick.is_none() && again.undo_toast.is_none());
 }
+
+#[test]
+fn two_panes_with_one_name_are_told_apart_by_where_they_are() {
+    let mut app = window();
+    let (left, right) = two_panes(&mut app);
+    let (a, b) = (app.move_pane_name(&left), app.move_pane_name(&right));
+    assert!(a.ends_with(", left"), "{a}");
+    assert!(b.ends_with(", right"), "{b}");
+    assert_eq!(a.trim_end_matches(", left"), b.trim_end_matches(", right"));
+    // A pane alone in its name is just the name.
+    let one = window();
+    assert!(!one.move_pane_name(&one.views[0].pane.clone()).contains(','));
+}
+
+#[test]
+fn the_arrow_keys_in_the_picker_put_the_pane_directly_beside_the_other_one() {
+    let mut app = window();
+    let (left, right) = two_panes(&mut app);
+    app.call("pane.focus", json!({"pane":left}));
+    app.focused = left.clone();
+    app.run_command(keys::Command::MovePane);
+    app.settle_palette();
+    app.pick_key(&WinitKey::Named(NamedKey::ArrowRight), false);
+    app.refresh_layout();
+    assert!(app.pick.is_none());
+    assert!(rect_of(&app, &left)[0] > rect_of(&app, &right)[0]);
+    assert!(app.undo_toast.is_some());
+}
