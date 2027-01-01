@@ -44,6 +44,7 @@ engine/vt/command_results.rs terminal
 session.rs terminal
 session terminal
 session/command_results.rs terminal
+session/message.rs terminal
 session/report_capture.rs terminal
 shell_integ.rs terminal
 termnav.rs terminal
@@ -127,6 +128,7 @@ requests.rs security
 roots.rs security
 # persistence: state files, recovery, history
 persistence persistence
+persistence/live_wire.rs persistence
 # plugins: manifests, hooks, marketplace
 plugins.rs plugins
 plugins plugins
