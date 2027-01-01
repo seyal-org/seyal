@@ -94,7 +94,7 @@ pub(in crate::app) fn parse(task: &str, row: &Value) -> Option<FailedTask> {
         task: task.to_owned(),
         run_id: run_id.to_owned(),
         title: plain(
-            row["summary"]
+            row["title"]
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Task"),
@@ -134,7 +134,7 @@ impl FailedTask {
         let reason = if self.waiting {
             &waits
         } else if self.why.is_empty() {
-            "Core recorded no reason"
+            "No reason was recorded"
         } else {
             &self.why
         };

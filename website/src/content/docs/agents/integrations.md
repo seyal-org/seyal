@@ -9,7 +9,7 @@ The [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/age
 
 ## Install lifecycle hooks
 
-**Not in release 1.0.0.** The first time you start an agent that Seyal can connect to, in a profile with no agent hooks yet, one card asks **Show what agents report?** It lists what Seyal reads (state, approval requests, and the tool and files when the agent reports them), what it never reads (what you type to an agent: only a fingerprint of the text, never the words) and what it never touches (an agent's talk with its AI service). **Yes, Turn On** installs the hook for that agent. **No** installs nothing and is remembered for every agent, so the question does not come back. If you already had a hook from release 1.0.0, Seyal never asks. Change it any time in Settings, Agents.
+**Not in release 1.0.0.** The first time you start an agent that Seyal can connect to, in a profile with no agent hooks yet, one card asks **Show what agents report?** It lists what Seyal reads (state, approval requests, the tool and files when the agent reports them, the agent's last reply, and the path of its transcript file), what it never reads (what you type to an agent: only a fingerprint of the text, never the words) and what it never touches (an agent's talk with its AI service). **Yes, Turn On** installs the hook for that agent. **No** installs nothing and is remembered for every agent, so the question does not come back. If you already had a hook from release 1.0.0, Seyal never asks. Change it any time in Settings, Agents.
 
 Built-in profiles can report status through their lifecycle hooks. With Seyal open, preview the changes for your installed agent. For example:
 

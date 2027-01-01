@@ -10,7 +10,7 @@ fn task(id: &str, status: &str) -> RunTask {
 }
 
 fn row() -> Value {
-    json!({"run_id": "run-1", "summary": "Add refund endpoint", "why": "Type check failed, 3 errors",
+    json!({"run_id": "run-1", "title": "Add refund endpoint", "why": "Type check failed, 3 errors",
         "retry": {"possible": true, "why": null, "text": "Add refunds"},
         "holds": [{"task": "t7", "status": "dependency_failed", "title": "Write tests", "run_id": "run-2"}]})
 }
@@ -85,7 +85,7 @@ fn try_again_is_dimmed_with_the_reason_when_the_text_is_gone() {
 #[test]
 fn a_narrow_card_and_long_names_stay_inside() {
     let mut long = row();
-    long["summary"] = json!("x".repeat(500));
+    long["title"] = json!("x".repeat(500));
     long["why"] = json!("reason ".repeat(100));
     let card = parse("t8", &long).unwrap();
     for width in [220.0_f32, 300.0, 600.0] {
@@ -102,12 +102,12 @@ fn a_narrow_card_and_long_names_stay_inside() {
 
 #[test]
 fn a_row_without_a_run_makes_no_card() {
-    assert!(parse("t8", &json!({"summary": "x"})).is_none());
+    assert!(parse("t8", &json!({"title": "x"})).is_none());
 }
 
 #[test]
 fn a_task_that_waits_offers_start_now_and_says_what_it_waits_for() {
-    let waiting = json!({"run_id": "run-2", "status": "waiting", "summary": "Write refund tests",
+    let waiting = json!({"run_id": "run-2", "status": "waiting", "title": "Write refund tests",
         "waits_for": ["api"]});
     let card = parse("t7", &waiting).unwrap();
     assert_eq!(card.headline(), "Next: Write refund tests");

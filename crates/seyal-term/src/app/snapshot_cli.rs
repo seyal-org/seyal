@@ -467,6 +467,23 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             ));
             app.confirm_hover();
             app.confirm_click();
+        } else if let Some(agent) = step["open_run_of"].as_str() {
+            // The right panel's run Summary for this agent, as opening it from the sidebar does.
+            let got = app.call("agent.get", json!({"agent": agent}));
+            let run = got["run_id"]
+                .as_str()
+                .or_else(|| got["run"]["id"].as_str())
+                .ok_or_else(|| format!("no run of {agent}: {got}"))?
+                .to_owned();
+            app.open_run_changes(&run);
+        } else if step["away_card"].as_bool() == Some(true) {
+            // The card "While you were away", as it opens after a long gap.
+            app.away_open_for_capture(Duration::from_secs(134 * 60));
+        } else if let Some(kind) = step["reports_card"].as_str() {
+            // The one question about agent reports, for this agent kind.
+            app.confirm = Some(agent_reports::card(kind));
+            app.set_overlay(Overlay::Confirm);
+            app.force_dirty = true;
         } else if step["shortcut_update"].as_bool() == Some(true) {
             app.show_shortcut_update(Instant::now());
             app.sync();

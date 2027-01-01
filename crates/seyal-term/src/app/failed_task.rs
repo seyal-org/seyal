@@ -12,16 +12,33 @@ impl App {
         let Some(run) = self.panels.run_evidence.as_ref() else {
             return;
         };
-        let wanted = failed_task::pick(&run.tasks, &run.failure_handled)
-            .or_else(|| failed_task::pick_waiting(&run.tasks))
-            .map(|task| task.id.clone());
-        if !force && wanted == run.failure.as_ref().map(|card| card.task.clone()) {
+        // Core knows a task was tried again (`retried_as`) even after this run is reopened: that
+        // task is dealt with, and the next one is looked at.
+        let mut handled = run.failure_handled.clone();
+        let mut card = None;
+        let mut wanted_task = None;
+        for _ in 0..8 {
+            let Some(run) = self.panels.run_evidence.as_ref() else {
+                return;
+            };
+            let Some(task) = failed_task::pick(&run.tasks, &handled)
+                .or_else(|| failed_task::pick_waiting(&run.tasks))
+                .map(|task| task.id.clone())
+            else {
+                break;
+            };
+            let row = self.call("agent.delegation", json!({"task": task}));
+            if row["retried_as"].as_str().is_some() {
+                handled.push(task);
+                continue;
+            }
+            card = failed_task::parse(&task, &row);
+            wanted_task = Some(task);
+            break;
+        }
+        if !force && wanted_task == self.panels.run_evidence.as_ref().and_then(|run| run.failure.as_ref().map(|card| card.task.clone())) {
             return;
         }
-        let card = wanted.and_then(|task| {
-            let row = self.call("agent.delegation", json!({"task": task}));
-            failed_task::parse(&task, &row)
-        });
         if let Some(run) = self.panels.run_evidence.as_mut()
             && run.failure != card
         {

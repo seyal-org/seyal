@@ -176,6 +176,7 @@ impl Runtime {
             "task": id, "status": shown,
             "from": parent, "to": child, "run": child,
             "run_id": ext.run_id,
+            "retried_as": ext.retried_as.as_deref().filter(|id| !id.is_empty()),
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
             "delivered": task_receipt::delivered_report(&delivery, ext.delivery_note.as_deref(), ext.ready_evidence.as_deref()),

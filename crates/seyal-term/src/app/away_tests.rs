@@ -23,7 +23,7 @@ fn happened() -> panels::Activity {
 #[test]
 fn the_gap_is_measured_on_a_clock_nobody_sleeps_on() {
     let mut state = State::default();
-    let t0 = Instant::now();
+    let t0 = SystemTime::now();
     let after = |m: u64| t0 + Duration::from_secs(m * 60);
     assert_eq!(
         state.touch(t0, Input::Pointer, 30 * MIN),
@@ -116,7 +116,7 @@ fn window(dir: &str) -> App {
 fn returning_after_the_time_opens_one_card_and_esc_or_typing_closes_it() {
     let mut app = window("away-open");
     app.panels.activity = happened();
-    let t0 = Instant::now();
+    let t0 = SystemTime::now();
     assert!(!app.away_event_at(&WindowEvent::Focused(true), t0));
     assert!(app.away.card.is_none());
     assert!(!app.away_event_at(&WindowEvent::Focused(true), t0 + 31 * MIN));
@@ -164,7 +164,7 @@ fn off_and_quiet_windows_show_nothing() {
         "settings.set",
         json!({"key": "ui.away_minutes", "value": 0}),
     );
-    let t0 = Instant::now();
+    let t0 = SystemTime::now();
     app.away_event_at(&WindowEvent::Focused(true), t0);
     app.away_event_at(&WindowEvent::Focused(true), t0 + 600 * MIN);
     assert!(app.away.card.is_none(), "off");
@@ -179,7 +179,7 @@ fn off_and_quiet_windows_show_nothing() {
 fn a_row_button_goes_to_its_place_and_closes_the_card() {
     let mut app = window("away-click");
     app.panels.activity = happened();
-    let t0 = Instant::now();
+    let t0 = SystemTime::now();
     app.away_event_at(&WindowEvent::Focused(true), t0);
     app.away_event_at(&WindowEvent::Focused(true), t0 + 40 * MIN);
     let laid = app.away_laid(None).unwrap().0;
@@ -192,4 +192,54 @@ fn a_row_button_goes_to_its_place_and_closes_the_card() {
     assert!(app.away_click());
     assert!(app.away.card.is_none());
     assert!(!app.away_click(), "no card, no click taken");
+}
+
+#[test]
+fn esc_is_used_up_only_by_a_card_that_was_drawn() {
+    let mut app = window("away-esc");
+    app.panels.activity = happened();
+    let t0 = SystemTime::now();
+    app.away_event_at(&WindowEvent::Focused(true), t0);
+    app.away_event_at(&WindowEvent::Focused(true), t0 + 40 * MIN);
+    assert!(app.away.card.is_some());
+    assert!(!app.away_key_closes(true, t0 + 41 * MIN), "no frame drew it yet");
+    assert!(app.away.card.is_none());
+    app.away_event_at(&WindowEvent::Focused(true), t0 + 90 * MIN);
+    let mut scene = gpu::UiScene::default();
+    app.draw_away(&mut scene, app.chrome_colors(), None);
+    assert!(app.away_key_closes(true, t0 + 91 * MIN), "it was on screen");
+    assert!(app.away.card.is_none());
+}
+
+#[test]
+fn a_clock_that_went_back_is_no_time_away_and_running_things_alone_open_nothing() {
+    let mut state = State::default();
+    let t0 = SystemTime::now();
+    state.touch(t0 + 100 * MIN, Input::Pointer, 30 * MIN);
+    assert_eq!(state.touch(t0, Input::Pointer, 30 * MIN), None);
+    let mut app = window("away-working");
+    app.panels.activity = activity(
+        json!([]),
+        json!([{"label": "npm run dev", "secs": 7000, "pane": "p5", "tab": "t5", "workspace": "w1"}]),
+    );
+    app.away_event_at(&WindowEvent::Focused(true), t0);
+    app.away_event_at(&WindowEvent::Focused(true), t0 + 40 * MIN);
+    assert!(app.away.card.is_none(), "still running is not news");
+}
+
+#[test]
+fn a_screen_reader_reads_the_card_and_presses_its_rows() {
+    let mut app = window("away-access");
+    app.panels.activity = happened();
+    let t0 = SystemTime::now();
+    app.away_event_at(&WindowEvent::Focused(true), t0);
+    app.away_event_at(&WindowEvent::Focused(true), t0 + 40 * MIN);
+    assert!(app.accessible_away().is_none(), "not drawn yet");
+    let mut scene = gpu::UiScene::default();
+    app.draw_away(&mut scene, app.chrome_colors(), None);
+    let panel = app.accessible_away().expect("the card");
+    assert_eq!(panel.rows.len(), 5, "four rows and Close");
+    assert!(panel.rows[0].1.starts_with("Needs you:") && panel.rows[0].1.contains("Press to answer"));
+    assert!(app.away_access_click(panel.rows[4].0));
+    assert!(app.away.card.is_none());
 }

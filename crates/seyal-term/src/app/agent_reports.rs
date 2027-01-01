@@ -11,6 +11,15 @@ use super::*;
 
 const NOTICE_ID: &str = "agent-reports";
 
+/// The question waits until nothing has been typed for this long, so a key meant for a terminal
+/// never lands on it.
+const QUIET: Duration = Duration::from_secs(5);
+
+/// Whether the person has been idle long enough to be asked.
+fn quiet_enough(last_typed: Option<Instant>, now: Instant) -> bool {
+    last_typed.is_none_or(|at| now.saturating_duration_since(at) >= QUIET)
+}
+
 /// Kinds already looked at in this window: each is read once.
 #[derive(Default)]
 pub(super) struct State {
@@ -39,13 +48,14 @@ pub(super) fn hook_states(call: &dyn Fn(&str, Value) -> Option<Value>) -> Vec<(S
 /// What the person is asked, for the agent `kind`.
 pub(super) fn card(kind: &str) -> Confirm {
     let kind = text_safe::clean(kind);
-    let lead = format!(
+    let detail = format!(
         "Let {kind} tell Seyal what it is doing, so the sidebar, the bell and task states are right without guessing. This adds Seyal's status hook to {kind}'s own settings file."
     );
+    let lead = format!("Let {kind} tell Seyal what it is doing, so the sidebar and bell are right.");
     Confirm {
         title: "Show what agents report?".to_owned(),
         subject: kind.clone(),
-        detail: lead.clone(),
+        detail,
         agents: None,
         action: "hooks.install".to_owned(),
         params: json!({"agent": kind}),
@@ -59,13 +69,16 @@ pub(super) fn card(kind: &str) -> Confirm {
             rows: vec![
                 (
                     "Seyal reads".to_owned(),
-                    "Its state, its approval requests, and the tool and files when it reports them"
+                    "State, approvals, tool and files it reports"
                         .to_owned(),
                 ),
                 (
+                    "Also reads".to_owned(),
+                    "Its last reply, and where its transcript is".to_owned(),
+                ),
+                (
                     "Never read".to_owned(),
-                    "What you type to an agent: Seyal gets a fingerprint of the text, not the words"
-                        .to_owned(),
+                    "What you type: a fingerprint, not the words".to_owned(),
                 ),
                 (
                     "Never touched".to_owned(),
@@ -73,7 +86,7 @@ pub(super) fn card(kind: &str) -> Confirm {
                 ),
             ],
             note: Some(
-                "No asks nothing more, for any agent. Settings, Agents changes this later."
+                "No asks nothing more. Settings, Agents changes this."
                     .to_owned(),
             ),
             typed: None,
@@ -100,6 +113,10 @@ impl App {
     /// After the agents list changed: asks once, when nothing else is on screen.
     pub(super) fn offer_agent_reports(&mut self) {
         if self.overlay != Overlay::None || self.confirm.is_some() || self.window_mode {
+            return;
+        }
+        // Nothing is marked as looked at: the next change of the agents list asks again.
+        if !quiet_enough(self.last_typed_at, Instant::now()) {
             return;
         }
         let kinds: Vec<String> = self
@@ -150,7 +167,8 @@ mod tests {
         assert_eq!(c.cancel_label(), "No");
         let rich = c.rich.as_ref().unwrap();
         let labels: Vec<_> = rich.rows.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(labels, ["Seyal reads", "Never read", "Never touched"]);
+        assert_eq!(labels, ["Seyal reads", "Also reads", "Never read", "Never touched"]);
+        assert!(rich.rows[1].1.contains("last reply") && rich.rows[1].1.contains("transcript"));
         assert_eq!(
             c.accepted_params(),
             json!({"agent": "claude", "confirm": true})
@@ -176,6 +194,26 @@ mod tests {
             asked.get(),
             2,
             "claim ran only when a question was possible"
+        );
+    }
+
+    #[test]
+    fn the_question_waits_until_nothing_was_typed_for_a_few_seconds() {
+        let now = Instant::now();
+        assert!(quiet_enough(None, now));
+        assert!(!quiet_enough(Some(now), now + Duration::from_secs(2)));
+        assert!(quiet_enough(Some(now), now + Duration::from_secs(6)));
+        let dir = crate::test_support::unique_dir("reports-typing");
+        let mut app = App::with_runtime(
+            None,
+            Runtime::with_state(Some(dir.join("terminal-runtime.json"))),
+        );
+        app.agents = agent("claude");
+        app.last_typed_at = Some(Instant::now());
+        app.offer_agent_reports();
+        assert!(
+            !app.agent_reports.looked_at.contains("claude"),
+            "deferred, not forgotten"
         );
     }
 

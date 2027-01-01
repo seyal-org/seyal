@@ -14,7 +14,11 @@ use crate::app::{
     panels::{AgentNode, BgItem, Place},
     tokens,
 };
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+
+/// Node ids of the card as a screen reader reads it: its rows, then Close.
+pub(super) const A11Y_AWAY: u64 = 0x7a00_0000;
+const A11Y_AWAY_CLOSE: u64 = A11Y_AWAY + 0x100;
 
 const WIDTH: f32 = 460.0;
 const HEAD: f32 = 64.0;
@@ -73,10 +77,13 @@ pub(super) struct Row {
 /// When the person last did anything in the window, and the card that is open.
 #[derive(Default)]
 pub(super) struct State {
-    last: Option<Instant>,
+    /// Wall-clock time: the monotonic clock stops while the Mac sleeps, and sleep is time away.
+    last: Option<SystemTime>,
     card: Option<Card>,
     /// The last frame left the card out because the line being typed is in the way.
     cleared: std::cell::Cell<bool>,
+    /// The last frame drew the card: only then does Esc belong to it.
+    shown: std::cell::Cell<bool>,
     /// Where the cursor row ended in the last frame, for clicks.
     cursor: std::cell::Cell<Option<f32>>,
 }
@@ -97,14 +104,17 @@ pub(super) enum Input {
 
 impl State {
     /// Notes an input at `now`. Returns how long the person was away when the gap is at least
-    /// `threshold` and the input may open the card (a key may not).
+    /// `threshold` and the input may open the card (a key may not). A clock that went back
+    /// counts as no gap.
     pub(super) fn touch(
         &mut self,
-        now: Instant,
+        now: SystemTime,
         input: Input,
         threshold: Duration,
     ) -> Option<Duration> {
-        let gap = self.last.map(|last| now.saturating_duration_since(last));
+        let gap = self
+            .last
+            .map(|last| now.duration_since(last).unwrap_or(Duration::ZERO));
         self.last = Some(now);
         gap.filter(|gap| input == Input::Pointer && !threshold.is_zero() && *gap >= threshold)
     }
@@ -138,11 +148,12 @@ fn working(agent: &AgentNode) -> bool {
 fn names(items: &[&str]) -> String {
     let shown: Vec<&str> = items.iter().copied().take(3).collect();
     let more = items.len().saturating_sub(shown.len());
-    let mut text = shown.join(", ");
+    let text = shown.join(", ");
     if more > 0 {
-        text.push_str(&format!(" and {more} more"));
+        format!("{text} and {more} more")
+    } else {
+        text
     }
-    text
 }
 
 fn minutes(secs: u64) -> String {
@@ -322,10 +333,10 @@ impl App {
     /// Every input comes through here first. Returns true when the event is used up (Esc while
     /// the card is open).
     pub(super) fn away_event(&mut self, e: &WindowEvent) -> bool {
-        self.away_event_at(e, Instant::now())
+        self.away_event_at(e, SystemTime::now())
     }
 
-    pub(super) fn away_event_at(&mut self, e: &WindowEvent, now: Instant) -> bool {
+    pub(super) fn away_event_at(&mut self, e: &WindowEvent, now: SystemTime) -> bool {
         let input = match e {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if hints::is_modifier_key(&event.logical_key) {
@@ -333,9 +344,7 @@ impl App {
                 }
                 let esc = event.logical_key == WinitKey::Named(NamedKey::Escape);
                 if self.away.card.is_some() {
-                    self.close_away();
-                    self.away.last = Some(now);
-                    return esc;
+                    return self.away_key_closes(esc, now);
                 }
                 Input::Key
             }
@@ -346,10 +355,10 @@ impl App {
             _ => return false,
         };
         // The setting is read only when the gap could matter (it cannot be under a minute).
-        let long_gap = self
-            .away
-            .last
-            .is_some_and(|last| now.saturating_duration_since(last) >= Duration::from_secs(60));
+        let long_gap = self.away.last.is_some_and(|last| {
+            now.duration_since(last)
+                .is_ok_and(|gap| gap >= Duration::from_secs(60))
+        });
         let threshold = if long_gap {
             self.away_threshold()
         } else {
@@ -361,6 +370,19 @@ impl App {
         false
     }
 
+    /// Opens the card as after `away` of absence (for a capture).
+    pub(super) fn away_open_for_capture(&mut self, away: Duration) {
+        self.open_away(away);
+    }
+
+    /// A key while the card is open closes it. Esc is used up only when the card was on screen.
+    pub(super) fn away_key_closes(&mut self, esc: bool, now: SystemTime) -> bool {
+        let seen = self.away.shown.get();
+        self.close_away();
+        self.away.last = Some(now);
+        esc && seen
+    }
+
     fn open_away(&mut self, away: Duration) {
         if self.away.card.is_some() {
             return;
@@ -370,7 +392,9 @@ impl App {
             &self.panels.activity.agents,
             &self.panels.activity.background,
         );
-        if rows.is_empty() {
+        // Something still running is not news: the card opens for what needs you, failed or
+        // finished.
+        if rows.iter().all(|row| row.kind == Kind::Working) {
             return;
         }
         self.announce(format!(
@@ -386,6 +410,7 @@ impl App {
     }
 
     pub(super) fn close_away(&mut self) {
+        self.away.shown.set(false);
         if self.away.card.take().is_some() {
             self.force_dirty = true;
         }
@@ -412,6 +437,7 @@ impl App {
         self.away
             .cleared
             .set(self.away.card.is_some() && laid.is_none());
+        self.away.shown.set(laid.is_some());
         let Some((laid, card)) = laid else {
             return;
         };
@@ -521,6 +547,65 @@ impl App {
             Some("esc"),
             colors,
         );
+    }
+
+    /// The card as a screen reader reads it: one row per line, each pressing the row's button,
+    /// then Close. None while the card is not on screen.
+    pub(super) fn accessible_away(&self) -> Option<panels::AccessiblePanel> {
+        let card = self.away.card.as_ref().filter(|_| self.away.shown.get())?;
+        let mut rows: Vec<(u64, String, bool)> = card
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let press = row
+                    .kind
+                    .button()
+                    .filter(|_| row.place.is_some())
+                    .map_or(String::new(), |label| format!(" Press to {}.", label.to_lowercase()));
+                (
+                    A11Y_AWAY + 1 + i as u64,
+                    format!("{}: {}. {}.{press}", row.kind.word(), row.title, row.sub),
+                    false,
+                )
+            })
+            .collect();
+        rows.push((A11Y_AWAY_CLOSE, "Close".into(), false));
+        Some(panels::AccessiblePanel {
+            id: A11Y_AWAY,
+            label: format!("While you were away, {}", span_text(card.away)),
+            rows,
+        })
+    }
+
+    /// An assistive technology pressing a row of the card or Close.
+    pub(super) fn away_access_click(&mut self, node: u64) -> bool {
+        if self.away.card.is_none() || !self.away.shown.get() {
+            return false;
+        }
+        if node == A11Y_AWAY_CLOSE {
+            self.close_away();
+            self.sync();
+            return true;
+        }
+        let Some(index) = node.checked_sub(A11Y_AWAY + 1) else {
+            return false;
+        };
+        let Some(row) = self
+            .away
+            .card
+            .as_ref()
+            .and_then(|card| card.rows.get(index as usize))
+        else {
+            return false;
+        };
+        let place = row.place.clone();
+        self.close_away();
+        if let Some(place) = place {
+            self.goto_place(&place);
+        }
+        self.sync();
+        true
     }
 
     /// A click on the card. A row's button goes to its place and closes the card; Close closes

@@ -72,6 +72,7 @@ mod task_receipt;
 mod task_reply;
 mod task_scope;
 mod task_shape;
+mod task_retry;
 mod task_start_now;
 mod task_store;
 mod task_table;
