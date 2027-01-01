@@ -219,7 +219,7 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
     assert!(
         app.notices
             .latest()
-            .is_some_and(|notice| notice.text.contains("Objective")
+            .is_some_and(|notice| notice.text.contains("What it is for")
                 && notice.text.contains("Review deployment notes"))
     );
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
@@ -689,10 +689,14 @@ fn the_sidebar_pane_menu_moves_the_clicked_pane_to_a_chosen_tab() {
         assert!(app.pick.is_some());
     };
     let choose = |app: &mut App, tab: &str| {
+        let mover = app.pick.as_ref().and_then(|p| p.mover.clone()).unwrap();
         let row = app
             .filtered
             .iter()
-            .position(|row| row["name"] == tab)
+            .position(|row| {
+                mover.entries[row["pick"].as_u64().unwrap() as usize].destination
+                    == json!({"kind":"tab","tab":tab})
+            })
             .unwrap();
         app.run_palette_entry(row);
         app.refresh_layout();
@@ -707,10 +711,12 @@ fn the_sidebar_pane_menu_moves_the_clicked_pane_to_a_chosen_tab() {
         contains_pane(&app, &tabs[1]),
         "opening the picker does not move the pane"
     );
-    let destinations: Vec<_> = app
-        .filtered
+    let mover = app.pick.as_ref().and_then(|p| p.mover.clone()).unwrap();
+    let destinations: Vec<_> = mover
+        .entries
         .iter()
-        .map(|row| row["name"].as_str().unwrap())
+        .filter(|entry| entry.destination["kind"] == "tab")
+        .map(|entry| entry.destination["tab"].as_str().unwrap())
         .collect();
     assert_eq!(destinations, [tabs[0].as_str(), tabs[2].as_str()]);
     app.pick_key(&WinitKey::Named(NamedKey::Escape), false);

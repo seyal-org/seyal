@@ -247,6 +247,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "usage.export",
             "usage.summary",
             "kube.contexts",
+            "kube.namespaces",
             "kube.pane_context",
             "kube.pods",
             "closed.list",
@@ -336,6 +337,8 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "host.copy_cancel",
             "host.disconnect",
             "host.edit",
+            "kube.pane_set",
+            "kube.label_context",
             "host.rename_group",
             "connections.show",
             "inbox.dismiss",
@@ -854,7 +857,10 @@ pub(super) const FAMILIES: &[(&str, &[&str])] = &[
             "remote.fetch_open",
         ],
     ),
-    ("kube.read", &["kube.logs_pane", "kube.pods"]),
+    (
+        "kube.read",
+        &["kube.logs_pane", "kube.namespaces", "kube.pods"],
+    ),
     ("kube.exec", &["kube.exec_pane", "kube.port_forward"]),
 ];
 

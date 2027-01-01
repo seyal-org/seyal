@@ -430,6 +430,8 @@ fn panel_controls() -> Seen {
     controls_out_of_sight(|| {
         let mut app = short(view_tests::manage());
         view_tests::select_host(&mut app, "h1");
+        // The fields are the last tab, Settings.
+        crate::app::cx::panel::show_settings(&mut app);
         app
     })
 }

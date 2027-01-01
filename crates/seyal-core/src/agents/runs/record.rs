@@ -97,6 +97,8 @@ pub(super) struct Record {
     pub adapter_health: Option<String>,
     pub home: Value,
     pub repos: Vec<String>,
+    #[serde(skip)]
+    pub evidence: super::edit_store::Evidence,
     /// Owner-authorized roots captured at launch with their original directory identities.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub launch_roots: Vec<super::git::AuthorizedRoot>,
@@ -176,6 +178,7 @@ impl Record {
             adapter_health: None,
             home: Value::Null,
             repos: Vec::new(),
+            evidence: super::edit_store::Evidence::default(),
             launch_roots: Vec::new(),
             worktrees: Vec::new(),
             pending_git: None,
@@ -221,7 +224,7 @@ impl Record {
         self.revision = self.revision.saturating_add(1);
         if !matches!(
             kind,
-            "pin" | "renamed" | "worktree" | "scanned" | "task" | "approval"
+            "pin" | "renamed" | "worktree" | "scanned" | "task" | "approval" | "checkout_verified"
         ) {
             self.last_activity_ms = now;
         }

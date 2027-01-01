@@ -541,6 +541,18 @@ pub(super) enum SidebarMenuAction {
     RenameTab,
     RenamePane,
     MovePaneToTab,
+    /// The tab goes beside a pane, into another tab, or to a workspace of its own.
+    MoveTab,
+    CloseTab,
+    CloseOtherTabs,
+    /// The terminal's own menu (a right-click in the pane, not on its header).
+    CopySelection,
+    PasteText,
+    FindInPane,
+    SplitPaneRight,
+    SplitPaneDown,
+    ZoomPane,
+    ClosePane,
     SetObjective,
     ViewObjective,
     ClearObjective,
@@ -597,11 +609,21 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
-            Self::MovePaneToTab => "Move Pane to Tab…",
-            Self::SetObjective => "Set Objective…",
-            Self::ViewObjective => "View Objective",
-            Self::ClearObjective => "Clear Objective",
-            Self::HandoffAgent => "Hand Off Work…",
+            Self::MovePaneToTab => "Move Pane\u{2026}",
+            Self::MoveTab => "Move into Another Tab\u{2026}",
+            Self::CloseTab => "Close Tab",
+            Self::CloseOtherTabs => "Close Other Tabs",
+            Self::CopySelection => "Copy",
+            Self::PasteText => "Paste",
+            Self::FindInPane => "Find\u{2026}",
+            Self::SplitPaneRight => "Split Right",
+            Self::SplitPaneDown => "Split Down",
+            Self::ZoomPane => "Make Pane Large",
+            Self::ClosePane => "Close Pane",
+            Self::SetObjective => "Note What It Is For…",
+            Self::ViewObjective => "Show What It Is For",
+            Self::ClearObjective => "Clear the Note",
+            Self::HandoffAgent => "Pass This Task to Another Agent…",
             Self::ShowAgentChanges => "Show Changes",
             Self::ShowAgentRun => "Open Run Details",
             Self::DownloadFromHost => "Download from Host…",
@@ -624,6 +646,10 @@ impl SidebarMenuAction {
             Self::CloseWorkspace => 2,
             Self::RenameTab
             | Self::RenamePane
+            | Self::MoveTab
+            | Self::CopySelection
+            | Self::PasteText
+            | Self::FindInPane
             | Self::MovePaneToTab
             | Self::SetObjective
             | Self::ViewObjective
@@ -635,6 +661,8 @@ impl SidebarMenuAction {
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus | Self::ClearObjective => {
                 2
             }
+            Self::SplitPaneRight | Self::SplitPaneDown | Self::ZoomPane => 1,
+            Self::CloseTab | Self::CloseOtherTabs | Self::ClosePane => 3,
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar
             | Self::CollapseToRail
@@ -643,7 +671,10 @@ impl SidebarMenuAction {
     }
 
     pub(super) fn destructive(self) -> bool {
-        self == Self::CloseWorkspace
+        matches!(
+            self,
+            Self::CloseWorkspace | Self::CloseTab | Self::ClosePane
+        )
     }
 
     /// The default chord shown beside the item, as Core writes it.
@@ -651,6 +682,14 @@ impl SidebarMenuAction {
         let mac = cfg!(target_os = "macos");
         match self {
             Self::NewTab => Some(if mac { "cmd+t" } else { "ctrl+shift+t" }),
+            Self::CopySelection => Some(if mac { "cmd+c" } else { "ctrl+shift+c" }),
+            Self::PasteText => Some(if mac { "cmd+v" } else { "ctrl+shift+v" }),
+            Self::FindInPane => Some(if mac { "cmd+f" } else { "ctrl+shift+f" }),
+            Self::SplitPaneRight => Some(if mac { "cmd+d" } else { "ctrl+shift+d" }),
+            Self::SplitPaneDown => Some(if mac { "cmd+shift+d" } else { "ctrl+shift+e" }),
+            Self::ZoomPane => mac.then_some("cmd+shift+enter"),
+            Self::ClosePane => Some(if mac { "cmd+w" } else { "ctrl+shift+w" }),
+            Self::MovePaneToTab | Self::MoveTab => Some(if mac { "cmd+i" } else { "ctrl+shift+i" }),
             Self::CollapseToRail | Self::ExpandSidebar => {
                 Some(if mac { "cmd+\\" } else { "ctrl+shift+\\" })
             }

@@ -421,6 +421,7 @@ impl App {
                 zoomed: self.zoomed(&view.pane),
                 title: title.clone(),
                 tab: active_tab_title.clone(),
+                place_menu: self.place_menu_on(&view.pane),
                 process_description: self.with_restore_words(&view.session, {
                     let process = metadata.and_then(|row| {
                         row.process_description(
@@ -632,7 +633,7 @@ impl App {
         if let Some((target, edge)) = &self.drop_preview
             && let Some(view) = self.views.iter().find(|view| &view.pane == target)
         {
-            let rect = pane_drop_indicator(geometry.view(view).card, edge);
+            let rect = move_drop::half_rect(geometry.view(view).card, edge);
             let [r, g, b, _] = colors.accent;
             chrome::shape(&mut chrome, rect, 8.0, [r, g, b, 57], colors.accent);
         }
@@ -797,6 +798,7 @@ impl App {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
             fade_with_width(&mut chrome, start, rect, panel_full[1]);
         }
+        self.draw_move_drop(&mut chrome, colors);
         if let Some(ring) = focus_ring {
             let surfaces = [
                 Some(chrome::toolbar_surface(self, geometry)),

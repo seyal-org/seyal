@@ -5,9 +5,9 @@ use super::super::hosts::{self, Host};
 use super::super::view::{self, Column};
 use super::fields::{self, Field, Record};
 use super::{
-    APPLIES, App, CLOSE_FIRST, CONNECT, DOWNLOAD, GO_TO_PANE, NEED_PANE, REMOVE, SAVES, Stop, TABS,
-    TEST, UPLOAD, UiRect, UiScene, activate, contains, menu, read_only, shown, stops, switch_tab,
-    text_of,
+    APPLIES, App, CLOSE_FIRST, CONNECT, DOWNLOAD, GO_TO_PANE, NEED_PANE, OVERVIEW, REMOVE, SAVES,
+    SETTINGS, Stop, TABS, TEST, UPLOAD, UiRect, UiScene, activate, can_undo, contains, menu,
+    read_only, shown, stops, switch_tab, text_of,
 };
 use crate::app::appearance::{ChromeColors, Status};
 use crate::app::chrome::{self, Icon};
@@ -30,6 +30,8 @@ const PORT_W: f32 = 64.0;
 
 const FROM_CONFIG: &str = "From your SSH config";
 const CHAIN_HELP: &str = "A jump host. For a chain, choose several in order.";
+const KEY_HELP: &str = "The key ssh signs in with. Seyal never opens the key file.";
+const LABEL_HELP: &str = "A word such as prod or staging that marks this server. It follows the group unless you set one.";
 const DEFAULT_KEY: &str = "Default (ssh decides)";
 /// A value of the SSH config that could not be read, or one a short read does not carry.
 const NOT_READ: &str = "Not read";
@@ -46,9 +48,13 @@ mod card;
 use card::{config_card, config_words};
 #[path = "panel_draw_fields.rs"]
 mod form;
-use form::{details, effective, environment_words, hop_name, key_words, refused, unset_port};
+use form::{
+    details, effective, environment_words, hop_name, key_words, label, refused, unset_port,
+};
+#[path = "panel_overview.rs"]
+mod overview;
 
-const TAB_NAMES: [&str; 4] = ["Details", "Forwards", "Activity", "Agents"];
+const TAB_NAMES: [&str; 5] = ["Overview", "Forwards", "Activity", "Agents", "Settings"];
 
 /// Where a control is.
 #[derive(Clone, Copy)]
@@ -241,7 +247,7 @@ fn primary_label(host: &Host) -> &'static str {
     }
 }
 
-fn tab_labels(app: &App, host: &Host) -> [String; 4] {
+fn tab_labels(app: &App, host: &Host) -> [String; 5] {
     let count = |name: &str, n: usize| {
         if n > 0 {
             format!("{name} {n}")
@@ -254,6 +260,7 @@ fn tab_labels(app: &App, host: &Host) -> [String; 4] {
         count(TAB_NAMES[1], host.forwards_open),
         TAB_NAMES[2].to_owned(),
         count(TAB_NAMES[3], view::grants(app, &host.id)),
+        TAB_NAMES[4].to_owned(),
     ]
 }
 
@@ -283,11 +290,14 @@ fn header(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
     }
     let capsule = host.env.as_ref().map_or(0.0, |env| env.width());
     let text_left = left + 42.0;
-    let room = (x + w - SIDE - text_left - capsule - 8.0).max(0.0);
-    let name = kit::fit_end(&host.label, 16.0, Weight::Semibold, room - 24.0);
+    let text_room = (x + w - SIDE - text_left).max(0.0);
+    let room = (text_room - capsule - 8.0).max(0.0);
+    let stacked = room < kit::text_width_w(&host.label, 16.0, Weight::Semibold) + 28.0;
+    let name_room = if stacked { text_room } else { room };
+    let name = kit::fit_end(&host.label, 16.0, Weight::Semibold, name_room - 28.0);
     let name_w = kit::text_width_w(&name, 16.0, Weight::Semibold);
     pen.text(
-        [text_left, y + 16.0, (room - 20.0).max(0.0), 20.0],
+        [text_left, y + 16.0, (name_room - 24.0).max(0.0), 20.0],
         &name,
         16.0,
         colors.text,
@@ -315,7 +325,12 @@ fn header(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
         let width = capsule.min(inner - 42.0);
         environment_tag::draw(
             scene,
-            [x + w - SIDE - width, y + 23.0, width, 20.0],
+            [
+                x + w - SIDE - width,
+                y + if stacked { 36.0 } else { 23.0 },
+                width,
+                20.0,
+            ],
             env,
             colors,
         );
@@ -329,30 +344,55 @@ fn buttons(pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
     let second = pen.second();
     let dots = [x + w - 26.0, y + 5.0, 26.0, 26.0];
     let width = |label: &str| kit::text_width_w(label, 12.5, Weight::Medium) + 20.0;
-    let download = [dots[0] - 6.0 - width(DOWNLOAD), y, width(DOWNLOAD), h];
-    let upload = [download[0] - 8.0 - width(UPLOAD), y, width(UPLOAD), h];
-    let chevron = [upload[0] - 8.0 - 34.0, y, 34.0, h];
-    let primary = [x, y, (chevron[0] - 2.0 - x).max(0.0), h];
     let label = format!(
         "{} {}",
         primary_label(host),
         kit::format_chord("enter", kit::MAC)
     );
-    pen.button(Stop::Primary, primary, &label, ButtonKind::Primary, false);
+    let compact = w < width(&label) + 36.0 + width(UPLOAD) + width(DOWNLOAD) + 56.0;
+    let transfer_width = |title| if compact { 32.0 } else { width(title) };
+    let download = [
+        dots[0] - 6.0 - transfer_width(DOWNLOAD),
+        y,
+        transfer_width(DOWNLOAD),
+        h,
+    ];
+    let upload = [
+        download[0] - 8.0 - transfer_width(UPLOAD),
+        y,
+        transfer_width(UPLOAD),
+        h,
+    ];
+    let chevron = [upload[0] - 8.0 - 34.0, y, 34.0, h];
+    let primary = [x, y, (chevron[0] - 2.0 - x).max(0.0), h];
+    let shown = if primary[2] < width(&label) {
+        primary_label(host)
+    } else {
+        &label
+    };
+    pen.button(Stop::Primary, primary, shown, ButtonKind::Primary, false);
     pen.button(Stop::Chevron, chevron, "", ButtonKind::Primary, false);
     pen.icon(
         [chevron[0] + 17.0, y + h * 0.5],
         Icon::ChevronDown,
         tokens::ON_LENS,
     );
-    pen.button(Stop::Upload, upload, UPLOAD, ButtonKind::Secondary, !open);
-    pen.button(
-        Stop::Download,
-        download,
-        DOWNLOAD,
-        ButtonKind::Secondary,
-        !open,
-    );
+    for (stop, rect, label, glyph) in [
+        (Stop::Upload, upload, UPLOAD, Glyph::Upload),
+        (Stop::Download, download, DOWNLOAD, Glyph::Download),
+    ] {
+        pen.button(
+            stop,
+            rect,
+            if compact { "" } else { label },
+            ButtonKind::Secondary,
+            !open,
+        );
+        if compact {
+            let ink = if open { pen.colors.text } else { second };
+            pen.glyph([rect[0] + rect[2] * 0.5, y + h * 0.5], glyph, ink);
+        }
+    }
     pen.hit(Stop::Dots, dots);
     if contains(dots, pen.pointer) {
         let wash = tokens::hover(pen.colors.dark);
@@ -388,10 +428,35 @@ fn hint(pen: &mut Pen<'_>, [x, y, w]: [f32; 3], words: &str) {
 fn tabs(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
     let colors = pen.colors;
     pen.fill([x, y, w, h], 10.0, tokens::tray(colors.dark));
-    let labels = tab_labels(app, host);
+    let mut labels = tab_labels(app, host);
+    let measure = |labels: &[String], size: f32| -> f32 {
+        labels
+            .iter()
+            .map(|l| kit::text_width_w(l, size, Weight::Medium))
+            .sum()
+    };
+    // In a narrow panel the words get smaller, then lose their counts, before any is cut:
+    // Settings, the last tab, must stay whole.
+    let room = w - 6.0 - 2.0 * labels.len() as f32;
+    let fits =
+        |labels: &[String], size: f32| measure(labels, size) + 6.0 * labels.len() as f32 <= room;
+    let mut size = 12.5;
+    for next in [12.5, 11.5, 10.5, 10.0, 9.5] {
+        size = next;
+        if fits(&labels, size) {
+            break;
+        }
+    }
+    if !fits(&labels, size) {
+        labels = TAB_NAMES.map(str::to_owned);
+    }
+    let words_w = measure(&labels, size);
     let mut left = x + 3.0;
+    let pad = ((w - 6.0 - words_w - 2.0 * labels.len() as f32) / (2.0 * labels.len() as f32))
+        .clamp(3.0, 11.0);
     for (i, label) in labels.iter().enumerate() {
-        let width = (kit::text_width_w(label, 12.5, Weight::Medium) + 22.0).min(x + w - 3.0 - left);
+        let width =
+            (kit::text_width_w(label, size, Weight::Medium) + 2.0 * pad).min(x + w - 3.0 - left);
         let item = [left, y + 3.0, width.max(0.0), h - 6.0];
         let on = i == app.cx.panel.tab;
         if on {
@@ -406,9 +471,14 @@ fn tabs(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
         });
         let ink = if on { colors.text } else { pen.second() };
         pen.text(
-            [item[0] + 11.0, y + 8.0, (width - 16.0).max(0.0), 18.0],
+            [
+                item[0] + pad,
+                y + 8.0,
+                (width - 2.0 * pad + 6.0).max(0.0),
+                18.0,
+            ],
             label,
-            12.5,
+            size,
             ink,
             Weight::Medium,
         );
@@ -422,13 +492,30 @@ fn tabs(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
 // ---------------------------------------------------------------- footer and the whole
 
 fn footer_height(app: &App) -> f32 {
-    if app.cx.panel.tab != 0 {
+    if app.cx.panel.tab != SETTINGS {
         return 0.0;
     }
     FOOT
 }
 
-fn footer(pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
+/// What the footer says of saving: that it happens by itself and, once something was saved,
+/// the chord that undoes the last edit.
+fn saves_words(undo: bool) -> String {
+    if !undo {
+        return SAVES.to_owned();
+    }
+    let chord = kit::format_chord(
+        if cfg!(target_os = "macos") {
+            "cmd+z"
+        } else {
+            "ctrl+z"
+        },
+        kit::MAC,
+    );
+    format!("Saved. {chord} undoes it")
+}
+
+fn footer(pen: &mut Pen<'_>, host: &Host, undo: bool, [x, y, w, _]: UiRect) {
     let colors = pen.colors;
     let second = pen.second();
     let line = pen.line();
@@ -460,7 +547,7 @@ fn footer(pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
     let start = test[0] + test[2] + 8.0;
     pen.cut(
         [start, y + 17.0, (remove[0] - 8.0 - start).max(0.0), 17.0],
-        SAVES,
+        &saves_words(undo),
         12.0,
         second,
         Weight::Regular,
@@ -514,9 +601,11 @@ fn layout(app: &App, scene: Option<&mut UiScene>, rect: UiRect) -> (Vec<Hit>, f3
     let [x, _, w, _] = rect;
     let mut height = 0.0;
     let start = pen.scene.as_ref().map_or(0, |s| s.len());
-    if app.cx.panel.tab == 0 {
-        let at = [x + SIDE, body[1] - app.cx.panel.scroll, w - 2.0 * SIDE];
+    let at = [x + SIDE, body[1] - app.cx.panel.scroll, w - 2.0 * SIDE];
+    if app.cx.panel.tab == SETTINGS {
         height = details(app, &mut pen, at, &host, &record) + 4.0;
+    } else if app.cx.panel.tab == OVERVIEW {
+        height = overview::overview(app, &mut pen, at, &host) + 4.0;
     } else if let Some(scene) = pen.scene.as_deref_mut() {
         super::pages::host_tab(app, scene, &host.id, TABS[app.cx.panel.tab], body);
     }
@@ -527,7 +616,13 @@ fn layout(app: &App, scene: Option<&mut UiScene>, rect: UiRect) -> (Vec<Hit>, f3
     header(app, &mut pen, &host, rect);
     let foot = footer_height(app);
     if foot > 0.0 {
-        footer(&mut pen, &host, [x, rect[1] + rect[3] - foot, w, foot]);
+        let undo = super::can_undo(app, &host.id);
+        footer(
+            &mut pen,
+            &host,
+            undo,
+            [x, rect[1] + rect[3] - foot, w, foot],
+        );
     }
     (pen.hits, height)
 }
@@ -709,11 +804,45 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
         let state = if selected { ", selected" } else { "" };
         out.push((
             Press::Tab(i),
-            format!("{name}, tab, {} of 4{state}", i + 1),
+            format!("{name}, tab, {} of 5{state}", i + 1),
             on(Stop::Tabs) && selected,
         ));
     }
-    if app.cx.panel.tab != 0 {
+    if app.cx.panel.tab == OVERVIEW {
+        let (enter, alt) = overview::chords();
+        let off = |words: &str, off: bool| {
+            if off {
+                format!("{words}, dimmed, {NEED_PANE}")
+            } else {
+                format!("{words}, button")
+            }
+        };
+        let chord = if open {
+            String::new()
+        } else {
+            format!(" {enter}")
+        };
+        out.push((
+            Press::Stop(Stop::NewPane),
+            format!("{}{chord}, button", overview::pane_label(&host)),
+            on(Stop::NewPane),
+        ));
+        out.push((
+            Press::Stop(Stop::NewSplit),
+            format!("{} {alt}, button", overview::NEW_SPLIT),
+            on(Stop::NewSplit),
+        ));
+        out.push((
+            Press::Stop(Stop::CopyFiles),
+            off(overview::COPY_FILES, !open),
+            on(Stop::CopyFiles),
+        ));
+        for fact in overview::facts(app, &host) {
+            out.push((Press::Nothing, fact, false));
+        }
+        return out;
+    }
+    if app.cx.panel.tab != SETTINGS {
         let tab = TABS[app.cx.panel.tab];
         let rows = super::pages::host_tab_accessible(app, &host.id, tab);
         for (i, (words, lit)) in rows.into_iter().enumerate() {
@@ -728,7 +857,9 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
     let applies = app.cx.panel.applies.contains(&record.id) && !host.panes.is_empty();
     let mut notes = [
         (Field::Through, Some(CHAIN_HELP)),
+        (Field::Key, Some(KEY_HELP)),
         (Field::Key, applies.then_some(APPLIES)),
+        (Field::Environment, Some(LABEL_HELP)),
     ];
     let note = |words: &str| (Press::Nothing, words.to_owned(), false);
     for stop in stops(app) {
@@ -774,7 +905,7 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
         format!("{TEST}, button"),
         on(Stop::Test),
     ));
-    out.push(note(SAVES));
+    out.push(note(&saves_words(can_undo(app, &host.id))));
     out.push((
         Press::Stop(Stop::Remove),
         off(REMOVE, CLOSE_FIRST, open),
@@ -834,8 +965,12 @@ fn spoken_field(app: &App, host: &Host, record: &Record, field: Field) -> String
 
 /// What a screen reader is told of the panel and its menu: `(id offset, words, selected)`.
 pub(in super::super) fn accessible(app: &App) -> Vec<(u64, String, bool)> {
-    lines(app)
-        .into_iter()
+    let told = lines(app);
+    let go = told.iter().any(|(press, words, _)| {
+        matches!(press, Press::Stop(Stop::Primary)) && words.starts_with(GO_TO_PANE)
+    });
+    app.cx.panel.spoke_go.set(go);
+    told.into_iter()
         .enumerate()
         .map(|(i, (_, words, on))| (i as u64, words, on))
         .collect()
@@ -851,7 +986,7 @@ pub(in super::super) fn keys(app: &App) -> Vec<(u64, String)> {
     } else {
         Vec::new()
     };
-    let content = if app.cx.panel.tab == 0 {
+    let content = if app.cx.panel.tab == OVERVIEW || app.cx.panel.tab == SETTINGS {
         Vec::new()
     } else {
         super::pages::host_tab_keys(app, &host.id, TABS[app.cx.panel.tab])
@@ -874,8 +1009,17 @@ pub(in super::super) fn keys(app: &App) -> Vec<(u64, String)> {
 }
 
 pub(in super::super) fn accessible_click(app: &mut App, offset: u64) {
+    let was_go = app.cx.panel.spoke_go.get();
     let press = lines(app).into_iter().nth(offset as usize).map(|l| l.0);
     match press {
+        Some(Press::Stop(Stop::Primary)) if was_go => {
+            app.cx.panel.menu = None;
+            view::set_focus(app, Column::Panel);
+            app.cx.panel.stop = Stop::Primary;
+            if let Some((host, _)) = shown(app) {
+                view::go_to_host_pane(app, &host.id);
+            }
+        }
         Some(Press::Row(at)) => menu::run(app, at),
         Some(Press::Tab(tab)) => switch_tab(app, tab),
         Some(Press::Content(at)) => {

@@ -68,6 +68,7 @@ pane_new.rs workspace
 pane_spawn.rs workspace
 # kube: Kubernetes contexts and the panes opened on one (it places panes, so it sits with them)
 kube workspace
+kube/namespaces.rs workspace
 agents/panel_tasks.rs agents
 panel_api.rs workspace
 panel_api/workflow_target.rs workspace
@@ -127,6 +128,18 @@ agent agents
 agents_api.rs agents
 agents_api agents
 agents agents
+agents/runs/edits/recipients.rs agents
+agents/runs/edits/tests.rs agents
+agents/acp/edit_reports.rs agents
+agents/acp/managed_prompt.rs agents
+agents/manifest/hook_profile.rs agents
+agents/extension_actions.rs agents
+agents/runs/edit_store.rs agents
+agents/runs/edits.rs agents
+# Term has its own source tree outside this manifest's Core architecture check.
+# ../seyal-term/src/panels/review_attribution.rs adapters
+# ../seyal-term/src/panels/review_file_list.rs adapters
+# ../seyal-term/src/panel_ctl/tests/run/details.rs adapters
 workflows/actions.rs agents
 workflows/child.rs agents
 workflows/execute.rs agents
@@ -193,6 +206,7 @@ events events
 access_notice.rs events
 # remote: hosts, ssh, forwards, remote sessions, the agent browser actions (it reaches web hosts)
 remote remote
+remote/sshkeys/public_key.rs remote
 browser.rs remote
 # kernel: action registry, dispatch, contract
 runtime/mod.rs kernel
@@ -277,6 +291,10 @@ frozen-dirs
 
 # Kernel files that import an adapter (the kernel routes to domains, never to adapters): none.
 
+# Desktop Connections sources owned by Term, outside the Core architecture scan.
+# crates/seyal-term/src/cx/kube_namespaces.rs
+# crates/seyal-term/src/cx/pages_forward.rs
+# crates/seyal-term/src/cx/pages_keys.rs
 # Term window chrome and sidebar modules (recorded here for review; the Core checker only scans Core).
 # seyal-term/src/app/mouse/wheel.rs terminal
 # seyal-term/src/chrome/footer.rs terminal
@@ -296,6 +314,10 @@ frozen-dirs
 # seyal-term/src/app/compose/accessibility.rs terminal
 # seyal-term/src/app/layout_picker_modal.rs terminal
 # seyal-term/src/layout_picker.rs terminal
+# seyal-term/src/move_pick.rs terminal
+# seyal-term/src/app/move_flow.rs terminal
+# seyal-term/src/app/move_drop.rs terminal
+# seyal-term/src/app/mouse_tests/moves.rs terminal
 # seyal-term/src/layout_picker/card.rs terminal
 # seyal-term/src/layout_picker/input.rs terminal
 # seyal-term/src/layout_picker/tests.rs terminal

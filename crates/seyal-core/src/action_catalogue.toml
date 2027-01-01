@@ -149,8 +149,8 @@ group = "Panes"
 visibility = "advanced"
 
 ["pane.move"]
-title = "Move Pane to Tab…"
-description = "Move this pane into another tab."
+title = "Move Pane…"
+description = "Move this pane to a new tab, beside a pane, into another tab or to a new workspace."
 group = "Panes"
 visibility = "advanced"
 labels = { tab = "Destination tab" }
@@ -207,28 +207,30 @@ keywords = ["name pane", "retitle"]
 row = [{ kind = "pane", rank = 1, title = "Rename Pane", description = "Give the pane a name." }]
 
 ["pane.objective.get"]
-title = "View Pane Objective"
-description = "Read the private objective retained for one pane."
+title = "Show What This Pane Is For"
+description = "Read the private note kept for one pane."
 group = "Panes"
 visibility = "advanced"
-row = [{ kind = "pane", rank = 2, title = "View Objective", description = "Read this pane’s retained objective." }]
+keywords = ["view pane objective", "objective"]
+row = [{ kind = "pane", rank = 2, title = "Show What It Is For", description = "Read this pane’s note." }]
 
 ["pane.objective.set"]
-title = "Set Pane Objective…"
-description = "Retain a short private objective for a pane."
+title = "Note What This Pane Is For…"
+description = "Keep a short private note about what a pane is for; it shows in the pane header."
 group = "Panes"
 visibility = "primary"
-keywords = ["context", "assignment", "task"]
-row = [{ kind = "pane", rank = 3, title = "Set Objective…", description = "Retain or replace this pane’s objective." }]
-submit = "Save Objective"
+keywords = ["set pane objective", "objective", "context", "assignment", "task"]
+row = [{ kind = "pane", rank = 3, title = "Note What It Is For…", description = "Keep or replace this pane’s note." }]
+submit = "Save Note"
 hints = { objective = "Write a short note for this pane" }
 
 ["pane.objective.clear"]
-title = "Clear Pane Objective"
-description = "Delete the retained objective for a pane."
+title = "Clear What This Pane Is For"
+description = "Delete the note kept for a pane."
 group = "Panes"
 visibility = "advanced"
-row = [{ kind = "pane", rank = 4, title = "Clear Objective", description = "Delete this pane’s retained objective." }]
+keywords = ["clear pane objective", "objective"]
+row = [{ kind = "pane", rank = 4, title = "Clear the Note", description = "Delete this pane’s note." }]
 
 ["pane.icon"]
 title = "Change Pane Icon…"
@@ -477,10 +479,11 @@ group = "Workspaces"
 visibility = "automation"
 
 ["layout.master_stack"]
-title = "Layout: Main and Stack"
+title = "One Big Pane, Others Stacked"
 description = "One large pane with the others stacked beside it."
 group = "Layout"
 visibility = "primary"
+keywords = ["layout main and stack", "main and stack", "master stack"]
 
 ["layout.columns"]
 title = "Layout: Columns"
@@ -668,9 +671,9 @@ visibility = "automation"
 row = [{ kind = "agent", rank = 1, title = "Go to Agent", description = "Show the pane where the agent runs." }, { kind = "agent", rank = 2, title = "Show Changes", description = "Open the changed files of the agent's folder.", preset = { panel = "changes" } }]
 
 ["agent.handover"]
-title = "Hand Off Work…"
+title = "Pass This Task to Another Agent…"
 description = "Choose an existing recipient for a same-folder hand-off. Use New Agent Task for a person-reviewed cross-folder hand-off."
-keywords = ["hand over", "hand off"]
+keywords = ["hand off work", "hand over", "hand off"]
 group = "Agents"
 visibility = "advanced"
 form = "ask"
@@ -715,17 +718,19 @@ group = "Agents"
 visibility = "advanced"
 
 ["hooks.install"]
-title = "Connect Agent Status…"
+title = "Let an Agent Tell Seyal What It Is Doing…"
 description = "Let a coding agent report its status to Seyal."
 group = "Agents"
 visibility = "advanced"
+keywords = ["connect", "connect agent status", "hooks"]
 settings_home = "agents:Agent status"
 
 ["hooks.uninstall"]
-title = "Disconnect Agent Status…"
+title = "Stop an Agent Telling Seyal What It Is Doing…"
 description = "Remove Seyal's status reporting from an agent."
 group = "Agents"
 visibility = "advanced"
+keywords = ["disconnect agent status", "hooks"]
 settings_home = "agents:Agent status"
 
 ["panel.toggle"]
@@ -1094,19 +1099,20 @@ group = "Help"
 visibility = "primary"
 
 ["checkpoint.create"]
-title = "Save Checkpoint of Files"
-description = "Snapshot the working folder so you can restore it."
+title = "Save a Restore Point"
+description = "Snapshot the working folder so you can go back to it and undo what an agent did."
 group = "Files"
 visibility = "advanced"
+keywords = ["save checkpoint of files", "checkpoint", "snapshot"]
 
 ["checkpoint.restore"]
-title = "Restore Checkpoint…"
-description = "Put the working folder back to a saved checkpoint."
+title = "Go Back to a Restore Point…"
+description = "Put the working folder back to a saved restore point."
 group = "Files"
 visibility = "advanced"
-keywords = ["recover", "undo", "roll back"]
-submit = "Restore Point"
-labels = { path = "Folder", id = "Checkpoint ID" }
+keywords = ["restore checkpoint", "checkpoint", "recover", "undo", "roll back"]
+submit = "Go Back"
+labels = { path = "Folder", id = "Restore point" }
 
 ["worktree.create"]
 title = "New Worktree…"
@@ -1250,13 +1256,14 @@ group = "Advanced tools"
 visibility = "automation"
 
 ["dispatch.policy"]
-title = "Set Dispatch Policy…"
+title = "Choose Whether Queued Tasks Start by Themselves…"
 description = "Choose whether queued tasks start on their own."
 group = "Agents"
 visibility = "advanced"
+keywords = ["set dispatch policy", "dispatch"]
 consequence = "Seyal may start queued agent tasks by itself under this policy. It never answers approvals."
 settings_home = "agents:Queued tasks"
-submit = "Set Policy"
+submit = "Save Choice"
 
 ["bridge.install"]
 title = "Install Bridge…"
@@ -1294,6 +1301,20 @@ description = "Open a shell on a context without changing your kubeconfig."
 group = "Connections"
 visibility = "automation"
 keywords = ["kubectl", "kubeconfig", "cluster", "namespace"]
+
+["kube.pane_set"]
+title = "Change Pane's Kubernetes Context or Namespace…"
+description = "Move one pane to another context or namespace without changing your kubeconfig or other panes."
+group = "Connections"
+visibility = "advanced"
+keywords = ["kubectl", "kubeconfig", "cluster", "namespace", "context", "switch"]
+
+["kube.label_context"]
+title = "Label Kubernetes Context…"
+description = "Mark a context as production, staging or another label, once for every pane."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "cluster", "prod", "production", "staging", "label", "environment"]
 
 ["kube.pane_context"]
 title = "Pane's Kubernetes Context"
@@ -1381,6 +1402,13 @@ group = "Connections"
 visibility = "automation"
 keywords = ["ssh", "key", "ssh-copy-id", "authorized_keys", "install"]
 consequence = "Opens a pane that connects to the host and adds the key to ~/.ssh/authorized_keys there."
+
+["kube.namespaces"]
+title = "List Namespaces…"
+description = "List namespace names on a context. Asks the cluster once, when you run it."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "cluster", "namespace"]
 
 # Pod actions (#454, CONN-009). The Connections popover's Kubernetes section opens them on a pod.
 ["kube.pods"]

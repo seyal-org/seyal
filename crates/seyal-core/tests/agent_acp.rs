@@ -165,6 +165,70 @@ fn deadline(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
+fn structured_edit_completion_reports_paths_without_input_or_content() {
+    let dir = common::unique_dir("acp-edit-evidence");
+    fs::write(dir.join("adapter.sh"), ADAPTER).unwrap();
+    let workspace = dir.join("repo");
+    fs::create_dir(&workspace).unwrap();
+    init_repo(&workspace);
+    fs::write(workspace.join("hand.txt"), "hand edit").unwrap();
+    let rt = service(&dir);
+    let profile = fixture_profile(&dir, "/bin/sh")
+        + r#"
+[drivers.acp.edit]
+event = "tool_call"
+path_field = "/content/*/path"
+"#;
+    call(&rt, "agent.manifest_load", json!({"json":profile}));
+    let opened = start(&rt, &workspace);
+    submit(&rt, "edit-evidence-fixture");
+    let agent = wait(&rt, "idle");
+    assert!(
+        !agent["events"]
+            .to_string()
+            .contains("private input sentinel")
+    );
+    let changes = call(&rt, "changes.get", json!({"path":workspace}));
+    let evidence = &changes["attribution"];
+    assert_eq!(
+        evidence["written.txt"]["agents"][0]["run_id"], opened["run_id"],
+        "{changes}"
+    );
+    assert_eq!(evidence["written.txt"]["changed_since"], false);
+    assert!(evidence["hand.txt"].is_null());
+    call(
+        &rt,
+        "agent.start",
+        json!({
+            "name":"other","kind":"worker","placement":"tab","cwd":workspace,
+            "argv":["/bin/sh","-c","exec cat"]
+        }),
+    );
+    let note = call(
+        &rt,
+        "review.comment",
+        json!({
+            "path":workspace,"tree":changes["tree"],"file":"written.txt","line":1,"text":"review this"
+        }),
+    );
+    let args = json!({
+        "path":workspace,"ids":[note["id"]],"agent":"structured","run_id":opened["run_id"],
+        "automatic":changes["attribution_context"]
+    });
+    let send = || rt.call("review.send", args.clone());
+    // Two live agents in the checkout: evidence never makes the recipient automatic.
+    assert_eq!(send().unwrap_err().code, "review_recipient_changed");
+    assert_eq!(count(&workspace, "prompt"), 1);
+    assert_eq!(wait(&rt, "idle")["submission"], agent["submission"]);
+    // The sole live agent is the automatic recipient, as in 1.0.0.
+    close_named(&rt, "other");
+    assert_eq!(send().unwrap()["sent"], 1);
+    wait(&rt, "idle");
+    assert_eq!(count(&workspace, "prompt"), 2);
+    close(&rt);
+}
+
+#[test]
 fn a_profile_drives_two_structured_turns_with_the_same_run_evidence_and_no_pty() {
     let (rt, dir) = fixture();
     let first = start(&rt, &dir);

@@ -554,7 +554,16 @@ fn a_tab_menu_offers_to_move_the_tabs_and_the_workspace_menu_has_a_swatch_row() 
     let mut app = sidebar_app();
     let tab = app.tab.clone();
     app.sidebar_menu_for_target(NavigationTarget::Tab(tab));
-    assert_eq!(menu_actions(&app), [RenameTab, MoveTabsToTitleBar]);
+    assert_eq!(
+        menu_actions(&app),
+        [
+            RenameTab,
+            MoveTab,
+            CloseOtherTabs,
+            CloseTab,
+            MoveTabsToTitleBar
+        ]
+    );
     app.finish_workspace_menu(None);
     let workspace = app.workspace.clone();
     app.sidebar_menu_for_target(NavigationTarget::Workspace(workspace.clone()));
@@ -755,6 +764,12 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
         projection: None,
         parent: None,
         place: None,
+        home: None,
+        home_repo: None,
+        home_branch: None,
+        current_dir: None,
+        repos: vec![],
+        exited: false,
         subagents: vec![],
         unseen: false,
     });

@@ -68,6 +68,9 @@ pub(super) struct TabDrag {
     pub start: Point,
     pub moved: bool,
     pub to: Option<usize>,
+    /// The tab that was shown before the press took this one: a drag brings it back, so its
+    /// panes are there to drop on.
+    pub from: Option<String>,
 }
 
 /// The base key a pressed key means, ignoring modifiers' effect on the character.
@@ -225,7 +228,7 @@ impl App {
     }
 
     /// The toast title for a failed registry action: the catalogue's own title for it
-    /// ("Couldn't run Keep Mac Awake"), else its id.
+    /// ("Couldn't run Keep Mac Awake"), else "That did not work".
     pub(super) fn failure_title(&self, action: &str) -> String {
         let title = self.action_titles.get(action);
         if title.is_none() {
@@ -564,6 +567,7 @@ impl App {
             },
             Command::ToggleInbox => self.show_notifications(),
             Command::ChooseLayout => self.open_layout_picker(),
+            Command::MovePane => self.open_move_picker_for_focus(),
             Command::ToggleConnections => self.cx_request(super::cx::View::Quick),
             Command::OpenConnections => self.cx_request(super::cx::View::Manage),
             Command::CompactSidebar => self.compact_sidebar(),
@@ -993,13 +997,30 @@ impl App {
             drag.moved = moved;
             drag.to = to;
         }
+        self.tab_drop_preview();
         self.force_dirty = true;
     }
 
     pub(super) fn finish_tab_drag(&mut self) {
+        // A drag that moved nothing keeps the tab that was clicked, as a plain click does.
+        let clicked = self
+            .tab_drag
+            .as_ref()
+            .filter(|d| d.moved && d.from.is_some())
+            .map(|d| d.tab.clone());
+        if self.finish_tab_move() {
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        self.drop_preview = None;
         let Some(drag) = self.tab_drag.take() else {
             return;
         };
+        if let Some(tab) = clicked.filter(|tab| *tab != self.tab) {
+            self.focus_tab(tab, None);
+            self.refresh_layout();
+        }
         self.force_dirty = true;
         if let (true, Some(to)) = (drag.moved, drag.to) {
             let from = active_workspace_tabs(&self.last_layout)

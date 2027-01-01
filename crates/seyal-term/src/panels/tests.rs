@@ -654,6 +654,12 @@ fn mover() -> AgentNode {
         projection: None,
         parent: None,
         place: None,
+        home: None,
+        home_repo: None,
+        home_branch: None,
+        current_dir: None,
+        repos: vec![],
+        exited: false,
         subagents: vec![],
         unseen: false,
     }
@@ -676,6 +682,122 @@ fn agent_state() -> PanelsState {
     state.mode = RightMode::Changes;
     state.agent_changes = Some(view);
     state
+}
+
+#[test]
+fn agent_row_keeps_its_recorded_home_after_moving_and_after_exit() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker","kind":"agent","state":"working","pane":"pane-1",
+        "home":{"path":"/Users/me/api/worktrees/fix-login","repo":"/Users/me/api/worktrees/fix-login",
+                "worktree":{"name":"fix-login","branch":"fix-login"}},
+        "repos":["/Users/me/api/worktrees/fix-login","/Users/me/web"],
+        "current_dir":"/Users/me/web",
+        "process":{"exited":false}
+    }]}}));
+    let spoken = state.item_description(agents::Item(0)).unwrap();
+    assert!(
+        spoken.contains("/Users/me/api/worktrees/fix-login"),
+        "{spoken}"
+    );
+    assert!(spoken.contains("fix-login"), "{spoken}");
+    assert!(
+        spoken.contains(&format!(
+            "Working in {}",
+            crate::app::tabstrip::tilde_path("/Users/me/web")
+        )),
+        "{spoken}"
+    );
+    state.activity.agents[0].current_dir = state.activity.agents[0].home.clone();
+    let back = state.item_description(agents::Item(0)).unwrap();
+    assert!(!back.contains("Working in"), "{back}");
+    state.activity.agents[0].dot = Dot::Idle;
+    state.activity.agents[0].exited = true;
+    state.activity.agents[0].current_dir = None;
+    let spoken = state.item_description(agents::Item(0)).unwrap();
+    assert!(
+        spoken.contains("/Users/me/api/worktrees/fix-login"),
+        "{spoken}"
+    );
+    assert!(spoken.contains("also worked in"), "{spoken}");
+}
+
+#[test]
+fn agent_changes_keep_home_first_and_admit_their_unattributed_limit() {
+    let state = agent_state();
+    let view = state.agent_changes.as_ref().unwrap();
+    assert!(view.sections[0].home);
+    assert_eq!(view.sections[1].repo, "/Users/me/work/api");
+    assert!(right::agent_changes::LIMIT_NOTE.contains("may include work that is not this agent's"));
+}
+
+#[test]
+fn ended_agent_names_the_parent_repo_as_other_work_after_a_worktree_home() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker", "state":"done", "pane":"pane-1", "exited":true,
+        "home":{"path":"/project/worktrees/fix","repo":"/project/worktrees/fix"},
+        "repos":["/project/worktrees/fix","/project"]
+    }]}}));
+    let spoken = state.item_description(agents::Item(0)).unwrap();
+    assert!(spoken.contains("also worked in /project"), "{spoken}");
+}
+
+#[test]
+fn an_away_row_is_taller_and_the_rows_after_it_follow_its_real_height() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[
+        {"agent":"a","state":"working","pane":"p1","home":{"path":"/p/a"},
+         "current_dir":"/p/elsewhere","repos":[],"exited":false},
+        {"agent":"b","state":"working","pane":"p2","home":{"path":"/p/b"},
+         "current_dir":"/p/b","repos":[],"exited":false}
+    ]}}));
+    let layout = state.agents_layout([0.0, 0.0, 250.0, 300.0]);
+    let heights: Vec<f32> = layout.rows.iter().map(|(r, _)| r[3]).collect();
+    assert_eq!(heights.len(), 2);
+    assert!(heights.contains(&60.0) && heights.contains(&44.0));
+    let (first, second) = (layout.rows[0].0, layout.rows[1].0);
+    assert_eq!(first[1] + first[3], second[1]);
+}
+
+#[test]
+fn away_agent_row_is_legible_in_light_and_dark_at_sidebar_width() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker", "state":"working", "pane":"pane-1",
+        "home":{"path":"/Users/me/really-long-project/worktrees/fix-login",
+                "worktree":{"branch":"fix-login"}},
+        "current_dir":"/Users/me/web", "repos":[], "exited":false
+    }]}}));
+    for dark in [false, true] {
+        let layout = state.agents_layout([0.0, 0.0, 250.0, 220.0]);
+        let mut scene = UiScene::default();
+        agents::draw_agents(
+            &mut scene,
+            &layout,
+            &state,
+            [-1.0, -1.0],
+            colors(dark),
+            &crate::app::appearance::Appearance::default(),
+        );
+        let texts = texts_of(&scene);
+        assert!(
+            has(
+                &texts,
+                &format!(
+                    "Working in {}",
+                    crate::app::tabstrip::tilde_path("/Users/me/web")
+                )
+            ),
+            "{dark}: {texts:?}"
+        );
+        // The row keeps its two lines and adds the away line; the home folder and branch
+        // are in the hover card and the spoken row.
+        let spoken = state.item_description(agents::Item(0)).unwrap();
+        assert!(spoken.contains("fix-login"), "{spoken}");
+        assert!(spoken.contains("really-long-project"), "{spoken}");
+        assert_eq!(layout.rows[0].0[3], 60.0);
+    }
 }
 
 #[test]

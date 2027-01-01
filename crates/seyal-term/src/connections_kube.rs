@@ -49,6 +49,14 @@ pub(super) fn row_place(value: &Value) -> Option<Option<Place>> {
     place_of(value).map(Some)
 }
 
+/// What a row says about the pane's Kubernetes place. Core's `place` (where a shell's own switch
+/// left the pane) wins over the launch record, which says only that something changed.
+pub(super) fn row_kube(row: &Value) -> Option<Option<Place>> {
+    place_of(&row["place"])
+        .map(Some)
+        .or_else(|| row_place(&row["kube"]))
+}
+
 /// Reads a `{context, namespace}` object (a `panel.state` row's `kube`, a `kube.pane_context`
 /// answer).
 pub(super) fn place_of(value: &Value) -> Option<Place> {
@@ -77,9 +85,18 @@ pub(super) struct State {
     pub contexts: Vec<Context>,
     /// Contexts Core left out of its bounded listing.
     pub omitted: u64,
+    /// The contexts and namespaces `kube.open_pane` opened lately, newest first.
+    pub recent: Vec<(String, Option<String>)>,
     /// Why the contexts cannot be listed, in Core's words.
     pub problem: Option<String>,
     seen: HashMap<String, Seen>,
+    /// The pane whose place menu waits for the contexts (`place_menu.rs`).
+    pub place_pane: Option<String>,
+    /// The contexts this window asked about once already (`place_menu.rs`): each is asked a
+    /// single time, whatever the answer, so Not now is remembered for it.
+    pub asked: std::collections::HashSet<String>,
+    /// Where the last change of a pane was meant to put it, for the offer of a new pane there.
+    pub place_wanted: Option<Value>,
 }
 
 impl State {
@@ -87,6 +104,7 @@ impl State {
     /// person may not use Kubernetes at all.
     pub(super) fn listed(&mut self, value: &Value) {
         self.contexts.clear();
+        self.recent.clear();
         self.omitted = 0;
         self.problem = None;
         if let Some(error) = value.get("error") {
@@ -128,6 +146,12 @@ impl State {
             })
             .collect();
         self.omitted = value["omitted"].as_u64().unwrap_or(0);
+        self.recent = value["recent"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| Some((text(&item["context"])?, text(&item["namespace"]))))
+            .collect();
     }
 
     /// Takes a `kube.pane_context` answer for a pane that still has the tool in front.
@@ -198,7 +222,12 @@ impl App {
         if name == "kube.open_pane" {
             // The new pane is Core's to place; the layout follows.
             self.request_layout();
+            self.place_first_open(value);
             return false;
+        }
+        if name == "kube.pane_set" || name == "kube.label_context" {
+            self.request_layout();
+            return self.place_change_answered(name, value);
         }
         let Some(at) = self.conn.quiet.iter().position(|asked| asked == name) else {
             return false;
@@ -206,6 +235,10 @@ impl App {
         self.conn.quiet.remove(at);
         match name {
             "kube.pane_context" => self.conn.kube.resolved(value),
+            "kube.contexts" => {
+                self.conn.kube.listed(value);
+                self.place_menu_ready();
+            }
             _ => return false,
         }
         self.force_dirty = true;

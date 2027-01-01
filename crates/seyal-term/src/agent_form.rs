@@ -32,6 +32,16 @@ fn agent_choice(preset: &Value) -> Choice {
     choice
 }
 
+/// The plain words of the two permission modes every agent names alike; the value stays as the
+/// agent's profile spells it.
+fn plain_mode(name: &str) -> Option<&'static str> {
+    match name {
+        "accept-edits" => Some("Edit Without Asking"),
+        "bypass" => Some("Never Ask"),
+        _ => None,
+    }
+}
+
 fn permission_field(preset: &Value) -> Option<Field> {
     let modes = preset["permissions"].as_array()?;
     if modes.is_empty() {
@@ -41,7 +51,10 @@ fn permission_field(preset: &Value) -> Option<Field> {
         .iter()
         .filter_map(|m| {
             let name = m["name"].as_str()?;
-            let mut c = Choice::new(name, humanize(name));
+            let mut c = Choice::new(
+                name,
+                plain_mode(name).map_or_else(|| humanize(name), str::to_owned),
+            );
             c.detail = m["about"].as_str().map(str::to_owned).or_else(|| {
                 (m["weakens_approvals"] == true).then(|| "Skips some approval prompts".into())
             });
@@ -51,7 +64,7 @@ fn permission_field(preset: &Value) -> Option<Field> {
     if preset["default_permission"].is_null() {
         options.insert(0, Choice::new("", "Use agent settings"));
     }
-    let mut field = Field::new("permission", "Approvals", Control::Choice(options));
+    let mut field = Field::new("permission", "When it asks you", Control::Choice(options));
     if let Some(default) = preset["default_permission"].as_str() {
         field.index = field
             .options()
@@ -475,6 +488,21 @@ mod tests {
     fn type_task(form: &mut Form, text: &str) {
         form.focus = at(form, "prompt");
         assert_eq!(form.key(FormKey::Text(text.into())), Outcome::Changed);
+    }
+
+    #[test]
+    fn permission_modes_are_named_in_plain_words_and_keep_their_values() {
+        let preset = json!({"kind":"alpha","installed":true,"default_permission":"ask","permissions":[
+            {"name":"ask"},{"name":"accept-edits"},{"name":"bypass","weakens_approvals":true}]});
+        let field = permission_field(&preset).unwrap();
+        let shown: Vec<(&str, &str)> = field
+            .options()
+            .iter()
+            .map(|c| (c.value.as_str(), c.label.as_str()))
+            .collect();
+        assert!(shown.contains(&("accept-edits", "Edit Without Asking")));
+        assert!(shown.contains(&("bypass", "Never Ask")));
+        assert_eq!(field.label, "When it asks you");
     }
 
     #[test]

@@ -2,6 +2,10 @@
 //! named budgets (`docs/limits.md`). Run `cargo test --release -p seyal-core --test payload_census
 //! -- --nocapture` to print the table (p50/p95/p99/max per workload and the process peak RSS).
 mod common;
+#[path = "payload_census/content_actions.rs"]
+mod content_actions;
+
+use content_actions::CONTENT_ACTIONS;
 
 use std::{sync::Arc, time::Duration};
 
@@ -303,10 +307,6 @@ fn every_argumentless_read_action_reply_fits_its_class() {
     println!("{seen} argumentless read actions called");
     assert!(over.is_empty(), "replies over their class limit: {over:?}");
 }
-
-#[path = "payload_census/content_actions.rs"]
-mod content_actions;
-use content_actions::CONTENT_ACTIONS;
 
 #[test]
 fn every_action_that_moves_content_has_a_reviewed_bound() {
@@ -700,10 +700,11 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
             "run.takeover",
         ],
     ),
-    // Admission waits for the exact adapter generation. Turn events and permissions
-    // run on the driver thread. Control-only zero-wait cancellation remains available.
+    // Admission waits for the exact adapter generation (the prompt path, moved out of
+    // managed.rs). Turn events and permissions run on the driver thread. Control-only
+    // zero-wait cancellation remains available.
     (
-        "agents/acp/managed.rs",
+        "agents/acp/managed_prompt.rs",
         &[
             "agent.start",
             "agent.task",

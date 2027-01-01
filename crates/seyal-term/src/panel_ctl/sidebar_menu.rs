@@ -69,6 +69,10 @@ impl App {
                 let (view, pane, point) = self.pane_at(anchor)?;
                 contains(pane.header, point).then(|| NavigationTarget::Pane(view.pane.clone()))
             });
+        if target.is_none() && self.overlay == Overlay::None && self.right_click_in_terminal(anchor)
+        {
+            return;
+        }
         if let Some(target) = target {
             self.show_sidebar_menu(target, anchor);
         } else if self.overlay == Overlay::WorkspaceMenu {
@@ -76,6 +80,36 @@ impl App {
             self.set_overlay(Overlay::None);
         }
         self.sync();
+    }
+
+    /// A right-click in a pane's text. A program that asked for the mouse gets the click unless
+    /// Option or Shift is held; everything else opens the terminal's menu. True when handled.
+    fn right_click_in_terminal(&mut self, anchor: super::super::Point) -> bool {
+        let Some((view, pane, point)) = self.pane_at(anchor) else {
+            return false;
+        };
+        if !contains(pane.content, point) {
+            return false;
+        }
+        let (id, session) = (view.pane.clone(), view.session.clone());
+        let mouse_mode = self
+            .rt
+            .screen(&session)
+            .is_some_and(|(screen, _)| screen.mouse);
+        if mouse_mode && !self.modifiers.shift_key() && !self.modifiers.alt_key() {
+            let (x, y) = self.geometry().terminal_cell(&pane, point);
+            for action in ["Press", "Release"] {
+                let event =
+                    json!({"action":action,"button":"Right","x":x,"y":y,"mods":self.mouse_mods()});
+                self.terminal_input("session.mouse", json!({"session":session,"event":event}));
+            }
+            return true;
+        }
+        self.terminal_input("pane.focus", json!({"pane":id}));
+        self.focused = id.clone();
+        self.show_sidebar_menu_with(NavigationTarget::Pane(id), anchor, true);
+        self.sync();
+        true
     }
 
     fn workspace_directory(&self, id: &str) -> Option<&std::path::Path> {
@@ -90,6 +124,15 @@ impl App {
     }
 
     fn show_sidebar_menu(&mut self, target: NavigationTarget, anchor: super::super::Point) {
+        self.show_sidebar_menu_with(target, anchor, false);
+    }
+
+    fn show_sidebar_menu_with(
+        &mut self,
+        target: NavigationTarget,
+        anchor: super::super::Point,
+        in_text: bool,
+    ) {
         use super::panels::{SidebarMenu, SidebarMenuAction::*};
         let colors = self.chrome_colors();
         let mut caption = None;
@@ -125,11 +168,24 @@ impl App {
             }
             NavigationTarget::Tab(_) => vec![
                 RenameTab,
+                MoveTab,
+                CloseOtherTabs,
+                CloseTab,
                 if tabs_in_titlebar {
                     MoveTabsToSidebar
                 } else {
                     MoveTabsToTitleBar
                 },
+            ],
+            NavigationTarget::Pane(_) if in_text => vec![
+                CopySelection,
+                PasteText,
+                FindInPane,
+                SplitPaneRight,
+                SplitPaneDown,
+                MovePaneToTab,
+                ZoomPane,
+                ClosePane,
             ],
             NavigationTarget::Pane(id) => {
                 let mut actions = vec![
@@ -385,6 +441,30 @@ impl App {
                 }
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
+                (MoveTab, NavigationTarget::Tab(id)) => {
+                    self.open_move_picker(crate::app::move_pick::Source::Tab(id));
+                }
+                (CloseTab, NavigationTarget::Tab(id)) => {
+                    self.confirm_action("tab.close", "tab", &id)
+                }
+                (CloseOtherTabs, NavigationTarget::Tab(id)) => {
+                    self.confirm_action("tab.close_others", "tab", &id)
+                }
+                (CopySelection, NavigationTarget::Pane(_)) => {
+                    self.copy_selection(&mut crate::clipboard::RealClipboard)
+                }
+                (PasteText, NavigationTarget::Pane(_)) => self.handle_paste(),
+                (FindInPane, NavigationTarget::Pane(_)) => self.open_find(),
+                (SplitPaneRight, NavigationTarget::Pane(id)) => {
+                    self.activate_pane_control(&id, crate::app::chrome::PaneControl::SplitRight)
+                }
+                (SplitPaneDown, NavigationTarget::Pane(id)) => {
+                    self.activate_pane_control(&id, crate::app::chrome::PaneControl::SplitDown)
+                }
+                (ZoomPane, NavigationTarget::Pane(id)) => {
+                    self.activate_pane_control(&id, crate::app::chrome::PaneControl::Zoom)
+                }
+                (ClosePane, NavigationTarget::Pane(id)) => self.request_pane_close(&id),
                 (MovePaneToTab, NavigationTarget::Pane(id)) => {
                     self.set_overlay(Overlay::Palette);
                     self.start_palette_action(
@@ -409,15 +489,13 @@ impl App {
                 }
                 (ViewObjective, NavigationTarget::Pane(id)) => {
                     let value = self.call("pane.objective.get", json!({"pane":id}));
-                    let objective = value["objective"]
-                        .as_str()
-                        .unwrap_or("No objective retained");
+                    let objective = value["objective"].as_str().unwrap_or("Nothing noted yet");
                     let label = if value["source"] == "assignment" {
                         "Current assignment"
                     } else if value["historical"] == true {
-                        "Objective · historical"
+                        "What it is for · earlier note"
                     } else {
-                        "Objective"
+                        "What it is for"
                     };
                     self.confirm(format!(
                         "{label}: {}",
@@ -427,7 +505,7 @@ impl App {
                 (ClearObjective, NavigationTarget::Pane(id)) => {
                     let result = self.call("pane.objective.clear", json!({"pane":id}));
                     if result.get("error").is_none() {
-                        self.confirm("Objective cleared");
+                        self.confirm("Note cleared");
                     } else {
                         self.note_action_result("pane.objective.clear", &result);
                     }

@@ -390,7 +390,7 @@ pub(super) mod catalogue {
                 Field::new(name, "Duration", Control::Pick(durations))
             }
             ("pane.objective.set", "objective") => {
-                let mut field = Field::new(name, "Objective", Control::Text);
+                let mut field = Field::new(name, "What it is for", Control::Text);
                 field.hint = Some("string".into());
                 field.help = Some("A private note kept with this pane.".into());
                 field
@@ -403,7 +403,7 @@ pub(super) mod catalogue {
             }
             ("dispatch.policy", "mode") => Field::new(
                 name,
-                "Dispatch policy",
+                "When queued tasks start",
                 Control::Choice(vec![
                     Choice::new("manual", "Start tasks myself"),
                     Choice::new("pull", "Let agents pull tasks"),

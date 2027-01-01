@@ -832,16 +832,27 @@ pub fn reference_kind(action: &str, name: &str) -> Option<&'static str> {
 }
 
 /// The full description of an action (what `actions.list` and the palette return).
+/// `keywords` holds the words of its name and their synonyms; search also reads the description,
+/// which the row carries anyway.
 pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
     let args = parse(spec.params);
     json!({"name": spec.name, "id": spec.name, "title": title(spec.name),
         "category": spec.name.split('.').next().unwrap_or(""),
-        "keywords": keywords(spec), "description": spec.description,
+        "keywords": name_keywords(spec), "description": spec.description,
         "scope": spec.scope, "permissions": [spec.scope], "origin": origin,
         "params": spec.params,
-        "args": args.iter().map(|a| json!({"name": a.name, "required": a.required,
-            "type": a.ty.name(), "choices": a.choices,
-            "kind": arg_kind(spec.name, a)})).collect::<Vec<_>>()})
+        "args": args.iter().map(|a| describe_arg(spec.name, a)).collect::<Vec<_>>()})
+}
+
+/// One argument of a row. `kind` is left out when there is nothing to say: with hundreds of
+/// actions, what every row repeats decides whether the whole list fits its frame.
+fn describe_arg(action: &str, arg: &Arg) -> Value {
+    let mut v = json!({"name": arg.name, "required": arg.required, "type": arg.ty.name(),
+        "choices": arg.choices});
+    if let Some(kind) = arg_kind(action, arg) {
+        v["kind"] = json!(kind);
+    }
+    v
 }
 
 /// What an argument without explicit choices refers to.

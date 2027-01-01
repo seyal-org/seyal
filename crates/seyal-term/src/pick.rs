@@ -36,6 +36,8 @@ pub(super) struct Pick {
     /// The pick the menu was opened from; Esc returns to it.
     pub previous: Option<Box<Pick>>,
     pub closed: Option<recently_closed::RecentlyClosed>,
+    /// Set when the choices are the places a pane or tab can move to.
+    pub mover: Option<super::move_pick::MovePick>,
     layout_save: Option<layout_save::SaveLayout>,
     duration: Option<super::form::Field>,
     settings: Vec<Form>,
@@ -77,12 +79,41 @@ impl Pick {
             menu: None,
             previous: None,
             closed: None,
+            mover: None,
             layout_save: None,
             duration: None,
             settings: Vec::new(),
             setting_form: None,
             previewing: None,
         })
+    }
+
+    /// The picker for moving a pane or tab: one list of every destination.
+    pub(super) fn for_move(mover: super::move_pick::MovePick) -> Self {
+        let choices = mover
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| Choice::new(at.to_string(), entry.title.clone()))
+            .collect();
+        let mut field =
+            super::form::Field::new("destination", "Destination", Control::Pick(choices));
+        field.unset = true;
+        let form = Form::new("layout.move", &mover.heading(), "Move", vec![field]);
+        Self {
+            form,
+            at: 0,
+            can_back: false,
+            saved: Saved::default(),
+            menu: None,
+            previous: None,
+            closed: None,
+            mover: Some(mover),
+            layout_save: None,
+            duration: None,
+            settings: Vec::new(),
+            setting_form: None,
+        }
     }
 
     pub(super) fn recently_closed(
@@ -107,6 +138,7 @@ impl Pick {
             menu: None,
             previous: None,
             closed: Some(list),
+            mover: None,
             layout_save: None,
             duration: None,
             settings: Vec::new(),
@@ -292,6 +324,9 @@ impl Pick {
         }
         if let Some(closed) = &self.closed {
             return closed.rows(query);
+        }
+        if let Some(mover) = &self.mover {
+            return mover.rows(query);
         }
         let query = palette::normalize(query);
         let mut rows: Vec<Value> = self
@@ -506,6 +541,7 @@ mod layout_save {
                 menu: None,
                 previous: None,
                 closed: None,
+                mover: None,
                 layout_save: Some(SaveLayout {
                     names: ctx
                         .layouts

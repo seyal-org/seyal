@@ -4801,6 +4801,18 @@
         "type": "bool"
       }
     ],
+    "kube.label_context": [
+      {
+        "name": "context",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "environment",
+        "required": false,
+        "type": "|null"
+      }
+    ],
     "kube.open_pane": [
       {
         "name": "context",
@@ -4827,6 +4839,23 @@
       {
         "name": "pane",
         "required": true,
+        "type": "any"
+      }
+    ],
+    "kube.pane_set": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "context",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "namespace",
+        "required": false,
         "type": "any"
       }
     ],
@@ -5459,7 +5488,7 @@
       {
         "name": "hook",
         "required": false,
-        "type": "{kind, event, fields?, needs?:bool, revision?}"
+        "type": "{kind, event, fields?, needs?:bool, revision?, edit_path?}"
       }
     ],
     "pane.resize": [

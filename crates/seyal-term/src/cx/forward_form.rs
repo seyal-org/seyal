@@ -43,15 +43,6 @@ pub(in crate::app) struct Sheet {
     was: Option<Map<String, Value>>,
 }
 
-/// What this machine is called in the sentence.
-pub(in crate::app) fn this_machine() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "This Mac"
-    } else {
-        "This computer"
-    }
-}
-
 /// The same in the middle of a sentence.
 pub(in crate::app) fn this_machine_inside() -> &'static str {
     if cfg!(target_os = "macos") {

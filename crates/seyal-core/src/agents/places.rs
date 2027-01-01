@@ -18,6 +18,7 @@ pub(crate) struct Home {
     pub path: String,
     /// The repository `path` is in (a worktree is its own), when it is in one.
     pub repo: Option<String>,
+    pub branch: Option<String>,
     /// The worktree Core created for the agent: its name and branch.
     pub worktree: Option<(String, String)>,
 }
@@ -130,6 +131,7 @@ impl Places {
             self.home = Some(Home {
                 path: dir.to_owned(),
                 repo: root.map(str::to_owned),
+                branch: None,
                 worktree: None,
             });
         }
@@ -147,6 +149,7 @@ impl Places {
             self.home = Some(Home {
                 path: dir.to_owned(),
                 repo: None,
+                branch: None,
                 worktree: None,
             });
         }
@@ -154,7 +157,6 @@ impl Places {
 
     /// A descendant can establish observed evidence, but cannot replace the agent's
     /// launch home, last foreground directory or task delivery folder.
-    #[cfg(test)]
     fn record_repo(&mut self, root: Option<&str>) {
         let Some(root) = root else {
             return;
@@ -183,13 +185,23 @@ impl Places {
     /// The bounded view clients read: the home and the repositories entered.
     pub(crate) fn view(&self) -> Value {
         json!({
-            "home": self.home.as_ref().map(|h| json!({
-                "path": h.path, "repo": h.repo,
-                "worktree": h.worktree.as_ref().map(|(name, branch)| json!({"name": name, "branch": branch})),
-            })),
+            "home": self.home.as_ref().map(Home::view),
             "repos": self.repos,
             "repos_more": self.more,
         })
+    }
+}
+
+impl Home {
+    fn view(&self) -> Value {
+        let mut out = json!({
+            "path": self.path, "repo": self.repo,
+            "worktree": self.worktree.as_ref().map(|(name, branch)| json!({"name": name, "branch": branch})),
+        });
+        if let Some(branch) = &self.branch {
+            out["branch"] = json!(branch);
+        }
+        out
     }
 }
 
@@ -213,6 +225,11 @@ impl Runtime {
                 .cloned()
                 .unwrap_or_else(|| json!(0)),
         );
+        if let Some(dir) = places.get("current_dir") {
+            object.insert("current_dir".into(), dir.clone());
+        } else {
+            object.remove("current_dir");
+        }
     }
 
     /// Finds the nearest checkout using only bounded `.git` metadata. Callers must authorize the
@@ -307,9 +324,10 @@ impl Runtime {
     }
 
     fn cache_checkout_root(&self, name: &str, session: &str, evidence: RepoCache) {
+        let root = evidence.root.clone();
+        let mut new_repo = false;
         self.x_per_of(name, session, |per| {
-            let cache = &mut per.places.repo_cache;
-            let unchanged = cache.iter().any(|entry| {
+            let unchanged = per.places.repo_cache.iter().any(|entry| {
                 entry.directory == evidence.directory
                     && entry.directory_identity == evidence.directory_identity
                     && entry.root == evidence.root
@@ -318,6 +336,12 @@ impl Runtime {
             if unchanged {
                 return;
             }
+            new_repo =
+                per.places.repos.len() < MAX_REPOS && !per.places.repos.contains(&evidence.root);
+            if new_repo {
+                per.places.record_repo(Some(&evidence.root));
+            }
+            let cache = &mut per.places.repo_cache;
             if let Some(previous) = cache
                 .iter_mut()
                 .find(|entry| entry.directory == evidence.directory)
@@ -327,6 +351,22 @@ impl Runtime {
                 cache.push(evidence);
             }
         });
+        if new_repo {
+            self.run_places(name, session);
+            self.remember_verified_agent_checkout(name, session, &root);
+        }
+    }
+
+    fn remember_verified_agent_checkout(&self, name: &str, session: &str, repo: &str) {
+        let run = self
+            .agents
+            .locked()
+            .get(name)
+            .filter(|agent| agent.session == session)
+            .map(|agent| agent.run.id.clone());
+        if let Some(run) = run {
+            self.remember_run_checkout(&run, repo);
+        }
     }
 
     fn current_verified_dir(&self, name: &str, session: &str) -> Option<String> {
@@ -433,6 +473,7 @@ impl Runtime {
         }
         // A current OS-qualified directory can be shown to this caller after exact session
         // occupancy and repository authorization checks. It is never read from screen text.
+        let mut visible_dir = None;
         if let Some(dir) = current_dir {
             let dir = dir.to_string();
             let root = self.resolve_checkout_root(Path::new(&dir), &cache, request_cache);
@@ -442,6 +483,7 @@ impl Runtime {
                 .get(name)
                 .is_some_and(|agent| agent.session == session);
             if still_bound && let Some(root) = root {
+                visible_dir = Some(dir.clone());
                 if !candidates.contains(&root) {
                     candidates.push(root.clone());
                 }
@@ -464,13 +506,10 @@ impl Runtime {
             home = None;
         }
         json!({
-            "home": home.as_ref().map(|h| json!({
-                "path": h.path,
-                "repo": h.repo,
-                "worktree": h.worktree.as_ref().map(|(name, branch)| json!({"name": name, "branch": branch})),
-            })),
+            "home": home.as_ref().map(Home::view),
             "repos": candidates,
             "repos_more": if caller.unlimited() { stored_more.max(more) } else { more },
+            "current_dir": visible_dir,
         })
     }
 
@@ -499,13 +538,38 @@ impl Runtime {
         // Its repository is fixed from the authorized launch folder using only `.git` metadata,
         // even if the process has left it by the time anyone looks.
         let repo = self.authorized_checkout_root(Path::new(path));
+        let branch = worktree
+            .as_ref()
+            .map(|(_, branch)| branch.clone())
+            .or_else(|| self.launch_branch(repo.as_deref()?));
         let home = Home {
             path: path.to_owned(),
-            repo,
+            repo: repo.clone(),
+            branch,
             worktree,
         };
         self.x_per(name, session, |per| per.places.set_home(home));
         self.run_places(name, session);
+        if let Some(repo) = repo {
+            self.remember_verified_agent_checkout(name, session, &repo);
+        }
+    }
+
+    pub(crate) fn launch_branch(&self, root: &str) -> Option<String> {
+        let root = Path::new(root);
+        let git_dir = crate::vcs::checkout_git_dir(root)?.canonicalize().ok()?;
+        if self.authorize_repo(&git_dir).is_err()
+            && !crate::vcs::worktree_points_back(root, &git_dir)
+        {
+            return None;
+        }
+        let head = crate::vcs::read_head(&git_dir.join("HEAD"))?;
+        let head = head.trim_end();
+        let branch = head.strip_prefix("ref: refs/heads/").is_some_and(|name| {
+            !name.is_empty() && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+        });
+        let detached = matches!(head.len(), 40 | 64) && head.bytes().all(|c| c.is_ascii_hexdigit());
+        (branch || detached).then(|| crate::vcs::branch_from_head(head))
     }
 
     /// Notes where an agent's process is now. This is an OS-qualified path observation only;
@@ -689,10 +753,19 @@ mod tests {
         let full = rt.scoped_agent_places("scope-target", &target_session);
         assert_eq!(full["home"]["repo"], foreign.display().to_string());
         assert_eq!(full["repos"], json!([foreign.display().to_string()]));
+        // A current process location is projected only after the same checkout/scope check.
+        let mut cache = PlacesRequestCache::new();
+        let current = rt.scoped_agent_places_cached_at(
+            "scope-target",
+            &target_session,
+            &mut cache,
+            foreign.to_str(),
+        );
+        assert_eq!(current["current_dir"], foreign.display().to_string());
 
         let mut caller = crate::access::Caller::full();
         caller.sessions = Some(vec![caller_session]);
-        let scoped = crate::access::with_caller(Some(caller), || {
+        let scoped = crate::access::with_caller(Some(caller.clone()), || {
             rt.scoped_agent_places("scope-target", &target_session)
         });
         assert!(scoped["home"].is_null(), "foreign home is hidden: {scoped}");
@@ -700,6 +773,19 @@ mod tests {
         assert_eq!(
             scoped["repos_more"], 0,
             "hidden entries do not affect counts"
+        );
+        let scoped_dir = crate::access::with_caller(Some(caller), || {
+            let mut cache = PlacesRequestCache::new();
+            rt.scoped_agent_places_cached_at(
+                "scope-target",
+                &target_session,
+                &mut cache,
+                foreign.to_str(),
+            )
+        });
+        assert!(
+            scoped_dir["current_dir"].is_null(),
+            "foreign current directory is hidden: {scoped_dir}"
         );
         let _ = rt.call(
             "agent.close",
@@ -722,12 +808,13 @@ mod tests {
         let _target_session = start(&rt, "list-target", &foreign);
         let mut caller = crate::access::Caller::full();
         caller.sessions = Some(vec![caller_session]);
-        let mut malformed = json!({"agent":"broken","home":{"path":"unscoped"},"repos":["unscoped"],"repos_more":7});
+        let mut malformed = json!({"agent":"broken","home":{"path":"unscoped"},"repos":["unscoped"],"repos_more":7,"current_dir":"unscoped"});
         let empty = Places::default().view();
         Runtime::set_scoped_agent_list_places(&mut malformed, empty);
         assert!(malformed["home"].is_null());
         assert_eq!(malformed["repos"], json!([]));
         assert_eq!(malformed["repos_more"], 0);
+        assert!(malformed["current_dir"].is_null());
         for view in [
             crate::access::with_caller(Some(caller.clone()), || {
                 rt.ext_call("agent.list", json!({})).unwrap()
