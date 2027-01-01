@@ -71,7 +71,18 @@ impl Runtime {
             Some(resolved) => resolved,
             None => self.launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?,
         };
-        let placed = self.place_agent(&a.name, &launch, &a.place)?;
+        let placed = if let Some(pane) = self.take_held_closed_agent_pane(&a.name) {
+            let cwd = a.place.cwd.as_deref().map(std::path::Path::new);
+            let session = self.start_held_closed_session(&launch.argv, cwd, &pane)?;
+            // The staged pane becomes visible when the whole tab is published.
+            crate::agents::lifecycle::Placed {
+                session,
+                pane: None,
+                placement: None,
+            }
+        } else {
+            self.place_agent(&a.name, &launch, &a.place)?
+        };
         #[cfg(test)]
         self.checkpoint_agent_start_after_place(&placed.session);
         let (sid, pane) = (placed.session, placed.pane);
@@ -224,6 +235,10 @@ impl Runtime {
         );
         let session = self.agents.locked().get(&a.name).map(|x| x.session.clone());
         self.note_owned("agent", &a.name, session);
-        self.agent_json(&a.name, false, None)
+        let mut result = self.agent_json(&a.name, false, None)?;
+        if let Some(placement) = placed.placement {
+            result["placement"] = json!(placement);
+        }
+        Ok(result)
     }
 }

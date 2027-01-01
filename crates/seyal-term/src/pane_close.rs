@@ -718,6 +718,8 @@ impl Layout {
 #[derive(Clone, Debug)]
 pub(crate) struct UndoToast {
     pub toast: Toast,
+    /// The history revision and service generation for a saved-layout deletion.
+    pub edit: Option<(u64, u64)>,
     pub started: std::time::Instant,
     /// When Dismiss was pressed: the toast slides out for [`EXIT`] and is then gone.
     pub dismissed: Option<std::time::Instant>,
@@ -736,6 +738,7 @@ impl UndoToast {
     pub(crate) fn new(toast: Toast, started: std::time::Instant) -> Self {
         Self {
             toast,
+            edit: None,
             started,
             dismissed: None,
         }

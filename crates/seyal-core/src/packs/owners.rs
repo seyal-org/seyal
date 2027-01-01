@@ -50,6 +50,8 @@ pub(super) const PREFIXES: &[(&str, Owner)] = &[
     // Core
     ("session", Core),
     ("pane", Core),
+    ("closed", Core),
+    ("edit", Core),
     ("tab", Core),
     ("workspace", Core),
     ("layout", Core),

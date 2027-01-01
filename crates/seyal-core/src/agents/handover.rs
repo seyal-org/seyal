@@ -17,8 +17,13 @@ use super::{
     now_ms,
     orch::{MAX_DEPTH, MAX_FANOUT},
     req_str, sanitize,
+    task::add_task_state_fields,
 };
 use crate::runtime::{CallResult, Runtime, err};
+
+mod delivery_receipt;
+
+use delivery_receipt::mark_handover_uncertain;
 
 fn compact_handover_text(row: &mut Value, text_budget: usize) -> bool {
     let mut budget = text_budget;
@@ -51,7 +56,8 @@ fn handover_core_row(row: &Value) -> Value {
     let inferred = &row["inferred"];
     let mut core = json!({
         "task": row["task"], "from": row["from"], "to": row["to"],
-        "status": row["status"], "delivery": row["delivery"], "truncated": true
+        "status": row["status"], "delivery": row["delivery"], "truncated": true,
+        "state_id": row["state_id"], "state_word": row["state_word"], "state_priority": row["state_priority"]
     });
     let Some(fields) = core.as_object_mut() else {
         return Value::Null;
@@ -94,7 +100,8 @@ fn handover_core_row(row: &Value) -> Value {
 fn handover_minimal_row(row: &Value) -> Value {
     let mut core = json!({
         "task": row["task"], "from": row["from"], "to": row["to"],
-        "status": row["status"], "delivery": row["delivery"], "truncated": true
+        "status": row["status"], "delivery": row["delivery"], "truncated": true,
+        "state_id": row["state_id"], "state_word": row["state_word"], "state_priority": row["state_priority"]
     });
     if row["result_pending_settlement"] == true
         && let Some(fields) = core.as_object_mut()
@@ -127,10 +134,19 @@ fn bounded_handovers(mut rows: Vec<Value>) -> Option<Value> {
     if super::task_await::task_response_fits(&result) {
         return Some(result);
     }
-    for row in result.as_array_mut().into_iter().flatten() {
-        compact_handover_text(row, 0);
+    // Keep the existing bounded summary available in an exceptionally large page.
+    // Prefer the word when there is only room for part of the additive state.
+    for key in ["state_priority", "state_id", "state_word"] {
+        for row in result.as_array_mut().into_iter().flatten() {
+            if let Some(fields) = row.as_object_mut() {
+                fields.remove(key);
+            }
+        }
+        if super::task_await::task_response_fits(&result) {
+            return Some(result);
+        }
     }
-    super::task_await::task_response_fits(&result).then_some(result)
+    None
 }
 
 struct BareDelivery(std::sync::Weak<Runtime>);
@@ -769,13 +785,11 @@ impl Runtime {
                                 if rt.persist_task_checked(t).is_err() {
                                     rt.x_team(|i| {
                                         if let Some(x) = i.tasks.get_mut(t) {
-                                            x.status = "uncertain".into();
-                                            x.delivery = "uncertain".into();
-                                            if let Some(ext) = x.ext.as_mut() {
-                                                ext.delivery_note = Some(
-                                                    "delivery receipt could not be synced".into(),
-                                                );
-                                            }
+                                            mark_handover_uncertain(
+                                                x,
+                                                "delivery receipt could not be synced",
+                                                false,
+                                            );
                                         }
                                     });
                                     rt.persist_task(t);
@@ -819,12 +833,7 @@ impl Runtime {
                             if let Some(t) = &task {
                                 rt.x_team(|i| {
                                     if let Some(x) = i.tasks.get_mut(t) {
-                                        x.status = "uncertain".into();
-                                        x.delivery = "uncertain".into();
-                                        if let Some(ext) = x.ext.as_mut() {
-                                            ext.delivery_note = Some(e.code.clone());
-                                            ext.writer_held = Some(true);
-                                        }
+                                        mark_handover_uncertain(x, &e.code, true);
                                     }
                                 });
                                 rt.persist_task(t);
@@ -871,7 +880,7 @@ impl Runtime {
 
     fn x_handovers(self: &Arc<Self>, p: &Value) -> CallResult {
         let want = p["task"].as_str();
-        let mut rows: Vec<(u64, Value)> = self.x_team(|i| {
+        let mut rows: Vec<_> = self.x_team(|i| {
             i.tasks
                 .iter()
                 .filter(|(id, t)| t.kind == "handover" && want.is_none_or(|w| w == id.as_str()))
@@ -884,8 +893,7 @@ impl Runtime {
                     } else {
                         &t.status
                     };
-                    (
-                        t.created_ms,
+                    let mut row =
                         json!({"task": id, "from": t.parent, "to": t.child, "summary": t.summary,
                             "status": status,
                             "outcome_age_ms": unreported.map(|reply| now_ms().saturating_sub(reply.at_ms)),
@@ -897,12 +905,39 @@ impl Runtime {
                                 .map(|x| json!({"text": super::task::bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms})),
                             "delivered": super::task_receipt::delivered_report(&t.delivery, t.ext.as_ref().and_then(|e| e.delivery_note.as_deref()), t.ext.as_ref().and_then(|e| e.ready_evidence.as_deref())),
                             "age_ms": now_ms().saturating_sub(t.created_ms),
-                            "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))}),
-                    )
+                            "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))});
+                    let ext = t.ext.as_deref();
+                    // The legacy handover list uses the same result_ready alias for a
+                    // provisional reply and a settled result. Only the latter is Done.
+                    let basis = if status == "result_ready" && t.status == "done" {
+                        "done"
+                    } else {
+                        status
+                    };
+                    add_task_state_fields(
+                        &mut row,
+                        basis,
+                        ext.is_some_and(|ext| ext.orphaned_at_restart),
+                        ext.and_then(|ext| ext.status_before_uncertain.as_deref()),
+                    );
+                    let evidence = ext.map(|ext| {
+                        (basis.to_owned(), ext.clone(), t.child.clone(), t.child_session.clone())
+                    });
+                    (t.created_ms, row, evidence)
                 })
                 .collect()
         });
-        for (_, row) in &mut rows {
+        for (_, row, evidence) in &mut rows {
+            if let Some((basis, ext, child, session)) = evidence {
+                let live = self.task_projection_agent(basis, ext, child, session);
+                let basis = Self::task_state_basis(basis, ext, false, live.as_ref());
+                add_task_state_fields(
+                    row,
+                    basis,
+                    ext.orphaned_at_restart,
+                    ext.status_before_uncertain.as_deref(),
+                );
+            }
             if let Some(summary) = row["summary"].as_str() {
                 row["summary"] = json!(self.scrub_text(summary));
             }
@@ -966,7 +1001,7 @@ impl Runtime {
 
 #[cfg(test)]
 mod handover_size_tests {
-    use super::bounded_handovers;
+    use super::{add_task_state_fields, bounded_handovers};
     use serde_json::{Value, json};
     use seyal_protocol::{Frame, Response, encode_frame, limits::CONTROL_FRAME_BYTES};
 
@@ -1034,6 +1069,7 @@ mod handover_size_tests {
                 row["from"] = json!("f".repeat(32));
                 row["to"] = json!("w".repeat(32));
                 row["status"] = json!("result_ready");
+                add_task_state_fields(&mut row, "result_ready", false, None);
                 row["result_pending_settlement"] = json!(true);
                 row["result"] = json!({"text":"", "at_ms": 1_700_000_000_000u64,
                     "source":"claimed", "untrusted":true});
@@ -1052,6 +1088,7 @@ mod handover_size_tests {
             assert_eq!(row["status"], before[index]["status"]);
             assert_eq!(row["delivery"], before[index]["delivery"]);
             assert_eq!(row["result_pending_settlement"], true);
+            assert_eq!(row["state_word"], "Working");
             assert_eq!(row["truncated"], true);
         }
         assert!(encoded_len(Value::Array(rows)) <= CONTROL_FRAME_BYTES + 4);

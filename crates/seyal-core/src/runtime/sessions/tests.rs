@@ -162,7 +162,7 @@ fn saved_host_placement_parser_owns_layout_direction_and_validation() {
 }
 
 #[test]
-fn failed_saved_host_placement_rolls_back_quota_and_emits_no_partial_commit() {
+fn invalid_saved_host_placement_never_starts_the_program() {
     let rt = Runtime::new();
     let issued = rt
         .call(
@@ -215,15 +215,247 @@ fn failed_saved_host_placement_rolls_back_quota_and_emits_no_partial_commit() {
             .iter()
             .all(|event| event.kind != "session.created" && event.kind != "layout.changed")
     );
-    let pid = child_pid
-        .lock()
-        .unwrap()
-        .expect("unpublished child started");
-    let until = Instant::now() + Duration::from_secs(3);
-    while crate::platform::sys::exists(pid) {
-        assert!(Instant::now() < until, "rejected child was not reaped");
-        std::thread::sleep(Duration::from_millis(10));
+    assert!(
+        child_pid.lock().unwrap().is_none(),
+        "invalid placement started a child"
+    );
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
+fn undersized_saved_host_placement_never_starts_the_program() {
+    let rt = Runtime::new();
+    let first = rt
+        .call("pane.new", json!({"argv":["/bin/sleep","30"]}))
+        .unwrap();
+    rt.call(
+        "session.resize",
+        json!({"session":first["session"],"cols":80,"rows":24}),
+    )
+    .unwrap();
+    *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new(|_, point, _| {
+        assert_ne!(
+            point,
+            crate::runtime::SessionStartCheckpoint::ProcessStarted
+        );
+    }));
+    let caller = crate::access::Caller {
+        scopes: vec!["control".into()],
+        ..crate::access::Caller::full()
+    };
+    let result = crate::access::with_caller(Some(caller), || {
+        rt.attempt_placed_session(
+            "s900",
+            &["/bin/sleep".into(), "30".into()],
+            PanePlacement::Split {
+                anchor: first["pane"].as_str().unwrap().into(),
+                dir: crate::layout::Dir::Right,
+            },
+            Default::default(),
+        )
+    })
+    .unwrap();
+    assert!(matches!(
+        result,
+        crate::runtime::PlacementAttempt::Refused(_)
+    ));
+}
+
+#[test]
+fn saved_host_placement_rechecks_the_target_after_unlocked_startup() {
+    #[derive(Clone, Copy)]
+    enum TargetEdit {
+        None,
+        Close,
+        Move,
+        RaiseMinimum,
     }
+
+    for edit in [
+        TargetEdit::None,
+        TargetEdit::Close,
+        TargetEdit::Move,
+        TargetEdit::RaiseMinimum,
+    ] {
+        let rt = Runtime::new();
+        let target = rt
+            .call("workspace.create", json!({"name":"target workspace"}))
+            .unwrap();
+        let first = rt
+            .call(
+                "tab.create",
+                json!({"workspace":target["workspace"],"argv":["/bin/sleep","30"],"cols":160,"rows":24}),
+            )
+            .unwrap();
+        rt.call(
+            "session.resize",
+            json!({"session":first["session"],"cols":160,"rows":24}),
+        )
+        .unwrap();
+        let anchor = first["pane"].as_str().unwrap().to_owned();
+        let workspace = rt
+            .call("workspace.create", json!({"name":"other workspace"}))
+            .unwrap();
+        let other = rt
+            .call(
+                "tab.create",
+                json!({"workspace":workspace["workspace"],"argv":["/bin/sleep","30"]}),
+            )
+            .unwrap();
+        let other_pane = other["pane"].as_str().unwrap().to_owned();
+        let (started, child_pid) = std::sync::mpsc::channel();
+        let (resume, resume_launch) = std::sync::mpsc::channel();
+        let resume_launch = std::sync::Mutex::new(resume_launch);
+        *rt.session_start_checkpoint.lock().unwrap() =
+            Some(Arc::new(move |runtime, point, pid| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    runtime.session_start_checkpoint.lock().unwrap().take();
+                    started.send(pid.unwrap()).unwrap();
+                    resume_launch.lock().unwrap().recv().unwrap();
+                }
+            }));
+        let launch = std::thread::spawn({
+            let rt = Arc::clone(&rt);
+            let anchor = anchor.clone();
+            move || {
+                let caller = crate::access::Caller {
+                    scopes: vec!["control".into()],
+                    ..crate::access::Caller::full()
+                };
+                crate::access::with_caller(Some(caller), || {
+                    rt.attempt_placed_session(
+                        "s900",
+                        &["/bin/sleep".into(), "30".into()],
+                        PanePlacement::Split {
+                            anchor,
+                            dir: crate::layout::Dir::Right,
+                        },
+                        Default::default(),
+                    )
+                })
+            }
+        });
+        let pid = child_pid.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(crate::platform::sys::exists(pid));
+        let cursor = rt.last_seq();
+        let (edited, edits_finished) = std::sync::mpsc::channel();
+        let edits = std::thread::spawn({
+            let rt = Arc::clone(&rt);
+            let target_tab = first["tab"].clone();
+            move || {
+                rt.call(
+                    "pane.split",
+                    json!({"pane":other_pane,"dir":"right","argv":["/bin/sleep","30"]}),
+                )
+                .unwrap();
+                rt.call("pane.focus", json!({"pane":other_pane})).unwrap();
+                match edit {
+                    TargetEdit::None => {}
+                    TargetEdit::Close => {
+                        rt.call("pane.close", json!({"pane":anchor,"confirm":true}))
+                            .unwrap();
+                    }
+                    TargetEdit::Move => {
+                        rt.call(
+                            "layout.move",
+                            json!({
+                                "source":{"kind":"tab","tab":target_tab},
+                                "destination":{"kind":"new_tab","workspace":workspace["workspace"],"index":0}
+                            }),
+                        )
+                        .unwrap();
+                    }
+                    TargetEdit::RaiseMinimum => {
+                        rt.call(
+                            "settings.set",
+                            json!({"key":"agents.min_pane_columns","value":100}),
+                        )
+                        .unwrap();
+                    }
+                }
+                let _ = edited.send(());
+            }
+        });
+        let finished_before_launch = edits_finished.recv_timeout(Duration::from_secs(5));
+        resume.send(()).unwrap();
+        let result = launch.join().unwrap();
+        edits.join().unwrap();
+        assert!(
+            finished_before_launch.is_ok(),
+            "layout edits must finish while the saved-host launch is stalled"
+        );
+        if !matches!(edit, TargetEdit::None) {
+            let Err(error) = result else {
+                panic!("a saved-host pane was placed after its target became invalid");
+            };
+            assert_eq!(error.code, "conflict");
+            assert!(error.message.contains("stopped"), "{}", error.message);
+            assert!(rt.session("s900").is_none());
+            assert!(!rt.st.meta.locked().contains_key("s900"));
+            assert!(rt.model.locked().panes.iter().all(|p| p.session != "s900"));
+            assert!(rt.events_after(cursor, Duration::ZERO).iter().all(|event| {
+                event.kind != "session.created" || event.data["session"] != "s900"
+            }));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while crate::platform::sys::exists(pid) {
+                assert!(
+                    Instant::now() < deadline,
+                    "rejected child {pid} is still running"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        } else {
+            let crate::runtime::PlacementAttempt::Placed(placed, Some(fit)) = result.unwrap()
+            else {
+                panic!("the saved-host pane was refused after unrelated edits");
+            };
+            assert_eq!(json!(placed.tab), first["tab"]);
+            assert!(fit.size().is_some());
+        }
+        let _ = rt.shutdown(Duration::from_secs(1));
+    }
+}
+
+#[test]
+fn ending_a_retained_agent_session_leaves_the_older_pane_available_to_reopen() {
+    let rt = Runtime::new();
+    let first = rt
+        .call("pane.new", json!({"argv":["/bin/sleep","30"]}))
+        .unwrap();
+    let older = rt
+        .call(
+            "pane.split",
+            json!({"pane":first["pane"],"dir":"right","argv":["/bin/sleep","30"]}),
+        )
+        .unwrap();
+    let workspace = rt
+        .call("workspace.create", json!({"name":"retained agent"}))
+        .unwrap();
+    let other = rt
+        .call(
+            "tab.create",
+            json!({"workspace":workspace["workspace"],"argv":["/bin/sleep","30"]}),
+        )
+        .unwrap();
+    let newer = rt
+        .call(
+            "pane.split",
+            json!({"pane":other["pane"],"dir":"right","argv":["/bin/sleep","30"]}),
+        )
+        .unwrap();
+    for pane in [&older["pane"], &newer["pane"]] {
+        rt.call("pane.close", json!({"pane":pane,"confirm":true}))
+            .unwrap();
+    }
+    let newer_session = newer["session"].as_str().unwrap();
+    assert!(rt.session(newer_session).is_some());
+    rt.terminate_agent_session(newer_session).unwrap();
+
+    assert!(rt.session(newer_session).is_none());
+    assert_eq!(rt.undo_closed.locked().len(), 1);
+    let reopened = rt.call("pane.reopen", json!({})).unwrap();
+    assert_eq!(reopened["session"], older["session"]);
+    assert!(!rt.st.meta.locked().contains_key(newer_session));
     let _ = rt.shutdown(Duration::from_secs(1));
 }
 
@@ -512,6 +744,7 @@ fn full_legacy_token_store_does_not_block_cold_restore_or_explicit_reissue() {
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin: None,
+            person_opened_pane: false,
             protected: false,
             kube_contexts: None,
             families: None,

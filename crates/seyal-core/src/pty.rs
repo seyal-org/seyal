@@ -11,9 +11,13 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 pub use portable_pty::Child;
 
+mod command_auth;
+pub(crate) use command_auth::{CommandAuth, OPT_IN as COMMAND_REPORT_OPT_IN};
+
 pub struct Pty {
     master: Option<Box<dyn MasterPty + Send>>,
     cell_size: Option<(u32, u32)>,
+    command_auth: Option<CommandAuth>,
 }
 
 pub struct Spawned {
@@ -95,6 +99,17 @@ pub fn spawn(
     for (name, value) in env {
         command.env(name, value);
     }
+    command.env_remove(command_auth::OPT_IN);
+    command.env_remove(command_auth::PATH);
+    command.env_remove("SEYAL_COMMAND_REPORT_SOCKET");
+    let command_auth = env
+        .iter()
+        .any(|(key, value)| *key == command_auth::OPT_IN && *value == OsStr::new("1"))
+        .then(|| command_auth::CommandAuth::create().ok())
+        .flatten();
+    if let Some(auth) = &command_auth {
+        command.env(command_auth::PATH, &auth.path);
+    }
     // Remote hosts rarely have a modern terminfo, so claim xterm.
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
@@ -125,6 +140,7 @@ pub fn spawn(
         pty: Pty {
             master: Some(pair.master),
             cell_size: None,
+            command_auth,
         },
         reader,
         writer,
@@ -213,6 +229,10 @@ fn validate_login_shell_interpreter(_shell: &str) -> Result<()> {
 }
 
 impl Pty {
+    pub(crate) fn take_command_auth(&mut self) -> Option<CommandAuth> {
+        self.command_auth.take()
+    }
+
     /// The master descriptor, for handing the terminal to a successor daemon.
     pub fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
         self.master.as_ref()?.as_raw_fd()
@@ -464,6 +484,7 @@ pub fn adopt(fd: std::os::fd::OwnedFd, pid: i32, cols: u16, rows: u16) -> Result
     let mut pty = Pty {
         master: Some(Box::new(master)),
         cell_size,
+        command_auth: None,
     };
     let _ = pty.resize(cols, rows);
     let master = pty

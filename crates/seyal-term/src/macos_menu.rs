@@ -9,7 +9,9 @@
 //! directly, which leaves the service and its shells running.
 
 #[cfg(target_os = "macos")]
-use super::menu_model::{Entry, MenuAction, MenuState, Role, System, action_for, id_of, model};
+use super::menu_model::{
+    EditLabels, Entry, MenuAction, MenuState, Role, System, action_for, id_of, model,
+};
 
 /// The installed menu bar. Its one owner is this thread (AppKit's main thread); AppKit holds only
 /// what it was handed.
@@ -30,6 +32,7 @@ pub(super) enum Handle {
 
 #[cfg(target_os = "macos")]
 thread_local! {
+    static EDIT_LABELS: std::cell::RefCell<(u64, EditLabels)> = std::cell::RefCell::new((0, EditLabels::default()));
     static INSTALLED: std::cell::RefCell<Option<Installed>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -53,6 +56,14 @@ fn system_item(system: System) -> muda::PredefinedMenuItem {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn shown_title(item: &super::menu_model::Item) -> String {
+    item.shortcut.as_ref().map_or_else(
+        || item.title.clone(),
+        |shortcut| format!("{}    {shortcut}", item.title),
+    )
+}
+
 /// One Seyal item as AppKit wants it, with a handle kept to change it later.
 #[cfg(target_os = "macos")]
 pub(super) fn menu_item(item: &super::menu_model::Item) -> (Handle, Box<dyn muda::IsMenuItem>) {
@@ -60,11 +71,11 @@ pub(super) fn menu_item(item: &super::menu_model::Item) -> (Handle, Box<dyn muda
     let id = id_of(&item.action);
     match item.checked {
         Some(on) => {
-            let made = CheckMenuItem::with_id(id, &item.title, item.enabled, on, None);
+            let made = CheckMenuItem::with_id(id, shown_title(item), item.enabled, on, None);
             (Handle::Check(made.clone()), Box::new(made))
         }
         None => {
-            let made = MenuItem::with_id(id, &item.title, item.enabled, None);
+            let made = MenuItem::with_id(id, shown_title(item), item.enabled, None);
             (Handle::Plain(made.clone()), Box::new(made))
         }
     }
@@ -147,11 +158,11 @@ pub(crate) fn update(state: &MenuState) {
                     match handle {
                         Handle::Plain(h) => {
                             h.set_enabled(item.enabled);
-                            h.set_text(&item.title);
+                            h.set_text(shown_title(&item));
                         }
                         Handle::Check(h) => {
                             h.set_enabled(item.enabled);
-                            h.set_text(&item.title);
+                            h.set_text(shown_title(&item));
                             h.set_checked(item.checked == Some(true));
                         }
                     }
@@ -159,6 +170,30 @@ pub(crate) fn update(state: &MenuState) {
             }
         }
         installed.shown = Some(state.clone());
+    });
+}
+
+/// The latest service labels, kept by the window thread with the rest of its native menu state.
+#[cfg(target_os = "macos")]
+pub(super) fn edit_labels(service: u64) -> EditLabels {
+    EDIT_LABELS.with(|labels| {
+        let current = labels.borrow();
+        if current.0 == service {
+            current.1.clone()
+        } else {
+            EditLabels::default()
+        }
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn update_edit_labels(service: u64, reply: &serde_json::Value) {
+    let incoming = EditLabels::from_reply(reply);
+    EDIT_LABELS.with(|labels| {
+        let mut current = labels.borrow_mut();
+        if current.0 != service || !incoming.supported || current.1.revision <= incoming.revision {
+            *current = (service, incoming);
+        }
     });
 }
 
@@ -197,7 +232,8 @@ pub(crate) fn clear_key_equivalents() -> usize {
     fn clear(menu: &NSMenu, ours: &std::collections::HashSet<String>) -> usize {
         let mut left = 0;
         for item in menu.itemArray() {
-            if ours.contains(&item.title().to_string()) {
+            let title = item.title().to_string();
+            if ours.contains(title.split("    ").next().unwrap_or(&title)) {
                 if item.keyEquivalent().length() > 0 {
                     item.setKeyEquivalent(ns_string!(""));
                 }

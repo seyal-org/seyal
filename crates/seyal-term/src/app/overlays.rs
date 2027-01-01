@@ -8,6 +8,9 @@ impl App {
         if next == self.overlay {
             return;
         }
+        if self.overlay == Overlay::ChooseLayout {
+            self.abandon_layout_picker();
+        }
         if self.overlay == Overlay::Search && next != Overlay::Search {
             self.pane_search_seq = self.pane_search_seq.wrapping_add(1);
             self.pane_search_latest
@@ -23,6 +26,9 @@ impl App {
             self.palette_closed();
         }
         let next = self.cx_leaving(next);
+        if next == Overlay::ChooseLayout {
+            self.end_layout_picker_gestures();
+        }
         if matches!(
             next,
             Overlay::Search | Overlay::Workspaces | Overlay::Sessions | Overlay::Palette

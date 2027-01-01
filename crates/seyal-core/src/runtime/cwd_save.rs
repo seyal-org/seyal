@@ -68,4 +68,27 @@ impl Runtime {
             )
         })
     }
+
+    /// Records each pane's current working directory in the snapshot being saved. The session
+    /// handles are taken under the table lock (a non-blocking try: a busy table keeps the previous
+    /// values) and that lock is released before any filesystem work, because resolving a cwd can
+    /// block on a hung network mount and must not freeze the session table (nor, through callers,
+    /// the model lock).
+    pub(super) fn note_cwds(&self, snap: &mut Model) {
+        let handles: Vec<(usize, Arc<Session>)> = {
+            let Ok(sessions) = self.sessions.try_lock() else {
+                return;
+            };
+            snap.panes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| sessions.get(&p.session).map(|s| (i, Arc::clone(s))))
+                .collect()
+        };
+        for (i, s) in handles {
+            if let Some(c) = crate::runtime::state::verified_cwd(&s) {
+                snap.panes[i].cwd = Some(c);
+            }
+        }
+    }
 }

@@ -1,3 +1,34 @@
+# Core deletes the key file at the first report or when the shell ends.
+if set -q SEYAL_COMMAND_KEY_FILE
+    set -lu _seyal_command_key
+    if test -f "$SEYAL_COMMAND_KEY_FILE"
+        builtin read _seyal_command_key 2>/dev/null <"$SEYAL_COMMAND_KEY_FILE"
+    end
+    set -e SEYAL_COMMAND_KEY_FILE
+    if status is-interactive; and isatty stdout; and set -q _seyal_command_key[1]
+        function _seyal_result_prompt --inherit-variable _seyal_command_key --on-event fish_prompt
+            set -q fish_trace[1]; and return
+            builtin printf '\e]7503;%s;A\a' "$_seyal_command_key"
+        end
+        function _seyal_result_start --inherit-variable _seyal_command_key --on-event fish_preexec
+            set -q fish_trace[1]; and return
+            set -l encoded '!too_long'
+            if test (string length -- "$argv[1]") -le 16384
+                set encoded (string escape --style=url -- "$argv[1]")
+                # One character for each URL-encoded byte, including UTF-8.
+                if test (string length -- (string replace -ra -- '%[0-9A-Fa-f]{2}' x "$encoded")) -gt 16384
+                    set encoded '!too_long'
+                end
+            end
+            builtin printf '\e]7503;%s;C;%s\a' "$_seyal_command_key" "$encoded"
+        end
+        function _seyal_result_end --inherit-variable _seyal_command_key --on-event fish_postexec
+            set -l code $status
+            set -q fish_trace[1]; and return
+            builtin printf '\e]7503;%s;D;%d\a' "$_seyal_command_key" $code
+        end
+    end
+end
 # Seyal shell integration for fish: prompt marks (OSC 133) and the directory (OSC 7).
 # Loaded from vendor_conf.d; the prompt text is never changed. fish 4 and later report these
 # marks themselves, so nothing is added there.

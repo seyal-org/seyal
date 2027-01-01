@@ -193,7 +193,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.snooze",
         description: "Snooze an agent in the inbox",
         scope: "control",
-        params: "{agent, for_ms}",
+        params: "{agent, for_ms, until_ms?:integer}",
     },
     ActionSpec {
         name: "agent.queue_reply",

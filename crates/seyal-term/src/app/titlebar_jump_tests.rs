@@ -28,7 +28,7 @@ fn every_tab_in_view(bar: &Toolbar) -> bool {
 }
 
 #[test]
-fn the_jump_field_never_clips_a_tab_and_ignores_scroll_titles_and_focus() {
+fn search_stays_reachable_across_scroll_titles_and_focus() {
     const LONG: &str = "a-very-long-project-tab-title-that-uses-a-wide-capsule";
     for count in [1, 2, 3, 12] {
         for width in (600..=1000).step_by(5) {
@@ -36,24 +36,11 @@ fn the_jump_field_never_clips_a_tab_and_ignores_scroll_titles_and_focus() {
             let mut app = app_with_tabs(count);
             let shown = Toolbar::new(&app, width);
             let with = Toolbar::build(&app, width, true);
-            let without = Toolbar::build(&app, width, false);
-            if shown.has_jump() {
-                // Acceptance 1: with the field shown, every tab is fully visible.
-                assert!(
-                    every_tab_in_view(&shown),
-                    "the field clips a tab: {count} tabs at {width} pt"
-                );
-            } else if with.has_jump() {
-                // It hid for a reason: with it, a tab is clipped or the new-tab button is lost.
-                assert!(
-                    !every_tab_in_view(&with)
-                        || (with.control_rect(&Tool::NewTab).is_none()
-                            && without.control_rect(&Tool::NewTab).is_some()),
-                    "the field hid though everything fits: {count} tabs at {width} pt"
-                );
-                // And hiding it gives the tabs at least as much room.
-                let view = |bar: &Toolbar| bar.strip().map_or(0.0, |strip| strip.view[2]);
-                assert!(view(&without) >= view(&with), "{count} tabs at {width} pt");
+            let search = shown.control_rect(&Tool::Jump).expect("Search fits");
+            assert!(search[0] + search[2] <= width);
+            assert!(shown.control_rect(&Tool::NewTab).is_some());
+            if !every_tab_in_view(&shown) {
+                assert!(shown.sessions_button().is_some());
             }
             // Acceptance 2: the same at every scroll position of the strip.
             let steps = with.strip().map_or(0.0, |strip| strip.max_offset()).ceil() as usize;

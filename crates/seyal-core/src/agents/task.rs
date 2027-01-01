@@ -10,9 +10,17 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
+#[path = "task/await_registry.rs"]
+mod await_registry;
+pub(crate) use await_registry::{Awaiter, OrchState};
+
 #[path = "task_state.rs"]
 mod task_state;
-pub(crate) use self::task_state::{bounded, is_terminal};
+pub(crate) use self::task_state::{add_task_state_fields, bounded, is_terminal};
+#[path = "task/completion.rs"]
+mod completion;
+#[path = "task/status_mutation.rs"]
+mod status_mutation;
 pub(crate) use super::task_model::{Attention, ExpectedSourceIdentity, Inferred, TaskExt};
 use super::{
     now_ms, req_str, sanitize,
@@ -34,16 +42,6 @@ pub(super) const TASK_WAIT_SECS: u64 = 600;
 /// How long a cancel request may stay unconfirmed before the task reads `cancelled` unconfirmed.
 const CANCEL_CONFIRM_MS: u64 = 15_000;
 pub(super) const MAX_TASK_FILE: u64 = 1 << 20;
-
-/// Who awaits what, for the deadlock refusal. Approval grants, routes and decisions (AGT-069)
-/// are core's (`Inner.approvals`), not here.
-#[derive(Default)]
-pub(crate) struct OrchState {
-    /// (await id, optional agent waiter, which tasks). Owner waits are recorded too so eviction
-    /// cannot remove a task while its rows are being assembled.
-    pub awaiting: Vec<(u64, Option<String>, Vec<String>)>,
-    pub next_await: u64,
-}
 
 impl Runtime {
     /// A structured driver that is successfully started by a pane-authorized task is still a
@@ -98,6 +96,11 @@ impl Runtime {
         if task_text.trim().is_empty() && shape != Shape::Delegate {
             return Err(err("invalid_params", "task must not be empty"));
         }
+        let title = if shape == Shape::Task {
+            self.task_title(&p["title"], &task_text)?
+        } else {
+            None
+        };
         let reply = match p["reply"].as_str().unwrap_or("auto") {
             "auto" | "result" => "result",
             "turn" => "turn",
@@ -852,6 +855,7 @@ impl Runtime {
                         // Not counted against a tree's parallel turns: these keep their own limits.
                         e.root = String::new();
                     }
+                    e.title = title.clone();
                     e.thread = thread_task.map(String::from);
                     e.after = after.clone();
                     e.reply = reply.into();
@@ -1000,6 +1004,7 @@ impl Runtime {
             )
         })();
         let res = res.map(|mut v| {
+            task_state::add_state_fields(&mut v);
             if shape != Shape::Handover
                 && let Some(o) = v.as_object_mut()
             {
@@ -1263,9 +1268,9 @@ impl Runtime {
             return false;
         }
         // delivered: running, blocked, result_ready or cancel_requested
-        let sample = self.x_state_in_session(&child, Some(&child_session));
-        let view = match sample {
-            Ok((v, _)) => v,
+        let sample = self.sample_task_turn(&child, &child_session);
+        let (view, evidence) = match sample {
+            Ok(sample) => sample,
             Err(ref e) if super::transient_state_error(e) => return false,
             Err(_) => {
                 if status == "cancel_requested" {
@@ -1300,7 +1305,7 @@ impl Runtime {
             }
             return false;
         }
-        if self.resolve_task_turn(id, &ext, &view, result.is_some(), &status) {
+        if self.resolve_task_turn(id, &ext, &view, result.is_some(), &status, evidence) {
             return false;
         }
         // A settled `done` turn ends before the normal idle inference path below. Consume only
@@ -1361,129 +1366,5 @@ impl Runtime {
             }
         }
         false
-    }
-
-    pub(super) fn set_status(&self, id: &str, status: &str, why: Option<&str>) {
-        self.x_team(|i| {
-            if let Some(t) = i.tasks.get_mut(id)
-                && !is_terminal(&t.status)
-                && !t
-                    .ext
-                    .as_ref()
-                    .is_some_and(|ext| ext.close_pending.is_some())
-            {
-                t.status = status.into();
-                if let Some(e) = t.ext.as_mut() {
-                    if let Some(w) = why {
-                        e.close_note = Some(json!({"why": w}));
-                    }
-                    // A borrowed worker has no owned-pane closing steps. Its watcher can stop
-                    // on this transition, so persist both terminal status and eligibility.
-                    if t.kind != "task" && is_terminal(status) {
-                        e.finished = true;
-                    }
-                }
-            }
-        });
-        self.persist_task(id);
-    }
-
-    /// Settles a completed child through the verification module's deadline and cancellation gate.
-    pub(super) fn complete(self: &Arc<Self>, id: &str, status: &str, source: &str) {
-        self.discard_task_screen_reply(id);
-        self.complete_task(id, status, source);
-    }
-
-    pub(super) fn discard_task_screen_reply(&self, id: &str) {
-        let pending = self.x_team(|i| {
-            i.tasks.get(id).and_then(|t| {
-                t.ext
-                    .as_ref()
-                    .and_then(|e| e.submission.map(|g| (t.child_session.clone(), g)))
-            })
-        });
-        if let Some((session, generation)) = pending {
-            self.discard_screen_reply(&session, Some(generation));
-        }
-    }
-
-    /// True when the task was cancelled or ended, or its deadline has passed.
-    pub(super) fn task_stopped(&self, id: &str) -> bool {
-        self.x_team(|i| {
-            i.tasks.get(id).is_none_or(|t| {
-                is_terminal(&t.status)
-                    || t.ext
-                        .as_ref()
-                        .is_some_and(|ext| ext.close_pending.is_some())
-                    || t.status == "cancel_requested"
-                    || t.ext
-                        .as_ref()
-                        .and_then(|e| e.deadline_ms)
-                        .is_some_and(|d| now_ms() >= d)
-            })
-        })
-    }
-
-    /// Closing steps once a task has ended: the optional clean close, the wake notice and the
-    /// event. Runs once. Returns true when the driver may stop.
-    fn finish_task(self: &Arc<Self>, id: &str) -> bool {
-        self.discard_task_screen_reply(id);
-        let Some(snapshot) = self.x_team(|i| {
-            i.tasks.get_mut(id).map(|t| {
-                let e = t.ext.get_or_insert_with(Default::default);
-                if e.finished || e.close_pending.is_some() {
-                    return None;
-                }
-                e.finished = true;
-                Some((
-                    t.status.clone(),
-                    t.child.clone(),
-                    t.child_session.clone(),
-                    t.parent.clone(),
-                    t.parent_session.clone(),
-                    e.clone(),
-                ))
-            })
-        }) else {
-            return true;
-        };
-        let Some((status, child, child_session, parent, parent_session, ext)) = snapshot else {
-            return true;
-        };
-        if status == "done" && ext.close == "when_clean" {
-            let note = self.close_when_clean(id, &child, &child_session, &ext);
-            self.x_team(|i| {
-                if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
-                    e.close_note = Some(note);
-                }
-            });
-        }
-        self.persist_task(id);
-        self.emit(
-            "agent.task_finished",
-            json!({"task": id, "status": status, "agent": child}),
-        );
-        // Metadata only, only to an orchestrator that is an agent, never while it awaits this
-        // very task (it is about to be told), and the delivery waits for idle and no typing.
-        let awaited = self.x_team(|i| {
-            i.orch.awaiting.iter().any(|(_, who, ts)| {
-                who.as_deref() == Some(parent.as_str()) && ts.iter().any(|t| t == id)
-            })
-        });
-        if ext.wake
-            && !awaited
-            && !parent_session.is_empty()
-            && self
-                .agents
-                .locked()
-                .get(&parent)
-                .is_some_and(|a| a.session == parent_session)
-        {
-            let line = format!(
-                "Seyal: task {id} ended ({status}). Read it with agent.await {{\"tasks\":[\"{id}\"]}}. This notice carries no result text."
-            );
-            self.deliver_when_ready(&parent, &parent_session, &line, None, 120);
-        }
-        true
     }
 }

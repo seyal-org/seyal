@@ -429,6 +429,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+        } else if let Some(fixture) = step.get("recently_closed_scene") {
+            pick::recently_closed::scenes::apply(&mut app, fixture)?;
         } else if let Some(action) = step["open_form"].as_str() {
             // The form an action opens from a menu or the palette (the same path for both).
             app.open_palette_for(action);
@@ -465,6 +467,33 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             ));
             app.confirm_hover();
             app.confirm_click();
+        } else if step["shortcut_update"].as_bool() == Some(true) {
+            app.show_shortcut_update(Instant::now());
+            app.sync();
+        } else if let Some(chord) = step["inspect_key"].as_str() {
+            let (mods, key) = commands::parse_chord(chord).ok_or("inspect_key needs a chord")?;
+            let keys::Key::Char(character) = key else {
+                return Err("inspect_key needs a character".into());
+            };
+            let pressed = WinitKey::Character(character.to_string().into());
+            app.modifiers = ModifiersState::empty();
+            for (on, flag) in [
+                (mods.ctrl, ModifiersState::CONTROL),
+                (mods.alt, ModifiersState::ALT),
+                (mods.shift, ModifiersState::SHIFT),
+                (mods.logo, ModifiersState::SUPER),
+            ] {
+                app.modifiers.set(flag, on);
+            }
+            app.handle_key(&KeyInput {
+                logical: pressed.clone(),
+                bare: pressed,
+                text: None,
+                repeat: false,
+            });
+            app.modifiers = ModifiersState::empty();
+        } else if step["arrange_panes"].as_bool() == Some(true) {
+            app.run_command(keys::Command::ArrangePanes);
         } else if step["hints_elapse"].as_bool() == Some(true) {
             // The pause has passed: the badges for a held command key, the tooltip or the card
             // for what the pointer rests on, as they show after their delays.
@@ -621,6 +650,18 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.settle_palette();
                 app.force_dirty = true;
                 app.sync();
+                continue;
+            }
+            if app.window_mode
+                && let Some(named) = named
+            {
+                let key = WinitKey::Named(named);
+                app.handle_key(&KeyInput {
+                    logical: key.clone(),
+                    bare: key,
+                    text: None,
+                    repeat: false,
+                });
                 continue;
             }
             if app.settings_open() {
@@ -805,8 +846,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             } else if key.eq_ignore_ascii_case("CopyMode") {
                 app.copy_mode = true;
                 app.force_dirty = true;
-            } else if key.eq_ignore_ascii_case("Cmd+Z") {
-                app.toggle_zoom();
             } else if key.eq_ignore_ascii_case("Cmd+R") {
                 let _ = app
                     .rt

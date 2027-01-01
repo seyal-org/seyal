@@ -19,9 +19,28 @@ To find a pane instead, press **Cmd+/** or choose **Search All Panes** in the pa
 
 ## Jump between commands
 
-Press **Cmd+Option+Up** or **Cmd+Option+Down** to scroll to the previous or next prompt. Past the last prompt, the view returns to the live screen. Nothing is sent to your shell.
+Press **Cmd+Option+Up** or **Cmd+Option+Down** in 1.0.0 to scroll to the previous or next prompt. **Not in release 1.0.0**. The new keys are **Cmd+Shift+Up/Down** on macOS and **Ctrl+Alt+Shift+Page Up/Page Down** on Linux. Past the last prompt, the view returns to the live screen. Nothing is sent to your shell.
 
 This works in zsh, bash and fish while `terminal.shell_integration` is on, which is the default. The setting affects shells you start after changing it.
+
+## Read a finished command from the CLI
+
+**Not in release 1.0.0.** With shell integration enabled, start a new supported login shell. List its finished commands and read the latest retained output or use a result ID to pick a specific command.
+
+```sh
+seyal --ctl session.command_results '{"session":"SESSION_ID"}' # Not in release 1.0.0
+seyal --ctl session.copy_command '{"session":"SESSION_ID"}' # Not in release 1.0.0
+```
+
+The list reports elapsed time, exit status and retained line counts. Output copy joins lines wrapped by pane width and omits colors and prompt text. Resize keeps results where their output survives. If scrollback dropped the beginning, `beginning_gone` is true and `lines` gives the retained count. A command with no output has zero lines. A command that prints one empty line has one line.
+
+For a large copy, pass the returned `next_offset` as `offset` with the result `id`, `revision`, and the same `part`. The pane keeps one paged copy. If a later paged copy replaces it, configured redactions change, or the service restarts, start the copy again.
+
+Use `part: "command"` or `part: "both"` when zsh or fish supplied the original command. Bash 4.4 and later can report output and status through its pre-execution prompt, `PS0`. Bash command text is unavailable because Bash history can rewrite multiline input. Bash 3.2, including the Bash shipped with macOS, keeps prompt navigation and the exit marker. Finished command copies require the `PS0` feature introduced in Bash 4.4.
+
+In Bash, command copies require the default `PS0`, prompt expansion and an untraced shell. In zsh, copies require a reported prompt end and a recognizable partial-line marker with `PROMPT_SP` and `PROMPT_CR` enabled. Seyal leaves existing `zle-line-init` widgets in place. If the prompt end is missing or a named `precmd` hook is present when the command starts or when Seyal checks the output boundary, Seyal withholds the result. When only command text is unavailable, the result gives a `command_unavailable` reason and the output can still be copied. Each command can retain up to 16 KiB of text. A pane keeps up to 64 KiB of command text in its result history, dropping the oldest command text first.
+
+Copies are marked `untrusted_transcript`. The output can include background writes or the transcript of an outer command that ran a remote shell, nested shell or full-screen program. The actions follow your session read grants and mask configured secrets. Agents can call the same actions through MCP.
 
 ## Select text with the keyboard
 
@@ -47,7 +66,11 @@ You can also [click links in the output](/terminal/workflows/#follow-links-in-te
 
 ## Type into several panes at once
 
-Press **Cmd+Option+I**, or choose **Type in All Panes**, to send your typing to every pane in the tab. Each pane shows a **BROADCAST** badge while this is on. Run the command again to stop.
+Press **Cmd+Option+I**, or choose **Type in All Panes**, to send your typing to every pane in the tab. Each pane shows a **BROADCAST** badge while this is on. Run the command again to stop. **Not in release 1.0.0**. Linux also has **Ctrl+Alt+Shift+I**.
+
+**Not in release 1.0.0**. The first time you turn on **Type in All Panes**, Seyal asks you to confirm. If you cancel, it asks next time. Once you accept, Seyal remembers your choice. It asks each time you enable typing into protected panes.
+
+The CLI uses the same rule. Run `seyal --ctl tab.broadcast '{"on":true}'`. If the response has `needs_confirm: true`, check its target tab and any protected panes before repeating the returned parameters with `"confirm":true`. Agents cannot answer this question.
 
 A paste still goes only to the focused pane. To paste the same text into the panes you are broadcasting to, choose **Send Text to All Panes**. To choose the panes yourself, use **Select Several Panes**. Seyal asks first when your typing would reach a [protected pane](/terminal/connecting-machines/#environment-labels-and-protected-targets).
 
@@ -98,6 +121,8 @@ seyal --ctl buffer.set '{"name":"deploy","text":"make deploy ENV=staging"}'
 seyal --ctl buffer.list
 seyal --ctl buffer.paste '{"name":"deploy","session":"SESSION_ID"}'
 ```
+
+**Not in release 1.0.0.** **Paste Saved Text…** lists your named snippets and rolling buffers such as `_1`.
 
 ## Record and replay input
 

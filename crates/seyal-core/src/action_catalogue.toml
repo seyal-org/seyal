@@ -7,6 +7,8 @@
 #   The row's own identity fills the action's parameter that refers to that kind; the menu lists its entries by rank (lowest first).
 # settings_home: "section:Card title" when the Settings window now holds this command (a client may list it
 # among settings results and open that page). Shipped words only; not a user override.
+# palette_destination: a search-only notice for the release after a command moves. Remove it and
+# switch its visibility to automation after that release. The typed action and bindings stay.
 # keywords: extra plain words and phrases that find the action (aliases); a user adds more under the same key.
 
 ["pane.split"]
@@ -58,6 +60,32 @@ labels = { argv = "Command Arguments", record = "Resume Record", kind = "Agent T
 hints = { argv = '["npm", "run", "dev"]' }
 consequence = "Save this pane's choice for future service starts."
 row = [{ kind = "pane", rank = 21, title = "Configure Recovery", description = "Choose one program or conversation to reopen here." }]
+
+["closed.list"]
+title = "Recently Closed"
+description = "Find a tab or pane you closed in the last seven days."
+group = "Panes"
+visibility = "primary"
+keywords = ["recover", "restore", "bring back", "history", "undo"]
+
+["closed.reopen_last"]
+title = "Reopen Last Closed"
+description = "Bring back the tab or pane you closed most recently."
+group = "Panes"
+visibility = "primary"
+keywords = ["recover", "undo close", "restore pane", "bring back"]
+
+["edit.undo"]
+title = "Undo"
+description = "Undo your most recent recorded workspace edit."
+group = "Workspaces"
+visibility = "primary"
+
+["edit.redo"]
+title = "Redo"
+description = "Redo the workspace edit you just undid."
+group = "Workspaces"
+visibility = "primary"
 
 ["pane.reopen"]
 title = "Reopen Closed Pane"
@@ -126,6 +154,7 @@ description = "Move this pane into another tab."
 group = "Panes"
 visibility = "advanced"
 labels = { tab = "Destination tab" }
+submit = "Move Pane"
 
 ["pane.break_out"]
 title = "Move Pane to New Tab"
@@ -191,6 +220,8 @@ group = "Panes"
 visibility = "primary"
 keywords = ["context", "assignment", "task"]
 row = [{ kind = "pane", rank = 3, title = "Set Objective…", description = "Retain or replace this pane’s objective." }]
+submit = "Save Objective"
+hints = { objective = "Write a short note for this pane" }
 
 ["pane.objective.clear"]
 title = "Clear Pane Objective"
@@ -205,11 +236,24 @@ description = "Choose the icon shown for this pane."
 group = "Panes"
 visibility = "advanced"
 
+["keys.mode"]
+title = "Arrange Panes"
+description = "Use one-key commands to focus, split, or expand panes."
+group = "Layout"
+visibility = "primary"
+preset = { mode = "pane" }
+
 ["pane.focus_directional"]
 title = "Focus Pane Left/Right/Up/Down"
 description = "Move focus to the neighbouring pane."
 group = "Navigation"
 visibility = "advanced"
+variants = [
+  { title = "Focus Pane Left", preset = { direction = "left" } },
+  { title = "Focus Pane Right", preset = { direction = "right" } },
+  { title = "Focus Pane Up", preset = { direction = "up" } },
+  { title = "Focus Pane Down", preset = { direction = "down" } },
+]
 
 ["pane.cycle"]
 title = "Next Pane"
@@ -359,6 +403,7 @@ title = "Move Tab to Workspace…"
 description = "Move this tab into another workspace."
 group = "Tabs"
 visibility = "advanced"
+submit = "Move Tab"
 
 ["tab.broadcast"]
 title = "Type in All Panes"
@@ -403,6 +448,9 @@ title = "Workspace Settings…"
 description = "Starting folder, colour and environment for new terminals here."
 group = "Workspaces"
 visibility = "primary"
+submit = "Keep Colour"
+keywords = ["workspace colour", "workspace color", "colour", "color"]
+variants = [{ title = "Workspace Colour…", description = "Choose a colour for this workspace." }]
 
 ["workspace.activate"]
 title = "Go to Workspace"
@@ -458,11 +506,12 @@ description = "How new panes are placed when you split."
 group = "Layout"
 visibility = "advanced"
 settings_home = "workspaces:Splits"
+palette_destination = "Settings › Workspaces › Splits"
 
 ["layout.template.save"]
 title = "Save Layout…"
-description = "Save this tab's arrangement to reuse later."
-submit = "Save"
+description = "Save this tab’s pane positions and sizes for reuse."
+submit = "Save Layout"
 group = "Layout"
 visibility = "primary"
 
@@ -472,6 +521,15 @@ description = "Open a layout you saved."
 group = "Layout"
 visibility = "primary"
 row = [{ kind = "layout", rank = 1, title = "Replace This Tab", description = "Apply the layout to the current tab." }]
+submit = "Open Layout"
+
+["layout.choose"]
+title = "Choose Layout…"
+description = "Preview an arrangement for the current tab."
+group = "Layout"
+visibility = "advanced"
+form = "run"
+preset = { operation = "open" }
 
 ["layout.template.delete"]
 title = "Delete Saved Layout…"
@@ -519,12 +577,17 @@ title = "Previous / Next Prompt"
 description = "Jump between commands you ran."
 group = "Terminal"
 visibility = "primary"
+variants = [
+  { title = "Previous Prompt", preset = { direction = "previous" } },
+  { title = "Next Prompt", preset = { direction = "next" } },
+]
 
 ["session.insert_path"]
 title = "Insert File Path…"
 description = "Type a quoted path into the terminal without running it."
 group = "Terminal"
 visibility = "primary"
+submit = "Insert Path"
 
 ["session.paste"]
 title = "Paste"
@@ -636,6 +699,8 @@ title = "Snooze Agent Alerts…"
 description = "Hide this agent's alerts for a while."
 group = "Agents"
 visibility = "advanced"
+submit = "Quiet Alerts"
+keywords = ["quiet alerts", "mute agent"]
 
 ["attention.jump"]
 title = "Go to Agent That Needs You"
@@ -671,9 +736,13 @@ visibility = "primary"
 
 ["diff.view"]
 title = "Open Diff in Pane"
-description = "Page through a file's changes."
+description = "Page through all changes or a single file."
 group = "View"
 visibility = "advanced"
+fields = ["file"]
+submit = "Open Diff"
+labels = { path = "Folder", file = "Changed file" }
+hints = { file = "All changes" }
 
 ["changes.get"]
 title = "Show Changes"
@@ -847,7 +916,7 @@ visibility = "automation"
 
 ["settings.set"]
 title = "Change Setting…"
-description = "Edit any setting by name (advanced)."
+description = "Find a setting and choose its value. Open Settings for more controls."
 group = "Settings"
 visibility = "advanced"
 keywords = ["preferences", "options", "configure"]
@@ -904,9 +973,12 @@ visibility = "primary"
 
 ["theme.import"]
 title = "Import Terminal Theme…"
-description = "Add a theme file."
+description = "Read terminal theme colours from text."
 group = "Appearance"
 visibility = "primary"
+submit = "Import Theme"
+keywords = ["import terminal theme file", "theme file"]
+variants = [{ title = "Import Terminal Theme File…", description = "Save a local theme file under a new name." }]
 
 ["theme.preview"]
 title = "Preview Terminal Theme…"
@@ -925,6 +997,8 @@ title = "Change Keyboard Shortcut…"
 description = "Assign a key to a command."
 group = "Settings"
 visibility = "primary"
+fields = ["action"]
+labels = { action = "Command" }
 
 ["keys.unbind"]
 title = "Remove Keyboard Shortcut…"
@@ -932,6 +1006,7 @@ description = "Remove a key you assigned."
 group = "Settings"
 visibility = "advanced"
 settings_home = "shortcuts:Bindings"
+require = ["chord"]
 
 ["keys.reset"]
 title = "Reset Keyboard Shortcuts"
@@ -939,6 +1014,7 @@ description = "Return to the default keys."
 group = "Settings"
 visibility = "advanced"
 settings_home = "shortcuts:Shortcut style"
+palette_destination = "Settings › Shortcuts › Shortcut style"
 
 ["keys.preset"]
 title = "Keyboard Shortcut Style…"
@@ -946,6 +1022,7 @@ description = "Choose a set of key bindings."
 group = "Settings"
 visibility = "advanced"
 settings_home = "shortcuts:Shortcut style"
+palette_destination = "Settings › Shortcuts › Shortcut style"
 
 ["config.reload"]
 title = "Reload Configuration File"
@@ -984,6 +1061,7 @@ description = "Permanently delete chosen kinds of saved data."
 group = "Data and Privacy"
 visibility = "advanced"
 settings_home = "privacy:Your data"
+palette_destination = "Settings › Privacy › Your data"
 
 ["diagnostics.bundle"]
 title = "Create Diagnostics Report…"
@@ -1027,6 +1105,8 @@ description = "Put the working folder back to a saved checkpoint."
 group = "Files"
 visibility = "advanced"
 keywords = ["recover", "undo", "roll back"]
+submit = "Restore Point"
+labels = { path = "Folder", id = "Checkpoint ID" }
 
 ["worktree.create"]
 title = "New Worktree…"
@@ -1053,6 +1133,7 @@ title = "Start Recording Pane"
 description = "Record this pane's output."
 group = "Terminal"
 visibility = "advanced"
+submit = "Start Recording"
 
 ["capture.stop"]
 title = "Stop Recording Pane"
@@ -1174,6 +1255,8 @@ description = "Choose whether queued tasks start on their own."
 group = "Agents"
 visibility = "advanced"
 consequence = "Seyal may start queued agent tasks by itself under this policy. It never answers approvals."
+settings_home = "agents:Queued tasks"
+submit = "Set Policy"
 
 ["bridge.install"]
 title = "Install Bridge…"
@@ -1345,4 +1428,10 @@ visibility = "automation"
 title = "Undo a Change"
 description = "Undo one hunk of the changes in the working file."
 group = "Files"
+visibility = "automation"
+
+["layout.move"]
+title = "Move Pane or Tab"
+description = "Move live panes or tabs between places and return a restore receipt."
+group = "Panes"
 visibility = "automation"

@@ -89,6 +89,7 @@ impl Runtime {
             crate::agents::integ::thread_push(self, agent, "typed", "prompt", text);
         }
         self.x_per(name, session, |per| per.report_done = false);
+        let expired = self.recheck_failed_turns(agent, agent.submission_generation, true);
         agent.submission_generation = generation;
         if let (Some(SubmissionText::Task { task_id, .. }), Some(text)) = (text, typed) {
             self.arm_hook_join(
@@ -109,6 +110,8 @@ impl Runtime {
         if let Some(report) = agent.report.as_mut() {
             report.set_aside = true;
         }
+        drop(agents);
+        self.persist_expired_failures(expired);
         Ok((
             crate::agent::Submission {
                 session: session.into(),

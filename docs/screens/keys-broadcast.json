@@ -5,6 +5,8 @@
   {"wait_ms":300},
   {"assert_views":3},
   {"key":"Cmd+Alt+I"},
+  {"key":"Tab"},
+  {"key":"Enter"},
   {"type":"text","session":"focused","text":"echo hello-all\n"},
   {"wait_ms":400},
   {"snapshot":"docs/screens/keys/broadcast-on.png"},

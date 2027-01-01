@@ -28,6 +28,7 @@ pub(super) struct HeaderRow {
     pub third: Option<String>,
     pub status: Option<Status>,
     pub words: Option<String>,
+    pub status_style: PaneStatusStyle,
     pub chip_on_first: bool,
     pub lines: u8,
     pub alloc: HeaderAlloc,
@@ -59,6 +60,13 @@ pub(super) fn header_row(
         .status
         .filter(|_| appearance.show_status)
         .filter(|status| *status != Status::Idle || process.is_some());
+    let status_style = if app.panels.pane_metadata(&view.pane).is_some_and(|row| {
+        row.agent.is_some() && row.status_source.as_deref() != Some("session_exit")
+    }) {
+        PaneStatusStyle::Agent
+    } else {
+        PaneStatusStyle::Process
+    };
     let words = status.map(|status| {
         text.status_words
             .map_or_else(|| status.label(), str::to_owned)
@@ -113,6 +121,7 @@ pub(super) fn header_row(
                 .as_deref()
                 .filter(|_| chip_on_first)
                 .map(status_pill_width_for),
+            compact_chip: status.map_or(0.0, |status| status_style.compact_width(status)),
         },
     );
     HeaderRow {
@@ -122,6 +131,7 @@ pub(super) fn header_row(
         third,
         status,
         words,
+        status_style,
         chip_on_first,
         lines,
         alloc,

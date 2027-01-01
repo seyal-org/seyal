@@ -39,6 +39,7 @@ use host::Host;
 use marks::{Event, Scanner, ShellPhase};
 
 pub(crate) mod carry;
+pub(crate) mod command_results;
 pub(crate) mod history;
 
 /// Installs the PNG decoder. The engine takes it once per process and only before it is used for
@@ -109,6 +110,7 @@ pub struct VtEngine {
     /// xterm modifyOtherKeys level the program asked for.
     other_keys: super::keymodes::ModifyOtherKeys,
     prompts: Vec<Prompt>,
+    command_results: command_results::Results,
     /// What OSC 7 last said: host and path.
     cwd: Option<(String, String)>,
     status: Vec<String>,
@@ -263,6 +265,7 @@ impl VtEngine {
             history_links: false,
             other_keys: Default::default(),
             prompts: Vec::new(),
+            command_results: Default::default(),
             cwd: None,
             status: Vec::new(),
             last_exit: None,
@@ -295,7 +298,10 @@ impl VtEngine {
                 }
                 self.prompt_start();
             }
-            Event::InputStart => self.input_start(),
+            Event::InputStart => {
+                self.command_input_start();
+                self.input_start();
+            }
             Event::OutputStart => {
                 self.shell_phase = ShellPhase::Running;
                 self.kube_fresh = false;

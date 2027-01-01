@@ -4,7 +4,7 @@
 //! A handover's mail can arrive while the worker is still busy. The mailbox exposes the
 //! claim immediately, and the driver settles its turn before callers can rely on it.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use serde_json::{Value, json};
 
@@ -12,10 +12,33 @@ use super::{
     now_ms,
     task::{Attention, Inferred, TaskExt, bounded, is_terminal},
 };
-use crate::runtime::Runtime;
 use crate::sync::LockExt;
+use crate::{agents_api::StateEvidence, proto::ErrorBody, runtime::Runtime};
+
+#[path = "task_watch/failure.rs"]
+mod failure;
+pub(super) use failure::FailedTurn;
+use failure::FailureDecision;
+#[cfg(test)]
+#[path = "task_watch/failure_tests.rs"]
+mod failure_tests;
 
 impl Runtime {
+    pub(super) fn sample_task_turn(
+        self: &Arc<Self>,
+        child: &str,
+        session: &str,
+    ) -> Result<(Value, Option<StateEvidence>), ErrorBody> {
+        if self.is_acp(child) {
+            self.x_state_in_session(child, Some(session))
+                .map(|(view, _)| (view, None))
+        } else {
+            self.expire_failed_turns_before_sample(child, session);
+            self.x_state_with_evidence(child, Some(session))
+                .map(|(view, _, evidence)| (view, Some(evidence)))
+        }
+    }
+
     /// An explicit result proves the worker participated. Only the current driver's
     /// correlated settlement can turn it into a completed task or release verification.
     pub(super) fn resolve_task_turn(
@@ -25,6 +48,7 @@ impl Runtime {
         view: &Value,
         has_result: bool,
         status: &str,
+        evidence: Option<StateEvidence>,
     ) -> bool {
         let Some(generation) = ext.submission else {
             return false;
@@ -40,20 +64,19 @@ impl Runtime {
             return true;
         }
         if view["driver"] != "acp" {
+            if let Some(evidence) = evidence
+                && self.resolve_pty_failure_at(id, ext, view, evidence, Instant::now())
+                    != FailureDecision::Unhandled
+            {
+                return true;
+            }
             if !has_result {
                 return false;
             }
             if view["submission_settled"] == true
-                && matches!(
-                    view["lifecycle_state"].as_str(),
-                    Some("done" | "idle" | "failed")
-                )
+                && matches!(view["lifecycle_state"].as_str(), Some("done" | "idle"))
             {
-                if view["lifecycle_state"] == "failed" {
-                    self.set_status(id, "failed", Some("the worker reported a failed turn"));
-                } else {
-                    self.complete(id, "done", "result");
-                }
+                self.complete(id, "done", "result");
                 return true;
             }
             return false;
@@ -131,8 +154,8 @@ impl Runtime {
         if !matches!(status.as_str(), "running" | "blocked" | "result_ready") {
             return false;
         }
-        let view = match self.x_state_in_session(&child, Some(&session)) {
-            Ok((view, _)) => view,
+        let (view, evidence) = match self.sample_task_turn(&child, &session) {
+            Ok(sample) => sample,
             Err(e) if super::transient_state_error(&e) => return false,
             Err(_) => {
                 self.set_status(id, "orphaned", Some("the recipient is gone"));
@@ -152,7 +175,7 @@ impl Runtime {
                 "submission_settled": true,
                 "lifecycle_state": "idle"
             });
-            if self.resolve_task_turn(id, &ext, &receipt, true, &status) {
+            if self.resolve_task_turn(id, &ext, &receipt, true, &status, None) {
                 return self.x_team(|i| {
                     let Some(task) = i.tasks.get_mut(id) else {
                         return true;
@@ -171,7 +194,7 @@ impl Runtime {
             // the later live view to resolve it while that verification is pending.
             return false;
         }
-        if self.resolve_task_turn(id, &ext, &view, reported, &status) {
+        if self.resolve_task_turn(id, &ext, &view, reported, &status, evidence) {
             if self.x_team(|i| {
                 let Some(t) = i.tasks.get_mut(id) else {
                     return true;
@@ -185,6 +208,9 @@ impl Runtime {
                 true
             }) {
                 return true;
+            }
+            if view["driver"] != "acp" {
+                return false;
             }
         } else if super::ended(&view) {
             self.set_status(id, "orphaned", Some("the recipient ended without settling"));
@@ -345,31 +371,27 @@ impl Runtime {
             source,
             at_ms: now_ms(),
         };
-        let stored = self.x_team(|i| {
-            let Some(task) = i.tasks.get_mut(id) else {
-                return false;
-            };
+        let publish_handover = self.x_team(|i| {
+            let task = i.tasks.get_mut(id)?;
             if task.child != child
                 || task.child_session != session
                 || task.result.is_some()
                 || task.status == "cancel_requested"
                 || is_terminal(&task.status)
             {
-                return false;
+                return None;
             }
-            let Some(e) = task.ext.as_mut() else {
-                return false;
-            };
-            if e.submission != Some(generation) || e.inference_claimed {
-                return false;
+            let e = task.ext.as_mut()?;
+            if e.submission != Some(generation) || e.inference_claimed || e.has_failed_turn() {
+                return None;
             }
             e.inferred.get_or_insert_with(|| found.clone());
-            true
-        });
-        if !stored {
-            return None;
-        }
+            Some(super::task_borrowed::settled_handover_reply(task).is_some())
+        })?;
         self.persist_task(id);
+        if publish_handover {
+            self.publish_await_state(session);
+        }
         Some(found)
     }
 
@@ -514,6 +536,7 @@ impl Runtime {
             if current.run_id != ext.run_id
                 || current.submission != ext.submission
                 || current.inference_claimed
+                || current.has_failed_turn()
                 || view["run_id"].as_str() != ext.run_id.as_deref()
                 || view["submission"]["generation"].as_u64() != ext.submission
             {

@@ -7,6 +7,9 @@ use crate::app::panels::{
     AgentChanges, ChangedFile, Changes, RunApproval, RunEvidence, RunTargetKey, RunView,
 };
 
+#[path = "live_run.rs"]
+mod live_run;
+
 fn value_summary(value: &Value, max: usize) -> Option<String> {
     if value.is_null() {
         return None;
@@ -605,140 +608,6 @@ impl App {
         }
     }
 
-    fn refresh_live_run_finished(&mut self, result: Value) {
-        let row = &result["run"];
-        if row.get("error").is_some() {
-            if let Some(run) = self.panels.run_evidence.as_mut() {
-                let message = Some("Live run update unavailable; retry by reopening".into());
-                if run.timeline_error != message {
-                    run.timeline_error = message;
-                    self.force_dirty = true;
-                }
-            }
-            return;
-        }
-        let Some(run) = self.panels.run_evidence.as_mut() else {
-            return;
-        };
-        if row["run_id"] != run.run_id || row["session"] != run.session || row["agent"] != run.agent
-        {
-            return;
-        }
-        let before = run.clone();
-        let selected_target = run.selected_target.clone();
-        let expanded_task_id = run.expanded_task_id.clone();
-        run.run_state = row["state"].as_str().unwrap_or("").to_owned();
-        run.source = row["source"].as_str().unwrap_or("").to_owned();
-        run.disposition = row["disposition"].as_str().unwrap_or("").to_owned();
-        run.stale = row["disposition"] == "live";
-        run.pinned = row["pinned"] == true;
-        run.pinned_known = row.get("pinned").is_some();
-        run.turns = row["turns"].as_u64();
-        run.ended_ms = row["ended_ms"].as_u64();
-        run.files_touched = row["files_touched"].as_u64().map(|n| n as usize);
-        run.submission_generation = row["submission_generation"].as_u64();
-        run.submission_settled = row["submission_settled"].as_bool();
-        run.turn_started_ms = row["turn_started_ms"].as_u64();
-        run.tools = row["tools"].as_u64();
-        run.task_count = row["task_count"].as_u64().map(|n| n as usize);
-        run.repo_count = row["repo_count"].as_u64().map(|n| n as usize);
-        run.state_since_ms = row["state_since_ms"].as_u64();
-        run.stalled = row["stalled"].as_bool();
-        run.last_activity_ms = row["last_activity_ms"].as_u64();
-        run.wait = row["wait"].as_str().unwrap_or("").to_owned();
-        run.attention = row["needs_attention"]["kind"].as_str().map(str::to_owned);
-        run.approvals = result["requests"]["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|request| {
-                row["disposition"] == "live"
-                    && request["status"] == "pending"
-                    && request["session"] == run.session
-                    && request["agent"] == run.agent
-                    && if let Some(pane) = row["pane"].as_str() {
-                        request["return_pane"] == pane
-                    } else {
-                        false
-                    }
-            })
-            .take(8)
-            .filter_map(|request| {
-                Some(RunApproval {
-                    id: super::panels::plain(request["id"].as_str()?, 96),
-                    title: super::panels::plain(
-                        request["title"].as_str().unwrap_or("Approval"),
-                        96,
-                    ),
-                    kind: super::panels::plain(request["kind"].as_str().unwrap_or("request"), 24),
-                })
-            })
-            .collect();
-        run.approvals_error = result["requests"]["message"]
-            .as_str()
-            .or_else(|| result["requests"]["error"]["message"].as_str())
-            .map(|message| super::panels::plain(message, 120));
-        if let Some(tasks) = row["tasks"].as_object() {
-            let (parsed, included, omitted) = super::run_tasks::parse_run_tasks(tasks);
-            run.tasks_truncated = parsed.len() < tasks.len();
-            run.tasks = parsed;
-            run.unresolved_tasks_included = included;
-            run.unresolved_tasks_omitted = omitted;
-            run.task_count = Some(tasks.len());
-        }
-        run.expanded_task_id =
-            expanded_task_id.filter(|id| run.tasks.iter().any(|task| &task.id == id));
-        let selected_index = selected_target
-            .as_ref()
-            .and_then(|target| run.target_index(target));
-        run.selected_target = selected_index.and_then(|_| selected_target.clone());
-        let selection_was_lost = selected_target.is_some() && selected_index.is_none();
-        if selected_index.is_some() {
-            run.selection_disarmed = false;
-        } else if selection_was_lost {
-            run.selection_disarmed = true;
-        }
-        let target_count = run.tasks.len() + run.approvals.len();
-        let task_view = run.view == RunView::Tasks;
-        let changed = before != *run;
-        let refresh_reply = run.view == RunView::Reply
-            && run.reply_follow_latest
-            && (before.turns != run.turns || before.run_state != run.run_state);
-        let refresh_reply_history = run.view == RunView::Reply
-            && !run.reply_follow_latest
-            && run.reply_selected_turn.is_some()
-            && (before.turns != run.turns
-                || before.submission_generation != run.submission_generation
-                || before.submission_settled != run.submission_settled
-                || before.turn_started_ms != run.turn_started_ms);
-        let reply_run_id = run.run_id.clone();
-        let reply_path = run.path.clone();
-        let _ = run;
-        if task_view && let Some(index) = selected_index {
-            self.panels.selected = index;
-            self.panels.first = super::panels::keep_visible(
-                self.panels.first,
-                index,
-                self.geometry()
-                    .right_panel
-                    .map(|rect| super::panels::panel_layout(rect, &self.panels).list_rows())
-                    .unwrap_or(1),
-                target_count,
-            );
-        } else if task_view && selection_was_lost {
-            self.panels.selected = self.panels.selected.min(target_count.saturating_sub(1));
-        }
-        if changed || selection_was_lost {
-            self.force_dirty = true;
-        }
-        if refresh_reply {
-            self.refresh_following_run_reply(&reply_run_id, &reply_path);
-        } else if refresh_reply_history && let Some(run) = self.panels.run_evidence.as_mut() {
-            run.reply_history_refresh_pending = true;
-        }
-        self.start_pending_run_reply_history_refresh();
-    }
-
     fn append_timeline_page(run: &mut RunEvidence, result: &Value, after: u64) {
         if result.get("error").is_some() {
             run.timeline_error = Some("Timeline unavailable; press Page Down to retry".into());
@@ -919,13 +788,9 @@ impl App {
             },
             ..Changes::default()
         };
-        let current_task = if result["agent"]["run_id"] == run["run_id"]
-            && result["agent"]["session"] == run["session"]
-        {
-            result["agent"]["current_task"].clone()
-        } else {
-            Value::Null
-        };
+        let agent = live_run::matching_agent(run, &result["agent"]);
+        let current_task = agent.map_or(Value::Null, |agent| agent["current_task"].clone());
+        let (has_state_projection, state_mark) = live_run::state_projection(agent);
         let tasks = run["tasks"].as_object();
         let task_count = run["task_count"]
             .as_u64()
@@ -1054,6 +919,8 @@ impl App {
             exclusive_writer_verified: false,
             stale: run["disposition"] == "live",
             run_state: run["state"].as_str().unwrap_or("").to_owned(),
+            has_state_projection,
+            state_mark,
             source: run["source"].as_str().unwrap_or("").to_owned(),
             disposition: run["disposition"].as_str().unwrap_or("").to_owned(),
             pinned: run["pinned"] == true,

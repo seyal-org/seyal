@@ -117,6 +117,21 @@ impl Runtime {
         new: &str,
         confirm: bool,
     ) -> Result<(), ErrorBody> {
+        self.check_pack_switch(key, new, confirm)?;
+        if key == "packs.teamwork" && new == "off" && confirm {
+            // Freeze task intents before stopping the worker.
+            self.suspend_teamwork_tasks();
+        }
+        Ok(())
+    }
+
+    /// Pure preflight, shared with the history batch so all settings are checked first.
+    pub(crate) fn check_pack_switch(
+        &self,
+        key: &str,
+        new: &str,
+        confirm: bool,
+    ) -> Result<(), ErrorBody> {
         let Some(def) = key.strip_prefix("packs.").and_then(super::pack) else {
             return Ok(());
         };
@@ -144,11 +159,6 @@ impl Runtime {
                         dependants.join(", ")
                     ),
                 ));
-            }
-            if def.id == "teamwork" && confirm {
-                // Freeze the current task intents before changing the switch. A quick off/on
-                // sequence cannot leave old delivery workers waiting to replay on the next tick.
-                self.suspend_teamwork_tasks();
             }
         } else if let Some(r) = def
             .requires

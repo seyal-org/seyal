@@ -713,6 +713,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 })
             })();
             let r = spawn?;
+            if crate::agents::lifecycle::placement_refused(&r) {
+                return Ok(json!({"plugin": plugin, "entry": entry, "placement": r["placement"]}));
+            }
             // A session that has already ended keeps nothing: the copy is removed here.
             if let Some(copy) = copy
                 && let Some(s) = r["session"].as_str().and_then(|id| rt.session(id))

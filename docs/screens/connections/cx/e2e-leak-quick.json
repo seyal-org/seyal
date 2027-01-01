@@ -20,7 +20,7 @@
   {"key": "Cmd+C"},
   {"key": "Cmd+D"},
   {"key": "Cmd+A"},
-  {"key": "Cmd+Z"},
+  {"key": "Cmd+Shift+Enter"},
   {"drop": "/tmp/LEAKDROP", "x": 640, "y": 100},
   {"drop": "/tmp/LEAKDROP", "x": 1100, "y": 600},
   {"mouse": "down", "x": 640, "y": 100},

@@ -5,6 +5,378 @@ fn colors(dark: bool) -> ChromeColors {
     Appearance::default().colors(dark, false)
 }
 
+#[test]
+fn reported_state_marks_have_distinct_greyscale_shapes_at_every_size() {
+    for size in [
+        MarkSize::List,
+        MarkSize::Tab,
+        MarkSize::Rail,
+        MarkSize::Pane,
+        MarkSize::Menu,
+    ] {
+        let signatures: Vec<_> = [
+            Status::AwaitingInput,
+            Status::Failed,
+            Status::OnHold,
+            Status::Working,
+            Status::Waiting,
+            Status::Completed,
+            Status::Lost,
+        ]
+        .into_iter()
+        .map(|status| {
+            let mut scene = UiScene::default();
+            state_mark(&mut scene, [12.0, 12.0], status, size, colors(true));
+            (
+                scene
+                    .shapes()
+                    .iter()
+                    .map(|s| (s.rect, s.border_width, s.radii, s.fill[3]))
+                    .collect::<Vec<_>>(),
+                scene
+                    .texts()
+                    .iter()
+                    .map(|t| t.text.clone())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+        for first in 0..signatures.len() {
+            for second in first + 1..signatures.len() {
+                assert_ne!(
+                    signatures[first], signatures[second],
+                    "{size:?} {first} {second}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_report_draws_no_mark_or_unknown_word() {
+    let mut scene = UiScene::default();
+    state_mark_option(
+        &mut scene,
+        [12.0, 12.0],
+        None,
+        MarkSize::List,
+        colors(false),
+    );
+    assert!(scene.shapes().is_empty() && scene.texts().is_empty());
+}
+
+#[test]
+fn only_reported_agent_states_draw_a_mark() {
+    for status in [
+        Status::Idle,
+        Status::Stale,
+        Status::Background(None),
+        Status::Background(Some(3)),
+        Status::Running,
+        Status::Exited,
+        Status::Succeeded,
+    ] {
+        let mut scene = UiScene::default();
+        state_mark(
+            &mut scene,
+            [12.0, 12.0],
+            status,
+            MarkSize::Tab,
+            colors(true),
+        );
+        assert!(
+            scene.shapes().is_empty(),
+            "{status:?} is not an agent report"
+        );
+    }
+}
+
+#[test]
+fn working_has_a_smooth_open_arc_and_waiting_has_two_clock_hands() {
+    let mut scene = UiScene::default();
+    state_mark(
+        &mut scene,
+        [12.0, 12.0],
+        Status::Working,
+        MarkSize::Tab,
+        colors(true),
+    );
+    assert!(
+        scene.shapes().len() >= 16,
+        "the arc needs enough samples for 1x"
+    );
+    assert!(scene.shapes().iter().all(|s| s.segment.is_some()));
+    let mut clock = UiScene::default();
+    state_mark(
+        &mut clock,
+        [12.0, 12.0],
+        Status::Waiting,
+        MarkSize::Tab,
+        colors(true),
+    );
+    assert_eq!(clock.shapes().len(), 3);
+    assert!(clock.shapes()[0].border_width.is_some());
+}
+
+/// Opt-in actual renderer captures: each size puts all seven marks beside their names.
+#[test]
+#[ignore = "writes mark comparison captures to SEYAL_P05_CAPTURES"]
+fn capture_seven_marks_at_each_size_and_scale() {
+    use crate::app::gpu::create_headless;
+    use seyal_protocol::screen::Screen;
+
+    let output = std::path::PathBuf::from(
+        std::env::var_os("SEYAL_P05_CAPTURES").expect("name a capture directory"),
+    );
+    std::fs::create_dir_all(&output).unwrap();
+    let (mut painter, adapter, hardware) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("P05 mark capture GPU: {error}"));
+            return;
+        }
+    };
+    eprintln!(
+        "P05 capture adapter: {} ({:?}, hardware={hardware})",
+        adapter.name, adapter.device_type
+    );
+    let states = [
+        ("Needs you", Status::AwaitingInput),
+        ("Failed", Status::Failed),
+        ("On hold", Status::OnHold),
+        ("Working", Status::Working),
+        ("Waiting", Status::Waiting),
+        ("Done", Status::Completed),
+        ("Lost", Status::Lost),
+    ];
+    let sizes = [
+        MarkSize::List,
+        MarkSize::Tab,
+        MarkSize::Rail,
+        MarkSize::Pane,
+        MarkSize::Menu,
+    ];
+    for scale in [1_u32, 2] {
+        let px = (840 * scale, 110 * scale);
+        painter.resize(px.0, px.1, scale as f32, 80, 24);
+        for dark in [true, false] {
+            let colors = colors(dark);
+            for (index, size) in sizes.iter().enumerate() {
+                let mut scene = UiScene::default();
+                scene.shape(UiShape {
+                    rect: [0.0, 0.0, 840.0, 110.0],
+                    fill: colors.canvas,
+                    ..Default::default()
+                });
+                for (n, (name, status)) in states.iter().enumerate() {
+                    let x = 25.0 + n as f32 * 118.0;
+                    state_mark(&mut scene, [x, 47.0], *status, *size, colors);
+                    scene.text(UiText {
+                        rect: [x - 16.0, 62.0, 108.0, 26.0],
+                        text: (*name).into(),
+                        size: 12.0,
+                        color: colors.text,
+                        ..Default::default()
+                    });
+                }
+                painter.set_ui(&scene, scale as f32);
+                let rgba = painter.render_rgba(px, &Screen::default()).unwrap();
+                for grey in [false, true] {
+                    let path = output.join(format!(
+                        "marks-{}-{}-{scale}x-{}.png",
+                        if dark { "dark" } else { "light" },
+                        if grey { "grey" } else { "color" },
+                        index
+                    ));
+                    let file = std::fs::File::create(path).unwrap();
+                    let mut encoder = png::Encoder::new(file, px.0, px.1);
+                    encoder.set_color(png::ColorType::Rgb);
+                    encoder.set_depth(png::BitDepth::Eight);
+                    let mut writer = encoder.write_header().unwrap();
+                    let rgb: Vec<u8> = rgba
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .flat_map(|pixel| {
+                            let gray = (0.2126 * f32::from(pixel[0])
+                                + 0.7152 * f32::from(pixel[1])
+                                + 0.0722 * f32::from(pixel[2]))
+                            .round() as u8;
+                            if grey {
+                                [gray; 3]
+                            } else {
+                                [pixel[0], pixel[1], pixel[2]]
+                            }
+                        })
+                        .collect();
+                    writer.write_image_data(&rgb).unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn menu_row_keeps_the_state_shape_and_end_cuts_the_long_title() {
+    let mut scene = UiScene::default();
+    let title = "Implement the refund endpoint with validation";
+    let mut row = RowSpec::new(title);
+    row.status = Some(Status::Failed);
+    menu_row(
+        &mut scene,
+        [0.0, 0.0, 110.0, ROW_MENU],
+        &row,
+        RowState::Normal,
+        colors(false),
+    );
+    assert!(scene.shapes().len() >= 2);
+    assert!(!scene.texts().iter().any(|t| t.text == "Failed"));
+    let drawn = scene.texts().into_iter().find(|t| t.text == title).unwrap();
+    assert!(!drawn.ellipsize_middle);
+    assert!(drawn.rect[2] <= 110.0);
+}
+
+#[test]
+fn shared_state_row_reserves_mark_only_when_reported() {
+    for dark in [false, true] {
+        let rect = [12.0, 4.0, 110.0, 18.0];
+        let mut plain = UiScene::default();
+        let plain_width = state_row(
+            &mut plain,
+            rect,
+            "Implement the refund endpoint with validation",
+            None,
+            13.0,
+            false,
+            colors(dark),
+        );
+        let mut reported = UiScene::default();
+        let marked_width = state_row(
+            &mut reported,
+            rect,
+            "Implement the refund endpoint with validation",
+            Some(Status::Failed),
+            13.0,
+            false,
+            colors(dark),
+        );
+        assert_eq!(plain_width, rect[2]);
+        assert!(marked_width < plain_width);
+        assert!(plain.shapes().is_empty());
+        assert!(!reported.shapes().is_empty());
+        assert_eq!(reported.texts().len(), 1);
+        assert!(!reported.texts()[0].ellipsize_middle);
+    }
+}
+
+#[test]
+fn real_length_folder_and_branch_keep_both_ends_in_the_middle_cut() {
+    for text in [
+        "~/work/payments-platform/checkout-service",
+        "feature/PAY-4821-implement-partial-refunds",
+    ] {
+        let cut = fit_middle(text, 12.0, Weight::Regular, 180.0);
+        assert!(cut.contains('…'), "{cut}");
+        assert!(cut.starts_with(text.chars().next().unwrap()), "{cut}");
+        assert!(
+            cut.ends_with(if text.starts_with('~') {
+                "checkout-service"
+            } else {
+                "refunds"
+            }),
+            "{cut}"
+        );
+        assert!(text_width_w(&cut, 12.0, Weight::Regular) <= 180.0);
+    }
+}
+
+#[test]
+fn reference_titles_cut_at_whole_words_and_paths_in_the_middle() {
+    let title = "Implement the refund endpoint with validation";
+    for width in [110.0, 180.0, 220.0] {
+        let shown = fit_title(title, 13.0, Weight::Medium, width);
+        assert!(shown.ends_with('…'));
+        assert!(text_width_w(&shown, 13.0, Weight::Medium) <= width);
+        if width >= 180.0 {
+            assert!(title.starts_with(shown.trim_end_matches('…')));
+            assert!(
+                title[shown.trim_end_matches('…').len()..].starts_with(' '),
+                "cut must follow a whole word: {shown}"
+            );
+        }
+    }
+    for path in [
+        "~/work/payments-platform/checkout-service",
+        "feature/PAY-4821-implement-partial-refunds",
+    ] {
+        let shown = fit_middle(path, 12.0, Weight::Regular, 180.0);
+        assert!(
+            shown.contains('…')
+                && shown.ends_with(if path.starts_with('~') {
+                    "checkout-service"
+                } else {
+                    "refunds"
+                })
+        );
+    }
+    for word in [
+        "Needs you",
+        "Failed",
+        "On hold",
+        "Working",
+        "Waiting",
+        "Done",
+        "Lost",
+    ] {
+        let width = text_width_w(word, 10.5, Weight::Semibold);
+        assert_eq!(fit_title(word, 10.5, Weight::Semibold, width), word);
+    }
+}
+
+#[test]
+fn agent_state_drawing_is_delegated_to_the_kit() {
+    // Connection's connected/lost symbols are transport state, not agent lifecycle. The
+    // process chips' Run dot is similarly an ordinary program indicator, not an agent state.
+    for (surface, source, shared) in [
+        (
+            "pane chip",
+            include_str!("chrome/status.rs"),
+            "kit::state_mark(",
+        ),
+        (
+            "tab capsule",
+            include_str!("chrome/toolbar.rs"),
+            "kit::trailing_tab_mark(",
+        ),
+        (
+            "workspace",
+            include_str!("panels/draw.rs"),
+            "kit::state_mark(",
+        ),
+        (
+            "task chip",
+            include_str!("panels/right.rs"),
+            "kit::state_mark(",
+        ),
+        (
+            "process tile",
+            include_str!("process_tile.rs"),
+            "kit::state_mark(",
+        ),
+        ("menu", include_str!("kit.rs"), "state_mark_ink("),
+    ] {
+        assert!(
+            source.contains(shared),
+            "{surface} must use the shared mark"
+        );
+    }
+    let task = include_str!("panels/right.rs");
+    assert!(
+        !task.contains("rect: [rect[0] + 7.0, mid_y - 3.0, 6.0, 6.0],\n        fill: ink,"),
+        "a task chip must not draw the retired state dot"
+    );
+}
+
 fn contains(outer: UiRect, inner: UiRect) -> bool {
     inner[0] >= outer[0] - 0.01
         && inner[1] >= outer[1] - 0.01

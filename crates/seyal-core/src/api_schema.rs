@@ -77,6 +77,7 @@ pub const ERROR_CODES: &[&str] = &[
     "commit_failed",
     "confirm_required",
     "conflict",
+    "edit_conflict",
     "copy_failed",
     "denied",
     "disabled",
@@ -125,6 +126,7 @@ pub const ERROR_CODES: &[&str] = &[
     "refused",
     "remote_failed",
     "resize_failed",
+    "restore_failed",
     "secret_unavailable",
     "spawn_failed",
     "stale_plan",
@@ -276,7 +278,7 @@ fn descriptor_params(a: &ActionSpec) -> &str {
             "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, preview_id?, holder?, access?:read|write, worktree?:boolean, share?:boolean, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?}"
         }
         "agent.task" => {
-            "{to?, new?, thread?, task, request_id?, expected_target_identity?:[device,inode], access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}"
+            "{to?, new?, thread?, task, title?, request_id?, expected_target_identity?:[device,inode], access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}"
         }
         "agent.await" => "{tasks:[task], mode?, timeout_ms?, from?}",
         "agent.task_cancel" => "{task, tree?}",

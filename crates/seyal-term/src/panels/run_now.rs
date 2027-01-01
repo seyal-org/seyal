@@ -174,8 +174,7 @@ fn plural(count: u64, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// How the run's state reads. Only states the record carries are named; anything else says it is
-/// unknown, and a lapsed report says so with the idle colour.
+/// The exact live agent's projected state, or a retained run's recorded outcome.
 fn state_pill(run: &RunEvidence, now_ms: u64) -> StatePill {
     let pill = |words: &str, status| StatePill {
         words: words.to_owned(),
@@ -183,12 +182,19 @@ fn state_pill(run: &RunEvidence, now_ms: u64) -> StatePill {
     };
     let state = run.run_state.as_str();
     let ended = matches!(run.disposition.as_str(), "closed" | "orphaned");
-    if !ended
-        && (!run.approvals.is_empty()
-            || run.attention.is_some()
-            || state.eq_ignore_ascii_case("blocked"))
-    {
-        return pill("Waiting for you", Status::AwaitingInput);
+    if !ended {
+        if !run.approvals.is_empty() {
+            return pill("Needs you", Status::AwaitingInput);
+        }
+        if let Some(mark) = &run.state_mark {
+            return pill(&mark.word, mark.status);
+        }
+        if run.has_state_projection {
+            return pill("", Status::Idle);
+        }
+        if run.attention.is_some() || state.eq_ignore_ascii_case("blocked") {
+            return pill("Needs you", Status::AwaitingInput);
+        }
     }
     let ago = run
         .ended_ms
@@ -201,7 +207,7 @@ fn state_pill(run: &RunEvidence, now_ms: u64) -> StatePill {
             // A closed run can still have unfinished work, so only a recorded outcome is named.
             return match RunState::parse(state) {
                 RunState::Failed => pill(&format!("Failed{ago}"), Status::Failed),
-                RunState::Completed => pill(&format!("Finished{ago}"), Status::Succeeded),
+                RunState::Completed => pill(&format!("Done{ago}"), Status::Completed),
                 _ => pill(&format!("Ended{ago}"), Status::Exited),
             };
         }
@@ -210,8 +216,8 @@ fn state_pill(run: &RunEvidence, now_ms: u64) -> StatePill {
     match state {
         "working" if run.stalled == Some(true) => pill("Stalled", Status::Stale),
         "working" => pill("Working", Status::Working),
-        "idle" => pill("Idle", Status::Idle),
-        "done" => pill("Done", Status::Succeeded),
+        "idle" => pill("", Status::Idle),
+        "done" => pill("Done", Status::Completed),
         "failed" => pill("Failed", Status::Failed),
         _ => pill("State unknown", Status::Stale),
     }
@@ -273,16 +279,21 @@ fn needs_you(run: &RunEvidence) -> Option<NeedsYou> {
                 .then_some("Press K to review"),
         });
     }
-    run.run_state
-        .eq_ignore_ascii_case("blocked")
-        .then(|| NeedsYou {
-            title: if run.wait.is_empty() {
-                "The agent is waiting for you".into()
-            } else {
-                plain(&run.wait, 80)
-            },
-            hint: None,
-        })
+    let needs_you = if run.has_state_projection {
+        run.state_mark
+            .as_ref()
+            .is_some_and(|mark| mark.status.needs_you())
+    } else {
+        run.run_state.eq_ignore_ascii_case("blocked")
+    };
+    needs_you.then(|| NeedsYou {
+        title: if run.wait.is_empty() {
+            "The agent needs you".into()
+        } else {
+            plain(&run.wait, 80)
+        },
+        hint: None,
+    })
 }
 
 fn nothing_note(run: &RunEvidence) -> Option<String> {
@@ -430,7 +441,13 @@ fn fact_rows(run: &RunEvidence) -> Vec<NowRow> {
 /// the Summary existed is here, in its original words.
 pub(in crate::app) fn detail_lines(run: &RunEvidence, now_ms: u64) -> Vec<String> {
     let mut state_parts = vec![
-        known(&run.run_state).then(|| plain(&run.run_state, 24)),
+        run.state_mark
+            .as_ref()
+            .map(|mark| mark.word.clone())
+            .or_else(|| {
+                (!run.has_state_projection && known(&run.run_state))
+                    .then(|| plain(&run.run_state, 24))
+            }),
         known(&run.disposition).then(|| plain(&run.disposition, 24)),
         known(&run.source).then(|| plain(&run.source, 24)),
         (run.pinned_known && run.pinned).then(|| "pinned".into()),
@@ -527,7 +544,14 @@ pub(in crate::app) fn detail_lines(run: &RunEvidence, now_ms: u64) -> Vec<String
             .tasks
             .iter()
             .find(|task| known(&task.status))
-            .map(|task| format!(" \u{b7} recent status {}", plain(&task.status, 20)))
+            .map(|task| {
+                let word = if task.state_word.is_empty() {
+                    &task.status
+                } else {
+                    &task.state_word
+                };
+                format!(" \u{b7} recent status {}", plain(word, 20))
+            })
             .unwrap_or_default();
         rows.push(format!(
             "{count} task receipt{} recorded{status}",

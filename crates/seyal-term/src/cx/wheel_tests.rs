@@ -178,15 +178,15 @@ fn inbox() -> Seen {
         .collect();
     app.pending_total = 40;
     app.open_bell();
-    let (w, h) = (1280.0, 720.0);
+    let bounds = app.inbox_bounds();
     let entries = app.inbox_entries();
     assert!(entries.len() > 12, "{}", entries.len());
-    let frame = crate::app::panels::inbox_layout(w, h, &entries, app.inbox_first).frame;
+    let frame = crate::app::panels::inbox_layout(bounds, &entries, app.inbox_first).frame;
     point(&mut app, frame[0] + 20.0, frame[1] + 60.0);
     app.wheel_phased(DOWN, TouchPhase::Moved);
     let first = app.inbox_first;
     let seen = app.selected >= first
-        && crate::app::panels::inbox_first(h, &entries, app.selected, first) == first;
+        && crate::app::panels::inbox_first(bounds, &entries, app.selected, first) == first;
     (
         format!("entry {} from {first}", app.selected),
         seen && first > 0,

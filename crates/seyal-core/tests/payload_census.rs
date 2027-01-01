@@ -164,6 +164,20 @@ fn payload_census_stays_within_budgets() {
     record("layout.get (1/12/50 panes)", "layout.get", layout);
     record("session.list (1/12/50 sessions)", "session.list", list);
 
+    let first_tab = rt.call("layout.get", json!({})).unwrap()["model"]["workspaces"][0]["tabs"][0]
+        ["id"]
+        .clone();
+    let moved = rt
+        .call(
+            "layout.move",
+            json!({"source":{"kind":"tab","tab":first_tab},
+            "destination":{"kind":"new_tab","workspace":ws,"index":49}}),
+        )
+        .unwrap();
+    record("layout.move (tab)", "layout.move", vec![size(&moved)]);
+    rt.call("layout.move", json!({"restore":moved["undo"]}))
+        .unwrap();
+
     // Screens: plain 80x24, large 200x60, huge 400x120, all cells attributed.
     let mut sync_sizes = vec![];
     for (cols, nrows) in [(80u16, 24u16), (200, 60), (400, 120)] {
@@ -366,6 +380,8 @@ const FITS_CONTROL: &[&str] = &[
     "core.hello",
     "core.auth",
     "core.status",
+    // Two fixed edit labels and a revision, regardless of the amount of history.
+    "edit.history",
     "packs.list",
     "policy.status",
     "usage.summary",
@@ -660,7 +676,8 @@ fn every_action_that_can_block_on_a_timeout_is_a_waiting_method_or_a_reviewed_ex
 const WAIT_SITES: &[(&str, &[&str])] = &[
     // The browser actions wait inside the seyal-browser crate (a DevTools reply, the event feed);
     // browser.open, navigate, wait, events and pick are waiting methods for that reason.
-    ("agents_api.rs", &["agent.prompt", "agent.cancel"]),
+    // The action dispatch split out of agents_api.rs, with the waits it held there.
+    ("agents_api/actions.rs", &["agent.prompt", "agent.cancel"]),
     // A bounded target-indexed subscription holds the Core wait action.
     ("agent_wait.rs", &["agent.wait"]),
     ("agents_api/wait.rs", &["agent.wait"]),
@@ -757,8 +774,12 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("runtime/lifecycle.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): channels between its own threads.
     ("runtime/f19_state_tests.rs", &[]),
+    ("runtime/edit_history/tests.rs", &[]),
+    ("workflows/tests_pty.rs", &[]),
     // Test-only idle fixtures also wait for their own threads at publication boundaries.
     ("runtime/idle_tests.rs", &[]),
+    // Test-only file: waits for its startup and layout-edit fixture threads.
+    ("runtime/sessions/tests.rs", &[]),
     ("runtime/mod.rs", &["events.poll"]),
     // Compiled only in tests, where it coordinates a rejected restore and shutdown.
     ("runtime/restore_no_shell_tests.rs", &[]),
@@ -1171,6 +1192,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("fan.status", json!({})),
         ("ship.merge_check", json!({"repo": rp, "branch": "main"})),
         ("settings.get", json!({"key": "term.paste_warning"})),
+        ("edit.history", json!({})),
         ("font.resolve", json!({})),
         ("work.get", json!({"id": work0})),
         ("receipt.get", json!({"id": "none"})),

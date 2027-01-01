@@ -85,6 +85,8 @@ fn an_agents_pane_takes_its_kinds_tile_whatever_program_it_runs() {
     use crate::app::panels::{AgentChip, PaneRow};
     let mut app = App::with_runtime(None, Runtime::new());
     let chip = |kind: Option<&str>| AgentChip {
+        has_projection: false,
+        projection: None,
         name: "a".into(),
         kind: kind.map(str::to_owned),
         state: "idle".into(),

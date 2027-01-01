@@ -38,6 +38,9 @@ pub(crate) enum MenuAction {
     Palette,
     /// The action palette, narrowed to workspaces.
     GoToWorkspace,
+    UndoEdit,
+    RedoEdit,
+    RecentlyClosed,
     Copy,
     Paste,
     CloseTab,
@@ -79,6 +82,7 @@ pub(crate) struct Item {
     pub enabled: bool,
     /// `Some` for an item with a checkmark.
     pub checked: Option<bool>,
+    pub shortcut: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,9 +110,37 @@ pub(crate) struct Menu {
     pub entries: Vec<Entry>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EditLabels {
+    pub revision: u64,
+    pub supported: bool,
+    undo: Option<String>,
+    redo: Option<String>,
+}
+
+impl EditLabels {
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn from_reply(reply: &serde_json::Value) -> Self {
+        let label = |kind: &str| {
+            reply[kind]["label"]
+                .as_str()
+                .map(safe_label)
+                .filter(|label| !label.is_empty())
+        };
+        Self {
+            revision: reply["revision"].as_u64().unwrap_or(0),
+            supported: reply.get("undo").is_some() && reply.get("redo").is_some(),
+            undo: label("undo"),
+            redo: label("redo"),
+        }
+    }
+}
+
 /// What the window knows that changes which items are enabled.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MenuState {
+    pub edits: EditLabels,
+    pub shortcuts: Vec<(MenuAction, String)>,
     /// A pane has the focus.
     pub has_pane: bool,
     /// Tabs in the shown workspace.
@@ -147,12 +179,25 @@ pub(crate) fn action_for(id: &str) -> Option<MenuAction> {
         })
 }
 
+impl MenuAction {
+    pub(crate) fn key_command(&self) -> Option<Command> {
+        match self {
+            Self::Command(command) => Some(*command),
+            Self::OpenSettings => Some(Command::OpenSettings),
+            Self::UndoEdit => Some(Command::Undo),
+            Self::RedoEdit => Some(Command::Redo),
+            _ => None,
+        }
+    }
+}
+
 fn item(title: &str, action: MenuAction, enabled: bool) -> Entry {
     Entry::Item(Item {
         title: title.to_owned(),
         action,
         enabled,
         checked: None,
+        shortcut: None,
     })
 }
 
@@ -162,6 +207,7 @@ fn checked(title: &str, action: MenuAction, enabled: bool, on: bool) -> Entry {
         action,
         enabled,
         checked: Some(on),
+        shortcut: None,
     })
 }
 
@@ -175,7 +221,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
     let app = seyal_client::channel::APP_NAME;
     let pane = state.has_pane;
     let several_tabs = state.tabs > 1;
-    vec![
+    let mut menus = vec![
         Menu {
             title: app,
             role: Role::App,
@@ -233,6 +279,17 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
             title: "Edit",
             role: Role::Plain,
             entries: vec![
+                item(
+                    state.edits.undo.as_deref().unwrap_or("Undo"),
+                    MenuAction::UndoEdit,
+                    state.edits.undo.is_some(),
+                ),
+                item(
+                    state.edits.redo.as_deref().unwrap_or("Redo"),
+                    MenuAction::RedoEdit,
+                    state.edits.redo.is_some(),
+                ),
+                Separator,
                 item("Copy", MenuAction::Copy, pane),
                 item("Paste", MenuAction::Paste, pane),
                 Separator,
@@ -254,6 +311,8 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                 Separator,
                 cmd("Next Tab", Command::NextTab, several_tabs),
                 cmd("Previous Tab", Command::PreviousTab, several_tabs),
+                cmd("Arrange Panes", Command::ArrangePanes, pane),
+                cmd("Choose Layout…", Command::ChooseLayout, state.tabs > 0),
                 cmd("Next Pane", Command::NextPane, pane),
                 cmd("Previous Pane", Command::PreviousPane, pane),
                 Separator,
@@ -288,7 +347,14 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
         Menu {
             title: "History",
             role: Role::Plain,
-            entries: vec![cmd("Reopen Closed Pane", Command::ReopenClosed, true)],
+            entries: vec![
+                cmd("Reopen Last Closed", Command::ReopenClosed, true),
+                item(
+                    "Recently Closed…",
+                    MenuAction::RecentlyClosed,
+                    state.edits.supported,
+                ),
+            ],
         },
         Menu {
             title: "Window",
@@ -321,7 +387,19 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                 ),
             ],
         },
-    ]
+    ];
+    for menu in &mut menus {
+        for entry in &mut menu.entries {
+            if let Entry::Item(item) = entry {
+                item.shortcut = state
+                    .shortcuts
+                    .iter()
+                    .find(|(action, _)| *action == item.action)
+                    .map(|(_, text)| text.clone());
+            }
+        }
+    }
+    menus
 }
 
 /// How an agent is doing, as the menu-bar icon's menu says it.
@@ -447,6 +525,7 @@ pub(crate) fn status_menu(state: &StatusState) -> Vec<StatusEntry> {
             action: MenuAction::JumpToAgent(agent.id.clone()),
             enabled: true,
             checked: None,
+            shortcut: None,
         }));
     }
     if agents.len() > MAX_LISTED_AGENTS {
@@ -466,6 +545,7 @@ pub(crate) fn status_menu(state: &StatusState) -> Vec<StatusEntry> {
             action,
             enabled,
             checked: None,
+            shortcut: None,
         })
     };
     out.push(plain(
@@ -494,6 +574,7 @@ pub(crate) fn status_menu(state: &StatusState) -> Vec<StatusEntry> {
         action: MenuAction::ToggleKeepAwake,
         enabled: state.keep_awake.is_some(),
         checked: Some(state.keep_awake == Some(true)),
+        shortcut: None,
     }));
     out.push(plain(
         "New Workspace",

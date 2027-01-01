@@ -22,6 +22,7 @@ pub(super) const DEFAULT_FAVORITE_KEY: &str = "ctrl+d";
 /// `palette.actions_key` when none is set: Command+K on macOS, Ctrl+K elsewhere.
 pub(super) const DEFAULT_ACTIONS_KEY_MAC: &str = "cmd+k";
 pub(super) const DEFAULT_ACTIONS_KEY: &str = "ctrl+k";
+pub(super) const THEME_FILE_ROW: &str = "theme.import#Import Terminal Theme File…";
 
 /// Key-cap labels for a chord Core reports (`ctrl+shift+t`, `ctrl+b c`).
 pub(super) fn chord_labels(chord: &str, mac: bool) -> Vec<String> {
@@ -40,7 +41,9 @@ pub(super) fn chord_labels(chord: &str, mac: bool) -> Vec<String> {
             logo: has(&["cmd", "super", "meta", "logo"]),
         };
         let key = match *key {
-            "enter" | "return" => Key::Char('\u{21b5}'),
+            "enter" | "return" => Key::Enter,
+            "left" => Key::Left,
+            "right" => Key::Right,
             "up" => Key::Up,
             "down" => Key::Down,
             "pageup" => Key::PageUp,
@@ -89,15 +92,69 @@ pub(super) fn chord_string(mods: Mods, key: Key) -> String {
         Key::PageDown => "pagedown".into(),
         Key::Home => "home".into(),
         Key::End => "end".into(),
-        _ => "f11".into(),
+        Key::Enter => "enter".into(),
+        Key::Left => "left".into(),
+        Key::Right => "right".into(),
+        Key::F11 => "f11".into(),
     });
     parts.join("+")
 }
 
-/// The key caps shown for a row, from the live table only. A key the person bound wins; then the
-/// window's own default for the action, unless the person has given that key to something else
-/// (`claimed` says so for a chord string); then the first plain binding Core knows. `variant` is
-/// the `dir` a split row decides.
+/// Whether a step cannot be matched or is taken before the user's binding is consulted.
+pub(super) fn unavailable_binding(mac: bool, chord: &str) -> bool {
+    chord.split(' ').enumerate().any(|(index, step)| {
+        let key = step.rsplit_once('+').map_or(step, |(_, key)| key);
+        (key.chars().count() != 1 && super::commands::named_binding_key(key).is_none())
+            || (index > 0 && key == "escape")
+            || step_taken_before_bindings(mac, step)
+    })
+}
+
+fn step_taken_before_bindings(mac: bool, step: &str) -> bool {
+    use keys::window::{Named, Press, WindowChord};
+    if keys::window::system_takes(mac, step) {
+        return true;
+    }
+    // Backspace has a conditional shortcut. It runs only when a popup is visible.
+    if let Some((mods, key)) = super::commands::parse_chord(step) {
+        let keys::Key::Char(letter) = key else {
+            return false;
+        };
+        let text = letter.to_string();
+        let press = Press::Text(&text);
+        return keys::window::quit(mac, mods, Some(key))
+            || keys::window::clipboard(mac, mods, press).is_some()
+            || keys::window::window_chord(mac, mods, press).is_some();
+    }
+    if let Some(prefix) = step.strip_suffix("backspace")
+        && let Some((mods, _)) = super::commands::parse_chord(&format!("{prefix}a"))
+    {
+        return keys::window::window_chord(mac, mods, Press::Named(Named::Backspace))
+            == Some(WindowChord::DismissPopup);
+    }
+    false
+}
+
+/// Resolve a displayed chord with the same precedence as window dispatch.
+pub(super) fn effective_key<'a>(
+    mut custom: impl Iterator<Item = &'a str>,
+    default: Option<(Mods, Key)>,
+    claimed: &dyn Fn(&str) -> bool,
+    legacy: Option<&str>,
+) -> Option<String> {
+    custom
+        .find(|chord| !chord.is_empty())
+        .map(str::to_owned)
+        .or_else(|| match default {
+            Some((mods, key)) => {
+                let chord = chord_string(mods, key);
+                (!claimed(&chord)).then_some(chord)
+            }
+            None => legacy.filter(|chord| !claimed(chord)).map(str::to_owned),
+        })
+}
+
+/// The key caps shown for a command in the palette.
 pub(super) fn chips(
     result: &Value,
     mac: bool,
@@ -105,27 +162,27 @@ pub(super) fn chips(
     variant: Option<&str>,
 ) -> Vec<String> {
     let id = result["id"].as_str().unwrap_or("");
-    let all = result["shortcuts"].as_array().cloned().unwrap_or_default();
-    let chord_of = |wanted: &dyn Fn(&Value) -> bool| {
-        all.iter()
-            .find(|s| {
-                let fits = match variant {
-                    Some(dir) => s["params"]["dir"] == dir,
-                    None => s["params"].is_null(),
-                };
-                fits && wanted(s)
-            })
-            .and_then(|s| s["chord"].as_str())
-            .map(|c| chord_labels(c, mac))
-    };
-    chord_of(&|s| s["source"] != "default")
-        .or_else(|| {
-            keys::default_chord(mac, id, variant)
-                .filter(|(mods, key)| !claimed(&chord_string(*mods, *key)))
-                .map(|(mods, key)| keys::chord_labels(mac, mods, key))
-        })
-        .or_else(|| chord_of(&|_| true))
-        .unwrap_or_default()
+    let all = result["shortcuts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| match variant {
+            Some(value) => ["dir", "direction", "view", "panel", "step", "mode"]
+                .iter()
+                .any(|key| s["params"][key] == value),
+            None => s["params"].is_null() || s["params"].as_object().is_some_and(|p| p.is_empty()),
+        });
+    effective_key(
+        all.clone()
+            .filter(|s| s["source"] != "default")
+            .filter_map(|s| s["chord"].as_str())
+            .filter(|chord| !unavailable_binding(mac, chord)),
+        keys::default_chord(mac, id, variant),
+        claimed,
+        all.filter(|s| s["source"] == "default")
+            .find_map(|s| s["chord"].as_str()),
+    )
+    .map_or_else(Vec::new, |c| chord_labels(&c, mac))
 }
 
 /// The tile glyph (a name from the process glyph set) of each catalogue group; a group not listed
@@ -160,6 +217,15 @@ pub(super) fn rows_from_search(
     mac: bool,
     claimed: &dyn Fn(&str) -> bool,
 ) -> Vec<Value> {
+    rows_from_search_preserving(result, mac, claimed, &|_| false)
+}
+
+pub(super) fn rows_from_search_preserving(
+    result: &Value,
+    mac: bool,
+    claimed: &dyn Fn(&str) -> bool,
+    saved: &dyn Fn(&str) -> bool,
+) -> Vec<Value> {
     let shown = &result["presentation"];
     let text = |key: &str, fallback: &str| {
         shown[key]
@@ -174,6 +240,10 @@ pub(super) fn rows_from_search(
         preset["dir"]
             .as_str()
             .or(preset["view"].as_str())
+            .or(preset["direction"].as_str())
+            .or(preset["panel"].as_str())
+            .or(preset["step"].as_str())
+            .or(preset["mode"].as_str())
             .map(str::to_owned)
     };
     let mut row = json!({
@@ -208,6 +278,19 @@ pub(super) fn rows_from_search(
         v["title"] = json!(title);
         v["description"] = variant["description"].clone();
         v["preset"] = variant["preset"].clone();
+        if matches!(
+            v["key"].as_str(),
+            Some("workspace.defaults#Workspace Colour…" | THEME_FILE_ROW)
+        ) {
+            // These shipped variants add controls. Preserve the person's action preset here
+            // while leaving existing variants' established presets alone.
+            let mut preset = main_preset.as_object().cloned().unwrap_or_default();
+            preset.extend(variant["preset"].as_object().cloned().unwrap_or_default());
+            v["preset"] = Value::Object(preset);
+        }
+        if v["key"] == THEME_FILE_ROW && !super::form_build::default_flow(&v) {
+            continue;
+        }
         v["popular"] = json!(false);
         v["chips"] = json!(chips(
             result,
@@ -216,6 +299,18 @@ pub(super) fn rows_from_search(
             dir_of(&variant["preset"]).as_deref()
         ));
         out.push(v);
+    }
+    if let Some(destination) = shown["palette_destination"].as_str() {
+        for row in out.iter_mut().filter(|row| !saved(key_of(row))) {
+            row["palette_destination"] = json!(destination);
+            row["description"] = json!(format!("Moved to {destination}."));
+            if row["available"] != false {
+                row["reason"] = row["description"].clone();
+                row["available"] = json!(shown["settings_home"].is_string());
+            }
+            row["settings_home"] = shown["settings_home"].clone();
+            row["chips"] = json!([]);
+        }
     }
     out
 }
@@ -275,10 +370,61 @@ pub(super) fn shortcuts_row() -> Value {
 /// The key a row is kept under in `palette.favorites`: only a Core action row (or a variant of
 /// one) can be a favorite, never a tab, the "more commands" row or a row only this window runs.
 pub(super) fn favorite_key(row: &Value) -> Option<&str> {
-    if row["tab"].is_object() || row["more"] == true || row.get("run").is_some() {
+    if row["tab"].is_object()
+        || row["more"] == true
+        || row.get("run").is_some()
+        || row["palette_destination"].is_string()
+    {
         return None;
     }
     Some(key_of(row)).filter(|k| !k.is_empty())
+}
+
+pub(super) const RECORDING_TOGGLE: &str = "capture.toggle";
+
+pub(super) fn recording_toggle() -> Value {
+    let mut row = local_row(
+        "Record Pane",
+        "Start or stop recording this pane’s output.",
+        "Terminal",
+        Value::Null,
+    );
+    row["name"] = json!(RECORDING_TOGGLE);
+    row["advanced"] = json!(true);
+    row
+}
+
+pub(super) fn recording_state(row: &mut Value, session: Option<&str>, captures: &Value) {
+    let Some(session) = session else {
+        row["available"] = json!(false);
+        row["reason"] = json!("open a terminal to record");
+        return;
+    };
+    match recording_action(session, captures) {
+        Some("capture.stop") => {
+            row["description"] = json!("Stop recording this pane’s output.");
+            row["badge"] = json!("Recording");
+            row["recording_session"] = json!(session);
+        }
+        Some(_) => {
+            row["description"] = json!("Start recording this pane’s output.");
+        }
+        _ => {
+            row["available"] = json!(false);
+            row["reason"] = json!("couldn’t read recording status");
+        }
+    }
+}
+
+pub(super) fn recording_action(session: &str, captures: &Value) -> Option<&'static str> {
+    let captures = captures.as_array()?;
+    Some(
+        if captures.iter().any(|capture| capture["session"] == session) {
+            "capture.stop"
+        } else {
+            "capture.start"
+        },
+    )
 }
 
 /// The ids in the `palette.favorites` setting, in order, without blanks or repeats.
@@ -313,7 +459,8 @@ fn same(a: &Value, b: &Value) -> bool {
 
 /// Orders rows for display and sets each row's `section`: with no query, Favorites (in the
 /// person's order, advanced ones too) and then Recent; then groups in the order Core ranked them,
-/// primary rows before advanced ones. A row is listed once. A favorite no row matches is skipped.
+/// primary rows before advanced ones. In search, title matches lead without changing the
+/// relative order of either the title matches or the remaining rows.
 /// With no query, no favorites and no history the list is the popular starting points instead
 /// (`empty_state` is true).
 pub(super) fn arrange(
@@ -335,9 +482,6 @@ pub(super) fn arrange(
                 out.push(r);
             }
         }
-    }
-    if !show_advanced {
-        rows.retain(|r| r["advanced"] != true);
     }
     let mut empty_state = false;
     if browsing {
@@ -369,6 +513,9 @@ pub(super) fn arrange(
             out.push(r);
         }
     }
+    if !show_advanced {
+        rows.retain(|r| r["advanced"] != true);
+    }
     let mut sections: Vec<String> = Vec::new();
     for advanced in [false, true] {
         for r in rows.iter().filter(|r| (r["advanced"] == true) == advanced) {
@@ -395,6 +542,33 @@ pub(super) fn arrange(
                 r["section"] = json!(section);
                 out.push(r);
             }
+        }
+    }
+    if !browsing {
+        // Grouping can move a weak result ahead of a title match in another section. Promote
+        // title matches across the finished list, including variants and window-only rows.
+        let query = super::palette::normalize(query);
+        let words: Vec<_> = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        if !words.is_empty() {
+            out.sort_by_cached_key(|row| {
+                let title = super::palette::normalize(row["title"].as_str().unwrap_or(""));
+                let title_words = || title.split(|c: char| !c.is_alphanumeric());
+                let fallback = !words
+                    .iter()
+                    .all(|word| title_words().any(|part| part.starts_with(word)));
+                // Preserve the service's Undo and close recovery order across sections,
+                // including when the window is connected to an older service.
+                let undo_order = match (query.as_str(), row["name"].as_str()) {
+                    ("undo", Some("edit.undo")) => 0,
+                    ("undo", Some("closed.reopen_last")) => 1,
+                    ("undo", Some("closed.list")) => 2,
+                    _ => 3,
+                };
+                (undo_order, fallback)
+            });
         }
     }
     (out, empty_state)
@@ -488,6 +662,54 @@ pub(super) fn first_selectable(rows: &[Value]) -> usize {
 mod tests {
     use super::*;
 
+    #[test]
+    fn record_pane_uses_only_the_focused_sessions_recording_state() {
+        let captures = json!([{"session":"first"},{"session":"second"}]);
+        let mut active = recording_toggle();
+        recording_state(&mut active, Some("second"), &captures);
+        assert_eq!(active["recording_session"], "second");
+        assert_eq!(active["badge"], "Recording");
+        let mut idle = recording_toggle();
+        recording_state(&mut idle, Some("third"), &captures);
+        assert!(idle["recording_session"].is_null());
+        assert_eq!(idle["description"], "Start recording this pane’s output.");
+        recording_state(&mut idle, Some("third"), &Value::Null);
+        assert_eq!(idle["available"], false);
+    }
+
+    #[test]
+    fn p20c_hides_theme_file_when_the_original_form_is_configured() {
+        let rows = |presentation| {
+            rows_from_search_preserving(
+                &json!({"id":"theme.import","presentation":presentation}),
+                true,
+                &|_| false,
+                &|_| true,
+            )
+        };
+        let mut presentation = json!({"variants":[{"title":"Import Terminal Theme File…"}]});
+        assert_eq!(rows(presentation.clone()).len(), 2);
+        presentation["preset"] = json!({"save":true,"name":"Ocean"});
+        let shown = rows(presentation.clone());
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0]["preset"], presentation["preset"]);
+        presentation["preset"] = Value::Null;
+        presentation["form"] = json!("ask");
+        assert_eq!(rows(presentation).len(), 1);
+    }
+
+    #[test]
+    fn p20c_moved_row_keeps_the_core_denial() {
+        let result = json!({"id":"layout.scheme.set","available":false,
+            "unavailable_code":"outside_grant","unavailable_reason":"this grant cannot change the split style",
+            "presentation":{"palette_destination":"Settings › Workspaces › Splits",
+                "settings_home":"workspaces:Splits"}});
+        let rows = rows_from_search_preserving(&result, true, &|_| false, &|_| false);
+        assert_eq!(rows[0]["available"], false);
+        assert_eq!(rows[0]["reason"], result["unavailable_reason"]);
+        assert_eq!(rows[0]["code"], result["unavailable_code"]);
+    }
+
     fn row(name: &str, group: &str, advanced: bool) -> Value {
         json!({"name":name,"title":name,"group":group,"advanced":advanced,"available":true})
     }
@@ -536,9 +758,30 @@ mod tests {
     }
 
     #[test]
+    fn p08_palette_shows_the_new_keys_and_hides_a_claimed_undo_key() {
+        use crate::app::kit::join_labels;
+
+        for (action, mac, shown) in [
+            ("edit.undo", true, "⌘Z"),
+            ("edit.redo", true, "⇧⌘Z"),
+            ("pane.zoom_toggle", true, "⇧⌘↵"),
+            ("closed.reopen_last", true, "⇧⌘T"),
+            ("tab.broadcast", true, "⌥⌘I"),
+            ("edit.undo", false, "Ctrl+Shift+Z"),
+            ("pane.zoom_toggle", false, ""),
+            ("closed.reopen_last", false, "Ctrl+Alt+Shift+T"),
+        ] {
+            let row = json!({"id":action});
+            assert_eq!(join_labels(&chips(&row, mac, &|_| false, None), mac), shown);
+        }
+        let undo = json!({"id":"edit.undo"});
+        assert!(chips(&undo, true, &|chord| chord == "cmd+z", None).is_empty());
+    }
+
+    #[test]
     fn a_split_variant_shows_its_own_key() {
         let result = json!({"id":"pane.split","shortcuts":[],"presentation":{"title":"Split Pane",
-            "preset":{"dir":"right"},
+            "preset":{"dir":"right","pane":"p1"},
             "variants":[{"title":"Split Pane Down","description":"d","preset":{"dir":"down"}}]}});
         let rows = rows_from_search(&result, true, &|_| false);
         assert_eq!(rows.len(), 2);
@@ -546,6 +789,7 @@ mod tests {
         assert_eq!(rows[1]["title"], "Split Pane Down");
         assert_eq!(rows[1]["chips"], json!(["\u{2318}", "\u{21e7}", "D"]));
         assert_eq!(rows[1]["preset"]["dir"], "down");
+        assert!(rows[1]["preset"]["pane"].is_null());
         assert_ne!(key_of(&rows[0]), key_of(&rows[1]));
         assert_eq!(rows[0]["name"], rows[1]["name"], "both run the same action");
     }
@@ -581,6 +825,34 @@ mod tests {
         let names: Vec<_> = shown.iter().map(|r| r["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["a", "d", "b", "c"]);
         assert_eq!(shown[3]["section"], "Advanced");
+    }
+
+    #[test]
+    fn title_words_lead_across_sections_and_keep_the_grouped_order() {
+        let mut description_match = row("Open Layout", "Panes", false);
+        description_match["description"] = json!("Rename a pane.");
+        let mut alias_match = row("Retitle", "Help", false);
+        alias_match["keywords"] = json!("rename pane");
+        let rows = vec![
+            row("Rename Pane…", "Panes", false),
+            description_match,
+            alias_match,
+            row("Rename Current Pane", "Help", false),
+            row("Pane: Rename Group…", "Connections", true),
+            row("Rearrange Pane", "Panes", true),
+        ];
+        let (shown, _) = arrange(rows, "pane rena...", &[], &[], true);
+        assert_eq!(
+            sections(&shown),
+            [
+                ("Panes", "Rename Pane…"),
+                ("Help", "Rename Current Pane"),
+                ("Advanced", "Pane: Rename Group…"),
+                ("Panes", "Open Layout"),
+                ("Help", "Retitle"),
+                ("Advanced", "Rearrange Pane"),
+            ]
+        );
     }
 
     #[test]
@@ -766,6 +1038,9 @@ mod tests {
     fn written(mac: bool, (mods, key): (Mods, Key)) -> String {
         let key = match key {
             Key::Char(c) => c.to_ascii_uppercase().to_string(),
+            Key::Enter if mac => "↵".to_owned(),
+            Key::Up if mac => "↑".to_owned(),
+            Key::Down if mac => "↓".to_owned(),
             other => format!("{other:?}"),
         };
         if mac {
@@ -822,6 +1097,11 @@ mod tests {
             let dir = match (action, variant.is_some()) {
                 ("pane.split", down) => Some(if down { "down" } else { "right" }),
                 ("connections.show", manage) => Some(if manage { "manage" } else { "quick" }),
+                ("session.prompt_jump", true) => match variant {
+                    Some("Previous Prompt") => Some("previous"),
+                    Some("Next Prompt") => Some("next"),
+                    _ => None,
+                },
                 _ => None,
             };
             let on = |mac: bool| keys::default_chord(mac, action, dir).map(|c| written(mac, c));
@@ -837,5 +1117,31 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 40, "the table was read: {checked} rows");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn p08b_shortcut_surfaces_do_not_embed_chords() {
+    for (name, source) in [
+        ("pane controls", include_str!("chrome.rs")),
+        ("pane tooltips", include_str!("app/compose.rs")),
+        ("close toast", include_str!("app/pane_close_flow.rs")),
+        ("native menu", include_str!("menu_model.rs")),
+        ("notice jump hint", include_str!("notices.rs")),
+        ("toolbar hints", include_str!("app/hints.rs")),
+    ] {
+        for line in source
+            .lines()
+            .take_while(|line| !line.starts_with("#[cfg(test)]"))
+        {
+            let code = line.split("//").next().unwrap_or("");
+            assert!(
+                !["⌘", "⌥", "⇧", "Ctrl+Shift+", "Cmd+"]
+                    .iter()
+                    .any(|key| code.contains(key)),
+                "{name} embeds a key: {line}"
+            );
+        }
     }
 }

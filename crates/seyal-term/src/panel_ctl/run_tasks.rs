@@ -68,6 +68,18 @@ pub(super) fn parse_run_tasks(tasks: &Map<String, Value>) -> (Vec<RunTask>, usiz
             id: plain(id, 96),
             kind: plain(task["kind"].as_str().unwrap_or("unknown"), 32),
             status: plain(task["status"].as_str().unwrap_or("unknown"), 32),
+            state_id: plain(task["state_id"].as_str().unwrap_or("unknown"), 32),
+            state_word: plain(
+                task["state_word"]
+                    .as_str()
+                    .or_else(|| match task["status"].as_str() {
+                        Some("cancelled") => Some("Cancelled"),
+                        Some("closed" | "parent_closed") => Some("Closed"),
+                        status => status,
+                    })
+                    .unwrap_or("unknown"),
+                32,
+            ),
             delivery: plain(task["delivery"].as_str().unwrap_or("unknown"), 32),
             source: plain(task["source"].as_str().unwrap_or("unknown"), 32),
             inferred_source: bounded_optional(task["inferred_source"].as_str(), 32),
@@ -115,5 +127,121 @@ mod tests {
         assert_eq!(parsed[0].submission_generation, Some(9));
         assert_eq!(parsed[0].thread.as_deref(), Some("th-2"));
         assert_eq!((included, omitted), (0, 0));
+    }
+
+    #[test]
+    fn task_rows_read_state_words_from_a_real_run_get_reply() {
+        use seyal_core::runtime::Runtime;
+
+        let dir = crate::test_support::unique_dir("term-run-task-state");
+        let runtime = Runtime::try_with_state(Some(dir.join("layout.json"))).unwrap();
+        let call = |method: &str, params| runtime.call(method, params).unwrap();
+        let lead = call(
+            "agent.start",
+            json!({
+                "name":"state-lead","kind":"generic","argv":["/bin/cat"],"placement":"tab"
+            }),
+        );
+        let child = call(
+            "agent.start",
+            json!({
+                "name":"state-child","kind":"generic","argv":["/bin/cat"],"placement":"tab"
+            }),
+        );
+        call(
+            "agent.report",
+            json!({"agent":"state-child","state":"working"}),
+        );
+        let queued = call(
+            "agent.handover",
+            json!({
+                "from":"state-lead","to":"state-child","access":"read","task":"Inspect the sample"
+            }),
+        );
+        let detail = call("run.get", json!({"run_id":lead["run_id"]}));
+        let (parsed, _, _) = parse_run_tasks(detail["tasks"].as_object().unwrap());
+        let task = parsed
+            .iter()
+            .find(|task| Some(task.id.as_str()) == queued["task"].as_str())
+            .expect("the run retains the queued handover");
+        assert_eq!(task.status, "queued", "{detail}");
+        assert_eq!(task.state_id, "waiting", "{detail}");
+        assert_eq!(task.state_word, "Waiting", "{detail}");
+        let panel = call("panel.state", json!({"processes":false}));
+        let rows = crate::app::panels::pane_rows(&panel);
+        let pane = rows
+            .iter()
+            .find(|row| Some(row.pane.as_str()) == child["pane"].as_str())
+            .expect("the started agent has a panel row");
+        assert_eq!(
+            pane.header_status(),
+            Some((crate::app::appearance::Status::Working, "Working".into())),
+            "{panel}"
+        );
+    }
+    #[test]
+    fn ended_agent_panes_keep_their_explicit_exit_outcome() {
+        use crate::app::{
+            appearance::Status,
+            panels::{NavigatorRow, PanelsState, TreeDepth, navigator_rows, pane_rows},
+        };
+        use seyal_core::runtime::Runtime;
+        use std::time::{Duration, Instant};
+
+        let rt = Runtime::new();
+        for (code, status) in [(0, Status::Exited), (2, Status::Failed)] {
+            let name = format!("ended-{code}");
+            let script = format!("read line; exit {code}");
+            let started = rt.call("agent.start", json!({
+                "name":name, "kind":"generic", "placement":"tab", "argv":["/bin/sh","-c",script]
+            })).unwrap();
+            rt.call(
+                "agent.prompt",
+                json!({"agent":name,"text":"finish","force":true}),
+            )
+            .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let row = loop {
+                let panel = rt.call("panel.state", json!({"processes":false})).unwrap();
+                if let Some(row) = pane_rows(&panel).into_iter().find(|row| {
+                    Some(row.pane.as_str()) == started["pane"].as_str()
+                        && row.status_source.as_deref() == Some("session_exit")
+                }) {
+                    break row;
+                }
+                assert!(Instant::now() < deadline, "exit was not recorded: {panel}");
+                std::thread::yield_now();
+            };
+            assert!(row.agent.is_some(), "the ended pane retains its agent");
+            assert_eq!(row.header_status(), Some((status, status.label())));
+            if status == Status::Exited {
+                assert_eq!(row.agent_rank(status), (false, status.priority()));
+                continue;
+            }
+            let tab = row.tab.clone();
+            let layout = json!({"model":{"workspaces":[{"id":row.workspace,"tabs":[{
+                "id":tab,"root":{"type":"split","a":{"pane":row.pane},"b":{"pane":"waiting-pane"}}
+            }]}]}});
+            let waiting = pane_rows(&json!({"rows":[{
+                "pane":"waiting-pane","tab":tab,"workspace":row.workspace,"agent":{
+                    "agent":"waiting-worker","state":"idle","state_id":"waiting",
+                    "state_word":"Waiting","state_priority":2
+                }
+            }]}))
+            .remove(0);
+            let mut panels = PanelsState::new();
+            panels.replace_pane_rows(vec![row, waiting]);
+            assert_eq!(panels.tab_status(&tab), Some(Status::Failed));
+            let navigator = navigator_rows(
+                &layout,
+                &panels.rows,
+                TreeDepth::Tabs,
+                &mut Default::default(),
+            );
+            let [NavigatorRow::Tab(tab)] = navigator.as_slice() else {
+                panic!("expected one split tab");
+            };
+            assert_eq!(tab.status, Some(Status::Failed));
+        }
     }
 }

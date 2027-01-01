@@ -100,6 +100,14 @@ impl App {
             .is_none()
     }
 
+    pub(super) fn params_unknown(&self, method: &str) -> bool {
+        !self
+            .param_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(method)
+    }
+
     /// Takes in an `actions.search` reply about `method`.
     pub(super) fn remember_params(&self, method: &str, found: &Value) {
         self.remember_rows(method, &found["results"]);
