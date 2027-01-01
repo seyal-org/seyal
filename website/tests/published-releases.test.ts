@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { publishedStateTable } from '@site/published-releases.ts';
 import { buildReleasesData } from '@site/releases-build.ts';
+import { deriveDownloadState, describeBuild } from '@site/releases-schema.ts';
 
 const beta = 'v0.2.0-beta.10';
 const stable = 'v0.2.0';
@@ -68,6 +69,29 @@ describe('deployment publication evidence', () => {
   it('refuses to redeploy an older tag after a newer release is published', () => {
     const later = publication(stable, { published_at: '2026-12-27T10:00:00Z' });
     expect(() => publishedStateTable([publication(beta), later], new Set([beta]), beta, {})).toThrow(/superseded/);
+    const nextStable = publication('v0.3.0', { published_at: '2026-12-27T10:00:00Z' });
+    expect(() => publishedStateTable([publication(stable), nextStable], new Set([stable]), stable, {})).toThrow(/superseded/);
+    const nextBeta = publication('v0.3.0-beta.1', { published_at: '2026-12-27T10:00:00Z' });
+    expect(() => publishedStateTable([publication(beta), nextBeta], new Set([beta]), beta, {})).toThrow(/superseded/);
+  });
+
+  it('deploys the latest stable tag after a newer beta, and names that tag as the described build', () => {
+    const nextBeta = 'v0.3.0-beta.1';
+    const tags = [stable, nextBeta];
+    const evidence = publishedStateTable(
+      [publication(stable), publication(nextBeta, { published_at: '2026-12-27T10:00:00Z' })], new Set(tags), stable, {},
+    );
+    const git = {
+      tags: () => tags,
+      tagInfo: (tag: string) => ({ commit: 'abcdef012', date: tag === stable ? '2026-12-26' : '2026-12-27' }),
+      head: () => 'abcdef012',
+    };
+    const data = buildReleasesData(git, evidence, { deployTag: stable });
+    expect(data.releases.map(({ tag }) => tag)).toEqual([nextBeta, stable]);
+    expect(deriveDownloadState(data.releases)).toBe('stable');
+    expect(describeBuild(data).label).toBe(stable);
+    expect(describeBuild(buildReleasesData(git, evidence)).label).toBe(nextBeta);
+    expect(() => buildReleasesData(git, evidence, { deployTag: 'v9.9.9' })).toThrow(/deployTag/);
   });
 });
 
