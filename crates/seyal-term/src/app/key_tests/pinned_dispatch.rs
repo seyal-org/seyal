@@ -11,6 +11,7 @@ fn ready(app: &mut App) {
     render_until(app, "RDY-2\n");
 }
 
+#[cfg(target_os = "macos")]
 fn two() -> App {
     let mut app = shell_window();
     app.action(
@@ -105,6 +106,7 @@ fn without_the_chord_the_same_typed_text_stays_on_the_line() {
     assert_eq!(bytes_after(|a| type_text(a, "xyz")), b"xyzEND9");
 }
 
+#[cfg(target_os = "macos")]
 fn bound_workspace(app: &mut App, chord: &str) {
     app.user_bindings = vec![json!({
         "default":false,"chord":chord,"action":"workspace.create",
@@ -112,6 +114,7 @@ fn bound_workspace(app: &mut App, chord: &str) {
     })];
 }
 
+#[cfg(target_os = "macos")]
 fn press_with(app: &mut App, mods: ModifiersState, c: &str, repeat: bool) {
     app.modifiers = mods;
     let mut event = input(WinitKey::Character(c.into()), None);
@@ -158,6 +161,7 @@ fn a_persons_binding_is_ahead_of_the_leader_pane_focus_and_a_held_key_skips_it()
     assert_ne!(app.focused, right, "a held key moved the focus left");
 }
 
+#[cfg(target_os = "macos")]
 fn copy_state(app: &App, session: &str) -> Value {
     app.call("copymode.state", json!({"session":session}))
 }

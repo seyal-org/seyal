@@ -17,6 +17,7 @@ fn leader() -> ModifiersState {
     ModifiersState::SUPER
 }
 
+#[cfg(target_os = "macos")]
 fn two_panes() -> App {
     let sock = serve_for_window_tests(Runtime::new());
     let mut app = window_on(&sock);
