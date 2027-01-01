@@ -446,6 +446,18 @@ fn broadcast_that_reaches_a_protected_pane_asks_and_names_it() {
     assert_eq!(one["needs_confirm"], true, "{one}");
     let on = ok(&r, "tab.broadcast", json!({"on": true, "confirm": true}));
     assert_eq!(on["broadcast"], true);
+    assert_eq!(
+        ok(&r, "tab.broadcast", json!({"on":false}))["broadcast"],
+        false
+    );
+    let again = ok(&r, "tab.broadcast", json!({"on":true}));
+    assert_eq!(again["needs_confirm"], true);
+    assert!(again["first_use"].is_null());
+    assert_eq!(again["protected_panes"][0]["pane"], pane);
+    assert_eq!(
+        ok(&r, "tab.broadcast", json!({"on":true,"confirm":true}))["broadcast"],
+        true
+    );
     // The broadcast input action asks and names the protected pane; an agent is refused.
     let text = ok(&r, "pane.broadcast_text", json!({"text": "status"}));
     assert_eq!(text["needs_confirm"], true, "{text}");

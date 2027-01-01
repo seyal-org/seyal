@@ -374,7 +374,11 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     ),
     ("notice.claim", "notice}", "notice, expected_boot?:string}"),
     ("pane.multifocus", "selected}", "selected, confirm?:bool}"),
-    ("tab.broadcast", "on?}", "on?, confirm?:bool}"),
+    (
+        "tab.broadcast",
+        "on?}",
+        "on?, confirm?:bool, review?:object}",
+    ),
     (
         "layout.scheme.set",
         "scheme}",

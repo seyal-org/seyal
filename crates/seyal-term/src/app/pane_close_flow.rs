@@ -238,40 +238,7 @@ impl App {
     /// Prefer a working custom sequence. When the default was claimed by another action,
     /// there is no default hint to display.
     pub(super) fn reopen_chord(&self) -> Option<String> {
-        use keyboard::{KeySequenceStep, key_sequence_step};
-        let is_reopen = |binding: &Value| {
-            matches!(
-                binding["action"].as_str(),
-                Some("pane.reopen" | "closed.reopen_last")
-            )
-        };
-        if let Some(chord) = self
-            .user_bindings
-            .iter()
-            .filter(|binding| binding["default"] == false && is_reopen(binding))
-            .filter_map(|binding| binding["chord"].as_str())
-            .find(|chord| {
-                matches!(
-                    key_sequence_step(&self.user_bindings, chord),
-                    KeySequenceStep::Exact(binding)
-                        if is_reopen(&binding)
-                ) && chord.match_indices(' ').all(|(end, _)| {
-                    matches!(
-                        key_sequence_step(&self.user_bindings, &chord[..end]),
-                        KeySequenceStep::Prefix(_)
-                    )
-                })
-            })
-        {
-            return Some(kit::format_chord(chord, kit::MAC));
-        }
-        let (mods, key) = keys::chord_of_command(kit::MAC, keys::Command::ReopenClosed)?;
-        let chord = palette_rows::chord_string(mods, key);
-        matches!(
-            key_sequence_step(&self.user_bindings, &chord),
-            KeySequenceStep::None
-        )
-        .then(|| kit::format_chord(&chord, kit::MAC))
+        self.command_chord(keys::Command::ReopenClosed)
     }
 
     pub(super) fn toast_layout(&self) -> Option<pane_close::ToastLayout> {
@@ -286,13 +253,7 @@ impl App {
 
     pub(super) fn toast_undo_chord(&self, toast: &pane_close::UndoToast) -> Option<String> {
         if toast.edit.is_some() {
-            return self
-                .user_bindings
-                .iter()
-                .filter(|binding| binding["action"] == "edit.undo" && binding["params"].is_object())
-                .filter_map(|binding| binding["chord"].as_str())
-                .next()
-                .map(|chord| kit::format_chord(chord, kit::MAC));
+            return self.command_chord(keys::Command::Undo);
         }
         self.reopen_chord()
     }

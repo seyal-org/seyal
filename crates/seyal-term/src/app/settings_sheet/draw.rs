@@ -1135,6 +1135,9 @@ pub(super) fn build_with(
                             .push(format!("Agents found: {}", names.join(", ")));
                     }
                 }
+                Item::KeyLookup => {
+                    super::key_lookup::draw(&mut out, sheet, [cx0, y, col_w, h], base);
+                }
                 Item::BindingFilter => {
                     let field = [cx0 + PAD_X, y + 10.0, col_w - 2.0 * PAD_X, 36.0];
                     out.shape(

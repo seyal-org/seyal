@@ -89,6 +89,14 @@ The palette's row actions key (`palette.actions_key`; ⌘K or Ctrl+K) and `palet
 - ⌘⇧B / Ctrl+Shift+B opens or closes the bell's inbox. Up/Down walk the entries, Left/Right/Tab the buttons of the selected one, Enter presses the focused button (Review, Reject, Answer, Show, Snooze or Clear), Esc closes. Snooze and Clear on a finished or failed agent hide its outcome (see `docs/panels.md`). After ⌘J or Show, keys go to the pane that was revealed. Review opens the request card; Allow is only ever answered on the card that shows the whole request.
 - To zoom, you can also double-click the pane header or choose **Zoom Pane** in the palette. To end a pane’s process, choose **End Pane's Process** in the palette and confirm.
 
+## Look up a key or arrange panes (**Not in release 1.0.0**)
+
+In **Settings > Shortcuts**, use **Press a key to find what it does**. The lookup reports the binding active in the workspace, **Not used**, or **Taken by macOS**. The built-in macOS list is Command+Tab and Shift+Command+Tab (app switching), Option+Command+Esc (Force Quit), Command+Space (Spotlight), Control+Command+F (Enter Full Screen), and Control+Command+Space (Emoji & Symbols). Select a listed chord to inspect it because the system intercepts its key event.
+
+Choose **Arrange Panes** from the palette or **View** menu on macOS. The hint appears after 500 ms without input. It lists every available next key, including Esc and Tab to finish. The window reads those labels and dispatches the keys from the same table.
+
+The shortcut update appears once in **What’s New** in the notification area after a pause. Customized bindings take precedence. The notice identifies keys that kept a personal binding.
+
 ## Text fields in forms (**Not in release 0.0.1-beta.6**)
 
 Single-line and multiline fields share one editor (`crates/seyal-term/src/text_edit.rs`); its `edit_command` table is the keymap for each platform and is tested for both. These keys are fixed, not bindings.
@@ -118,7 +126,7 @@ Single-line and multiline fields share one editor (`crates/seyal-term/src/text_e
 
 The menu bar (Seyal, File, Edit, View, Notifications, History, Window, Help) exposes window actions.
 Seyal clears key equivalents from its own items at startup because AppKit would otherwise handle those keys before the window.
-The custom Hide, Hide Others, Minimize and Quit items carry no shortcuts. The window handles Cmd+Q through `quit.behavior`,
+Seyal’s menu items do not register native key equivalents. Available shortcuts are displayed as menu text. The window handles Cmd+Q through `quit.behavior`,
 and choosing Quit from the app menu still leaves the background service running. macOS itself
 adds items that carry the system's own shortcuts: Enter Full Screen (⌃⌘F) in View, and Emoji & Symbols (⌃⌘Space) and
 Start Dictation in Edit. The menu receives a key press before Seyal's keymap does (winit does not override that), so

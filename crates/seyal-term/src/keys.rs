@@ -69,6 +69,7 @@ pub(crate) enum Command {
     Redo,
     ReopenClosed,
     ZoomPane,
+    ArrangePanes,
     FocusPane(&'static str),
     ToggleBroadcast,
     ScrollLines(i32),
@@ -84,6 +85,19 @@ pub(crate) enum Command {
     OpenSettings,
     /// New Agent Task (Option+Command+N on macOS).
     NewAgentTask,
+}
+
+/// The legacy Reopen key freed by the shortcut update.
+pub(crate) fn released_reopen_key(mac: bool) -> Option<(Mods, Key)> {
+    mac.then_some((
+        Mods {
+            logo: true,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        },
+        Key::Char('p'),
+    ))
 }
 
 /// The base key for a typed character: shifted symbols map back to the key that makes them.
@@ -234,7 +248,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             _ => None,
         };
     }
-    // Activate these defaults when the corresponding picker action is available:
+    // Pending picker packages. Install each default when its typed picker is available:
     // Choose a Layout: Shift+Cmd+L (Ctrl+Alt+Shift+L; Ctrl+Shift+L still focuses right).
     // Run a Workflow: Shift+Cmd+R (Ctrl+Alt+Shift+R; Ctrl+Shift+R still rotates a split).
     // Move This Pane: Cmd+I (Ctrl+Shift+I) replaces the existing pane.move form.
@@ -258,11 +272,18 @@ fn command_action(
         PopOutPane => ("pane.float_toggle", None),
         JumpToAttention => ("attention.jump", None),
         FontLarger => ("font.adjust", None),
+        FontSmaller => ("font.adjust", Some(("step", "out"))),
+        FontReset => ("font.adjust", Some(("step", "reset"))),
+        NextTab => ("tab.navigate", Some(("direction", "next"))),
+        PreviousTab => ("tab.navigate", Some(("direction", "previous"))),
+        NextPane => ("pane.cycle", Some(("direction", "next"))),
+        PreviousPane => ("pane.cycle", Some(("direction", "previous"))),
         Find => ("session.find", None),
         Undo => ("edit.undo", None),
         Redo => ("edit.redo", None),
         ReopenClosed => ("closed.reopen_last", None),
         ZoomPane => ("pane.zoom_toggle", None),
+        ArrangePanes => ("keys.mode", Some(("mode", "pane"))),
         FocusPane(direction) => ("pane.focus_directional", Some(("direction", direction))),
         PreviousPrompt => ("session.prompt_jump", Some(("direction", "previous"))),
         NextPrompt => ("session.prompt_jump", Some(("direction", "next"))),
@@ -289,30 +310,40 @@ pub(crate) fn default_chord(mac: bool, action: &str, variant: Option<&str>) -> O
         .map(|(_, _, mods, key)| (*mods, *key))
 }
 
-/// The default chord that runs `wanted`, found by asking [`command`] itself, so the table above
-/// stays the only source. Fewest modifiers first.
+/// Window defaults, sorted by modifier count. Alternate chords for a command follow its first.
+pub(crate) fn default_commands(mac: bool) -> &'static [(Command, Mods, Key)] {
+    type Entry = (Command, Mods, Key);
+    static TABLES: [std::sync::OnceLock<Vec<Entry>>; 2] =
+        [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+    TABLES[usize::from(mac)].get_or_init(|| {
+        let mut entries = Vec::new();
+        for bits in 0u8..16 {
+            let mods = Mods {
+                ctrl: bits & 1 != 0,
+                alt: bits & 2 != 0,
+                shift: bits & 4 != 0,
+                logo: bits & 8 != 0,
+            };
+            for key in command_keys() {
+                if let Some(command) = command(mac, mods, key) {
+                    entries.push((command, mods, key));
+                }
+            }
+        }
+        entries.sort_by_key(|(_, m, _)| {
+            [m.ctrl, m.alt, m.shift, m.logo]
+                .iter()
+                .filter(|b| **b)
+                .count()
+        });
+        entries
+    })
+}
+
 pub(crate) fn chord_of_command(mac: bool, wanted: Command) -> Option<(Mods, Key)> {
-    let keys: Vec<Key> = command_keys().collect();
-    let mut best: Option<(usize, Mods, Key)> = None;
-    for bits in 0u8..16 {
-        let mods = Mods {
-            ctrl: bits & 1 != 0,
-            alt: bits & 2 != 0,
-            shift: bits & 4 != 0,
-            logo: bits & 8 != 0,
-        };
-        let weight = bits.count_ones() as usize;
-        if best.is_some_and(|(w, _, _)| w <= weight) {
-            continue;
-        }
-        if let Some(key) = keys
-            .iter()
-            .find(|key| command(mac, mods, **key) == Some(wanted))
-        {
-            best = Some((weight, mods, *key));
-        }
-    }
-    best.map(|(_, mods, key)| (mods, key))
+    default_commands(mac)
+        .iter()
+        .find_map(|(command, mods, key)| (*command == wanted).then_some((*mods, *key)))
 }
 
 /// The registry action and its fixed parameters that a default-key command stands for, so a
@@ -322,6 +353,7 @@ pub(crate) fn command_equivalent(
 ) -> Option<(&'static str, Option<(&'static str, &'static str)>)> {
     use Command::*;
     match command {
+        FontLarger => Some(("font.adjust", Some(("step", "in")))),
         ToggleSidebar => Some(("panel.toggle", Some(("panel", "sidebar")))),
         ToggleChanges => Some(("panel.toggle", Some(("panel", "changes")))),
         ToggleFiles => Some(("panel.toggle", Some(("panel", "files")))),
@@ -332,30 +364,13 @@ pub(crate) fn command_equivalent(
 
 /// Every default chord with its action, fewest modifiers first.
 fn default_table(mac: bool) -> Vec<(&'static str, Option<&'static str>, Mods, Key)> {
-    let keys: Vec<Key> = command_keys().collect();
-    let mut combos: Vec<Mods> = (0u8..16)
-        .map(|bits| Mods {
-            ctrl: bits & 1 != 0,
-            alt: bits & 2 != 0,
-            shift: bits & 4 != 0,
-            logo: bits & 8 != 0,
+    default_commands(mac)
+        .iter()
+        .filter_map(|(command, mods, key)| {
+            let (name, fixed) = command_action(*command)?;
+            Some((name, fixed.map(|(_, value)| value), *mods, *key))
         })
-        .collect();
-    combos.sort_by_key(|m| {
-        [m.ctrl, m.alt, m.shift, m.logo]
-            .iter()
-            .filter(|b| **b)
-            .count()
-    });
-    let mut out = Vec::new();
-    for mods in combos {
-        for key in &keys {
-            if let Some((name, fixed)) = command(mac, mods, *key).and_then(command_action) {
-                out.push((name, fixed.map(|(_, v)| v), mods, *key));
-            }
-        }
-    }
-    out
+        .collect()
 }
 
 fn command_keys() -> impl Iterator<Item = Key> {
@@ -375,6 +390,55 @@ fn command_keys() -> impl Iterator<Item = Key> {
             Key::End,
             Key::F11,
         ])
+}
+
+/// A readable name for a platform shortcut even before the action catalogue has loaded.
+pub(crate) fn command_title(command: Command) -> String {
+    use Command::*;
+    match command {
+        TabAt(number) => return format!("Go to Tab {number}"),
+        WorkspaceSlot(number) => return format!("Go to Workspace {number}"),
+        FocusPane(direction) => return format!("Focus Pane {direction}"),
+        NewTab => "New Tab",
+        NewWorkspace => "New Workspace",
+        NextTab => "Next Tab",
+        PreviousTab => "Previous Tab",
+        SplitRight => "Split Pane Right",
+        SplitDown => "Split Pane Below",
+        NextPane => "Next Pane",
+        PreviousPane => "Previous Pane",
+        ClosePane => "Close Pane",
+        PopOutPane => "Pop Out Pane",
+        JumpToAttention => "Go to What Needs You",
+        ToggleInbox => "Notifications",
+        ToggleConnections => "Quick Connect",
+        OpenConnections => "Connections",
+        CompactSidebar => "Sidebar Rail",
+        ToggleSidebar => "Toggle Sidebar",
+        ToggleChanges => "Show Changed Files",
+        ToggleFiles => "Show Folder",
+        ToggleFullscreen => "Toggle Full Screen",
+        FontLarger => "Bigger Text",
+        FontSmaller => "Smaller Text",
+        FontReset => "Actual Text Size",
+        Find => "Find",
+        Undo => "Undo",
+        Redo => "Redo",
+        ReopenClosed => "Reopen Last Closed",
+        ZoomPane => "Expand or Restore Pane",
+        ArrangePanes => "Arrange Panes",
+        ToggleBroadcast => "Type in All Panes",
+        ScrollLines(n) | ScrollPages(n) if n < 0 => "Scroll Up",
+        ScrollLines(_) | ScrollPages(_) => "Scroll Down",
+        ScrollTop => "Scroll to Top",
+        ScrollBottom => "Scroll to Bottom",
+        PreviousPrompt => "Previous Prompt",
+        NextPrompt => "Next Prompt",
+        Activity => "Background Activity",
+        OpenSettings => "Settings",
+        NewAgentTask => "New Agent Task",
+    }
+    .to_owned()
 }
 
 /// A chord as separate labels for key caps: `["⌘", "⇧", "D"]` on macOS, `["Ctrl", "Shift", "D"]`

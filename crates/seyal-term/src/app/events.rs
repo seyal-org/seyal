@@ -602,6 +602,19 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::MouseWheel { .. } | WindowEvent::Focused(false) => self.dismiss_hints(),
             _ => {}
         }
+        if self.window_mode
+            && matches!(
+                &e,
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    ..
+                } | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::Ime(Ime::Commit(_))
+                    | WindowEvent::ModifiersChanged(_)
+            )
+        {
+            self.arrange_input(Instant::now());
+        }
         match e {
             WindowEvent::CloseRequested => self.window_close_requested(el),
             WindowEvent::Resized(z) => self.resize(z, self.scale),
@@ -810,6 +823,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.toast_tick(Instant::now());
         let hints_due = self.hints_tick(Instant::now());
         let reread_due = self.reread_tick(Instant::now());
+        let whats_new_due = self.whats_new_tick(Instant::now());
         self.settings_poll();
         let drag_due = self.review_drag_tick(Instant::now());
         let active = self.active_transition();
@@ -926,6 +940,7 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = hints_due.map_or(next, |due| next.min(due));
+            let next = whats_new_due.map_or(next, |due| next.min(due));
             let next = reread_due.map_or(next, |due| next.min(due.max(now)));
             let next = self.cx_tick(now).map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));

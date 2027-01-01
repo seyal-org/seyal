@@ -105,7 +105,17 @@ fn tab_broadcast_selects_every_pane_and_toggles_back() {
     let rt = Runtime::new();
     let (tab, a, b) = two_panes(&rt);
     assert!(selected(&rt).is_empty());
-    let on = rt.call("tab.broadcast", json!({})).unwrap();
+    for _ in 0..2 {
+        let question = rt.call("tab.broadcast", json!({})).unwrap();
+        assert_eq!(question["needs_confirm"], true);
+        assert_eq!(question["first_use"], true);
+        assert_eq!(question["params"]["tab"], tab);
+        assert_eq!(question["params"]["on"], true);
+        assert!(selected(&rt).is_empty());
+    }
+    let on = rt
+        .call("tab.broadcast", json!({"tab":tab,"on":true,"confirm":true}))
+        .unwrap();
     assert_eq!(on["broadcast"], true);
     assert_eq!(on["tab"], tab);
     let mut got = selected(&rt);
@@ -119,6 +129,66 @@ fn tab_broadcast_selects_every_pane_and_toggles_back() {
     rt.call("tab.broadcast", json!({"on":true})).unwrap();
     assert_eq!(selected(&rt).len(), 2);
     assert!(rt.call("tab.broadcast", json!({"tab":"nope"})).is_err());
+}
+
+#[test]
+fn p08b_broadcast_consent_only_a_person_can_remember() {
+    use seyal_core::access::{Caller, with_caller};
+    let dir = common::unique_dir("broadcast-consent");
+    let state = dir.join("terminal-runtime.json");
+    let rt = Runtime::with_state(Some(state.clone()));
+    let (tab, _, _) = two_panes(&rt);
+    let off = rt
+        .call("tab.broadcast", json!({"tab":tab,"on":false}))
+        .unwrap();
+    assert_eq!(off["broadcast"], false);
+
+    let mut restricted = Caller::full();
+    restricted.approved_for = Some("agent".into());
+    let answer = json!({"tab":tab,"on":true,"confirm":true});
+    assert!(
+        with_caller(Some(restricted), || rt
+            .call("tab.broadcast", answer.clone()))
+        .is_err()
+    );
+    assert!(selected(&rt).is_empty());
+    let question = rt
+        .call("tab.broadcast", json!({"tab":tab,"on":true}))
+        .unwrap();
+    assert_eq!(question["first_use"], true);
+    assert_eq!(rt.call("tab.broadcast", answer).unwrap()["broadcast"], true);
+    drop(rt);
+
+    let rt = Runtime::with_state(Some(state));
+    let (tab, _, _) = two_panes(&rt);
+    let on = rt
+        .call("tab.broadcast", json!({"tab":tab,"on":true}))
+        .unwrap();
+    assert_eq!(on["broadcast"], true);
+}
+
+#[test]
+fn p08b_broadcast_reasks_when_the_reviewed_panes_change() {
+    let rt = Runtime::new();
+    let (tab, pane, _) = two_panes(&rt);
+    let question = rt
+        .call("tab.broadcast", json!({"tab":tab,"on":true}))
+        .unwrap();
+    rt.call(
+        "pane.split",
+        json!({"pane":pane,"dir":"down","argv":["/bin/sh","-c","sleep 30"]}),
+    )
+    .unwrap();
+    let mut params = question["params"].clone();
+    params["confirm"] = json!(true);
+    let changed = rt.call("tab.broadcast", params).unwrap();
+    assert_eq!(changed["needs_confirm"], true);
+    assert_eq!(changed["selection_changed"], true);
+    assert!(selected(&rt).is_empty());
+    let mut params = changed["params"].clone();
+    params["confirm"] = json!(true);
+    assert_eq!(rt.call("tab.broadcast", params).unwrap()["broadcast"], true);
+    assert_eq!(selected(&rt).len(), 3);
 }
 
 #[test]

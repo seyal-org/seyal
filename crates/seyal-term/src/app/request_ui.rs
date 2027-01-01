@@ -526,12 +526,19 @@ impl App {
 
     /// The pop-ups to draw now, laid out in the workspace.
     pub(super) fn popup_layout(&self) -> Vec<notices::Popup> {
-        let shown = self.notices.popups(self.toast_mode, Instant::now());
+        let now = Instant::now();
+        let release_allowed = self.whats_new_visible(now);
+        let mut shown = self.notices.popups(self.toast_mode, now);
+        shown.retain(|notice| notice.level != notices::Level::Release || release_allowed);
         let workspace = self.geometry().workspace;
         // The close dialog is centred over a scrim: a toast that would touch it waits, and
         // nothing else moves.
         let dialog = self.strip_layout().map(|l| l.rect);
-        notices::clear_of(notices::layout_popups(workspace, 0.0, &shown), dialog)
+        let chord = self.command_chord(keys::Command::JumpToAttention);
+        notices::clear_of(
+            notices::layout_popups_with_key(workspace, 0.0, &shown, chord.as_deref()),
+            dialog,
+        )
     }
 
     /// Goes to the agent a toast is about (not to whichever agent waits next).
@@ -656,7 +663,9 @@ impl App {
                 "notice_id": n.id,
                 "error": n.level == notices::Level::Error,
                 "agent_settings": n.agent_settings,
-                "headline": n.text,
+                "headline": if n.level == notices::Level::Release {
+                    format!("What’s New · {}", n.text)
+                } else { n.text.clone() },
                 "age_secs": n.at.elapsed().as_secs(),
             })
         }));

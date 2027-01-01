@@ -847,8 +847,6 @@ impl App {
                 Some("GPU buffer limit reached · Some cells are outside the render buffer")
             } else if self.copy_mode {
                 Some("Copy mode · arrows move · V select · Y yank · Esc exit")
-            } else if self.window_mode {
-                Some("Window mode · HJKL focus · D/S split · Esc exit")
             } else {
                 self.layout_notice
                     .as_deref()
@@ -857,6 +855,9 @@ impl App {
             }
         });
         let scene_interruption = self.draw_workspace_banner(&mut chrome, &geometry, colors, banner);
+        if banner.is_none() && self.arrange_hint() {
+            self.draw_arrange_hint(&mut chrome, self.banner_area(&geometry), colors);
+        }
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         self.recovery_refresh();
         self.watch_list();
@@ -880,17 +881,11 @@ impl App {
             && self.pane_progress(Instant::now()) >= 1.0
             && let Some((pane, rect, control)) = self.header_control_at(self.logical_pointer())
         {
-            chrome::header_tooltip(
-                &mut chrome,
-                rect,
-                &format!(
-                    "{}  ·  {}",
-                    control.label_for(self.zoomed(pane), self.floating_pane() == Some(pane)),
-                    control.shortcut()
-                ),
-                geometry.viewport,
-                colors,
-            );
+            let label = control.label_for(self.zoomed(pane), self.floating_pane() == Some(pane));
+            let text = self
+                .command_chord(control.command())
+                .map_or_else(|| label.to_owned(), |key| format!("{label}  ·  {key}"));
+            chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if let Some((rect, text)) = self.chip_tooltip() {
             chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if self.appearance.show_cwd
@@ -1179,7 +1174,7 @@ impl App {
             };
             format!("{}. {}{undo}", t.toast.title, t.toast.body)
         });
-        let mut tree = accessibility_tree(
+        let mut tree = accessibility_tree_with_keys(
             ids,
             accessible_panes,
             &self.focused,
@@ -1262,6 +1257,7 @@ impl App {
                 panels: &panel_nodes,
                 tabs: &accessible_tabs,
             },
+            &|command| self.command_chord(command),
         );
         self.describe_editors(&mut tree);
         tree

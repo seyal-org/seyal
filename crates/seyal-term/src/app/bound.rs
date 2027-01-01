@@ -30,7 +30,7 @@ impl App {
             self.reopen_last_closed();
             return;
         }
-        if matches!(action, "edit.undo" | "edit.redo") {
+        if matches!(action, "edit.undo" | "edit.redo" | "keys.mode") {
             self.launch_action(action.into(), self.fill_binding_scope(action, params));
             return;
         }
@@ -46,11 +46,17 @@ impl App {
             "workspace.close" | "tab.create" => Some(("workspace", self.workspace.clone())),
             _ => None,
         };
-        let params = match &own {
+        let mut params = match &own {
             Some((key, value)) => self.binding_params(action, params, key, value),
             None => self.fill_binding_scope(action, params),
         };
+        if action == "tab.broadcast"
+            && let Some(params) = params.as_object_mut()
+        {
+            params.remove("confirm");
+        }
         match action {
+            "tab.broadcast" => self.launch_action(action.into(), params),
             "tab.create" => self.create_tab(params),
             "pane.close" | "pane.terminate" | "pane.close_others" | "tab.close"
             | "tab.close_others" | "workspace.close" | "app.quit_all"

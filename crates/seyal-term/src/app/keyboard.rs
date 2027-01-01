@@ -493,10 +493,10 @@ impl App {
         // window connection returns busy, and coercing that to an empty list would both show an
         // empty keymap and wipe the active custom bindings until the next reload (#420).
         if let Some(bindings) = self.read_bindings() {
-            self.key_bindings = bindings;
+            self.user_bindings = bindings;
+            self.key_bindings = self.displayed_bindings();
             let actions = self.call("actions.list", json!({"presentation": true}));
             super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
-            self.user_bindings = self.key_bindings.clone();
             self.warm_param_cache();
         }
         if let Some(conflicts) = self.read_answer("keys.conflicts", json!({})) {
@@ -580,6 +580,9 @@ impl App {
     /// a `winit::event::KeyEvent` has a platform-private field and cannot be built outside winit.
     pub(super) fn handle_key(&mut self, input: &KeyInput) {
         let key = input.logical.clone();
+        if self.window_mode {
+            self.arrange_input(Instant::now());
+        }
         // A held key moves and edits on any surface; it never presses anything.
         if input.repeat && self.surface_has_keys() && !self.held_key_goes_on(&key) {
             return;
@@ -599,6 +602,9 @@ impl App {
         let base = commands::base_key(&input.bare).or_else(|| commands::base_key(&key));
         if self.overlay == Overlay::Quit {
             self.quit_key(&key);
+            return;
+        }
+        if self.settings_open() && self.inspect_shortcut(input) {
             return;
         }
         if self.is_quit_chord(base) {
@@ -1010,6 +1016,13 @@ impl App {
             self.list_is_mine();
             return;
         }
+        if !input.repeat
+            && !self.window_mode
+            && self.panel_unobstructed()
+            && self.open_sidebar_row_actions(&key)
+        {
+            return;
+        }
         // A request card that has not taken the keys does not send the panel's to the pane.
         if self.panel_unobstructed()
             && self.panels.focus.is_some()
@@ -1042,7 +1055,10 @@ impl App {
         }
         if self.window_mode {
             match window_mode_action(&key) {
-                Some("exit") => self.window_mode = false,
+                Some("exit") => {
+                    self.window_mode = false;
+                    self.arrange_input(Instant::now());
+                }
                 Some(action @ ("focus.left" | "focus.down" | "focus.up" | "focus.right")) => {
                     let direction = action.strip_prefix("focus.").unwrap_or(action);
                     self.action(
@@ -1123,11 +1139,7 @@ impl App {
         if let Some(chord) = keys::window::pane_chord(mac, mods, press_of(&key)) {
             use keys::window::PaneAction::*;
             match chord.action {
-                WindowMode => {
-                    self.window_mode = true;
-                    self.force_dirty = true;
-                    self.sync();
-                }
+                WindowMode => self.arrange_panes(),
                 Split(dir) => self.action("pane.split", json!({"pane":self.focused,"dir":dir})),
                 ClosePane => self.confirm_focused_pane_close(),
                 NewTab => self.create_tab(json!({"workspace":self.workspace,"name":"tab"})),

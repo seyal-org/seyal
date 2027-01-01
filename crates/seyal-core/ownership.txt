@@ -63,6 +63,13 @@ kube workspace
 panel_api.rs workspace
 panel_api workspace
 keyactions.rs workspace
+keyactions/broadcast.rs workspace
+# Term file owners (Core's architecture checks apply to the entries without comments).
+# crates/seyal-term/src/app/compose_reveal.rs desktop composition
+# crates/seyal-term/src/app/window_report.rs desktop event loop
+# crates/seyal-term/src/app/whats_new.rs desktop notices
+# crates/seyal-term/src/app/settings_sheet/page_items.rs desktop settings
+# crates/seyal-term/src/app/settings_sheet/key_lookup.rs desktop settings
 running.rs workspace
 settings.rs workspace
 settings_meta.rs workspace

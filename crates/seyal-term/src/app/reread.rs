@@ -129,13 +129,20 @@ impl App {
     }
 
     /// The person's key bindings, or `None` (and a retry) when they could not be read.
+    pub(super) fn bindings_pending(&self) -> bool {
+        self.reread.wanted & what::BINDINGS != 0
+    }
+
     pub(super) fn read_bindings(&mut self) -> Option<Vec<Value>> {
         let Some(reply) = self.read_answer("keys.list", json!({})) else {
+            self.set_shortcut_lookup_ready(false);
             self.reread_failed(what::BINDINGS);
             return None;
         };
         self.reread_answered(what::BINDINGS);
-        reply["bindings"].as_array().cloned()
+        let bindings = reply["bindings"].as_array().cloned();
+        self.set_shortcut_lookup_ready(bindings.is_some());
+        bindings
     }
 
     /// Re-reads the person's keybindings, keeping the current set if the read does not answer.

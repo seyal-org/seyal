@@ -8,6 +8,11 @@ impl App {
     pub(super) fn setup_layout(&mut self) {
         self.warm_param_cache();
         let result = self.take_bootstrap();
+        if self.proxy.is_some()
+            && matches!(&result, layout_boot::Bootstrap::Ready { created: None })
+        {
+            self.begin_whats_new();
+        }
         self.apply_bootstrap(result);
         self.refresh_hosts();
         #[cfg(target_os = "macos")]

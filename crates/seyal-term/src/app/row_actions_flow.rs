@@ -1,7 +1,7 @@
 //! The actions menu of a highlighted row (⌘K, `palette.actions_key`): the key, asking Core what
 //! the row can do, showing it in the palette's own pick list, and running the chosen item as
 //! the typed action it is (`row_actions.rs` is the model). The key belongs to the palette and
-//! its lists only: it is looked at before the palette's own keys and never in a terminal pane.
+//! its lists and the workspace navigator. It is never handled by this flow in a terminal pane.
 
 use super::*;
 use super::{form_build, pick, row_actions};
@@ -22,6 +22,21 @@ impl App {
     pub(super) fn is_actions_key(&self, key: &WinitKey) -> bool {
         keyboard::key_chord(key, self.modifiers).as_deref()
             == Some(self.palette_actions_key.as_str())
+    }
+
+    /// The sidebar uses the same menu as its mouse and accessibility actions.
+    pub(super) fn open_sidebar_row_actions(&mut self, key: &WinitKey) -> bool {
+        if self.overlay != Overlay::None
+            || self.panels.focus != Some(panels::PanelFocus::Sidebar)
+            || !self.is_actions_key(key)
+        {
+            return false;
+        }
+        let Some(row) = self.panels.navigator.get(self.panels.sidebar_sel) else {
+            return false;
+        };
+        self.sidebar_menu_for_target(row.target());
+        true
     }
 
     /// The highlighted row as something with a menu: a thing in a pick list (a saved layout, an

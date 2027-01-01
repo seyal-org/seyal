@@ -30,6 +30,7 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Redo | Workspaces | — | ⇧⌘Z / Ctrl+Alt+Shift+Z | `edit.redo` |
 | Zoom Pane | Panes | — | ⇧⌘↵ / Ctrl+Shift+Enter | `pane.zoom_toggle` |
 | Pop Out Pane | Panes | — | ⌥⌘O / Ctrl+Alt+O | `pane.float_toggle` |
+| Arrange Panes | Layout | — | — | `keys.mode` |
 | Balance Panes | Panes | — | — | `pane.balance` |
 | Rotate Split | Panes | — | — | `pane.rotate_split` |
 | Move Pane to New Tab | Panes | — | — | `pane.break_out` |
@@ -56,6 +57,8 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Clear Terminal | Terminal | — | — | `session.clear` |
 | Reset Terminal | Terminal | — | — | `session.reset` |
 | Previous / Next Prompt | Terminal | — | — | `session.prompt_jump` |
+| Previous Prompt | Terminal | — | ⇧⌘↑ / Ctrl+Alt+Shift+PageUp | `session.prompt_jump#Previous Prompt` |
+| Next Prompt | Terminal | — | ⇧⌘↓ / Ctrl+Alt+Shift+PageDown | `session.prompt_jump#Next Prompt` |
 | Insert File Path… | Terminal | — | — | `session.insert_path` |
 | Search All Panes… | Navigation | find, look for, search everywhere | — | `session.search` |
 | Select Text with Keyboard | Terminal | — | — | `copymode.enter` |

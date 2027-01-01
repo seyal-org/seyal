@@ -438,6 +438,8 @@ impl App {
             Target::Names => sheet.show_names = !sheet.show_names,
             Target::ResetAll => self.open_reset_preview(),
             Target::Config(action) => self.settings_config_action(action),
+            Target::InspectKey => sheet.lookup.capturing = true,
+            Target::SystemKey(index) => sheet.lookup.show_system(index),
             Target::BindingFilter | Target::OptionFilter => {}
             Target::CopyToml(key) => {
                 let Some(toml) = sheet.model.row_toml(&key) else {
@@ -1248,16 +1250,12 @@ impl App {
             }
             return;
         }
-        let params = self
-            .key_bindings
+        let displayed = self.displayed_bindings();
+        let old = displayed
             .iter()
-            .find(|k| k["chord"] == b.chord.as_str() && k["action"] == b.action.as_str())
-            .map_or(Value::Null, |k| k["params"].clone());
-        let repeat = self
-            .key_bindings
-            .iter()
-            .find(|k| k["chord"] == b.chord.as_str() && k["action"] == b.action.as_str())
-            .is_some_and(|k| k["repeat"] == true);
+            .find(|key| key["chord"] == b.chord && key["action"] == b.action);
+        let params = old.map_or(Value::Null, |key| key["params"].clone());
+        let repeat = old.is_some_and(|key| key["repeat"] == true);
         let mut args = json!({"chord": chord, "action": b.action, "context": b.context, "replace": true, "repeat": repeat});
         if !params.is_null() {
             args["params"] = params;

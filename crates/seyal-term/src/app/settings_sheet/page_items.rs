@@ -43,13 +43,19 @@ pub(super) fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Ite
     })
 }
 
-pub(super) fn item_height(sheet: &SettingsSheet, item: &Item, width: f32, config_saves: bool) -> f32 {
+pub(super) fn item_height(
+    sheet: &SettingsSheet,
+    item: &Item,
+    width: f32,
+    config_saves: bool,
+) -> f32 {
     match item {
         Item::Card(title) if title.is_empty() => TITLE_H * 0.4,
         Item::Card(_) => TITLE_H,
         Item::Row(row) => row_layout(sheet, row, width, config_saves).height,
         Item::Action { help, .. } | Item::Link { help, .. } => plain_height(help, width),
         Item::Detected(names, _) => detected_height(names, width),
+        Item::KeyLookup => super::super::key_lookup::HEIGHT,
         Item::BindingFilter => 56.0,
         Item::Binding(_) => MIN_ROW,
         Item::Choice(_) => CHOICE_H,
@@ -59,4 +65,3 @@ pub(super) fn item_height(sheet: &SettingsSheet, item: &Item, width: f32, config
         Item::Note(text) => 14.0 + wrap(text, 12.5, width, 3).len() as f32 * 18.0,
     }
 }
-

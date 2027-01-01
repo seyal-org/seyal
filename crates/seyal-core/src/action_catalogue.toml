@@ -231,11 +231,24 @@ description = "Choose the icon shown for this pane."
 group = "Panes"
 visibility = "advanced"
 
+["keys.mode"]
+title = "Arrange Panes"
+description = "Use one-key commands to focus, split, or expand panes."
+group = "Layout"
+visibility = "primary"
+preset = { mode = "pane" }
+
 ["pane.focus_directional"]
 title = "Focus Pane Left/Right/Up/Down"
 description = "Move focus to the neighbouring pane."
 group = "Navigation"
 visibility = "advanced"
+variants = [
+  { title = "Focus Pane Left", preset = { direction = "left" } },
+  { title = "Focus Pane Right", preset = { direction = "right" } },
+  { title = "Focus Pane Up", preset = { direction = "up" } },
+  { title = "Focus Pane Down", preset = { direction = "down" } },
+]
 
 ["pane.cycle"]
 title = "Next Pane"
@@ -545,6 +558,10 @@ title = "Previous / Next Prompt"
 description = "Jump between commands you ran."
 group = "Terminal"
 visibility = "primary"
+variants = [
+  { title = "Previous Prompt", preset = { direction = "previous" } },
+  { title = "Next Prompt", preset = { direction = "next" } },
+]
 
 ["session.insert_path"]
 title = "Insert File Path…"

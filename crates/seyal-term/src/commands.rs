@@ -316,6 +316,10 @@ impl App {
 
     /// Routine successes stay silent; only a failed action is surfaced.
     pub(super) fn note_action_result(&mut self, name: &str, value: &Value) {
+        if name == "tab.broadcast" && value["remembered"] == false {
+            self.confirm("Broadcast is on. Seyal couldn’t save your choice.");
+            return;
+        }
         if name == "edit.history" {
             #[cfg(target_os = "macos")]
             if value.get("error").is_none() || value["error"]["code"] == "unknown_method" {
@@ -544,15 +548,19 @@ impl App {
             Command::Redo => self.run_user_binding("edit.redo", &Value::Null),
             Command::ReopenClosed => self.reopen_last_closed(),
             Command::ZoomPane => self.toggle_zoom(),
+            Command::ArrangePanes => self.arrange_panes(),
             Command::FocusPane(direction) => self.action(
                 "pane.focus_directional",
                 json!({"pane":focused,"direction":direction}),
             ),
             Command::PopOutPane => self.action("pane.float_toggle", json!({"pane":self.focused})),
-            Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
+            Command::ToggleBroadcast => match self.rt.call(
+                "tab.broadcast",
+                json!({"tab": (!self.tab.is_empty()).then_some(&self.tab)}),
+            ) {
                 Ok(v) if self.ask_protected_broadcast("tab.broadcast", &v) => {}
-                Ok(_) => {
-                    // The broadcast badge on every pane says so, and keeps saying it.
+                Ok(reply) => {
+                    self.note_action_result("tab.broadcast", &reply);
                     self.refresh_layout();
                 }
                 Err(e) => self.fail("tab.broadcast", &e.code, &e.message),

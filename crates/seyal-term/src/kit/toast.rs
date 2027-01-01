@@ -18,6 +18,7 @@ pub(in crate::app) enum ToastKind {
     Failed,
     /// Information: Dismiss, and Details when there is detail.
     Info,
+    Release,
     /// A failure: like information, with the alert tile.
     Problem,
 }
@@ -91,7 +92,12 @@ pub(in crate::app) fn toast_layout(
         let lines = if spec.body.is_empty() {
             Vec::new()
         } else {
-            wrap_lines(spec.body, text_w, 12.0, 4)
+            let lines = if spec.kind == ToastKind::Release {
+                ((workspace[3] - 100.0) / 17.0).clamp(1.0, 16.0) as usize
+            } else {
+                4
+            };
+            wrap_lines(spec.body, text_w, 12.0, lines)
         };
         let height =
             TOAST_PAD + 18.0 + lines.len() as f32 * 17.0 + TOAST_GAP + BUTTON_HEIGHT + TOAST_PAD;
@@ -174,7 +180,7 @@ pub(in crate::app) fn toast(
         ToastKind::Attention => (process, None),
         ToastKind::Finished => (process, None),
         ToastKind::Failed => (process, Some(Status::Failed)),
-        ToastKind::Info => (TileKind::Notice, None),
+        ToastKind::Info | ToastKind::Release => (TileKind::Notice, None),
         ToastKind::Problem => (TileKind::Problem, None),
     };
     glyph_tile(

@@ -49,6 +49,10 @@ You can also [click links in the output](/terminal/workflows/#follow-links-in-te
 
 Press **Cmd+Option+I**, or choose **Type in All Panes**, to send your typing to every pane in the tab. Each pane shows a **BROADCAST** badge while this is on. Run the command again to stop. **Not in release 1.0.0**. Linux also has **Ctrl+Alt+Shift+I**.
 
+**Not in release 1.0.0**. The first time you turn on **Type in All Panes**, Seyal asks you to confirm. If you cancel, it asks next time. Once you accept, Seyal remembers your choice. It asks each time you enable typing into protected panes.
+
+The CLI uses the same rule. Run `seyal --ctl tab.broadcast '{"on":true}'`. If the response has `needs_confirm: true`, check its target tab and any protected panes before repeating the returned parameters with `"confirm":true`. Agents cannot answer this question.
+
 A paste still goes only to the focused pane. To paste the same text into the panes you are broadcasting to, choose **Send Text to All Panes**. To choose the panes yourself, use **Select Several Panes**. Seyal asks first when your typing would reach a [protected pane](/terminal/connecting-machines/#environment-labels-and-protected-targets).
 
 ## Add a file path or an image

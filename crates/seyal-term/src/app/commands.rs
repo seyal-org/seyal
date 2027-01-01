@@ -16,6 +16,10 @@ impl App {
             self.create_tab(params);
             return;
         }
+        if name == "keys.mode" && params["mode"] == "pane" {
+            self.arrange_panes();
+            return;
+        }
         if name == update::ACTION {
             self.start_update_check();
             return;

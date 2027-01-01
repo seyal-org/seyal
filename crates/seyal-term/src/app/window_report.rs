@@ -108,7 +108,9 @@ pub(super) fn agent_announcement(event: &serde_json::Value) -> String {
 }
 
 #[cfg(feature = "embedded")]
-pub(super) fn registration_status(outcomes: &[(String, seyal_core::integrations::Outcome)]) -> (bool, String) {
+pub(super) fn registration_status(
+    outcomes: &[(String, seyal_core::integrations::Outcome)],
+) -> (bool, String) {
     use seyal_core::integrations::Outcome;
 
     let mut failures = Vec::new();
@@ -158,4 +160,3 @@ pub(super) fn restore_poll(rt: &Backend) -> Option<Value> {
         json!({"sessions": sessions, "summary": summary, "records": records, "card_enabled": card_enabled}),
     )
 }
-

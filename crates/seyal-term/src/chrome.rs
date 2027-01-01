@@ -324,26 +324,15 @@ impl PaneControl {
         }
     }
 
-    pub(crate) fn shortcut(self) -> String {
-        if cfg!(target_os = "macos") {
-            match self {
-                Self::SplitRight => "⌘D",
-                Self::SplitDown => "⇧⌘D",
-                Self::Zoom => "⌘Z",
-                Self::Close => "⌘W",
-                Self::PopOut => "⌘⌥O",
-            }
-        } else {
-            match self {
-                Self::SplitRight => "Ctrl+Shift+D",
-                Self::SplitDown => "Ctrl+Shift+E",
-                // Ctrl+Shift+Z reopens a closed pane, so zoom is the header double-click.
-                Self::Zoom => "double-click header",
-                Self::Close => "Ctrl+Shift+W",
-                Self::PopOut => "Ctrl+Alt+O",
-            }
+    pub(crate) fn command(self) -> super::keys::Command {
+        use super::keys::Command;
+        match self {
+            Self::SplitRight => Command::SplitRight,
+            Self::SplitDown => Command::SplitDown,
+            Self::Zoom => Command::ZoomPane,
+            Self::Close => Command::ClosePane,
+            Self::PopOut => Command::PopOutPane,
         }
-        .to_owned()
     }
 
     fn icon(self, zoomed: bool) -> Icon {
