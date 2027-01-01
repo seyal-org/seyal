@@ -14,6 +14,7 @@ const OWN_COMMANDS: &[&str] = &[
     "tab.rename",
     "pane.title",
     "remote.open_session",
+    "keys.bind",
 ];
 
 /// Whether Tab on `row` may try to open its choices: a plain Core action, not a jump, a "more
@@ -21,6 +22,8 @@ const OWN_COMMANDS: &[&str] = &[
 fn can_probe(row: &Value) -> bool {
     let name = row["name"].as_str().unwrap_or("");
     row["available"] != false
+        && row["palette_destination"].is_null()
+        && row["recording_session"].is_null()
         && row["more"] != true
         && !row["tab"].is_object()
         && !row["run"].is_object()
@@ -28,7 +31,85 @@ fn can_probe(row: &Value) -> bool {
         && !OWN_COMMANDS.contains(&name)
 }
 
+/// Read choices from the same service as the action. For Save Layout, read the revision first
+/// so a save after another writer's model change cannot replace a layout under a stale name.
+pub(super) fn fetch_choices(
+    worker: &mut super::dispatch::ServiceWorker,
+    ask: &str,
+    source_folder: Option<&str>,
+    known_layout: bool,
+    out: &mut Value,
+) {
+    if ask == "layout.template.save" {
+        out["layout_revision"] = worker
+            .call("layout.get", json!({}))
+            .map_or(Value::Null, |layout| layout["revision"].clone());
+    }
+    if known_layout || ask == "layout.template.save" {
+        out["layouts"] = worker
+            .call("layout.template.list", json!({}))
+            .unwrap_or(Value::Null);
+    }
+    for (command, lookup, key) in [
+        ("theme.apply", "theme.list", "themes"),
+        ("buffer.paste", "buffer.list", "buffers"),
+    ] {
+        if ask == command {
+            out[key] = worker.call(lookup, json!({})).unwrap_or(Value::Null);
+        }
+    }
+    if ask == "settings.set" {
+        out["settings"] = worker
+            .call("settings.list", json!({"presentation":true, "limit":400}))
+            .unwrap_or(Value::Null);
+    }
+    if ask == "diff.view"
+        && let Some(path) = source_folder
+        && let Ok(changes) = worker.call("changes.get", json!({"path": path}))
+    {
+        out["changes"] = changes;
+        out["changes_folder"] = json!(path);
+    }
+    if ask == "checkpoint.restore"
+        && let Some(path) = source_folder
+        && let Ok(rows) = worker.call("checkpoint.list", json!({"path": path}))
+    {
+        out["checkpoint_folder"] = json!(path);
+        out["checkpoints"] = rows;
+    }
+}
+
 impl App {
+    /// The selected path is on the window's machine. Read it before sending the ordinary typed
+    /// theme import to Core (which may be on a different machine).
+    pub(super) fn import_palette_theme(&mut self, params: Value) {
+        let name = "theme.import";
+        self.set_overlay(Overlay::None);
+        let Some(proxy) = self.proxy.clone() else {
+            // Scripted captures and tests have no window event loop to post a reply to.
+            let themes = self.rt.call("theme.list", json!({})).unwrap_or(Value::Null);
+            match super::form_build::catalogue::theme_file(params, &themes) {
+                Ok(params) => self.action(name, params),
+                Err(message) => self.failed("Couldn’t import theme", message),
+            }
+            return;
+        };
+        if !self.action_queue(name, &params).is_some_and(|queue| {
+            queue.submit(move |worker| {
+                let themes = worker.call("theme.list", json!({})).unwrap_or(Value::Null);
+                let reply = match super::form_build::catalogue::theme_file(params, &themes) {
+                    Ok(params) => worker.call(name, params).unwrap_or_else(
+                        |err| json!({"error":{"code":err.code,"message":err.message}}),
+                    ),
+                    Err(message) => json!({"error":{"code":"file","message": message}}),
+                };
+                let _ = proxy.send_event(UserEvent::ActionComplete(name.to_owned(), reply));
+            })
+        }) {
+            self.failed("Couldn’t import theme", "The window is busy. Try again.");
+        }
+    }
+
     /// Tab in the command list: a command that is one choice opens its choices, as Enter does.
     /// On any other row Tab does nothing.
     pub(super) fn palette_tab(&mut self) {
@@ -52,6 +133,7 @@ impl App {
     pub(super) fn enter_pick(&mut self, chosen: pick::Pick) {
         self.clear_overlay_query();
         self.preedit.clear();
+        self.query = chosen.initial_query().to_owned();
         self.pick = Some(chosen);
         self.show_pick_rows();
     }
@@ -81,9 +163,29 @@ impl App {
 
     /// Runs the choice shown in row `index`; a choice that cannot be picked does nothing.
     pub(super) fn pick_choose(&mut self, index: usize) {
+        if self
+            .filtered
+            .get(index)
+            .is_some_and(|row| row["settings_window"] == true)
+        {
+            let query = self.query.clone();
+            self.pick = None;
+            return self.open_settings(Some(&query));
+        }
         if let Some(closed) = self.pick.as_ref().and_then(|pick| pick.closed.clone()) {
             if let Some(row) = self.filtered.get(index).cloned() {
                 self.activate_recently_closed(&closed, &row);
+            }
+            return;
+        }
+        if let Some(pick) = self.pick.as_ref().filter(|pick| pick.saves_layout()) {
+            if let Some(form) = self
+                .filtered
+                .get(index)
+                .and_then(|row| pick.save_layout(row))
+            {
+                self.pick = None;
+                self.run_form(form);
             }
             return;
         }
@@ -100,6 +202,36 @@ impl App {
         let Some(form) = self.pick.as_ref().and_then(|p| p.choose(option as usize)) else {
             return;
         };
+        if form.action == "settings.set"
+            && let Some(values) = self.pick.as_ref().and_then(|pick| {
+                pick.setting_values(
+                    option as usize,
+                    pick::Saved {
+                        query: self.query.clone(),
+                        query_edit: self.query_edit.clone(),
+                        rows: self.filtered.clone(),
+                        selected: self.selected,
+                    },
+                )
+            })
+        {
+            return self.enter_pick(values);
+        }
+        if form.action == "agent.snooze"
+            && let Some(duration) = self.pick.as_ref().and_then(|pick| {
+                pick.quiet_duration(
+                    &form,
+                    pick::Saved {
+                        query: self.query.clone(),
+                        query_edit: self.query_edit.clone(),
+                        rows: self.filtered.clone(),
+                        selected: self.selected,
+                    },
+                )
+            })
+        {
+            return self.enter_pick(duration);
+        }
         self.pick = None;
         self.run_form(form);
     }
@@ -154,6 +286,18 @@ impl App {
             return;
         }
         if self.is_actions_key(key) {
+            if let Some(pick) = self.pick.as_ref().filter(|pick| pick.saves_layout()) {
+                let saved = pick::Saved {
+                    query: self.query.clone(),
+                    query_edit: self.query_edit.clone(),
+                    rows: self.filtered.clone(),
+                    selected: self.selected,
+                };
+                if let Some(replace) = pick.replace_layout(saved) {
+                    self.enter_pick(replace);
+                }
+                return;
+            }
             self.open_row_actions();
             self.force_dirty = true;
             return;

@@ -20,6 +20,12 @@ pub(super) struct Choice {
     pub badge: Option<String>,
     /// Cannot be picked; the reason is in `detail`.
     pub disabled: bool,
+    /// Parameter value for a labeled choice whose wire type is not a string.
+    pub parameter: Option<Value>,
+    /// Quiet until a wall-clock instant; send the remaining duration when chosen.
+    pub until: Option<std::time::SystemTime>,
+    /// An optional swatch shown beside the choice's name.
+    pub swatch: Option<super::gpu::UiColor>,
 }
 
 impl Choice {
@@ -30,7 +36,27 @@ impl Choice {
             detail: None,
             badge: None,
             disabled: false,
+            parameter: None,
+            until: None,
+            swatch: None,
         }
+    }
+
+    pub(super) fn available(&self) -> bool {
+        !self.disabled
+            && self
+                .until
+                .is_none_or(|until| until > std::time::SystemTime::now())
+    }
+
+    fn parameter(&self) -> Value {
+        if let Some(until) = self.until {
+            let left = until
+                .duration_since(std::time::SystemTime::now())
+                .unwrap_or_default();
+            return json!(left.as_millis().clamp(1, u128::from(u64::MAX)) as u64);
+        }
+        self.parameter.clone().unwrap_or_else(|| json!(self.value))
     }
 }
 
@@ -236,7 +262,7 @@ impl Field {
     pub(super) fn picked(&self) -> Option<&Choice> {
         self.options()
             .get(self.index)
-            .filter(|c| !c.disabled && !self.unset)
+            .filter(|c| c.available() && !self.unset)
     }
 }
 
@@ -1136,7 +1162,7 @@ impl Form {
         for field in &self.fields {
             let value = match &field.control {
                 Control::Toggle => Some(json!(field.on)),
-                Control::Choice(_) | Control::Pick(_) => field.picked().map(|c| json!(c.value)),
+                Control::Choice(_) | Control::Pick(_) => field.picked().map(Choice::parameter),
                 Control::Number { integer, .. } => field
                     .text
                     .trim()

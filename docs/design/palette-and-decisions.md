@@ -25,6 +25,7 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Close Pane | Panes | — | ⌘W / Ctrl+Shift+W | `pane.close` |
 | Close Other Panes | Panes | — | — | `pane.close_others` |
 | Recently Closed | Panes | recover, undo close, restore, bring back, history | — | `closed.list` |
+| Reopen Closed Pane | Panes | recover, undo close, restore pane, bring back | — | `pane.reopen` |
 | Reopen Last Closed | Panes | recover, undo close, restore pane, bring back | ⇧⌘T / Ctrl+Shift+Z | `closed.reopen_last` |
 | Undo | Workspaces | — | — | `edit.undo` |
 | Redo | Workspaces | — | — | `edit.redo` |
@@ -47,7 +48,8 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | New Workspace | Workspaces | — | ⇧⌘N / Ctrl+Shift+N | `workspace.create` |
 | Close Workspace | Workspaces | — | — | `workspace.close` |
 | Rename Workspace… | Workspaces | name workspace, retitle | — | `workspace.rename` |
-| Workspace Settings… | Workspaces | — | — | `workspace.defaults` |
+| Workspace Settings… | Workspaces | workspace colour, workspace color, colour, color | — | `workspace.defaults` |
+| Workspace Colour… | Workspaces | workspace colour, workspace color, colour, color | — | `workspace.defaults#Workspace Colour…` |
 | Layout: Main and Stack | Layout | — | — | `layout.master_stack` |
 | Layout: Columns | Layout | — | — | `layout.columns` |
 | Save Layout… | Layout | — | — | `layout.template.save` |
@@ -75,6 +77,227 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Reload Configuration File | Settings | — | — | `config.reload` |
 | Check for Updates | Help | — | — | `update.check` |
 | Help | Help | — | — | `help` |
+
+## Palette verdicts
+
+This table covers the shipped action catalogue and its variants. **Make easy** retains a command
+and identifies it for the interaction or form work. **Settings or menu**, **Merge or cut**, and
+the moved **Agent-only** rows answer with their destination for one release. Automation
+entries with no migration row remain available by their registered names. Unlisted actions
+and plugin commands are outside this inventory. Settings and Keyboard Shortcuts are local
+window entries. Tabs, agents and appearance presets are generated from the current window.
+
+| Command | Verdict | Palette | Destination | Id |
+| --- | --- | --- | --- | --- |
+| Split Pane | Keep | Default | — | `pane.split` |
+| Split Pane Down | Keep | Default | — | `pane.split#Split Pane Down` |
+| Split Pane Automatically | Merge or cut | Search notice | Split Pane | `pane.split_auto` |
+| Close Pane | Keep | Default | — | `pane.close` |
+| Close Other Panes | Keep | Default | — | `pane.close_others` |
+| End Pane's Process | Make easy | Search | — | `pane.terminate` |
+| Configure Pane Recovery | Keep | Search | — | `resume.recovery` |
+| Recently Closed | Keep | Default | — | `closed.list` |
+| Reopen Last Closed | Keep | Default | — | `closed.reopen_last` |
+| Undo | Keep | Default | — | `edit.undo` |
+| Redo | Keep | Default | — | `edit.redo` |
+| Reopen Closed Pane | Keep | Default | — | `pane.reopen` |
+| Zoom Pane | Keep | Default | — | `pane.zoom_toggle` |
+| Pop Out Pane | Keep | Default | — | `pane.float_toggle` |
+| Pop Out Pane (Set) | Agent-only | Hidden | — | `pane.float` |
+| Dock Floating Pane | Agent-only | Hidden | — | `pane.dock` |
+| Move or Resize Floating Pane | Agent-only | Hidden | — | `pane.float_rect` |
+| Zoom Pane (Set) | Merge or cut | Search notice | Zoom Pane | `pane.zoom` |
+| Balance Panes | Keep | Default | — | `pane.balance` |
+| Rotate Split | Keep | Default | — | `pane.rotate_split` |
+| Swap Panes | Merge or cut | Search notice | dragging a pane to the centre of another pane | `pane.swap` |
+| Move Pane to Tab… | Make easy | Search | — | `pane.move` |
+| Move Pane to New Tab | Keep | Default | — | `pane.break_out` |
+| Reorder Pane | Make easy | Search | — | `pane.reorder` |
+| Resize Pane… | Make easy | Search | — | `pane.resize` |
+| Resize Pane to Percentage… | Make easy | Search | — | `pane.resize_percent` |
+| Resize Pane by Columns/Rows | Agent-only | Hidden | — | `pane.resize_cells` |
+| Resize Pane Edge | Agent-only | Hidden | — | `pane.resize_edge` |
+| Nudge Divider | Agent-only | Hidden | — | `pane.nudge` |
+| Rename Pane… | Keep | Default | — | `pane.title` |
+| View Pane Objective | Keep | Search | — | `pane.objective.get` |
+| Set Pane Objective… | Keep | Default | — | `pane.objective.set` |
+| Clear Pane Objective | Keep | Search | — | `pane.objective.clear` |
+| Change Pane Icon… | Settings or menu | Search notice | the CLI or MCP | `pane.icon` |
+| Focus Pane Left/Right/Up/Down | Keep | Search | — | `pane.focus_directional` |
+| Next Pane | Keep | Default | — | `pane.cycle` |
+| Last Pane | Keep | Default | — | `pane.focus_previous` |
+| Focus Pane | Agent-only | Hidden | — | `pane.focus` |
+| Reveal Pane | Agent-only | Hidden | — | `pane.reveal` |
+| Select Several Panes | Make easy | Search | — | `pane.multifocus` |
+| Send Text to All Panes… | Merge or cut | Search notice | Type in All Panes | `pane.broadcast_text` |
+| New Pane | Agent-only | Hidden | — | `pane.new` |
+| Start Fresh Shell in Pane | Make easy | Search | — | `pane.restore` |
+| Detach Pane | Keep | Search | — | `pane.detach` |
+| Attach Session to Pane | Keep | Search | — | `pane.attach` |
+| Re-tile Pane | Agent-only | Hidden | — | `pane.retile` |
+| Show Pane History | Keep | Search | — | `pane.timeline` |
+| Clear Pane History | Agent-only | Search notice | the CLI or MCP | `pane.timeline_clear` |
+| Preselect Next Split Direction | Agent-only | Hidden | — | `pane.split_preselect` |
+| New Tab | Keep | Default | — | `tab.create` |
+| Close Tab | Keep | Default | — | `tab.close` |
+| Close Other Tabs | Keep | Default | — | `tab.close_others` |
+| Rename Tab… | Keep | Default | — | `tab.rename` |
+| Next Tab / Previous Tab | Keep | Default | — | `tab.navigate` |
+| Last Tab | Keep | Default | — | `tab.history` |
+| Go to Tab | Agent-only | Hidden | — | `tab.activate` |
+| Go to Tab by Number | Agent-only | Hidden | — | `tab.select` |
+| Move Tab… | Make easy | Search | — | `tab.reorder` |
+| Move Tab to Workspace… | Make easy | Search | — | `tab.move` |
+| Type in All Panes | Keep | Default | — | `tab.broadcast` |
+| Keep Panes Balanced | Settings or menu | Search notice | the CLI or MCP for automatic balancing | `tab.autobalance` |
+| Set Pane Spacing for Tab… | Settings or menu | Search notice | Settings › Interface › Panes for the default, or the CLI for this tab | `tab.set_gap` |
+| New Workspace | Keep | Default | — | `workspace.create` |
+| Close Workspace | Keep | Default | — | `workspace.close` |
+| Rename Workspace… | Keep | Default | — | `workspace.rename` |
+| Workspace Settings… | Make easy | Default | — | `workspace.defaults` |
+| Workspace Colour… | Make easy | Default | — | `workspace.defaults#Workspace Colour…` |
+| Go to Workspace | Agent-only | Hidden | — | `workspace.activate` |
+| Go to Workspace by Number | Agent-only | Hidden | — | `workspace.activate_slot` |
+| Assign Workspace Number… | Settings or menu | Search notice | the CLI or MCP | `workspace.slot` |
+| Collapse Workspace | Agent-only | Hidden | — | `workspace.collapse` |
+| Layout: Main and Stack | Keep | Default | — | `layout.master_stack` |
+| Layout: Columns | Keep | Default | — | `layout.columns` |
+| Cycle Column Width | Keep | Search | — | `layout.columns.cycle` |
+| Scroll Columns | Agent-only | Hidden | — | `layout.columns.scroll` |
+| Choose Split Style… | Settings or menu | Search notice | Settings › Workspaces › Splits | `layout.scheme.set` |
+| Save Layout… | Make easy | Default | — | `layout.template.save` |
+| Open Saved Layout… | Make easy | Default | — | `layout.template.load` |
+| Delete Saved Layout… | Settings or menu | Search notice | Open Saved Layout › Actions › Delete Layout | `layout.template.delete` |
+| Next Saved Layout | Keep | Search | — | `layout.template.cycle` |
+| Find in Terminal | Keep | Default | — | `session.find` |
+| Clear Terminal | Keep | Default | — | `session.clear` |
+| Reset Terminal | Keep | Default | — | `session.reset` |
+| Scroll | Agent-only | Hidden | — | `session.scroll` |
+| Previous / Next Prompt | Keep | Default | — | `session.prompt_jump` |
+| Insert File Path… | Make easy | Default | — | `session.insert_path` |
+| Paste | Agent-only | Hidden | — | `session.paste` |
+| Paste Image | Keep | Search | — | `session.paste_image` |
+| Rename Session… | Agent-only | Search notice | the Rename Pane command, or use this action from CLI or MCP | `session.rename` |
+| End Session | Agent-only | Hidden | — | `session.close` |
+| Search All Panes… | Keep | Default | — | `session.search` |
+| Select Text with Keyboard | Keep | Default | — | `copymode.enter` |
+| Paste Saved Text… | Make easy | Search | — | `buffer.paste` |
+| Larger / Smaller Text | Keep | Default | — | `font.adjust` |
+| Clear Command History… | Settings or menu | Search notice | Settings › Privacy › Your data | `history.clear` |
+| New Agent Task… | Make easy | Default | — | `agent.start` |
+| Stop Agent | Keep | Default | — | `agent.close` |
+| Go to Agent | Agent-only | Hidden | — | `agent.focus` |
+| Hand Off Work… | Make easy | Search | — | `agent.handover` |
+| Preview Hand-off | Agent-only | Hidden | — | `agent.handover.preview` |
+| Interrupt Agent | Keep | Default | — | `agent.interrupt` |
+| Rename Agent… | Make easy | Search | — | `agent.rename` |
+| Snooze Agent Alerts… | Make easy | Search | — | `agent.snooze` |
+| Go to Agent That Needs You | Keep | Default | — | `attention.jump` |
+| Answer Request… | Agent-only | Search notice | the request card | `request.answer` |
+| Connect Agent Status… | Merge or cut | Search notice | Settings › Agents › Agent status | `hooks.install` |
+| Disconnect Agent Status… | Merge or cut | Search notice | Settings › Agents › Agent status | `hooks.uninstall` |
+| Show / Hide Panel | Keep | Default | — | `panel.toggle` |
+| Open Diff in Pane | Make easy | Search | — | `diff.view` |
+| Show Changes | Settings or menu | Search notice | the agent’s Show Changes menu | `changes.get` |
+| Connections | Keep | Default | — | `connections.show` |
+| Manage Connections | Keep | Default | — | `connections.show#Manage Connections` |
+| Open Session | Keep | Search | — | `remote.open_session` |
+| Check Host | Agent-only | Hidden | — | `host.check` |
+| Rename Group… | Keep | Search | — | `host.rename_group` |
+| Palette Scope Words | Agent-only | Hidden | — | `palette.scopes` |
+| Add Remote Host… | Settings or menu | Search notice | Connections › New Host | `host.add` |
+| Read an SSH Address | Agent-only | Hidden | — | `host.read_address` |
+| List Typed Hosts | Agent-only | Hidden | — | `host.typed_list` |
+| Forget Typed Host | Agent-only | Hidden | — | `host.typed_remove` |
+| Connect to an Address… | Agent-only | Hidden | — | `remote.open_typed` |
+| Reconnect | Agent-only | Hidden | — | `remote.reopen_session` |
+| Copy Known Hosts Path | Agent-only | Hidden | — | `host.known_hosts_path` |
+| Upload to Host… | Agent-only | Hidden | — | `host.copy_to` |
+| Download from Host… | Agent-only | Hidden | — | `host.copy_from` |
+| Cancel Transfer | Agent-only | Hidden | — | `host.copy_cancel` |
+| Connect to Host… | Settings or menu | Search notice | a host’s menu in Connections | `host.connect` |
+| Disconnect Host | Settings or menu | Search notice | a host’s menu in Connections | `host.disconnect` |
+| Edit Host… | Settings or menu | Search notice | a host’s menu in Connections | `host.edit` |
+| Environment Labels | Agent-only | Hidden | — | `connections.environments` |
+| Remove Host… | Settings or menu | Search notice | a host’s menu in Connections | `host.remove` |
+| Forward a Port… | Settings or menu | Search notice | a host’s Forwards in Connections | `forward.open` |
+| Stop Port Forward | Merge or cut | Search notice | Connections › Forwards | `forward.close` |
+| Change Setting… | Make easy | Search | — | `settings.set` |
+| Reset Settings… | Make easy | Default | — | `settings.reset` |
+| All Settings | Agent-only | Hidden | — | `settings.list` |
+| Show Setting | Agent-only | Hidden | — | `settings.get` |
+| Keep Mac Awake | Keep | Default | — | `power.keep_awake` |
+| Show Feature Packs | Agent-only | Hidden | — | `packs.list` |
+| Show Device Policy | Agent-only | Hidden | — | `policy.status` |
+| Show Keep Mac Awake | Agent-only | Hidden | — | `power.status` |
+| Choose Terminal Theme… | Keep | Default | — | `theme.apply` |
+| Import Terminal Theme… | Make easy | Default | — | `theme.import` |
+| Preview Terminal Theme… | Merge or cut | Search notice | Choose Terminal Theme | `theme.preview` |
+| Undo Theme Preview | Merge or cut | Search notice | Choose Terminal Theme | `theme.revert` |
+| Change Keyboard Shortcut… | Make easy | Default | — | `keys.bind` |
+| Remove Keyboard Shortcut… | Settings or menu | Search notice | Settings › Shortcuts › Bindings | `keys.unbind` |
+| Reset Keyboard Shortcuts | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.reset` |
+| Keyboard Shortcut Style… | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.preset` |
+| Reload Configuration File | Keep | Default | — | `config.reload` |
+| Create Configuration File | Agent-only | Search notice | the CLI or MCP | `config.init` |
+| Show Configuration File Location | Agent-only | Search notice | Settings › General › Configuration file | `config.path` |
+| Check Configuration File | Agent-only | Search notice | Settings › General › Configuration file | `config.check` |
+| Export My Data… | Settings or menu | Search notice | Settings › Privacy › Your data | `privacy.export` |
+| Delete Stored Data… | Settings or menu | Search notice | Settings › Privacy › Your data | `privacy.delete` |
+| Create Diagnostics Report… | Settings or menu | Search notice | the CLI or MCP | `diagnostics.bundle` |
+| Check for Updates | Keep | Default | — | `update.check` |
+| Quit Seyal and End All Shells | Settings or menu | Search notice | Quit › Stop everything | `core.stop` |
+| Shut Down Background Service | Agent-only | Hidden | — | `core.shutdown` |
+| Help | Keep | Default | — | `help` |
+| Save Checkpoint of Files | Agent-only | Search notice | the CLI or MCP | `checkpoint.create` |
+| Restore Checkpoint… | Make easy | Search | — | `checkpoint.restore` |
+| New Worktree… | Agent-only | Search notice | New Agent Task or the CLI | `worktree.create` |
+| Remove Worktree… | Make easy | Search | — | `worktree.remove` |
+| Open Agent Browser… | Agent-only | Search notice | the CLI or MCP | `browser.open` |
+| Record Pane | Make easy | Search | — | `capture.start` |
+| Stop Recording Pane | Merge or cut | Search notice | Record Pane | `capture.stop` |
+| Allowed Folders | Agent-only | Hidden | — | `files.roots` |
+| Report Handover Result | Agent-only | Hidden | — | `agent.result` |
+| Screen Image | Agent-only | Hidden | — | `screen.image` |
+| Resume Agent | Agent-only | Hidden | — | `resume.agent` |
+| Transfer Large Data | Agent-only | Search notice | the CLI or MCP | `bulk.transfer` |
+| Orchestration Guide | Agent-only | Hidden | — | `agent.guide` |
+| Give a Task to an Agent | Agent-only | Hidden | — | `agent.task` |
+| Wait for Tasks | Agent-only | Hidden | — | `agent.await` |
+| Read a Reply | Agent-only | Hidden | — | `agent.reply` |
+| Read a Run Reply | Agent-only | Hidden | — | `run.reply` |
+| Cancel a Task | Agent-only | Hidden | — | `agent.task_cancel` |
+| List Handovers | Agent-only | Hidden | — | `agent.handovers` |
+| Show Delegation | Agent-only | Hidden | — | `agent.delegation` |
+| List Child Agents | Agent-only | Hidden | — | `agent.children` |
+| Agent Inbox | Agent-only | Hidden | — | `agent.inbox` |
+| Agent Rollup | Agent-only | Hidden | — | `agent.rollup` |
+| Agent Manifest | Agent-only | Hidden | — | `agent.manifest` |
+| Agent Presets | Agent-only | Hidden | — | `agent.presets` |
+| Set Dispatch Policy… | Agent-only | Search notice | Settings › Agents › Queued tasks | `dispatch.policy` |
+| Install Bridge… | Agent-only | Search notice | the CLI or MCP | `bridge.install` |
+| Import Hosts from SSH Config | Agent-only | Hidden | — | `host.import_ssh_config` |
+| Export Hosts as SSH Config | Agent-only | Hidden | — | `host.export_ssh_config` |
+| Kubernetes Contexts | Agent-only | Hidden | — | `kube.contexts` |
+| Open Pane on Kubernetes Context… | Agent-only | Hidden | — | `kube.open_pane` |
+| Pane's Kubernetes Context | Agent-only | Hidden | — | `kube.pane_context` |
+| Save Forward Rule… | Agent-only | Hidden | — | `forward.rule_add` |
+| Edit Forward Rule… | Agent-only | Hidden | — | `forward.rule_edit` |
+| Remove Forward Rule… | Agent-only | Hidden | — | `forward.rule_remove` |
+| Forward Rules | Agent-only | Hidden | — | `forward.rule_list` |
+| Show Remote Activity | Keep | Search | — | `activity.remote_list` |
+| Export Remote Activity | Agent-only | Hidden | — | `activity.remote_export` |
+| SSH Keys… | Agent-only | Hidden | — | `sshkey.list` |
+| Copy Public Key | Agent-only | Hidden | — | `sshkey.public_key` |
+| Create SSH Key… | Agent-only | Hidden | — | `sshkey.generate` |
+| Add SSH Key to Agent | Agent-only | Hidden | — | `sshkey.add_to_agent` |
+| Install SSH Key on Host | Agent-only | Hidden | — | `host.install_key` |
+| List Pods… | Agent-only | Hidden | — | `kube.pods` |
+| Shell in Pod… | Agent-only | Hidden | — | `kube.exec_pane` |
+| Pod Logs… | Agent-only | Hidden | — | `kube.logs_pane` |
+| Forward Pod Port… | Agent-only | Hidden | — | `kube.port_forward` |
+| Mark Review Comments Fixed | Agent-only | Hidden | — | `review.fixed` |
+| Undo a Change | Agent-only | Hidden | — | `changes.revert_hunk` |
 
 ## Decision surfaces
 

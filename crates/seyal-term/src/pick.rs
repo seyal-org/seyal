@@ -36,6 +36,9 @@ pub(super) struct Pick {
     /// The pick the menu was opened from; Esc returns to it.
     pub previous: Option<Box<Pick>>,
     pub closed: Option<recently_closed::RecentlyClosed>,
+    layout_save: Option<layout_save::SaveLayout>,
+    duration: Option<super::form::Field>,
+    settings: Vec<Form>,
 }
 
 /// Whether `form` is one choice and nothing else: its only field is a required pick or choice.
@@ -71,6 +74,9 @@ impl Pick {
             menu: None,
             previous: None,
             closed: None,
+            layout_save: None,
+            duration: None,
+            settings: Vec::new(),
         })
     }
 
@@ -96,6 +102,9 @@ impl Pick {
             menu: None,
             previous: None,
             closed: Some(list),
+            layout_save: None,
+            duration: None,
+            settings: Vec::new(),
         }
     }
 
@@ -106,6 +115,61 @@ impl Pick {
         chosen.menu = Some(menu);
         chosen.previous = previous.map(Box::new);
         Some(chosen)
+    }
+
+    /// Quiet Alerts starts with the agent list when there is no focused agent. The next list
+    /// receives the selected agent as its preset.
+    pub(super) fn for_quiet_alerts(mut form: Form, can_back: bool, saved: Saved) -> Option<Self> {
+        if form.action != "agent.snooze" || form.fields.len() != 2 {
+            return None;
+        }
+        let at = form.fields.iter().position(|field| field.key == "for_ms")?;
+        let duration = form.fields.remove(at);
+        let mut pick = Self::new(form, can_back, saved)?;
+        pick.duration = Some(duration);
+        Some(pick)
+    }
+
+    pub(super) fn quiet_duration(&self, form: &Form, saved: Saved) -> Option<Self> {
+        let duration = self.duration.clone()?;
+        let agent = form.fields.first()?.picked()?;
+        let mut form = form.clone();
+        form.preset.insert("agent".to_owned(), json!(agent.value));
+        form.title = format!("Quiet Alerts from {}", agent.label);
+        form.fields = vec![duration];
+        let mut pick = Self::new(form, true, saved)?;
+        pick.previous = Some(Box::new(self.clone()));
+        Some(pick)
+    }
+
+    pub(super) fn for_settings(
+        options: Vec<(Choice, Form)>,
+        can_back: bool,
+        saved: Saved,
+    ) -> Option<Self> {
+        let (options, settings): (Vec<_>, Vec<_>) = options.into_iter().unzip();
+        let mut field = super::form::Field::new("key", "Setting", Control::Pick(options));
+        field.unset = true;
+        let form = Form::new(
+            "settings.set",
+            "Change Setting",
+            "Choose Setting",
+            vec![field],
+        );
+        let mut pick = Self::new(form, can_back, saved)?;
+        pick.settings = settings;
+        Some(pick)
+    }
+
+    fn finds_settings(&self) -> bool {
+        self.form.action == "settings.set" && self.form.fields[self.at].key == "key"
+    }
+
+    pub(super) fn setting_values(&self, option: usize, saved: Saved) -> Option<Self> {
+        let form = self.settings.get(option)?.clone();
+        let mut pick = Self::new(form, true, saved)?;
+        pick.previous = Some(Box::new(self.clone()));
+        Some(pick)
     }
 
     /// The row `row` of this list stands for, when the list chooses a thing that has a menu.
@@ -137,6 +201,9 @@ impl Pick {
 
     /// Read out with the token: "Open Saved Layout, choosing a saved layout".
     pub(super) fn announcement(&self) -> String {
+        if self.layout_save.is_some() {
+            return "Save Layout, enter a layout name".into();
+        }
         if let Some(closed) = &self.closed {
             return closed
                 .announcement()
@@ -147,7 +214,9 @@ impl Pick {
 
     /// The faint text in an empty filter.
     pub(super) fn placeholder(&self) -> String {
-        if self.closed.is_some() {
+        if self.layout_save.is_some() {
+            "Enter a layout name".into()
+        } else if self.closed.is_some() {
             "Find a closed tab or pane".into()
         } else {
             format!("Find {}\u{2026}", with_article(&self.noun()))
@@ -162,6 +231,9 @@ impl Pick {
     /// they were given. Each row carries the position of its choice (`pick`); a disabled choice
     /// is a row that is not `available`, with its detail as the reason.
     pub(super) fn rows(&self, query: &str) -> Vec<Value> {
+        if let Some(save) = &self.layout_save {
+            return vec![save.row(query)];
+        }
         if let Some(closed) = &self.closed {
             return closed.rows(query);
         }
@@ -172,19 +244,34 @@ impl Pick {
             .enumerate()
             .filter(|(_, c)| query.is_empty() || matches(c, &query))
             .map(|(i, c)| {
+                let available = c.available();
+                let reason = if !available && !c.disabled {
+                    Some("This time has passed. Open Quiet Alerts again.")
+                } else {
+                    c.detail.as_deref()
+                };
                 json!({
                     "name": c.value,
                     "title": c.label,
-                    "description": if c.disabled { "" } else { c.detail.as_deref().unwrap_or("") },
+                    "description": if available { c.detail.as_deref().unwrap_or("") } else { "" },
                     "badge": c.badge,
-                    "available": !c.disabled,
-                    "reason": c.detail,
+                    "swatch": c.swatch,
+                    "available": available,
+                    "reason": reason,
                     "pick": i,
                 })
             })
             .collect();
         if !query.is_empty() {
             rows.sort_by_key(|r| palette::title_rank(r, &query));
+        }
+        if self.finds_settings() {
+            rows.push(json!({
+                "title": "Open Settings",
+                "description": "Browse other controls and find your configuration file.",
+                "settings_window": true,
+                "available": true,
+            }));
         }
         rows
     }
@@ -228,7 +315,7 @@ impl Pick {
     /// picked (the row says why).
     pub(super) fn choose(&self, option: usize) -> Option<Form> {
         let chosen = self.choices().get(option)?;
-        if chosen.disabled {
+        if !chosen.available() {
             return None;
         }
         let mut form = self.form.clone();
@@ -236,6 +323,148 @@ impl Pick {
         field.index = option;
         field.unset = false;
         form.validate().then_some(form)
+    }
+}
+
+mod layout_save {
+    use super::*;
+
+    // Core's template names are limited to 128 UTF-8 bytes.
+    const MAX_BYTES: usize = 128;
+
+    #[derive(Clone, Debug)]
+    pub(super) struct SaveLayout {
+        names: std::collections::HashSet<String>,
+        suggested: String,
+    }
+
+    impl SaveLayout {
+        fn has(&self, name: &str) -> bool {
+            self.names.contains(name)
+        }
+
+        fn unique(&self, name: &str) -> String {
+            if !self.has(name) {
+                return name.to_owned();
+            }
+            for number in 2..=self.names.len() + 1 {
+                let suffix = format!(" {number}");
+                let end = name.floor_char_boundary(MAX_BYTES - suffix.len());
+                let candidate = format!("{}{suffix}", &name[..end]);
+                if !self.has(&candidate) {
+                    return candidate;
+                }
+            }
+            // At least one suffix is free: the unsuffixed name already occupies one entry.
+            unreachable!("one suffix exceeds the number of names");
+        }
+
+        pub(super) fn row(&self, query: &str) -> Value {
+            let name = query.trim();
+            if name.is_empty() || name.len() > MAX_BYTES {
+                return json!({
+                    "title": "Save Layout",
+                    "available": false,
+                    "reason": if name.is_empty() { "enter a layout name" } else { "shorten the layout name" },
+                    "pick": 0,
+                });
+            }
+            let saved = self.unique(name);
+            let description = if self.has(name) {
+                format!("“{name}” already exists. Use Actions to replace it.")
+            } else {
+                "Save this tab’s pane positions and sizes for reuse.".into()
+            };
+            json!({"title": format!("Save as “{saved}”"), "description": description,
+                "layout_name": saved, "available": true, "pick": 0})
+        }
+    }
+
+    impl Pick {
+        pub(in crate::app) fn for_layout_save(
+            form: Form,
+            ctx: &crate::app::form_build::Context,
+            can_back: bool,
+            saved: Saved,
+        ) -> Option<Self> {
+            let tab = form.preset.get("tab")?.as_str()?;
+            if !form.fields.iter().any(|field| field.key == "name") {
+                return None;
+            }
+            let suggested = ctx
+                .tabs
+                .iter()
+                .find(|choice| choice.value == tab)
+                .map_or("Layout", |choice| choice.label.trim());
+            let suggested = if suggested.is_empty() {
+                "Layout"
+            } else {
+                suggested
+            };
+            let suggested = suggested[..suggested.floor_char_boundary(MAX_BYTES)].to_owned();
+            Some(Self {
+                form,
+                at: 0,
+                can_back,
+                saved,
+                menu: None,
+                previous: None,
+                closed: None,
+                layout_save: Some(SaveLayout {
+                    names: ctx
+                        .layouts
+                        .iter()
+                        .map(|choice| choice.value.clone())
+                        .collect(),
+                    suggested,
+                }),
+                duration: None,
+                settings: Vec::new(),
+            })
+        }
+
+        pub(in crate::app) fn initial_query(&self) -> &str {
+            self.layout_save
+                .as_ref()
+                .map_or("", |save| save.suggested.as_str())
+        }
+
+        pub(in crate::app) fn saves_layout(&self) -> bool {
+            self.layout_save.is_some()
+        }
+
+        pub(in crate::app) fn can_replace_layout(&self, query: &str) -> bool {
+            self.layout_save
+                .as_ref()
+                .is_some_and(|save| save.has(query.trim()))
+        }
+
+        pub(in crate::app) fn save_layout(&self, row: &Value) -> Option<Form> {
+            self.layout_save.as_ref()?;
+            let mut form = self.form.clone();
+            form.fields.retain(|field| field.key != "name");
+            form.preset
+                .insert("name".into(), row["layout_name"].as_str()?.into());
+            Some(form)
+        }
+
+        /// The actions list for a name that already exists. It reuses the existing pick stack.
+        pub(in crate::app) fn replace_layout(&self, saved: Saved) -> Option<Self> {
+            let name = saved.query.trim();
+            if !self.can_replace_layout(name) {
+                return None;
+            }
+            let mut form = self.form.clone();
+            form.title = "Replace Saved Layout".into();
+            form.fields = vec![crate::app::form::Field::new(
+                "name",
+                "Saved layout",
+                Control::Pick(vec![Choice::new(name, format!("Replace “{name}”"))]),
+            )];
+            let mut pick = Self::new(form, true, saved)?;
+            pick.previous = Some(Box::new(self.clone()));
+            Some(pick)
+        }
     }
 }
 

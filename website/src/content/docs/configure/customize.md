@@ -9,6 +9,8 @@ Use the **config file** to set preferences and advanced options. The **Settings 
 
 Press **Cmd+,** on macOS or **Ctrl+,** on Linux to open **Settings…**. You can also choose it in the macOS **Seyal** menu or the command palette.
 
+**Not in release 1.0.0.** From the command palette, **Choose Terminal Theme…** lists built-in and imported themes. **Import Terminal Theme…** accepts a local theme file. Enter a theme name or use the file name. Choose another name if the theme already exists. On macOS, use **Choose…** to select the file. You can also enter the file path.
+
 Settings opens over the workspace. Use the close button or click outside the sheet to close it. **Esc** first closes an open picker or clears a search. Changes apply at once. When there is room, the footer tells you where changes are saved. Portable settings such as fonts and colours are saved in your config file when the window can write to it.
 
 Under **Interface > Tabs**, **Tab placement** offers **Sidebar**, **Rail** and **Title bar**. **Sidebar depth** is hidden when `ui.tabs` is set to `titlebar`.

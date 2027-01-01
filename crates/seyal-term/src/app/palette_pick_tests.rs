@@ -233,3 +233,184 @@ fn editing_without_changing_the_query_keeps_the_chosen_row() {
     app.pick_text("");
     assert_eq!(app.selected, 1);
 }
+
+#[test]
+fn save_layout_names_collisions_in_the_palette_and_can_save_a_copy() {
+    let mut app = with_layouts(&["review", "review 2"]);
+    app.query = "save layout".into();
+    app.refilter_now();
+    let index = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "layout.template.save")
+        .unwrap();
+    app.selected = index;
+    named(&mut app, NamedKey::Enter);
+    assert!(app.form.is_none());
+    assert!(!app.query.trim().is_empty(), "suggest a name using the tab");
+    app.query = "review".into();
+    app.show_pick_rows();
+    assert_eq!(app.filtered[0]["title"], "Save as “review 3”");
+    assert!(
+        app.filtered[0]["description"]
+            .as_str()
+            .unwrap()
+            .contains("already exists")
+    );
+    named(&mut app, NamedKey::Enter);
+    let saved = app.call("layout.template.list", json!({}));
+    assert_eq!(saved, json!(["review", "review 2", "review 3"]));
+}
+
+#[test]
+fn workspace_colour_shows_named_swatches_and_runs_the_typed_action() {
+    let mut app = with_layouts(&[]);
+    app.query = "workspace colour".into();
+    app.refilter_now();
+    let index = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "Workspace Colour…")
+        .unwrap();
+    app.selected = index;
+    named(&mut app, NamedKey::Enter);
+    assert!(app.form.is_none());
+    assert_eq!(app.filtered[0]["title"], "Blue");
+    assert!(app.filtered[0]["swatch"].is_array());
+    let color = app.filtered[0]["name"].clone();
+    named(&mut app, NamedKey::Enter);
+    app.refresh_layout();
+    let workspace = app.last_layout["model"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ws| ws["id"] == app.workspace)
+        .unwrap();
+    assert_eq!(workspace["color"], color);
+}
+
+#[test]
+fn former_settings_command_opens_its_settings_home_without_running_it() {
+    let mut app = with_layouts(&[]);
+    app.query = "set dispatch policy".into();
+    app.refilter_now();
+    let index = app
+        .filtered
+        .iter()
+        .position(|row| row["name"] == "dispatch.policy")
+        .unwrap();
+    assert_eq!(
+        app.filtered[index]["description"],
+        "Moved to Settings › Agents › Queued tasks."
+    );
+    app.run_palette_entry(index);
+    let found = app
+        .settings_sheet
+        .as_ref()
+        .unwrap()
+        .found
+        .iter()
+        .position(|row| row.title == "Set Dispatch Policy")
+        .unwrap();
+    app.settings_activate(settings_sheet::Target::Found(found));
+    let (controls, _) = app.settings_tree();
+    let control = controls
+        .into_iter()
+        .find(|hit| hit.label == "Choose Policy…")
+        .unwrap();
+    app.settings_activate(control.target);
+    app.settle_palette();
+    assert!(
+        app.filtered
+            .iter()
+            .any(|row| row["title"] == "Start tasks myself")
+    );
+}
+
+#[test]
+fn change_setting_can_choose_cursor_shape_without_leaving_the_palette() {
+    let mut app = with_layouts(&[]);
+    app.query = "change setting".into();
+    app.refilter_now();
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|row| row["name"] == "settings.set")
+        .unwrap();
+    named(&mut app, NamedKey::Enter);
+    assert!(app.form.is_none());
+    assert_eq!(app.overlay, Overlay::Palette);
+    type_text(&mut app, "cursor shape");
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|row| row["title"] == "Cursor shape")
+        .unwrap();
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(app.overlay, Overlay::Palette);
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|row| row["title"] == "Bar")
+        .unwrap();
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(
+        app.call("settings.get", json!({"key":"term.cursor_style"}))["value"],
+        "bar"
+    );
+}
+
+#[test]
+fn saving_from_a_stale_list_does_not_replace_another_writers_layout() {
+    let mut app = with_layouts(&[]);
+    app.query = "save layout".into();
+    app.refilter_now();
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "layout.template.save")
+        .unwrap();
+    named(&mut app, NamedKey::Enter);
+    app.query = "new name".into();
+    app.show_pick_rows();
+
+    let before = app.call("layout.get", json!({}))["revision"]
+        .as_u64()
+        .unwrap();
+    let tab = app.tab.clone();
+    app.call(
+        "layout.template.save",
+        json!({"name": "new name", "tab": tab}),
+    );
+    let changed = app.call("layout.get", json!({}))["revision"]
+        .as_u64()
+        .unwrap();
+    assert!(changed > before);
+    named(&mut app, NamedKey::Enter);
+    assert!(app.notices.recent().any(|notice| {
+        notice
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("conflict"))
+    }));
+    assert_eq!(app.call("layout.get", json!({}))["revision"], changed);
+}
+
+#[test]
+fn record_pane_favorite_has_status_in_the_empty_palette() {
+    let mut app = with_layouts(&[]);
+    app.call(
+        "settings.set",
+        json!({"key":"palette.favorites","value":"capture.start"}),
+    );
+    app.query.clear();
+    app.refilter_now();
+    let row = app
+        .filtered
+        .iter()
+        .find(|row| row["name"] == "capture.start")
+        .unwrap();
+    assert_eq!(row["section"], "Favorites");
+    assert_eq!(row["available"], true);
+    assert_eq!(row["description"], "Start recording this pane’s output.");
+}

@@ -139,6 +139,7 @@ pub(crate) struct Fields {
     hints: Option<serde_json::Map<String, Value>>,
     rows: Vec<RowEntry>,
     settings_home: Option<String>,
+    palette_destination: Option<String>,
 }
 
 /// A second palette row for the same action with some parameters decided ("Split Pane Down").
@@ -185,7 +186,7 @@ pub struct Presentation {
     pub preset: Option<serde_json::Map<String, Value>>,
     /// Extra rows for the same action with other values decided.
     pub variants: Vec<Variant>,
-    /// The verb on the form's primary button ("Add Host"); absent: "Run". Shipped words only.
+    /// The verb on the form's primary button ("Add Host"). Shipped words only.
     pub submit: Option<String>,
     /// What confirming does, in a sentence for the confirmation card. Shipped words only.
     pub consequence: Option<String>,
@@ -197,6 +198,8 @@ pub struct Presentation {
     /// Where the Settings window now offers this command: `section:Card title` (the section id
     /// and the heading of the card that holds it). Absent: the command has no home there.
     pub settings_home: Option<String>,
+    /// Where a former palette command lives during its transition release.
+    pub palette_destination: Option<String>,
     /// Position in the catalogue (unlisted actions sort after every listed one).
     pub order: usize,
     /// False when the action came from the generated fallback.
@@ -309,6 +312,7 @@ fn entries_of(table: &DeTable<'_>) -> Vec<(String, Fields)> {
                 v.split_once(':')
                     .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
             }),
+            palette_destination: get("palette_destination").and_then(|v| text(v, 120)),
             variants: match get("variants") {
                 Some(DeValue::Array(a)) => a
                     .iter()
@@ -322,7 +326,10 @@ fn entries_of(table: &DeTable<'_>) -> Vec<(String, Fields)> {
                                 Some(DeValue::String(s)) => s.trim().to_owned(),
                                 _ => String::new(),
                             },
-                            preset: preset_of(t.get("preset")?.get_ref())?,
+                            preset: match t.get("preset") {
+                                Some(preset) => preset_of(preset.get_ref())?,
+                                None => serde_json::Map::new(),
+                            },
                         }),
                         _ => None,
                     })
@@ -514,6 +521,12 @@ pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Pre
         hints: base.and_then(|f| f.hints.clone()),
         rows: base.map(|f| f.rows.clone()).unwrap_or_default(),
         settings_home: base.and_then(|f| f.settings_home.clone()),
+        // An explicit visibility setting continues to offer the person's own command.
+        palette_destination: if u.is_some_and(|f| f.visibility.is_some()) {
+            None
+        } else {
+            base.and_then(|f| f.palette_destination.clone())
+        },
         order,
         listed: base.is_some(),
     };
@@ -545,6 +558,7 @@ pub fn for_plugin(name: &str, description: &str) -> Presentation {
         hints: None,
         rows: Vec::new(),
         settings_home: None,
+        palette_destination: None,
         order: usize::MAX,
         listed: false,
     }
@@ -656,6 +670,9 @@ impl Presentation {
         }
         if let Some(home) = &self.settings_home {
             v["settings_home"] = json!(home);
+        }
+        if let Some(destination) = &self.palette_destination {
+            v["palette_destination"] = json!(destination);
         }
         if !self.variants.is_empty() {
             v["variants"] = json!(

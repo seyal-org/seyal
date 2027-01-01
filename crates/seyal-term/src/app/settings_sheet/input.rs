@@ -997,6 +997,10 @@ impl App {
                 self.open_reset_preview();
                 return;
             }
+            ConfigAction::DispatchPolicy => {
+                self.open_palette_for("dispatch.policy");
+                return;
+            }
             ConfigAction::CopyPath => match self.rt.call("config.path", json!({})) {
                 Ok(v) => {
                     let path = v["path"].as_str().unwrap_or("").to_owned();

@@ -52,6 +52,10 @@ pub(super) enum Recording {
 }
 use super::{App, Overlay, UiScene};
 
+pub(super) fn palette_settings(rows: &Value) -> Vec<(super::form::Choice, super::form::Form)> {
+    Model::parse(rows).palette_choices()
+}
+
 /// An interactive control of the sheet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Target {

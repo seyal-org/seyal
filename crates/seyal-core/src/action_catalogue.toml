@@ -7,6 +7,8 @@
 #   The row's own identity fills the action's parameter that refers to that kind; the menu lists its entries by rank (lowest first).
 # settings_home: "section:Card title" when the Settings window now holds this command (a client may list it
 # among settings results and open that page). Shipped words only; not a user override.
+# palette_destination: a search-only notice for the release after a command moves. Remove it and
+# switch its visibility to automation after that release. The typed action and bindings stay.
 # keywords: extra plain words and phrases that find the action (aliases); a user adds more under the same key.
 
 ["pane.split"]
@@ -25,6 +27,7 @@ title = "Split Pane Automatically"
 description = "Split along the pane's longer side."
 group = "Panes"
 visibility = "advanced"
+palette_destination = "Split Pane"
 
 ["pane.close"]
 title = "Close Pane"
@@ -89,7 +92,7 @@ visibility = "primary"
 title = "Reopen Closed Pane"
 description = "Bring back the pane you just closed."
 group = "Panes"
-visibility = "advanced"
+visibility = "primary"
 keywords = ["recover", "undo close", "restore pane", "bring back"]
 
 ["pane.zoom_toggle"]
@@ -126,7 +129,8 @@ visibility = "automation"
 title = "Zoom Pane (Set)"
 description = "Zoom or unzoom a specific pane."
 group = "Panes"
-visibility = "automation"
+visibility = "advanced"
+palette_destination = "Zoom Pane"
 
 ["pane.balance"]
 title = "Balance Panes"
@@ -145,6 +149,7 @@ title = "Swap Panes"
 description = "Exchange this pane with another."
 group = "Panes"
 visibility = "advanced"
+palette_destination = "dragging a pane to the centre of another pane"
 
 ["pane.move"]
 title = "Move Pane to Tab…"
@@ -152,6 +157,7 @@ description = "Move this pane into another tab."
 group = "Panes"
 visibility = "advanced"
 labels = { tab = "Destination tab" }
+submit = "Move Pane"
 
 ["pane.break_out"]
 title = "Move Pane to New Tab"
@@ -217,6 +223,8 @@ group = "Panes"
 visibility = "primary"
 keywords = ["context", "assignment", "task"]
 row = [{ kind = "pane", rank = 3, title = "Set Objective…", description = "Retain or replace this pane’s objective." }]
+submit = "Save Objective"
+hints = { objective = "Write a short note for this pane" }
 
 ["pane.objective.clear"]
 title = "Clear Pane Objective"
@@ -230,6 +238,7 @@ title = "Change Pane Icon…"
 description = "Choose the icon shown for this pane."
 group = "Panes"
 visibility = "advanced"
+palette_destination = "the CLI or MCP"
 
 ["pane.focus_directional"]
 title = "Focus Pane Left/Right/Up/Down"
@@ -272,6 +281,7 @@ title = "Send Text to All Panes…"
 description = "Paste the same text into every pane of the tab."
 group = "Panes"
 visibility = "advanced"
+palette_destination = "Type in All Panes"
 
 ["pane.new"]
 title = "New Pane"
@@ -314,6 +324,7 @@ title = "Clear Pane History"
 description = "Forget this pane's recorded history."
 group = "Agents"
 visibility = "advanced"
+palette_destination = "the CLI or MCP"
 
 ["pane.split_preselect"]
 title = "Preselect Next Split Direction"
@@ -385,6 +396,7 @@ title = "Move Tab to Workspace…"
 description = "Move this tab into another workspace."
 group = "Tabs"
 visibility = "advanced"
+submit = "Move Tab"
 
 ["tab.broadcast"]
 title = "Type in All Panes"
@@ -397,12 +409,14 @@ title = "Keep Panes Balanced"
 description = "Resize panes equally after every change in this tab."
 group = "Tabs"
 visibility = "advanced"
+palette_destination = "the CLI or MCP for automatic balancing"
 
 ["tab.set_gap"]
 title = "Set Pane Spacing for Tab…"
 description = "Change the gap between panes in this tab."
 group = "Appearance"
 visibility = "advanced"
+palette_destination = "Settings › Interface › Panes for the default, or the CLI for this tab"
 
 ["workspace.create"]
 title = "New Workspace"
@@ -429,6 +443,9 @@ title = "Workspace Settings…"
 description = "Starting folder, colour and environment for new terminals here."
 group = "Workspaces"
 visibility = "primary"
+submit = "Keep Colour"
+keywords = ["workspace colour", "workspace color", "colour", "color"]
+variants = [{ title = "Workspace Colour…", description = "Choose a colour for this workspace." }]
 
 ["workspace.activate"]
 title = "Go to Workspace"
@@ -447,6 +464,7 @@ title = "Assign Workspace Number…"
 description = "Give this workspace a quick-switch number."
 group = "Workspaces"
 visibility = "advanced"
+palette_destination = "the CLI or MCP"
 
 ["workspace.collapse"]
 title = "Collapse Workspace"
@@ -484,11 +502,12 @@ description = "How new panes are placed when you split."
 group = "Layout"
 visibility = "advanced"
 settings_home = "workspaces:Splits"
+palette_destination = "Settings › Workspaces › Splits"
 
 ["layout.template.save"]
 title = "Save Layout…"
-description = "Save this tab's arrangement to reuse later."
-submit = "Save"
+description = "Save this tab’s pane positions and sizes for reuse."
+submit = "Save Layout"
 group = "Layout"
 visibility = "primary"
 
@@ -498,14 +517,16 @@ description = "Open a layout you saved."
 group = "Layout"
 visibility = "primary"
 row = [{ kind = "layout", rank = 1, title = "Replace This Tab", description = "Apply the layout to the current tab." }]
+submit = "Open Layout"
 
 ["layout.template.delete"]
 title = "Delete Saved Layout…"
 description = "Remove a saved layout."
 group = "Layout"
-visibility = "automation"
+visibility = "advanced"
 consequence = "The layout is removed from your saved layouts."
 row = [{ kind = "layout", rank = 2, title = "Delete Layout", description = "Remove the saved layout." }]
+palette_destination = "Open Saved Layout › Actions › Delete Layout"
 
 ["layout.template.cycle"]
 title = "Next Saved Layout"
@@ -551,6 +572,7 @@ title = "Insert File Path…"
 description = "Type a quoted path into the terminal without running it."
 group = "Terminal"
 visibility = "primary"
+submit = "Insert Path"
 
 ["session.paste"]
 title = "Paste"
@@ -569,6 +591,7 @@ title = "Rename Session…"
 description = "Name the shell session (not the pane)."
 group = "Terminal"
 visibility = "advanced"
+palette_destination = "the Rename Pane command, or use this action from CLI or MCP"
 
 ["session.close"]
 title = "End Session"
@@ -607,6 +630,7 @@ description = "Delete recorded command history."
 group = "Data and Privacy"
 visibility = "advanced"
 settings_home = "privacy:Your data"
+palette_destination = "Settings › Privacy › Your data"
 
 ["agent.start"]
 title = "New Agent Task…"
@@ -662,6 +686,8 @@ title = "Snooze Agent Alerts…"
 description = "Hide this agent's alerts for a while."
 group = "Agents"
 visibility = "advanced"
+submit = "Quiet Alerts"
+keywords = ["quiet alerts", "mute agent"]
 
 ["attention.jump"]
 title = "Go to Agent That Needs You"
@@ -674,6 +700,7 @@ title = "Answer Request…"
 description = "Approve or reply to a waiting request."
 group = "Agents"
 visibility = "advanced"
+palette_destination = "the request card"
 
 ["hooks.install"]
 title = "Connect Agent Status…"
@@ -681,6 +708,7 @@ description = "Let a coding agent report its status to Seyal."
 group = "Agents"
 visibility = "advanced"
 settings_home = "agents:Agent status"
+palette_destination = "Settings › Agents › Agent status"
 
 ["hooks.uninstall"]
 title = "Disconnect Agent Status…"
@@ -688,6 +716,7 @@ description = "Remove Seyal's status reporting from an agent."
 group = "Agents"
 visibility = "advanced"
 settings_home = "agents:Agent status"
+palette_destination = "Settings › Agents › Agent status"
 
 ["panel.toggle"]
 title = "Show / Hide Panel"
@@ -700,12 +729,15 @@ title = "Open Diff in Pane"
 description = "Page through a file's changes."
 group = "View"
 visibility = "advanced"
+require = ["file"]
+submit = "Open Diff"
 
 ["changes.get"]
 title = "Show Changes"
 description = "List the changed files of this pane's folder."
 group = "View"
-visibility = "automation"
+visibility = "advanced"
+palette_destination = "the agent’s Show Changes menu"
 
 ["connections.show"]
 title = "Connections"
@@ -749,7 +781,7 @@ keywords = ["scope", "words", "palette", "filter"]
 title = "Add Remote Host…"
 description = "Save a host you connect to."
 group = "Connections"
-visibility = "automation"
+visibility = "advanced"
 keywords = ["ssh", "connection", "remote", "server", "save host"]
 submit = "Add Host"
 fields = ["user", "port"]
@@ -757,6 +789,8 @@ labels = { host = "Host", label = "Name", user = "User", port = "Port" }
 hints = { host = "user@example.com or an ssh alias", label = "A name to recognise it by", user = "Defaults to your ssh config", port = "22" }
 
 # CONN-013 (#458): the window offers these per host (Download from <host>…, a drop on a host's pane).
+palette_destination = "Connections › New Host"
+
 ["host.read_address"]
 title = "Read an SSH Address"
 description = "Read a typed address or ssh command back as fields; nothing runs."
@@ -826,24 +860,28 @@ keywords = ["upload", "download", "stop"]
 title = "Connect to Host…"
 description = "Open a terminal on a saved host."
 group = "Connections"
-visibility = "automation"
+visibility = "advanced"
 keywords = ["ssh", "connection", "remote", "server", "connect"]
+palette_destination = "a host’s menu in Connections"
 
 ["host.disconnect"]
 title = "Disconnect Host"
 description = "Close the connection to a host."
 group = "Connections"
-visibility = "automation"
+visibility = "advanced"
 row = [{ kind = "host", rank = 12, title = "Disconnect Host", description = "Close the connection to the host." }]
+palette_destination = "a host’s menu in Connections"
 
 ["host.edit"]
 row = [{ kind = "host", rank = 6, title = "Add to Favorites", description = "Keep the host at the top of the lists.", preset = { favorite = true } }]
 title = "Edit Host…"
 description = "Change a saved host."
 group = "Connections"
-visibility = "automation"
+visibility = "advanced"
 
 # Environment labels and protected targets (CONN-004).
+palette_destination = "a host’s menu in Connections"
+
 ["connections.environments"]
 title = "Environment Labels"
 description = "See the environment labels, which are protected, and the host groups and contexts they cover."
@@ -856,24 +894,27 @@ row = [{ kind = "host", rank = 13, title = "Remove Host", description = "Forget 
 title = "Remove Host…"
 description = "Forget a saved host."
 group = "Connections"
-visibility = "automation"
+visibility = "advanced"
+palette_destination = "a host’s menu in Connections"
 
 ["forward.open"]
 title = "Forward a Port…"
 description = "Reach a remote port from this computer."
 group = "Connections"
-visibility = "automation"
+visibility = "advanced"
 submit = "Open Forward"
+palette_destination = "a host’s Forwards in Connections"
 
 ["forward.close"]
 title = "Stop Port Forward"
 description = "Close a port forward."
 group = "Connections"
-visibility = "automation"
+visibility = "advanced"
+palette_destination = "Connections › Forwards"
 
 ["settings.set"]
 title = "Change Setting…"
-description = "Edit any setting by name (advanced)."
+description = "Find a setting and choose its value. Open Settings for more controls."
 group = "Settings"
 visibility = "advanced"
 keywords = ["preferences", "options", "configure"]
@@ -933,18 +974,22 @@ title = "Import Terminal Theme…"
 description = "Add a theme file."
 group = "Appearance"
 visibility = "primary"
+submit = "Import Theme"
+fields = ["name"]
 
 ["theme.preview"]
 title = "Preview Terminal Theme…"
 description = "Try a theme without saving it."
 group = "Appearance"
 visibility = "advanced"
+palette_destination = "Choose Terminal Theme"
 
 ["theme.revert"]
 title = "Undo Theme Preview"
 description = "Go back to the theme you had."
 group = "Appearance"
 visibility = "advanced"
+palette_destination = "Choose Terminal Theme"
 
 ["keys.bind"]
 title = "Change Keyboard Shortcut…"
@@ -958,6 +1003,7 @@ description = "Remove a key you assigned."
 group = "Settings"
 visibility = "advanced"
 settings_home = "shortcuts:Bindings"
+palette_destination = "Settings › Shortcuts › Bindings"
 
 ["keys.reset"]
 title = "Reset Keyboard Shortcuts"
@@ -965,6 +1011,7 @@ description = "Return to the default keys."
 group = "Settings"
 visibility = "advanced"
 settings_home = "shortcuts:Shortcut style"
+palette_destination = "Settings › Shortcuts › Shortcut style"
 
 ["keys.preset"]
 title = "Keyboard Shortcut Style…"
@@ -972,6 +1019,7 @@ description = "Choose a set of key bindings."
 group = "Settings"
 visibility = "advanced"
 settings_home = "shortcuts:Shortcut style"
+palette_destination = "Settings › Shortcuts › Shortcut style"
 
 ["config.reload"]
 title = "Reload Configuration File"
@@ -984,18 +1032,21 @@ title = "Create Configuration File"
 description = "Write a documented config.toml if none exists."
 group = "Settings"
 visibility = "advanced"
+palette_destination = "the CLI or MCP"
 
 ["config.path"]
 title = "Show Configuration File Location"
 description = "Where your config.toml is."
 group = "Settings"
 visibility = "advanced"
+palette_destination = "Settings › General › Configuration file"
 
 ["config.check"]
 title = "Check Configuration File"
 description = "List problems in config.toml."
 group = "Settings"
 visibility = "advanced"
+palette_destination = "Settings › General › Configuration file"
 
 ["privacy.export"]
 title = "Export My Data…"
@@ -1003,6 +1054,7 @@ description = "Save settings, layout and history to a file."
 group = "Data and Privacy"
 visibility = "advanced"
 settings_home = "privacy:Your data"
+palette_destination = "Settings › Privacy › Your data"
 
 ["privacy.delete"]
 title = "Delete Stored Data…"
@@ -1010,12 +1062,14 @@ description = "Permanently delete chosen kinds of saved data."
 group = "Data and Privacy"
 visibility = "advanced"
 settings_home = "privacy:Your data"
+palette_destination = "Settings › Privacy › Your data"
 
 ["diagnostics.bundle"]
 title = "Create Diagnostics Report…"
 description = "Collect logs to attach to a bug report."
 group = "Help"
 visibility = "advanced"
+palette_destination = "the CLI or MCP"
 
 ["update.check"]
 title = "Check for Updates"
@@ -1028,6 +1082,7 @@ title = "Quit Seyal and End All Shells"
 description = "Stop the background service and every shell."
 group = "App"
 visibility = "advanced"
+palette_destination = "Quit › Stop everything"
 
 ["core.shutdown"]
 title = "Shut Down Background Service"
@@ -1046,6 +1101,7 @@ title = "Save Checkpoint of Files"
 description = "Snapshot the working folder so you can restore it."
 group = "Files"
 visibility = "advanced"
+palette_destination = "the CLI or MCP"
 
 ["checkpoint.restore"]
 title = "Restore Checkpoint…"
@@ -1053,6 +1109,7 @@ description = "Put the working folder back to a saved checkpoint."
 group = "Files"
 visibility = "advanced"
 keywords = ["recover", "undo", "roll back"]
+submit = "Restore Point"
 
 ["worktree.create"]
 title = "New Worktree…"
@@ -1060,6 +1117,7 @@ description = "Create a separate checkout for parallel work."
 group = "Files"
 visibility = "advanced"
 labels = { repo = "Repository" }
+palette_destination = "New Agent Task or the CLI"
 
 ["worktree.remove"]
 title = "Remove Worktree…"
@@ -1073,18 +1131,22 @@ title = "Open Agent Browser…"
 description = "Open a private browser an agent can control."
 group = "Agents"
 visibility = "advanced"
+palette_destination = "the CLI or MCP"
 
 ["capture.start"]
-title = "Start Recording Pane"
+title = "Record Pane"
 description = "Record this pane's output."
 group = "Terminal"
 visibility = "advanced"
+submit = "Start Recording"
+keywords = ["start recording pane"]
 
 ["capture.stop"]
 title = "Stop Recording Pane"
 description = "Stop recording this pane."
 group = "Terminal"
 visibility = "advanced"
+palette_destination = "Record Pane"
 
 ["files.roots"]
 title = "Allowed Folders"
@@ -1114,7 +1176,8 @@ visibility = "automation"
 title = "Transfer Large Data"
 description = "Send or fetch data too big for one message."
 group = "Advanced tools"
-visibility = "automation"
+visibility = "advanced"
+palette_destination = "the CLI or MCP"
 
 ["agent.guide"]
 title = "Orchestration Guide"
@@ -1200,6 +1263,10 @@ description = "Choose whether queued tasks start on their own."
 group = "Agents"
 visibility = "advanced"
 consequence = "Seyal may start queued agent tasks by itself under this policy. It never answers approvals."
+palette_destination = "Settings › Agents › Queued tasks"
+settings_home = "agents:Queued tasks"
+require = ["mode"]
+submit = "Set Policy"
 
 ["bridge.install"]
 title = "Install Bridge…"
@@ -1209,6 +1276,8 @@ visibility = "advanced"
 consequence = "A bridge descriptor is written to the file you named. The previous file is kept as a backup."
 
 # OpenSSH config import and export (#447). The Connections popover has its own import flow.
+palette_destination = "the CLI or MCP"
+
 ["host.import_ssh_config"]
 title = "Import Hosts from SSH Config"
 description = "List the hosts in your OpenSSH config and save the ones you choose."

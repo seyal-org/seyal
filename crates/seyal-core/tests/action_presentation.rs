@@ -659,3 +659,189 @@ fn a_host_limited_grant_sees_only_what_it_may_run() {
         ]
     );
 }
+
+#[test]
+fn former_palette_commands_answer_under_their_old_names_with_destinations() {
+    let r = Runtime::new();
+    for (id, title, destination) in [
+        (
+            "dispatch.policy",
+            "Set Dispatch Policy",
+            "Settings › Agents",
+        ),
+        (
+            "theme.preview",
+            "Preview Terminal Theme",
+            "Choose Terminal Theme",
+        ),
+        ("pane.swap", "Swap Panes", "the centre of another pane"),
+        (
+            "forward.close",
+            "Stop Port Forward",
+            "Connections › Forwards",
+        ),
+    ] {
+        let response = ok(
+            &r,
+            "actions.search",
+            json!({"query": title, "visibility": ["primary", "advanced"], "catalogued": true}),
+        );
+        let found = response["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap_or_else(|| panic!("{id} no longer answers {title:?}"));
+        assert_eq!(found["presentation"]["visibility"], "advanced", "{id}");
+        assert!(
+            found["presentation"]["palette_destination"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(destination),
+            "{id}: {found}"
+        );
+        assert!(
+            found["args"].is_array(),
+            "the original action schema survives"
+        );
+    }
+}
+
+#[test]
+fn every_shipped_catalogue_command_and_variant_has_one_checked_palette_verdict() {
+    const CATALOGUE: &str = include_str!("../src/action_catalogue.toml");
+    let parsed: toml::Table = toml::from_str(CATALOGUE).unwrap();
+    let table = INVENTORY
+        .split_once("## Palette verdicts")
+        .unwrap()
+        .1
+        .split_once("## Decision surfaces")
+        .unwrap()
+        .0;
+    let mut inventory = std::collections::BTreeMap::new();
+    for line in table.lines().filter(|line| line.ends_with("` |")) {
+        let cells: Vec<_> = line
+            .trim()
+            .trim_matches('|')
+            .split(" | ")
+            .map(str::trim)
+            .collect();
+        let [title, verdict, placement, destination, key] = cells.as_slice() else {
+            panic!("bad inventory row: {line}");
+        };
+        assert!(
+            inventory
+                .insert(
+                    key.trim_matches('`'),
+                    (*title, *verdict, *placement, *destination)
+                )
+                .is_none(),
+            "duplicate verdict for {key}"
+        );
+    }
+    assert_eq!(
+        inventory.len(),
+        209,
+        "review the palette when the shipping count changes"
+    );
+    let r = Runtime::new();
+    let all = ok(&r, "actions.list", json!({"presentation": true}));
+    for (id, data) in parsed {
+        let action = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap();
+        let presentation = &action["presentation"];
+        let destination = data
+            .get("palette_destination")
+            .and_then(toml::Value::as_str);
+        assert_eq!(
+            presentation["palette_destination"].as_str(),
+            destination,
+            "{id}"
+        );
+        let placement = match (
+            destination,
+            data.get("visibility").and_then(toml::Value::as_str),
+        ) {
+            (Some(_), Some("advanced")) => "Search notice",
+            (None, Some("primary")) => "Default",
+            (None, Some("advanced")) => "Search",
+            (None, Some("automation")) => "Hidden",
+            _ => panic!("invalid palette placement for {id}"),
+        };
+        let mut rows = vec![(id.clone(), presentation["title"].as_str().unwrap())];
+        for variant in presentation["variants"].as_array().into_iter().flatten() {
+            let title = variant["title"].as_str().unwrap();
+            rows.push((format!("{id}#{title}"), title));
+        }
+        for (key, title) in rows {
+            let expected = inventory
+                .remove(key.as_str())
+                .unwrap_or_else(|| panic!("missing verdict for {key}"));
+            assert_eq!(
+                (expected.0, expected.2, expected.3),
+                (title, placement, destination.unwrap_or("—")),
+                "{key}"
+            );
+            match placement {
+                "Default" | "Search" => {
+                    assert!(matches!(expected.1, "Keep" | "Make easy"), "{key}")
+                }
+                "Hidden" => assert_eq!(expected.1, "Agent-only", "{key}"),
+                _ => assert!(
+                    matches!(
+                        expected.1,
+                        "Settings or menu" | "Agent-only" | "Merge or cut"
+                    ),
+                    "{key}"
+                ),
+            }
+        }
+    }
+    assert!(inventory.is_empty(), "stale verdicts: {inventory:?}");
+}
+
+#[test]
+fn moved_theme_command_keeps_its_cli_mcp_and_scoped_agent_contract() {
+    use seyal_core::access::{Caller, with_caller};
+    let r = Runtime::new();
+    let cli = std::process::Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .args(["--standalone", "--json", "theme.revert", "{}"])
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{cli:?}");
+    let reply: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(reply["reverted"], false);
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "mcp.profile", "value": "full"}),
+    );
+    let mut call = |method: &str, params| r.call(method, params).map_err(|err| err.message);
+    let listed = seyal_core::mcp::handle(
+        &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+        &mut call,
+    )
+    .unwrap();
+    assert!(
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "seyal_theme_revert")
+    );
+    let response = seyal_core::mcp::handle(
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"seyal_theme_revert","arguments":{}}}),
+        &mut call,
+    ).unwrap();
+    assert_eq!(response["result"]["isError"], false, "{response}");
+
+    let mut agent = Caller::full();
+    agent.scopes = vec!["control".into()];
+    agent.actions = Some(vec!["theme.revert".into()]);
+    let reply = with_caller(Some(agent), || ok(&r, "theme.revert", json!({})));
+    assert_eq!(reply["reverted"], false);
+}

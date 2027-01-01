@@ -111,6 +111,11 @@ impl App {
         // What an earlier failed ask left unknown is asked again here, off the UI thread.
         let unknown = self.unknown_param_methods();
         let portable_unknown = self.portable_unknown();
+        let recording_loaded = offset > 0
+            && self
+                .palette_raw
+                .iter()
+                .any(|row| row["id"] == "capture.start");
         let latest = self.palette_latest.clone();
         let hook = self.palette_hook.clone();
         let tx = self.palette_tx.clone();
@@ -171,6 +176,13 @@ impl App {
                             .unwrap_or(Value::Null),
                         _ => Value::Null,
                     };
+                    let captures = if recording_loaded || found("capture.start")
+                        || wanted.iter().any(|id| id == "capture.start")
+                    {
+                        worker.call("capture.list", json!({})).unwrap_or(Value::Null)
+                    } else {
+                        Value::Null
+                    };
                     json!({
                         "params": unknown.iter().map(|m| {
                             (m.clone(), worker
@@ -186,6 +198,7 @@ impl App {
                         "panes": panes,
                         "favorites": favorites,
                         "favorite_rows": favorite_rows,
+                        "captures": captures,
                         "favorite_key": worker
                             .call("settings.get", json!({"key": "palette.favorite_key"}))
                             .unwrap_or(Value::Null),
@@ -312,7 +325,10 @@ impl App {
             .flatten()
         {
             let found = palette_rows::rows_from_search(extra, mac, &claimed);
-            for row in found.into_iter().filter(|r| form::also_found(r, &query)) {
+            for row in found
+                .into_iter()
+                .filter(|r| r["palette_destination"].is_null() && form::also_found(r, &query))
+            {
                 let key = palette_rows::key_of(&row);
                 if self.palette_favorites.iter().any(|f| f == key)
                     && !rows.iter().any(|r| palette_rows::key_of(r) == key)
@@ -322,6 +338,9 @@ impl App {
             }
         }
         for row in &mut rows {
+            if row["name"] == "capture.start" {
+                palette_rows::recording_state(row, self.active_session(), &reply["captures"]);
+            }
             if let Some(note) =
                 palette_rows::shadow_note(&self.key_conflicts, row["name"].as_str().unwrap_or(""))
             {
@@ -635,8 +654,21 @@ impl App {
         if row["available"] == false {
             return;
         }
+        if row["palette_destination"].is_string() {
+            if let Some(title) = row["title"].as_str() {
+                return self.open_settings(Some(title.trim_end_matches('…')));
+            }
+            return;
+        }
         if row["more"] == true {
             return self.palette_more();
+        }
+        if row["recording_session"].is_string() {
+            self.set_overlay(Overlay::None);
+            return self.launch_action(
+                "capture.stop".into(),
+                json!({"session": row["recording_session"]}),
+            );
         }
         let name = row["name"].as_str().unwrap_or("").to_owned();
         // A jump is not a command to repeat: only commands are remembered under Recent.
@@ -688,6 +720,7 @@ impl App {
                 self.set_overlay(Overlay::None);
                 return self.open_settings_page("shortcuts");
             }
+            "keys.bind" if from_list => return self.open_settings_page("shortcuts"),
             "workspace.create" => return self.new_workspace(),
             "workspace.rename" | "tab.rename" | "pane.title" => {
                 self.rename_focused(&name, &Value::Null);
@@ -729,14 +762,33 @@ impl App {
         let need_agents = self.palette_agents.is_empty();
         let need_repositories = worktree_flow::is_worktree_form(&name);
         let need_layouts = names_a_layout(&row["args"]);
-        if !(need_presets || need_args || need_agents || need_repositories || need_layouts) {
+        let need_choices = matches!(
+            name.as_str(),
+            "layout.template.save"
+                | "agent.snooze"
+                | "theme.apply"
+                | "buffer.paste"
+                | "checkpoint.restore"
+                | "settings.set"
+                | "diff.view"
+        );
+        if !(need_presets
+            || need_args
+            || need_agents
+            || need_repositories
+            || need_layouts
+            || need_choices)
+        {
             return self.finish_palette_action(name, row.clone(), from_list, Value::Null);
         }
         self.prep_seq += 1;
         let id = self.prep_seq;
         let scope = self.palette_scope();
         // A task's worktree needs a git repository: Core says whether the pane's folder is one.
-        let task_folder = need_presets.then(|| self.form_context().cwd).flatten();
+        let source_folder = (need_presets
+            || matches!(name.as_str(), "checkpoint.restore" | "diff.view"))
+        .then(|| self.form_context().cwd)
+        .flatten();
         let (tx, proxy) = (self.prep_tx.clone(), self.proxy.clone());
         let ask = name.clone();
         let known_layout = names_a_layout(&row["args"]);
@@ -754,16 +806,18 @@ impl App {
             let found = need_args
                 && Self::row_in_search(&out["search"], &ask)
                     .is_some_and(|r| names_a_layout(&r["args"]));
-            if known_layout || found {
-                out["layouts"] = worker
-                    .call("layout.template.list", json!({}))
-                    .unwrap_or(Value::Null);
-            }
+            super::palette_pick::fetch_choices(
+                worker,
+                &ask,
+                source_folder.as_deref(),
+                known_layout || found,
+                &mut out,
+            );
             if need_presets {
                 out["presets"] = worker
                     .call("agent.presets", json!({}))
                     .unwrap_or(Value::Null);
-                if let Some(folder) = &task_folder
+                if let Some(folder) = &source_folder
                     && worker
                         .call("worktree.list", json!({"repo": folder}))
                         .is_ok()
@@ -821,6 +875,14 @@ impl App {
             self.palette_agents = agents.clone();
         }
         let probing = std::mem::take(&mut self.probing);
+        if name == "settings.set" {
+            let choices = settings_sheet::palette_settings(&fetched["settings"]);
+            let saved = std::mem::take(&mut self.list_before);
+            if let Some(chosen) = pick::Pick::for_settings(choices, from_list, saved) {
+                return self.enter_pick(chosen);
+            }
+            return;
+        }
         let mut ctx = self.form_context();
         ctx.layouts = fetched["layouts"]
             .as_array()
@@ -870,8 +932,50 @@ impl App {
                 full["preset"]["pane"] = json!(source);
             }
         }
+        if name == "tab.move"
+            && full["preset"]["workspace"].is_null()
+            && let Some(source) = ctx.workspace.take()
+        {
+            ctx.workspaces.retain(|choice| choice.value != source);
+        }
+        form_build::catalogue::fill_choices(self.chrome_colors(), &full, &fetched, &mut ctx);
+        if full["key"] == "workspace.defaults#Workspace Colour…" {
+            full["fields"] = json!(["color"]);
+            full["require"] = json!(["color"]);
+        }
         let row = &full;
         let mut form = form_build::generic(row, &ctx);
+        if name == "layout.template.save" && !form.fields.is_empty() {
+            if let Some(revision) = fetched["layout_revision"].as_u64()
+                && fetched["layouts"].is_array()
+            {
+                form.preset
+                    .insert("expected_revision".into(), json!(revision));
+                if let Some(chosen) = pick::Pick::for_layout_save(
+                    form.clone(),
+                    &ctx,
+                    from_list,
+                    self.list_before.clone(),
+                ) {
+                    self.list_before = pick::Saved::default();
+                    return self.enter_pick(chosen);
+                }
+            }
+            form.blocked = Some("Couldn’t read saved layouts. Close and try again.".into());
+        }
+        if name == "checkpoint.restore" && ctx.checkpoints.is_none() {
+            form.blocked = Some("Open a pane in the repository to list its restore points.".into());
+        }
+        if name == "diff.view" && ctx.diff_files.is_none() {
+            form.blocked = Some("Open a pane in the repository to list its changed files.".into());
+        }
+        if name == "agent.snooze"
+            && let Some(chosen) =
+                pick::Pick::for_quiet_alerts(form.clone(), from_list, self.list_before.clone())
+        {
+            self.list_before = pick::Saved::default();
+            return self.enter_pick(chosen);
+        }
         if name == "worktree.remove" {
             worktree_flow::shape_remove(&mut form, &fetched["repositories"]);
         }
@@ -922,6 +1026,13 @@ impl App {
         } else {
             let mut values = Value::Object(form.values());
             let name = form.action.clone();
+            if name == "workspace.defaults"
+                && values["color"].is_string()
+                && values["config"].is_null()
+                && self.saves_portable_preferences(&name)
+            {
+                values["config"] = json!(true);
+            }
             // Saving a visual setting from the UI follows the same path as a preset.
             if matches!(name.as_str(), "settings.set" | "settings.reset")
                 && values["client"].is_null()
@@ -938,6 +1049,14 @@ impl App {
         if form.kind == form::Kind::Created {
             self.open_created_worktree(&form);
             return;
+        }
+        if name == "theme.import"
+            && form
+                .fields
+                .iter()
+                .any(|field| field.kind.as_deref() == Some("file"))
+        {
+            return self.import_palette_theme(params);
         }
         if worktree_flow::is_worktree_form(&name) && !form.confirm {
             // The form stays up, with what was typed, until Core answers.
@@ -964,7 +1083,11 @@ impl App {
         }
         // Closed first: a task that fails at once (no event loop) reopens its form.
         self.set_overlay(Overlay::None);
-        self.launch_action(name, params);
+        if name == "layout.template.save" && self.proxy.is_none() {
+            self.action(&name, params);
+        } else {
+            self.launch_action(name, params);
+        }
         self.force_dirty = true;
     }
 
@@ -1304,13 +1427,20 @@ impl App {
 
     /// Runs the chooser for field `at` (from the event loop) and puts the answer in the field.
     pub(super) fn run_folder_chooser(&mut self, at: usize) {
-        let start = self
+        let chosen = self
             .form
             .as_ref()
             .and_then(|f| f.fields.get(at))
-            .map(|f| f.text.clone())
-            .unwrap_or_default();
-        let chosen = super::folder_picker::choose(&start);
+            .and_then(|field| {
+                if field.kind.as_deref() == Some("file") {
+                    #[cfg(all(target_os = "macos", not(test)))]
+                    return super::folder_picker::choose_file(&field.text);
+                    #[cfg(any(not(target_os = "macos"), test))]
+                    return None;
+                } else {
+                    super::folder_picker::choose(&field.text)
+                }
+            });
         self.chooser_open = false;
         if let Some(path) = chosen
             && let Some(field) = self.form.as_mut().and_then(|f| f.fields.get_mut(at))

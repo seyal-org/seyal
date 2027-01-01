@@ -352,7 +352,7 @@ fn draw_row(
             .filter(|b| !b.is_empty())
             .map(str::to_owned);
     }
-    let described = if available {
+    let described = if available || row["palette_destination"].is_string() {
         let text = row["description"].as_str().unwrap_or("");
         match row["conflict"].as_str() {
             Some(note) => format!("{text} {note}"),
@@ -364,10 +364,16 @@ fn draw_row(
             row["reason"].as_str().unwrap_or("not possible right now")
         )
     };
+    let leading = serde_json::from_value(row["swatch"].clone())
+        .map(|color| Leading::Orb {
+            color,
+            checked: false,
+        })
+        .unwrap_or_else(|_| Leading::Tile(tile(row, app)));
     let spec = RowSpec {
         subtitle: (!described.is_empty()).then_some(described.as_str()),
         hint: hint.as_deref(),
-        leading: Leading::Tile(tile(row, app)),
+        leading,
         status,
         ..RowSpec::new(row["title"].as_str().unwrap_or(""))
     };
@@ -623,7 +629,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         return;
     }
     if !app.filtered.is_empty() {
-        let go = if app.pick.is_some() { "choose" } else { "open" };
+        let go = match app.pick.as_ref() {
+            Some(pick) if pick.saves_layout() => "save",
+            Some(_) => "choose",
+            None => "open",
+        };
         for (cap, label) in [("\u{2191}\u{2193}", "move"), ("\u{21b5}", go)] {
             x += hint(scene, x, mid, cap, label, chrome);
         }
@@ -633,7 +643,12 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             x += hint(scene, x, mid, &cap, label, chrome);
         }
         // The row's own actions, from the live `palette.actions_key`, while the row has some.
-        if app.highlighted_subject().is_some() {
+        if app.highlighted_subject().is_some()
+            || app
+                .pick
+                .as_ref()
+                .is_some_and(|pick| pick.can_replace_layout(&app.query))
+        {
             let cap = kit::format_chord(&app.palette_actions_key, cfg!(target_os = "macos"));
             x += hint(scene, x, mid, &cap, "actions", chrome);
         }

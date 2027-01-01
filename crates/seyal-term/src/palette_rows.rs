@@ -200,6 +200,15 @@ pub(super) fn rows_from_search(
     if !result["args"].is_null() {
         row["args"] = result["args"].clone();
     }
+    if let Some(destination) = shown["palette_destination"].as_str() {
+        let home = shown["settings_home"].is_string();
+        row["palette_destination"] = json!(destination);
+        row["description"] = json!(format!("Moved to {destination}."));
+        row["reason"] = row["description"].clone();
+        row["available"] = json!(home);
+        row["settings_home"] = shown["settings_home"].clone();
+        row["chips"] = json!([]);
+    }
     let mut out = vec![row.clone()];
     for variant in shown["variants"].as_array().into_iter().flatten() {
         let mut v = row.clone();
@@ -275,10 +284,36 @@ pub(super) fn shortcuts_row() -> Value {
 /// The key a row is kept under in `palette.favorites`: only a Core action row (or a variant of
 /// one) can be a favorite, never a tab, the "more commands" row or a row only this window runs.
 pub(super) fn favorite_key(row: &Value) -> Option<&str> {
-    if row["tab"].is_object() || row["more"] == true || row.get("run").is_some() {
+    if row["tab"].is_object()
+        || row["more"] == true
+        || row.get("run").is_some()
+        || row["palette_destination"].is_string()
+    {
         return None;
     }
     Some(key_of(row)).filter(|k| !k.is_empty())
+}
+
+pub(super) fn recording_state(row: &mut Value, session: Option<&str>, captures: &Value) {
+    let Some(session) = session else {
+        row["available"] = json!(false);
+        row["reason"] = json!("open a terminal to record");
+        return;
+    };
+    match captures.as_array() {
+        Some(captures) if captures.iter().any(|capture| capture["session"] == session) => {
+            row["description"] = json!("Stop recording this pane’s output.");
+            row["badge"] = json!("Recording");
+            row["recording_session"] = json!(session);
+        }
+        Some(_) => {
+            row["description"] = json!("Start recording this pane’s output.");
+        }
+        None => {
+            row["available"] = json!(false);
+            row["reason"] = json!("couldn’t read recording status");
+        }
+    }
 }
 
 /// The ids in the `palette.favorites` setting, in order, without blanks or repeats.
@@ -487,6 +522,21 @@ pub(super) fn first_selectable(rows: &[Value]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn record_pane_uses_only_the_focused_sessions_recording_state() {
+        let captures = json!([{"session":"first"},{"session":"second"}]);
+        let mut active = row("capture.start", "Terminal", true);
+        recording_state(&mut active, Some("second"), &captures);
+        assert_eq!(active["recording_session"], "second");
+        assert_eq!(active["badge"], "Recording");
+        let mut idle = row("capture.start", "Terminal", true);
+        recording_state(&mut idle, Some("third"), &captures);
+        assert!(idle["recording_session"].is_null());
+        assert_eq!(idle["description"], "Start recording this pane’s output.");
+        recording_state(&mut idle, Some("third"), &Value::Null);
+        assert_eq!(idle["available"], false);
+    }
 
     fn row(name: &str, group: &str, advanced: bool) -> Value {
         json!({"name":name,"title":name,"group":group,"advanced":advanced,"available":true})
