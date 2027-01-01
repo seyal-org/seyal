@@ -225,7 +225,7 @@ impl App {
     }
 
     /// The toast title for a failed registry action: the catalogue's own title for it
-    /// ("Couldn't run Keep Mac Awake"), else its id.
+    /// ("Couldn't run Keep Mac Awake"), else "That did not work".
     pub(super) fn failure_title(&self, action: &str) -> String {
         let title = self.action_titles.get(action);
         if title.is_none() {

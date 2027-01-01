@@ -45,8 +45,8 @@ fn common_searches_keep_their_best_commands_at_the_top() {
             "layout",
             &[
                 "layout.columns",
-                "layout.master_stack",
                 "layout.template.load",
+                "layout.template.save",
             ],
         ),
         (
@@ -54,7 +54,7 @@ fn common_searches_keep_their_best_commands_at_the_top() {
             &[
                 "connections.show",
                 "connections.show#Manage Connections",
-                "hooks.install",
+                "Keyboard Shortcuts…",
             ],
         ),
         ("agent", &["agent.close", "agent.interrupt", "agent.start"]),
@@ -126,4 +126,13 @@ fn common_searches_keep_their_best_commands_at_the_top() {
             "v1.0.0 leader for {query:?} is still listed below the title matches"
         );
     }
+    // The old name still finds the renamed command, through its search words.
+    app.query = "connect agent status".into();
+    app.refilter_now();
+    assert!(
+        app.filtered
+            .iter()
+            .any(|row| palette_rows::key_of(row) == "hooks.install"),
+        "the old words still find it"
+    );
 }

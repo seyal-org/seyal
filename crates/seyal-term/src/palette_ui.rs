@@ -37,8 +37,6 @@ const LIST_MAX: f32 = 380.0;
 const NOTICE: f32 = 64.0;
 /// The room of the empty and no-result states.
 const EMPTY: f32 = 176.0;
-/// The footer's caption, as in the approved design.
-const CAPTION: &str = "Every action is a typed Core action";
 
 /// One line of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -654,8 +652,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             x += hint(scene, x, mid, &cap, "actions", chrome);
         }
     }
-    // While choosing, Esc goes back rather than closing, which nobody can guess; the caption
-    // makes way for it.
+    // While choosing, Esc goes back rather than closing, which nobody can guess.
     if app.pick.is_some() {
         let back = if app.query.is_empty() && app.preedit.is_empty() {
             "esc \u{232b}"
@@ -663,23 +660,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             "esc"
         };
         hint(scene, x, mid, back, "back", chrome);
-        return;
     }
-    // The caption sits at the right, under the list, and never reaches the key hints.
-    let caption_x = x + 12.0;
-    scene.text(UiText {
-        rect: [
-            caption_x,
-            l.footer[1],
-            (l.footer[0] + l.footer[2] - 16.0 - caption_x).max(0.0),
-            FOOT,
-        ],
-        text: CAPTION.into(),
-        color: tokens::text_tertiary(chrome.dark),
-        size: 11.0,
-        align_right: true,
-        ..Default::default()
-    });
 }
 
 /// "favorite" or "unfavorite" for the selected row, or None when it cannot be a favorite.

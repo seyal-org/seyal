@@ -383,13 +383,27 @@ impl Notices {
 pub(super) const LOST_INPUT: &str = "Some keystrokes were not delivered";
 
 /// The toast title for a failed registry action: "Couldn't run Keep Mac Awake", from the
-/// action's catalogue title, else its id.
-pub(super) fn failure_title(catalogue_title: Option<&str>, action: &str) -> String {
-    let name = catalogue_title.filter(|t| !t.is_empty()).unwrap_or(action);
-    if name.is_empty() {
-        return "That did not work".into();
+/// action's catalogue title. Without one it says only that it did not work: an id such as
+/// `pane.split` is never shown as a name.
+pub(super) fn failure_title(catalogue_title: Option<&str>, _action: &str) -> String {
+    match catalogue_title.filter(|t| !t.is_empty()) {
+        Some(name) => format!("Couldn\u{2019}t run {name}"),
+        None => "That did not work".into(),
     }
-    format!("Couldn\u{2019}t run {name}")
+}
+
+/// What to do next after a failure with this code, when Core's own words do not already say.
+fn next_step(code: &str) -> Option<&'static str> {
+    match code {
+        "not_found" => Some("Check it is still there, then try again."),
+        "invalid_params" | "invalid" => Some("Check what you entered, then try again."),
+        "io_failed" => {
+            Some("Check the folder or file is there and you may use it, then try again.")
+        }
+        "too_large" => Some("Use something smaller, then try again."),
+        "busy" => Some("Wait a moment, then try again."),
+        _ => None,
+    }
 }
 
 /// A failed call as plain words plus technical detail. The words are Core's own message; the
@@ -409,6 +423,13 @@ pub(super) fn failure(action: &str, code: &str, message: &str) -> (String, Optio
     }
     if !text.ends_with(['.', '!', '?']) {
         text.push('.');
+    }
+    if let Some(step) = next_step(code)
+        && !text.to_lowercase().contains("try")
+        && !text.contains("Settings")
+    {
+        text.push(' ');
+        text.push_str(step);
     }
     let mut detail = if action.is_empty() {
         format!("Error code: {code}")
@@ -885,10 +906,19 @@ mod tests {
     #[test]
     fn a_failure_headline_is_words_and_the_code_is_detail() {
         let (text, detail) = failure("pane.close", "not_found", "no such pane");
-        assert_eq!(text, "No such pane.");
+        assert_eq!(
+            text,
+            "No such pane. Check it is still there, then try again."
+        );
         assert!(!text.contains("not_found") && !text.contains("pane.close"));
         assert!(detail.unwrap().contains("not_found"));
         assert_eq!(failure("a", "b", "").0, "That did not work.");
+        // A message that already says what to do is left alone.
+        assert_eq!(
+            failure("a", "busy", "Seyal is busy. Try again in a moment.").0,
+            "Seyal is busy. Try again in a moment."
+        );
+        assert_eq!(failure_title(None, "pane.split"), "That did not work");
     }
 
     #[test]
@@ -973,7 +1003,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_title_is_the_catalogue_title_or_the_action_id() {
+    fn a_failure_title_is_the_catalogue_title_and_never_an_action_id() {
         assert_eq!(
             failure_title(Some("Keep Mac Awake"), "power.keep_awake"),
             "Couldn\u{2019}t run Keep Mac Awake"
@@ -984,11 +1014,11 @@ mod tests {
         );
         assert_eq!(
             failure_title(None, "session.prompt_jump"),
-            "Couldn\u{2019}t run session.prompt_jump"
+            "That did not work"
         );
         assert_eq!(
             failure_title(Some(""), "pane.close"),
-            "Couldn\u{2019}t run pane.close"
+            "That did not work"
         );
         assert_eq!(failure_title(None, ""), "That did not work");
     }

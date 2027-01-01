@@ -219,7 +219,7 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
     assert!(
         app.notices
             .latest()
-            .is_some_and(|notice| notice.text.contains("Objective")
+            .is_some_and(|notice| notice.text.contains("What it is for")
                 && notice.text.contains("Review deployment notes"))
     );
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));

@@ -996,7 +996,7 @@ impl App {
         ));
         self.form = None;
         self.confirm = Some(super::confirm::Confirm {
-            title: "Hand off work to another folder?".into(),
+            title: "Pass this task to another folder?".into(),
             subject: canonical_cwd,
             detail:
                 "Review the destination, kind, brief and selected content before creating the task."
@@ -1034,7 +1034,7 @@ impl App {
             || run_id.is_empty()
         {
             self.failed(
-                "Couldn’t hand off work",
+                "Couldn’t pass the task on",
                 "The source pane changed. Open the form again.",
             );
             return;
@@ -1045,7 +1045,7 @@ impl App {
         );
         if preview["preview_id"].as_str().is_none() {
             self.failed(
-                "Couldn’t hand off work",
+                "Couldn’t pass the task on",
                 "A person with full local access must open this hand-off preview.",
             );
             return;
@@ -1064,7 +1064,7 @@ impl App {
             })
             .collect::<Vec<_>>();
         if choices.is_empty() {
-            self.failed("Couldn’t hand off work", "No agent kinds are available.");
+            self.failed("Couldn’t pass the task on", "No agent kinds are available.");
             return;
         }
         let mut agent = form::Field::new("kind", "Agent kind", form::Control::Pick(choices));
@@ -1111,7 +1111,7 @@ impl App {
         );
         let mut form = form::Form::new(
             "agent.handover",
-            "Hand Off Work…",
+            "Pass This Task to Another Agent…",
             "Review Handoff",
             vec![agent, folder, task, notes],
         );
