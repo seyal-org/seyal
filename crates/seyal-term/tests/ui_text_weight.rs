@@ -71,10 +71,12 @@ fn dark_interface_text_keeps_solid_stems() {
     let Some((width, _height, gray)) = render_dropdown() else {
         return;
     };
-    // The dropdown's footer label ("New Workspace"), in physical pixels.
+    // The dropdown's footer label ("New Workspace"), in physical pixels. The dropdown sits in the
+    // sidebar's top corner now and the text is larger, so the box is the label alone, clear of
+    // the selected (blue) row above it.
     let (mut solid, mut partial) = (0usize, 0usize);
-    for y in 365..410 {
-        for x in 330..545 {
+    for y in 430..485 {
+        for x in 95..310 {
             let v = f64::from(gray[y * width + x]);
             let amount = ((255.0 - v) / (255.0 - 28.0)).clamp(0.0, 1.0);
             if amount > 0.85 {
