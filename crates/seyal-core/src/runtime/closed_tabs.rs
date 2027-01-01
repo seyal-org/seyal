@@ -4,32 +4,32 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+static NEXT_GROUP: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Clone)]
-pub(super) struct ClosedPane {
-    pub(super) pane: Pane,
-    pub(super) tab: String,
-    pub(super) before: Tab,
-    pub(super) after: Tab,
-    pub(super) expires: Instant,
+pub(crate) struct ClosedPane {
+    pub(crate) pane: Pane,
+    pub(crate) tab: String,
+    pub(crate) before: Tab,
+    pub(crate) after: Tab,
+    pub(crate) expires: Instant,
     /// Set when the whole tab was closed: one entry per pane shares it, so one reopen brings the
     /// tab back with all of them.
-    pub(super) tab_info: Option<ClosedTab>,
+    pub(crate) tab_info: Option<ClosedTab>,
 }
 
 /// Where a closed tab sat, and what is left of it when it stayed as the workspace's empty tab.
 #[derive(Clone)]
-pub(super) struct ClosedTab {
-    pub(super) workspace: String,
-    pub(super) index: usize,
+pub(crate) struct ClosedTab {
+    pub(crate) workspace: String,
+    pub(crate) index: usize,
     /// `Some` when the tab stayed behind empty (`mux.last_tab_behavior`): reopening fills it again.
-    pub(super) kept_empty: Option<Tab>,
+    pub(crate) kept_empty: Option<Tab>,
     /// One id per close, shared by the group's entries: two closes of one tab stay two groups.
-    pub(super) group: u64,
+    pub(crate) group: u64,
 }
 
-const MAX_UNDO_CLOSED: usize = 16;
-
-static NEXT_GROUP: AtomicU64 = AtomicU64::new(1);
+pub(crate) const MAX_UNDO_CLOSED: usize = 16;
 
 /// A fresh id for one closed-tab group, so two closes of the same tab never merge.
 pub(super) fn next_group() -> u64 {
@@ -65,6 +65,37 @@ fn evict_overflow(q: &mut VecDeque<ClosedPane>) -> Vec<ClosedPane> {
 }
 
 impl Runtime {
+    pub(super) fn pane_info(&self, pane: &Pane) -> crate::runtime::closed_store::PaneInfo {
+        let agent = self
+            .agents
+            .locked()
+            .values()
+            .find(|agent| agent.session == pane.session)
+            .map(|agent| {
+                (
+                    agent.name.clone(),
+                    agent.kind.clone(),
+                    agent.provider_session.clone(),
+                )
+            });
+        crate::runtime::closed_store::PaneInfo {
+            id: pane.id.clone(),
+            session: Some(pane.session.clone()),
+            title: pane
+                .title_override
+                .clone()
+                .or_else(|| pane.saved_host.as_ref().map(|host| host.label.clone()))
+                .or_else(|| agent.as_ref().map(|agent| agent.0.clone()))
+                .unwrap_or_else(|| "Pane".into()),
+            cwd: pane.cwd.clone(),
+            agent_name: agent.as_ref().map(|agent| agent.0.clone()),
+            agent_kind: agent.as_ref().map(|agent| agent.1.clone()),
+            provider_session: agent.and_then(|agent| agent.2),
+            saved_host_id: pane.saved_host.as_ref().map(|host| host.id.clone()),
+            saved_host_label: pane.saved_host.as_ref().map(|host| host.label.clone()),
+        }
+    }
+
     fn end_evicted(&self, evicted: Vec<ClosedPane>) {
         for old in evicted {
             self.end_session(&old.pane.session);
@@ -183,15 +214,45 @@ impl Runtime {
         let Some(info) = group[0].tab_info.clone() else {
             return Err(err("not_found", "no closed tab to reopen"));
         };
-        let tab = group[0].before.clone();
+        let mut tab = group[0].before.clone();
         let panes = group.iter().map(|c| c.pane.clone()).collect::<Vec<_>>();
-        let restored = self.model.locked().restore_closed_tab(
-            &info.workspace,
-            info.index,
-            tab.clone(),
-            info.kept_empty.as_ref(),
-            panes,
-        );
+        let mut named = Vec::new();
+        if let Some(root) = &tab.root {
+            root.panes(&mut named);
+        }
+        let restored = {
+            let mut model = self.model.locked();
+            let mut kept_empty = info.kept_empty.as_ref();
+            if named.len() != panes.len() {
+                // Recently Closed can reopen one member of a regrouped tab. The legacy
+                // shortcut may still restore the siblings, but their old tree names the
+                // returned member. Keep the remaining split and leave the returned pane alone.
+                let remaining = panes.iter().map(|pane| pane.id.clone()).collect();
+                tab.root = tab.root.as_ref().and_then(|root| root.retained(&remaining));
+                tab.previous_root = tab
+                    .previous_root
+                    .as_ref()
+                    .and_then(|root| root.retained(&remaining));
+                if tab
+                    .focus
+                    .as_ref()
+                    .is_none_or(|pane| !remaining.contains(pane))
+                {
+                    tab.focus = panes.first().map(|pane| pane.id.clone());
+                }
+                tab.zoomed = None;
+                tab.zoomed_by = None;
+                tab.floating = tab.floating.filter(|pane| remaining.contains(&pane.pane));
+                tab.focus_history.retain(|pane| remaining.contains(pane));
+                if let Ok(existing) = model.tab_ref(&tab.id)
+                    && kept_empty != Some(existing)
+                {
+                    tab.id = model.issue_tab_ids().map_err(super::layout_call::le)?.0;
+                    kept_empty = None;
+                }
+            }
+            model.restore_closed_tab(&info.workspace, info.index, tab.clone(), kept_empty, panes)
+        };
         if restored.is_err() {
             // The workspace is gone or the tab changed: this group can never come back.
             end_all(&group);

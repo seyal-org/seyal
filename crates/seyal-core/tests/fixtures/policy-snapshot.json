@@ -140,6 +140,9 @@
     "clipboard.policy": "scope=admin effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "clipboard.request": "scope=input effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "clipboard.write": "scope=input effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "closed.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "closed.reopen": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=false family=-",
+    "closed.reopen_last": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "compat.call": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "compat.input": "scope=input effect=input sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "compat.read": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -190,6 +193,9 @@
     "dispatch.resume": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "dispatch.status": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "dispatch.tick": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "edit.history": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "edit.redo": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "edit.undo": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "events.poll": "scope=read effect=observe sens=normal idem=safe cancel=deadline class=open targets=[] approvable=true schedulable=true family=-",
     "fan.compare": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "fan.select": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -621,5 +627,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 31
+  "policy_revision": 33
 }

@@ -239,16 +239,22 @@ impl App {
     /// there is no default hint to display.
     pub(super) fn reopen_chord(&self) -> Option<String> {
         use keyboard::{KeySequenceStep, key_sequence_step};
+        let is_reopen = |binding: &Value| {
+            matches!(
+                binding["action"].as_str(),
+                Some("pane.reopen" | "closed.reopen_last")
+            )
+        };
         if let Some(chord) = self
             .user_bindings
             .iter()
-            .filter(|binding| binding["default"] == false && binding["action"] == "pane.reopen")
+            .filter(|binding| binding["default"] == false && is_reopen(binding))
             .filter_map(|binding| binding["chord"].as_str())
             .find(|chord| {
                 matches!(
                     key_sequence_step(&self.user_bindings, chord),
                     KeySequenceStep::Exact(binding)
-                        if binding["action"] == "pane.reopen" && binding["params"].is_object()
+                        if is_reopen(&binding)
                 ) && chord.match_indices(' ').all(|(end, _)| {
                     matches!(
                         key_sequence_step(&self.user_bindings, &chord[..end]),
@@ -259,7 +265,7 @@ impl App {
         {
             return Some(kit::format_chord(chord, kit::MAC));
         }
-        let (mods, key) = keys::default_chord(kit::MAC, "pane.reopen", None)?;
+        let (mods, key) = keys::chord_of_command(kit::MAC, keys::Command::ReopenClosed)?;
         let chord = palette_rows::chord_string(mods, key);
         matches!(
             key_sequence_step(&self.user_bindings, &chord),
@@ -274,8 +280,52 @@ impl App {
             self.geometry().workspace,
             toast.toast.can_undo,
             &toast.toast.body,
-            self.reopen_chord().as_deref(),
+            self.toast_undo_chord(toast).as_deref(),
         ))
+    }
+
+    pub(super) fn toast_undo_chord(&self, toast: &pane_close::UndoToast) -> Option<String> {
+        if toast.edit.is_some() {
+            return self
+                .user_bindings
+                .iter()
+                .filter(|binding| binding["action"] == "edit.undo" && binding["params"].is_object())
+                .filter_map(|binding| binding["chord"].as_str())
+                .next()
+                .map(|chord| kit::format_chord(chord, kit::MAC));
+        }
+        self.reopen_chord()
+    }
+
+    pub(super) fn offer_layout_undo(&mut self, name: &str, revision: u64) {
+        if self.toast_mode == notices::Mode::Off {
+            return;
+        }
+        let mut toast = pane_close::UndoToast::new(
+            pane_close::Toast {
+                title: format!("Deleted “{}”", text_safe::clean(name)),
+                body: String::new(),
+                can_undo: true,
+                pane: String::new(),
+                secs: 10,
+            },
+            Instant::now(),
+        );
+        toast.edit = Some((revision, self.rt.restarts()));
+        self.undo_toast = Some(toast);
+        self.force_dirty = true;
+    }
+
+    pub(super) fn undo_toast_action(&mut self) {
+        if let Some((revision, generation)) = self.undo_toast.as_ref().and_then(|toast| toast.edit)
+        {
+            self.undo_toast = None;
+            if self.rt.restarts() == generation {
+                self.launch_action("edit.undo".into(), json!({"expected_revision":revision}));
+            }
+        } else {
+            self.undo_reopen();
+        }
     }
 
     /// Undo: Core reopens the most recently closed pane. Says so when that is a different pane
@@ -304,7 +354,7 @@ impl App {
         };
         match layout.hit(point) {
             Some(ToastButton::Undo) => {
-                self.undo_reopen();
+                self.undo_toast_action();
             }
             Some(ToastButton::Dismiss) => {
                 if self.motion_allowed() {
@@ -323,6 +373,7 @@ impl App {
 
     /// Expires the toast when its time is up; true while it is still fading or waiting.
     pub(super) fn toast_tick(&mut self, now: Instant) {
+        self.recently_closed_tick(now);
         if self.undo_toast.as_ref().is_some_and(|t| t.expired(now)) {
             self.undo_toast = None;
             self.force_dirty = true;
@@ -340,11 +391,20 @@ impl App {
     }
 
     pub(super) fn toast_wake(&self, now: Instant) -> Option<Instant> {
-        let t = self.undo_toast.as_ref()?;
-        let at = t.next_change(now)?;
-        // Wake at the start of the fade, then the fade itself runs frames.
-        let fade_start = at.checked_sub(pane_close::FADE).filter(|s| *s > now);
-        Some(fade_start.unwrap_or(at))
+        let toast = self
+            .undo_toast
+            .as_ref()
+            .and_then(|toast| toast.next_change(now))
+            .map(|at| {
+                // Wake at the start of the fade, then the fade itself runs frames.
+                at.checked_sub(pane_close::FADE)
+                    .filter(|s| *s > now)
+                    .unwrap_or(at)
+            });
+        toast
+            .into_iter()
+            .chain(self.recently_closed_wake(now))
+            .min()
     }
 }
 

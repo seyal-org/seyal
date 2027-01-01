@@ -49,6 +49,8 @@ pub(crate) struct Hosts {
     pub(crate) next: u64,
     pub(crate) conns: std::collections::HashMap<String, Conn>,
     pub(crate) connects: super::cancel::Connects,
+    /// A changed route cannot use its old control socket while it is being closed.
+    pub(crate) closing: std::collections::HashSet<String>,
 }
 
 pub struct State {
@@ -217,6 +219,7 @@ impl State {
             hosts: Mutex::new(Hosts {
                 conns: Default::default(),
                 connects: Default::default(),
+                closing: Default::default(),
                 profiles,
                 next,
             }),

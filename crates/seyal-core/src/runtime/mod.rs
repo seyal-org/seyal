@@ -26,8 +26,12 @@ mod call;
 #[cfg(test)]
 mod call_path_tests;
 pub mod capability;
+mod closed_items;
+mod closed_restore;
+mod closed_store;
 mod closed_tabs;
-use closed_tabs::{ClosedPane, ClosedTab};
+mod edit_history;
+pub(super) use closed_tabs::{ClosedPane, ClosedTab};
 mod cwd_save;
 mod discovery;
 pub(crate) mod embedder;
@@ -198,6 +202,8 @@ pub struct Runtime {
     layout_ids_blocked: Option<String>,
     pub(crate) model: crate::lockrank::Ranked<Model>,
     undo_closed: Mutex<VecDeque<ClosedPane>>,
+    pub(crate) closed_store: closed_store::Store,
+    edit_history: edit_history::History,
     pub(crate) state_file: Option<std::path::PathBuf>,
     pub(crate) st: crate::runtime::state::State,
     pub(crate) access_notices: crate::access_notice::Notices,
@@ -579,6 +585,8 @@ impl Runtime {
             extension_actions: Mutex::new(Default::default()),
             model: crate::lockrank::Ranked::new(crate::lockrank::rank::MODEL, "model", model),
             undo_closed: Mutex::new(VecDeque::new()),
+            closed_store: closed_store::Store::open(state_file.as_deref()),
+            edit_history: edit_history::History::default(),
             st: crate::runtime::state::State::new(
                 state_file.as_ref().and_then(|f| f.parent()).map(Into::into),
                 revision,
@@ -757,6 +765,9 @@ impl Runtime {
             });
         }
         runtime.supervisor_pass("expire closed", || runtime.expire_closed());
+        if tick.is_multiple_of(5) {
+            runtime.supervisor_pass("recently closed store", || runtime.maintain_closed_store());
+        }
         runtime.supervisor_pass("sweep closing sessions", || {
             runtime.sweep_closing_sessions()
         });
@@ -925,6 +936,8 @@ impl Runtime {
     pub(crate) fn release_state_lock(&self) {
         // What a failed save left unwritten goes to disk first: the successor reads the files.
         self.flush_stores();
+        self.maintain_closed_store();
+        self.closed_store.set_handed_off(true);
         self.flush_runs();
         self.tokens().retry_save();
         self.more.retry_saves();
@@ -1067,6 +1080,7 @@ impl Runtime {
                 // after a handoff requires actually getting the state directory back.
                 if held {
                     self.history.set_handed_off(false);
+                    self.closed_store.set_handed_off(false);
                 }
             }
             Err(e) => {

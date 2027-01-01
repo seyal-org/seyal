@@ -57,7 +57,7 @@ impl App {
     }
 
     /// The rows for what is typed. With nothing typed the current choice is highlighted.
-    fn show_pick_rows(&mut self) {
+    pub(super) fn show_pick_rows(&mut self) {
         let Some(chosen) = &self.pick else {
             return;
         };
@@ -81,6 +81,12 @@ impl App {
 
     /// Runs the choice shown in row `index`; a choice that cannot be picked does nothing.
     pub(super) fn pick_choose(&mut self, index: usize) {
+        if let Some(closed) = self.pick.as_ref().and_then(|pick| pick.closed.clone()) {
+            if let Some(row) = self.filtered.get(index).cloned() {
+                self.activate_recently_closed(&closed, &row);
+            }
+            return;
+        }
         let Some(option) = self
             .filtered
             .get(index)
@@ -103,6 +109,9 @@ impl App {
         let Some(chosen) = self.pick.take() else {
             return;
         };
+        if chosen.closed.is_some() {
+            self.form_prep = None;
+        }
         if !chosen.can_back {
             self.set_overlay(Overlay::None);
             return;
@@ -130,6 +139,15 @@ impl App {
     }
 
     pub(super) fn pick_key(&mut self, key: &WinitKey, leader: bool) {
+        if self.pick.as_ref().is_some_and(|pick| pick.closed.is_some())
+            && let Some((mods, reopen)) =
+                keys::chord_of_command(cfg!(target_os = "macos"), keys::Command::ReopenClosed)
+            && keyboard::key_chord(key, self.modifiers).as_deref()
+                == Some(&palette_rows::chord_string(mods, reopen))
+            && !self.user_binding_claims(key)
+        {
+            return self.reopen_last_closed();
+        }
         if self.is_actions_key(key) {
             self.open_row_actions();
             self.force_dirty = true;

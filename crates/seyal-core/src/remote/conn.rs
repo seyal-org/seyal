@@ -28,9 +28,14 @@ const ASK_BOUND: Duration = Duration::from_secs(8);
 
 impl Runtime {
     pub(crate) fn host(&self, id: &str) -> Result<Profile, ErrorBody> {
-        self.rx()
-            .hosts
-            .locked()
+        let hosts = self.rx().hosts.locked();
+        if hosts.closing.contains(id) {
+            return Err(err(
+                "busy",
+                "The previous connection is closing. Try this host again shortly.",
+            ));
+        }
+        hosts
             .profiles
             .iter()
             .find(|p| p.id == id)
