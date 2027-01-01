@@ -89,6 +89,7 @@ agents_api.rs agents
 agents_api agents
 agents agents
 agents/acp/edit_reports.rs agents
+agents/acp/managed_prompt.rs agents
 agents/manifest/hook_profile.rs agents
 agents/runs/edits.rs agents
 # Term has its own source tree outside this manifest's Core architecture check.
