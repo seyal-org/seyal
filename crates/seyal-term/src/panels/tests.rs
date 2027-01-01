@@ -744,6 +744,23 @@ fn ended_agent_names_the_parent_repo_as_other_work_after_a_worktree_home() {
 }
 
 #[test]
+fn an_away_row_is_taller_and_the_rows_after_it_follow_its_real_height() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[
+        {"agent":"a","state":"working","pane":"p1","home":{"path":"/p/a"},
+         "current_dir":"/p/elsewhere","repos":[],"exited":false},
+        {"agent":"b","state":"working","pane":"p2","home":{"path":"/p/b"},
+         "current_dir":"/p/b","repos":[],"exited":false}
+    ]}}));
+    let layout = state.agents_layout([0.0, 0.0, 250.0, 300.0]);
+    let heights: Vec<f32> = layout.rows.iter().map(|(r, _)| r[3]).collect();
+    assert_eq!(heights.len(), 2);
+    assert!(heights.contains(&60.0) && heights.contains(&44.0));
+    let (first, second) = (layout.rows[0].0, layout.rows[1].0);
+    assert_eq!(first[1] + first[3], second[1]);
+}
+
+#[test]
 fn away_agent_row_is_legible_in_light_and_dark_at_sidebar_width() {
     let mut state = PanelsState::new();
     state.activity = activity::parse_activity(&json!({"activity":{"agents":[{
@@ -774,10 +791,12 @@ fn away_agent_row_is_legible_in_light_and_dark_at_sidebar_width() {
             ),
             "{dark}: {texts:?}"
         );
-        assert!(
-            texts.iter().any(|t| t.contains("fix-login")),
-            "{dark}: {texts:?}"
-        );
+        // The row keeps its two lines and adds the away line; the home folder and branch
+        // are in the hover card and the spoken row.
+        let spoken = state.item_description(agents::Item(0)).unwrap();
+        assert!(spoken.contains("fix-login"), "{spoken}");
+        assert!(spoken.contains("really-long-project"), "{spoken}");
+        assert_eq!(layout.rows[0].0[3], 60.0);
     }
 }
 
