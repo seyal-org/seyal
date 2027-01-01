@@ -134,6 +134,9 @@ workflows/target.rs agents
 workflows/tests_actions.rs agents
 workflows/tests_p27.rs agents
 workflows agents
+agents/manifest/hook_profile.rs agents
+agents/task_live_text.rs agents
+agents/task_store/retained_text.rs agents
 agents/start.rs agents
 agents/task/completion.rs agents
 agents/titles.rs agents
@@ -148,6 +151,7 @@ timeline.rs workspace
 timeline/tests.rs workspace
 hooks.rs agents
 hooks agents
+hooks/report/submit.rs agents
 # work: work items, repositories
 work work
 work_api.rs work
@@ -177,6 +181,7 @@ roots.rs security
 # persistence: state files, recovery, history
 persistence persistence
 persistence/live_wire.rs persistence
+persistence/live/endpoint_tests.rs persistence
 # plugins: manifests, hooks, marketplace
 plugins.rs plugins
 plugins plugins
