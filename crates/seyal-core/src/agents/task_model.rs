@@ -190,6 +190,9 @@ pub(crate) struct TaskExt {
     pub verify_source: Option<String>,
     pub verified: Option<Value>,
     pub text: String,
+    /// The task as its giver wrote it, kept in memory only (never written to the journal), so a
+    /// failed task can be tried again. Gone after a restart.
+    pub ask: String,
     pub delivery_secs: u64,
     pub source: String,
     pub cwd: Option<String>,

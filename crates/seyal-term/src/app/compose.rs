@@ -861,6 +861,12 @@ impl App {
             s.cursor
                 .map(|c| (f32::from(c.y) + 1.0) * self.cell.1 / self.scale),
         );
+        self.draw_away(
+            &mut chrome,
+            colors,
+            s.cursor
+                .map(|c| (f32::from(c.y) + 1.0) * self.cell.1 / self.scale),
+        );
         self.recovery_refresh();
         self.watch_list();
         self.cx_reads();

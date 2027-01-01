@@ -18,6 +18,8 @@ pub(super) mod agent_changes;
 use agent_changes::draw_agent_changes;
 #[path = "right/changes_draw.rs"]
 mod changes_draw;
+#[path = "right/failed_draw.rs"]
+mod failed_draw;
 #[path = "right/review_draw.rs"]
 mod review_draw;
 #[path = "right/run_evidence.rs"]

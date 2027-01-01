@@ -99,6 +99,12 @@ Select a run and press **Enter** to open its saved details, even when the run ha
 
 Open a live run from its agent row’s **Open Run Details** menu. When the sidebar can’t show the agent list, **Agent runs** also offers the live run directly. A run opens on its **Summary**. It shows the agent’s name, a state such as **Waiting for you** or **Working**, and a line of known facts. A **Needs you** card appears when an approval or question is pending. When the card offers review, click it or press **K**.
 
+When a task failed, the Summary shows a card in that slot with the task's name, the reason Core recorded, and three choices. **Try Again** (key **A**) gives the same text to the same agent as a new task. It is dimmed, with the reason, when Seyal restarted and no longer holds the text, which it keeps in memory only. **Give to Another Agent…** (key **G**) opens the hand-over form with the text filled in. For each task that waited for the failed one, **Start** and the task's name **without it** (key **S**) delivers that task now, even though the failed task would have held it or already stopped it. A task that still waits shows **Next:** and the task's name, who it waits for, and **Start Now** (key **S**). **Not in release 1.0.0.**
+
+### While you were away
+
+**Not in release 1.0.0.** After `ui.away_minutes` minutes (default 30; `0` turns it off) without any input or focus in the window, the next time you move the pointer or return to the window one card lists what needs you, what failed, what finished and what still runs. It is built from the Activity list the window already shows and stores nothing. It appears only when something happened. **Esc** or the first key you type closes it, and it moves to the other half of the window, or waits, rather than cover the line you are typing on. A row's button (**Answer**, **Show**, **Review**) takes you to that agent's place.
+
 Below that are rows for what the run recorded:
 
 - **Changed**, **Last reply** and **Tasks** open their view when you click them or press **Enter**. **Last reply** appears after you have opened the reply, and only while it shows the newest turn.

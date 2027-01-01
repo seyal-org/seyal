@@ -572,6 +572,7 @@ impl App {
                 Some(RightHit::RunSegment(index)) => {
                     self.click_run_segment(index);
                 }
+                Some(RightHit::NeedsCard) if self.failed_card_click(layout.card, point) => {}
                 Some(RightHit::NeedsCard) => {
                     self.open_run_attention();
                 }
@@ -884,7 +885,9 @@ impl App {
         if !self.panel_unobstructed() {
             return false;
         }
-        if focus == PanelFocus::Right && (self.review_key(key) || self.changes_key(key)) {
+        if focus == PanelFocus::Right
+            && (self.review_key(key) || self.changes_key(key) || self.failed_card_key(key))
+        {
             return true;
         }
         if focus == PanelFocus::Right

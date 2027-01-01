@@ -191,6 +191,8 @@ impl App {
             restore_offer: None,
             restore_offered: false,
             first_steps: Default::default(),
+            handover_fill: None,
+            away: Default::default(),
             agent_reports: Default::default(),
             service_interruption: None,
             scene_interruption: None,

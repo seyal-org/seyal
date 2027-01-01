@@ -155,5 +155,6 @@ impl App {
             run.reply_history_refresh_pending = true;
         }
         self.start_pending_run_reply_history_refresh();
+        self.refresh_failed_card(false);
     }
 }

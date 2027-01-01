@@ -16,7 +16,7 @@ pub(crate) use await_registry::{Awaiter, OrchState};
 
 #[path = "task_state.rs"]
 mod task_state;
-pub(crate) use self::task_state::{add_task_state_fields, bounded, is_terminal};
+pub(crate) use self::task_state::{add_state_fields, add_task_state_fields, bounded, is_terminal};
 #[path = "task/completion.rs"]
 mod completion;
 #[path = "task/status_mutation.rs"]
@@ -62,6 +62,8 @@ impl Runtime {
             "agent.await" => self.x_await(p),
             "agent.reply" => self.x_agent_reply(p),
             "agent.task_cancel" => self.x_task_cancel(p),
+            "agent.task_start_now" => self.x_task_start_now(p),
+            "agent.task_retry" => self.x_task_retry(p),
             _ => return None,
         })
     }
@@ -960,6 +962,7 @@ impl Runtime {
             self.x_team(|i| {
                 if let Some(e) = i.tasks.get_mut(&id).and_then(|t| t.ext.as_mut()) {
                     e.text = text.clone();
+                    e.ask = task_text.clone();
                 }
             });
             self.x_team(|i| {

@@ -508,6 +508,8 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "workspace.activate_slot",
             "agent.handover",
             "agent.task",
+            "agent.task_start_now",
+            "agent.task_retry",
             "diff.view",
             "fan.verify",
             "handoff.live",

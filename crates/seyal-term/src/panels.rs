@@ -422,6 +422,8 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 
 // ---------------------------------------------------------------- changes
 
+#[path = "panels/failed_task.rs"]
+pub(in crate::app) mod failed_task;
 #[path = "panels/run.rs"]
 mod run;
 pub(super) use run::{

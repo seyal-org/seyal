@@ -103,6 +103,10 @@ mod launch;
 mod agent_reports;
 #[path = "app/first_steps.rs"]
 mod first_steps;
+#[path = "app/failed_task.rs"]
+mod failed_task;
+#[path = "app/away.rs"]
+mod away;
 #[path = "app/layout_boot.rs"]
 mod layout_boot;
 #[path = "layout_picker.rs"]
@@ -764,6 +768,9 @@ struct App {
     restore_offered: bool,
     /// The first-open panel of a new profile (B6.1).
     first_steps: first_steps::State,
+    /// Task text the next hand-over form opens with (a failed task given to another agent).
+    handover_fill: Option<String>,
+    away: away::State,
     /// The one question about agent reports (A2.4).
     agent_reports: agent_reports::State,
     /// An unexpected service restart, dismissible after its banner was presented.

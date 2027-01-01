@@ -1207,6 +1207,18 @@ description = "Stop a task and what its agent started."
 group = "Advanced tools"
 visibility = "automation"
 
+["agent.task_start_now"]
+title = "Start a Waiting Task Now"
+description = "Deliver a waiting task without its dependencies."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.task_retry"]
+title = "Try a Failed Task Again"
+description = "Give a failed task again to the same agent."
+group = "Advanced tools"
+visibility = "automation"
+
 ["agent.handovers"]
 title = "List Handovers"
 description = "List tasks handed between agents."

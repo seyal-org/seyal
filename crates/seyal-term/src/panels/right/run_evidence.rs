@@ -64,6 +64,8 @@ pub(super) fn run_heights(run: &RunEvidence, width: f32) -> RunHeights {
             title: 0.0,
             card: if summary.needs.is_some() {
                 CARD_HEIGHT + 6.0
+            } else if let Some(failure) = &run.failure {
+                failure.height(width) + 6.0
             } else {
                 0.0
             },
@@ -448,6 +450,11 @@ fn draw_now(
                 ..TextStyle::default()
             },
         );
+    }
+    if summary.needs.is_none()
+        && let Some(failure) = &run.failure
+    {
+        super::failed_draw::draw(scene, layout.card, failure, pointer, colors);
     }
     if let Some(note) = &summary.nothing_note {
         for (index, line) in kit::wrap_lines(note, (layout.context[2] - 16.0).max(0.0), 10.5, 4)

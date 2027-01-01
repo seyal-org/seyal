@@ -15,6 +15,7 @@ use crate::{
 /// Error codes an action may return (`ErrorBody::code`). A test keeps this list in step with the
 /// codes the source can produce.
 pub const ERROR_CODES: &[&str] = &[
+    "task_text_gone",
     "not_ready",
     "would_deadlock",
     "unsupported_driver",

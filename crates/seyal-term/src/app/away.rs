@@ -1,0 +1,564 @@
+//! While you were away (D11.1): after a time without input or focus in the window, one card
+//! lists what needs you, failed, finished and still runs. Built from the Activity data the window
+//! already holds; nothing new is stored and nothing is asked of Core except the one setting.
+//!
+//! The card is window chrome over the terminal. Esc or the first key typed closes it, and it
+//! leaves the line being typed alone: it moves to the other half of the workspace, or stays out
+//! while neither half is clear of the cursor row.
+
+use super::*;
+use crate::app::{
+    appearance::Status,
+    chrome,
+    kit::{ButtonKind, ButtonState},
+    panels::{AgentNode, BgItem, Place},
+    tokens,
+};
+use std::time::Duration;
+
+const WIDTH: f32 = 460.0;
+const HEAD: f32 = 64.0;
+const ROW: f32 = 56.0;
+const FOOT: f32 = 52.0;
+const MARGIN: f32 = 16.0;
+/// Below this the terminal matters more than the card.
+const MIN_AREA: f32 = 240.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Needs,
+    Failed,
+    Done,
+    Working,
+}
+
+impl Kind {
+    fn word(self) -> &'static str {
+        match self {
+            Kind::Needs => "Needs you",
+            Kind::Failed => "Failed",
+            Kind::Done => "Done",
+            Kind::Working => "Working",
+        }
+    }
+
+    fn button(self) -> Option<&'static str> {
+        match self {
+            Kind::Needs => Some("Answer"),
+            Kind::Failed => Some("Show"),
+            Kind::Done => Some("Review"),
+            Kind::Working => None,
+        }
+    }
+
+    fn status(self) -> Status {
+        match self {
+            Kind::Needs => Status::AwaitingInput,
+            Kind::Failed => Status::Failed,
+            Kind::Done => Status::Succeeded,
+            Kind::Working => Status::Working,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Row {
+    pub kind: Kind,
+    pub title: String,
+    pub sub: String,
+    /// Where the row's button takes the person.
+    pub place: Option<Place>,
+}
+
+/// When the person last did anything in the window, and the card that is open.
+#[derive(Default)]
+pub(super) struct State {
+    last: Option<Instant>,
+    card: Option<Card>,
+    /// The last frame left the card out because the line being typed is in the way.
+    cleared: std::cell::Cell<bool>,
+    /// Where the cursor row ended in the last frame, for clicks.
+    cursor: std::cell::Cell<Option<f32>>,
+}
+
+struct Card {
+    away: Duration,
+    rows: Vec<Row>,
+}
+
+/// What the person did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Input {
+    /// A key: typing never opens the card.
+    Key,
+    /// The pointer, or the window gaining focus.
+    Pointer,
+}
+
+impl State {
+    /// Notes an input at `now`. Returns how long the person was away when the gap is at least
+    /// `threshold` and the input may open the card (a key may not).
+    pub(super) fn touch(
+        &mut self,
+        now: Instant,
+        input: Input,
+        threshold: Duration,
+    ) -> Option<Duration> {
+        let gap = self.last.map(|last| now.saturating_duration_since(last));
+        self.last = Some(now);
+        gap.filter(|gap| input == Input::Pointer && !threshold.is_zero() && *gap >= threshold)
+    }
+}
+
+fn needs_you(agent: &AgentNode) -> bool {
+    if agent.has_projection {
+        agent
+            .projection
+            .as_ref()
+            .is_some_and(|mark| mark.status.needs_you())
+    } else {
+        agent.dot.needs_you()
+    }
+}
+
+fn failed(agent: &AgentNode) -> bool {
+    match agent.projection.as_ref().filter(|_| agent.has_projection) {
+        Some(mark) => mark.status == Status::Failed,
+        None => matches!(agent.dot, agent_ui::Dot::Failed),
+    }
+}
+
+fn working(agent: &AgentNode) -> bool {
+    matches!(
+        agent.dot,
+        agent_ui::Dot::Working | agent_ui::Dot::Background
+    )
+}
+
+fn names(items: &[&str]) -> String {
+    let shown: Vec<&str> = items.iter().copied().take(3).collect();
+    let more = items.len().saturating_sub(shown.len());
+    let mut text = shown.join(", ");
+    if more > 0 {
+        text.push_str(&format!(" and {more} more"));
+    }
+    text
+}
+
+fn minutes(secs: u64) -> String {
+    if secs < 90 {
+        "under a minute".into()
+    } else if secs < 3600 * 2 {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{} hours", secs / 3600)
+    }
+}
+
+/// The rows for what happened in the `away` span. What needs you counts whenever it began;
+/// failed and finished count when they happened inside the span; running counts what still runs.
+pub(super) fn rows(away: Duration, agents: &[AgentNode], jobs: &[BgItem]) -> Vec<Row> {
+    let since = away.as_secs();
+    let recent = |agent: &&AgentNode| agent.state_secs.is_none_or(|secs| secs <= since);
+    let mut out = Vec::new();
+    let needs: Vec<&AgentNode> = agents.iter().filter(|a| needs_you(a)).collect();
+    if let Some(first) = needs.first() {
+        out.push(if needs.len() == 1 {
+            Row {
+                kind: Kind::Needs,
+                title: first
+                    .message
+                    .clone()
+                    .map(|m| format!("{} asked: {m}", first.title))
+                    .unwrap_or_else(|| format!("{} needs you", first.title)),
+                sub: first.state_secs.map_or_else(
+                    || "Waiting for you".into(),
+                    |s| format!("Waiting for {}", minutes(s)),
+                ),
+                place: first.place.clone(),
+            }
+        } else {
+            let list: Vec<&str> = needs.iter().map(|a| a.title.as_str()).collect();
+            Row {
+                kind: Kind::Needs,
+                title: format!("{} agents need you", needs.len()),
+                sub: names(&list),
+                place: first.place.clone(),
+            }
+        });
+    }
+    let bad: Vec<&AgentNode> = agents.iter().filter(|a| failed(a)).filter(recent).collect();
+    if let Some(first) = bad.first() {
+        let list: Vec<&str> = bad.iter().map(|a| a.title.as_str()).collect();
+        out.push(Row {
+            kind: Kind::Failed,
+            title: if bad.len() == 1 {
+                format!("{} stopped with an error", first.title)
+            } else {
+                format!("{} agents stopped with an error", bad.len())
+            },
+            sub: if bad.len() == 1 {
+                first.message.clone().unwrap_or_default()
+            } else {
+                names(&list)
+            },
+            place: first.place.clone(),
+        });
+    }
+    let done: Vec<&AgentNode> = agents
+        .iter()
+        .filter(|a| a.unseen && !failed(a) && !needs_you(a))
+        .filter(recent)
+        .collect();
+    if let Some(first) = done.first() {
+        let list: Vec<&str> = done.iter().map(|a| a.title.as_str()).collect();
+        out.push(Row {
+            kind: Kind::Done,
+            title: if done.len() == 1 {
+                format!("{} finished", first.title)
+            } else {
+                format!("{} agents finished", done.len())
+            },
+            sub: names(&list),
+            place: first.place.clone(),
+        });
+    }
+    let mut running: Vec<&str> = jobs.iter().map(|j| j.label.as_str()).collect();
+    running.extend(
+        agents
+            .iter()
+            .filter(|a| working(a))
+            .map(|a| a.title.as_str()),
+    );
+    if !running.is_empty() {
+        out.push(Row {
+            kind: Kind::Working,
+            title: if running.len() == 1 {
+                "1 thing still running".into()
+            } else {
+                format!("{} things still running", running.len())
+            },
+            sub: names(&running),
+            place: jobs.first().and_then(|j| j.place.clone()).or_else(|| {
+                agents
+                    .iter()
+                    .find(|a| working(a))
+                    .and_then(|a| a.place.clone())
+            }),
+        });
+    }
+    out
+}
+
+fn span_text(away: Duration) -> String {
+    let mins = away.as_secs() / 60;
+    match (mins / 60, mins % 60) {
+        (0, m) => format!("{m} minute{}", if m == 1 { "" } else { "s" }),
+        (h, 0) => format!("{h} hour{}", if h == 1 { "" } else { "s" }),
+        (h, m) => format!("{h} hour{} {m} minutes", if h == 1 { "" } else { "s" }),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct Laid {
+    pub card: scene::Rect,
+    pub rows: Vec<scene::Rect>,
+    pub close: scene::Rect,
+}
+
+/// Where the card sits in `area`: in the top half, or the bottom half when `avoid` (the cursor
+/// row, top and bottom) would be under it there. None when neither half is clear.
+pub(super) fn lay_out(area: scene::Rect, rows: usize, avoid: Option<(f32, f32)>) -> Option<Laid> {
+    let [x, y, w, h] = area;
+    if w < MIN_AREA || h < MIN_AREA {
+        return None;
+    }
+    let width = WIDTH.min(w - 2.0 * MARGIN);
+    let height = HEAD + rows as f32 * ROW + FOOT;
+    if height > h - 2.0 * MARGIN {
+        return None;
+    }
+    let left = x + (w - width) / 2.0;
+    let clear = |top: f32| avoid.is_none_or(|(a, b)| b <= top || a >= top + height);
+    let top = [y + MARGIN, y + h - MARGIN - height]
+        .into_iter()
+        .find(|t| clear(*t))?;
+    let card = [left, top, width, height];
+    let row_rects = (0..rows)
+        .map(|i| [left, top + HEAD + i as f32 * ROW, width, ROW])
+        .collect();
+    let close_w = kit::button_width("Close", Some("esc"), false);
+    Some(Laid {
+        card,
+        rows: row_rects,
+        close: [
+            left + width - 20.0 - close_w,
+            top + height - FOOT + 10.0,
+            close_w,
+            kit::BUTTON_HEIGHT,
+        ],
+    })
+}
+
+fn button_rect(row: scene::Rect, label: &str) -> scene::Rect {
+    let w = kit::button_width(label, None, false);
+    [
+        row[0] + row[2] - 20.0 - w,
+        row[1] + (row[3] - kit::BUTTON_HEIGHT) / 2.0,
+        w,
+        kit::BUTTON_HEIGHT,
+    ]
+}
+
+impl App {
+    /// The setting: minutes without input before the card may appear; 0 is off.
+    fn away_threshold(&self) -> Duration {
+        let minutes = self.call("settings.get", json!({"key": "ui.away_minutes"}))["value"]
+            .as_u64()
+            .unwrap_or(30);
+        Duration::from_secs(minutes * 60)
+    }
+
+    /// Every input comes through here first. Returns true when the event is used up (Esc while
+    /// the card is open).
+    pub(super) fn away_event(&mut self, e: &WindowEvent) -> bool {
+        self.away_event_at(e, Instant::now())
+    }
+
+    pub(super) fn away_event_at(&mut self, e: &WindowEvent, now: Instant) -> bool {
+        let input = match e {
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if hints::is_modifier_key(&event.logical_key) {
+                    return false;
+                }
+                let esc = event.logical_key == WinitKey::Named(NamedKey::Escape);
+                if self.away.card.is_some() {
+                    self.close_away();
+                    self.away.last = Some(now);
+                    return esc;
+                }
+                Input::Key
+            }
+            WindowEvent::MouseInput { .. }
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::MouseWheel { .. } => Input::Pointer,
+            WindowEvent::Focused(true) => Input::Pointer,
+            _ => return false,
+        };
+        // The setting is read only when the gap could matter (it cannot be under a minute).
+        let long_gap = self
+            .away
+            .last
+            .is_some_and(|last| now.saturating_duration_since(last) >= Duration::from_secs(60));
+        let threshold = if long_gap {
+            self.away_threshold()
+        } else {
+            Duration::ZERO
+        };
+        if let Some(away) = self.away.touch(now, input, threshold) {
+            self.open_away(away);
+        }
+        false
+    }
+
+    fn open_away(&mut self, away: Duration) {
+        if self.away.card.is_some() {
+            return;
+        }
+        let rows = rows(
+            away,
+            &self.panels.activity.agents,
+            &self.panels.activity.background,
+        );
+        if rows.is_empty() {
+            return;
+        }
+        self.announce(format!(
+            "While you were away, {}: {}",
+            span_text(away),
+            rows.iter()
+                .map(|r| r.title.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+        self.away.card = Some(Card { away, rows });
+        self.force_dirty = true;
+    }
+
+    pub(super) fn close_away(&mut self) {
+        if self.away.card.take().is_some() {
+            self.force_dirty = true;
+        }
+    }
+
+    fn away_laid(&self, cursor_bottom: Option<f32>) -> Option<(Laid, &Card)> {
+        let card = self.away.card.as_ref()?;
+        if self.window_mode {
+            return None;
+        }
+        let row = (self.cell.1 / self.scale).max(8.0);
+        let avoid = cursor_bottom.map(|bottom| (bottom - row, bottom + row));
+        lay_out(self.geometry().workspace, card.rows.len(), avoid).map(|laid| (laid, card))
+    }
+
+    pub(super) fn draw_away(
+        &self,
+        scene: &mut gpu::UiScene,
+        colors: chrome::ChromeColors,
+        cursor_bottom: Option<f32>,
+    ) {
+        self.away.cursor.set(cursor_bottom);
+        let laid = self.away_laid(cursor_bottom);
+        self.away
+            .cleared
+            .set(self.away.card.is_some() && laid.is_none());
+        let Some((laid, card)) = laid else {
+            return;
+        };
+        let (primary, secondary) = (colors.text, tokens::text_secondary(colors.dark));
+        kit::popover_surface(scene, laid.card, kit::Radius::Dialog, colors);
+        let [x, y, w, _] = laid.card;
+        chrome::label(
+            scene,
+            [x + 20.0, y + 14.0, w - 40.0, 24.0],
+            "While you were away",
+            17.0,
+            primary,
+            true,
+        );
+        chrome::label(
+            scene,
+            [x + 20.0, y + 38.0, w - 40.0, 18.0],
+            &format!("{}. Everything kept running.", span_text(card.away)),
+            12.5,
+            secondary,
+            false,
+        );
+        let pointer = self.logical_pointer();
+        for (row, rect) in card.rows.iter().zip(&laid.rows) {
+            scene.shape(gpu::UiShape {
+                rect: [rect[0], rect[1], rect[2], 0.5],
+                fill: tokens::popover_ring(colors.dark),
+                border_width: Some(0.0),
+                ..gpu::UiShape::default()
+            });
+            chrome::label(
+                scene,
+                [rect[0] + 20.0, rect[1], 84.0, rect[3]],
+                row.kind.word(),
+                12.5,
+                colors.status_ink(row.kind.status()),
+                true,
+            );
+            let button = row.kind.button().filter(|_| row.place.is_some());
+            let right = button.map_or(20.0, |label| 28.0 + kit::button_width(label, None, false));
+            let text_w = (rect[2] - 20.0 - 104.0 - right).max(40.0);
+            chrome::label(
+                scene,
+                [rect[0] + 104.0, rect[1] + 8.0, text_w, 20.0],
+                &row.title,
+                13.5,
+                primary,
+                true,
+            );
+            chrome::label(
+                scene,
+                [rect[0] + 104.0, rect[1] + 28.0, text_w, 18.0],
+                &row.sub,
+                12.0,
+                secondary,
+                false,
+            );
+            if let Some(label) = button {
+                let b = button_rect(*rect, label);
+                kit::pill_button(
+                    scene,
+                    b,
+                    label,
+                    if row.kind == Kind::Needs {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Secondary
+                    },
+                    ButtonState {
+                        hot: scene::contains(b, pointer),
+                        ..ButtonState::default()
+                    },
+                    None,
+                    colors,
+                );
+            }
+        }
+        let last = laid.rows.last().map_or(y, |r| r[1] + r[3]);
+        scene.shape(gpu::UiShape {
+            rect: [x, last, w, 0.5],
+            fill: tokens::popover_ring(colors.dark),
+            border_width: Some(0.0),
+            ..gpu::UiShape::default()
+        });
+        chrome::label(
+            scene,
+            [
+                x + 20.0,
+                laid.close[1],
+                laid.close[0] - x - 28.0,
+                laid.close[3],
+            ],
+            "Shown only when something happened.",
+            12.5,
+            secondary,
+            false,
+        );
+        kit::pill_button(
+            scene,
+            laid.close,
+            "Close",
+            ButtonKind::Secondary,
+            ButtonState {
+                hot: scene::contains(laid.close, pointer),
+                ..ButtonState::default()
+            },
+            Some("esc"),
+            colors,
+        );
+    }
+
+    /// A click on the card. A row's button goes to its place and closes the card; Close closes
+    /// it; the rest of the card is used up so nothing beneath it is hit.
+    pub(super) fn away_click(&mut self) -> bool {
+        if self.overlay != Overlay::None || self.away.card.is_none() || self.away.cleared.get() {
+            return false;
+        }
+        let point = self.logical_pointer();
+        let cursor = self.away.cursor.get();
+        let Some((laid, card)) = self.away_laid(cursor) else {
+            return false;
+        };
+        if !scene::contains(laid.card, point) {
+            return false;
+        }
+        let target = card
+            .rows
+            .iter()
+            .zip(&laid.rows)
+            .find_map(|(row, rect)| {
+                let label = row.kind.button().filter(|_| row.place.is_some())?;
+                scene::contains(button_rect(*rect, label), point).then(|| row.place.clone())
+            })
+            .flatten();
+        let close = scene::contains(laid.close, point);
+        if target.is_none() && !close {
+            return true;
+        }
+        self.close_away();
+        if let Some(place) = target {
+            self.goto_place(&place);
+        }
+        self.sync();
+        true
+    }
+}
+
+#[cfg(test)]
+#[path = "away_tests.rs"]
+mod tests;
