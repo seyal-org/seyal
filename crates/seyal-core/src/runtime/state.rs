@@ -586,8 +586,8 @@ impl Runtime {
             return Some(self.serialized_layout(m, p.clone()));
         }
         if super::layout_call::is_geometry_edit(m) || m == "tab.autobalance" {
-            // These actions keep their existing reply shapes, while sharing the gate that
-            // reserves the anchor and split geometry of a saved-host launch.
+            // These actions keep their reply shapes and share the layout gate used to
+            // reserve and publish a saved-host placement.
             let _late_dispatch = self.defer_dispatch();
             let _one = self.st.gate.lock().unwrap_or_else(|e| e.into_inner());
             return Some(self.call_core(m, p.clone()));
@@ -675,6 +675,7 @@ impl Runtime {
             .find(|pane| pane.session == session)
             .map(|pane| pane.id.clone());
         let Some(pane) = pane else {
+            self.forget_undo_for_session(session);
             self.end_session(session);
             return Ok(());
         };

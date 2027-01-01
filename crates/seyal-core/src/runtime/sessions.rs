@@ -4,7 +4,7 @@ use super::*;
 use crate::sync::LockExt;
 
 pub(super) mod placement;
-use placement::commit_pane_placement;
+use placement::{ReservedPlacement, commit_pane_placement};
 
 #[derive(Debug)]
 pub(crate) enum PanePlacement {
@@ -498,7 +498,7 @@ impl Runtime {
         pane: PaneRef<'_>,
         metadata: crate::runtime::state::SessMeta,
         incumbent: Option<&Arc<Session>>,
-        placement: Option<(PanePlacement, HeldIds)>,
+        placement: Option<ReservedPlacement>,
         replacing: Option<Replacing<'_>>,
         publish: Publish<'_>,
     ) -> Result<Option<PlacedSession>, ErrorBody> {
@@ -603,6 +603,12 @@ impl Runtime {
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
         let edits_layout = placement.is_some() || rebind.is_some();
+        let placement_gate = placement.as_ref().map(|_| {
+            self.st
+                .gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         let mut credential_sessions = vec![id.to_owned()];
         if let Some((old, ..)) = rebind.as_ref() {
             credential_sessions.push((*old).to_owned());
@@ -626,17 +632,21 @@ impl Runtime {
             crate::runtime::SessionStartCheckpoint::PaneTokenGatesAcquired,
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
-        // A saved-host placement reserved the layout before starting the program.
-        // A replacement still takes the layout gate only for publication.
         let _late_dispatch = rebind.is_some().then(|| self.defer_dispatch());
-        let layout_gate = rebind.is_some().then(|| {
-            self.st
-                .gate
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        let layout_gate = placement_gate.or_else(|| {
+            rebind.is_some().then(|| {
+                self.st
+                    .gate
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            })
         });
-        if rebind.is_some()
-            && let Err(error) = self.refuse_layout_if_handed_off()
+        if edits_layout
+            && let Err(error) = self.refuse_layout_if_handed_off().and_then(|()| {
+                placement
+                    .as_ref()
+                    .map_or(Ok(()), |reserved| reserved.revalidate(self))
+            })
         {
             drop(layout_gate);
             drop(_pane_effect_guards);
@@ -788,7 +798,7 @@ impl Runtime {
         };
         let mut model = (edits_layout || attach.is_some()).then(|| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
-            (Some((target, held)), Some(model)) => {
+            (Some(reserved), Some(model)) => {
                 // A pane that only names a host (`remote.open_typed`) is not a saved-host pane.
                 let typed = metadata.pane_origin.is_none() && metadata.host.is_some();
                 let saved = (!typed).then(|| crate::layout::SavedHost {
@@ -805,7 +815,19 @@ impl Runtime {
                     endpoint: metadata.host.clone().unwrap_or_default(),
                 });
                 let environment = metadata.environment.clone();
-                commit_pane_placement(model, id, target, held, saved, environment).map(|result| {
+                commit_pane_placement(
+                    model,
+                    id,
+                    &reserved.target,
+                    &reserved.held,
+                    saved,
+                    environment,
+                )
+                .map_err(|mut error| {
+                    error.message.push_str("; the started session was stopped");
+                    error
+                })
+                .map(|result| {
                     if let Some(before) = shape_before.as_ref() {
                         model.remember_active_tab();
                         model.settle_topology(before, balance.unwrap_or(true));
@@ -1323,9 +1345,7 @@ impl Runtime {
         drop(sessions);
     }
 
-    /// Drops any undo entry whose pane holds `session`, WITHOUT ending the session: used when the
-    /// session has been made visible again (`pane.attach`) so the undo timer cannot reclaim a now
-    /// on-screen session.
+    /// Drops the undo entry for a session being closed or made visible again.
     pub(super) fn forget_undo_for_session(&self, session: &str) {
         self.undo_closed
             .locked()
