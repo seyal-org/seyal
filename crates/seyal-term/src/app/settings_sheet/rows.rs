@@ -42,7 +42,7 @@ const TEXT_GAP: f32 = 12.0;
 const COPY_TOML_W: f32 = 92.0;
 /// A description beside its control wraps to this many lines; stacked full width, to two.
 const HELP_LINES_BESIDE: usize = 4;
-const HELP_LINES_STACKED: usize = 2;
+const HELP_LINES_STACKED: usize = 3;
 /// Lines of a switch's status note; a held change names its request, so it is not cut short.
 const STATUS_LINES: usize = 4;
 
