@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 type Grid = (u16, u16);
 type Rect = [f32; 4];
 
-pub(super) enum PlacementTarget<'a> {
+pub(in crate::runtime) enum PlacementTarget<'a> {
     Pane(&'a str),
     Tab(&'a str),
 }
@@ -41,13 +41,30 @@ impl Runtime {
         after: &Model,
         target: Option<PlacementTarget<'_>>,
     ) -> Option<PlacementResult> {
-        if !self.tool_placement() {
-            return None;
-        }
-        let needed = PaneCells {
+        self.placement_with_grid(
+            before,
+            after,
+            target,
+            self.placement_minimum()?,
+            |session| self.session(session)?.placement_grid(),
+        )
+    }
+
+    pub(in crate::runtime) fn placement_minimum(&self) -> Option<PaneCells> {
+        self.tool_placement().then(|| PaneCells {
             columns: self.setting_u64("agents.min_pane_columns", 50) as u16,
             lines: self.setting_u64("agents.min_pane_lines", 10) as u16,
-        };
+        })
+    }
+
+    pub(in crate::runtime) fn placement_with_grid(
+        &self,
+        before: &Model,
+        after: &Model,
+        target: Option<PlacementTarget<'_>>,
+        needed: PaneCells,
+        session_grid: impl Fn(&str) -> Option<Grid>,
+    ) -> Option<PlacementResult> {
         let previous: BTreeMap<_, _> = tabs(before)
             .map(|(workspace, tab)| (tab.id.as_str(), (workspace, tab)))
             .collect();
@@ -94,7 +111,10 @@ impl Runtime {
                 &mut other
             };
             let old = previous.get(tab.id.as_str()).and_then(|(_, tab)| {
-                Some((*tab, self.placement_tab_grid(before, tab, &sessions)?))
+                Some((
+                    *tab,
+                    self.placement_tab_grid(before, tab, &sessions, &session_grid)?,
+                ))
             });
             let Some(grid) = old.map(|(_, grid)| grid) else {
                 // A startup grid and another tab's report tell us nothing about this tab.
@@ -173,7 +193,11 @@ impl Runtime {
             .iter()
             .map(|p| (p.id.as_str(), p.session.as_str()))
             .collect();
-        let grid = requested_grid.or_else(|| self.placement_tab_grid(&model, tab, &sessions));
+        let grid = requested_grid.or_else(|| {
+            self.placement_tab_grid(&model, tab, &sessions, |id| {
+                self.session(id)?.placement_grid()
+            })
+        });
         let (dir, before) = model
             .auto_insertion(pane, grid, scheme)
             .map_err(super::le)?;
@@ -265,6 +289,7 @@ impl Runtime {
         model: &Model,
         tab: &Tab,
         sessions: &BTreeMap<&str, &str>,
+        session_grid: impl Fn(&str) -> Option<Grid>,
     ) -> Option<Grid> {
         let (grid, reported) = {
             let cache = self.st.placement_grids.locked();
@@ -280,9 +305,7 @@ impl Runtime {
             .into_iter()
             .filter(|(pane, _)| reported.contains(pane))
             .filter_map(|(pane, rect)| {
-                let size = self
-                    .session(sessions.get(pane.as_str())?)?
-                    .placement_grid()?;
+                let size = session_grid(sessions.get(pane.as_str())?)?;
                 (size.0 != 0 && size.1 != 0).then(|| full_grid(size, rect))
             })
             .fold(grid, min_grid);

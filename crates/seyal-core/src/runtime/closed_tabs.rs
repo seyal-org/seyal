@@ -10,12 +10,16 @@ static NEXT_GROUP: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct ClosedPane {
     pub(crate) pane: Pane,
     pub(crate) tab: String,
+    pub(crate) workspace: String,
     pub(crate) before: Tab,
     pub(crate) after: Tab,
     pub(crate) expires: Instant,
     /// Set when the whole tab was closed: one entry per pane shares it, so one reopen brings the
     /// tab back with all of them.
     pub(crate) tab_info: Option<ClosedTab>,
+    /// The tab was explicitly removed after this pane closed. If the whole tab comes back,
+    /// this older pane stays available through Recently Closed.
+    pub(crate) tab_removed: bool,
 }
 
 /// Where a closed tab sat, and what is left of it when it stayed as the workspace's empty tab.
@@ -130,7 +134,7 @@ impl Runtime {
     /// group shares one expiry, the earliest of its entries. Anything else stays where it is.
     pub(super) fn take_closed_panes_of_tab(&self, tab: &str, place: &ClosedTab) -> Vec<ClosedPane> {
         let mut q = self.undo_closed.locked();
-        let mine = |c: &ClosedPane| c.tab == tab && c.tab_info.is_none();
+        let mine = |c: &ClosedPane| c.tab == tab && c.tab_info.is_none() && !c.tab_removed;
         let panes_of = |c: &ClosedPane| {
             let mut ids = Vec::new();
             if let Some(root) = &c.before.root {
@@ -189,14 +193,8 @@ impl Runtime {
         let Some(group_id) = last.group() else {
             return Err(err("not_found", "no closed tab to reopen"));
         };
-        let mut group = vec![last];
-        {
-            let mut q = self.undo_closed.locked();
-            while q.back().is_some_and(|c| c.group() == Some(group_id)) {
-                group.extend(q.pop_back());
-            }
-        }
-        group.reverse();
+        let mut group = take_group(&mut self.undo_closed.locked(), group_id);
+        group.push(last);
         let end_all = |group: &[ClosedPane]| {
             for c in group {
                 self.end_session(&c.pane.session);
@@ -267,15 +265,17 @@ impl Runtime {
         })))
     }
 
-    /// Drops the undo entries of panes that were closed out of `tabs`, which no longer exist, and
-    /// those of closed tabs that sat in `workspace`, which no longer exists either, and ends their
-    /// kept sessions. Without this a later `pane.reopen` would fail on the missing tab and hold
-    /// back older entries until they expire.
+    /// Ends held sessions from a closed workspace or an obsolete tab group. A pane closed
+    /// individually before its tab was removed can still use its own tab.
     pub(super) fn forget_undo_in_tabs(&self, tabs: &[String], workspace: Option<&str>) {
         let gone = {
             let mut queue = self.undo_closed.locked();
             let mut ids = Vec::new();
-            queue.retain(|c| {
+            queue.retain_mut(|c| {
+                if workspace.is_none() && c.tab_info.is_none() && tabs.contains(&c.tab) {
+                    c.tab_removed = true;
+                    return true;
+                }
                 let drop = tabs.contains(&c.tab)
                     || workspace
                         .is_some_and(|w| c.tab_info.as_ref().is_some_and(|i| i.workspace == w));

@@ -5,6 +5,7 @@ use super::*;
 
 mod args;
 mod geometry;
+mod legacy_move;
 mod modes;
 pub(super) mod move_action;
 mod pane_edit;
@@ -12,10 +13,11 @@ mod pane_focus;
 mod placement_guard;
 pub(crate) use placement_guard::PlacementGrid;
 mod reopen_guard;
+mod reopen_pane;
 mod ws_tab;
 
 use args::*;
-use placement_guard::PlacementTarget;
+pub(super) use placement_guard::PlacementTarget;
 
 /// What a group did with an action.
 pub(super) enum Flow {
@@ -135,13 +137,21 @@ impl Runtime {
         if method == "pane.new" {
             return self.pane_new(p);
         }
-        let shape_before = self.model.locked().shapes();
-        let before = self.layout_before(method);
         let exact = method == "layout.move";
+        let legacy = self
+            .personal_legacy_move(method)
+            .filter(|_| method == "tab.reorder" || !self.tool_placement());
+        let shape_before = (!exact && legacy.is_none()).then(|| self.model.locked().shapes());
+        let before = self.layout_before(method);
+        let mut movement = None;
         let flow = if let Some(session) = closing_agent_session {
             self.terminate_pane(p, Some(session))?
         } else if exact {
             self.move_layout(p)?
+        } else if let Some(kind) = legacy {
+            let (out, captured) = self.apply_legacy_move(method, p, kind)?;
+            movement = Some(captured);
+            Flow::Settled(out)
         } else if is_geometry_edit(method) {
             self.apply_geometry(method, p)?
         } else {
@@ -152,19 +162,26 @@ impl Runtime {
             Flow::Settled(v) => v,
         };
         if method != "layout.rects" {
-            if !exact && method != "tab.history" {
-                self.model.locked().remember_active_tab();
-            }
             // A change of topology equalizes (per layout.autobalance) and ends a zoom; a drag
             // resize or anything that leaves the shape alone keeps the ratios as they are.
-            if !exact {
+            if let Some(shape_before) = shape_before {
                 let default = self.autobalance();
-                self.model.locked().settle_topology(&shape_before, default);
+                let mut model = self.model.locked();
+                if method != "tab.history" {
+                    model.remember_active_tab();
+                }
+                model.settle_topology(&shape_before, default);
             }
             self.save_layout();
             if self.layout_changed(&before) {
                 let kind = method.split_once('.').map_or(method, |(kind, _)| kind);
                 self.emit(&format!("{kind}.changed"), json!({"action": method}));
+            }
+        }
+        if let Some(movement) = movement {
+            let handed_off = self.st.persist.locked().frozen.as_deref() == Some(super::HANDED_OFF);
+            if !handed_off {
+                self.record_movement(movement);
             }
         }
         Ok(out)

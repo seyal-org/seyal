@@ -183,8 +183,21 @@ impl Runtime {
         {
             return Err(err("too_large", "the layout move result exceeds 48 KiB"));
         }
+        let restored = undo
+            .as_ref()
+            .filter(|_| result["restored"] == true)
+            .map(|receipt| {
+                (
+                    receipt.movement.clone(),
+                    receipt.movement.reverse_receipt(&original, &candidate),
+                )
+            });
         self.publish_layout_candidate(&original, candidate)?;
         *undo = inverse;
+        drop(undo);
+        if let Some((original, redo)) = restored {
+            self.record_move_receipt_restore(&original, redo);
+        }
         Ok(Flow::Settled(result))
     }
 }

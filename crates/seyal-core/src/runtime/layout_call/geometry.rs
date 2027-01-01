@@ -216,6 +216,11 @@ impl Runtime {
                 model.move_tab(&a.tab, &a.workspace).map_err(le)?;
                 Value::Null
             }
+            "tab.reorder" => {
+                let a: TabIndex = params(p)?;
+                model.reorder_tab(&a.tab, a.index).map_err(le)?;
+                Value::Null
+            }
             "tab.set_gap" => {
                 let a: Gap = params(p)?;
                 model.set_gap_cells(&a.tab, a.gap_cells).map_err(le)?;

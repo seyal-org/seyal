@@ -47,12 +47,8 @@ impl Runtime {
                 json!({"tab":self.model.locked().navigate_tab(n).map_err(le)?})
             }
             "tab.reorder" => {
-                let a: TabIndex = params(p)?;
-                self.model
-                    .locked()
-                    .reorder_tab(&a.tab, a.index)
-                    .map_err(le)?;
-                Value::Null
+                let inputs = self.geometry_inputs(method, &p);
+                self.geometry_edit(&mut self.model.locked(), method, p, inputs)?
             }
             "workspace.collapse" => {
                 let a: WsCollapse = params(p)?;
@@ -460,21 +456,23 @@ impl Runtime {
                         .map(|pane| ClosedPane {
                             pane,
                             tab: a.tab.clone(),
+                            workspace: info.workspace.clone(),
                             before: before.clone(),
                             after: after.clone().unwrap_or_else(|| before.clone()),
                             expires,
                             tab_info: Some(info.clone()),
+                            tab_removed: false,
                         })
                         .collect::<Vec<_>>();
                     (ids, sessions, kept, entries, place)
                 };
-                if undo.is_empty() && !kept_empty {
+                if undo.is_empty() && !kept_empty && retention > 0 {
                     // The tab was already empty: its panes were closed one by one and the window
                     // removes the empty tab. Their undo entries become the closed tab's.
                     undo = self.take_closed_panes_of_tab(&a.tab, &place);
                 }
                 if !kept_empty {
-                    // The tab is gone: undo entries that point at it could never be restored.
+                    // An earlier pane close can still bring its session back in a new tab.
                     self.forget_undo_in_tabs(std::slice::from_ref(&a.tab), None);
                 }
                 if retention == 0 || undo.is_empty() {

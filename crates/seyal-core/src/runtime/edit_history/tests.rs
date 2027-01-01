@@ -2,6 +2,8 @@ use crate::access::{Caller, with_caller};
 
 use super::*;
 
+mod joined_move_tests;
+
 fn person<T>(f: impl FnOnce() -> T) -> T {
     with_caller(Some(Caller::full()), f)
 }

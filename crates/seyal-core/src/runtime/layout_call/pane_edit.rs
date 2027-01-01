@@ -508,15 +508,17 @@ impl Runtime {
                         .workspaces
                         .iter()
                         .find(|w| w.tabs.iter().any(|t| t.id == tab_id))
-                        .map(|w| w.id.clone());
+                        .map(|w| w.id.clone())
+                        .ok_or_else(|| err("not_found", format!("no tab {tab_id}")))?;
                     let (sid, empty) = model.close_pane(&a.pane).map_err(le)?;
-                    let workspace_tabs = workspace
-                        .as_ref()
-                        .and_then(|id| model.workspaces.iter().find(|w| &w.id == id))
+                    let workspace_tabs = model
+                        .workspaces
+                        .iter()
+                        .find(|w| w.id == workspace)
                         .map(|w| w.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>())
                         .unwrap_or_default();
                     let closed_workspace = (a.close_empty_workspace && empty)
-                        .then(|| workspace.and_then(|id| model.close_workspace_if_empty(&id)))
+                        .then(|| model.close_workspace_if_empty(&workspace))
                         .flatten();
                     let after = model
                         .workspaces
@@ -533,10 +535,12 @@ impl Runtime {
                             .map(|after| ClosedPane {
                                 pane,
                                 tab: tab_id,
+                                workspace,
                                 before,
                                 after,
                                 expires: Instant::now() + Duration::from_secs(retention),
                                 tab_info: None,
+                                tab_removed: false,
                             }),
                         closed_workspace,
                         workspace_tabs,
@@ -559,58 +563,7 @@ impl Runtime {
                 json!({"tab_empty":empty,"closed_workspace":closed_workspace,"retained_secs":retained})
             }
             "pane.terminate" => return self.terminate_pane(p, None),
-            "pane.reopen" => {
-                self.expire_closed();
-                // Entries whose tab is gone can never be restored: drop them (and their kept
-                // sessions) instead of letting them block the older ones. A closed tab's entries
-                // carry their own tab and need none.
-                let (closed, placement) = loop {
-                    let pending = self.reopen_placement()?;
-                    if let Some(refusal) = pending.as_ref().filter(|result| result.refused()) {
-                        return answer(json!({"placement": refusal}));
-                    }
-                    let Some(entry) = self.undo_closed.locked().pop_back() else {
-                        return Err(err("not_found", "no closed pane is available to reopen"));
-                    };
-                    if entry.tab_info.is_some() {
-                        match self.reopen_tab(entry)? {
-                            Some(back) => return Ok(Flow::Settled(placement_reply(back, pending))),
-                            None => continue,
-                        }
-                    }
-                    let tab_exists = self
-                        .model
-                        .locked()
-                        .workspaces
-                        .iter()
-                        .any(|w| w.tabs.iter().any(|t| t.id == entry.tab));
-                    if tab_exists {
-                        break (entry, pending);
-                    }
-                    self.end_session(&entry.pane.session);
-                };
-                let sessions = self.sessions.locked();
-                if !sessions.contains_key(&closed.pane.session) {
-                    drop(sessions);
-                    self.prune_session_meta(&closed.pane.session);
-                    return Err(err("not_found", "closed pane session has expired"));
-                }
-                let pane_id = closed.pane.id.clone();
-                let session_id = closed.pane.session.clone();
-                let restore = self.model.locked().restore_closed_pane(
-                    &closed.tab,
-                    &closed.after,
-                    closed.before.clone(),
-                    closed.pane.clone(),
-                );
-                if let Err(e) = restore {
-                    drop(sessions);
-                    self.undo_closed.locked().push_back(closed);
-                    return Err(le(e));
-                }
-                drop(sessions);
-                placement_reply(json!({"pane":pane_id,"session":session_id}), placement)
-            }
+            "pane.reopen" => return self.reopen_held_pane(),
             other => return Err(err("unknown_method", format!("no action {other}"))),
         };
         Ok(Flow::Settled(out))

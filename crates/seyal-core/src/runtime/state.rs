@@ -590,12 +590,7 @@ impl Runtime {
             // reserve and publish a saved-host placement.
             let _late_dispatch = self.defer_dispatch();
             let _one = self.st.gate.lock().unwrap_or_else(|e| e.into_inner());
-            let before = self.capture_legacy_move(m);
-            let out = self.call_core(m, p.clone());
-            if let Ok(reply) = &out {
-                self.record_layout_move(m, before.as_ref(), reply);
-            }
-            return Some(out);
+            return Some(self.call_core(m, p.clone()));
         }
         match m {
             "layout.get" => Some(self.call_core(m, p.clone()).map(|mut v| {
@@ -724,7 +719,6 @@ impl Runtime {
             ));
         }
         let before = self.layout_before(m);
-        let move_before = before.is_none().then(|| self.capture_legacy_move(m)).flatten();
         let close = self.capture_close(m, &p);
         let mut out = edit(p)?;
         if crate::agents::lifecycle::placement_refused(&out) {
@@ -762,7 +756,9 @@ impl Runtime {
         if let Some(o) = out.as_object_mut() {
             o.insert("revision".into(), json!(rev));
         }
-        self.record_layout_move(m, before.as_ref().or(move_before.as_ref()), &out);
+        if m == "layout.move" {
+            self.record_layout_move(&out);
+        }
         Ok(out)
     }
 
@@ -815,6 +811,9 @@ mod cwd_tests {
         assert_eq!(std::path::PathBuf::from(got).canonicalize().unwrap(), here);
     }
 }
+
+#[cfg(test)]
+mod legacy_move_tests;
 
 #[cfg(test)]
 mod prewarm_tests {
