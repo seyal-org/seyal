@@ -84,6 +84,7 @@ agent agents
 agents_api.rs agents
 agents_api agents
 agents agents
+workflows agents
 usage agents
 activity.rs agents
 agent_path.rs agents
