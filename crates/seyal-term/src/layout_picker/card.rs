@@ -68,7 +68,7 @@ impl Layout {
         let anchor = if workspace >= 320.0 { workspace } else { w };
         let width = (anchor - 24.0).clamp(0.0, 756.0);
         let x = if workspace >= 320.0 { x } else { 0.0 };
-        let text = text.max(11.0);
+        let text = text.max(12.0);
         let line = text + 7.0;
         let row = (text + 13.0).max(29.0);
         let content_width = (width - 2.0 * PADDING).max(0.0);
@@ -274,7 +274,7 @@ fn draw_tile(
     narrow: Option<u64>,
     colors: ChromeColors,
 ) {
-    let text = colors.metrics.text_size.max(11.0);
+    let text = colors.metrics.text_size.max(12.0);
     let surface = tokens::composite(tokens::field(colors.dark), kit::surface_fill(colors));
     let fill = if selected {
         tokens::accent_tint(surface, colors.accent)
@@ -342,7 +342,7 @@ fn draw_tile(
             band(inside, y + line, line),
             "Window too narrow",
             muted,
-            (text - 1.0).max(10.0),
+            (text - 1.0).max(12.0),
             false,
         );
         label(
@@ -350,7 +350,7 @@ fn draw_tile(
             band(inside, y + 2.0 * line, line),
             format!("{columns} letters"),
             muted,
-            (text - 1.0).max(10.0),
+            (text - 1.0).max(12.0),
             false,
         );
     } else {
@@ -359,7 +359,7 @@ fn draw_tile(
             band(inside, y + line, line),
             tile_words(item, index, None),
             muted,
-            (text - 1.0).max(10.0),
+            (text - 1.0).max(12.0),
             false,
         );
     }

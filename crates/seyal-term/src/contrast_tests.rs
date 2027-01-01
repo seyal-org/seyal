@@ -234,8 +234,8 @@ fn porcelain_and_graphite_match_the_design_system_table() {
         ("surface.window", 0xf1f1f4, 0x17181b),
         ("surface.card", 0xffffff, 0x1d1e22),
         ("text.primary", 0x1c1c1f, 0xececf0),
-        ("text.secondary", 0x6a6a72, 0xa8a9b1),
-        ("text.tertiary", 0xa6a6ae, 0x5f6068),
+        ("text.secondary", 0x4e4e56, 0xc8c9d0),
+        ("text.tertiary", 0x606068, 0xaeafb7),
         ("accent", 0x2f6bff, 0x4b82ff),
         ("danger.fill", 0xc8392f, 0xc8392f),
     ];
@@ -292,4 +292,167 @@ fn porcelain_and_graphite_match_the_design_system_table() {
             assert_eq!(c.status_ink(status), color(ink), "ink {status:?}");
         }
     }
+}
+
+// ---------------------------------------------------------------- B4.2: the faint greys and the ring
+
+#[test]
+fn tertiary_text_reads_everywhere_secondary_does_and_stays_the_fainter_of_the_two() {
+    for dark in [false, true] {
+        let c = Appearance::default().colors(dark, false);
+        let t3 = tokens::text_tertiary(dark);
+        let t2 = tokens::text_secondary(dark);
+        let pop = tokens::popover_fill(dark);
+        let mut grounds: Vec<UiColor> = surfaces(c).to_vec();
+        grounds.push(composite(tokens::field(dark), pop));
+        grounds.push(composite(tokens::tray(dark), pop));
+        grounds.push(composite(tokens::tray(dark), c.canvas));
+        grounds.push(tokens::raised(dark).0);
+        grounds.extend(tokens::raised(dark).1);
+        let mut tint = c.status_color(Status::AwaitingInput);
+        tint[3] = tokens::NEEDS_ROW_ALPHA;
+        grounds.push(composite(tint, composite(tokens::field(dark), pop)));
+        for bg in grounds {
+            check(&format!("{dark} tertiary"), t3, bg);
+            assert!(
+                ink_contrast(t2, bg) > ink_contrast(t3, bg),
+                "{dark}: secondary is not stronger than tertiary on {bg:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_focus_ring_reads_at_three_to_one_on_every_surface_in_every_palette() {
+    for (name, c) in palettes() {
+        for (what, bg) in [
+            ("canvas", c.canvas),
+            ("card", c.surface),
+            ("header", c.pane_header),
+            ("menu", tokens::popover_fill(c.dark)),
+        ] {
+            let got = ink_contrast(c.accent, bg);
+            assert!(got >= 3.0, "{name} focus ring on {what}: {got:.2}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------- B4.1: the type scale
+
+#[test]
+fn the_type_scale_floors_informative_text_at_12_and_names_at_13() {
+    assert_eq!(tokens::INFO_MIN, 12.0);
+    assert_eq!(tokens::NAME_SIZE, 13.0);
+    for set in [6.0, 8.0, 10.0, 11.0, 12.0, 14.0, 20.0, 32.0] {
+        let metrics = Metrics {
+            text_size: set,
+            ..Metrics::default()
+        };
+        assert!(metrics.info_size() >= 12.0, "info at {set}");
+        assert!(metrics.name_size() >= 13.0, "name at {set}");
+        assert!(metrics.name_size() >= metrics.info_size());
+        // A larger setting is followed, a smaller one never goes under the floor.
+        assert!(metrics.info_size() >= set);
+    }
+    assert_eq!(Metrics::default().info_size(), 12.0);
+    assert_eq!(Metrics::default().name_size(), 13.0);
+}
+
+#[test]
+fn only_marks_are_drawn_under_the_floor() {
+    assert!(!tokens::below_type_scale("Tabs", 12.0, false));
+    assert!(tokens::below_type_scale("Tabs", 11.5, false));
+    assert!(tokens::below_type_scale("A long detail line", 10.5, false));
+    // A count badge, a one-letter tile and a glyph of a process are marks.
+    assert!(!tokens::below_type_scale("12", 10.5, false));
+    assert!(!tokens::below_type_scale("G", 7.5, false));
+    assert!(!tokens::below_type_scale("\u{e000}", 8.0, true));
+}
+
+/// Every text drawn by a test is checked in `UiScene::text` (see `ui_gpu.rs`), so the screens the
+/// window tests draw cannot go below the floor. This scan covers the code those tests do not
+/// reach: a size written as a number next to the call that measures or draws text.
+#[test]
+fn no_source_line_sets_a_text_size_under_the_floor() {
+    // Files whose small sizes are marks (count badges, hold-for-shortcuts badges, key hints).
+    const MARKS: [&str; 7] = [
+        "kit.rs",
+        "app/hints.rs",
+        "connections_forwards.rs",
+        "panels/right.rs",
+        "panels/review_view_draw.rs",
+        "panels/right/review_draw.rs",
+        "chrome/toolbar.rs",
+    ];
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    let mut found = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let name = rel.rsplit('/').next().unwrap();
+        if name.contains("test") || rel.contains("tests/") || rel.starts_with("gpu/") {
+            continue;
+        }
+        if MARKS.contains(&rel.as_str()) || rel.starts_with("process_") || rel == "workspaces.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            let line = line.split("//").next().unwrap();
+            let sized = line.contains("size:")
+                || line.contains("SIZE: f32")
+                || line.contains("text_width")
+                || line.contains("wrap_lines(")
+                || line.contains("fit_end(");
+            if !sized {
+                continue;
+            }
+            // A size is an argument or a value (`, 11.5,` `size: 11.5` `= 11.5;`), never the
+            // number added to or taken from a width.
+            let bytes = line.as_bytes();
+            for (at, word) in
+                line.match_indices(|c: char| c.is_ascii_digit())
+                    .filter_map(|(i, _)| {
+                        (i == 0 || !(bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.')).then(
+                            || {
+                                (
+                                    i,
+                                    line[i..]
+                                        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+                                        .next()
+                                        .unwrap(),
+                                )
+                            },
+                        )
+                    })
+            {
+                let before = line[..at].trim_end().chars().last();
+                let after = line[at + word.len()..].trim_start().chars().next();
+                let number = matches!(before, Some(',' | ':' | '=' | '('))
+                    && matches!(after, Some(',' | ')' | ';') | None);
+                if number
+                    && word.contains('.')
+                    && word.parse::<f32>().is_ok_and(|v| (9.0..12.0).contains(&v))
+                {
+                    found.push(format!("{rel}:{}: {}", n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "sizes under 12 pt:\n{}", found.join("\n"));
 }

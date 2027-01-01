@@ -707,7 +707,7 @@ fn draw_inbox_row(
         scene,
         [r[0] + r[2] - 66.0, r[1] + 8.0, 56.0, 16.0],
         &e.age,
-        11.0,
+        12.0,
         t2,
         false,
     );
@@ -719,7 +719,7 @@ fn draw_inbox_row(
         scene,
         [text_x, r[1] + 26.0, r[2] - (text_x - r[0]) - 10.0, 16.0],
         &e.detail,
-        11.5,
+        12.0,
         detail_color,
         false,
     );

@@ -642,7 +642,7 @@ const TITLE_H: f32 = 30.0;
 
 /// Height of an item of a card that is not a settings row: a title, a line of help and a button.
 fn plain_height(help: &str, width: f32) -> f32 {
-    let lines = wrap(help, 11.0, width - 2.0 * PAD_X - 160.0, 3).len() as f32;
+    let lines = wrap(help, 12.0, width - 2.0 * PAD_X - 160.0, 3).len() as f32;
     (2.0 * 11.0 + 17.0 + lines * 14.0).max(MIN_ROW)
 }
 
@@ -945,7 +945,7 @@ pub(super) fn build_with(
             1 => "1 result \u{b7} searches settings and commands".to_owned(),
             n => format!("{n} results \u{b7} searches settings and commands"),
         };
-        let line = wrap(&subtitle, 11.5, col_w, 1)
+        let line = wrap(&subtitle, 12.0, col_w, 1)
             .into_iter()
             .next()
             .unwrap_or_default();
@@ -953,7 +953,7 @@ pub(super) fn build_with(
             [cx0 + 2.0, top - 4.0, col_w, 16.0],
             &line,
             c.muted,
-            11.5,
+            12.0,
             false,
         );
         top += 14.0;
@@ -1022,7 +1022,7 @@ pub(super) fn build_with(
                         [cx0 + 2.0, y + 10.0, col_w, 18.0],
                         title,
                         c.muted,
-                        11.5,
+                        12.0,
                         true,
                     );
                 }
@@ -1104,7 +1104,7 @@ pub(super) fn build_with(
                             [cx0 + PAD_X, y + 8.0, col_w - 2.0 * PAD_X, 16.0],
                             "Found on this machine",
                             c.muted,
-                            11.5,
+                            12.0,
                             false,
                         );
                         let mut py = y + 28.0;
@@ -1285,14 +1285,14 @@ pub(super) fn build_with(
     let note_w = (hints - cx0 - 12.0).max(0.0);
     // The note wraps to the strip (two lines at most) and is never cut short.
     if note_w > 120.0 {
-        let lines = wrap_in(saves, 11.0, note_w, 2, Weight::Regular);
+        let lines = wrap_in(saves, 12.0, note_w, 2, Weight::Regular);
         let top = foot_y + (FOOTER_H - 2.0 - lines.len() as f32 * 13.0) * 0.5;
         for (i, line) in lines.iter().enumerate() {
             out.text(
                 [cx0 + 2.0, top + i as f32 * 13.0, note_w, 13.0],
                 line,
                 c.muted,
-                11.0,
+                12.0,
                 false,
             );
         }

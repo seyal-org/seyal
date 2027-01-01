@@ -295,7 +295,7 @@ pub(super) fn draw_cards(
             scene,
             [x + 12.0, y + 21.0, w - 24.0, 15.0],
             card.visible_detail(),
-            11.0,
+            12.0,
             super::tokens::text_secondary(colors.dark),
             false,
         );

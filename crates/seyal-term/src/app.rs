@@ -37,6 +37,12 @@ mod compose_motion;
 #[cfg(test)]
 #[path = "app/compose_tests.rs"]
 mod compose_tests;
+#[cfg(test)]
+#[path = "app/motion_idle_tests.rs"]
+mod motion_idle_tests;
+#[cfg(test)]
+#[path = "app/title_words_tests.rs"]
+mod title_words_tests;
 #[path = "confirm.rs"]
 mod confirm;
 #[path = "app/confirm_flow.rs"]
@@ -290,6 +296,8 @@ mod snapshot;
 #[cfg(feature = "embedded")]
 #[path = "app/snapshot_cli.rs"]
 mod snapshot_cli;
+#[path = "app/ui_zoom.rs"]
+mod ui_zoom;
 #[path = "tab_jump.rs"]
 mod tab_jump;
 #[path = "tabstrip.rs"]
@@ -741,7 +749,10 @@ struct App {
     viewport_size: (u32, u32),
     initial_window_size: (u32, u32),
     snapshot_mode: bool,
+    /// Points to pixels: the window system's scale times the text zoom (`ui_zoom.rs`).
     scale: f32,
+    /// The window system's own scale, before the text zoom.
+    device_scale: f32,
     dismissed_approvals: HashSet<String>,
     pointer: (f64, f64),
     overlay: Overlay,

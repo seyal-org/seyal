@@ -70,6 +70,49 @@ pub(crate) fn raised_shape(rect: super::gpu::UiRect, radius: f32, dark: bool) ->
     }
 }
 
+/// The type scale. Text that informs is never smaller than [`INFO_MIN`]; a name is
+/// [`NAME_SIZE`]. Key caps, count badges and decorative marks are the only things drawn smaller
+/// (`type_scale_tests` lists them).
+pub(crate) const INFO_MIN: f32 = 12.0;
+pub(crate) const NAME_SIZE: f32 = 13.0;
+/// The only sizes below [`INFO_MIN`]: a hold-for-shortcuts or count badge (10.5), the number in a
+/// pip (10) and the hint pill on a toolbar button (8.5). Each is a few characters of ornament that
+/// the row around it already says in full. Up to [`GLYPH_CHARS`] characters at any size are a
+/// tile's letter or a glyph, never words.
+pub(crate) const MARK_SIZES: [f32; 3] = [8.5, 10.0, 10.5];
+/// The longest text a mark may hold.
+pub(crate) const MARK_CHARS: usize = 8;
+pub(crate) const GLYPH_CHARS: usize = 2;
+
+/// Whether `text` at `size` breaks the type scale: under [`INFO_MIN`] and not a mark.
+pub(crate) fn below_type_scale(text: &str, size: f32, process_mark: bool) -> bool {
+    let chars = text.chars().count();
+    if process_mark || size <= 0.0 || size >= INFO_MIN || chars <= GLYPH_CHARS {
+        return false;
+    }
+    !(MARK_SIZES.contains(&size) && chars <= MARK_CHARS)
+}
+
+#[cfg(test)]
+thread_local! {
+    static SMALL_TEXT_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with the type scale check off: for a renderer test that needs a tiny text.
+#[cfg(test)]
+pub(crate) fn with_small_text<T>(f: impl FnOnce() -> T) -> T {
+    SMALL_TEXT_OK.with(|c| c.set(true));
+    let out = f();
+    SMALL_TEXT_OK.with(|c| c.set(false));
+    out
+}
+
+/// True while [`with_small_text`] runs.
+#[cfg(test)]
+pub(crate) fn small_text_allowed() -> bool {
+    SMALL_TEXT_OK.with(std::cell::Cell::get)
+}
+
 /// Text on the menu lens: white, with hints and icons at 94% white (the approved menu lens).
 pub(crate) const ON_LENS: UiColor = [255, 255, 255, 255];
 pub(crate) const ON_LENS_MUTED: UiColor = [255, 255, 255, 240];
@@ -335,18 +378,18 @@ pub(crate) fn popover_ring(dark: bool) -> UiColor {
 /// Secondary text (the design's t2): subtitles, inactive labels, keycap text.
 pub(crate) fn text_secondary(dark: bool) -> UiColor {
     if dark {
-        [0xa8, 0xa9, 0xb1, 255]
+        [0xc8, 0xc9, 0xd0, 255]
     } else {
-        [0x6a, 0x6a, 0x72, 255]
+        [0x4e, 0x4e, 0x56, 255]
     }
 }
 
 /// Tertiary text (the design's t3): hints, counts, placeholders.
 pub(crate) fn text_tertiary(dark: bool) -> UiColor {
     if dark {
-        [0x5f, 0x60, 0x68, 255]
+        [0xae, 0xaf, 0xb7, 255]
     } else {
-        [0xa6, 0xa6, 0xae, 255]
+        [0x60, 0x60, 0x68, 255]
     }
 }
 

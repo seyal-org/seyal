@@ -20,7 +20,7 @@ pub(super) const MIN_ROW: f32 = 44.0;
 pub(super) const COPY_W: f32 = 24.0;
 pub(super) const RESET_W: f32 = 44.0;
 pub(super) const TITLE_PT: f32 = 13.0;
-pub(super) const HELP_PT: f32 = 11.0;
+pub(super) const HELP_PT: f32 = 12.0;
 const TITLE_LINE: f32 = 17.0;
 const HELP_LINE: f32 = 14.0;
 const CAPTION_LINE: f32 = 13.0;
@@ -237,7 +237,7 @@ pub(super) fn row_layout(
         (text_w, title, help) = lay_text(false);
     }
     let help_cut = cut(&help);
-    let caption = wrap(&row_caption(sheet, row), 10.5, text_w, 1)
+    let caption = wrap(&row_caption(sheet, row), 12.0, text_w, 1)
         .into_iter()
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>();
@@ -818,7 +818,7 @@ fn draw_tiles(out: &mut Out, s: &Setting, r: UiRect, active: bool) {
                 [x - 6.0, y + TILE_H + 24.0, TILE_W + 12.0, 16.0],
                 "In use now",
                 c.accent,
-                11.0,
+                12.0,
                 true,
                 1,
             );

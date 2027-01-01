@@ -607,7 +607,7 @@ pub(super) fn draw_preview(out: &mut Out, sheet: &SettingsSheet, p: Preview, rec
                 line * 100.0,
                 if italic { " · italic" } else { "" }
             );
-            for (i, l) in wrap(&note, 11.5, rect[2] - 28.0, 3).iter().enumerate() {
+            for (i, l) in wrap(&note, 12.0, rect[2] - 28.0, 3).iter().enumerate() {
                 out.text(
                     [
                         rect[0] + 14.0,
@@ -617,7 +617,7 @@ pub(super) fn draw_preview(out: &mut Out, sheet: &SettingsSheet, p: Preview, rec
                     ],
                     l,
                     readable(c.muted, c.surface, c.text),
-                    11.5,
+                    12.0,
                     false,
                 );
             }

@@ -647,8 +647,10 @@ pub(super) use menus::{set_environment, set_group};
 const RAIL_W: f32 = 182.0;
 const PANEL_W: f32 = 404.0;
 /// The panel's share of a view that has no rail.
-const PANEL_SHARE: f32 = 0.44;
-const LIST_MIN: f32 = 360.0;
+const PANEL_SHARE: f32 = 0.5;
+const LIST_MIN: f32 = 340.0;
+/// The least the panel takes beside the list, so its five tab words (12 pt) stay whole.
+const PANEL_MIN: f32 = 330.0;
 /// The line of the page menu button above the list, where there is no rail.
 /// Under this window width the app's sidebar is its rail while the view is open.
 const SIDEBAR_RAIL_UNDER: f32 = 1100.0;
@@ -699,7 +701,10 @@ fn frame(app: &App) -> Frame {
         } else {
             PANEL_W
         };
-        let panel_w = share.min(wide - LIST_MIN).max(0.0);
+        let panel_w = share
+            .min(wide - LIST_MIN)
+            .max(PANEL_MIN.min(wide * 0.55))
+            .max(0.0);
         (
             [left, top + menu, wide - panel_w, tall - menu],
             (panel_w > 0.0).then_some([x + w - panel_w, top, panel_w, tall]),

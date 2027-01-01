@@ -120,7 +120,7 @@ pub(super) fn draw_choice(out: &mut Out, ch: &Choice, rect: UiRect, active: bool
 pub(in crate::app::settings_sheet) const STATUS_HELP: &str = "Agents report working, needs you and done. Adds Seyal's status hook to each agent found; turning it off removes it.";
 
 fn status_help_lines(width: f32) -> usize {
-    wrap(STATUS_HELP, 11.0, width - 2.0 * PAD_X - 56.0, 3).len()
+    wrap(STATUS_HELP, 12.0, width - 2.0 * PAD_X - 56.0, 3).len()
 }
 
 pub(super) fn agent_status_height(hooks: &[HookState], width: f32) -> f32 {
@@ -137,7 +137,7 @@ pub(super) fn draw_agent_status(
 ) {
     let c = out.c;
     let [x, y, w, _] = rect;
-    let lines = wrap(STATUS_HELP, 11.0, w - 2.0 * PAD_X - 56.0, 3);
+    let lines = wrap(STATUS_HELP, 12.0, w - 2.0 * PAD_X - 56.0, 3);
     out.text(
         [x + PAD_X, y + 11.0, w, 17.0],
         "Agent status",
@@ -155,7 +155,7 @@ pub(super) fn draw_agent_status(
             ],
             line,
             c.muted,
-            11.0,
+            12.0,
             false,
         );
     }
@@ -236,7 +236,7 @@ pub(super) fn draw_found(out: &mut Out, index: usize, f: &Found, rect: UiRect, a
         [rect[0] + rect[2] - PAD_X - hint, rect[1], hint, rect[3]],
         "\u{21b5} go",
         c.muted,
-        11.0,
+        12.0,
         false,
         2,
     );
@@ -265,7 +265,7 @@ pub(super) fn hint_line(out: &mut Out, left: f32, right: f32, foot_y: f32, searc
         ("\u{2190}\u{2192}", "choose"),
         ("space", "switch"),
     ];
-    let width = |h: &(&str, &str)| tw(h.0, 11.0) + 4.0 + tw(h.1, 11.0) + 12.0;
+    let width = |h: &(&str, &str)| tw(h.0, 12.0) + 4.0 + tw(h.1, 12.0) + 12.0;
     let room = (right - left - 235.0).max(0.0);
     let mut shown = all.len();
     while shown > 0 && all[..shown].iter().map(width).sum::<f32>() > room {
@@ -274,19 +274,19 @@ pub(super) fn hint_line(out: &mut Out, left: f32, right: f32, foot_y: f32, searc
     let total: f32 = all[..shown].iter().map(width).sum();
     let mut x = right - total;
     for h in &all[..shown] {
-        let kw = tw(h.0, 11.0);
+        let kw = tw(h.0, 12.0);
         out.text(
             [x, foot_y, kw + 2.0, FOOTER_H - 2.0],
             h.0,
             c.text,
-            11.0,
+            12.0,
             true,
         );
         out.text(
-            [x + kw + 4.0, foot_y, tw(h.1, 11.0) + 2.0, FOOTER_H - 2.0],
+            [x + kw + 4.0, foot_y, tw(h.1, 12.0) + 2.0, FOOTER_H - 2.0],
             h.1,
             c.muted,
-            11.0,
+            12.0,
             false,
         );
         x += width(h);

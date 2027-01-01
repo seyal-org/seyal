@@ -181,6 +181,17 @@ impl Metrics {
     pub(super) fn sidebar_title_size(self) -> f32 {
         self.text_size + 2.0
     }
+
+    /// Text that informs (details, subtitles, captions): the interface size, never below the
+    /// type scale's floor.
+    pub(super) fn info_size(self) -> f32 {
+        self.text_size.max(super::tokens::INFO_MIN)
+    }
+
+    /// A name (row title, tab, header): one point above the interface size, never below 13.
+    pub(super) fn name_size(self) -> f32 {
+        (self.text_size + 1.0).max(super::tokens::NAME_SIZE)
+    }
 }
 
 impl Default for Metrics {

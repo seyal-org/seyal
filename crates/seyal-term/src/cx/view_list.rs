@@ -868,7 +868,7 @@ fn name_column(width: f32) -> f32 {
 
 /// A tag chip; the width it took.
 fn chip(scene: &mut UiScene, left: f32, mid: f32, text: &str, colors: ChromeColors) -> f32 {
-    let width = kit::text_width(text, 11.5) + 14.0;
+    let width = kit::text_width(text, 12.0) + 14.0;
     fill(
         scene,
         [left, mid - 11.0, width, 22.0],
@@ -879,7 +879,7 @@ fn chip(scene: &mut UiScene, left: f32, mid: f32, text: &str, colors: ChromeColo
         scene,
         [left + 7.0, mid - 10.0, width - 7.0, 20.0],
         text,
-        11.5,
+        12.0,
         tokens::text_secondary(colors.dark),
         Weight::Regular,
     );
@@ -907,7 +907,7 @@ fn chips(
     for tag in tags.iter().take(2) {
         let more = tags.len() - shown - 1;
         let reserve = if more > 0 { 32.0 } else { 0.0 };
-        if left + kit::text_width(tag, 11.5) + 14.0 + reserve > end {
+        if left + kit::text_width(tag, 12.0) + 14.0 + reserve > end {
             break;
         }
         left += chip(scene, left, mid, tag, colors) + 6.0;
@@ -997,14 +997,14 @@ fn draw_host(
     );
     if narrow {
         if app.cx.panel.drafts.of_host(&host.id) {
-            let width = kit::text_width(UNSAVED, 11.5) + 14.0;
+            let width = kit::text_width(UNSAVED, 12.0) + 14.0;
             chip(scene, right - width, mid, UNSAVED, colors);
         }
         return;
     }
     let start = left + column + 10.0;
     if app.cx.panel.drafts.of_host(&host.id) {
-        let width = kit::text_width(UNSAVED, 11.5) + 14.0;
+        let width = kit::text_width(UNSAVED, 12.0) + 14.0;
         if right - width >= start {
             right -= width;
             chip(scene, right, mid, UNSAVED, colors);
@@ -1110,7 +1110,7 @@ fn draw_typed(
         }
         right = save[0] - 10.0;
     } else {
-        let width = kit::text_width(NOT_SAVED, 11.5) + 14.0;
+        let width = kit::text_width(NOT_SAVED, 12.0) + 14.0;
         right -= width;
         chip(scene, right, mid, NOT_SAVED, colors);
         right -= 10.0;

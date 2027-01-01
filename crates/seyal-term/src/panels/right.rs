@@ -258,7 +258,7 @@ pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayo
         && let Some(note) = state.act_footer()
     {
         // The list keeps its room above a short note: where to find the agents at work.
-        let lines = kit::wrap_lines(note, (layout.list[2] - 16.0).max(0.0), 11.0, 3).len();
+        let lines = kit::wrap_lines(note, (layout.list[2] - 16.0).max(0.0), 12.0, 3).len();
         let height = (lines as f32 * 15.0 + 12.0).min(layout.list[3]);
         let bottom = layout.list[1] + layout.list[3];
         layout.footer = [layout.list[0], bottom - height, layout.list[2], height];
@@ -706,7 +706,7 @@ fn draw_back(scene: &mut UiScene, layout: &RightLayout, pointer: Point, colors: 
         scene,
         [at[0] + 8.0, at[1] + 4.0, (at[2] - 16.0).max(0.0), 16.0],
         "\u{2039} Back to Activity",
-        11.5,
+        12.0,
         t2(colors),
         TextStyle {
             medium: true,
@@ -795,7 +795,7 @@ fn file_row(
     let dir_w = if dir.is_empty() {
         0.0
     } else {
-        kit::text_width(dir, 11.0).min(w * 0.4)
+        kit::text_width(dir, 12.0).min(w * 0.4)
     };
     let left = x + 8.0 + FILE_TILE + 9.0;
     let name_w = (x + w - 8.0 - left - if dir_w > 0.0 { dir_w + 9.0 } else { 0.0 }).max(0.0);
@@ -815,7 +815,7 @@ fn file_row(
         scene,
         [x + w - 8.0 - dir_w, y, dir_w, h],
         dir,
-        11.0,
+        12.0,
         t3(colors),
         TextStyle {
             right: true,
@@ -1185,7 +1185,7 @@ fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
 
 /// The width of the chip [`chip`] draws for `label`.
 pub(in crate::app) fn chip_width(label: &str) -> f32 {
-    7.0 + 6.0 + 5.0 + kit::text_width_w(label, 10.5, kit::Weight::Semibold) + 7.0
+    7.0 + 6.0 + 5.0 + kit::text_width_w(label, 12.0, kit::Weight::Semibold) + 7.0
 }
 
 /// Draws the chip right-aligned at `right` on the row's first line; returns its width.
@@ -1230,7 +1230,7 @@ pub(in crate::app) fn chip(
         scene,
         [rect[0] + left, rect[1], width - left, 18.0],
         label,
-        10.5,
+        12.0,
         ink,
         TextStyle {
             semibold: true,

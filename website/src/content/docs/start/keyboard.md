@@ -67,7 +67,7 @@ On Linux, undo and redo use **Ctrl+Shift+Z** and **Ctrl+Alt+Shift+Z**. **Ctrl+Sh
 | Scroll one line | Cmd+Up / Cmd+Down |
 | Scroll one page | Shift+Page Up / Shift+Page Down |
 | Scroll to the top / bottom | Shift+Home / Shift+End |
-| Larger / smaller / default text size | Cmd+= / Cmd+- / Cmd+0 |
+| Larger / smaller / default text size | Cmd+= / Cmd+- / Cmd+0. **Not in release 1.0.0:** the sidebar, lists and menus grow with the terminal text |
 | [Type in all panes of the tab](/terminal/terminal-output/#type-into-several-panes-at-once) | Cmd+Option+I |
 | Start / end of the command line | Cmd+Left / Cmd+Right |
 | Back / forward one word | Option+Left / Option+Right |

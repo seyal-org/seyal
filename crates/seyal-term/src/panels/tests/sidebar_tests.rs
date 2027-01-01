@@ -1087,8 +1087,15 @@ fn a_full_sidebar_never_shows_narrower_than_its_readable_minimum() {
             }
         }
     }
-    // About 760 pt wide with the right panel open: the rail, not a squeezed sidebar.
+    // About 760 pt wide with the right panel open: the right panel gives way first, and the
+    // sidebar stays a whole one (the rail beside the panel only when the panel was asked for
+    // last).
     let p = plan(760.0, ask(true, true, false));
+    assert!(
+        !p.rail && p.left >= SIDEBAR_MIN_WIDTH && p.right == 0.0,
+        "{p:?}"
+    );
+    let p = plan(760.0, ask(true, true, true));
     assert!(p.rail && p.left == RAIL_WIDTH && p.right >= 240.0, "{p:?}");
     assert!(card_width(760.0, p) >= MIN_TERMINAL - 0.01, "{p:?}");
 }

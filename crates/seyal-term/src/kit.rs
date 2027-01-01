@@ -502,7 +502,7 @@ pub(super) fn menu_row(
             scene,
             [left, y + 24.0, avail, 16.0],
             detail,
-            11.0,
+            12.0,
             ink.detail,
             Weight::Regular,
             Align::Left,
@@ -662,7 +662,7 @@ pub(super) fn keycap_width(chord: &str) -> f32 {
 }
 
 /// The size of a keycap's chord text.
-const CAP_TEXT: f32 = 11.0;
+const CAP_TEXT: f32 = 12.0;
 
 /// Draws one cap for the whole chord with its left edge at `left`, centred on `mid_y`. Returns the
 /// width, so a caller can lay caps and labels out, or right-align with [`keycap_width`].
@@ -1191,12 +1191,12 @@ pub(super) fn section_header(
     );
     match style {
         HeaderStyle::Group => {
-            let title_w = text_width_w(title, 11.5, Weight::Semibold);
+            let title_w = text_width_w(title, 12.0, Weight::Semibold);
             label(
                 scene,
                 [x + 10.0, y + 8.0, title_w.min((w - 20.0).max(0.0)), 14.0],
                 title,
-                11.5,
+                12.0,
                 t2,
                 Weight::Semibold,
                 Align::Left,
@@ -1210,16 +1210,16 @@ pub(super) fn section_header(
                     [
                         after,
                         y + 8.0,
-                        text_width_w(&text, 11.5, Weight::Medium) + 4.0,
+                        text_width_w(&text, 12.0, Weight::Medium) + 4.0,
                         14.0,
                     ],
                     &text,
-                    11.5,
+                    12.0,
                     t2,
                     Weight::Medium,
                     Align::Left,
                 );
-                after += text_width_w(&text, 11.5, Weight::Medium) + 4.0;
+                after += text_width_w(&text, 12.0, Weight::Medium) + 4.0;
             }
             if let Some(trailing) = trailing {
                 let at = (after + 12.0).min(x + w - 10.0);
@@ -1227,7 +1227,7 @@ pub(super) fn section_header(
                     scene,
                     [at, y + 8.0, (x + w - 10.0 - at).max(0.0), 14.0],
                     trailing,
-                    11.5,
+                    12.0,
                     t2,
                     Weight::Medium,
                     Align::Right,
@@ -1245,7 +1245,7 @@ pub(super) fn section_header(
                 scene,
                 [left, y + 7.0, (x + w - 12.0 - left).max(0.0), 13.0],
                 title,
-                11.0,
+                12.0,
                 t2,
                 Weight::Semibold,
                 Align::Left,

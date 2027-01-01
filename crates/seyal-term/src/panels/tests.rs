@@ -112,9 +112,9 @@ fn a_squeeze_shrinks_then_rails_then_the_last_asked_panel_wins() {
         "{p:?}"
     );
     assert!(card_width(900.0, p) >= MIN_TERMINAL - 0.01);
-    // Rail: the full sidebar falls back to the rail beside the right panel, when the rail, the
-    // panel's minimum and the terminal all fit.
-    let p = plan(720.0, ask(true, true, false));
+    // Rail: a right panel asked for last keeps its room while the full sidebar falls back to
+    // the rail beside it, when the rail, the panel's minimum and the terminal all fit.
+    let p = plan(720.0, ask(true, true, true));
     assert!(p.rail && p.left == RAIL_WIDTH && p.right >= 240.0, "{p:?}");
     assert!(card_width(720.0, p) >= MIN_TERMINAL - 0.01, "{p:?}");
     // Still short: the panel asked for last wins and the other yields.
@@ -1305,4 +1305,47 @@ fn a_typed_ssh_row_is_named_and_a_protected_destination_shows_as_protected() {
     // The pane's own label wins, unless only the typed destination is protected.
     assert!(rows[2].environment.as_ref().unwrap().protected);
     assert_eq!(rows[3].environment.as_ref().unwrap().name, "prod");
+}
+
+/// B4.4: in a small window the right panel gives way first, then the sidebar, never the terminal;
+/// the plan is made from what was asked for each time, so a wider window brings them back.
+#[test]
+fn the_right_panel_gives_way_before_the_sidebar_and_both_come_back() {
+    let mut last = plan(1400.0, ask(true, true, false));
+    assert_eq!((last.left, last.right), (255.0, 310.0));
+    let mut right_gone_at = None;
+    let mut sidebar_shrunk_at = None;
+    let mut rail_at = None;
+    for width in (400..=1400).rev().step_by(10) {
+        let width = width as f32;
+        let p = plan(width, ask(true, true, false));
+        assert!(
+            card_width(width, p) >= MIN_TERMINAL - 0.01 || p.left + p.right == 0.0 || p.rail,
+            "{width}: the terminal keeps its room {p:?}"
+        );
+        if p.right == 0.0 && right_gone_at.is_none() {
+            right_gone_at = Some(width);
+        }
+        if p.left < 255.0 && sidebar_shrunk_at.is_none() {
+            sidebar_shrunk_at = Some(width);
+        }
+        if p.rail && rail_at.is_none() {
+            rail_at = Some(width);
+        }
+        last = p;
+    }
+    let (gone, shrunk, rail) = (
+        right_gone_at.expect("the right panel goes"),
+        sidebar_shrunk_at.expect("the sidebar shrinks"),
+        rail_at.expect("the sidebar becomes the rail"),
+    );
+    assert!(
+        gone > shrunk,
+        "the right panel is gone before the sidebar shrinks"
+    );
+    assert!(shrunk > rail, "the sidebar shrinks before it is the rail");
+    assert!(last.left > 0.0, "the sidebar is never dropped");
+    // Back in a wide window both are as asked.
+    let p = plan(1400.0, ask(true, true, false));
+    assert_eq!((p.left, p.right, p.rail), (255.0, 310.0, false));
 }

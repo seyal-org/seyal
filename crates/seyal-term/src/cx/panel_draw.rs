@@ -441,7 +441,7 @@ fn tabs(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
     let fits =
         |labels: &[String], size: f32| measure(labels, size) + 6.0 * labels.len() as f32 <= room;
     let mut size = 12.5;
-    for next in [12.5, 11.5, 10.5, 10.0, 9.5] {
+    for next in [12.5, 12.0] {
         size = next;
         if fits(&labels, size) {
             break;
@@ -453,7 +453,7 @@ fn tabs(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
     let words_w = measure(&labels, size);
     let mut left = x + 3.0;
     let pad = ((w - 6.0 - words_w - 2.0 * labels.len() as f32) / (2.0 * labels.len() as f32))
-        .clamp(3.0, 11.0);
+        .clamp(1.0, 11.0);
     for (i, label) in labels.iter().enumerate() {
         let width =
             (kit::text_width_w(label, size, Weight::Medium) + 2.0 * pad).min(x + w - 3.0 - left);

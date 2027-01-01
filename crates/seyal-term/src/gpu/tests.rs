@@ -234,16 +234,18 @@ fn pixel_scene_composites_with_positioned_terminal_on_gpu() {
     ui.start_overlay();
     ui.start_popover();
     ui.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
-    ui.text(UiText {
-        rect: [18.0, 20.0, 15.0, 7.0],
-        text: "Wide text needs ellipsis".into(),
-        color: [255; 4],
-        size: 9.0,
-        weight: true,
-        align_right: true,
-        caret: true,
-        must_fit: false,
-        ..Default::default()
+    crate::app::tokens::with_small_text(|| {
+        ui.text(UiText {
+            rect: [18.0, 20.0, 15.0, 7.0],
+            text: "Wide text needs ellipsis".into(),
+            color: [255; 4],
+            size: 9.0,
+            weight: true,
+            align_right: true,
+            caret: true,
+            must_fit: false,
+            ..Default::default()
+        })
     });
     painter.set_ui(&ui, 2.0);
     let rgba = painter.render_rgba(size, &screen).unwrap();

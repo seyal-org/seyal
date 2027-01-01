@@ -103,7 +103,7 @@ pub(in crate::app) fn row(
         rect: [left, y + 24.0 * scale, width, 16.0 * scale],
         text: detail.into(),
         color: ink.detail,
-        size: 11.0 * scale,
+        size: 12.0 * scale,
         clip: Some(rect),
         ..Default::default()
     });

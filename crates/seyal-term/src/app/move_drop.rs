@@ -496,7 +496,7 @@ impl App {
         };
         const TILE: f32 = 28.0;
         let text_x = 14.0 + TILE + 10.0;
-        let wide = kit::text_width(&name, 13.0).max(kit::text_width(&detail, 11.0));
+        let wide = kit::text_width(&name, 13.0).max(kit::text_width(&detail, 12.0));
         let width = (wide + text_x + 14.0).clamp(170.0, 280.0);
         let viewport = geometry.viewport;
         let point = self.logical_pointer();
@@ -527,7 +527,7 @@ impl App {
                 rect: [card[0] + text_x, card[1] + 27.0, text_w, 16.0],
                 text: detail,
                 color: tokens::text_secondary(colors.dark),
-                size: 11.0,
+                size: 12.0,
                 ..Default::default()
             });
         }

@@ -100,7 +100,7 @@ use super::kit::{Weight, text_width, text_width_w};
 const BUTTON_HEIGHT: f32 = super::icon_metrics::WORKSPACE_BUTTON_HEIGHT;
 const ORB: f32 = super::icon_metrics::ORB;
 const NAME_SIZE: f32 = 13.0;
-const HOST_SIZE: f32 = 11.0;
+const HOST_SIZE: f32 = 12.0;
 const PIP: f32 = 16.0;
 
 /// The button's rect at `x`, sized to the workspace name within `max_width`.
@@ -114,7 +114,7 @@ pub(super) fn button_rect(app: &App, colors: ChromeColors, x: f32, max_width: f3
         + super::icon_metrics::TILE_LABEL_GAP
         + text_width_w(name, NAME_SIZE, Weight::Semibold).max(text_width(LOCAL_HOST, HOST_SIZE))
         + if others > 0 { PIP + 8.0 } else { 0.0 }
-        + 20.0;
+        + 15.0;
     [
         x,
         (super::scene::TITLE_HEIGHT - BUTTON_HEIGHT) * 0.5,
@@ -204,7 +204,7 @@ pub(super) fn draw_button(scene: &mut UiScene, app: &App, rect: UiRect, colors: 
     orb(scene, [x + 8.0 + ORB * 0.5, y + h * 0.5], ORB, color);
     let text_x = x + 8.0 + ORB + super::icon_metrics::TILE_LABEL_GAP;
     let others = other_waiting(&entries);
-    let trailing = 20.0 + if others > 0 { PIP + 8.0 } else { 0.0 };
+    let trailing = 15.0 + if others > 0 { PIP + 8.0 } else { 0.0 };
     let text_w = (w - (text_x - x) - trailing).max(0.0);
     chrome::name_label(
         scene,

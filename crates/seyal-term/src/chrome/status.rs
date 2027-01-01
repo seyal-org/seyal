@@ -1,7 +1,7 @@
 use super::*;
 
 /// The chip's text size, and the room before its words (edge, dot, gap) and after them.
-const PILL_TEXT: f32 = 10.5;
+const PILL_TEXT: f32 = 12.0;
 const PILL_LEAD: f32 = 17.0;
 const PILL_TRAIL: f32 = 7.0;
 

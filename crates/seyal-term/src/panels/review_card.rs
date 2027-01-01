@@ -38,7 +38,7 @@ pub(in crate::app) fn buttons(
     let mut out = [([0.0; 4], ""); 3];
     let _ = inset;
     for i in (0..3).rev() {
-        let w = kit::text_width(labels[i], 11.0) + 14.0;
+        let w = kit::text_width(labels[i], 12.0) + 14.0;
         right -= w;
         out[i] = ([right, row[1] + 9.0, w, 18.0], labels[i]);
         right -= 2.0;
@@ -199,13 +199,13 @@ pub(in crate::app) fn draw(scene: &mut UiScene, look: &Look, row: &Row, rect: Re
                 x + w - 8.0
             };
             let words = lines_of(c);
-            let used = kit::text_width_w(&words, 11.0, kit::Weight::Medium).min(end - x - 10.0);
+            let used = kit::text_width_w(&words, 12.0, kit::Weight::Medium).min(end - x - 10.0);
             let line = [x + 10.0, rect[1] + 9.0, used, 18.0];
             say(
                 scene,
                 line,
                 &words,
-                11.0,
+                12.0,
                 tokens::text_secondary(colors.dark),
                 true,
             );
@@ -326,7 +326,7 @@ fn draw_box(scene: &mut UiScene, look: &Look, composer: &Composer, rect: Rect) {
         },
     );
     if let Some(error) = &composer.error {
-        say(scene, parts.error, error, 11.5, colors.danger, false);
+        say(scene, parts.error, error, 12.0, colors.danger, false);
     }
     for (r, label, kind, control) in [
         (

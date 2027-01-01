@@ -237,7 +237,7 @@ fn chip_box(
     let (mut left, mut line) = (0.0, 0usize);
     let mut places = Vec::new();
     for chip in chips {
-        let width = (kit::text_width(chip, 11.5) + 14.0).min(room);
+        let width = (kit::text_width(chip, 12.0) + 14.0).min(room);
         if left > 0.0 && left + width > room {
             (left, line) = (0.0, line + 1);
         }
@@ -261,7 +261,7 @@ fn chip_box(
         pen.cut(
             [x + 18.0 + at, top + 3.0, width - 12.0, 17.0],
             chip,
-            11.5,
+            12.0,
             second,
             Weight::Regular,
         );

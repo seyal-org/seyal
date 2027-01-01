@@ -23,8 +23,16 @@ impl App {
         let directory = cwd
             .filter(|_| self.appearance.show_cwd)
             .map(tabstrip::cwd_name);
+        // A typed name wins; else the short task title of the agent running here; else the folder.
+        let task = self
+            .panels
+            .pane_metadata(pane)
+            .and_then(|row| row.agent_title.as_deref())
+            .map(str::trim)
+            .filter(|title| !title.is_empty());
         let title = model
             .and_then(|pane| pane["title_override"].as_str())
+            .or(task)
             .or(directory.as_deref())
             .unwrap_or("Terminal")
             .to_owned();

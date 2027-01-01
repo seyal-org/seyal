@@ -789,7 +789,7 @@ fn group_headers_place_the_count_after_the_title_and_the_hint_at_the_end() {
     let texts = scene.texts();
     assert_eq!(texts.len(), 3);
     assert!(texts[0].weight && texts[0].color == tokens::text_secondary(false));
-    assert!(texts[1].medium && texts[1].rect[0] > texts[0].rect[0] + text_width("Needs you", 11.5));
+    assert!(texts[1].medium && texts[1].rect[0] > texts[0].rect[0] + text_width("Needs you", 12.0));
     assert!(texts[2].align_right && texts[2].rect[0] + texts[2].rect[2] <= 370.01);
     let mut caption = UiScene::default();
     let used = section_header(
@@ -802,7 +802,7 @@ fn group_headers_place_the_count_after_the_title_and_the_hint_at_the_end() {
         colors,
     );
     assert_eq!(used, CAPTION_HEIGHT);
-    assert_eq!(caption.texts()[0].size, 11.0);
+    assert_eq!(caption.texts()[0].size, 12.0);
 }
 
 #[test]

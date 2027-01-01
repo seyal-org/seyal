@@ -234,7 +234,8 @@ impl App {
         self.resolve_terminal_theme(cursor_changed);
         self.toast_mode = super::notices::Mode::parse(value("ui.toasts").as_str());
         self.force_dirty = true;
-        if (font_changed || self.cell == (1.0, 1.0))
+        let zoom_changed = (self.device_scale * self.ui_zoom() - self.scale).abs() > 1e-4;
+        if (font_changed || zoom_changed || self.cell == (1.0, 1.0))
             && let Some(window) = self.window.clone()
         {
             self.resize(window.inner_size(), window.scale_factor() as f32);

@@ -211,7 +211,12 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         app.ui_font = font;
     }
     painter.set_ui_font(&app.ui_font);
-    painter.set_font_size(app.font_size);
+    // The same text zoom as a live window: points grow, the terminal keeps its own size.
+    let zoom = app.ui_zoom();
+    app.device_scale = scale;
+    let scale = scale * zoom;
+    app.scale = scale;
+    painter.set_font_size(app.font_size / zoom);
     painter.set_font_options(
         app.font_family.clone(),
         app.font_fallback.clone(),

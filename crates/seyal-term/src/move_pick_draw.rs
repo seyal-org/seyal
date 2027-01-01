@@ -135,7 +135,7 @@ pub(super) fn preview(
         rect: [x + 8.0, at[1] + size[1] + 38.0, w - 16.0, 18.0],
         text: "It keeps running while it moves".into(),
         color: tokens::text_secondary(chrome_colors.dark),
-        size: 11.0,
+        size: 12.0,
         align_center: true,
         ..Default::default()
     });
@@ -150,18 +150,18 @@ pub(super) fn footer(scene: &mut UiScene, footer: UiRect, chrome_colors: ChromeC
         ("\u{2190}\u{2192}", "beside this pane"),
     ] {
         let cap_w = kit::keycap(scene, x, mid, cap, kit::CapSurface::Plain, chrome_colors);
-        let label_w = kit::text_width(label, 11.0) + 4.0;
+        let label_w = kit::text_width(label, 12.0) + 4.0;
         scene.text(UiText {
             rect: [x + cap_w + 6.0, mid - 9.0, label_w, 18.0],
             text: label.to_owned(),
             color: tokens::text_tertiary(chrome_colors.dark),
-            size: 11.0,
+            size: 12.0,
             ..Default::default()
         });
         x += cap_w + 6.0 + label_w + 14.0;
     }
     let label = "leave it here";
-    let label_w = kit::text_width(label, 11.0) + 4.0;
+    let label_w = kit::text_width(label, 12.0) + 4.0;
     let cap_w = kit::keycap_width("esc");
     let start = footer[0] + footer[2] - 16.0 - label_w - 6.0 - cap_w;
     if start > x {
@@ -177,7 +177,7 @@ pub(super) fn footer(scene: &mut UiScene, footer: UiRect, chrome_colors: ChromeC
             rect: [start + cap_w + 6.0, mid - 9.0, label_w, 18.0],
             text: label.to_owned(),
             color: tokens::text_tertiary(chrome_colors.dark),
-            size: 11.0,
+            size: 12.0,
             ..Default::default()
         });
     }

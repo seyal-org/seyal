@@ -167,6 +167,7 @@ impl App {
             initial_window_size: (900, 600),
             snapshot_mode: false,
             scale: 1.0,
+            device_scale: 1.0,
             dismissed_approvals: HashSet::new(),
             pointer: (-1., -1.),
             overlay: Overlay::None,

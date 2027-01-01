@@ -399,12 +399,12 @@ pub(super) fn draw_agent_changes(
                     "Also worked in"
                 };
                 let count = section.changes.files.len();
-                let used = kit::text_width_w(title, 11.5, kit::Weight::Semibold)
-                    + kit::text_width_w(&count.to_string(), 11.5, kit::Weight::Medium)
+                let used = kit::text_width_w(title, 12.0, kit::Weight::Semibold)
+                    + kit::text_width_w(&count.to_string(), 12.0, kit::Weight::Medium)
                     + 48.0;
                 let path = cut_middle(
                     &crate::app::tabstrip::tilde_path(&section.repo),
-                    11.5,
+                    12.0,
                     (r[2] - used).max(0.0),
                 );
                 kit::section_header(
@@ -463,7 +463,7 @@ pub(super) fn draw_agent_changes(
         note.push_str(&format!(" {} more repositories are not listed.", view.more));
     }
     let width = (layout.body[2] - 16.0).max(0.0);
-    for (i, line) in wrap(&note, 11.0, width).iter().enumerate() {
+    for (i, line) in wrap(&note, 12.0, width).iter().enumerate() {
         let y = layout.body[1] + 4.0 + i as f32 * 16.0;
         if y + 16.0 > layout.body[1] + layout.body[3] {
             break;
@@ -472,7 +472,7 @@ pub(super) fn draw_agent_changes(
             scene,
             [layout.body[0] + 8.0, y, width, 16.0],
             line,
-            11.0,
+            12.0,
             t3(colors),
             TextStyle::default(),
         );

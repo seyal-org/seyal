@@ -259,15 +259,19 @@ impl App {
                 },
             )
     }
-    pub(super) fn resize(&mut self, s: winit::dpi::PhysicalSize<u32>, scale: f32) {
+    pub(super) fn resize(&mut self, s: winit::dpi::PhysicalSize<u32>, device_scale: f32) {
         if s.width == 0 || s.height == 0 {
             return;
         }
+        // The text zoom grows every point, so the lists and the terminal grow together.
+        let zoom = self.ui_zoom();
+        self.device_scale = device_scale;
+        let scale = device_scale * zoom;
         self.scale = scale;
         self.viewport_size = (s.width, s.height);
         if let Some(g) = &mut self.gpu {
             g.painter.set_ui_font(&self.ui_font);
-            g.painter.set_font_size(self.font_size);
+            g.painter.set_font_size(self.font_size / zoom);
             g.painter.set_font_options(
                 self.font_family.clone(),
                 self.font_fallback.clone(),

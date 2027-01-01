@@ -79,7 +79,7 @@ pub(in crate::app) fn draw_connections_footer(
             rect: [detail_x, y, right - detail_x, h],
             text: location.to_owned(),
             color: colors.sidebar_muted,
-            size: 11.5,
+            size: 12.0,
             align_right: true,
             ..UiText::default()
         });

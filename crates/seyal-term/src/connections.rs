@@ -298,14 +298,14 @@ pub(super) fn location_width(chip: &Chip) -> f32 {
     let word_w = chip.link.map_or_else(
         || {
             if chip.historical {
-                kit::text_width("Last saved", 11.0) + 8.0
+                kit::text_width("Last saved", 12.0) + 8.0
             } else {
                 0.0
             }
         },
-        |link| kit::text_width(link.word(), 11.0) + 8.0,
+        |link| kit::text_width(link.word(), 12.0) + 8.0,
     );
-    8.0 + 14.0 + kit::text_width(&chip.label, 11.0) + word_w + 8.0
+    8.0 + 14.0 + kit::text_width(&chip.label, 12.0) + word_w + 8.0
 }
 
 /// The pane header's location chip: the host's name and its state. Returns the width used.
@@ -318,12 +318,12 @@ pub(super) fn draw_location(
 ) -> f32 {
     let [x, y, w, h] = rect;
     let height = 20.0_f32.min(h);
-    let name_w = kit::text_width(&chip.label, 11.0);
+    let name_w = kit::text_width(&chip.label, 12.0);
     let word = chip
         .link
         .map(Link::word)
         .or(chip.historical.then_some("Last saved"));
-    let word_w = word.map_or(0.0, |word| kit::text_width(word, 11.0) + 8.0);
+    let word_w = word.map_or(0.0, |word| kit::text_width(word, 12.0) + 8.0);
     let full = 8.0 + 14.0 + name_w + word_w + trail + 8.0;
     // The state word goes first when the room is short; the name keeps what is left.
     let used = if full <= w {
@@ -360,7 +360,7 @@ pub(super) fn draw_location(
         scene,
         [x + 22.0, top, name, height],
         &chip.label,
-        11.0,
+        12.0,
         tokens::text_secondary(colors.dark),
         false,
     );
@@ -369,7 +369,7 @@ pub(super) fn draw_location(
             scene,
             [x + 22.0 + name + 6.0, top, word_w, height],
             &format!("\u{b7} {word}"),
-            11.0,
+            12.0,
             tokens::text_secondary(colors.dark),
             false,
         );

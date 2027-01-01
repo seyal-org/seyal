@@ -351,7 +351,7 @@ pub(in crate::app) fn draw(
         ..UiShape::default()
     });
     say(scene, parts.title, &sheet.title(), 13.0, colors.text, true);
-    say(scene, parts.to_label, "To", 11.5, secondary, false);
+    say(scene, parts.to_label, "To", 12.0, secondary, false);
     boxed(scene, parts.to, sheet.focus == Focus::To, colors);
     say(
         scene,
@@ -382,7 +382,7 @@ pub(in crate::app) fn draw(
             18.0,
         ],
         "\u{25be}",
-        11.0,
+        12.0,
         secondary,
         false,
     );
@@ -417,7 +417,7 @@ pub(in crate::app) fn draw(
             scene,
             [r[0] + 16.0 + used, r[1] + 6.0, r[2] - used - 24.0, 16.0],
             choice.detail.as_deref().unwrap_or(""),
-            11.0,
+            12.0,
             tokens::text_tertiary(colors.dark),
             false,
         );
@@ -426,7 +426,7 @@ pub(in crate::app) fn draw(
         scene,
         parts.message_label,
         "Message (optional)",
-        11.5,
+        12.0,
         secondary,
         false,
     );
@@ -451,7 +451,7 @@ pub(in crate::app) fn draw(
         },
     );
     if let Some(error) = &sheet.error {
-        say(scene, parts.error, error, 11.5, colors.danger, false);
+        say(scene, parts.error, error, 12.0, colors.danger, false);
     }
     for (r, label, kind, focus) in [
         (
