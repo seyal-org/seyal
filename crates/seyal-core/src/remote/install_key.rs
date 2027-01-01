@@ -225,12 +225,21 @@ impl Runtime {
             ));
         };
         // census: host.install_key
-        let (session, pane, tab) =
+        let (session, attempt) =
             self.spawn_key_tool_pane(&argv, pane, placement, a.dir.as_deref())?;
+        let (placed, check) = match attempt {
+            crate::runtime::PlacementAttempt::Placed(placed, check) => (placed, check),
+            crate::runtime::PlacementAttempt::Refused(result) => {
+                return Ok(json!({"placement": result}));
+            }
+        };
         let mut out = view;
         out["session"] = json!(session);
-        out["pane"] = json!(pane);
-        out["tab"] = json!(tab);
+        out["pane"] = json!(placed.pane);
+        out["tab"] = json!(placed.tab);
+        if let Some(check) = check {
+            out["placement"] = json!(check);
+        }
         self.emit("host.install_key_opened", out.clone());
         Ok(out)
     }

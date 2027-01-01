@@ -87,6 +87,9 @@ pub struct Grant {
     /// pane credential; ambiguous legacy pane-shaped records require reissue at authentication.
     #[serde(default)]
     pub(crate) origin: Option<Origin>,
+    /// Live pane sizing can recognize the person who opened this pane across a handoff.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) person_opened_pane: bool,
     /// CONN-004: may reach protected targets; set only by `token.issue {protected:true}`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protected: bool,
@@ -518,7 +521,7 @@ impl Tokens {
             targets,
             ttl_secs,
             extras,
-            Some(Origin::User),
+            (Origin::User, false),
         )
     }
 
@@ -532,6 +535,23 @@ impl Tokens {
         ttl_secs: u64,
         session: &str,
     ) -> Result<(String, String), (String, String)> {
+        self.issue_pane_with_placement(label, subject, scopes, targets, ttl_secs, session, false)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "pane credential bounds and its sizing provenance"
+    )]
+    pub(crate) fn issue_pane_with_placement(
+        &mut self,
+        label: &str,
+        subject: &str,
+        scopes: Vec<String>,
+        targets: Targets,
+        ttl_secs: u64,
+        session: &str,
+        person_opened_pane: bool,
+    ) -> Result<(String, String), (String, String)> {
         self.issue_with_origin(
             label,
             "agent",
@@ -540,7 +560,7 @@ impl Tokens {
             targets,
             ttl_secs,
             Extras::default(),
-            Some(Origin::Pane(session.to_string())),
+            (Origin::Pane(session.to_string()), person_opened_pane),
         )
     }
 
@@ -586,7 +606,7 @@ impl Tokens {
         targets: Targets,
         ttl_secs: u64,
         extras: Extras,
-        origin: Option<Origin>,
+        (origin, person_opened_pane): (Origin, bool),
     ) -> Result<(String, String), (String, String)> {
         self.refuse_if_handed_off()
             .map_err(|e| (e.code, e.message))?;
@@ -658,7 +678,8 @@ impl Tokens {
             single_use: extras.single_use,
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
-            origin,
+            origin: Some(origin),
+            person_opened_pane,
             protected: extras.protected,
             kube_contexts: extras.kube_contexts,
             families: extras.families,

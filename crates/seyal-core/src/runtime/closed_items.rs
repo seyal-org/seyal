@@ -233,8 +233,11 @@ impl Runtime {
             .map_err(|why| err("not_found", why.to_string()))?;
         let result = match self.reopen_live_closed(&record, person) {
             Ok(Some(restored)) => {
-                self.closed_store.finish_reopen(record.id, true);
-                self.forget_closed_edit(record.id);
+                let placed = !crate::agents::lifecycle::placement_refused(&restored);
+                self.closed_store.finish_reopen(record.id, placed);
+                if placed {
+                    self.forget_closed_edit(record.id);
+                }
                 return Ok(restored);
             }
             Ok(None) if person => self.restore_ended_closed(&record, confirm, gate),

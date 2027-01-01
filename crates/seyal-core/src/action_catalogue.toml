@@ -1382,3 +1382,9 @@ title = "Undo a Change"
 description = "Undo one hunk of the changes in the working file."
 group = "Files"
 visibility = "automation"
+
+["layout.move"]
+title = "Move Pane or Tab"
+description = "Move live panes or tabs between places and return a restore receipt."
+group = "Panes"
+visibility = "automation"

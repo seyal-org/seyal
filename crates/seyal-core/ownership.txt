@@ -80,15 +80,22 @@ themes.rs workspace
 userconfig.rs workspace
 userconfig_edit.rs workspace
 runtime/layout_call workspace
+runtime/layout_call/legacy_move.rs workspace
+runtime/layout_call/reopen_pane.rs workspace
 runtime/closed_items.rs workspace
 runtime/closed_restore.rs workspace
 runtime/closed_store.rs workspace
 runtime/closed_tabs.rs workspace
 runtime/edit_history workspace
+runtime/edit_history/movement.rs workspace
+runtime/edit_history/tests/joined_move_tests.rs workspace
 runtime/closed_tabs_tests.rs workspace
+runtime/closed_tabs_tests/joined_reopen_tests.rs workspace
+runtime/state/legacy_move_tests.rs kernel
 runtime/sessions.rs workspace
+runtime/sessions/placement.rs workspace
 runtime/reopen_pane.rs workspace
-runtime/sessions_tests.rs workspace
+runtime/sessions/tests.rs workspace
 runtime/hints.rs workspace
 # agents: agent lifecycle, activity, orchestration, dispatch
 agent_wait.rs kernel

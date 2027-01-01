@@ -3,8 +3,8 @@
 // No dependencies, so client components can import it. site/claims.ts re-exports it.
 export const PROCESS_STATES = {
   working: { label: 'Working', tone: 'working' },
-  needs: { label: 'Needs input', tone: 'needs' },
-  done: { label: 'Succeeded', tone: 'done' },
+  needs: { label: 'Needs you', tone: 'needs' },
+  done: { label: 'Done', tone: 'done' },
 } as const;
 export type ProcessState = keyof typeof PROCESS_STATES;
 export const PROCESS_STATE_KEYS = Object.keys(PROCESS_STATES) as ProcessState[];

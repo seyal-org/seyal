@@ -216,6 +216,7 @@ impl App {
             return;
         };
         let mut layout_changed = false;
+        let mut agent_projection_changed = false;
         let mut reap_after = false;
         let mut clipboard_written = false;
         let mut program_refused = false;
@@ -269,7 +270,9 @@ impl App {
                 }
                 layout_changed = true;
             }
-            if e["kind"] == "run.updated"
+            let has_projection = e["kind"] == "agent.state" && e["data"].get("state_id").is_some();
+            agent_projection_changed |= has_projection;
+            if (e["kind"] == "run.updated" || has_projection)
                 && let Some(run_id) = e["data"]["run_id"].as_str()
             {
                 self.run_updated_event(run_id);
@@ -355,6 +358,8 @@ impl App {
         }
         if layout_changed {
             self.request_layout();
+        } else if agent_projection_changed {
+            self.refresh_panels();
         }
     }
 

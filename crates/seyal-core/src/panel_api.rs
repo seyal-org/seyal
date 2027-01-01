@@ -219,16 +219,27 @@ impl Runtime {
             .iter()
             .map(|(session, m)| (session.clone(), (m.endpoint(), m.host.clone())))
             .collect();
-        let agents = self
+        let mut agents = self
             .call("agent.list", json!({}))
             .ok()
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
+        let approvals = self.panes_awaiting_approval();
+        if !approvals.is_empty() {
+            for agent in &mut agents {
+                let identity = agent["pane"].as_str().zip(agent["session"].as_str());
+                if identity.is_some_and(|(pane, session)| {
+                    approvals.contains(&(pane.to_owned(), session.to_owned()))
+                }) {
+                    agent["approval_pending"] = json!(true);
+                    self.add_agent_state_projection(agent);
+                }
+            }
+        }
         let agents_by_location: HashMap<_, _> = agents
             .iter()
             .filter_map(|a| Some(((a["pane"].as_str()?, a["session"].as_str()?), a)))
             .collect();
-        let approvals = self.panes_awaiting_approval();
         let inspect = a.processes.unwrap_or(true);
         let personal = crate::access::acts_for_person(&crate::access::current());
         let background = a
@@ -305,6 +316,7 @@ impl Runtime {
             }
             let agent = pane_agent.map(|a| {
                 json!({"agent": a["agent"], "kind": a["kind"], "state": a["state"], "source": a["source"],
+                    "state_id": a["state_id"], "state_word": a["state_word"], "state_priority": a["state_priority"],
                     "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"],
                     "run_id": a["run_id"], "parent_run_id": a["parent_run_id"], "root_run_id": a["root_run_id"],
                     "driver": a["driver"], "current_task": a["current_task"]})
@@ -448,6 +460,14 @@ impl Runtime {
                 ) {
                     row["process_status"] = json!(status);
                     row["process_status_source"] = json!(source);
+                    if source == "session_exit" && status == "failed" && row["agent"].is_object() {
+                        crate::agents::task::add_task_state_fields(
+                            &mut row["agent"],
+                            "failed",
+                            false,
+                            None,
+                        );
+                    }
                 }
             }
             let status = row["process_status"]
@@ -523,7 +543,6 @@ impl Runtime {
         }
         let focused = rows.iter().find(|r| r["focused"] == true).cloned();
         // The places noted above are part of this reading, not the next one.
-        let mut agents = agents;
         for agent in &mut agents {
             let places = self.agent_places(
                 agent["agent"].as_str().unwrap_or(""),
