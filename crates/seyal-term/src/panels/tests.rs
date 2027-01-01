@@ -921,6 +921,89 @@ fn activity_lists_background_work_but_not_agents() {
     );
 }
 
+/// One workflow run, one background job and one agent run: the count, the rows drawn and the
+/// rows a click finds are the same three, in the same order.
+#[test]
+fn a_workflow_run_is_one_row_of_activity_and_count_drawing_and_hits_agree() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Activity;
+    state.sidebar_on = false;
+    state.activity = parse_activity(&json!({"activity":{"agents":[],
+        "background":[{"label":"cargo test","agent":"dev","secs":540}]}}));
+    state.activity.runs = super::activity::parse_runs(&json!({"items":[
+        {"run_id":"a","agent":"fixer","state":"done","disposition":"closed",
+         "started_ms":1_000,"ended_ms":2_000}]}));
+    state.workflow_rows.push(ActRow {
+        key: Some("workflow:r1".into()),
+        run_id: None,
+        name: "Release".into(),
+        tile: Some("command".into()),
+        chip: Some(("Failed".into(), ChipTone::Bad)),
+        age: None,
+        sub: "Stopped at step 2".into(),
+        place: None,
+    });
+    let now = 2_000 + 60_000;
+    let rows = state.act_rows_at(now);
+    let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
+    // The workflow run sits after the job, in the group of work without an agent.
+    assert_eq!(names, ["cargo test", "Release", "fixer"]);
+    assert_eq!(state.act_row_count(), 3, "the count is the rows");
+    let items = state.act_items_at(now);
+    let listed = items
+        .iter()
+        .filter(|i| matches!(i, right::ActItem::Row(_)))
+        .count();
+    assert_eq!(listed, state.act_row_count());
+    assert_eq!(
+        items[0],
+        right::ActItem::Caption(right::ActGroup::Background, 2)
+    );
+    // Drawn: every row's name, and the chip of the workflow run.
+    for dark in [false, true] {
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, &state, [0.0, 0.0], colors(dark));
+        let texts = texts_of(&scene);
+        for want in [
+            "cargo test",
+            "Release",
+            "Failed",
+            "Stopped at step 2",
+            "fixer",
+        ] {
+            assert!(has(&texts, want), "{want} missing from {texts:?}");
+        }
+    }
+    // Hit: the middle of each drawn row finds that row's number, and only that.
+    let layout = right_layout(rect, RightMode::Activity, 0);
+    assert_eq!(
+        right_hit(
+            &layout,
+            [layout.list[0] + 20.0, layout.list[1] + 20.0],
+            false
+        ),
+        Some(RightHit::Activity)
+    );
+    let window = right::act_window(&items, 0, layout.list[3]);
+    assert_eq!(window.len(), items.len(), "all of it is on screen");
+    let mut found = Vec::new();
+    for (_, y, item) in &window {
+        let mid = [layout.list[0] + 30.0, layout.list[1] + y + ACT_ROW * 0.5];
+        let hit = act_hit(&items, 0, layout.list, mid);
+        match item {
+            right::ActItem::Row(n) => {
+                assert_eq!(hit, Some(*n));
+                found.push(*n);
+            }
+            right::ActItem::Caption(..) => assert_eq!(hit, None),
+        }
+    }
+    assert_eq!(found, [0, 1, 2]);
+    // Selection stays inside the three rows.
+    assert_eq!(state.act_row_count().saturating_sub(1), 2);
+}
+
 #[test]
 fn a_process_row_names_its_owner_before_where_it_runs() {
     let mut state = PanelsState::new();

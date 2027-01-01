@@ -262,6 +262,8 @@ pub(in crate::app) struct Runs {
     pub(super) message: Option<String>,
     /// The person opened the one line of a pane that had no room: the whole card shows.
     pub(super) expanded: bool,
+    /// The card has the keys: the person clicked it while its run was going.
+    pub(super) focus: bool,
     /// Another list was wanted while one was on its way.
     again: bool,
     /// The window was just opened: a run still going is shown once the list is back.

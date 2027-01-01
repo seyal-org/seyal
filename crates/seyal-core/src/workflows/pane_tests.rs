@@ -376,6 +376,313 @@ fn a_limited_grant_types_nothing_and_the_person_runs_it() {
     f.finish();
 }
 
+impl Fixture {
+    /// The pane belongs to a protected environment and has neither a host nor an origin label.
+    fn protect(&self) {
+        use crate::sync::LockExt;
+        self.rt
+            .call(
+                "host.add",
+                json!({"label":"orders-db","host":"orders-db.invalid","environment":"prod"}),
+            )
+            .unwrap();
+        self.rt
+            .st
+            .meta
+            .locked()
+            .entry(self.session.clone())
+            .or_default()
+            .environment = Some("prod".into());
+    }
+}
+
+#[test]
+fn a_protected_pane_with_no_host_or_origin_label_answers_and_does_not_hang() {
+    let Some(f) = Fixture::new("zsh", true) else {
+        return;
+    };
+    f.save("p", &["echo protected-ran >> count"]);
+    f.protect();
+    let saved = f.rt.call("workflow.get", json!({"id":"p"})).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let rt = f.rt.clone();
+    let args = json!({"id":"p","session":f.session,"revision":saved["revision"]});
+    std::thread::spawn(move || {
+        let _ = tx.send(rt.call("workflow.run", args));
+    });
+    // A lock taken twice in one thread never answers; a second is plenty for a real one.
+    let end = Instant::now() + Duration::from_secs(10);
+    let answer = loop {
+        match rx.try_recv() {
+            Ok(answer) => break answer.unwrap(),
+            Err(_) => {
+                assert!(
+                    Instant::now() < end,
+                    "the protected pane did not answer in time"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    assert_eq!(answer["review"], "ask_production");
+    // With no label the pane is named by its id.
+    assert_eq!(answer["protected_targets"][0]["target"], json!(f.session));
+    f.finish();
+}
+
+#[test]
+fn a_protected_pane_asks_first_no_types_nothing_and_yes_runs_the_steps_in_view() {
+    let Some(f) = Fixture::new("zsh", true) else {
+        return;
+    };
+    f.save("p", &["echo asked-first >> count", "echo second-visible"]);
+    f.protect();
+    let saved = f.rt.call("workflow.get", json!({"id":"p"})).unwrap();
+    let args = json!({"id":"p","session":f.session,"revision":saved["revision"]});
+    // The question comes first; nothing is typed and no run exists.
+    let ask = f.rt.call("workflow.run", args.clone()).unwrap();
+    assert_eq!(ask["review"], "ask_production");
+    assert!(ask["confirm_target"].is_string());
+    // No: the person leaves the question, and the pane never sees the steps.
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!f.screen().contains("asked-first"), "{}", f.screen());
+    assert!(!f.screen().contains("second-visible"), "{}", f.screen());
+    assert!(!f.dir.join("count").exists());
+    assert_eq!(f.rt.call("workflow.runs", json!({})).unwrap(), json!([]));
+    // Yes: the same run with the token Core gave runs step by step in the pane.
+    let mut yes = args;
+    yes["confirm_target"] = ask["confirm_target"].clone();
+    let started = f.rt.call("workflow.run", yes).unwrap();
+    assert_eq!(started["mode"], "pane");
+    let id = started["run_id"].as_str().unwrap().to_owned();
+    assert_eq!(f.finished(&id)["steps"], json!(["Passed", "Passed"]));
+    let screen = f.screen();
+    assert!(screen.contains("echo asked-first >> count"), "{screen}");
+    assert!(screen.contains("second-visible"), "{screen}");
+    f.finish();
+}
+
+impl Fixture {
+    fn try_start(&self, id: &str) -> Result<Value, crate::proto::ErrorBody> {
+        let saved = self.rt.call("workflow.get", json!({"id":id})).unwrap();
+        self.rt.call(
+            "workflow.run",
+            json!({"id":id,"session":self.session,"revision":saved["revision"]}),
+        )
+    }
+
+    /// Raw bytes as a person's keys: the line editor of the shell reads them.
+    fn keys(&self, text: &str) {
+        self.rt
+            .call(
+                "session.send_text",
+                json!({"session":self.session,"text":text}),
+            )
+            .unwrap();
+    }
+
+    fn waits(&self, id: &str) {
+        until("waiting", || self.run(id)["waiting"] == true);
+        std::thread::sleep(Duration::from_millis(700));
+    }
+}
+
+#[test]
+fn review_1_a_half_typed_line_is_never_joined_by_a_step_and_a_second_run_is_refused() {
+    let Some(f) = Fixture::new("zsh", true) else {
+        return;
+    };
+    f.save("two", &["sleep 1", "echo STEP2 >> count"]);
+    let id = f.start("two")["run_id"].as_str().unwrap().to_owned();
+    // A second run in the same pane is refused with its reason.
+    f.save("other", &["true"]);
+    let refused = f.try_start("other").unwrap_err();
+    assert!(
+        refused.message.contains("another workflow"),
+        "{}",
+        refused.message
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    f.keys("echo MINE ");
+    f.waits(&id);
+    // Long after the person's last key, the half line is still theirs: nothing was typed.
+    assert_eq!(f.run(&id)["steps"], json!(["Passed", "NotStarted"]));
+    assert!(!f.dir.join("count").exists());
+    assert!(!f.screen().contains("MINE echo STEP2"), "{}", f.screen());
+    // The person clears their line; only then does the step go.
+    f.keys("\x15");
+    let row = f.finished(&id);
+    assert_eq!(row["steps"], json!(["Passed", "Passed"]), "{}", f.screen());
+    assert_eq!(
+        std::fs::read_to_string(f.dir.join("count")).unwrap(),
+        "STEP2\n"
+    );
+    assert!(!f.screen().contains("MINE echo"), "{}", f.screen());
+    f.finish();
+}
+
+#[test]
+fn review_2_a_continuation_prompt_and_a_recalled_line_are_not_empty_prompts() {
+    let Some(f) = Fixture::new("zsh", true) else {
+        return;
+    };
+    std::fs::write(f.dir.join("keep"), "").unwrap();
+    f.save("two", &["sleep 1", "touch marker"]);
+    let id = f.start("two")["run_id"].as_str().unwrap().to_owned();
+    std::thread::sleep(Duration::from_millis(300));
+    // `rm -f \` and Return: the shell now shows its continuation prompt.
+    f.keys("rm -f \\\r");
+    f.waits(&id);
+    assert!(!f.dir.join("marker").exists(), "{}", f.screen());
+    assert!(f.dir.join("keep").exists());
+    f.keys("\x03");
+    let row = f.finished(&id);
+    assert_eq!(row["steps"], json!(["Passed", "Passed"]), "{}", f.screen());
+    assert!(
+        f.dir.join("keep").exists(),
+        "the person's line was never completed"
+    );
+    // A line recalled with Up is the person's too.
+    f.save("recall", &["sleep 1", "touch marker2"]);
+    let id = f.start("recall")["run_id"].as_str().unwrap().to_owned();
+    std::thread::sleep(Duration::from_millis(300));
+    f.keys("\x1b[A");
+    f.waits(&id);
+    assert!(!f.dir.join("marker2").exists(), "{}", f.screen());
+    f.keys("\x15");
+    assert_eq!(f.finished(&id)["steps"], json!(["Passed", "Passed"]));
+    f.finish();
+}
+
+#[test]
+fn review_3_stop_works_while_the_step_prints_without_pause() {
+    let Some(f) = Fixture::new("zsh", true) else {
+        return;
+    };
+    f.save("noisy", &["yes", "echo never >> count"]);
+    let id = f.start("noisy")["run_id"].as_str().unwrap().to_owned();
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(f.run(&id)["steps"][0], "Running");
+    f.rt.call("workflow.stop", json!({"run_id":id})).unwrap();
+    let row = f.finished(&id);
+    assert_eq!(row["stopped"], true);
+    assert_ne!(
+        row["ended"],
+        "Stop was sent, but the step is still running in the pane"
+    );
+    assert!(!f.dir.join("count").exists());
+    let pane = f.rt.get(&f.session).unwrap();
+    until("prompt back", || pane.shell_at_prompt());
+    f.finish();
+}
+
+#[test]
+fn review_4_a_step_with_cd_is_not_killed_and_resume_follows_the_persons_folder() {
+    let Some(f) = Fixture::new("zsh", true) else {
+        return;
+    };
+    f.save(
+        "moves",
+        &["mkdir -p sub && cd sub", "pwd > where", "test -f fixed"],
+    );
+    let id = f.start("moves")["run_id"].as_str().unwrap().to_owned();
+    let row = f.finished(&id);
+    assert_eq!(row["steps"], json!(["Passed", "Passed", "Failed"]), "{row}");
+    let where_ = std::fs::read_to_string(f.dir.join("sub/where")).unwrap();
+    assert!(where_.trim_end().ends_with("/sub"), "{where_}");
+    std::fs::write(f.dir.join("sub/fixed"), "").unwrap();
+    f.rt.call("workflow.resume", json!({"run_id":id})).unwrap();
+    let row = f.finished(&id);
+    assert_eq!(row["steps"], json!(["Passed", "Passed", "Passed"]), "{row}");
+    f.finish();
+}
+
+#[test]
+fn review_5_bash_with_its_reports_on_goes_to_one_joined_line_and_runs_every_step() {
+    let Some(f) = Fixture::new("bash", true) else {
+        return;
+    };
+    f.save(
+        "three",
+        &["echo 1 >> count", "echo 2 >> count", "echo 3 >> count"],
+    );
+    let started = f.start("three");
+    assert_eq!(started["mode"], "joined", "{started}");
+    let id = started["run_id"].as_str().unwrap().to_owned();
+    f.finished(&id);
+    until("all steps", || {
+        std::fs::read_to_string(f.dir.join("count")).is_ok_and(|c| c == "1\n2\n3\n")
+    });
+    f.finish();
+}
+
+#[test]
+fn review_6_a_step_an_interactive_shell_reads_differently_keeps_its_private_child() {
+    use super::pane::differs_in_a_pane;
+    for plain in [
+        "echo 'a # b'",
+        "echo \"a # b\"",
+        "echo $# ${#PATH}",
+        "echo 'hi!'",
+        "! false",
+        "[ a != b ]",
+        "echo a\\!b",
+        "ls *(N)",
+    ] {
+        assert!(!differs_in_a_pane(plain), "{plain}");
+    }
+    for odd in [
+        "rm -f nothing # old",
+        "echo hi !x",
+        "echo \"hi !x\"",
+        "a #b",
+    ] {
+        assert!(differs_in_a_pane(odd), "{odd}");
+    }
+    let Some(f) = Fixture::new("zsh", true) else {
+        return;
+    };
+    std::fs::write(f.dir.join("old"), "").unwrap();
+    f.save("odd", &["rm -f nothing # old", "echo bang !x >> count"]);
+    let id = f.start("odd")["run_id"].as_str().unwrap().to_owned();
+    let row = f.finished(&id);
+    assert_eq!(row["steps"], json!(["Passed", "Passed"]), "{row}");
+    assert_eq!(row["outside"], json!([true, true]));
+    assert!(
+        f.dir.join("old").exists(),
+        "`# old` is a comment, not an argument"
+    );
+    assert!(!f.screen().contains("event not found"), "{}", f.screen());
+    f.finish();
+}
+
+#[test]
+fn review_10_a_shell_running_a_program_that_reads_lines_is_not_a_free_prompt() {
+    let Some(f) = Fixture::new("bash", false) else {
+        return;
+    };
+    f.keys("read -s secret\r");
+    std::thread::sleep(Duration::from_millis(600));
+    f.save("j", &["touch a"]);
+    let refused = f.try_start("j").unwrap_err();
+    assert!(
+        refused.message.contains("empty shell prompt"),
+        "{}",
+        refused.message
+    );
+    f.keys("done\r");
+    until("free again", || {
+        f.rt.get(&f.session).unwrap().workflow_pane_state().free()
+    });
+    let id = f.try_start("j").unwrap()["run_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.finished(&id);
+    until("step", || f.dir.join("a").exists());
+    f.finish();
+}
+
 #[cfg(test)]
 mod spawn {
     use crate::runtime::Runtime;

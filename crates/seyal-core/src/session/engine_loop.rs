@@ -464,6 +464,8 @@ pub(super) fn run(
             s.screen = Arc::new(screen);
             s.colors.note(Cause::Program, colors);
             s.shell_phase = engine.shell_phase();
+            s.input_clean = engine.workflow_input_clean();
+            s.text_seen = engine.command_text_seen();
             s.kube_front = engine.kube_front();
             s.kube_fresh = engine.kube_fresh();
             s.changed = Some(std::time::Instant::now());

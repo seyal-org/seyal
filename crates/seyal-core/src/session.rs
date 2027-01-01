@@ -104,6 +104,9 @@ struct Shared {
     screen: Arc<Screen>,
     colors: colors::ColorLog,
     shell_phase: ShellPhase,
+    /// The cursor is at the recorded start of the prompt's input; the shell reported text once.
+    input_clean: bool,
+    text_seen: bool,
     kube_front: Option<bool>,
     kube_fresh: bool,
     /// Bumps whenever `screen` changes.

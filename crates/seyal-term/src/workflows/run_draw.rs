@@ -505,13 +505,24 @@ impl App {
         self.workflows.runs.protected.clear();
         self.workflows.runs.message = None;
         self.workflows.runs.expanded = false;
+        self.workflows.runs.focus = false;
         self.force_dirty = true;
     }
 
-    /// A key while a run's card is up. Enter runs again from the failed step; stopping a step is
-    /// a click, or the chord for "stop" (the primary key and a full stop).
-    pub(in crate::app) fn workflows_run_key(&mut self, key: &WinitKey) -> bool {
+    /// A key while a run's card is up. While the run is going, every key goes to the pane as it
+    /// would without the card (Ctrl-C too), so the person can answer `read`, sudo or [y/N];
+    /// the card has the keys only after a click on it. Then Enter runs again from the failed
+    /// step, and stopping a step is the chord for "stop" (the primary key and a full stop).
+    pub(in crate::app) fn workflows_run_key(&mut self, key: &WinitKey, text: Option<&str>) -> bool {
         use winit::keyboard::NamedKey;
+        let going = self.workflows.runs.shown_run().is_some_and(|r| r.active);
+        let interrupt = self.modifiers.control_key()
+            && matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("c"));
+        if going && (!self.workflows.runs.focus || interrupt) {
+            self.workflows.runs.focus = false;
+            self.workflows_run_to_pane(key, text);
+            return true;
+        }
         let primary = if cfg!(target_os = "macos") {
             self.modifiers.super_key()
         } else {
@@ -522,6 +533,47 @@ impl App {
             WinitKey::Named(NamedKey::Enter) => self.workflows_run_again(),
             WinitKey::Character(c) if primary && c.as_str() == "." => self.workflows_run_stop(),
             _ => {}
+        }
+        true
+    }
+
+    /// The key, as the pane would have got it with no card.
+    fn workflows_run_to_pane(&mut self, key: &WinitKey, text: Option<&str>) {
+        let session = self
+            .views
+            .iter()
+            .find(|view| view.pane == self.workflows.pane)
+            .map(|view| view.session.clone())
+            .or_else(|| self.active_session().map(str::to_owned));
+        let pressed = crate::app::input::pressed_key(key, key, self.modifiers);
+        if let (Some(session), Some(press)) = (
+            session,
+            crate::app::input::key_press(&pressed, self.modifiers, text.map(str::to_owned)),
+        ) {
+            self.send_to(&session, &press);
+        }
+    }
+
+    /// Typed or composed text while a run is going goes to the pane, unless the card has the keys.
+    pub(in crate::app) fn workflows_run_text(&mut self, text: &str) -> bool {
+        if !self.workflows.runs.shown_run().is_some_and(|r| r.active) || self.workflows.runs.focus {
+            return false;
+        }
+        let session = self
+            .views
+            .iter()
+            .find(|view| view.pane == self.workflows.pane)
+            .map(|view| view.session.clone())
+            .or_else(|| self.active_session().map(str::to_owned));
+        if let Some(session) = session {
+            for c in text.chars() {
+                let press = KeyPress {
+                    key: Key::Char(c),
+                    mods: Default::default(),
+                    text: Some(c.to_string()),
+                };
+                self.send_to(&session, &press);
+            }
         }
         true
     }
@@ -540,7 +592,8 @@ impl App {
                 self.force_dirty = true;
             }
             None if !scene::contains(layout.card, point) => self.workflows_run_close(),
-            None => {}
+            // A click on the card gives it the keys; a click in the pane does not take them.
+            None => self.workflows.runs.focus = true,
         }
     }
 }

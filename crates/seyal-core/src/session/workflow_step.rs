@@ -34,31 +34,50 @@ impl PaneState {
 }
 
 impl Session {
-    /// The shell's own prompt marks decide when they exist; without them only the foreground
-    /// and the person's keys can be checked.
-    pub(crate) fn workflow_pane_state(&self) -> PaneState {
-        let (phase, exit) = self.process_evidence();
-        if exit.is_some() || self.shared.0.locked().exited {
-            return PaneState::Ended;
+    /// The shell's own marks decide, all from one publication: the exact screen it showed, and
+    /// the cursor exactly at the start of the prompt's input. `None` unless a step may be typed
+    /// now: the shell itself is in front, nothing is half typed, recalled or continued.
+    pub(crate) fn workflow_gate(&self) -> Option<u64> {
+        if !self.is_login_shell() || self.person_unsent() {
+            return None;
         }
         let (child, foreground) = self.pids();
-        let owns = child.is_some() && foreground.and_then(|pid| u32::try_from(pid).ok()) == child;
-        let at_prompt = match phase {
-            ShellPhase::Unknown => owns,
-            _ => self.shell_at_prompt(),
+        if child.is_none() || foreground.and_then(|pid| u32::try_from(pid).ok()) != child {
+            return None;
+        }
+        let shared = self.shared.0.locked();
+        let at_input = match shared.shell_phase {
+            ShellPhase::Prompt | ShellPhase::Completed(_) => shared.input_clean,
+            // Without marks a line editor must be reading, not a program that reads lines.
+            ShellPhase::Unknown => self.pty.locked().line_editor_active() == Some(true),
+            ShellPhase::Running => false,
         };
-        if !self.is_login_shell() || self.person_unsent() || !at_prompt {
-            PaneState::Busy
-        } else {
+        (at_input
+            && !shared.exited
+            && shared.exit.is_none()
+            && shared.screen_ready_for_input()
+            && shared.screen.scroll.offset == 0)
+            .then_some(shared.generation)
+    }
+
+    pub(crate) fn workflow_pane_state(&self) -> PaneState {
+        let (_, exit) = self.process_evidence();
+        if exit.is_some() || self.shared.0.locked().exited {
+            PaneState::Ended
+        } else if self.workflow_gate().is_some() {
             PaneState::Free
+        } else {
+            PaneState::Busy
         }
     }
 
-    /// Whether the pane's shell reports each command it runs.
-    pub(crate) fn workflow_reports_commands(&self) -> bool {
+    /// Whether the pane's shell reports the text of each command it runs: zsh always does; any
+    /// other shell only once it has shown it.
+    pub(crate) fn workflow_reports_commands(&self, always_text: bool) -> bool {
         use crate::engine::vt::command_results::{Query, Reply};
         matches!(self.command_results(Query::Enrolled), Ok(Reply::List(_)))
             && !matches!(self.process_evidence().0, ShellPhase::Unknown)
+            && (always_text || self.shared.0.locked().text_seen)
     }
 
     /// The newest command result id the shell has reported, or None when nothing can be read now.
@@ -97,7 +116,9 @@ impl Session {
         matches!(self.process_evidence().0, ShellPhase::Running)
     }
 
-    /// Paste one step and press Enter, if the screen is still the one that was checked.
+    /// Paste one step and press Enter. Everything that makes it safe is read again here, in one
+    /// place: the gate above from the screen it published, then under the input locks that
+    /// screen is still the current one, nothing is half typed and the shell is still in front.
     pub(crate) fn submit_workflow_step(&self, text: String) -> Result<(), ErrorBody> {
         if text.is_empty() || text.len() > seyal_protocol::limits::INPUT_MESSAGE_BYTES {
             return Err(crate::runtime::err(
@@ -111,19 +132,49 @@ impl Session {
                 "this shell cannot take a multi-line step safely",
             ));
         }
-        let expected = self.snapshot().generation;
+        let Some(expected) = self.workflow_gate() else {
+            return Err(crate::runtime::err(
+                "not_ready",
+                "the prompt is not empty and waiting",
+            ));
+        };
+        let shell = self.child.locked().process_id();
         self.try_submit(
             Msg::PasteAndSubmit(text, std::time::Duration::ZERO),
-            move |generation, _, _| screen_check::exact_screen(generation, expected),
+            move |generation, _, _| {
+                let in_front = self
+                    .pty
+                    .locked()
+                    .foreground()
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    == shell;
+                if in_front && !self.person_unsent() {
+                    screen_check::exact_screen(generation, expected)
+                } else {
+                    ScreenMatch::Stale
+                }
+            },
             true,
         )
         .map(|_| ())
     }
 
-    /// Control-C to the foreground command, only if the screen is the one just read.
-    pub(crate) fn interrupt_workflow_step(&self) -> Result<(), ErrorBody> {
-        let expected = self.snapshot().generation;
-        self.try_submit_interrupt(
+    /// The process group in front while the shell reports a command running: the one a step
+    /// started. `None` when no command runs.
+    pub(crate) fn workflow_running_group(&self) -> Option<i32> {
+        matches!(self.process_evidence().0, ShellPhase::Running)
+            .then(|| self.pids().1)
+            .flatten()
+    }
+
+    /// Control-C to the command of a step, only while the shell reports it running and the
+    /// group in front is the one seen for it. The screen may be busy or scrolled: a key that
+    /// reaches only that group cannot harm anything else.
+    pub(crate) fn interrupt_workflow_step(&self, group: i32) -> bool {
+        if self.workflow_running_group() != Some(group) {
+            return false;
+        }
+        self.send(Msg::Key(
             KeyPress {
                 key: Key::Char('c'),
                 mods: Mods {
@@ -132,7 +183,9 @@ impl Session {
                 },
                 text: None,
             },
-            expected,
-        )
+            false,
+            None,
+        ));
+        true
     }
 }

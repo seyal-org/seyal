@@ -19,7 +19,7 @@ impl App {
             return self.workflows_form_key(key, text);
         }
         if self.workflows.runs.shown_run().is_some() {
-            return self.workflows_run_key(key);
+            return self.workflows_run_key(key, text);
         }
         if let Some(menu) = &self.workflows.menu {
             let (item, selected) = (menu.item, menu.selected);
@@ -141,6 +141,9 @@ impl App {
     pub(in crate::app) fn workflows_text(&mut self, text: &str) {
         if self.workflows.form.is_some() {
             return self.workflows_form_text(text);
+        }
+        if self.workflows_run_text(text) {
+            return;
         }
         if self.workflows.runs.shown.is_some() || self.workflows.menu.is_some() {
             return;

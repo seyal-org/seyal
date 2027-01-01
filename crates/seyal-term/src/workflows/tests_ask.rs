@@ -310,11 +310,10 @@ mod window {
     fn start(app: &mut App) {
         for _ in 0..40 {
             app.workflows_activate(0);
-            let early = app
-                .workflows
-                .message
-                .as_ref()
-                .is_some_and(|m| m.contains("workflow shell"));
+            let early =
+                app.workflows.message.as_ref().is_some_and(|m| {
+                    m.contains("workflow shell") || m.contains("empty shell prompt")
+                });
             if !early {
                 return;
             }
@@ -575,6 +574,261 @@ mod window {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A window whose one pane is a real zsh that reports its commands, in a throwaway home with no
+    /// personal configuration and a short prompt, so the steps of a run are visible in the pane.
+    /// `None` (and a note) where this machine has no zsh.
+    fn zsh_app() -> Option<(App, std::path::PathBuf)> {
+        if !std::path::Path::new("/bin/zsh").exists() {
+            eprintln!("not run: no /bin/zsh here");
+            return None;
+        }
+        let home = std::env::temp_dir().join(format!(
+            "seyal-wf-zsh-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos())
+        ));
+        std::fs::create_dir_all(&home).expect("home");
+        std::fs::write(home.join(".zshrc"), "PROMPT='%% '\nRPROMPT=\n").expect("zshrc");
+        let mut app = crate::app::ui_tests::empty_app();
+        let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+            .as_str()
+            .expect("workspace")
+            .to_owned();
+        app.call(
+            "tab.create",
+            json!({"workspace": ws, "name": "t0", "cwd": home, "env": {
+                "SHELL": "/bin/zsh", "HOME": home, "INPUTRC": "/dev/null",
+                "SEYAL_SHELL_INTEGRATION": "1",
+                "HISTFILE": home.join("history"),
+            }}),
+        );
+        app.refresh_layout();
+        Some((app, home))
+    }
+
+    /// A window with one pane running `script` and the card of a run Core reported as `run`.
+    fn card_of(run: Value, script: &str) -> App {
+        let mut app = crate::app::ui_tests::empty_app();
+        app.viewport_size = (1280, 760);
+        let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+            .as_str()
+            .expect("workspace")
+            .to_owned();
+        app.call(
+            "tab.create",
+            json!({"workspace": ws, "name": "t0", "argv": ["/bin/sh", "-c", script]}),
+        );
+        app.refresh_layout();
+        app.workflows.pane = app.views.first().expect("a pane").pane.clone();
+        // The card sits below the last line, so it waits until the pane has shown its first line.
+        let session = app.views.first().expect("a pane").session.clone();
+        for _ in 0..100 {
+            if app
+                .rt
+                .screen(&session)
+                .is_some_and(|(s, _)| s.cursor.is_some_and(|c| c.y > 0))
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        app.workflows
+            .runs
+            .rows
+            .push(Run::read(&run).expect("a run"));
+        app.workflows.runs.shown = Some("r".into());
+        app
+    }
+
+    fn run_json(state: Value) -> Value {
+        let mut run = json!({
+            "run_id": "r", "name": "Release", "steps": ["Passed", "Running", "NotStarted"],
+            "active": true, "durations_ms": [1500, null, null],
+        });
+        for (key, value) in state.as_object().expect("an object") {
+            run[key] = value.clone();
+        }
+        run
+    }
+
+    #[test]
+    fn a_run_waiting_for_the_prompt_says_so_in_its_card_and_can_be_stopped() {
+        let app = card_of(run_json(json!({"waiting": true})), "echo first; sleep 30");
+        let words = texts(&app);
+        assert!(
+            words.iter().any(|t| t == "Waiting for the prompt"),
+            "{words:?}"
+        );
+        assert!(words.iter().any(|t| t == "Stop"), "{words:?}");
+        assert!(words.iter().any(|t| t == "1 s"), "{words:?}");
+        let layout = run_draw::Layout::for_app(&app).expect("a card");
+        assert!(!layout.compact);
+    }
+
+    #[test]
+    fn a_joined_run_lists_its_steps_as_sent_and_says_it_cannot_see_them() {
+        let app = card_of(
+            run_json(json!({
+                "steps": ["Unknown", "Unknown", "Unknown"], "active": false, "mode": "joined",
+                "durations_ms": [null, null, null],
+            })),
+            "echo first; sleep 30",
+        );
+        let words = texts(&app);
+        assert!(words.iter().any(|t| t == "Sent as one line"), "{words:?}");
+        assert_eq!(
+            words.iter().filter(|t| *t == "Sent").count(),
+            3,
+            "{words:?}"
+        );
+        assert!(words.iter().any(|t| t.contains("cannot see")), "{words:?}");
+        assert!(
+            !words.iter().any(|t| t.starts_with("Run Again")),
+            "{words:?}"
+        );
+        assert!(!words.iter().any(|t| t == "Stop"), "{words:?}");
+    }
+
+    #[test]
+    fn a_run_whose_pane_was_closed_says_so_and_offers_only_close() {
+        let app = card_of(
+            run_json(json!({
+                "steps": ["Passed", "Unknown", "NotStarted"], "active": false,
+                "ended": "The pane was closed",
+            })),
+            "echo first; sleep 30",
+        );
+        let words = texts(&app);
+        assert!(
+            words.iter().any(|t| t.contains("The pane was closed")),
+            "{words:?}"
+        );
+        assert!(words.iter().any(|t| t == "Close"), "{words:?}");
+        assert!(!words.iter().any(|t| t == "Stop"), "{words:?}");
+    }
+
+    #[test]
+    fn a_pane_with_no_room_gets_one_line_in_its_header_and_a_click_opens_the_card() {
+        let mut app = card_of(
+            run_json(json!({"steps": ["Passed", "Failed", "NotStarted"], "active": false})),
+            "i=0; while [ $i -lt 120 ]; do echo line $i; i=$((i+1)); done; sleep 30",
+        );
+        let session = app.views.first().expect("view").session.clone();
+        for _ in 0..100 {
+            let low = app.rt.screen(&session).is_some_and(|(screen, _)| {
+                screen
+                    .cursor
+                    .is_some_and(|c| usize::from(c.y) + 2 >= screen.rows.len())
+            });
+            if low {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let layout = run_draw::Layout::for_app(&app).expect("a line");
+        assert!(layout.compact, "{:?}", layout.card);
+        let words = texts(&app);
+        assert!(words.iter().any(|t| t == "Release"), "{words:?}");
+        assert!(!words.iter().any(|t| t == "Close"), "{words:?}");
+        let [x, y, w, h] = layout.card;
+        assert_eq!(
+            layout.hit([x + w / 2.0, y + h / 2.0]),
+            Some(run_draw::Hit::Open)
+        );
+        app.workflows.runs.expanded = true;
+        let words = texts(&app);
+        assert!(words.iter().any(|t| t == "Close"), "{words:?}");
+    }
+
+    #[test]
+    fn values_show_in_the_card_head_and_each_step_shows_its_command() {
+        let mut app = card_of(
+            run_json(json!({"active": false, "steps": ["Passed", "Passed", "Passed"]})),
+            "echo first; sleep 30",
+        );
+        app.workflows.runs.started.push(runs::Started {
+            run_id: "r".into(),
+            values: "v2.4.2, staging".into(),
+            commands: vec!["make".into(), "deploy v2.4.2".into(), "notify".into()],
+            place: String::new(),
+        });
+        let words = texts(&app);
+        assert!(words.iter().any(|t| t == "v2.4.2, staging"), "{words:?}");
+        assert!(words.iter().any(|t| t == "deploy v2.4.2"), "{words:?}");
+    }
+
+    /// What the pane shows, as one string.
+    fn pane_text(app: &App) -> String {
+        let session = app.views.first().expect("view").session.clone();
+        app.rt
+            .screen(&session)
+            .map(|(screen, _)| {
+                screen
+                    .rows
+                    .iter()
+                    .flat_map(|row| row.iter().map(|cell| cell.text.as_str()))
+                    .collect::<String>()
+            })
+            .unwrap_or_default()
+    }
+
+    fn pane_has(app: &App, needle: &str) -> bool {
+        for _ in 0..60 {
+            if pane_text(app).contains(needle) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn while_a_run_is_going_every_key_reaches_the_pane_and_the_card_has_them_only_after_a_click() {
+        use winit::keyboard::NamedKey;
+        let mut app = card_of(run_json(json!({})), "echo first; cat");
+        // Typed text and keys answer the program in the pane (`read`, sudo, [y/N]).
+        assert!(app.workflows_key(&WinitKey::Character("y".into()), Some("y")));
+        app.workflows_text("es");
+        assert!(
+            pane_has(&app, "yesyes") || pane_has(&app, "yes"),
+            "{}",
+            pane_text(&app)
+        );
+        // Escape and Return are the program's too: the card stays and nothing runs again.
+        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
+        assert!(
+            app.workflows.runs.shown.is_some(),
+            "Escape did not close the card"
+        );
+        assert!(app.workflows.runs.pending.is_none());
+        // Ctrl-C reaches the shell even after the card was clicked.
+        app.workflows.runs.focus = true;
+        app.modifiers = winit::keyboard::ModifiersState::CONTROL;
+        assert!(app.workflows_key(&WinitKey::Character("c".into()), Some("\u{3}")));
+        assert!(!app.workflows.runs.focus);
+        app.modifiers = winit::keyboard::ModifiersState::empty();
+        // Clicked, the card has the keys: Escape closes it and the pane gets nothing.
+        app.workflows.runs.focus = true;
+        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
+        assert!(app.workflows.runs.shown.is_none());
+    }
+
+    #[test]
+    fn a_finished_run_keeps_its_card_keys_and_sends_nothing_to_the_pane() {
+        use winit::keyboard::NamedKey;
+        let mut app = card_of(
+            run_json(json!({"active": false, "steps": ["Passed", "Passed", "Passed"]})),
+            "echo first; cat",
+        );
+        assert!(app.workflows_key(&WinitKey::Character("z".into()), Some("z")));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!pane_text(&app).contains('z'));
+        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
+        assert!(app.workflows.runs.shown.is_none());
+    }
+
     fn three_steps(app: &App, gate: &std::path::Path) {
         let source = format!(
             "name = 'Three'\nplace = 'mac'\n[[steps]]\ncommand = 'true'\n[[steps]]\ncommand = 'test -e {}'\n[[steps]]\ncommand = 'true'\n",
@@ -587,7 +841,9 @@ mod window {
 
     #[test]
     fn a_failed_run_shows_what_ran_and_runs_again_from_the_step_that_failed() {
-        let (mut app, _) = app_with_real_tabs(1);
+        let Some((mut app, home)) = zsh_app() else {
+            return;
+        };
         let gate = std::env::temp_dir().join(format!("seyal-wf-gate-{}", std::process::id()));
         let _ = std::fs::remove_file(&gate);
         three_steps(&app, &gate);
@@ -633,11 +889,14 @@ mod window {
             Tone::Good
         );
         let _ = std::fs::remove_file(&gate);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
     fn stop_ends_the_running_step_and_leaves_the_rest_not_started() {
-        let (mut app, _) = app_with_real_tabs(1);
+        let Some((mut app, home)) = zsh_app() else {
+            return;
+        };
         app.rt
             .call("workflow.save", json!({"id": "slow", "source":
                 "name = 'Slow'\nplace = 'mac'\n[[steps]]\ncommand = 'sleep 20'\n[[steps]]\ncommand = 'true'\n"}))
@@ -657,6 +916,7 @@ mod window {
         let run = app.workflows.runs.find(&id).expect("run");
         assert!(!run.active && run.stopped);
         assert_eq!(run.steps[1], StepState::NotStarted);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

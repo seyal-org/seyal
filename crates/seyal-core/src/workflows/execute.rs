@@ -443,6 +443,7 @@ pub(super) fn resume(rt: &Arc<Runtime>, args: Resume) -> CallResult {
     };
     let target = &record.target;
     can_run(rt, &caller, target, false)?;
+    pane::refuse_second_run(rt, target, Some(&args.run_id))?;
     records::owner(rt, &caller)?;
     let stored = rt
         .workflows
@@ -456,8 +457,9 @@ pub(super) fn resume(rt: &Arc<Runtime>, args: Resume) -> CallResult {
         ));
     }
     let invocation = target.resolve(rt, stored.project.as_deref())?;
-    if invocation.cwd != record.cwd
-        || invocation.identity != record.cwd_identity
+    // A run in the person's pane follows the person's own `cd`.
+    let in_pane = record.step_run.mode == "pane";
+    if (!in_pane && (invocation.cwd != record.cwd || invocation.identity != record.cwd_identity))
         || invocation.program != record.shell
     {
         return Err(err(
@@ -613,7 +615,12 @@ fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle:
             if mode == Mode::Pane && !pane::await_free(rt, id, &work, &target, life)? {
                 return Ok(());
             }
-            if life.stopping() || !allowed(rt, &work, &target) {
+            let permitted = if mode == Mode::Pane {
+                allowed_in_pane(rt, &work, &target)
+            } else {
+                allowed(rt, &work, &target)
+            };
+            if life.stopping() || !permitted {
                 return Err(err("denied", "workflow execution is no longer authorized"));
             }
             let mut runs = rt.workflows.runs.locked();
@@ -636,12 +643,15 @@ fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle:
             runs.persist(rt)?;
             drop(runs);
             let begun = std::time::Instant::now();
-            let (outcome, took) = if mode == Mode::Pane && dispatch.prepared.environment.is_empty()
+            let (outcome, took) = if mode == Mode::Pane
+                && dispatch.prepared.environment.is_empty()
+                && !pane::differs_in_a_pane(&dispatch.prepared.command)
             {
                 pane::step(rt, id, &work, &target, life, &dispatch.prepared.command)
             } else {
                 if mode == Mode::Pane {
-                    // A secret is never typed: this step keeps its private child.
+                    // A secret is never typed, and a step an interactive shell would read
+                    // differently keeps its private child.
                     rt.workflows
                         .runs
                         .locked()
@@ -737,6 +747,16 @@ fn child_step(
 }
 
 pub(super) fn allowed(rt: &Runtime, work: &Work, target: &Target) -> bool {
+    permitted(rt, work, target, true)
+}
+
+/// As `allowed`, for a run in the person's pane: the person's own `cd` moves the directory the
+/// run started in, so only the program, the grant and the protection must be the same.
+pub(super) fn allowed_in_pane(rt: &Runtime, work: &Work, target: &Target) -> bool {
+    permitted(rt, work, target, false)
+}
+
+fn permitted(rt: &Runtime, work: &Work, target: &Target, same_directory: bool) -> bool {
     (rt.st.dir.is_none() || rt.owns_state_dir())
         && work.stored.has_current_project_root()
         && (person(rt, &work.caller) || rt.pack_gate("job.start").is_ok())
@@ -748,8 +768,9 @@ pub(super) fn allowed(rt: &Runtime, work: &Work, target: &Target) -> bool {
             .resolve(rt, work.stored.project.as_deref())
             .is_ok_and(|now| {
                 now.program == work.invocation.program
-                    && now.cwd == work.invocation.cwd
-                    && now.identity == work.invocation.identity
+                    && (!same_directory
+                        || (now.cwd == work.invocation.cwd
+                            && now.identity == work.invocation.identity))
             })
 }
 
