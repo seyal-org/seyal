@@ -10,9 +10,11 @@ use super::{TaskExt, attention_of, is_terminal};
 
 #[derive(Clone)]
 pub(crate) struct FailedTurn {
-    deadline: Instant,
+    // Result admission clears the deadline and retains the report that started the episode.
+    deadline: Option<Instant>,
     generation: u64,
     occupant: Instant,
+    report_id: Option<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -24,9 +26,9 @@ pub(super) enum FailureDecision {
 
 impl TaskExt {
     pub(crate) fn has_failed_turn(&self) -> bool {
-        self.failed_turn
-            .as_ref()
-            .is_some_and(|failure| self.submission == Some(failure.generation))
+        self.failed_turn.as_ref().is_some_and(|failure| {
+            failure.deadline.is_some() && self.submission == Some(failure.generation)
+        })
     }
 }
 
@@ -80,17 +82,18 @@ impl Runtime {
     }
 
     /// Result admission and the watcher serialize the deadline with the same locks.
-    pub(in crate::agents) fn expire_failed_turn_for_result(
+    pub(in crate::agents) fn resolve_failed_turn_for_result(
         task: &mut super::super::team::Task,
         agent: &crate::agent::Agent,
     ) -> bool {
-        if failure_deadline(task, agent, agent.submission_generation)
-            .is_none_or(|deadline| Instant::now() < deadline)
-        {
-            return false;
+        let expired = failure_deadline(task, agent, agent.submission_generation)
+            .is_some_and(|deadline| Instant::now() >= deadline);
+        if expired {
+            Self::set_live_task_status(task, "failed", Some("the worker reported a failed turn"));
+        } else if let Some(failure) = task.ext.as_mut().and_then(|ext| ext.failed_turn.as_mut()) {
+            failure.deadline = None;
         }
-        Self::set_live_task_status(task, "failed", Some("the worker reported a failed turn"));
-        true
+        expired
     }
 
     pub(super) fn resolve_pty_failure_at(
@@ -137,12 +140,14 @@ impl Runtime {
                 return (Unhandled, false);
             };
 
-            if let Some(previous) = &current.failed_turn {
+            if let Some(previous) = &current.failed_turn
+                && let Some(deadline) = previous.deadline
+            {
                 if previous.generation != evidence.generation || previous.occupant != agent.created
                 {
                     return (Unhandled, false);
                 }
-                if now < previous.deadline {
+                if now < deadline {
                     return (Pending, false);
                 }
                 // The witnessed failure is sticky for this exact submission. Report
@@ -151,6 +156,10 @@ impl Runtime {
                 if !failed
                     || evidence.check_agent(agent).is_err()
                     || !agent.turn_record.settled()
+                    || (evidence.failed_report_id.is_some()
+                        && current.failed_turn.as_ref().is_some_and(|resolved| {
+                            resolved.report_id == evidence.failed_report_id
+                        }))
                     || (task.result.is_none()
                         && (awaiting_person || view["process"]["exited"] == true))
                 {
@@ -159,9 +168,10 @@ impl Runtime {
                 if task.result.is_none() && !grace.is_zero() {
                     current.inferred = None;
                     current.failed_turn = Some(FailedTurn {
-                        deadline: now + grace,
+                        deadline: Some(now + grace),
                         generation: evidence.generation,
                         occupant: agent.created,
+                        report_id: evidence.failed_report_id,
                     });
                     return (Pending, true);
                 }
@@ -203,6 +213,8 @@ fn failure_deadline(
         return None;
     }
     let failure = ext.failed_turn.as_ref()?;
-    (failure.generation == generation && failure.occupant == agent.created)
-        .then_some(failure.deadline)
+    if failure.generation != generation || failure.occupant != agent.created {
+        return None;
+    }
+    failure.deadline
 }

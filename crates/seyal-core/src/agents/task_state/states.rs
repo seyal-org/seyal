@@ -253,11 +253,7 @@ impl Runtime {
     /// The task keeps its own state. An agent can work on another turn after the task ends.
     pub(crate) fn add_agent_state_projection(&self, view: &mut Value) {
         let row = &view["current_task"];
-        let see_assignment = crate::access::acts_for_person(&crate::access::current());
-        let assignment = see_assignment
-            .then(|| self.assignment_state(view))
-            .flatten();
-        let task = assignment.or_else(|| {
+        let task = self.assignment_state(view).or_else(|| {
             if row["needs_attention"].is_object() {
                 Some(NEEDS_YOU)
             } else {

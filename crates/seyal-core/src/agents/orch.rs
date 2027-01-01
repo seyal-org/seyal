@@ -365,14 +365,11 @@ impl Runtime {
                         "cancel_requested" | "closed" | "parent_closed"
                     ) =>
             {
-                if Self::expire_failed_turn_for_result(t, agent) {
+                if Self::resolve_failed_turn_for_result(t, agent) {
                     failure_expired = true;
                     return false;
                 }
                 t.result = Some((text.clone(), now_ms()));
-                if let Some(ext) = t.ext.as_mut() {
-                    ext.failed_turn = None;
-                }
                 // A delegation without a prompt has no turn to settle. Every submitted
                 // turn stays live until the same driver's settlement is observed.
                 if t.kind == "delegate" && t.delivery == "none" {

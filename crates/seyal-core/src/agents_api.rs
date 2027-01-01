@@ -454,6 +454,7 @@ impl Runtime {
             generation,
             hint: report.as_ref().map(report_identity),
             correlated: submission_report.as_ref().map(report_identity),
+            failed_report_id: None,
             approval_guard,
             discovered_pgid,
             foreground,
@@ -510,6 +511,9 @@ impl Runtime {
                             })))),
             lim,
         );
+        if (action_state, action_source) == (State::Failed, Source::Reported) {
+            evidence.failed_report_id = submission_report.as_ref().map(|report| report.id);
+        }
         if (action_state, action_source) == (State::Idle, Source::Reported) {
             evidence.idle_report_deadline =
                 submission_report.as_ref().map(|report| report.at + lim.ttl);
@@ -765,6 +769,7 @@ impl Runtime {
             }
             if native_turn_ended && let Some(report) = &report {
                 (action_state, action_source) = (report.state, Source::Reported);
+                evidence.failed_report_id = (report.state == State::Failed).then_some(report.id);
             }
         }
         if ag.approval_guard.is_some() && !snap.exited {

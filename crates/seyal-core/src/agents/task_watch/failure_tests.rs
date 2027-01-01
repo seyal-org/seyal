@@ -168,20 +168,7 @@ fn failure_grace_zero_settles_now_but_a_rate_limit_keeps_the_attention_path() {
 }
 
 #[test]
-fn failure_grace_result_before_failure_keeps_main_settlement() {
-    let rt = Runtime::new();
-    let (_, submission, token) = seed_submitted(&rt, "while :; do sleep 1; done");
-    assert_eq!(result(&rt, &token)["accepted"], true);
-    report(&rt, &submission, "failed", 1);
-    rt.tick_task("t1", &[]);
-    rt.x_team(|team| {
-        assert_eq!(team.tasks["t1"].status, "failed");
-        assert_eq!(team.tasks["t1"].result.as_ref().unwrap().0, "worker reply");
-    });
-}
-
-#[test]
-fn failure_grace_failure_before_result_keeps_main_settlement() {
+fn failure_grace_accepting_result_invalidates_the_already_sampled_failure() {
     let rt = Runtime::new();
     let (session, submission, token) = seed_submitted(&rt, "while :; do sleep 1; done");
     report(&rt, &submission, "failed", 1);
@@ -196,10 +183,10 @@ fn failure_grace_failure_before_result_keeps_main_settlement() {
             &view,
             evidence.unwrap(),
             Instant::now()
-        ) == FailureDecision::Failed
+        ) == FailureDecision::Unhandled
     );
     rt.x_team(|team| {
-        assert_eq!(team.tasks["t1"].status, "failed");
+        assert_eq!(team.tasks["t1"].status, "running");
         assert_eq!(team.tasks["t1"].result.as_ref().unwrap().0, "worker reply");
     });
 }
@@ -270,13 +257,21 @@ fn failure_episode_keeps_the_first_deadline_and_blocks_turn_inference() {
         ("expiry", 30, 10),
         ("repeat", 30, 30),
         ("scroll", 30, 10),
+        ("result before failure", 30, 30),
+        ("result while fresh", 30, 30),
+        ("result after repeat", 30, 30),
         ("result before deadline", 30, 10),
+        ("different failure before result", 30, 30),
         ("result after deadline", 30, 10),
         ("retry", 30, 30),
         ("new turn", 30, 30),
         ("zero", 0, 1),
         ("long grace", 300, 1),
     ] {
+        let resolves_failure = matches!(
+            case,
+            "result while fresh" | "result after repeat" | "result before deadline"
+        );
         let rt = Runtime::new();
         rt.call(
             "settings.set",
@@ -316,6 +311,9 @@ fn failure_episode_keeps_the_first_deadline_and_blocks_turn_inference() {
                 .unwrap()
                 .reply = "turn".into()
         });
+        if case == "result before failure" {
+            assert_eq!(result(&rt, &token)["accepted"], true);
+        }
         report(&rt, &submission, "failed", 1);
         let fresh_for = Duration::from_secs(fresh_for);
         let limits = rt.report_limits();
@@ -324,10 +322,16 @@ fn failure_episode_keeps_the_first_deadline_and_blocks_turn_inference() {
         let (view, evidence) = rt.sample_task_turn("worker", &session).unwrap();
         let prior_task = task_ext(&rt);
         rt.resolve_pty_failure_at("t1", &prior_task, &view, evidence.unwrap(), now);
-        if grace != 0 {
+        if grace != 0 && case != "result before failure" {
             assert!(task_ext(&rt).has_failed_turn(), "{case}");
             match case {
-                "repeat" => report(&rt, &submission, "failed", 2),
+                "repeat" | "result after repeat" => report(&rt, &submission, "failed", 2),
+                "result while fresh" => (),
+                "different failure before result" => {
+                    // Replace the report without cancelling the first episode or ticking again.
+                    report(&rt, &submission, "idle", 2);
+                    report(&rt, &submission, "failed", 3);
+                }
                 "retry" => report(&rt, &submission, "working", 2),
                 "new turn" => {
                     rt.call(
@@ -363,7 +367,14 @@ fn failure_episode_keeps_the_first_deadline_and_blocks_turn_inference() {
                 wait_for_screen(|screen| screen.scroll.offset == 0);
             }
             let (mut view, evidence) = rt.sample_task_turn("worker", &session).unwrap();
-            if case != "repeat" && case != "retry" {
+            if !matches!(
+                case,
+                "repeat"
+                    | "retry"
+                    | "result while fresh"
+                    | "result after repeat"
+                    | "different failure before result"
+            ) {
                 assert_eq!(view["report"]["stale"], true, "{case}: {view}");
                 // Model the ready composer after the report expires.
                 view["lifecycle_state"] = json!("idle");
@@ -383,7 +394,7 @@ fn failure_episode_keeps_the_first_deadline_and_blocks_turn_inference() {
                 now + Duration::from_secs(grace - 1),
             );
             assert_eq!(task_ext(&rt).has_failed_turn(), case != "retry", "{case}");
-            if case == "result before deadline" {
+            if resolves_failure || case == "different failure before result" {
                 assert_eq!(result(&rt, &token)["accepted"], true);
                 assert!(!task_ext(&rt).has_failed_turn(), "{case}");
             }
@@ -396,7 +407,7 @@ fn failure_episode_keeps_the_first_deadline_and_blocks_turn_inference() {
                 now + Duration::from_secs(grace),
             );
         }
-        let expected = if matches!(case, "result before deadline" | "retry") {
+        let expected = if resolves_failure || case == "retry" {
             "running"
         } else {
             "failed"
@@ -408,6 +419,42 @@ fn failure_episode_keeps_the_first_deadline_and_blocks_turn_inference() {
         );
         if case == "result after deadline" {
             assert_eq!(result(&rt, &token)["accepted"], false);
+        }
+        if matches!(
+            case,
+            "result before failure" | "different failure before result"
+        ) {
+            rt.x_team(|team| {
+                assert_eq!(team.tasks["t1"].result.as_ref().unwrap().0, "worker reply");
+            });
+        }
+        if resolves_failure {
+            // A new sequence can refresh the same outcome, even after its report expires.
+            age_reports(
+                &rt,
+                limits.wait_max.max(limits.ttl) + Duration::from_secs(1),
+            );
+            report(&rt, &submission, "failed", 3);
+            rt.tick_task("t1", &[]);
+            assert_eq!(
+                rt.x_team(|team| team.tasks["t1"].status.clone()),
+                "running",
+                "{case}"
+            );
+
+            let expected = if case == "result while fresh" {
+                report(&rt, &submission, "done", 4);
+                "done"
+            } else {
+                report(&rt, &submission, "working", 4);
+                report(&rt, &submission, "failed", 5);
+                "failed"
+            };
+            rt.tick_task("t1", &[]);
+            rt.x_team(|team| {
+                assert_eq!(team.tasks["t1"].status, expected, "{case}");
+                assert_eq!(team.tasks["t1"].result.as_ref().unwrap().0, "worker reply");
+            });
         }
     }
 }
@@ -426,6 +473,13 @@ fn borrowed_task_reads_and_events_share_the_projected_state() {
         "id":"t1","kind":"handover","status":"running","delivery":"delivered",
         "run_id":run_id,"submission":submission.generation
     }));
+    let caller = crate::access::Caller {
+        scopes: vec!["read".into(), crate::access::SPAWN_SCOPE.into()],
+        sessions: Some(vec![session.clone()]),
+        panes: Some(vec!["p-worker".into()]),
+        ..crate::access::Caller::full()
+    };
+    assert!(!crate::access::acts_for_person(&caller));
     for (seq, report_state, word) in [
         (1, "blocked", "Needs you"),
         (2, "failed", "Failed"),
@@ -444,13 +498,10 @@ fn borrowed_task_reads_and_events_share_the_projected_state() {
                 &rt,
                 limits.wait_max.max(limits.ttl) + Duration::from_secs(1),
             );
-            let caller = crate::access::Caller {
-                sessions: Some(vec![session.clone()]),
-                ..crate::access::Caller::full()
-            };
-            assert!(!crate::access::acts_for_person(&caller));
-            crate::access::with_caller(Some(caller), || rt.agent_state("worker", Some(&session)))
-                .unwrap();
+            crate::access::with_caller(Some(caller.clone()), || {
+                rt.agent_state("worker", Some(&session))
+            })
+            .unwrap();
             let events = rt.call("events.poll", json!({"after":after})).unwrap();
             for event in events.as_array().unwrap().iter().filter(|event| {
                 event["kind"] == "agent.state" && event["data"]["agent"] == "worker"
@@ -474,6 +525,11 @@ fn borrowed_task_reads_and_events_share_the_projected_state() {
         let delegated = rt.call("agent.delegation", json!({"task":"t1"})).unwrap();
         let run = rt.call("run.get", json!({"run_id":run_id})).unwrap();
         let agent = rt.call("agent.get", json!({"agent":"worker"})).unwrap();
+        let scoped_agent = crate::access::with_caller(Some(caller.clone()), || {
+            rt.call("agent.get", json!({"agent":"worker"}))
+        })
+        .unwrap();
+        assert!(scoped_agent.get("current_task").is_none(), "{scoped_agent}");
         let events = rt.call("events.poll", json!({"after":after})).unwrap();
         let event = events
             .as_array()
@@ -488,6 +544,7 @@ fn borrowed_task_reads_and_events_share_the_projected_state() {
             ("delegation", &delegated),
             ("run", &run["tasks"]["t1"]),
             ("agent", &agent),
+            ("session-scoped agent", &scoped_agent),
             ("event", &event["data"]),
         ] {
             assert_eq!(row["state_word"], word, "{report_state} in {name}: {row}");
