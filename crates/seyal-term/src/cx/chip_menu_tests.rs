@@ -534,3 +534,36 @@ fn another_overlay_closes_the_chip_menu() {
     app.set_overlay(Overlay::None);
     assert!(!app.chip_menu_open());
 }
+
+#[test]
+fn a_cut_pane_title_is_said_whole_under_the_pointer_and_to_a_screen_reader() {
+    let (mut app, _) = window();
+    let pane = app.focused.clone();
+    let long = "Rewrite the payment retry loop so failures back off ".repeat(3);
+    let long = long.trim();
+    set_row(&mut app, json!({"agent_title": long}));
+    assert_eq!(app.cut_title_tooltip(), None, "the pointer is elsewhere");
+    let view = app
+        .views
+        .iter()
+        .find(|v| v.pane == pane)
+        .expect("view")
+        .clone();
+    let [hx, hy, _, hh] = app.geometry().view(&view).header;
+    let scale = f64::from(app.scale);
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from(hx + 60.0) * scale,
+        f64::from(hy + hh * 0.5) * scale,
+    ));
+    set_row(&mut app, json!({"agent_title": long}));
+    assert_eq!(
+        app.cut_title_tooltip().map(|(_, words)| words).as_deref(),
+        Some(long),
+        "the whole title, not the cut one"
+    );
+    // The screen reader's name for the pane is the whole title too.
+    assert_eq!(app.header_words(&pane, None).0, long);
+    // A title that fits is not said again.
+    set_row(&mut app, json!({"agent_title": "Short task"}));
+    assert_eq!(app.cut_title_tooltip(), None);
+}

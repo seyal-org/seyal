@@ -181,6 +181,40 @@ pub(super) fn place_chips(
     (chip, cursor)
 }
 
+/// Where [`header`] draws the title when it is cut (the same numbers as the drawing), so a
+/// hover over it can say the whole title. `None` when the title is shown whole.
+pub(in crate::app) fn cut_title_rect(
+    app: &App,
+    view: &PaneView,
+    bounds: Rect,
+    text: &HeaderText<'_>,
+) -> Option<Rect> {
+    let [_, y, w, h] = bounds;
+    if w < PANE_CONTROL_SIZE || h < 14.0 {
+        return None;
+    }
+    let card = app.geometry().view(view).card;
+    let row = header_row(
+        app,
+        view,
+        bounds,
+        header_right(app, view, bounds, card),
+        text,
+    );
+    let focused = view.pane == app.focused;
+    let weight = if focused {
+        crate::app::kit::Weight::Semibold
+    } else {
+        crate::app::kit::Weight::Medium
+    };
+    let shown =
+        crate::app::kit::fit_title(text.title, HEADER_TITLE_SIZE, weight, row.alloc.title);
+    let first_line = HEADER_HEIGHT
+        .max(app.chrome_colors().metrics.text_size + 5.0)
+        .min(h);
+    (shown != text.title).then_some([row.title_x, y, row.alloc.title, first_line])
+}
+
 /// Where [`header`] draws the host chip for these words, in the pane's own coordinates: the same
 /// numbers as the drawing, and nothing kept from it.
 pub(in crate::app) fn location_rect(

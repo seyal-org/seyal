@@ -425,21 +425,20 @@ fn no_source_line_sets_a_text_size_under_the_floor() {
             // A size is an argument or a value (`, 11.5,` `size: 11.5` `= 11.5;`), never the
             // number added to or taken from a width.
             let bytes = line.as_bytes();
-            for (at, word) in
-                line.match_indices(|c: char| c.is_ascii_digit())
-                    .filter_map(|(i, _)| {
-                        (i == 0 || !(bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.')).then(
-                            || {
-                                (
-                                    i,
-                                    line[i..]
-                                        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
-                                        .next()
-                                        .unwrap(),
-                                )
-                            },
-                        )
-                    })
+            for (at, word) in line
+                .match_indices(|c: char| c.is_ascii_digit())
+                .filter(|(i, _)| {
+                    *i == 0 || !(bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.')
+                })
+                .map(|(i, _)| {
+                    (
+                        i,
+                        line[i..]
+                            .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+                            .next()
+                            .unwrap(),
+                    )
+                })
             {
                 let before = line[..at].trim_end().chars().last();
                 let after = line[at + word.len()..].trim_start().chars().next();

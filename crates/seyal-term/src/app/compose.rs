@@ -999,6 +999,8 @@ impl App {
             chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if let Some((rect, text)) = self.chip_tooltip() {
             chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
+        } else if let Some((rect, text)) = self.cut_title_tooltip() {
+            chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if self.appearance.show_cwd
             && let Some((row, text)) = geometry
                 .left_panel

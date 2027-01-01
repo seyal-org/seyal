@@ -159,6 +159,12 @@ pub const DEFS: &[Def] = &[
         description: "Text size of interface text (sidebar, tabs, popovers) in points",
     },
     Def {
+        key: "ui.zoom_base_font",
+        kind: Kind::Int(0, 72),
+        default: || json!(0),
+        description: "The terminal font size at which the interface has its normal size, in points. 0 until the window first runs; it then records the font size of that moment, so an earlier font choice does not enlarge the interface and zooming from then on changes both",
+    },
+    Def {
         key: "ui.appearance",
         kind: Kind::Choice(&["system", "light", "dark"]),
         default: || json!("system"),

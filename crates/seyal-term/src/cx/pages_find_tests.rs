@@ -287,3 +287,48 @@ fn macos_tab_text_moves_focus_out_of_the_inline_port_editor() {
         "Choose a server"
     );
 }
+
+#[test]
+fn the_new_forward_form_scrolls_into_view_with_its_focused_field_in_a_small_window() {
+    let hosts: Vec<Value> = (0..6)
+        .map(|i| host(&format!("h{i}"), &format!("box-{i:02}"), "disconnected", 0))
+        .collect();
+    let mut app = app_with(stub().with("host.list", json!(hosts)));
+    app.overlay = Overlay::ConnectionsView;
+    app.cx.view.page = Page::Forwards;
+    let small: UiRect = [100.0, 90.0, 520.0, 200.0];
+    app.cx.pages.0.borrow_mut().area = small;
+    page(&mut app, Page::Forwards);
+    let scope = Scope::Page(Page::Forwards);
+    let fits = |app: &App| {
+        let lines = lines(app, &scope);
+        let state = app.cx.pages.0.borrow();
+        let placed = paint::place(&lines, state.area, state.scroll);
+        let at = placed
+            .iter()
+            .zip(&lines)
+            .find(|(_, l)| matches!(l.body, Body::InlineForward(..)))
+            .unwrap()
+            .0
+            .controls[0];
+        (
+            at[1],
+            at[1] + at[3],
+            state.area[1],
+            state.area[1] + state.area[3],
+        )
+    };
+    let (top, _, _, area_bottom) = fits(&app);
+    assert!(
+        top > area_bottom,
+        "the form starts below the window: {top} vs {area_bottom}"
+    );
+    crate::app::cx::pages::scrolling::go(&mut app, &scope, |c| {
+        c.cmd == Cmd::InlineForward(crate::app::cx::pages::inline::Part::Port(false))
+    });
+    let (top, bottom, area_top, area_bottom) = fits(&app);
+    assert!(
+        top >= area_top && bottom <= area_bottom,
+        "the port field is in view: {top}..{bottom} in {area_top}..{area_bottom}"
+    );
+}

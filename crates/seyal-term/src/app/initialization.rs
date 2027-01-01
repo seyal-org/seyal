@@ -138,6 +138,7 @@ impl App {
             themed_sessions: HashSet::new(),
             theme_sync: Default::default(),
             font_size: 14.0,
+            zoom_base: ui_zoom::BASE_FONT,
             font_family: "monospace".into(),
             ui_font: "system".into(),
             tab_strip: tabstrip::StripScroll::default(),

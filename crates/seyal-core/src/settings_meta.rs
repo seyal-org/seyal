@@ -391,6 +391,7 @@ const META: &[Meta] = &[
     m("ui.corner_radius", "interface", "Panes", "Control corner radius", "Roundness of selections and controls.").u("pt").hidden(),
     m("ui.font", "interface", "Panes", "Interface font", "The font for menus, labels and tabs. System, or family names separated by commas.").c(Control::Font).hidden(),
     m("ui.text_size", "interface", "Panes", "Interface text size", "Size of sidebar, tabs and dialogs. Does not change terminal text.").u("pt"),
+    m("ui.zoom_base_font", "interface", "Panes", "Interface zoom base", "The terminal font size at which the interface has its normal size. Recorded when the window first runs.").u("pt").hidden(),
     // interface: Pointer
     m("term.focus_follows_pointer", "interface", "Pointer", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
     // themes: one theme for light appearance and one for dark; the one for the appearance in

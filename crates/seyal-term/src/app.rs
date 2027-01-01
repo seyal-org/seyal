@@ -708,6 +708,8 @@ struct App {
     themed_sessions: HashSet<String>,
     theme_sync: theme_sync::ThemeSync,
     font_size: f32,
+    /// The font size at which the interface has its normal size (`ui.zoom_base_font`).
+    zoom_base: f32,
     font_family: String,
     /// The `ui.font` setting: the interface face list, or `system`.
     ui_font: String,

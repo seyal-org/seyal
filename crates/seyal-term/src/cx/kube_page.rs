@@ -79,7 +79,7 @@ const DEFAULT: &str = "Your default";
 const NO_POD: usize = usize::MAX;
 const NO_MATCH: &str = "No context matches.";
 const ROW: f32 = 52.0;
-const POD: f32 = 48.0;
+const POD: f32 = 52.0;
 const PANEL: f32 = 508.0;
 const PANEL_SHARE: f32 = 0.52;
 /// Under this width the page shows the list or the panel, not both.

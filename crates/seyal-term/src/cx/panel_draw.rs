@@ -226,18 +226,34 @@ fn subtitle(host: &Host) -> String {
     }
 }
 
-/// The subtitle in `room`: the address gives way, so what the host is doing stays whole.
+/// The subtitle in `room`. The state stays whole while the address keeps a readable part; when
+/// the room is too small for that, the address is kept whole with a short state (`2 open`) if it
+/// fits, else alone: the address is what a person reads this line for.
 fn fitted_subtitle(host: &Host, room: f32) -> String {
     let fit = |text: &str, room: f32| kit::fit_end(text, 12.0, Weight::Regular, room);
-    match state_of(host) {
-        Some(state) => {
-            let tail = format!(" \u{b7} {state}");
-            let address = fit(&host.address, room - kit::text_width(&tail, 12.0));
-            format!("{address}{tail}")
-        }
-        None => fit(&host.address, room),
+    let width = |text: &str| kit::text_width(text, 12.0);
+    let Some(state) = state_of(host) else {
+        return fit(&host.address, room);
+    };
+    let tail = format!(" \u{b7} {state}");
+    if width(&host.address) + width(&tail) <= room {
+        return format!("{}{tail}", host.address);
     }
+    let cut = fit(&host.address, room - width(&tail));
+    if cut.trim_end_matches('\u{2026}').chars().count() >= READABLE_ADDRESS {
+        return format!("{cut}{tail}");
+    }
+    if !host.panes.is_empty() {
+        let short = format!(" \u{b7} {} open", host.panes.len());
+        if width(&host.address) + width(&short) <= room {
+            return format!("{}{short}", host.address);
+        }
+    }
+    fit(&host.address, room)
 }
+
+/// The fewest characters of an address worth showing beside the whole state.
+const READABLE_ADDRESS: usize = 10;
 
 fn primary_label(host: &Host) -> &'static str {
     if host.panes.is_empty() {

@@ -458,7 +458,6 @@ pub(in crate::app) fn draw_sidebar_with(
     appearance: &super::super::appearance::Appearance,
     mut glide: Option<LensGlide<'_>>,
 ) {
-    let text_size = colors.metrics.text_size;
     // No edge line: the sidebar's tint and the pane cards' gap separate it from the panes.
     shape(scene, rect, 0.0, colors.sidebar, NONE);
     let layout = state.sidebar_view(rect);
@@ -604,6 +603,7 @@ pub(in crate::app) fn draw_sidebar_with(
     draw_agents(scene, &layout.agents, state, pointer, colors, appearance);
 }
 
+#[cfg(test)]
 pub(in crate::app) fn draw_workspace_menu(
     scene: &mut UiScene,
     menu: &SidebarMenu,

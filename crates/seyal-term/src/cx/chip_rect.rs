@@ -1,6 +1,6 @@
 //! Where a pane header's host chip is, worked out from the same words the header is drawn with.
 
-use super::{App, UiRect};
+use super::{App, Overlay, UiRect, contains};
 use crate::app::{chrome, display_cwd, panels, tabstrip};
 
 impl App {
@@ -38,6 +38,37 @@ impl App {
             .to_owned();
         let cwd = cwd.map(display_cwd).filter(|path| *path != title);
         (title, cwd)
+    }
+
+    /// The whole title of the pane under the pointer when its header cuts it: shown on hover.
+    pub(in crate::app) fn cut_title_tooltip(&self) -> Option<(UiRect, String)> {
+        if self.overlay != Overlay::None || self.cx_open() {
+            return None;
+        }
+        let (view, _, point) = self.pane_at(self.logical_pointer())?;
+        let (screen, _) = self.rt.screen(&view.session)?;
+        let metadata = self.panels.pane_metadata(&view.pane);
+        let (title, cwd) = self.header_words(&view.pane, screen.cwd.as_deref());
+        let location = self.header_location(metadata);
+        let status = metadata.and_then(panels::PaneRow::header_status);
+        let rect = chrome::cut_title_rect(
+            self,
+            view,
+            self.geometry().view(view).header,
+            &chrome::HeaderText {
+                title: &title,
+                cwd: cwd.as_deref(),
+                process: metadata.and_then(|row| row.process.as_deref()),
+                tile: metadata.and_then(|row| row.tile.as_deref()),
+                status: status.as_ref().map(|(status, _)| *status),
+                status_words: status.as_ref().map(|(_, words)| words.as_str()),
+                location: location.as_ref(),
+                likely_remote: metadata.is_some_and(|row| {
+                    row.identity.likely_remote() && row.identity.typed.is_none()
+                }),
+            },
+        )?;
+        contains(rect, point).then_some((rect, title))
     }
 
     /// The host chip of `pane`'s header, in the pane's coordinates. `None` when the pane is not

@@ -64,7 +64,9 @@ pub(in crate::app) use self::bell::{
     Act, BELL_MAX_ROWS, Group, InboxBounds, InboxEntry, InboxView, agent_needs_you, draw_inbox,
     draw_popups, entries as inbox_entries, inbox_first, inbox_layout, inbox_wheel, unwoken_mail,
 };
-pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu, draw_workspace_menu_with};
+pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu_with};
+#[cfg(test)]
+pub(super) use self::draw::draw_workspace_menu;
 pub(super) use self::right::draw_right;
 const NONE: UiColor = [0; 4];
 

@@ -205,7 +205,7 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
             .map(|act| {
                 let wide = kit::button_width(&act.shown(), None, true);
                 right -= wide;
-                let rect = [right, row[1] + (POD - SMALL) * 0.5, wide, SMALL];
+                let rect = [right, row[1] + 4.0, wide, SMALL];
                 right -= 6.0;
                 rect
             })

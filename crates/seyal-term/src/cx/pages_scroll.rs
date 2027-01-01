@@ -214,7 +214,8 @@ pub(super) fn reveal(app: &mut App, scope: &Scope) {
     if let Some((at, _)) = found {
         let top = at.rect[1] - area[1];
         let bottom = top + at.rect[3];
-        let next = if row == 0 {
+        // The first line shows the top of the page, unless it is itself below the fold.
+        let next = if row == 0 && bottom <= area[3] {
             0.0
         } else if top < scroll {
             top

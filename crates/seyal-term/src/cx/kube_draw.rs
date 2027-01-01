@@ -377,9 +377,11 @@ pub(super) fn draw_panel(
                 };
                 let text_left = rx + 28.0;
                 let room = (end - text_left).max(0.0);
+                // The buttons sit on the name's line, so the state line keeps the whole row.
+                let full = (rx + rw - 10.0 - text_left).max(0.0);
                 words(
                     scene,
-                    [text_left, ry + 7.0, room, 18.0],
+                    [text_left, ry + 6.0, room, 18.0],
                     &kit::fit_end(&row.name, 13.0, Weight::Medium, room),
                     13.0,
                     colors.text,
@@ -388,18 +390,18 @@ pub(super) fn draw_panel(
                 let status_w = kit::text_width(&row.word, 12.0) + 2.0;
                 words(
                     scene,
-                    [text_left, ry + 26.0, status_w.min(room), 16.0],
+                    [text_left, ry + 30.0, status_w.min(full), 16.0],
                     &row.word,
                     12.0,
                     tone,
                     Weight::Regular,
                 );
-                if !row.detail.is_empty() && room > status_w {
+                if !row.detail.is_empty() && full > status_w {
                     let rest = format!(" {}", row.detail);
-                    let left = room - status_w;
+                    let left = full - status_w;
                     words(
                         scene,
-                        [text_left + status_w, ry + 26.0, left, 16.0],
+                        [text_left + status_w, ry + 30.0, left, 16.0],
                         &kit::fit_end(&rest, 12.0, Weight::Regular, left),
                         12.0,
                         second,

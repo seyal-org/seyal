@@ -79,12 +79,16 @@ pub(crate) const NAME_SIZE: f32 = 13.0;
 /// pip (10) and the hint pill on a toolbar button (8.5). Each is a few characters of ornament that
 /// the row around it already says in full. Up to [`GLYPH_CHARS`] characters at any size are a
 /// tile's letter or a glyph, never words.
+#[cfg(test)]
 pub(crate) const MARK_SIZES: [f32; 3] = [8.5, 10.0, 10.5];
 /// The longest text a mark may hold.
+#[cfg(test)]
 pub(crate) const MARK_CHARS: usize = 8;
+#[cfg(test)]
 pub(crate) const GLYPH_CHARS: usize = 2;
 
 /// Whether `text` at `size` breaks the type scale: under [`INFO_MIN`] and not a mark.
+#[cfg(test)]
 pub(crate) fn below_type_scale(text: &str, size: f32, process_mark: bool) -> bool {
     let chars = text.chars().count();
     if process_mark || size <= 0.0 || size >= INFO_MIN || chars <= GLYPH_CHARS {
