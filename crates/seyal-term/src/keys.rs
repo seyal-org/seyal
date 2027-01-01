@@ -230,7 +230,7 @@ fn command_action(
         JumpToAttention => ("attention.jump", None),
         FontLarger => ("font.adjust", None),
         Find => ("session.find", None),
-        ReopenClosed => ("pane.reopen", None),
+        ReopenClosed => ("closed.reopen_last", None),
         ToggleBroadcast => ("tab.broadcast", None),
         ToggleConnections => ("connections.show", Some(("view", "quick"))),
         OpenConnections => ("connections.show", Some(("view", "manage"))),

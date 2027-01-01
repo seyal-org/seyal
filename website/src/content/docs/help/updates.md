@@ -59,6 +59,8 @@ Active jobs, pending approvals, drafts, unsupported terminals and unfinished orc
 
 An upgrade can change the policy revision. When it does, reissue tokens from the older policy revision and recreate schedules and subscriptions tied to them. The service refuses tokens from an older policy revision and stops work stored under them.
 
+**Not in release 1.0.0.** The service policy revision (`POLICY_REVISION`) is 33 with Recently Closed and edit history. Release 1.0.0 uses revision 30. After restarting into the new service, reissue earlier grants and recreate any schedules or subscriptions that used them.
+
 Protected targets are on by default, and only `prod` is protected. An agent that must send input to, or run commands on, a pane or saved host labelled `prod` needs a grant issued with `"protected":true`; without it the call is refused with `protected_target`. Nothing is labelled until you label a saved host, group or Kubernetes context. See [Environment labels](/terminal/connecting-machines/#environment-labels-and-protected-targets).
 
 Older pane credentials do not have a runtime ownership marker. Seyal preserves unmarked records for inspection and refuses one that exactly matches the former pane credential shape, since that exact shape could also have been a user grant. Restart the pane session to issue a marked replacement. Ordinary user grants are preserved even when they use a `pane-session:` subject.

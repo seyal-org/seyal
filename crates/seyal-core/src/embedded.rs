@@ -94,7 +94,7 @@ impl Runtime {
         method: &str,
         params: Value,
     ) -> Result<Value, ErrorBody> {
-        let v = self.call(method, params)?;
+        let v = self.as_local_edit_client(|| self.call(method, params))?;
         check_reply_size(method, &v)?;
         Ok(v)
     }

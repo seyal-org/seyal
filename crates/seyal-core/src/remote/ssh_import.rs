@@ -478,6 +478,7 @@ impl Runtime {
             let mut imported = Vec::new();
             let mut not_imported = Vec::new();
             let select = select.unwrap_or_default();
+            let _edit_gate = self.guard_saved_host_edit();
             let mut h = self.rx().edit_hosts()?;
             // Classify again under the lock: a host saved meanwhile is not duplicated.
             let current = h.profiles.clone();

@@ -125,6 +125,12 @@ fn delete_layout_removes_the_chosen_layout_after_a_card_and_without_typing_its_n
     );
     app.launch_action(card.action, params);
     assert_eq!(saved_layouts(&app), ["dev"]);
+    assert_eq!(
+        app.undo_toast.as_ref().unwrap().toast.title,
+        "Deleted “review”"
+    );
+    app.undo_toast_action();
+    assert_eq!(saved_layouts(&app), ["dev", "review"]);
 }
 
 #[test]

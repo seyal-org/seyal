@@ -241,7 +241,7 @@ fn the_undo_toast_and_close_strip_use_the_rebound_leader_sequence() {
 #[test]
 fn the_undo_button_omits_the_shortcut_when_the_default_is_claimed() {
     let (mut app, busy, _) = app_with_panes();
-    let (mods, key) = keys::default_chord(kit::MAC, "pane.reopen", None).unwrap();
+    let (mods, key) = keys::default_chord(kit::MAC, "closed.reopen_last", None).unwrap();
     let chord = palette_rows::chord_string(mods, key);
     let bound = app.call(
         "keys.bind",
@@ -253,6 +253,28 @@ fn the_undo_button_omits_the_shortcut_when_the_default_is_claimed() {
     let layout = app.toast_layout().unwrap();
     assert!(layout.undo.is_some());
     assert!(layout.undo_chord.is_none());
+}
+
+#[test]
+fn the_close_toast_recognizes_both_reopen_actions() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    let (mods, key) = keys::default_chord(kit::MAC, "closed.reopen_last", None).unwrap();
+    let default = palette_rows::chord_string(mods, key);
+    assert_eq!(
+        app.reopen_chord(),
+        Some(kit::format_chord(&default, kit::MAC))
+    );
+    for (action, params) in [
+        ("closed.reopen_last", Value::Null),
+        ("pane.reopen", json!({})),
+    ] {
+        app.user_bindings =
+            vec![json!({"chord":"ctrl+g p","action":action,"params":params,"default":false})];
+        assert_eq!(
+            app.reopen_chord(),
+            Some(kit::format_chord("ctrl+g p", kit::MAC))
+        );
+    }
 }
 
 #[test]

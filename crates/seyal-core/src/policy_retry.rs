@@ -178,6 +178,8 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "publish.status",
             "receipt.get",
             "receipt.list",
+            "closed.list",
+            "edit.history",
             "remote.read_file",
             "repo.identity",
             "request.items",
@@ -521,6 +523,10 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "pane.new",
             "pane.nudge",
             "pane.reopen",
+            "closed.reopen",
+            "closed.reopen_last",
+            "edit.undo",
+            "edit.redo",
             "pane.report",
             "pane.resize_edge",
             "pane.restore",
@@ -760,6 +766,10 @@ pub(super) const STOPPED_BY: &[(&str, &[&str])] = &[
 /// Actions with an effect that run to completion once admitted. Observations are not listed: one
 /// without a time limit parameter has nothing to end early.
 pub(super) const RUNS_TO_END: &[&str] = &[
+    "closed.reopen",
+    "closed.reopen_last",
+    "edit.undo",
+    "edit.redo",
     "agent.handover.preview",
     "agent.screen_reply_challenge",
     "run.pin",

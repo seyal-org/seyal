@@ -4,6 +4,24 @@ use super::super::ActionSpec;
 
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
+        name: "closed.list",
+        description: "List panes and tabs closed in the last seven days with names, folders, layout and whether they return as they were, as a conversation, as a new shell or by reconnecting; never returns terminal text, environment values or command arguments",
+        scope: "read",
+        params: "{}",
+    },
+    ActionSpec {
+        name: "closed.reopen",
+        description: "Reopen one recently closed item by id. A person must confirm before reconnecting saved hosts; ended commands return as fresh shells and are never run again",
+        scope: "control",
+        params: "{id:string, confirm?:bool}",
+    },
+    ActionSpec {
+        name: "closed.reopen_last",
+        description: "Reopen the newest recently closed item without opening the list. A person must confirm before reconnecting saved hosts; ended commands return as fresh shells and are never run again",
+        scope: "control",
+        params: "{confirm?:bool}",
+    },
+    ActionSpec {
         name: "workspace.create",
         description: "Create a workspace, optionally with a start directory and environment for its shells; without a name it gets a generated adjective-noun one (quiet-harbor) that no workspace uses; unique_name:true adds a number to a given name if needed and focus:true selects it",
         scope: "control",

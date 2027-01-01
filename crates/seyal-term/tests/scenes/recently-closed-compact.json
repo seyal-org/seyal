@@ -1,0 +1,4 @@
+[
+  {"action": "settings.set", "params": {"key": "ui.appearance", "value": "light"}},
+  {"recently_closed_scene": {"state": "ready", "text_size": 19}}
+]

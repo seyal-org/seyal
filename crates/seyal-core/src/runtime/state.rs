@@ -655,7 +655,19 @@ impl Runtime {
             ));
         }
         let before = self.layout_before(m);
-        let out = self.call_core(m, p)?;
+        let close = self.capture_close(m, &p);
+        let mut out = self.call_core(m, p)?;
+        if m == "pane.reopen" {
+            self.forget_reopened_close(&out);
+        }
+        for record in close {
+            if let Ok(id) = self.closed_store.add(record)
+                && matches!(m, "pane.close" | "tab.close")
+                && let Some(reply) = out.as_object_mut()
+            {
+                reply.insert("closed_id".into(), id.into());
+            }
+        }
         // The same edit sent again is none: a client's `expected_revision` stays good.
         let rev = if self.layout_changed(&before) {
             self.st
@@ -674,7 +686,6 @@ impl Runtime {
                 "the change was not written; it may or may not be applied if the daemon continues: check before retrying",
             ));
         }
-        let mut out = out;
         if let Some(o) = out.as_object_mut() {
             o.insert("revision".into(), json!(rev));
         }

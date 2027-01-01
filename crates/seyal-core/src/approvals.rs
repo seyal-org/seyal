@@ -47,6 +47,7 @@ pub struct Approval {
     used: bool,
     pane_owner: Option<String>,
     retry: bool,
+    closed_target: Option<Value>,
     /// Who asked: only an identical caller may redeem it.
     requester: crate::access::Caller,
     /// The token it was requested with, else the connection (`None`: the embedding application).
@@ -219,7 +220,45 @@ impl Runtime {
         if open.items.len() >= MAX_OPEN {
             return Err(err("busy", "too many open approvals"));
         }
-        let review = self.approval_review(&a.action, &args, None);
+        let mut review = self.approval_review(&a.action, &args, None);
+        let closed_target = if matches!(a.action.as_str(), "closed.reopen" | "closed.reopen_last") {
+            let target = self.closed_approval_target(&a.action, &args)?;
+            review["kind"] = json!("closed_reopen");
+            let mut shown = target.clone();
+            if let Some(hosts) = shown["hosts"].as_array_mut() {
+                for host in hosts.iter_mut().filter_map(Value::as_object_mut) {
+                    host.remove("launch_fingerprint");
+                }
+            }
+            review["closed_item"] = shown;
+            let mut destination = Vec::new();
+            if let Some(hosts) = target["hosts"].as_array() {
+                for host in hosts {
+                    let label = host["name"].as_str().unwrap_or_default();
+                    let address = host["endpoint"].as_str().unwrap_or_default();
+                    let port = host["port"]
+                        .as_u64()
+                        .map(|port| format!(" port {port}"))
+                        .unwrap_or_default();
+                    let via = host["via"]
+                        .as_str()
+                        .map(|via| format!(" via {via}"))
+                        .unwrap_or_default();
+                    destination.push(format!("{label} ({address}{port}{via})"));
+                }
+            }
+            review["consequence"] = if destination.is_empty() {
+                json!("Reopens the selected item.")
+            } else {
+                json!(format!(
+                    "Reopens this item and may reconnect to {}.",
+                    destination.join(", ")
+                ))
+            };
+            Some(target)
+        } else {
+            None
+        };
         let req = self.request_create_reviewed(
             json!({"kind":"approve","title":format!("{who} asks to run {}", a.action),
                 "detail": detail, "agent": who, "timeout_ms": ttl, "on_timeout": false}),
@@ -241,6 +280,7 @@ impl Runtime {
                 used: false,
                 pane_owner: pane_approval_owner(),
                 retry,
+                closed_target,
                 requester: crate::access::current(),
                 binding: binding(),
             },
@@ -349,7 +389,7 @@ impl Runtime {
                     a.params
                 };
                 // Check and spend under one lock: two racing redeemers cannot both pass.
-                let spec_scope = {
+                let (spec_scope, closed_target) = {
                     let mut open = self.approvals.locked();
                     let now = Instant::now();
                     let x = open
@@ -391,10 +431,14 @@ impl Runtime {
                             "the action or params differ from what was approved",
                         ));
                     }
+                    let closed_target = x.closed_target.clone();
                     if let Some(item) = open.items.get_mut(&a.approval) {
                         item.used = true;
                     }
-                    ACTIONS.iter().find(|s| s.name == a.action).map(|s| s.scope)
+                    (
+                        ACTIONS.iter().find(|s| s.name == a.action).map(|s| s.scope),
+                        closed_target,
+                    )
                 };
                 if spec_scope.is_none() {
                     return Err(err("not_found", format!("no action {}", a.action)));
@@ -405,7 +449,13 @@ impl Runtime {
                 );
                 // The one approved call runs with the scope it needs; nothing else does.
                 let caller = crate::access::current();
-                let r = if pane_approval_owner().is_some() {
+                let r = if let Some(shown) = closed_target {
+                    // An approval for this action supplies confirmation only. Keep all the
+                    // original restrictions and refuse if any of the reviewed hosts changed.
+                    let mut args = args;
+                    args["confirm"] = Value::Bool(true);
+                    self.with_reviewed_close(shown, || self.call(&a.action, args))
+                } else if pane_approval_owner().is_some() {
                     if crate::access::spawn_creates(&a.action, &args) {
                         self.invoke_pane_spawn(&caller, &a.action, args, true)
                     } else {

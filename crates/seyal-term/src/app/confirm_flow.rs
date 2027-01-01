@@ -19,16 +19,30 @@ impl App {
 
     /// Runs an action on this thread (no event loop): a refusal is read, not dropped.
     pub(super) fn call_in_place(&mut self, name: &str, params: Value, asked: &Value) {
-        let mut reply = self
-            .rt
-            .call(name, params)
-            .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
+        let result = if name == pick::recently_closed::REOPEN_LAST {
+            pick::recently_closed::reopen_last(|method, params| self.rt.call(method, params))
+        } else {
+            self.rt.call(name, params)
+        };
+        let mut reply =
+            result.unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
         cx::requests::attach(&mut reply, asked);
         if self.cx_answered(name, &reply) || self.worktree_form_complete(name, &reply) {
             return;
         }
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
+        }
+        if matches!(
+            name,
+            "edit.history"
+                | "edit.undo"
+                | "edit.redo"
+                | pick::recently_closed::REOPEN
+                | pick::recently_closed::REOPEN_LAST
+                | "layout.template.delete"
+        ) {
+            self.note_action_result(name, &reply);
         }
         self.settings_action_done(name, &reply);
         self.task_answered(name, &reply);

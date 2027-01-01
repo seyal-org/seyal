@@ -112,6 +112,7 @@ impl Runtime {
     /// nested `call`: a step that needs more than its caller holds must say so with
     /// `access::as_embedding` (reviewed) or call the internal function directly.
     pub fn call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+        let _edit_call = self.edit_call_scope();
         // Counted in until it returns; refused once shutdown has begun (`lifecycle.rs`). A call
         // made from inside admitted work of this runtime rides on that work's admission.
         let admission = if super::lifecycle::inside(&self.life) {
@@ -162,6 +163,15 @@ impl Runtime {
 
     fn call_admitted(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         let (rev0, hosts0) = (self.layout_revision(), self.hosts_saved());
+        let _edit_guard = if edit_history::handles(method) {
+            None
+        } else {
+            self.edit_guard(method)
+        };
+        let pending_edit = self.capture_edit(method, &p);
+        let deleted_layout = (method == "layout.template.delete")
+            .then(|| p["name"].as_str().map(str::to_owned))
+            .flatten();
         let mut r = self.call_dispatched(method, p);
         // A layout or saved-host change the disk refused stays in memory (and is retried), and
         // is not reported as saved (FLT-01).
@@ -176,6 +186,11 @@ impl Runtime {
                 o.insert("persisted".into(), false.into());
                 o.insert("persist_error".into(), why.into());
             }
+        }
+        if let Some(revision) = self.record_edit(pending_edit, &r)
+            && let Some(name) = deleted_layout
+        {
+            r = Ok(json!({"deleted_layout": name, "undo_revision": revision}));
         }
         r
     }
@@ -602,6 +617,18 @@ impl Runtime {
             }
             "pane.new" => self.pane_new(p),
             "pane.report" => self.pane_report(p),
+            "closed.list" => Ok(self.closed_list()),
+            "closed.reopen" => {
+                let id = p["id"]
+                    .as_str()
+                    .and_then(|id| id.parse::<u64>().ok())
+                    .ok_or_else(|| err("invalid_params", "closed.reopen needs a closed-item id"))?;
+                self.closed_reopen(id, p["confirm"].as_bool().unwrap_or(false))
+            }
+            "closed.reopen_last" => {
+                self.closed_reopen_last(p["confirm"].as_bool().unwrap_or(false))
+            }
+            m if edit_history::handles(m) => self.edit_call(m, p),
             m if layout_call::handles(m) => self.layout_call(m, p),
             m if crate::layout_api::handles(m) => self.layout_ext_call(m, p),
             m if crate::activity::handles(m) => self.activity_call(m, p),

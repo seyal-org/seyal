@@ -149,7 +149,7 @@ fn draw_toast(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: &Colo
         geometry.workspace,
         t.toast.can_undo,
         &t.toast.body,
-        app.reopen_chord().as_deref(),
+        app.toast_undo_chord(t).as_deref(),
     );
     let a = t.opacity(now, app.motion_allowed()) * enter;
     let start = scene.len();

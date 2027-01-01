@@ -24,7 +24,10 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Split Pane Down | Panes | — | ⇧⌘D / Ctrl+Shift+E | `pane.split#Split Pane Down` |
 | Close Pane | Panes | — | ⌘W / Ctrl+Shift+W | `pane.close` |
 | Close Other Panes | Panes | — | — | `pane.close_others` |
-| Reopen Closed Pane | Panes | recover, undo close, restore pane, bring back | ⇧⌘T / Ctrl+Shift+Z | `pane.reopen` |
+| Recently Closed | Panes | recover, undo close, restore, bring back, history | — | `closed.list` |
+| Reopen Last Closed | Panes | recover, undo close, restore pane, bring back | ⇧⌘T / Ctrl+Shift+Z | `closed.reopen_last` |
+| Undo | Workspaces | — | — | `edit.undo` |
+| Redo | Workspaces | — | — | `edit.redo` |
 | Zoom Pane | Panes | — | — | `pane.zoom_toggle` |
 | Pop Out Pane | Panes | — | ⌥⌘O / Ctrl+Alt+O | `pane.float_toggle` |
 | Balance Panes | Panes | — | — | `pane.balance` |
