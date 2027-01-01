@@ -27,6 +27,7 @@ _seyal_precmd() {
   local ret=$?
   if (( _seyal_ran )); then
     printf '\e]133;D;%d\a' $ret
+    _seyal_command_report "D;$ret"
     _seyal_ran=0
   fi
   _seyal_cwd
@@ -36,9 +37,17 @@ _seyal_precmd() {
 
 # The mark where the prompt ends (OSC 133;B) rides in the prompt itself, as zero-width text.
 typeset -g _seyal_pe=$'%{\e]133;B\a%}'
+_seyal_command_report() {
+  emulate -L zsh
+  unsetopt xtrace
+  [[ -n ${_seyal_command_key-} ]] &&
+    builtin printf '\e]7503;%s;%s\a' "$_seyal_command_key" "$1"
+  return 0
+}
 
 _seyal_mark() {
   printf '\e]133;A\a'
+  _seyal_command_report A
   [[ $PS1 == *"$_seyal_pe" ]] || PS1+=$_seyal_pe
   # A Kubernetes pane: say whether KUBECONFIG still starts with the pane's own file. Here,
   # after the user's hooks, so that a change they made at this prompt is seen.
@@ -52,9 +61,27 @@ _seyal_mark() {
   fi
 }
 
+_seyal_command_start() {
+  emulate -L zsh
+  unsetopt xtrace
+  [[ -n ${_seyal_command_key-} ]] || return 0
+  local LC_ALL=C line=$1 encoded= c i
+  if (( ${#line} <= 16384 )); then
+    for (( i = 1; i <= ${#line}; ++i )); do
+      c=${line[i]}
+      case $c in
+        [a-zA-Z0-9/_.~-]) encoded+=$c ;;
+        *) builtin printf -v c '%%%02X' "'$c"; encoded+=$c ;;
+      esac
+    done
+  fi
+  _seyal_command_report "C;$encoded"
+}
+
 _seyal_preexec() {
   _seyal_ran=1
   printf '\e]133;C\a'
+  _seyal_command_start "$1"
 }
 
 precmd_functions=(_seyal_precmd ${precmd_functions:#(_seyal_precmd|_seyal_mark)} _seyal_mark)

@@ -49,6 +49,9 @@ pub(super) fn run(
         Option<u32>,
     ),
 ) {
+    if let Some(key) = pty.locked().command_report_key() {
+        engine.enable_command_results(key.to_owned());
+    }
     let mut done = false;
     let mut carried = false;
     let mut pending: Option<Msg> = None;
@@ -334,7 +337,19 @@ pub(super) fn run(
                 Msg::Hyperlink(x, y, reply) => {
                     let _ = reply.send(engine.hyperlink_at(x, y).ok().flatten());
                 }
-                Msg::Tick => {}
+                Msg::Tick => {
+                    if let Some((query, reply)) = interest.commands.take() {
+                        let shell_owns_view = shell_pid
+                            .and_then(|pid| i32::try_from(pid).ok())
+                            .is_some_and(|pid| pty.locked().foreground() == Some(pid));
+                        let result = if shell_owns_view {
+                            engine.command_results(query)
+                        } else {
+                            crate::engine::vt::command_results::Reply::Unavailable
+                        };
+                        let _ = reply.send(result);
+                    }
+                }
                 Msg::History(back, count, styled, unwrap, reply) => {
                     let _ = reply.send(engine.history_text(back, count, styled, unwrap).ok());
                 }

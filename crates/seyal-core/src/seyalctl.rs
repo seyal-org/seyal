@@ -45,6 +45,15 @@ fn read_hook_stdin() -> Vec<u8> {
 
 /// Runs the CLI with `argv` (without the program name).
 pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
+    if let [flag, socket] = argv.as_slice()
+        && flag == "--shell-report-key"
+    {
+        use std::io::Read;
+        let stream = std::os::unix::net::UnixStream::connect(socket)?;
+        stream.set_read_timeout(Some(std::time::Duration::from_millis(500)))?;
+        std::io::copy(&mut stream.take(49), &mut std::io::stdout().lock())?;
+        return Ok(());
+    }
     let mut args: Vec<String> = argv;
     let json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");

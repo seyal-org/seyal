@@ -23,6 +23,7 @@ pub static ACTIONS: std::sync::LazyLock<Vec<ActionSpec>> = std::sync::LazyLock::
         .chain(crate::activity::SPECS)
         .chain(crate::timeline::SPECS)
         .chain(crate::termnav::SPECS)
+        .chain(crate::termnav::command_results::SPECS)
         .chain(crate::keyactions::SPECS)
         .chain(crate::running::SPECS)
         .chain(crate::screen_sync::SPECS)

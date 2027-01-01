@@ -607,6 +607,9 @@ impl Runtime {
             m if crate::activity::handles(m) => self.activity_call(m, p),
             m if crate::timeline::handles(m) => self.timeline_call(m, p),
             m if crate::panel_api::handles(m) => self.panel_call(m, p),
+            "session.command_results" | "session.copy_command" => {
+                self.command_results_call(method, p)
+            }
             m if crate::termnav::handles(m) => self.termnav_call(m, p),
             m if self.packs.handler(m).is_some() => self.packs.call(self, m, p),
             m if crate::keyactions::handles(m) => self.key_call(m, p),

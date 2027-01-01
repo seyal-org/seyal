@@ -29,6 +29,7 @@ screen_client.rs platform
 lru.rs platform
 # execution: child processes, PTYs, bounded work
 pty.rs execution
+pty/command_auth.rs execution
 pool.rs execution
 jobs.rs execution
 job_spool.rs execution
@@ -39,10 +40,14 @@ runtime/shutdown.rs execution
 # terminal: VT engine, session threads, screens
 terminal terminal
 engine terminal
+engine/vt/command_results.rs terminal
 session.rs terminal
 session terminal
+session/command_results.rs terminal
+session/report_capture.rs terminal
 shell_integ.rs terminal
 termnav.rs terminal
+termnav/command_results.rs terminal
 system_theme.rs terminal
 system_theme terminal
 screen_sync.rs terminal

@@ -12,6 +12,8 @@ use crate::{
     runtime::{ActionSpec, CallResult, Runtime, err, params},
 };
 
+pub(crate) mod command_results;
+
 const MAX_MATCHES: usize = 10_000;
 
 pub const SPECS: &[ActionSpec] = &[

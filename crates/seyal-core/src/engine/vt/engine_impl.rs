@@ -189,9 +189,13 @@ impl Engine for VtEngine {
     // The only writer of `size_report`, which answers CSI 14/16/18 t: any change to the grid or
     // the cell size must come through here, or those replies go stale.
     fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+        let old_grid = self.grid;
         self.grid = (cols.max(1), rows.max(1));
         self.terminal
             .resize(self.grid.0, self.grid.1, self.cell_px.0, self.cell_px.1)?;
+        if self.grid != old_grid {
+            self.command_result_grid_changed();
+        }
         self.size_report
             .set(
                 (self.cell_px.0 > 0 && self.cell_px.1 > 0).then_some(SizeReportSize {
@@ -890,7 +894,7 @@ impl Engine for VtEngine {
 }
 
 /// The text of `selection`, without trailing blanks. `unwrap` joins lines the terminal wrapped.
-fn format_text(
+pub(super) fn format_text(
     terminal: &Terminal<'static>,
     selection: Selection<'_>,
     format: Format,

@@ -23,6 +23,19 @@ Press **Cmd+Option+Up** or **Cmd+Option+Down** to scroll to the previous or next
 
 This works in zsh, bash and fish while `terminal.shell_integration` is on, which is the default. The setting affects shells you start after changing it.
 
+## Read a finished command from the CLI
+
+**Not in release 1.0.0.** With shell integration enabled, start a new supported login shell. List its finished commands and read the latest retained output or use a result ID to pick a specific command.
+
+```sh
+seyal --ctl session.command_results '{"session":"SESSION_ID"}' # Not in release 1.0.0
+seyal --ctl session.copy_command '{"session":"SESSION_ID"}' # Not in release 1.0.0
+```
+
+The actions return text and metadata to the caller. Output omits terminal colors, prompts and wraps introduced by the pane width. Results can include output you have scrolled past. If scrollback dropped the beginning, `beginning_gone` is true and `lines` gives the retained line count. For a large reply, pass the returned `next_offset` as `offset` with the result `id`, `revision`, and the same `part` to get the next piece.
+
+Use `part: "command"` or `part: "both"` when the shell supplied the original command. An unavailable command returns `command_unavailable`. Recent zsh and fish integrations report command text. Command copy is unavailable in Bash. Resizing the terminal grid can retire an earlier result. The actions follow your session read grants and mask configured secrets. Agents can call the same actions through MCP.
+
 ## Select text with the keyboard
 
 Press **Cmd+Y** to start. The keys below move through the output and do not reach the program.

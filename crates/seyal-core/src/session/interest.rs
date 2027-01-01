@@ -35,7 +35,11 @@ pub(crate) fn internal<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+#[path = "command_results.rs"]
+mod command_results;
+
 pub(super) struct Interest {
+    pub(super) commands: command_results::Commands,
     start: Instant,
     /// Milliseconds after `start` of the last read, plus one (0: never read).
     last: AtomicU64,
@@ -58,6 +62,7 @@ impl Interest {
     /// A new session counts as watched, so its first output is not delayed.
     pub(super) fn new() -> Interest {
         let i = Interest {
+            commands: Default::default(),
             start: Instant::now(),
             last: AtomicU64::new(0),
             waiters: AtomicUsize::new(0),
@@ -119,6 +124,7 @@ mod tests {
         i.last.store(1, Relaxed);
         let long = i.window.as_millis() as u64 + 50;
         let aged = Interest {
+            commands: Default::default(),
             start: Instant::now() - Duration::from_millis(long),
             last: AtomicU64::new(1),
             waiters: AtomicUsize::new(0),

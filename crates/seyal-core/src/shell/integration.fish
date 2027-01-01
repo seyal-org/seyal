@@ -1,3 +1,27 @@
+# Read the credential from Core before running the interactive shell.
+if set -q SEYAL_COMMAND_REPORT_SOCKET; and set -q SEYAL_CLI; and test -x "$SEYAL_CLI"
+    set -l _seyal_command_key (command "$SEYAL_CLI" --shell-report-key "$SEYAL_COMMAND_REPORT_SOCKET" 2>/dev/null)
+    if status is-interactive; and isatty stdout; and test -n "$_seyal_command_key"
+        function _seyal_result_prompt --inherit-variable _seyal_command_key --on-event fish_prompt
+            set -q fish_trace[1]; and return
+            builtin printf '\e]7503;%s;A\a' "$_seyal_command_key"
+        end
+        function _seyal_result_start --inherit-variable _seyal_command_key --on-event fish_preexec
+            set -q fish_trace[1]; and return
+            set -l encoded ''
+            if test (string length -- "$argv[1]") -le 4096
+                set encoded (string escape --style=url -- "$argv[1]")
+            end
+            builtin printf '\e]7503;%s;C;%s\a' "$_seyal_command_key" "$encoded"
+        end
+        function _seyal_result_end --inherit-variable _seyal_command_key --on-event fish_postexec
+            set -l code $status
+            set -q fish_trace[1]; and return
+            builtin printf '\e]7503;%s;D;%d\a' "$_seyal_command_key" $code
+        end
+    end
+end
+set -e SEYAL_COMMAND_REPORT_SOCKET
 # Seyal shell integration for fish: prompt marks (OSC 133) and the directory (OSC 7).
 # Loaded from vendor_conf.d; the prompt text is never changed. fish 4 and later report these
 # marks themselves, so nothing is added there.

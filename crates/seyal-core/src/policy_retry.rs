@@ -202,6 +202,8 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "session.link_at",
             "session.list",
             "session.prompts",
+            "session.command_results",
+            "session.copy_command",
             "session.read",
             "session.running",
             "session.screen",

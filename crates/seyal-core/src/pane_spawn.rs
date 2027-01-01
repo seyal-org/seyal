@@ -411,8 +411,15 @@ impl Runtime {
                     denied("a pane token may open a tab only in its own workspace")
                 }
             }
-            "session.read" | "session.screen" | "session.wait" | "session.send_text"
-            | "session.send_key" | "session.type_text" | "session.close" => {
+            "session.read"
+            | "session.command_results"
+            | "session.copy_command"
+            | "session.screen"
+            | "session.wait"
+            | "session.send_text"
+            | "session.send_key"
+            | "session.type_text"
+            | "session.close" => {
                 let scope = match method {
                     "session.close" => SPAWN_SCOPE,
                     "session.send_text" | "session.send_key" | "session.type_text" => "input",

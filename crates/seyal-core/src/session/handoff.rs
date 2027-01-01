@@ -15,6 +15,18 @@ use crate::sync::LockExt;
 
 use super::{Msg, READ_CHUNK, Session, Shared, Tap, reap_after_eof};
 
+#[path = "report_capture.rs"]
+mod report_capture;
+
+fn forward_tap(tap: &Mutex<Option<Tap>>, bytes: &[u8]) {
+    if !bytes.is_empty() {
+        let mut guard = tap.locked();
+        if guard.as_mut().is_some_and(|tap| !tap(bytes)) {
+            *guard = None;
+        }
+    }
+}
+
 pub(super) struct ReaderControl {
     /// A running reader owns this duplicate, which the handoff can retain while it is parked.
     pub(super) poll_fd: std::sync::Weak<std::os::fd::OwnedFd>,
@@ -93,6 +105,8 @@ pub(super) fn spawn_pty_reader(
             let _ = go.recv();
             use rustix::event::{PollFd, PollFlags, poll};
             let mut buf = vec![0u8; READ_CHUNK];
+            let mut visible = Vec::new();
+            let mut filter = report_capture::Filter::default();
             loop {
                 if control.stopped.load(std::sync::atomic::Ordering::SeqCst) {
                     return;
@@ -137,18 +151,9 @@ pub(super) fn spawn_pty_reader(
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let received_at = reader_state.0.locked().register_output();
-                        {
-                            let mut guard = reader_tap.locked();
-                            if guard.as_mut().is_some_and(|tap| !tap(&buf[..n])) {
-                                *guard = None;
-                            }
-                        }
-                        {
-                            let mut guard = screen_reply_tap.locked();
-                            if guard.as_mut().is_some_and(|tap| !tap(&buf[..n])) {
-                                *guard = None;
-                            }
-                        }
+                        let for_taps = filter.feed(&buf[..n], &mut visible);
+                        forward_tap(&reader_tap, for_taps);
+                        forward_tap(&screen_reply_tap, for_taps);
                         if out
                             .send(Msg::Output(buf[..n].to_vec(), received_at, false))
                             .is_err()
@@ -158,6 +163,9 @@ pub(super) fn spawn_pty_reader(
                     }
                 }
             }
+            let tail = filter.finish();
+            forward_tap(&reader_tap, tail);
+            forward_tap(&screen_reply_tap, tail);
             if out.send(Msg::Eof).is_ok() {
                 reap_after_eof(&reap_child, &reap_closing, &out);
             }

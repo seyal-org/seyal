@@ -11,9 +11,12 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 pub use portable_pty::Child;
 
+mod command_auth;
+
 pub struct Pty {
     master: Option<Box<dyn MasterPty + Send>>,
     cell_size: Option<(u32, u32)>,
+    command_report_key: Option<String>,
 }
 
 pub struct Spawned {
@@ -95,6 +98,24 @@ pub fn spawn(
     for (name, value) in env {
         command.env(name, value);
     }
+    command.env_remove(command_auth::OPT_IN);
+    command.env_remove(command_auth::PATH);
+    let command_auth = env
+        .iter()
+        .any(|(key, value)| *key == command_auth::OPT_IN && *value == OsStr::new("1"))
+        .then(|| command_auth::CommandAuth::create().ok())
+        .flatten();
+    if let Some(auth) = &command_auth {
+        command.env(command_auth::PATH, &auth.path);
+    }
+    let command_helper = command_auth.as_ref().and_then(|_| {
+        env.iter()
+            .rev()
+            .find(|(key, _)| *key == "SEYAL_CLI")
+            .map(|(_, value)| value.to_os_string())
+            .or_else(|| std::env::var_os("SEYAL_CLI"))
+            .and_then(|path| std::fs::canonicalize(path).ok())
+    });
     // Remote hosts rarely have a modern terminfo, so claim xterm.
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
@@ -117,6 +138,9 @@ pub fn spawn(
         validate_login_shell_interpreter(&command.get_shell())?;
     }
     let child = pair.slave.spawn_command(command)?;
+    let command_report_key = command_auth
+        .zip(child.process_id())
+        .and_then(|(auth, pid)| auth.deliver(pid, command_helper).ok());
     // Keeping the slave open would stop the reader ever seeing end of file.
     drop(pair.slave);
     let reader = pair.master.try_clone_reader()?;
@@ -125,6 +149,7 @@ pub fn spawn(
         pty: Pty {
             master: Some(pair.master),
             cell_size: None,
+            command_report_key,
         },
         reader,
         writer,
@@ -213,6 +238,10 @@ fn validate_login_shell_interpreter(_shell: &str) -> Result<()> {
 }
 
 impl Pty {
+    pub(crate) fn command_report_key(&self) -> Option<&str> {
+        self.command_report_key.as_deref()
+    }
+
     /// The master descriptor, for handing the terminal to a successor daemon.
     pub fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
         self.master.as_ref()?.as_raw_fd()
@@ -464,6 +493,7 @@ pub fn adopt(fd: std::os::fd::OwnedFd, pid: i32, cols: u16, rows: u16) -> Result
     let mut pty = Pty {
         master: Some(Box::new(master)),
         cell_size,
+        command_report_key: None,
     };
     let _ = pty.resize(cols, rows);
     let master = pty

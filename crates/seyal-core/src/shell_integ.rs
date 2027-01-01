@@ -14,7 +14,7 @@ use std::{
 };
 
 /// Bump when a script changes; the directory name and the stamp carry it.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 const STAMP: &str = ".version";
 
@@ -235,6 +235,10 @@ pub fn plan(
                 env.push(("SEYAL_FISH_XDG_UNSET".into(), "1".into()));
             }
         }
+    }
+    // Bash has no private carrier for the reusable credential or exact preexec text.
+    if kind != Kind::Bash {
+        env.push(("SEYAL_COMMAND_REPORTS".into(), "1".into()));
     }
     Ok(Some(Plan { argv, env }))
 }

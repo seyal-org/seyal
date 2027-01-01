@@ -15,7 +15,7 @@ const BEL: u8 = 0x07;
 const CAN: u8 = 0x18;
 const SUB: u8 = 0x1a;
 
-/// Most bytes of an open OSC 66, 72, 99 or 7501 the engine may hold (ENG-06).
+/// Most bytes of an open OSC 66, 72, 99, 7501 or 7503 the engine may hold (ENG-06).
 const OSC_CAP: usize = 64 * 1024;
 /// Most bytes of an open OSC 52: base64 of the largest clipboard write Seyal accepts, plus room
 /// for the target field.
@@ -140,7 +140,7 @@ struct Osc {
     len: usize,
 }
 
-/// ENG-06: the engine buffers the whole of an OSC 52, 66, 72, 99 or 7501 until a terminator
+/// ENG-06: the engine buffers the whole of an OSC 52, 66, 72, 99, 7501 or 7503 until a terminator
 /// arrives, up to 8 MiB each, far past what Seyal uses of any of them. Past the cap the sequence is
 /// ended with ST (the engine dispatches what it has, which it refuses or truncates) and bytes are
 /// dropped until the real terminator. ESC, BEL, CAN and SUB end an OSC; a terminator the engine
@@ -324,7 +324,7 @@ fn number(value: &[u8]) -> Option<u64> {
 fn cap_for(number: u32) -> usize {
     match number {
         52 => OSC52_CAP,
-        66 | 72 | 99 | 7501 => OSC_CAP,
+        66 | 72 | 99 | 7501 | 7503 => OSC_CAP,
         _ => 0,
     }
 }
