@@ -25,7 +25,11 @@ fn highlight(
             } else {
                 crate::app::tokens::row_hover(colors.dark)
             },
-            if keyed { colors.accent } else { NONE },
+            if keyed {
+                crate::app::tokens::text_tertiary(colors.dark)
+            } else {
+                NONE
+            },
         );
     }
 }
@@ -122,20 +126,20 @@ pub(super) fn draw_tab_row_with(
     let mid = y + h * 0.5;
     // The lens marks the selection: this row, unless its panes are listed and one of them is
     // the selected row.
-    if own_lens && tab.active && !tab.expanded {
+    if own_lens && tab.active {
         lens(scene, r, colors);
     }
     highlight(scene, r, false, keyed, pointer, colors, colors.surface);
     let tile_size = TILE_SIZE.min(h - 8.0);
     let tile_x = x + crate::app::icon_metrics::SIDEBAR_TILE_INSET;
-    let surface = if tab.active && !tab.expanded {
+    let surface = if tab.active {
         crate::app::tokens::raised(colors.dark).0
     } else {
         colors.sidebar
     };
     let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
-    // Reserve space for the tab state before drawing the title.
+    // Reserve the compact mark before drawing the title; the full word belongs to the card.
     let status = word
         .or_else(|| tab.status.map(|status| (status, status.tag())))
         .filter(|_| appearance.show_status);
@@ -149,17 +153,14 @@ pub(super) fn draw_tab_row_with(
         colors,
         appearance,
     );
-    if let Some((status, word)) = status {
-        let width = super::agents::tag_width(&word);
-        crate::app::chrome::status_pill_words(
+    let subtitle = tab_subtitle(tab, appearance);
+    right = text_x
+        + crate::app::kit::trailing_tab_mark(
             scene,
-            [right - width, y, width, h],
-            status,
-            &word,
+            [text_x, y, right - text_x, h],
+            status.map(|(status, _)| status),
             colors,
         );
-        right -= width + 6.0;
-    }
     // CONN-004: the environment badge, compact (label and lock, no "Protected" word), only
     // while the title keeps room.
     if let Some(tag) = &tab.environment {
@@ -174,10 +175,12 @@ pub(super) fn draw_tab_row_with(
             if used > 0.0 {
                 right -= used + 6.0;
             }
+        } else if tag.protected && right - text_x >= 30.0 {
+            crate::app::environment_tag::draw_tab_lock(scene, [right - 10.0, mid], tag, colors);
+            right -= 15.0;
         }
     }
     let text_w = (right - text_x).max(0.0);
-    let subtitle = tab_subtitle(tab, appearance);
     let (title_rect, subtitle_rect) = match subtitle {
         Some(_) => (
             [text_x, y + 6.0, text_w, 18.0],
@@ -185,20 +188,19 @@ pub(super) fn draw_tab_row_with(
         ),
         None => ([text_x, y, text_w, h], [0.0; 4]),
     };
-    scene.text(UiText {
-        rect: title_rect,
-        text: tab.title.clone(),
-        color: colors.sidebar_text,
-        size: TITLE_SIZE,
-        weight: tab.active,
-        medium: !tab.active,
-        ellipsize_middle: true,
-        ..UiText::default()
-    });
+    crate::app::kit::state_row(
+        scene, title_rect, &tab.title, None, TITLE_SIZE, tab.active, colors,
+    );
     if let Some(subtitle) = subtitle {
+        let shown = crate::app::kit::fit_middle(
+            &subtitle,
+            SUBTITLE_SIZE,
+            crate::app::kit::Weight::Regular,
+            text_w,
+        );
         scene.text(UiText {
             rect: subtitle_rect,
-            text: subtitle,
+            text: shown,
             color: colors.sidebar_muted,
             size: SUBTITLE_SIZE,
             ..UiText::default()
@@ -330,13 +332,13 @@ fn draw_workspace_header(
             crate::app::workspaces::pip(scene, [right - pip_w, mid], workspace.waiting, colors);
             right -= pip_w + 6.0;
         } else if let Some(status) = workspace.status.filter(|s| s.is_prominent()) {
-            let d = 7.0;
-            shape(
+            let d = crate::app::kit::MarkSize::List.points();
+            crate::app::kit::state_mark(
                 scene,
-                [right - d, mid - d * 0.5, d, d],
-                d * 0.5,
-                colors.status_color(status),
-                NONE,
+                [right - d * 0.5, mid],
+                status,
+                crate::app::kit::MarkSize::List,
+                colors,
             );
             right -= d + 6.0;
         }
@@ -371,7 +373,7 @@ fn draw_rail_item(
         shape(scene, r, 15.0, tokens::row_hover(colors.dark), NONE);
     }
     if keyed {
-        shape(scene, r, 15.0, NONE, colors.accent);
+        shape(scene, r, 15.0, NONE, tokens::text_tertiary(colors.dark));
     }
     let surface = if tab.active {
         tokens::raised(colors.dark).0
@@ -385,7 +387,8 @@ fn draw_rail_item(
         [x + (w - rail) * 0.5, top],
         rail,
         tab.tile.as_deref().or(tab.process.as_deref()),
-        tab.status,
+        tab.status
+            .map(|status| crate::app::kit::lifecycle_mark(status).unwrap_or(status)),
         surface,
         colors,
         appearance,
@@ -411,7 +414,7 @@ fn draw_rail_item(
 pub(super) fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option<Rect> {
     rows.iter()
         .find_map(|&(r, index)| match state.navigator.get(index)? {
-            NavigatorRow::Tab(tab) if tab.active && !state.rail_shown() && !tab.expanded => Some(r),
+            NavigatorRow::Tab(tab) if tab.active && !state.rail_shown() => Some(r),
             NavigatorRow::Pane(pane) if pane.focused && !state.rail_shown() => {
                 let [x, y, w, h] = r;
                 Some([x + SIDEBAR_CHILD_INSET, y, w - SIDEBAR_CHILD_INSET, h])
@@ -453,47 +456,16 @@ pub(in crate::app) fn draw_sidebar_with(
         })
         .count();
     if !state.rail_shown() && !state.tabs_titlebar {
-        // One segment in the sidebar tray ("Targets" joins it when that is approved).
         let [hx, hy, _, hh] = layout.header;
-        let count = tabs.to_string();
-        let title_size = 12.0;
-        let seg_w =
-            crate::app::kit::text_width_w(heading, title_size, crate::app::kit::Weight::Semibold)
-                + 6.0
-                + crate::app::kit::text_width(&count, title_size - 0.5)
-                + 24.0
-                + 6.0;
-        let items = crate::app::kit::segmented(
+        crate::app::kit::section_header(
             scene,
-            [hx, hy, seg_w, hh],
-            &[""],
-            0,
-            crate::app::kit::SegSize::Sidebar,
+            [hx - 10.0, hy, layout.header[2], hh],
+            heading,
+            Some(tabs),
+            None,
+            crate::app::kit::HeaderStyle::Group,
             colors,
         );
-        if let Some(&[ix, iy, _, ih]) = items.first() {
-            let tabs_w = crate::app::kit::text_width_w(
-                heading,
-                title_size,
-                crate::app::kit::Weight::Semibold,
-            ) + 2.0;
-            label(
-                scene,
-                [ix + 12.0, iy, tabs_w, ih],
-                heading,
-                title_size,
-                colors.sidebar_text,
-                true,
-            );
-            label(
-                scene,
-                [ix + 12.0 + tabs_w + 4.0, iy, 28.0, ih],
-                &count,
-                title_size - 0.5,
-                colors.sidebar_muted,
-                false,
-            );
-        }
     }
     if !state.tabs_titlebar {
         if contains(layout.add, pointer) {
@@ -538,6 +510,7 @@ pub(in crate::app) fn draw_sidebar_with(
         };
         let keyed = state.focus == Some(PanelFocus::Sidebar)
             && state.keyboard_focus
+            && state.agent_keyboard.is_none()
             && state.sidebar_sel == index;
         match entry {
             NavigatorRow::Workspace(workspace) => {
@@ -706,7 +679,9 @@ pub(in crate::app) fn draw_workspace_menu(
             | SidebarMenuAction::RenameTab
             | SidebarMenuAction::CustomColor
             | SidebarMenuAction::RenamePane => Leading::Glyph(Glyph::Pen),
-            SidebarMenuAction::ShowAgentChanges => Leading::Glyph(Glyph::Lines),
+            SidebarMenuAction::ShowAgentChanges | SidebarMenuAction::ShowAgentRun => {
+                Leading::Glyph(Glyph::Lines)
+            }
             SidebarMenuAction::MovePaneToTab => Leading::Glyph(Glyph::Arrows),
             SidebarMenuAction::RevealDirectory | SidebarMenuAction::DownloadFromHost => {
                 Leading::Glyph(Glyph::Folder)

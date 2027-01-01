@@ -61,6 +61,10 @@ impl App {
                     .and_then(attention);
                 if let Some(a) = a {
                     if !a["hidden"].is_null() {
+                        if panels::unwoken_mail(&row) {
+                            row["type"] = json!("mail");
+                            return Some(row);
+                        }
                         return None;
                     }
                     if let Some(key) = a["key"].as_str() {

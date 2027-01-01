@@ -200,7 +200,7 @@ impl App {
                             .as_str()
                             .map_or_else(String::new, text_safe::clean)
                     },
-                    |(index, tab)| super::tabstrip::tab_title_in(tab, index, None),
+                    |(index, tab)| super::tab_jump::title_of(self, tab, index),
                 )
         } else {
             String::new()

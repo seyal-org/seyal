@@ -113,7 +113,7 @@ Add **Shift** to a movement to select. On macOS, **Ctrl+A**, **E**, **F**, **B**
 
 ## Use the command palette
 
-Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands.
+Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. The equivalent **Search** icon is **not in release 1.0.0**. Type what you want to do, such as “split”, “new tab” or “find”. **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands.
 
 **Not in release 1.0.0.** Commands with the words you typed in their titles appear first. Search also finds commands by their descriptions, alternate names and partial text.
 

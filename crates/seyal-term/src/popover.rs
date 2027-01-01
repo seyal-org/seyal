@@ -890,9 +890,10 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         let entries = app.inbox_entries();
         super::panels::draw_inbox(
             scene,
-            (width, height),
+            app.inbox_bounds(),
             &super::panels::InboxView {
                 entries: &entries,
+                needs_you: app.attention_count(),
                 keyed: app.menu_lens,
                 selected: app.selected,
                 act: app.inbox_act,

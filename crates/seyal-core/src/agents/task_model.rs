@@ -163,6 +163,8 @@ impl ExpectedSourceIdentity {
 /// What a task carries beyond the fields every delegation has.
 #[derive(Clone, Default)]
 pub(crate) struct TaskExt {
+    /// Short display label for this assignment, available only for the live task.
+    pub title: Option<String>,
     /// Stable execution identity returned by agent.start/get, when available.
     pub run_id: Option<String>,
     /// Optional client idempotency key, scoped to the caller authority below.

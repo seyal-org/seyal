@@ -208,19 +208,11 @@ pub(super) fn draw_button(scene: &mut UiScene, app: &App, rect: UiRect, colors: 
     let text_w = (w - (text_x - x) - trailing).max(0.0);
     chrome::name_label(
         scene,
-        [text_x, y + 1.0, text_w, NAME_SIZE + 4.0],
+        [text_x, y, text_w, h],
         active.map_or(super::DEFAULT_WORKSPACE_NAME, |e| e.name.as_str()),
         NAME_SIZE,
         colors.text,
         true,
-    );
-    chrome::label(
-        scene,
-        [text_x, y + NAME_SIZE + 4.0, text_w, HOST_SIZE + 3.0],
-        LOCAL_HOST,
-        HOST_SIZE,
-        tokens::text_secondary(colors.dark),
-        false,
     );
     if others > 0 {
         let _ = pip(scene, [x + w - trailing + 4.0, y + h * 0.5], others, colors);

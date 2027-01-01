@@ -38,6 +38,8 @@ pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
 #[path = "panels/activity.rs"]
 mod activity;
+#[path = "panels/owned_tasks.rs"]
+mod owned_tasks;
 pub(super) use activity::{order_run_tree, parse_runs};
 #[path = "panels/agents.rs"]
 pub(in crate::app) mod agents;
@@ -54,13 +56,13 @@ pub(super) use agents::{
 #[path = "panels/tests.rs"]
 mod tests;
 #[cfg(test)]
+pub(in crate::app) use self::bell::Tile;
+#[cfg(test)]
 use self::bell::age_text;
 pub(in crate::app) use self::bell::{
-    Act, BELL_MAX_ROWS, InboxEntry, InboxView, draw_inbox, draw_popups, entries as inbox_entries,
-    inbox_first, inbox_layout, inbox_wheel,
+    Act, BELL_MAX_ROWS, Group, InboxBounds, InboxEntry, InboxView, agent_needs_you, draw_inbox,
+    draw_popups, entries as inbox_entries, inbox_first, inbox_layout, inbox_wheel, unwoken_mail,
 };
-#[cfg(test)]
-pub(in crate::app) use self::bell::{Group, Tile};
 pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu};
 pub(super) use self::right::draw_right;
 const NONE: UiColor = [0; 4];
@@ -406,158 +408,9 @@ fn opt(value: &Value, max: usize) -> Option<String> {
 
 /// The label a pane row shows: the pane's own, unless only the destination of a typed `ssh`
 /// protects it.
-fn pane_environment(row: &Value) -> Option<super::environment_tag::EnvTag> {
-    let own = super::environment_tag::parse(&row["environment"]);
-    let typed = super::environment_tag::parse(&row["identity"]["typed"]["environment"]);
-    match (own, typed) {
-        (Some(own), Some(typed)) if typed.protected && !own.protected => Some(typed),
-        (own, typed) => own.or(typed),
-    }
-}
-
-pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
-    // The runtime accepts pane titles up to 256 bytes. Keep the supported title for hover
-    // details and accessibility, and let narrow rows shorten it when drawn.
-    const TITLE_CHARS: usize = 256;
-    state["rows"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let pane = opt(&row["pane"], 64)?;
-            let real = opt(&row["title"], TITLE_CHARS).filter(|title| title != &pane);
-            let titled = real.is_some() && row["title_source"].as_str() != Some("none");
-            let title = real.unwrap_or_else(|| "Terminal".into());
-            let agent_title = row["agent_title"]
-                .as_str()
-                .map(|title| plain(title, TITLE_CHARS));
-            // The general row fallback is its title. For a cleaned agent title, that would
-            // put the terminal's spinner or repeated location back during disambiguation.
-            let folder = opt(&row["folder"], 120).unwrap_or_else(|| {
-                if agent_title.is_some() {
-                    String::new()
-                } else {
-                    title.clone()
-                }
-            });
-            let wait = Wait::parse(&row["agent"]["wait"])
-                .or_else(|| Wait::parse(&row["agent"]["current_task"]["needs_attention"]));
-            let agent = row["agent"].is_object().then(|| AgentChip {
-                has_projection: row["agent"].get("state_id").is_some(),
-                projection: StateMark::parse(&row["agent"]),
-                name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
-                kind: opt(&row["agent"]["kind"], 48),
-                state: opt(&row["agent"]["state"], 24).unwrap_or_else(|| "unknown".into()),
-                source: opt(&row["agent"]["source"], 24).unwrap_or_else(|| "unknown".into()),
-                message: opt(&row["agent"]["message"], 160),
-                run_id: opt(&row["agent"]["run_id"], 96),
-                parent_run_id: opt(&row["agent"]["parent_run_id"], 96),
-                root_run_id: opt(&row["agent"]["root_run_id"], 96),
-                driver: opt(&row["agent"]["driver"], 64),
-                task_id: opt(&row["agent"]["current_task"]["id"], 96),
-                task_status: opt(&row["agent"]["current_task"]["state_word"], 32)
-                    .or_else(|| opt(&row["agent"]["current_task"]["status"], 32)),
-                task_parent: opt(&row["agent"]["current_task"]["parent"], 96),
-                task_thread: opt(&row["agent"]["current_task"]["thread"], 96),
-            });
-            let id = &row["identity"];
-            let identity = Identity {
-                connection: match id["connection"].as_str() {
-                    Some("local") => Connection::Local,
-                    Some("remote") => Connection::Remote,
-                    _ => Connection::Unknown,
-                },
-                basis: opt(&id["connection_basis"], 32),
-                cwd_verified: id["cwd_source"].as_str().map(|s| s == "process"),
-                stale: id["stale"] == true,
-                typed: opt(&id["typed"]["saved_label"], 64)
-                    .or_else(|| opt(&id["typed"]["destination"], 64)),
-            };
-            let a = &row["attention"];
-            let attention = Attention {
-                class: opt(&a["class"], 24).unwrap_or_default(),
-                inferred: a["inferred"] == true,
-                code: a["code"].as_i64(),
-                key: opt(&a["key"], 256),
-                hidden: a["hidden"]
-                    .is_object()
-                    .then(|| a["hidden"]["until_ms"].as_u64()),
-            };
-            Some(PaneRow {
-                identity,
-                attention,
-                tab: opt(&row["tab"], 64).unwrap_or_default(),
-                workspace: opt(&row["workspace"], 64).unwrap_or_default(),
-                cwd: opt(&row["cwd"], 4096),
-                repo: opt(&row["repo"], 4096),
-                project: opt(&row["project"], 4096),
-                branch: opt(&row["branch"], 80),
-                focused: row["focused"] == true,
-                pane,
-                title,
-                titled,
-                agent_title,
-                folder,
-                agent,
-                process: opt(&row["process"], 128),
-                argv: Argv(
-                    row["process_argv"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|word| opt(word, ARGV_WORD_CHARS))
-                        .take(ARGV_WORDS)
-                        .collect(),
-                ),
-                tile: None,
-                status: {
-                    // The count of tasks comes from the agent's wait, not the status word.
-                    let count = wait
-                        .as_ref()
-                        .filter(|w| w.kind == WaitKind::Background)
-                        .and_then(|w| w.background)
-                        .filter(|n| *n >= 1);
-                    match row["process_status"].as_str().and_then(Status::parse) {
-                        Some(Status::Background(_)) => Some(Status::Background(count)),
-                        // Core keeps `idle` for background work and says why only in the wait.
-                        Some(Status::Idle)
-                            if wait
-                                .as_ref()
-                                .is_some_and(|w| w.kind == WaitKind::Background) =>
-                        {
-                            Some(Status::Background(count))
-                        }
-                        Some(Status::Idle)
-                            if wait
-                                .as_ref()
-                                .is_some_and(|w| w.kind != WaitKind::Background) =>
-                        {
-                            wait.as_ref().map(Wait::status)
-                        }
-                        None => wait.as_ref().map(Wait::status),
-                        other => other,
-                    }
-                },
-                status_source: opt(&row["process_status_source"], 32),
-                wait,
-                host: opt(&row["host"], 255),
-                endpoint_unknown: row["endpoint"] == "unknown",
-                environment: pane_environment(row),
-                saved_host: row["saved_host"].as_object().and_then(|_| {
-                    Some(super::connections::SavedLocation {
-                        id: opt(&row["saved_host"]["id"], 32)?,
-                        label: opt(&row["saved_host"]["label"], 64)?,
-                    })
-                }),
-                kube: super::connections_kube::row_place(&row["kube"]),
-                typed_ssh: TypedSsh::parse(&row["identity"]["typed"]),
-                exited: row["exited"] == true,
-                ended: Ended::parse(&row["ended"]),
-                kube_tool: row["kube_tool"] == true,
-            })
-        })
-        .collect()
-}
+#[path = "panels/pane_rows.rs"]
+mod pane_rows;
+pub(super) use pane_rows::pane_rows;
 
 pub(super) fn evidence_text(source: &str) -> &'static str {
     match source {
@@ -694,6 +547,7 @@ pub(super) enum SidebarMenuAction {
     HandoffAgent,
     /// Opens Changes for the agent: its home repository, then the others it entered.
     ShowAgentChanges,
+    ShowAgentRun,
     /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
     DownloadFromHost,
     /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
@@ -749,6 +603,7 @@ impl SidebarMenuAction {
             Self::ClearObjective => "Clear Objective",
             Self::HandoffAgent => "Hand Off Work…",
             Self::ShowAgentChanges => "Show Changes",
+            Self::ShowAgentRun => "Open Run Details",
             Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
             Self::SnoozeStatus => "Snooze Status",
@@ -775,7 +630,8 @@ impl SidebarMenuAction {
             | Self::HandoffAgent
             | Self::DownloadFromHost
             | Self::NewTab
-            | Self::ShowAgentChanges => 0,
+            | Self::ShowAgentChanges
+            | Self::ShowAgentRun => 0,
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus | Self::ClearObjective => {
                 2
             }
@@ -807,6 +663,8 @@ pub(super) struct SidebarMenu {
     pub target: super::accessibility::NavigationTarget,
     pub anchor: Point,
     pub actions: Vec<SidebarMenuAction>,
+    /// The run represented when the agent's menu was opened.
+    pub run_id: Option<String>,
     /// The workspace the menu is about: its colour and name, for the caption.
     pub caption: Option<(UiColor, String)>,
     /// Which swatch is the workspace's colour now (it gets the ring).
@@ -940,6 +798,7 @@ pub(super) struct PanelsState {
     pub rail: bool,
     /// The window is too narrow for the full sidebar, so the rail is shown (the setting is kept).
     pub rail_fit: std::cell::Cell<bool>,
+    pub sidebar_fits: std::cell::Cell<bool>,
     /// Where the title-bar tab capsules and the sidebar's rows were drawn in the scene last
     /// frame (`start..end`), so a workspace switch can slide them.
     pub slide_spans: [std::cell::Cell<(usize, usize)>; 2],
@@ -953,6 +812,7 @@ pub(super) struct PanelsState {
     pub agents_height: f32,
     /// The first entry of the section that is scrolled into view.
     pub agents_first: usize,
+    pub agent_keyboard: Option<AgentSelection>,
     /// A divider drag: where the pointer pressed and the section's height then.
     pub agents_drag: Option<(f32, f32)>,
     pub tree_depth: TreeDepth,
@@ -1043,12 +903,14 @@ impl PanelsState {
             sidebar_on: true,
             rail: false,
             rail_fit: std::cell::Cell::new(false),
+            sidebar_fits: std::cell::Cell::new(true),
             slide_spans: Default::default(),
             right_first: false,
             tabs_titlebar: false,
             agents_collapsed: false,
             agents_height: AGENTS_DEFAULT,
             agents_first: 0,
+            agent_keyboard: None,
             agents_drag: None,
             tree_depth: TreeDepth::Panes,
             sidebar_width: 255.0,
@@ -1107,6 +969,36 @@ impl PanelsState {
             changes_gen: None,
             bell: Vec::new(),
         }
+    }
+
+    pub(in crate::app) fn keep_attention_entries(&self, entries: &mut Vec<InboxEntry>) {
+        let mut requests = std::collections::HashSet::new();
+        let pending = self
+            .bell
+            .iter()
+            .filter(|row| row["type"] == "request")
+            .collect::<Vec<_>>();
+        entries.retain(|entry| {
+            let Some(row) = self.bell.get(entry.source) else {
+                return false;
+            };
+            match row["type"].as_str() {
+                Some("request") => row["request_id"]
+                    .as_str()
+                    .is_some_and(|id| requests.insert(id)),
+                Some("notice") => row["error"] == true,
+                Some("mail") => entry.group == bell::Group::NeedsYou,
+                // Keep clearable outcomes, even when they no longer need an answer.
+                None => {
+                    row["attention_key"].is_string()
+                        || bell::agent_needs_you(
+                            row,
+                            pending.iter().filter_map(|r| r["pane"].as_str()),
+                        )
+                }
+                _ => false,
+            }
+        });
     }
 
     pub(super) fn navigator_len(&self) -> usize {
@@ -1370,5 +1262,4 @@ pub(super) use review::{
 mod accessible;
 pub(super) use accessible::{
     A11Y_RUN_PANEL, AccessiblePanel, RunControl, RunControlState, accessible_panels, goto_actions,
-    needs_you_count,
 };

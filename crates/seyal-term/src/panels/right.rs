@@ -318,7 +318,10 @@ pub(in crate::app) enum ChipTone {
     Run,
     /// An agent turn in progress: the colour of the `Working` status everywhere else.
     Work,
+    Wait,
+    Done,
     Bad,
+    Quiet,
 }
 
 /// One Activity row: an agent or a background job.
@@ -483,10 +486,32 @@ pub(in crate::app) fn act_hit(
 }
 
 impl PanelsState {
+    fn activity_runs(&self) -> impl Iterator<Item = &super::activity::RunItem> {
+        let visible_sidebar = self.sidebar_on
+            && self.sidebar_fits.get()
+            && !self.rail_shown()
+            && (self.tabs_titlebar || !self.agents_collapsed);
+        let sidebar_runs: std::collections::HashSet<_> = self
+            .activity
+            .agents
+            .iter()
+            .filter_map(|agent| agent.run_id.as_deref())
+            .collect();
+        self.activity.runs.iter().filter(move |run| {
+            !visible_sidebar
+                || run.disposition != "live"
+                || !sidebar_runs.contains(run.run_id.as_str())
+                || self
+                    .run_evidence
+                    .as_ref()
+                    .is_some_and(|selected| selected.run_id == run.run_id)
+        })
+    }
+
     /// The Activity rows as the panel lists them: background work, then agent runs.
     pub(crate) fn act_rows(&self) -> Vec<ActRow> {
         let mut rows: Vec<ActRow> = act_background(self).collect();
-        rows.extend(self.activity.runs.iter().enumerate().map(|(index, run)| {
+        rows.extend(self.activity_runs().map(|run| {
             ActRow {
                 key: None,
                 run_id: Some(run.run_id.clone()),
@@ -497,22 +522,7 @@ impl PanelsState {
                     super::activity::disposition_label(&run.disposition, run.state)
                 ),
                 tile: Some("agent".into()),
-                chip: if run.needs_attention {
-                    Some(("Needs attention".to_owned(), ChipTone::Need))
-                } else if run.state == super::activity::RunState::Unknown
-                    // A finished run already says so after its name.
-                    || (run.state == super::activity::RunState::Completed
-                        && run.disposition != "live")
-                {
-                    None
-                } else {
-                    let tone = if run.state == super::activity::RunState::Failed {
-                        ChipTone::Bad
-                    } else {
-                        ChipTone::Work
-                    };
-                    Some((run.state.label().to_owned(), tone))
-                },
+                chip: run_chip(run.state, run.needs_attention, run.disposition == "live"),
                 age: None,
                 sub: [
                     (!run.activity.is_empty()).then(|| run.activity.clone()),
@@ -535,9 +545,6 @@ impl PanelsState {
                     }),
                     Some(run.source.clone()),
                     run.pinned.then(|| "Pinned".into()),
-                    (index == 0)
-                        .then(|| self.activity.runs_notice.clone())
-                        .flatten(),
                 ]
                 .into_iter()
                 .flatten()
@@ -546,9 +553,7 @@ impl PanelsState {
                 place: None,
             }
         }));
-        if self.activity.runs.is_empty()
-            && let Some(notice) = &self.activity.runs_notice
-        {
+        if let Some(notice) = &self.activity.runs_notice {
             rows.push(ActRow {
                 key: None,
                 run_id: None,
@@ -584,8 +589,8 @@ impl PanelsState {
     }
 
     fn act_run_row_count(&self) -> usize {
-        self.activity.runs.len()
-            + usize::from(self.activity.runs.is_empty() && self.activity.runs_notice.is_some())
+        self.activity_runs().count()
+            + usize::from(self.activity.runs_notice.is_some())
             + usize::from(self.activity.runs_loading || self.activity.runs_more)
     }
 
@@ -1204,13 +1209,44 @@ fn draw_files(
 
 // ---------------------------------------------------------------- activity
 
-fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
-    let status = match tone {
-        ChipTone::Need => Status::AwaitingInput,
-        ChipTone::Run => Status::Running,
-        ChipTone::Work => Status::Working,
-        ChipTone::Bad => Status::Failed,
+fn run_chip(
+    state: super::activity::RunState,
+    needs_attention: bool,
+    live: bool,
+) -> Option<(String, ChipTone)> {
+    use super::activity::RunState;
+
+    let tone = match state {
+        RunState::Idle | RunState::Cancelled | RunState::Unknown => ChipTone::Quiet,
+        _ if needs_attention => return Some(("Needs attention".into(), ChipTone::Need)),
+        RunState::Starting | RunState::Running => ChipTone::Work,
+        RunState::Waiting => ChipTone::Wait,
+        RunState::Completed if live => ChipTone::Done,
+        RunState::Completed => return None,
+        RunState::Failed => ChipTone::Bad,
     };
+    Some((state.label().into(), tone))
+}
+
+impl ChipTone {
+    fn status(self) -> Status {
+        match self {
+            Self::Need => Status::AwaitingInput,
+            Self::Run => Status::Running,
+            Self::Work => Status::Working,
+            Self::Wait => Status::Waiting,
+            Self::Done => Status::Completed,
+            Self::Bad => Status::Failed,
+            Self::Quiet => Status::Idle,
+        }
+    }
+}
+
+fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
+    if tone == ChipTone::Quiet {
+        return (tokens::hover(colors.dark), t2(colors));
+    }
+    let status = tone.status();
     let base = colors.status_color(status);
     ([base[0], base[1], base[2], 40], colors.status_ink(status))
 }
@@ -1239,16 +1275,28 @@ pub(in crate::app) fn chip(
         radii: [9.0; 4],
         ..UiShape::default()
     });
-    scene.shape(UiShape {
-        rect: [rect[0] + 7.0, mid_y - 3.0, 6.0, 6.0],
-        fill: ink,
-        border_width: Some(0.0),
-        radii: [3.0; 4],
-        ..UiShape::default()
-    });
+    if tone == ChipTone::Run {
+        // A plain process retains its original activity dot.
+        scene.shape(UiShape {
+            rect: [rect[0] + 7.0, mid_y - 3.0, 6.0, 6.0],
+            fill: ink,
+            border_width: Some(0.0),
+            radii: [3.0; 4],
+            ..UiShape::default()
+        });
+    } else if tone != ChipTone::Quiet {
+        kit::state_mark(
+            scene,
+            [rect[0] + 8.5, mid_y],
+            tone.status(),
+            kit::MarkSize::List,
+            colors,
+        );
+    }
+    let left = if tone == ChipTone::Quiet { 12.5 } else { 18.0 };
     text(
         scene,
-        [rect[0] + 18.0, rect[1], width - 18.0, 18.0],
+        [rect[0] + left, rect[1], width - left, 18.0],
         label,
         10.5,
         ink,
@@ -1260,145 +1308,6 @@ pub(in crate::app) fn chip(
     width
 }
 
-fn draw_act_row(scene: &mut UiScene, rect: Rect, row: &ActRow, lit: bool, colors: ChromeColors) {
-    let [x, y, w, _] = rect;
-    if lit {
-        scene.shape(UiShape {
-            rect,
-            fill: tokens::hover(colors.dark),
-            border_width: Some(0.0),
-            radii: [10.0; 4],
-            ..UiShape::default()
-        });
-    }
-    kit::glyph_tile(
-        scene,
-        [x + 8.0 + 4.0, y + (ACT_ROW - ACT_TILE) * 0.5],
-        ACT_TILE,
-        TileKind::Process(row.tile.as_deref()),
-        None,
-        colors.surface,
-        colors,
-    );
-    let left = x + 8.0 + 26.0 + 9.0;
-    let right = x + w - 8.0;
-    let line_y = y + 9.0;
-    let mut room = right - left;
-    if let Some((label, tone)) = &row.chip {
-        let used = chip(scene, right, line_y + 8.0, label, *tone, colors);
-        room -= used + 9.0;
-    } else if let Some(age) = &row.age {
-        let age_w = kit::text_width(age, 11.0) + 4.0;
-        text(
-            scene,
-            [right - age_w, line_y, age_w, 16.0],
-            age,
-            11.0,
-            t3(colors),
-            TextStyle {
-                right: true,
-                ..TextStyle::default()
-            },
-        );
-        room -= age_w + 9.0;
-    }
-    text(
-        scene,
-        [left, line_y, room.max(0.0), 16.0],
-        &row.name,
-        12.5,
-        colors.text,
-        TextStyle {
-            medium: true,
-            middle: true,
-            ..TextStyle::default()
-        },
-    );
-    text(
-        scene,
-        [left, line_y + 17.0, (right - left).max(0.0), 14.0],
-        &row.sub,
-        11.0,
-        t2(colors),
-        TextStyle::default(),
-    );
-}
-
-fn draw_activity(
-    scene: &mut UiScene,
-    layout: &RightLayout,
-    state: &PanelsState,
-    pointer: Point,
-    colors: ChromeColors,
-) {
-    let rows = state.act_rows();
-    let items = state.act_items();
-    if rows.is_empty() {
-        let (title, detail) = state.activity.runs_notice.as_deref().map_or(
-            (
-                "No agent activity",
-                "Background work and past agent runs show up here.",
-            ),
-            |notice| ("Run history unavailable", notice),
-        );
-        kit::empty_state(
-            scene,
-            layout.list,
-            TileKind::Notice,
-            title,
-            detail,
-            None,
-            colors,
-        );
-        return;
-    }
-    let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
-    let first = state.act_first.min(items.len().saturating_sub(1));
-    let window = act_window(&items, first, layout.list[3]);
-    let mut ring = None;
-    let mut selectable_shown = 0;
-    for (_, y, item) in &window {
-        let at = [
-            layout.list[0],
-            layout.list[1] + y,
-            layout.list[2],
-            act_height(*item),
-        ];
-        match item {
-            ActItem::Caption(title) => {
-                kit::section_header(
-                    scene,
-                    [at[0] - 4.0, at[1], at[2] + 8.0, at[3]],
-                    title,
-                    None,
-                    None,
-                    kit::HeaderStyle::Caption(None),
-                    colors,
-                );
-            }
-            ActItem::Row(n) => {
-                selectable_shown += 1;
-                let Some(row) = rows.get(*n) else { continue };
-                // No row is selected until the keyboard is used here (as in Files and Changes).
-                let selected = keyed && *n == state.act_sel;
-                draw_act_row(scene, at, row, selected || contains(at, pointer), colors);
-                if selected {
-                    ring = Some(at);
-                }
-            }
-        }
-    }
-    if let Some(r) = ring {
-        kit::row_focus_ring(scene, r, colors);
-    }
-    kit::scroll_affordance(
-        scene,
-        layout.list,
-        first,
-        window.len(),
-        items.len(),
-        colors.surface,
-        colors,
-    );
-    let _ = selectable_shown;
-}
+#[path = "right/activity_draw.rs"]
+mod activity_draw;
+use activity_draw::draw_activity;

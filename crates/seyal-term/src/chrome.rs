@@ -15,6 +15,15 @@ use super::{
 use seyal_protocol::screen::Rgb;
 
 pub(super) use super::appearance::ChromeColors;
+#[path = "chrome/footer.rs"]
+mod footer;
+#[path = "chrome/frame.rs"]
+mod frame;
+pub(super) use footer::draw_connections_footer;
+pub(super) use frame::{
+    A11Y_WINDOW_CONTROLS, activate_window_control, is_window_control, toolbar_surface,
+    window_control_rows, window_drag_strip, window_geometry,
+};
 
 #[cfg(any(feature = "embedded", test))]
 impl ChromeColors {
@@ -210,8 +219,15 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             dot(scene, 0.0, 6.4, 1.5);
         }
         Icon::Search => {
-            shape(scene, [x - 5.0, y - 5.0, 8.5, 8.5], 4.25, NONE, color);
-            diagonal(scene, 2.0, 2.0, 5.0, 5.0);
+            let radius = (super::icon_metrics::SEARCH_GLYPH - 3.0) * 0.5;
+            shape(
+                scene,
+                [x - 6.5, y - 6.5, radius * 2.0, radius * 2.0],
+                radius,
+                NONE,
+                color,
+            );
+            diagonal(scene, 2.0, 2.0, 6.5, 6.5);
         }
         Icon::Remote => {
             scene.shape(UiShape {
@@ -299,7 +315,7 @@ pub(in crate::app) use header_row::location_rect;
 use header_row::{HeaderRow, header_right, header_row, place_chips};
 #[path = "chrome/toolbar.rs"]
 mod toolbar;
-pub(super) use toolbar::{PaneControl, Tool, Toolbar, tabs_in_titlebar};
+pub(super) use toolbar::{PaneControl, Tool, Toolbar, bell_badge_rect, tabs_in_titlebar};
 
 impl PaneControl {
     pub(crate) const ALL: [Self; PANE_CONTROL_COUNT] =
@@ -529,76 +545,10 @@ pub(super) fn controls_visible(app: &App, view: &PaneView, card: Rect) -> bool {
         && contains(card, app.pane_pointer(view, &pane, app.logical_pointer()))
 }
 
-/// The status pill: a tinted capsule with a dot and the word in the status colour (deepened on
-/// light finishes). Text plus dot, never colour alone. Returns the width used, 0 if it does not
-/// fit.
-/// The width of the chip [`status_pill`] draws for `status`.
-pub(super) fn status_pill_width(status: Status) -> f32 {
-    status_pill_width_for(&status.label())
-}
-
-/// The chip's text size, and the room before its words (edge, dot, gap) and after them.
-const PILL_TEXT: f32 = 10.5;
-const PILL_LEAD: f32 = 17.0;
-const PILL_TRAIL: f32 = 7.0;
-
-/// The width of a chip that says `word`: its words as shaped in the face they are drawn in, with
-/// the same room after them as before the dot.
-pub(super) fn status_pill_width_for(word: &str) -> f32 {
-    let drawn = super::kit::text_width_w(word, PILL_TEXT, super::kit::Weight::Semibold);
-    (PILL_LEAD + drawn + PILL_TRAIL).min(132.0)
-}
-
-pub(super) fn status_pill(
-    scene: &mut UiScene,
-    rect: Rect,
-    status: Status,
-    colors: ChromeColors,
-) -> f32 {
-    status_pill_words(scene, rect, status, &status.label(), colors)
-}
-
-/// [`status_pill`] in `status`'s colour with other words, such as "Failed (exit 2)".
-pub(super) fn status_pill_words(
-    scene: &mut UiScene,
-    [x, y, w, h]: Rect,
-    status: Status,
-    word: &str,
-    colors: ChromeColors,
-) -> f32 {
-    let size = PILL_TEXT;
-    let width = status_pill_width_for(word);
-    if width > w {
-        return 0.0;
-    }
-    let rect = [x + w - width, y + (h - 18.0) * 0.5, width, 18.0];
-    let base = colors.status_color(status);
-    let mut tint = base;
-    tint[3] = if colors.dark { 40 } else { 36 };
-    shape(scene, rect, 9.0, tint, NONE);
-    let (dx, dy) = (rect[0] + 10.0, rect[1] + 9.0);
-    if matches!(status, Status::Background(_)) {
-        // A hollow ring says "waiting" without colour.
-        shape(scene, [dx - 3.5, dy - 3.5, 7.0, 7.0], 3.5, NONE, base);
-    } else {
-        shape(scene, [dx - 3.0, dy - 3.0, 6.0, 6.0], 3.0, base, NONE);
-    }
-    let text = colors.status_ink(status);
-    label(
-        scene,
-        [
-            rect[0] + PILL_LEAD,
-            rect[1],
-            width - PILL_LEAD - PILL_TRAIL,
-            18.0,
-        ],
-        word,
-        size,
-        text,
-        true,
-    );
-    width
-}
+#[path = "chrome/status.rs"]
+mod status;
+use status::{PaneStatusStyle, paint_status_pill, status_dot};
+pub(super) use status::{status_pill_width_for, status_pill_words};
 
 /// Header text size and the process tile beside it (`docs/design/design-system.md` §3, §4).
 const HEADER_TITLE_SIZE: f32 = 12.5;
@@ -782,6 +732,7 @@ pub(super) fn header(
         third,
         status,
         words,
+        status_style,
         chip_on_first,
         lines,
         alloc,
@@ -797,7 +748,7 @@ pub(super) fn header(
         size: HEADER_TITLE_SIZE,
         weight: focused,
         medium: !focused,
-        ellipsize_middle: true,
+        ellipsize_middle: false,
         ..UiText::default()
     });
     let mut cursor = title_x + alloc.title + HEADER_GAP;
@@ -828,6 +779,7 @@ pub(super) fn header(
             [title_x, mid, x + w - 14.0 - title_x, y + h - mid],
             [second, third],
             status.zip(words.clone()).filter(|_| !chip_on_first),
+            status_style,
             colors,
         );
     }
@@ -835,15 +787,16 @@ pub(super) fn header(
         match alloc.chip {
             ChipForm::Full => {
                 let words = words.unwrap_or_default();
-                status_pill_words(
+                paint_status_pill(
                     scene,
                     [cursor, y, status_pill_width_for(&words), first_line],
                     status,
                     &words,
+                    status_style,
                     colors,
                 );
             }
-            ChipForm::Dot => status_dot(scene, [cursor, mid], status, colors),
+            ChipForm::Dot => status_dot(scene, [cursor, mid], status, status_style, colors),
             ChipForm::None => {}
         }
     }
@@ -862,6 +815,7 @@ fn header_rows(
     [x, mid, w, h]: Rect,
     rows: [Option<String>; 2],
     chip: Option<(Status, String)>,
+    style: PaneStatusStyle,
     colors: ChromeColors,
 ) {
     let mut rows: Vec<Option<String>> = rows.into_iter().flatten().map(Some).collect();
@@ -877,8 +831,9 @@ fn header_rows(
         }
         let row_chip = chip.as_ref().filter(|_| i + 1 == count);
         let chip_w = row_chip.map_or(0.0, |(_, words)| status_pill_width_for(words) + 8.0);
+        let compact = row_chip.map_or(0.0, |(status, _)| style.compact_width(*status));
         let room = if chip_w > 0.0 && chip_w > w * 0.5 {
-            w - STATUS_DOT - 8.0
+            w - compact - 8.0
         } else {
             w - chip_w
         };
@@ -899,9 +854,16 @@ fn header_rows(
             let left = x + w - cursor;
             let full = status_pill_width_for(words);
             if full <= left {
-                status_pill_words(scene, [cursor, top, full, pitch], *status, words, colors);
-            } else if STATUS_DOT <= left {
-                status_dot(scene, [cursor, top + pitch * 0.5], *status, colors);
+                paint_status_pill(
+                    scene,
+                    [cursor, top, full, pitch],
+                    *status,
+                    words,
+                    style,
+                    colors,
+                );
+            } else if compact <= left {
+                status_dot(scene, [cursor, top + pitch * 0.5], *status, style, colors);
             }
         }
     }
@@ -956,6 +918,7 @@ pub(super) struct HeaderWant {
     pub path: f32,
     /// The full status chip, if there is a status on this line.
     pub chip: Option<f32>,
+    pub compact_chip: f32,
 }
 
 /// What the first line gives each part.
@@ -976,7 +939,7 @@ pub(super) fn allocate_header(avail: f32, want: HeaderWant) -> HeaderAlloc {
     let space = |chip: f32| chip + HEADER_GAP;
     let (chip, chip_space) = match want.chip {
         Some(full) if want.title + space(full) <= avail => (ChipForm::Full, space(full)),
-        Some(_) => (ChipForm::Dot, space(STATUS_DOT)),
+        Some(_) => (ChipForm::Dot, space(want.compact_chip)),
         None => (ChipForm::None, 0.0),
     };
     let (chip, chip_space) = if chip == ChipForm::Dot && avail < chip_space + 24.0 {
@@ -1007,18 +970,6 @@ pub(super) fn allocate_header(avail: f32, want: HeaderWant) -> HeaderAlloc {
         location,
         path,
         chip,
-    }
-}
-
-/// The status as a coloured dot centred on `at`, for a header too narrow for the chip's word.
-/// A waiting background task stays a hollow ring, so the shape still says something.
-fn status_dot(scene: &mut UiScene, [x, y]: Point, status: Status, colors: ChromeColors) {
-    let base = colors.status_color(status);
-    let rect = [x, y - STATUS_DOT * 0.5, STATUS_DOT, STATUS_DOT];
-    if matches!(status, Status::Background(_)) {
-        shape(scene, rect, STATUS_DOT * 0.5, NONE, base);
-    } else {
-        shape(scene, rect, STATUS_DOT * 0.5, base, NONE);
     }
 }
 
@@ -1256,6 +1207,7 @@ mod tests {
             location: 0.0,
             path,
             chip,
+            compact_chip: STATUS_DOT,
         }
     }
 
@@ -1322,6 +1274,7 @@ mod tests {
                 location: 80.0,
                 path: 120.0,
                 chip: None,
+                compact_chip: STATUS_DOT,
             },
         );
         assert_eq!(got.location, 80.0);
@@ -1333,6 +1286,7 @@ mod tests {
                 location: 80.0,
                 path: 120.0,
                 chip: None,
+                compact_chip: STATUS_DOT,
             },
         );
         assert_eq!(got.location, 80.0);

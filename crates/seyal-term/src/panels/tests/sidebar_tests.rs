@@ -58,11 +58,15 @@ fn the_agents_section_folds_to_its_header_and_never_disappears() {
     );
     assert!(folded.header[3] > 0.0, "the header stays");
     assert!(words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0])).contains(&"Agents".to_owned()));
-    // With nothing running it still says so.
+    // With nothing running, the folded heading occupies one row.
     let empty = PanelsState::new();
     let words = words_of(&drawn_sidebar(&empty, rect, [-1.0, -1.0]));
     assert!(words.iter().any(|w| w == "Agents"));
-    assert!(words.iter().any(|w| w.starts_with("No agents to show")));
+    assert!(!words.iter().any(|w| w.starts_with("No agents to show")));
+    assert_eq!(
+        empty.sidebar_view(rect).agents.section[3],
+        super::agents::AGENTS_HEADER
+    );
 }
 
 #[test]
@@ -305,8 +309,8 @@ fn a_tab_row_draws_its_process_tile_and_a_status_badge() {
     );
     assert!(words.contains(&"api".to_owned()));
     assert!(
-        words.iter().any(|t| t.contains("Needs you")),
-        "the state badge is readable: {words:?}"
+        !words.iter().any(|t| t.contains("Needs you")),
+        "the list reserves a state shape, not a word: {words:?}"
     );
     assert!(words.iter().any(|t| t == "node \u{b7} api"), "{words:?}");
     let unknown = text_of(&tab(None, None));
@@ -326,6 +330,61 @@ fn a_tab_row_draws_its_process_tile_and_a_status_badge() {
     assert!(words.contains(&"prod".to_owned()), "{words:?}");
     assert!(words.contains(&"api".to_owned()), "{words:?}");
     assert!(!words.iter().any(|t| t.contains("Protected")), "{words:?}");
+}
+
+#[test]
+fn sidebar_tabs_reserve_the_mark_but_never_cut_the_name_for_state_words() {
+    use crate::app::appearance::Appearance;
+    let appearance = Appearance::default();
+    let colors = appearance.colors(false, false);
+    let tab = navigator::TabRow {
+        id: "t".into(),
+        workspace: "w".into(),
+        title: "Implement the refund endpoint with validation".into(),
+        active: true,
+        expanded: false,
+        pane_count: 1,
+        state_mark: None,
+        has_projection: false,
+        status: Some(Status::AwaitingInput),
+        persistent_disclosure: false,
+        directory: None,
+        process: None,
+        tile: None,
+        environment: None,
+        branch: None,
+        has_agent: true,
+    };
+    let mut scene = UiScene::default();
+    draw::draw_tab_row_with(
+        &mut scene,
+        [0.0, 0.0, 220.0, 46.0],
+        &tab,
+        None,
+        false,
+        [-1.0, -1.0],
+        colors,
+        &appearance,
+        true,
+    );
+    assert!(!scene.texts().iter().any(|t| t.text.contains("Needs you")));
+    let title = scene
+        .texts()
+        .into_iter()
+        .find(|t| t.text.starts_with("Implement"))
+        .unwrap();
+    assert!(!title.ellipsize_middle);
+    assert!(title.rect[2] > 90.0);
+    assert_eq!(
+        title.text,
+        crate::app::kit::fit_title(
+            &tab.title,
+            title.size,
+            crate::app::kit::Weight::Semibold,
+            title.rect[2],
+        )
+    );
+    assert!(title.text.ends_with('…'));
 }
 
 #[test]
@@ -418,6 +477,21 @@ pub(super) fn plain_tab(panes: usize, status: Option<Status>) -> navigator::TabR
 }
 
 #[test]
+fn an_unreported_agent_tab_has_no_mark_or_unknown_word_even_if_activity_was_capped() {
+    let state = PanelsState::new();
+    let mut tab = plain_tab(1, None);
+    tab.has_agent = true;
+    assert_eq!(state.tab_word(&tab), None);
+    assert_eq!(state.tab_spoken_word(&tab), None);
+    assert!(
+        drawn_tab(&tab, 210.0)
+            .texts()
+            .iter()
+            .all(|t| t.text != "Unknown")
+    );
+}
+
+#[test]
 fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
     for panes in [1, 3] {
         let scene = drawn_tab(&plain_tab(panes, None), 256.0);
@@ -436,26 +510,27 @@ fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
             .find(|s| (s.rect[2] - 18.0).abs() < 0.01 && (s.rect[3] - 18.0).abs() < 0.01)
             .expect("an 18 pt tile");
         assert_eq!(
-            tile.rect[0], 10.0,
-            "tiles start at 10 whatever the pane count"
+            tile.rect[0] + SidebarMetrics::default().padding,
+            16.0,
+            "tabs share the default sidebar icon edge whatever the pane count"
         );
     }
 }
 
 #[test]
-fn a_tab_row_shows_its_state_as_one_badge_and_never_a_tile_dot() {
-    // Shapes on the tile (the leading 34 pt): a state dot adds some.
+fn a_tab_row_shows_its_state_as_one_trailing_mark_and_never_a_tile_dot() {
+    // Shapes on the tile (the leading 34 pt): a corner mark would add some.
     let on_tile = |scene: &UiScene| scene.shapes().iter().filter(|s| s.rect[0] < 34.0).count();
     let words = |scene: &UiScene| scene.texts().iter().filter(|t| t.text == "Working").count();
     let wide = drawn_tab(&plain_tab(1, Some(Status::Working)), 256.0);
     let wide_plain = drawn_tab(&plain_tab(1, None), 256.0);
     let narrow = drawn_tab(&plain_tab(1, Some(Status::Working)), 210.0);
     let narrow_plain = drawn_tab(&plain_tab(1, None), 210.0);
-    assert_eq!(words(&wide), 1, "one badge word on a wide row");
-    assert_eq!(words(&narrow), 1, "one badge word on a narrow row");
+    assert_eq!(words(&wide), 0, "the state word belongs in the card");
+    assert_eq!(words(&narrow), 0, "the state word never cuts the name");
     assert!(
         wide.shapes().len() > wide_plain.shapes().len(),
-        "the status badge is drawn"
+        "the trailing status shape is drawn"
     );
     assert_eq!(
         on_tile(&wide),
@@ -681,239 +756,8 @@ fn a_failed_row_status_reaches_the_pane_tab_and_workspace_marks() {
     assert_eq!(pane_rows(&newer)[0].agent_status(), None);
 }
 
-// ------------------------------------------------------------------ the inbox
-
-fn inbox_rows() -> Vec<Value> {
-    vec![
-        json!({"agent":"done-one","state":"done","source":"claimed","state_secs":200,"workspace":"w1"}),
-        json!({"agent":"busy","state":"working","source":"observed","state_secs":12}),
-        json!({"type":"background","bg":0,"label":"cargo test","agent":"busy","secs":3}),
-        json!({"agent":"ask","state":"blocked","source":"observed","state_secs":4,
-            "workspace":"w1","reported_message":"edit x"}),
-        json!({"type":"request","request_id":"r1","kind":"Approval","headline":"Run it?",
-            "pane":"p1","aside":false,"age_secs":5}),
-        json!({"type":"notice","notice_id":1,"error":true,"headline":"Broke","age_secs":1}),
-        json!({"agent":"bad","state":"failed","source":"observed","state_secs":9,
-            "attention_key":"p2:failed","reported_message":"Build broke"}),
-        json!({"agent":"idle-one","state":"idle","source":"observed"}),
-    ]
-}
-
-#[test]
-fn the_inbox_groups_needs_you_then_working_failed_and_done() {
-    let names: std::collections::HashMap<String, String> =
-        [("w1".to_owned(), "api".to_owned())].into();
-    let entries = inbox_entries(&inbox_rows(), &names);
-    // The idle agent gets no row.
-    let sources: Vec<usize> = entries.iter().map(|e| e.source).collect();
-    assert_eq!(sources, [3, 4, 5, 1, 2, 6, 0]);
-    let groups: Vec<Group> = entries.iter().map(|e| e.group).collect();
-    assert_eq!(
-        groups,
-        [
-            Group::NeedsYou,
-            Group::NeedsYou,
-            Group::NeedsYou,
-            Group::Working,
-            Group::Working,
-            Group::Failed,
-            Group::Done
-        ]
-    );
-    assert_eq!(entries[0].title, "ask \u{b7} api");
-    // The design's captions: the bare message for a question, "Finished: ..." and "Failed: ...".
-    assert_eq!(entries[0].detail, "edit x");
-    assert_eq!(entries[0].evidence, "observed", "not part of the subtitle");
-    assert_eq!(entries[1].acts, [Act::Review, Act::Reject, Act::Show]);
-    assert_eq!(entries[2].acts, [Act::Clear]);
-    assert_eq!(entries[3].state, "working");
-    assert_eq!(entries[4].title, "cargo test", "background work is working");
-    assert_eq!(entries[5].state, "failed");
-    assert_eq!(entries[5].detail, "Failed: Build broke");
-    assert_eq!(entries[5].acts, [Act::Show, Act::Snooze, Act::Clear]);
-    assert!(
-        entries[6].acts.is_empty(),
-        "a finished agent is a link to its pane"
-    );
-    assert_eq!(entries[6].primary, Act::Show);
-}
-
-#[test]
-fn a_question_is_answered_not_approved() {
-    let rows = [
-        json!({"type":"request","request_id":"q","kind":"Question","headline":"Which?",
-        "aside":true,"age_secs":1}),
-    ];
-    let entries = inbox_entries(&rows, &Default::default());
-    assert_eq!(entries[0].acts, [Act::Answer]);
-    assert!(entries[0].detail.ends_with("(set aside)"));
-}
-
-#[test]
-fn inbox_rows_and_buttons_sit_inside_the_popover_and_nothing_overflows_the_window() {
-    let entries = inbox_entries(&inbox_rows(), &Default::default());
-    let layout = inbox_layout(1000.0, 900.0, &entries, 0);
-    let frame = layout.frame;
-    let headings: Vec<_> = layout
-        .heads
-        .iter()
-        .map(|(_, group, count)| (group.title(), *count))
-        .collect();
-    assert_eq!(
-        headings,
-        [("Needs you", 3), ("Working", 2), ("Failed", 1), ("Done", 1)]
-    );
-    assert_eq!(layout.rows.len(), entries.len());
-    assert_eq!(
-        (layout.first, layout.shown, layout.total),
-        (0, entries.len(), entries.len())
-    );
-    for row in &layout.rows {
-        let r = row.rect;
-        assert!(r[0] >= frame[0] && r[0] + r[2] <= frame[0] + frame[2]);
-        assert!(r[1] + r[3] <= frame[1] + frame[3]);
-        for (b, _) in &row.acts {
-            assert!(b[0] + b[2] <= r[0] + r[2] && b[1] + b[3] <= r[1] + r[3]);
-        }
-    }
-    // The request's three buttons do not overlap.
-    let request = layout.rows.iter().find(|r| r.entry == 1).unwrap();
-    assert!(request.acts[0].0[0] + request.acts[0].0[2] <= request.acts[1].0[0]);
-    // A short window shows whole entries and scrolls the rest; nothing says "not shown".
-    let short = inbox_layout(1000.0, 300.0, &entries, 0);
-    assert!(short.shown < entries.len() && short.frame[1] + short.frame[3] <= 300.0);
-    assert_eq!(short.total, entries.len());
-    // The empty inbox has a frame to say so in; a narrow window keeps it on screen.
-    assert!(inbox_layout(1000.0, 800.0, &[], 0).frame[3] > 0.0);
-    assert!(inbox_layout(200.0, 800.0, &entries, 0).frame[0] >= 0.0);
-    assert_eq!(age_text(1), "now");
-    assert_eq!(age_text(5), "5s ago");
-    assert_eq!(age_text(125), "2m ago");
-    const { assert!(BELL_MAX_ROWS >= 8) };
-}
-
-fn drawn_inbox(entries: &[InboxEntry], selected: usize, act: usize, first: usize) -> UiScene {
-    use crate::app::appearance::Appearance;
-    let mut scene = UiScene::default();
-    draw_inbox(
-        &mut scene,
-        (1180.0, 740.0),
-        &InboxView {
-            keyed: true,
-            entries,
-            selected,
-            act,
-            pointer: [-1.0, -1.0],
-            first,
-            leaving: None,
-        },
-        Appearance::default().colors(false, false),
-    );
-    scene
-}
-
-#[test]
-fn the_empty_inbox_says_all_caught_up_and_the_old_words_are_gone() {
-    let scene = drawn_inbox(&[], 0, 0, 0);
-    let words: Vec<&str> = scene.texts().iter().map(|t| t.text.as_str()).collect();
-    assert!(words.contains(&"You\u{2019}re all caught up"), "{words:?}");
-    assert!(!words.iter().any(|w| w.contains("Nothing needs you")));
-}
-
-#[test]
-fn error_notices_get_the_problem_tile_and_the_needs_you_head_hints_the_jump_key() {
-    let rows =
-        [json!({"type":"notice","notice_id":1,"error":true,"headline":"Broke","age_secs":1})];
-    let entries = inbox_entries(&rows, &Default::default());
-    assert_eq!(entries[0].tile, Tile::Problem);
-    assert_eq!(entries[0].title, "Problem");
-    let scene = drawn_inbox(&entries, 0, 0, 0);
-    let words: Vec<&str> = scene.texts().iter().map(|t| t.text.as_str()).collect();
-    assert!(
-        words
-            .iter()
-            .any(|w| w.ends_with(" jumps") && w.contains('J')),
-        "{words:?}"
-    );
-}
-
-#[test]
-fn a_primary_button_has_a_gradient_and_the_focused_one_the_accent_ring() {
-    use crate::app::appearance::Appearance;
-    let colors = Appearance::default().colors(false, false);
-    let entries = inbox_entries(&inbox_rows(), &Default::default());
-    let review = entries
-        .iter()
-        .position(|e| e.acts.first() == Some(&Act::Review))
-        .unwrap();
-    let scene = drawn_inbox(&entries, review, 0, 0);
-    assert!(
-        scene
-            .shapes()
-            .iter()
-            .any(|s| s.fill_end.is_some() && s.fill[3] == 255),
-        "Review is a Primary button"
-    );
-    assert!(
-        scene
-            .shapes()
-            .iter()
-            .any(|s| s.border == colors.accent && s.border_width == Some(2.0)),
-        "the focused button has the accent ring"
-    );
-    // Not a black outline.
-    assert!(
-        !scene
-            .shapes()
-            .iter()
-            .any(|s| s.border == colors.text && s.border_width.is_some_and(|w| w >= 1.5))
-    );
-}
-
-#[test]
-fn twenty_entries_scroll_by_whole_rows_with_no_more_not_shown_line() {
-    let rows: Vec<Value> = (0..20)
-        .map(|i| json!({"agent":format!("a{i}"),"state":"done","source":"observed","state_secs":5}))
-        .collect();
-    let entries = inbox_entries(&rows, &Default::default());
-    let top = inbox_layout(1180.0, 740.0, &entries, 0);
-    assert!(top.shown < 20 && top.shown > 3);
-    assert_eq!(top.total, 20);
-    let scene = drawn_inbox(&entries, 0, 0, 0);
-    assert!(!scene.texts().iter().any(|t| t.text.contains("not shown")));
-    // The thumb: a 3 pt wide shape at the list's right edge.
-    assert!(
-        scene
-            .shapes()
-            .iter()
-            .any(|s| s.rect[2] == 3.0 && s.rect[3] >= 24.0)
-    );
-    // The wheel moves whole entries, and the last position still fills the window.
-    let moved = inbox_wheel(740.0, &entries, 0, 3);
-    assert_eq!(moved, 3);
-    let end = inbox_wheel(740.0, &entries, 0, 100);
-    let bottom = inbox_layout(1180.0, 740.0, &entries, end);
-    assert_eq!(bottom.first + bottom.shown, 20, "the end is reachable");
-    // Keyboard selection stays in view.
-    let first = inbox_first(740.0, &entries, 15, 0);
-    let seen = inbox_layout(1180.0, 740.0, &entries, first);
-    assert!((seen.first..seen.first + seen.shown).contains(&15));
-    assert_eq!(inbox_first(740.0, &entries, 0, first), 0);
-}
-
-#[test]
-fn a_finished_turn_is_a_done_row_with_show_and_clear() {
-    let rows = [
-        json!({"type":"alert","alert_id":"n3","agent":"bot","pane":"p1",
-        "program":"claude","workspace":"w1","age_secs":30}),
-    ];
-    let names = [("w1".to_owned(), "api".to_owned())].into();
-    let entries = inbox_entries(&rows, &names);
-    assert_eq!(entries[0].group, Group::Done);
-    assert_eq!(entries[0].title, "bot \u{b7} api");
-    assert_eq!(entries[0].detail, "Finished its turn");
-    assert_eq!(entries[0].acts, [Act::Show, Act::Clear]);
-}
+#[path = "sidebar_inbox_tests.rs"]
+mod sidebar_inbox_tests;
 
 #[test]
 fn the_pane_header_the_tab_row_and_the_rail_card_agree_on_one_state() {

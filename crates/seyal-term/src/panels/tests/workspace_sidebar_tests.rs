@@ -120,6 +120,38 @@ fn workspace_headers_are_short_their_tabs_keep_full_rows_and_the_lens_is_on_the_
 }
 
 #[test]
+fn every_pair_of_core_reported_states_selects_the_higher_priority_tab_mark() {
+    let states = [
+        ("needs_you", "Needs you", 7, Status::AwaitingInput),
+        ("failed", "Failed", 6, Status::Failed),
+        ("on_hold", "On hold", 5, Status::OnHold),
+        ("working", "Working", 4, Status::Working),
+        ("waiting", "Waiting", 3, Status::Waiting),
+        ("done", "Done", 2, Status::Completed),
+        ("lost", "Lost", 1, Status::Lost),
+    ];
+    for &(a_id, a_word, a_rank, a_status) in &states {
+        for &(b_id, b_word, b_rank, b_status) in &states {
+            let panel = json!({"rows":[
+                {"workspace":"w","tab":"t","pane":"p1","agent":{
+                    "agent":"one","state":"idle","state_id":a_id,
+                    "state_word":a_word,"state_priority":a_rank}},
+                {"workspace":"w","tab":"t","pane":"p2","agent":{
+                    "agent":"two","state":"idle","state_id":b_id,
+                    "state_word":b_word,"state_priority":b_rank}}
+            ]});
+            let mut state = PanelsState::new();
+            state.replace_pane_rows(pane_rows(&panel));
+            assert_eq!(
+                state.tab_status("t"),
+                Some(if a_rank > b_rank { a_status } else { b_status }),
+                "{a_id} / {b_id}"
+            );
+        }
+    }
+}
+
+#[test]
 fn projected_agent_states_feed_headers_tabs_rail_and_quiet_workspace_dots() {
     let mut panel = json!({
         "rows": [

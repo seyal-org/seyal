@@ -18,33 +18,7 @@ const EMPTY_TITLE: &str = "No tabs in this workspace";
 const EMPTY_DETAIL: &str = "Open a terminal to start working here.";
 const EMPTY_BUTTON: &str = "New Tab";
 
-#[path = "compose_reveal.rs"]
-mod compose_reveal;
-
 impl App {
-    pub(super) fn active_transition(&self) -> bool {
-        let pane = self
-            .transition
-            .as_ref()
-            .is_some_and(|(t, _)| t.elapsed() < self.pane_duration());
-        let popover = self
-            .popover_transition
-            .as_ref()
-            .is_some_and(|(t, opening)| t.elapsed() < self.popover_span(*opening));
-        let strip = self
-            .strip
-            .as_ref()
-            .is_some_and(|s| self.motion_allowed() && s.opened.elapsed() < motion::DROP);
-        pane || popover
-            || strip
-            || self.small_motion(Instant::now())
-            || self.toast_fading(Instant::now())
-            || self.focus_ring_moving(Instant::now())
-            || self.sidebar_lens_moving(Instant::now())
-            || self.tab_strip.moving(Instant::now())
-            || self.ws_sliding(Instant::now())
-            || self.settings_animating()
-    }
     /// The terminal area while the active workspace has no tabs, where its empty state stands.
     pub(super) fn empty_workspace_rect(&self) -> Option<Rect> {
         (self.views.is_empty() && !self.workspace.is_empty()).then(|| self.geometry().workspace)
@@ -347,7 +321,14 @@ impl App {
             let snap = ScreenSnap { screen, generation };
             gs.push((view.session.clone(), snap.generation));
             let pane = geometry.view(view);
-            if view.pane == self.focused && self.views.len() > 1 {
+            if view.pane == self.focused
+                && (self.views.len() > 1
+                    || self
+                        .panels
+                        .pane_metadata(&view.pane)
+                        .is_some_and(|row| row.agent.is_some())
+                    || self.agent_status.contains_key(&view.pane))
+            {
                 focused_card = Some(pane.card);
             }
             if view.floating {
@@ -648,7 +629,7 @@ impl App {
             let [r, g, b, _] = colors.accent;
             chrome::shape(
                 &mut chrome,
-                [0.0, 0.0, geometry.viewport[2], super::scene::TITLE_HEIGHT],
+                chrome::window_drag_strip(self, geometry),
                 0.0,
                 [r, g, b, 40],
                 colors.accent,
@@ -803,7 +784,7 @@ impl App {
         }
         if let Some(ring) = focus_ring {
             let surfaces = [
-                Some([0.0, 0.0, logical_width, super::scene::TITLE_HEIGHT]),
+                Some(chrome::toolbar_surface(self, geometry)),
                 Some(geometry.status_line()),
                 left,
                 right,
@@ -1115,6 +1096,14 @@ impl App {
         }
         if let Some(panel) = self.cx_or_recovery_accessible() {
             panel_nodes.push(panel);
+        }
+        let window_controls = chrome::window_control_rows(self);
+        if !window_controls.is_empty() {
+            panel_nodes.push(panels::AccessiblePanel {
+                id: chrome::A11Y_WINDOW_CONTROLS,
+                label: "Window controls".into(),
+                rows: window_controls,
+            });
         }
         if geometry
             .left_panel

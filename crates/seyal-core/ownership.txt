@@ -68,12 +68,12 @@ pane_new.rs workspace
 pane_spawn.rs workspace
 # kube: Kubernetes contexts and the panes opened on one (it places panes, so it sits with them)
 kube workspace
+agents/panel_tasks.rs agents
 panel_api.rs workspace
 panel_api workspace
 keyactions.rs workspace
 keyactions/broadcast.rs workspace
 # Term file owners (Core's architecture checks apply to the entries without comments).
-# crates/seyal-term/src/app/compose_reveal.rs desktop composition
 # crates/seyal-term/src/app/window_report.rs desktop event loop
 # crates/seyal-term/src/app/whats_new.rs desktop notices
 # crates/seyal-term/src/app/settings_sheet/page_items.rs desktop settings
@@ -117,6 +117,10 @@ agents_api.rs agents
 agents_api agents
 agents agents
 workflows agents
+agents/start.rs agents
+agents/task/completion.rs agents
+agents/titles.rs agents
+agents/task_state/wait_titles.rs agents
 usage agents
 activity.rs agents
 agent_path.rs agents
@@ -247,3 +251,19 @@ debt session/tests.rs persistence
 frozen-dirs
 
 # Kernel files that import an adapter (the kernel routes to domains, never to adapters): none.
+
+# Term window chrome and sidebar modules (recorded here for review; the Core checker only scans Core).
+# seyal-term/src/app/mouse/wheel.rs terminal
+# seyal-term/src/chrome/footer.rs terminal
+# seyal-term/src/chrome/frame.rs terminal
+# seyal-term/src/chrome/status.rs terminal
+# seyal-term/src/panel_ctl/agent_keys.rs terminal
+# seyal-term/src/panel_ctl/sidebar_size.rs terminal
+# seyal-term/src/panels/pane_rows.rs terminal
+# seyal-term/src/panels/right/activity_draw.rs terminal
+# seyal-term/src/panels/tests/sidebar_inbox_tests.rs terminal
+# seyal-term/src/app/ui_tests/window_chrome.rs terminal
+# seyal-term/src/app/mouse_tests/window_chrome.rs terminal
+# seyal-term/src/app/panel_tests/bell_legacy.rs terminal
+# seyal-term/src/panels/owned_tasks.rs terminal
+# seyal-term/src/panel_ctl/inbox_attention.rs terminal

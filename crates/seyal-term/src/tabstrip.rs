@@ -57,7 +57,27 @@ pub(crate) fn tab_title(tab: &Value, index: usize) -> String {
 /// The title with the focused pane's folder known. A tab nobody renamed (Core leaves out
 /// `name_is_custom` then) shows that folder's name; a renamed tab keeps its name; with no
 /// folder known the automatic name is `Terminal N`.
+#[cfg(test)]
 pub(crate) fn tab_title_in(tab: &Value, index: usize, directory: Option<&str>) -> String {
+    title_with_pane(tab, index, directory, None)
+}
+
+pub(super) fn title_with_pane(
+    tab: &Value,
+    index: usize,
+    directory: Option<&str>,
+    lead: Option<&super::panels::PaneRow>,
+) -> String {
+    if tab["name_is_custom"] != true
+        && let Some(row) = lead
+    {
+        if let Some(title) = &row.agent_title {
+            return crate::app::text_safe::clean(title);
+        }
+        if let Some(title) = tab_destination(row) {
+            return crate::app::text_safe::clean(&title);
+        }
+    }
     let named = tab["name"]
         .as_str()
         .filter(|name| tab["name_is_custom"] == true || !is_generic(name));
@@ -68,6 +88,31 @@ pub(crate) fn tab_title_in(tab: &Value, index: usize, directory: Option<&str>) -
         (None, Some(name)) => crate::app::text_safe::clean(name),
         (None, None) => format!("Terminal {}", index + 1),
     }
+}
+
+/// Use reported locations. A restored shell's historical route is not its current destination.
+fn tab_destination(row: &super::panels::PaneRow) -> Option<String> {
+    if let Some(context) = &row.kube {
+        return Some(context.as_ref().map_or_else(
+            || super::connections::UNKNOWN_LOCATION.into(),
+            |place| place.context.clone(),
+        ));
+    }
+    if let Some(host) = &row.host {
+        return Some(
+            row.saved_host
+                .as_ref()
+                .map_or(host, |saved| &saved.label)
+                .clone(),
+        );
+    }
+    if row.endpoint_unknown {
+        return Some(super::connections::UNKNOWN_LOCATION.into());
+    }
+    row.identity
+        .typed
+        .as_deref()
+        .map(|hint| format!("{hint} (likely)"))
 }
 
 /// Fit capsule widths in `room`, including gaps. With spare room, grow the narrowest capsules
@@ -389,5 +434,37 @@ mod tests {
         // An explicit rename always wins.
         let renamed = json!({"name":"build","name_is_custom":true});
         assert_eq!(tab_title_in(&renamed, 0, naming_dir(project, cwd)), "build");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn p10_automatic_tabs_use_agent_and_route_metadata_without_overriding_a_name() {
+    use serde_json::json;
+    let rows = super::panels::pane_rows(&json!({"rows":[
+        {"pane":"a", "agent_title":"Add refund endpoint", "cwd":"/work/api"},
+        {"pane":"b", "kube":{"context":"staging","namespace":"web"}, "cwd":"/"},
+        {"pane":"c", "host":"ops@orders.example", "cwd":"/"},
+        {"pane":"d", "saved_host":{"id":"prod","label":"Old host"}, "cwd":"/work/api"},
+        {"pane":"e", "endpoint":"unknown", "identity":{"typed":{"destination":"reported-host"}}}
+    ]}));
+    assert_eq!(rows.len(), 5);
+    let auto = json!({});
+    let custom = json!({"name":"My tab","name_is_custom":true});
+    for (row, expected) in rows.iter().zip([
+        "Add refund endpoint",
+        "staging",
+        "ops@orders.example",
+        "api",
+        "Location unknown",
+    ]) {
+        assert_eq!(
+            title_with_pane(&auto, 0, Some("/work/api"), Some(row)),
+            expected
+        );
+        assert_eq!(
+            title_with_pane(&custom, 0, Some("/work/api"), Some(row)),
+            "My tab"
+        );
     }
 }

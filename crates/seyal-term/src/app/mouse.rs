@@ -61,7 +61,18 @@ impl App {
             self.workspace_menu_hover();
         }
         let geometry = self.geometry();
-        let over_toolbar = |point: Point| point[1] < TITLE_HEIGHT;
+        let drag_strip = chrome::window_drag_strip(self, geometry);
+        let over_toolbar = |point: Point| {
+            contains(drag_strip, point)
+                || geometry.left_panel.is_some_and(|left| {
+                    !self.panels.tabs_titlebar
+                        && !self.panels.rail_shown()
+                        && point[0] >= left[0]
+                        && point[0] < left[0] + left[2]
+                        && point[1] >= 0.0
+                        && point[1] < left[1]
+                })
+        };
         let toolbar_changed = if over_toolbar(old) || over_toolbar(new) {
             let toolbar = Toolbar::new(self, geometry.viewport[2]);
             toolbar.hit(old) != toolbar.hit(new)
@@ -145,6 +156,7 @@ impl App {
         self.sync();
     }
     pub(super) fn activate_toolbar_at_pointer(&mut self) -> bool {
+        self.panels.agent_keyboard = None;
         if self.overlay == Overlay::Bell {
             let width = self.geometry().viewport[2];
             let on_toolbar = Toolbar::new(self, width)
@@ -468,7 +480,7 @@ impl App {
             window.set_cursor(winit::window::CursorIcon::Grabbing);
         }
         let geometry = self.geometry();
-        self.drop_preview = if point[1] < TITLE_HEIGHT {
+        self.drop_preview = if contains(chrome::window_drag_strip(self, geometry), point) {
             match Toolbar::new(self, geometry.viewport[2]).hit(point) {
                 Some(Tool::Tab(tab)) => Some((tab.clone(), "tab".into())),
                 // The empty part of the title bar and the new-tab button.
@@ -711,7 +723,9 @@ impl App {
         if self.composer_press() {
             return;
         }
-        if self.cx_press() {
+        let covered_pane = matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
+            && self.pane_at(self.logical_pointer()).is_some();
+        if self.cx_press() || covered_pane {
             return;
         }
         if self.toast_click() || self.strip_click() || self.restore_notice_click() {
@@ -774,7 +788,7 @@ impl App {
             return;
         }
         let point = self.logical_pointer();
-        if point[1] < TITLE_HEIGHT {
+        if contains(chrome::window_drag_strip(self, self.geometry()), point) {
             if let Some(window) = &self.window {
                 let _ = window.drag_window();
             }
@@ -975,58 +989,9 @@ impl App {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub(super) enum WheelDestination {
-    Terminal(String),
-    Sidebar,
-    RightPanel,
-}
-
-#[derive(Default)]
-pub(super) struct WheelRemainder {
-    destination: Option<(WheelDestination, ModifiersState)>,
-    lines: f64,
-}
-
-impl WheelRemainder {
-    pub(super) fn accumulate(
-        &mut self,
-        destination: &WheelDestination,
-        modifiers: ModifiersState,
-        delta: MouseScrollDelta,
-        phase: TouchPhase,
-        cell_height: f32,
-    ) -> i32 {
-        // A new gesture starts from a whole row, so a leftover part of the last one never turns
-        // into a surprise row.
-        if phase == TouchPhase::Started {
-            self.lines = 0.0;
-        }
-        if !self
-            .destination
-            .as_ref()
-            .is_some_and(|(last, mods)| last == destination && *mods == modifiers)
-        {
-            self.destination = Some((destination.clone(), modifiers));
-            self.lines = 0.0;
-        }
-        // Winit supplies the system's scroll direction and momentum. Convert from content
-        // movement to the viewport direction, and keep the part smaller than one row.
-        let delta = match delta {
-            MouseScrollDelta::LineDelta(_, y) => f64::from(y),
-            MouseScrollDelta::PixelDelta(p) => p.y / f64::from(cell_height),
-        };
-        if !delta.is_finite() {
-            return 0;
-        }
-        let lines = self.lines - delta;
-        self.lines = lines.fract();
-        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-            self.lines = 0.0;
-        }
-        lines.trunc() as i32
-    }
-}
+#[path = "mouse/wheel.rs"]
+mod wheel;
+pub(super) use wheel::{WheelDestination, WheelRemainder};
 
 impl App {
     /// A wheel delta as logical points of content movement toward the end of the content. A

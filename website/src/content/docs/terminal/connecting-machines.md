@@ -14,7 +14,7 @@ Seyal has two surfaces for your hosts.
 | Surface | Open it with | Use it to |
 |---|---|---|
 | **Quick Connect**, a card over the window | **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) | Find a host, or type an address, and connect |
-| **Connections**, a view over the panes | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the host chip at the foot of the sidebar, or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order |
+| **Connections**, a view over the panes | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the sidebar’s **Connections** row (**not in release 1.0.0**, where it shows the host name), or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order |
 
 In the palette, **Connections** opens Quick Connect and **Manage Connections** opens the view. Add, edit or remove a host using its menu and fields. The CLI and agents can still run those actions. Opening, searching and browsing either surface makes no remote connection.
 

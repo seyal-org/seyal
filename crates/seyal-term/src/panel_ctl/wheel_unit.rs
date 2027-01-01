@@ -47,17 +47,17 @@ impl App {
 
     /// The wheel over the inbox: it moves by whole entries. True when the inbox took it.
     pub(in crate::app) fn bell_wheel(&mut self, rows: isize) -> bool {
-        let [_, _, width, height] = self.geometry().viewport;
+        let bounds = self.inbox_bounds();
         let entries = self.inbox_entries();
-        let layout = crate::app::panels::inbox_layout(width, height, &entries, self.inbox_first);
+        let layout = crate::app::panels::inbox_layout(bounds, &entries, self.inbox_first);
         if !crate::app::scene::contains(layout.frame, self.logical_pointer()) {
             return false;
         }
-        let first = crate::app::panels::inbox_wheel(height, &entries, self.inbox_first, rows);
+        let first = crate::app::panels::inbox_wheel(bounds, &entries, self.inbox_first, rows);
         self.inbox_first = first;
         // Enter acts on the selected entry: it stays one of those that show.
         let shows =
-            |at: usize| crate::app::panels::inbox_first(height, &entries, at, first) == first;
+            |at: usize| crate::app::panels::inbox_first(bounds, &entries, at, first) == first;
         let mut lit = self.selected.max(first);
         while lit > first && !shows(lit) {
             lit -= 1;

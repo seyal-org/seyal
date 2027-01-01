@@ -2,6 +2,9 @@ use serde_json::{Value, json};
 
 use crate::{runtime::Runtime, sync::LockExt};
 
+#[path = "wait_titles.rs"]
+mod wait_titles;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct State {
     pub id: &'static str,
@@ -265,6 +268,11 @@ impl Runtime {
         }
         let projected = self.agent_state_word(view, task);
         add_fields(view, projected);
+        if projected == Some(WAITING)
+            && let Some(word) = self.agent_wait_title(view)
+        {
+            view["state_word"] = json!(word);
+        }
     }
 
     pub(crate) fn publish_await_state(&self, session: &str) {

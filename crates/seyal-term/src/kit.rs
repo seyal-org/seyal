@@ -61,6 +61,10 @@ pub(super) fn fit_end(text: &str, size: f32, weight: Weight, width: f32) -> Stri
     chars[..lo].iter().chain(&['\u{2026}']).collect()
 }
 
+#[path = "kit/row.rs"]
+mod row;
+pub(super) use row::{fit_middle, fit_title, state_row, tab_mark_room, trailing_tab_mark};
+
 /// The width of regular-weight `text` at `size`; see [`text_width_w`].
 pub(super) fn text_width(text: &str, size: f32) -> f32 {
     text_width_w(text, size, Weight::Regular)
@@ -516,9 +520,8 @@ pub(super) fn menu_row(
     ink
 }
 
-/// A status chip right-aligned in `rect` (what [`chrome::status_pill`] draws); on the accent lens
-/// a white veil with white text, so the status colour never fights the lens. Returns the width
-/// used, 0 when it does not fit.
+/// A menu's trailing state mark. The word is available in the adjacent card and pane, not in a
+/// narrow list. Returns the reserved width, zero when it cannot fit.
 pub(super) fn status_chip(
     scene: &mut UiScene,
     rect: UiRect,
@@ -526,35 +529,23 @@ pub(super) fn status_chip(
     on_lens: bool,
     colors: ChromeColors,
 ) -> f32 {
-    if !on_lens {
-        return chrome::status_pill(scene, rect, status, colors);
-    }
-    let width = chrome::status_pill_width(status);
-    if width > rect[2] {
+    let mark = lifecycle_mark(status);
+    let ended = matches!(status, Status::Exited | Status::Succeeded);
+    let width = MarkSize::Menu.points();
+    if width > rect[2] || (mark.is_none() && !ended) {
         return 0.0;
     }
-    let chip = [
-        rect[0] + rect[2] - width,
-        rect[1] + (rect[3] - 18.0) * 0.5,
-        width,
-        18.0,
-    ];
-    fill_shape(scene, chip, 9.0, tokens::ON_ACCENT_CAP);
-    fill_shape(
-        scene,
-        [chip[0] + 7.0, chip[1] + 6.0, 6.0, 6.0],
-        3.0,
-        tokens::ON_LENS,
-    );
-    label(
-        scene,
-        [chip[0] + 17.0, chip[1], width - 20.0, 18.0],
-        &status.label(),
-        10.5,
-        tokens::ON_LENS,
-        Weight::Semibold,
-        Align::Left,
-    );
+    let [x, y] = [rect[0] + rect[2] - width * 0.5, rect[1] + rect[3] * 0.5];
+    let ink = if on_lens {
+        tokens::ON_LENS
+    } else {
+        colors.status_color(mark.unwrap_or(status))
+    };
+    if let Some(mark) = mark {
+        state_mark_ink(scene, [x, y], mark, MarkSize::Menu, ink);
+    } else {
+        fill_shape(scene, [x - 3.0, y - 3.0, 6.0, 6.0], 3.0, ink);
+    }
     width
 }
 
@@ -626,6 +617,10 @@ pub(super) fn filter_field(
 // ---------------------------------------------------------------------------------------------
 // K3 glyph tile
 // ---------------------------------------------------------------------------------------------
+
+#[path = "kit/state.rs"]
+mod state;
+pub(super) use state::*;
 
 /// A tile of any kind (see [`TileKind`]): gradient, gloss, drop shadow and glyph. `status` adds
 /// the corner dot ringed in `surface`, the fill of whatever the tile sits on.
@@ -1042,13 +1037,11 @@ pub(super) fn row_focus_ring(scene: &mut UiScene, rect: UiRect, colors: ChromeCo
 // K6 segmented control
 // ---------------------------------------------------------------------------------------------
 
-/// The tray metrics: the standard control, or the sidebar's larger one.
+/// The tray metrics of the standard control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SegSize {
     /// Padding 2, tray radius 9, item radius 7.
     Standard,
-    /// Padding 3, tray radius 11, item radius 8, gap 2.
-    Sidebar,
 }
 
 /// Draws the tray in `rect` with one item per label and the selected one raised. Returns the item
@@ -1117,7 +1110,6 @@ fn draw_segments<'a>(
 ) -> Vec<UiRect> {
     let (pad, tray_radius, radius, gap) = match size {
         SegSize::Standard => (2.0, 9.0, 7.0, 0.0),
-        SegSize::Sidebar => (3.0, 11.0, 8.0, 2.0),
     };
     fill_shape(scene, rect, tray_radius, tokens::tray(colors.dark));
     let inner = [
@@ -1347,94 +1339,9 @@ pub(super) fn scroll_affordance(
 // K9 empty state
 // ---------------------------------------------------------------------------------------------
 
-/// The empty state's neutral tile size.
-pub(super) const EMPTY_TILE: f32 = super::icon_metrics::TILE_PROMINENT;
-
-/// The wrapped detail lines of an empty state and the y of its tile, centred in `rect`.
-fn empty_metrics(rect: UiRect, detail: &str, has_action: bool) -> (Vec<String>, f32) {
-    let [_, y, w, h] = rect;
-    let lines: Vec<String> = if detail.is_empty() {
-        Vec::new()
-    } else {
-        wrap_lines(detail, (w - 32.0).max(40.0), 12.0, 2)
-    };
-    let button_h = if has_action {
-        BUTTON_HEIGHT + 12.0
-    } else {
-        0.0
-    };
-    let content = EMPTY_TILE + 10.0 + 18.0 + lines.len() as f32 * 16.0 + button_h;
-    (lines, y + ((h - content) * 0.5).max(0.0))
-}
-
-/// Where [`empty_state`] puts its button, for a caller that hit-tests it.
-pub(super) fn empty_state_button(rect: UiRect, detail: &str, label: &str) -> UiRect {
-    let (lines, top) = empty_metrics(rect, detail, true);
-    let bw = button_width(label, None, false);
-    let at = top + EMPTY_TILE + 10.0 + 18.0 + lines.len() as f32 * 16.0;
-    [rect[0] + (rect[2] - bw) * 0.5, at + 12.0, bw, BUTTON_HEIGHT]
-}
-
-/// Draws a centred empty state in `rect`: a 26 pt tile, a 13 pt semibold title, up to two lines of
-/// 12 pt detail and an optional Secondary button. Returns the button's rect when there is one.
-pub(super) fn empty_state(
-    scene: &mut UiScene,
-    rect: UiRect,
-    tile: TileKind<'_>,
-    title: &str,
-    detail: &str,
-    action: Option<(&str, ButtonKind)>,
-    colors: ChromeColors,
-) -> Option<UiRect> {
-    let [x, _, w, _] = rect;
-    let (lines, mut top) = empty_metrics(rect, detail, action.is_some());
-    glyph_tile(
-        scene,
-        [x + (w - EMPTY_TILE) * 0.5, top],
-        EMPTY_TILE,
-        tile,
-        None,
-        surface_fill(colors),
-        colors,
-    );
-    top += EMPTY_TILE + 10.0;
-    label(
-        scene,
-        [x, top, w, 18.0],
-        title,
-        13.0,
-        colors.text,
-        Weight::Semibold,
-        Align::Center,
-    );
-    top += 18.0;
-    for line in &lines {
-        label(
-            scene,
-            [x + 16.0, top, w - 32.0, 16.0],
-            line,
-            12.0,
-            tokens::text_secondary(colors.dark),
-            Weight::Regular,
-            Align::Center,
-        );
-        top += 16.0;
-    }
-    action.map(|(text, kind)| {
-        let bw = button_width(text, None, false);
-        let button = [x + (w - bw) * 0.5, top + 12.0, bw, BUTTON_HEIGHT];
-        pill_button(
-            scene,
-            button,
-            text,
-            kind,
-            ButtonState::default(),
-            None,
-            colors,
-        );
-        button
-    })
-}
+#[path = "kit/empty.rs"]
+mod empty;
+pub(super) use empty::*;
 
 // ---------------------------------------------------------------------------------------------
 // K10 toast

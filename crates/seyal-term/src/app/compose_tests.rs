@@ -1044,3 +1044,31 @@ fn the_halo_is_redrawn_only_on_the_painted_surfaces_it_reaches() {
         ]
     );
 }
+
+#[test]
+fn p10c_the_focused_pane_keeps_its_outline_in_a_single_agent_tab() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (760, 520);
+    app.reduced_motion = true;
+    let start = app.call(
+        "agent.start",
+        json!({
+            "name":"single","kind":"shell","placement":"tab",
+            "argv":["/bin/sh","-c","printf ready; sleep 30"]
+        }),
+    );
+    let pane = start["pane"].as_str().unwrap();
+    app.refresh_layout();
+    app.refresh_agent_status();
+    framed(&mut app);
+    assert_eq!(app.views.len(), 1);
+    assert_eq!(app.focused, pane);
+    assert_eq!(
+        app.focus_ring
+            .as_ref()
+            .expect("the agent has an outline")
+            .1
+            .target(),
+        card_of(&app, pane)
+    );
+}

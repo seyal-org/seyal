@@ -25,32 +25,21 @@ fn bell_row_identity(row: &Value) -> Option<String> {
 use super::*;
 
 impl App {
-    /// What needs a person: agents waiting, requests nobody has answered, problems not cleared.
-    /// The badge on the bell and the inbox's Needs-you group count the same things.
-    pub(in crate::app) fn attention_count(&self) -> usize {
-        let unwoken_mail = self
-            .agents
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|agent| {
-                agent["state"] != "blocked"
-                    && agent["session"].as_str().is_some_and(|s| !s.is_empty())
-                    && agent["run_id"].as_str().is_some_and(|s| !s.is_empty())
-                    && agent["pane"].as_str().is_some_and(|s| !s.is_empty())
-                    && crate::app::panels::mail_summary(&agent["mail"])
-                        .is_some_and(|mail| mail.unwoken > 0)
-            })
-            .count();
-        crate::app::panels::needs_you_count(
-            self.agent_status
-                .values()
-                .filter(|(_, state, _)| state == "blocked")
-                .count()
-                .saturating_add(unwoken_mail),
-            self.pending_total.max(self.pending_requests.len()),
-            self.notices.open_errors(),
-        )
+    pub(in crate::app) fn inbox_bounds(&self) -> panels::InboxBounds {
+        let [_, _, width, height] = self.geometry().viewport;
+        let bell = chrome::Toolbar::new(self, width)
+            .control_rect(&chrome::Tool::Attention)
+            .unwrap_or([
+                width - 8.0,
+                0.0,
+                0.0,
+                super::super::scene::TITLE_HEIGHT - 12.0,
+            ]);
+        panels::InboxBounds {
+            width,
+            height,
+            bell,
+        }
     }
 
     /// Opens the inbox, or closes it when it is open.
@@ -153,12 +142,23 @@ impl App {
                     && item["pane"].as_str().is_some_and(|s| !s.is_empty())
             });
             row["mail"] = matched.map_or(Value::Null, |agent| agent["mail"].clone());
+            if let Some(agent) = matched {
+                if row["state"] != agent["state"] {
+                    row["attention_key"] = Value::Null;
+                    row["state"] = agent["state"].clone();
+                }
+                row["wait"] = agent["wait"].clone();
+                row["reported_message"] = agent["reported_message"].clone();
+            } else if row["state"] == "blocked" && row["session"].is_string() {
+                row["state"] = Value::Null;
+            }
         }
         self.panels.bell.retain(|row| row["type"] != "mail");
         for agent in items {
-            let Some(mail) = crate::app::panels::mail_summary(&agent["mail"]) else {
+            let mail = panels::mail_summary(&agent["mail"]);
+            if mail.is_none() && agent["state"] != "blocked" {
                 continue;
-            };
+            }
             let Some(name) = agent["agent"].as_str() else {
                 continue;
             };
@@ -179,11 +179,15 @@ impl App {
             if has_exact_lifecycle_row {
                 continue;
             }
+            if agent["state"] == "blocked" {
+                self.panels.bell.push(agent.clone());
+                continue;
+            }
             self.panels.bell.push(json!({
                 "type":"mail", "agent":name, "pane":pane, "session":session, "run_id":run_id,
                 "kind":agent["kind"], "workspace":agent["workspace"],
                 "mail":agent["mail"], "source":"mail",
-                "state":if mail.unwoken > 0 { "blocked" } else { "working" }
+                "state":if mail.is_some_and(|m| m.unwoken > 0) { "blocked" } else { "working" }
             }));
         }
         let entries = self.inbox_entries();
@@ -206,6 +210,7 @@ impl App {
     pub(in crate::app) fn inbox_entries(&self) -> Vec<crate::app::panels::InboxEntry> {
         let mut entries =
             crate::app::panels::inbox_entries(&self.panels.bell, &self.panels.workspace_names);
+        self.panels.keep_attention_entries(&mut entries);
         // An agent's tile is the one its sidebar row shows (its pane's tile token), not a generic
         // run glyph from the kind of agent.
         for entry in &mut entries {
@@ -234,8 +239,7 @@ impl App {
         };
         if matches!(act, Act::Clear | Act::Snooze) && self.motion_allowed() {
             // The row slides out while the list closes up (the design's 200 ms exit).
-            let g = self.geometry().viewport;
-            let layout = crate::app::panels::inbox_layout(g[2], g[3], &entries, self.inbox_first);
+            let layout = panels::inbox_layout(self.inbox_bounds(), &entries, self.inbox_first);
             if let Some(laid) = layout.rows.iter().find(|r| r.entry == index) {
                 self.inbox_leaving = Some((entry.clone(), laid.rect, Instant::now()));
             }
@@ -365,9 +369,8 @@ impl App {
     /// A press while the inbox is open. True when it was used.
     pub(in crate::app) fn bell_click(&mut self, toolbar_hit: bool) -> bool {
         let point = self.logical_pointer();
-        let [_, _, width, height] = self.geometry().viewport;
         let entries = self.inbox_entries();
-        let layout = crate::app::panels::inbox_layout(width, height, &entries, self.inbox_first);
+        let layout = panels::inbox_layout(self.inbox_bounds(), &entries, self.inbox_first);
         for row in &layout.rows {
             if let Some((_, act)) = row.acts.iter().find(|(r, _)| contains(*r, point)) {
                 self.selected = row.entry;
@@ -394,9 +397,18 @@ impl App {
     /// Keys in the inbox: Up and Down walk the entries, Left and Right (or Tab) the buttons of
     /// the one selected, Enter presses the focused button, Escape closes.
     pub(in crate::app) fn bell_key(&mut self, key: &WinitKey) {
+        use super::super::{commands, keys};
+        if commands::base_key(key).is_some_and(|base| {
+            keys::command(keys::window::MAC, commands::mods_of(self.modifiers), base)
+                == Some(keys::Command::JumpToAttention)
+        }) {
+            self.run_command(keys::Command::JumpToAttention);
+            self.sync();
+            return;
+        }
         let entries = self.inbox_entries();
         let count = entries.len();
-        let height = self.geometry().viewport[3];
+        let bounds = self.inbox_bounds();
         let buttons = entries.get(self.selected).map_or(0, |e| e.acts.len());
         self.menu_lens = true;
         match key {
@@ -441,7 +453,7 @@ impl App {
         }
         // The selected entry stays in view.
         self.inbox_first =
-            crate::app::panels::inbox_first(height, &entries, self.selected, self.inbox_first);
+            crate::app::panels::inbox_first(bounds, &entries, self.selected, self.inbox_first);
         self.force_dirty = true;
         self.sync();
     }

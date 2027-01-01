@@ -639,11 +639,15 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
 
 fn mover() -> AgentNode {
     AgentNode {
+        session: None,
+        run_id: None,
+        owned_tasks: None,
         name: "fix-login".into(),
         title: "Fix the login test".into(),
         named: true,
         kind: None,
         depth: 0,
+        state_secs: None,
         message: None,
         dot: Dot::Working,
         has_projection: false,

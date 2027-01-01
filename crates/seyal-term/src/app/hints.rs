@@ -7,7 +7,7 @@
 
 use super::chrome::{Tool, Toolbar};
 use super::keys::Command;
-use super::scene::{TITLE_HEIGHT, contains};
+use super::scene::contains;
 use super::*;
 use winit::keyboard::ModifiersState;
 
@@ -163,7 +163,14 @@ fn tool_tip(app: &App, tool: &Tool) -> Option<(&'static str, Option<String>)> {
                 with("hide", Command::ToggleSidebar),
             ]),
         ),
-        Tool::Attention => ("Notifications", chord(Command::ToggleInbox)),
+        Tool::Jump => (
+            "Search",
+            Some(kit::format_chord(
+                &keys::window::palette_shortcut(kit::MAC),
+                kit::MAC,
+            )),
+        ),
+        Tool::Attention => ("Bell", chord(Command::ToggleInbox)),
         Tool::Panel => (
             "Right panel",
             join(vec![
@@ -359,12 +366,11 @@ impl App {
         }
         let point = self.logical_pointer();
         let geometry = self.geometry();
-        if point[1] < TITLE_HEIGHT {
-            return match Toolbar::new(self, geometry.viewport[2]).hit(point) {
-                Some(Tool::Tab(id)) => (None, Some(id.clone())),
-                Some(tool) if tool_tip(self, tool).is_some() => {
-                    (Some(Tip::Control(tool.clone())), None)
-                }
+        let toolbar = Toolbar::new(self, geometry.viewport[2]);
+        if let Some(tool) = toolbar.hit(point) {
+            return match tool {
+                Tool::Tab(id) => (None, Some(id.clone())),
+                tool if tool_tip(self, tool).is_some() => (Some(Tip::Control(tool.clone())), None),
                 _ => (None, None),
             };
         }
@@ -409,7 +415,12 @@ impl App {
     pub(super) fn hints_pointer_moved(&mut self) {
         let (tool, tab) = self.dwell_targets();
         let now = Instant::now();
+        let next_agent = matches!(tool, Some(Tip::Agent(_)))
+            && matches!(self.hints.tip.shown(), Some(Tip::Agent(_)));
         let mut gone = self.hints.tip.set(tool, now);
+        if next_agent {
+            gone |= self.hints.tip.tick(Duration::ZERO, now);
+        }
         gone |= self.hints.card.set(tab, now);
         if gone {
             self.force_dirty = true;
@@ -559,6 +570,21 @@ impl App {
                 kit::hint_badge(scene, center, &chord, geometry.viewport);
             }
         }
+        if self.panels.focus == Some(panels::PanelFocus::Sidebar)
+            && self.panels.keyboard_focus
+            && let Some(agent) = &self.panels.agent_keyboard
+            && self
+                .draw_tip(
+                    scene,
+                    toolbar,
+                    geometry,
+                    &Tip::Agent(agent.name.clone()),
+                    colors,
+                )
+                .is_some()
+        {
+            return;
+        }
         let start = scene.len();
         if let Some(tip) = self.hints.tip.shown()
             && let Some(at) = self.draw_tip(scene, toolbar, geometry, tip, colors)
@@ -618,7 +644,25 @@ impl App {
             }
             Tip::Agent(name) => {
                 let layout = self.panels.sidebar_view(geometry.left_panel?);
-                let (row, index) = agent_row_at(&layout.agents, self.logical_pointer())?;
+                let keyed = self.panels.focus == Some(panels::PanelFocus::Sidebar)
+                    && self.panels.keyboard_focus
+                    && self
+                        .panels
+                        .agent_keyboard
+                        .as_ref()
+                        .is_some_and(|selected| selected.name == *name);
+                let (row, index) = if keyed {
+                    layout.agents.rows.iter().find_map(|(row, item)| {
+                        let agent = self.panels.activity.agents.get(item.0)?;
+                        self.panels
+                            .agent_keyboard
+                            .as_ref()?
+                            .matches(agent)
+                            .then_some((*row, item.0))
+                    })?
+                } else {
+                    agent_row_at(&layout.agents, self.logical_pointer())?
+                };
                 let agent = self.panels.activity.agents.get(index)?;
                 // Activity updates can reorder rows even while the pointer is still.
                 if agent.name != *name {
@@ -652,7 +696,7 @@ impl App {
                     row,
                     geometry.viewport,
                     &title,
-                    self.panels.agent_state_words(agent),
+                    self.panels.agent_card_state(agent),
                     &details,
                     colors,
                 ))
@@ -722,7 +766,7 @@ impl App {
         // Where the bell's count pip is drawn (see `chrome.rs`), when there is a count.
         let pip = toolbar_rect(toolbar, &Tool::Attention)
             .filter(|_| self.attention_count() > 0)
-            .map(|bell| [bell[0] + bell[2] - 16.0, bell[1] - 3.0, 20.0, 20.0]);
+            .map(super::chrome::bell_badge_rect);
         for (tool, command) in [
             (Tool::Sidebar, Command::CompactSidebar),
             (Tool::Panel, Command::ToggleChanges),
