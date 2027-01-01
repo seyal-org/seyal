@@ -43,6 +43,8 @@ mod reads;
 mod scrolling;
 #[path = "pages_search.rs"]
 mod search;
+#[path = "pages_stop.rs"]
+mod stop;
 pub(super) use open::turn_on;
 use open::{close_forward, connected, launch_once, open_forward, release};
 pub(super) use search::text;
@@ -524,7 +526,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     } else if name.starts_with("forward.") || name == "token.revoke" {
         changed(app);
         if name == "token.revoke" {
-            said_kept(app, value);
+            stop::said_kept(app, value);
         }
     }
     false
@@ -1198,61 +1200,6 @@ fn open_pane(app: &mut App, (name, params): (&'static str, Value)) {
     }
 }
 
-const CLOSE_PANES: &str = "connections.revoke_close_panes";
-
-/// Says which panes the revoked grant's end left open, when the reply names any.
-fn said_kept(app: &mut App, reply: &Value) {
-    let kept = reply["panes_kept"].as_array().map_or(0, Vec::len);
-    if kept == 0 {
-        return;
-    }
-    let words = if kept == 1 {
-        "Access stopped. 1 pane it opened on a host is still open.".to_owned()
-    } else {
-        format!("Access stopped. {kept} panes it opened on hosts are still open.")
-    };
-    app.announce(words.clone());
-    app.confirm(&words);
-}
-
-/// Asks before a grant is revoked: the person's press on the card is what revokes.
-fn ask_stop(app: &mut App, token: &str, label: &str) {
-    // CONN-012: panes on hosts stay unless this setting closes them; its forwards close either way.
-    let close = call(app, "settings.get", json!({"key": CLOSE_PANES}))
-        .is_ok_and(|reply| reply["value"] == true);
-    let panes = if close {
-        "Panes it opened on hosts close too."
-    } else {
-        "Panes it opened on hosts stay open."
-    };
-    // The lead is one line of the card; what follows it goes below, a line each.
-    let lead = "Its token stops working at once and its forwards close.".to_owned();
-    let note = format!("{panes}\nA command already running on a host is not stopped.");
-    let detail = format!("{lead} {}", note.replace('\n', " "));
-    app.cx_keep_under();
-    app.confirm = Some(Confirm {
-        title: format!("Stop access for {label}?"),
-        subject: String::new(),
-        detail,
-        agents: None,
-        action: "token.revoke".to_owned(),
-        params: json!({"token_id": token}),
-        label: STOP.to_owned(),
-        focus: 0,
-        remember: None,
-        dont_ask: false,
-        confirm_value: None,
-        rich: Some(Rich {
-            lead,
-            rows: Vec::new(),
-            note: Some(note),
-            typed: None,
-            review: None,
-        }),
-    });
-    app.set_overlay(Overlay::Confirm);
-}
-
 /// Copies the record, oldest first, one page of `activity.remote_export` at a time.
 fn export(app: &mut App, host: Option<&str>) {
     let caller = app.cx.pages.0.borrow().caller;
@@ -1388,7 +1335,7 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
             host_id: host,
             key: Some(key),
         }),
-        Cmd::Stop { token, label, .. } => ask_stop(app, &token, &label),
+        Cmd::Stop { token, label, .. } => stop::ask_stop(app, &token, &label),
         Cmd::Search => {}
         Cmd::Caller(caller) => {
             let mut state = app.cx.pages.0.borrow_mut();
