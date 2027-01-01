@@ -19,7 +19,6 @@ pub(super) enum Hit {
     Row(usize),
     Menu(usize),
     Undo,
-    Close,
 }
 
 pub(super) struct Layout {
@@ -48,9 +47,7 @@ impl Layout {
         let top = TOP.min((height * 0.1).max(12.0));
         let room = (height - top - 12.0).max(0.0);
         let lines = model::lines(&state.items);
-        let body = if state.detail.is_some() {
-            room
-        } else if state.menu.is_some() {
+        let body = if state.menu.is_some() {
             kit::GROUP_HEIGHT + 5.0 * kit::ROW_MENU
         } else {
             let listed: f32 = lines
@@ -94,15 +91,7 @@ impl Layout {
         ];
         let mut headers = Vec::new();
         let mut controls = Vec::new();
-        if state.detail.is_some() {
-            let button = [
-                foot[0] + foot[2] - PAD - 96.0,
-                foot[1] + 6.0,
-                96.0,
-                kit::BUTTON_HEIGHT,
-            ];
-            controls.push((button, Hit::Close));
-        } else if let Some(menu) = &state.menu {
+        if let Some(menu) = &state.menu {
             let mut y = list[1] + kit::GROUP_HEIGHT;
             for index in 0..state
                 .items
@@ -206,7 +195,7 @@ impl App {
     }
 }
 
-fn words(
+pub(super) fn words(
     scene: &mut UiScene,
     rect: UiRect,
     text: impl Into<String>,
@@ -227,7 +216,12 @@ fn words(
     }
 }
 
-fn draw_foot(scene: &mut UiScene, foot: UiRect, keys: &[(String, &str)], colors: ChromeColors) {
+pub(super) fn draw_foot(
+    scene: &mut UiScene,
+    foot: UiRect,
+    keys: &[(String, &str)],
+    colors: ChromeColors,
+) {
     let mid = foot[1] + foot[3] * 0.5;
     let mut x = foot[0] + PAD + 2.0;
     let muted = tokens::text_tertiary(colors.dark);
@@ -241,6 +235,12 @@ fn draw_foot(scene: &mut UiScene, foot: UiRect, keys: &[(String, &str)], colors:
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let state = &app.workflows;
+    if state.form.is_some() {
+        return ask_draw::draw(app, scene, width, height);
+    }
+    if state.runs.shown_run().is_some() {
+        return run_draw::draw(app, scene, width, height);
+    }
     let colors = app.chrome_colors();
     let layout = Layout::new(width, height, state);
     scene.start_overlay();
@@ -253,9 +253,6 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     kit::popover_surface(scene, layout.card, kit::Radius::Popover, colors);
     let muted = tokens::text_secondary(colors.dark);
     let faint = tokens::text_tertiary(colors.dark);
-    if let Some(detail) = &state.detail {
-        return draw_detail(scene, &layout, detail, colors);
-    }
     kit::filter_field(
         scene,
         layout.field,
@@ -416,8 +413,14 @@ fn draw_list(app: &App, scene: &mut UiScene, layout: &Layout, colors: ChromeColo
         let summary = item.summary();
         let hint = if item.needs_review {
             "Look first".to_owned()
+        } else if let Some(key) = &item.key {
+            key.clone()
         } else {
-            item.key.clone().unwrap_or_default()
+            state
+                .runs
+                .last_of(&item.name)
+                .and_then(|run| runs::ago(runs::now_ms(), run.created_ms))
+                .map_or_else(String::new, |ago| format!("Last run {ago}"))
         };
         let mut spec = kit::RowSpec::new(&item.name);
         spec.detail = Some(&summary);
@@ -448,106 +451,25 @@ fn draw_list(app: &App, scene: &mut UiScene, layout: &Layout, colors: ChromeColo
     );
 }
 
-fn draw_detail(scene: &mut UiScene, layout: &Layout, detail: &Detail, colors: ChromeColors) {
-    let [x, y, w, _] = layout.card;
-    words(
-        scene,
-        [x + PAD + 4.0, y + PAD, w - 2.0 * PAD - 8.0, 24.0],
-        detail.name.clone(),
-        colors.text,
-        16.0,
-        true,
-    );
-    let size = 13.0;
-    let mut top = y + PAD + 32.0;
-    for line in kit::wrap_lines(&detail.sentence, w - 2.0 * PAD - 8.0, size, 4) {
-        words(
-            scene,
-            [x + PAD + 4.0, top, w - 2.0 * PAD - 8.0, 18.0],
-            line,
-            tokens::text_secondary(colors.dark),
-            size,
-            false,
-        );
-        top += 18.0;
-    }
-    top += 10.0;
-    let bottom = layout.foot[1] - 6.0;
-    for (i, step) in detail.steps.iter().enumerate() {
-        if top + 20.0 > bottom {
-            words(
-                scene,
-                [x + PAD + 4.0, top, w - 2.0 * PAD - 8.0, 18.0],
-                format!("\u{2026} and {} more", detail.steps.len() - i),
-                tokens::text_tertiary(colors.dark),
-                12.0,
-                false,
-            );
-            break;
-        }
-        let text = kit::fit_end(step, 13.0, kit::Weight::Regular, w - 2.0 * PAD - 48.0);
-        words(
-            scene,
-            [x + PAD + 4.0, top, 24.0, 18.0],
-            format!("{}", i + 1),
-            tokens::text_tertiary(colors.dark),
-            12.0,
-            false,
-        );
-        words(
-            scene,
-            [x + PAD + 30.0, top, w - 2.0 * PAD - 40.0, 18.0],
-            text,
-            colors.text,
-            13.0,
-            false,
-        );
-        top += 22.0;
-    }
-    if let Some(rect) = layout.rect(&Hit::Close) {
-        kit::pill_button(
-            scene,
-            rect,
-            "Close",
-            kit::ButtonKind::Secondary,
-            kit::ButtonState {
-                focused: true,
-                ..Default::default()
-            },
-            None,
-            colors,
-        );
-    }
-}
-
 // What a screen reader is told.
 
 const A11Y: u64 = cx::A11Y_CX + 0xF_0000;
 const A11Y_FIELD: u64 = A11Y + 1;
 const A11Y_NOTE: u64 = A11Y + 2;
 const A11Y_UNDO: u64 = A11Y + 3;
-const A11Y_CLOSE: u64 = A11Y + 4;
 const A11Y_ROWS: u64 = A11Y + 0x100;
 const A11Y_MENU: u64 = A11Y + 0x80;
 
 pub(super) fn accessible(app: &App) -> panels::AccessiblePanel {
     let state = &app.workflows;
     let mut rows = Vec::new();
-    if let Some(detail) = &state.detail {
-        rows.push((
-            A11Y_NOTE,
-            format!("{}. {}", detail.name, detail.sentence),
-            false,
-        ));
-        for (i, step) in detail.steps.iter().enumerate() {
-            rows.push((
-                A11Y_ROWS + i as u64,
-                format!("Step {}: {step}", i + 1),
-                false,
-            ));
-        }
-        rows.push((A11Y_CLOSE, "Close".into(), true));
-    } else {
+    if let Some(form) = &state.form {
+        return ask_draw::accessible(form);
+    }
+    if state.runs.shown_run().is_some() {
+        return run_draw::accessible(app);
+    }
+    {
         let field = if state.query.is_empty() {
             "Find a workflow, search field".to_owned()
         } else {
@@ -609,8 +531,7 @@ pub(super) fn accessible(app: &App) -> panels::AccessiblePanel {
 
 impl App {
     pub(in crate::app) fn workflows_accessible_click(&mut self, node: u64) {
-        if node == A11Y_CLOSE {
-            self.workflows.detail = None;
+        if self.workflows_form_accessible_click(node) || self.workflows_run_accessible_click(node) {
         } else if node == A11Y_UNDO {
             self.workflows_undo();
         } else if let Some(menu) = &self.workflows.menu {

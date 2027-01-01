@@ -145,7 +145,8 @@ pub(crate) fn draw_kind(
         TileKind::Notice => kind_icon("notice"),
         TileKind::Problem => kind_icon("problem"),
         TileKind::Action(glyph) => {
-            let mut icon = kind_icon("action");
+            // A workflow's tile has a hue of its own; every other action shares one.
+            let mut icon = kind_icon(if glyph == "run" { "workflow" } else { "action" });
             glyph.clone_into(&mut icon.glyph);
             icon
         }

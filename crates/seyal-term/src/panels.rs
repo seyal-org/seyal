@@ -24,7 +24,7 @@ pub(super) use right::agent_changes::{
     AgentChanges, ChangedFile, Changes, READ_ONLY, parse_changes,
 };
 pub(super) use right::{
-    ACT_ROW, ActItem, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_hit, act_keep_visible,
+    ACT_ROW, ActItem, ActRow, ChipTone, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_hit, act_keep_visible,
     panel_layout, right_hit, right_layout,
 };
 #[path = "panels/sidebar_layout.rs"]
@@ -835,6 +835,8 @@ pub(super) struct PanelsState {
     pub workspace_names: std::collections::HashMap<String, String>,
     pub navigator: Vec<NavigatorRow>,
     pub activity: Activity,
+    /// One Activity line for each workflow run (the workflows window fills it).
+    pub workflow_rows: Vec<ActRow>,
     /// Recent history loaded while the existing Activity panel is in use.
     pub activity_run_at: Option<std::time::Instant>,
     /// Whether this service connection advertises retained run history.
@@ -928,6 +930,7 @@ impl PanelsState {
             workspace_names: Default::default(),
             navigator: Vec::new(),
             activity: Activity::default(),
+            workflow_rows: Vec::new(),
             activity_run_at: None,
             activity_runs_supported: None,
             activity_runs_ticket: 0,

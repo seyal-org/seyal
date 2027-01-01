@@ -527,6 +527,7 @@ impl App {
         {
             quick::hosts_changed(self, event);
         }
+        self.workflows_event(event);
         view::core_event(self, event);
         pages::core_event(self, event);
         if event["kind"] != "connections.show" {

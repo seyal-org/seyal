@@ -627,3 +627,19 @@ fn workflow_actions_keep_large_project_definitions_inside_metadata_frames() {
     assert_eq!(reply_class("workflow.get"), FrameClass::Metadata);
     remove_own(project).unwrap();
 }
+
+#[test]
+fn the_list_names_what_each_workflow_asks_for() {
+    let rt = Runtime::new();
+    rt.as_local_edit_client(|| {
+        let source = "name = 'Ask'\nplace = 'mac'\n[[prompts]]\nname = 'version'\nkind = 'text'\n[[prompts]]\nname = 'where'\nkind = 'list'\nchoices = ['a', 'b']\n[[steps]]\ncommand = 'echo {{version}} {{where}}'\n";
+        rt.call("workflow.save", json!({"id":"ask","source":source})).unwrap();
+        rt.call("workflow.save", json!({"id":"plain","source":SIMPLE})).unwrap();
+        let list = rt.call("workflow.list", json!({})).unwrap();
+        let items = list["items"].as_array().unwrap();
+        let of = |id: &str| items.iter().find(|i| i["id"] == id).unwrap();
+        assert_eq!(of("ask")["prompt_names"], json!(["version", "where"]));
+        assert_eq!(of("ask")["prompt_count"], 2);
+        assert_eq!(of("plain")["prompt_names"], json!([]));
+    });
+}

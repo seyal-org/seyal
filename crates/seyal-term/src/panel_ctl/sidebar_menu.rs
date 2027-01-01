@@ -598,6 +598,13 @@ impl App {
             self.load_more_activity_runs();
             return;
         }
+        if let Some(id) = selected
+            .as_ref()
+            .and_then(|row| row.key.as_deref()?.strip_prefix("workflow:"))
+        {
+            self.open_workflow_run(id);
+            return;
+        }
         if let Some(run_id) = selected.as_ref().and_then(|row| row.run_id.as_deref()) {
             self.open_run_changes(run_id);
             return;

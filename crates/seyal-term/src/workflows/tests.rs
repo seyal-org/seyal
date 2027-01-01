@@ -159,13 +159,14 @@ mod window {
         );
         ask(&mut app, keys::Command::RunWorkflow);
         app.workflows_activate(0);
-        let detail = app.workflows.detail.as_ref().expect("a card");
-        assert!(detail.sentence.contains("1 value"), "{}", detail.sentence);
-        assert_eq!(detail.steps, vec!["echo {who}".to_owned()]);
+        let form = app.workflows.form.as_ref().expect("a card");
+        assert_eq!(form.fields.len(), 1);
+        assert_eq!(form.fields[0].name, "who");
+        assert_eq!(form.template, vec!["echo {who}".to_owned()]);
         assert_eq!(app.overlay, Overlay::Workflows);
         // Esc goes back to the list, a second Esc closes it.
         assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
-        assert!(app.workflows.detail.is_none());
+        assert!(app.workflows.form.is_none());
         assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
         assert!(!app.cx_open());
     }
@@ -183,15 +184,15 @@ mod window {
         app.workflows_run_reply_for_test(
             json!({"review":"show_commands","steps":[{"line":3,"command":"printf word"}]}),
         );
-        assert!(
-            app.workflows
-                .detail
-                .as_ref()
-                .is_some_and(|d| d.sentence.contains("not run"))
+        // Project commands to read: the card shows them instead of running.
+        assert!(app.workflows.form.is_some());
+        app.workflows.form = None;
+        app.workflows_run_reply_for_test(
+            json!({"run_id":"r1","name":"Print a word","steps":["Running"],"active":true}),
         );
-        app.workflows.detail = None;
-        app.workflows_run_reply_for_test(json!({"run_id":"r1"}));
-        assert!(!app.cx_open());
+        // It started: the run's card is up, and nothing of the list is.
+        assert_eq!(app.workflows.runs.shown.as_deref(), Some("r1"));
+        assert!(app.workflows.form.is_none());
     }
 
     #[test]
@@ -257,7 +258,9 @@ mod window {
         // Whatever Core answered for the new pane, the person sees it: the list closed because
         // the run started, or it shows Core's own words.
         assert!(
-            !app.cx_open() || app.workflows.message.is_some() || app.workflows.detail.is_some()
+            app.workflows.runs.shown.is_some()
+                || app.workflows.message.is_some()
+                || app.workflows.form.is_some()
         );
     }
 
@@ -287,9 +290,9 @@ mod window {
         let before = pane_count(&mut app);
         app.workflows_activate(0);
         assert_eq!(pane_count(&mut app), before, "{:?}", app.workflows.message);
-        // Core started it, so the list closed; or Core said why not, in its own words.
+        // Core started it, so the run's card shows; or Core said why not, in its own words.
         assert!(
-            !app.cx_open() || app.workflows.message.is_some(),
+            app.workflows.runs.shown.is_some() || app.workflows.message.is_some(),
             "neither started nor explained"
         );
     }
@@ -324,7 +327,7 @@ mod window {
         assert_eq!(app.overlay, Overlay::Workflows);
         // It asks for a value, so the card shows its commands instead of running it.
         assert!(
-            app.workflows.detail.is_some(),
+            app.workflows.form.is_some(),
             "{:?}",
             app.workflows.message
         );

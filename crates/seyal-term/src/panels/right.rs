@@ -511,6 +511,7 @@ impl PanelsState {
     /// The Activity rows as the panel lists them: background work, then agent runs.
     pub(crate) fn act_rows(&self) -> Vec<ActRow> {
         let mut rows: Vec<ActRow> = act_background(self).collect();
+        rows.extend(self.workflow_rows.iter().cloned());
         rows.extend(self.activity_runs().map(|run| {
             ActRow {
                 key: None,
@@ -595,17 +596,20 @@ impl PanelsState {
     }
 
     pub(crate) fn act_row_count(&self) -> usize {
-        self.activity.background.len() + self.act_run_row_count()
+        self.activity.background.len() + self.workflow_rows.len() + self.act_run_row_count()
     }
 
     pub(crate) fn act_item_count(&self) -> usize {
-        let background = self.activity.background.len();
+        let background = self.activity.background.len() + self.workflow_rows.len();
         let runs = self.act_run_row_count();
         background + runs + usize::from(background > 0) + usize::from(runs > 0)
     }
 
     pub(crate) fn act_items(&self) -> Vec<ActItem> {
-        act_items(self.activity.background.len(), self.act_run_row_count())
+        act_items(
+            self.activity.background.len() + self.workflow_rows.len(),
+            self.act_run_row_count(),
+        )
     }
 }
 

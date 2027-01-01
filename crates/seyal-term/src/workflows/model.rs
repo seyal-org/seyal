@@ -14,6 +14,8 @@ pub(in crate::app) struct Item {
     pub key: Option<String>,
     pub steps: u64,
     pub prompts: u64,
+    /// What it asks for, by name, as `workflow.list` gives them.
+    pub prompt_names: Vec<String>,
     pub in_project: bool,
     pub revision: String,
     /// A project file nobody has looked at since it last changed.
@@ -47,6 +49,12 @@ impl Item {
             key: value["key"].as_str().map(str::to_owned),
             steps: value["step_count"].as_u64()?,
             prompts: value["prompt_count"].as_u64().unwrap_or(0),
+            prompt_names: value["prompt_names"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_str().map(crate::app::text_safe::clean))
+                .collect(),
             in_project: value["place"] == "project",
             revision: value["revision"].as_str()?.to_owned(),
             needs_review: value["needs_review"] == true,
@@ -70,10 +78,12 @@ impl Item {
         } else {
             format!("{} steps", self.steps)
         };
-        match self.prompts {
-            0 => steps,
-            1 => format!("Asks for 1 value. {steps}"),
-            n => format!("Asks for {n} values. {steps}"),
+        match (self.prompts, self.prompt_names.as_slice()) {
+            (0, _) => steps,
+            (_, [first]) => format!("Asks for {first}. {steps}"),
+            (_, [init @ .., last]) => format!("Asks for {} and {last}. {steps}", init.join(", ")),
+            (1, []) => format!("Asks for 1 value. {steps}"),
+            (n, []) => format!("Asks for {n} values. {steps}"),
         }
     }
 

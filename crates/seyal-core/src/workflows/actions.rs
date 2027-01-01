@@ -513,6 +513,7 @@ fn search(rt: &Runtime, args: Search) -> CallResult {
                     "name": stored.workflow.name(), "pinned": stored.workflow.pinned(),
                     "key": stored.workflow.key(), "step_count": stored.workflow.steps().len(),
                     "prompt_count": stored.workflow.prompts().len(),
+                    "prompt_names": stored.workflow.prompts().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
                     "place": if stored.workflow.place() == Place::Project {"project"} else {"mac"},
                     "revision": stored.revision(), "needs_review": stored.needs_review(&defs),
                 }));

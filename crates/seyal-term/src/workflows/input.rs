@@ -15,11 +15,11 @@ impl App {
             WinitKey::Named(named) => Some(*named),
             _ => None,
         };
-        if self.workflows.detail.is_some() {
-            if matches!(named, Some(NamedKey::Escape | NamedKey::Enter)) {
-                self.workflows.detail = None;
-            }
-            return true;
+        if self.workflows.form.is_some() {
+            return self.workflows_form_key(key, text);
+        }
+        if self.workflows.runs.shown_run().is_some() {
+            return self.workflows_run_key(key);
         }
         if let Some(menu) = &self.workflows.menu {
             let (item, selected) = (menu.item, menu.selected);
@@ -139,7 +139,10 @@ impl App {
 
     /// Typed or pasted text, into the search field as one line.
     pub(in crate::app) fn workflows_text(&mut self, text: &str) {
-        if self.workflows.detail.is_some() || self.workflows.menu.is_some() {
+        if self.workflows.form.is_some() {
+            return self.workflows_form_text(text);
+        }
+        if self.workflows.runs.shown.is_some() || self.workflows.menu.is_some() {
             return;
         }
         let Ok(line) = form::field_line(text) else {
@@ -161,6 +164,12 @@ impl App {
 
     /// A press while the list is up.
     pub(in crate::app) fn workflows_click(&mut self) {
+        if self.workflows.form.is_some() {
+            return self.workflows_form_click();
+        }
+        if self.workflows.runs.shown_run().is_some() {
+            return self.workflows_run_click();
+        }
         let point = self.logical_pointer();
         let layout = Layout::for_app(self);
         if !scene::contains(layout.card, point) {
@@ -168,7 +177,6 @@ impl App {
             return;
         }
         match layout.hit(point) {
-            Some(Hit::Close) => self.workflows.detail = None,
             Some(Hit::Undo) => self.workflows_undo(),
             Some(Hit::Menu(index)) => {
                 if let Some(menu) = &self.workflows.menu {
@@ -188,7 +196,7 @@ impl App {
                 self.workflows_activate(index);
             }
             _ => {
-                if scene::contains(layout.field, point) && self.workflows.detail.is_none() {
+                if scene::contains(layout.field, point) {
                     let rect = [
                         layout.field[0] + 36.0,
                         layout.field[1],
@@ -213,7 +221,9 @@ impl App {
         let layout = Layout::for_app(self);
         match layout.hit(self.logical_pointer()) {
             Some(Hit::Row(index))
-                if self.workflows.menu.is_none() && self.workflows.detail.is_none() =>
+                if self.workflows.menu.is_none()
+                    && self.workflows.form.is_none()
+                    && self.workflows.runs.shown.is_none() =>
             {
                 if self.workflows.selected != index {
                     self.workflows.selected = index;
@@ -239,7 +249,11 @@ impl App {
                 -(p.y / f64::from(kit::ROW_TWO_LINE)).round() as isize
             }
         };
-        if lines == 0 || self.workflows.menu.is_some() || self.workflows.detail.is_some() {
+        if lines == 0
+            || self.workflows.menu.is_some()
+            || self.workflows.form.is_some()
+            || self.workflows.runs.shown.is_some()
+        {
             return;
         }
         let total = model::lines(&self.workflows.items).len();

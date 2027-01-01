@@ -298,6 +298,12 @@ frozen-dirs
 # seyal-term/src/layout_picker/tests.rs terminal
 # seyal-term/src/workflows.rs terminal
 # seyal-term/src/workflows/card.rs terminal
+# seyal-term/src/workflows/ask.rs terminal
+# seyal-term/src/workflows/ask_draw.rs terminal
+# seyal-term/src/workflows/ask_input.rs terminal
+# seyal-term/src/workflows/run_draw.rs terminal
+# seyal-term/src/workflows/runs.rs terminal
+# seyal-term/src/workflows/tests_ask.rs terminal
 # seyal-term/src/workflows/input.rs terminal
 # seyal-term/src/workflows/model.rs terminal
 # seyal-term/src/workflows/tests.rs terminal

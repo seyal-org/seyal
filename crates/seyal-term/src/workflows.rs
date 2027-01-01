@@ -1,20 +1,33 @@
 //! The workflows list (Shift-Cmd-R, or the play button in the title bar): what this Mac and the
 //! project keep, found by name or by command, run in this pane or in a new one. Every step is a
 //! typed `workflow.*` action; this window decides nothing a workflow may do. A workflow that asks
-//! for values, or that someone has to look at first, is not run from here yet: its card shows the
-//! commands and says why.
+//! for values, or that someone has to look at first, gets a card that asks for them and shows the
+//! exact commands; what ran is a second card, and one line in Activity.
 
 use super::*;
 
 #[path = "workflows/card.rs"]
 mod card;
+#[path = "workflows/ask.rs"]
+mod ask;
+#[path = "workflows/ask_draw.rs"]
+mod ask_draw;
+#[path = "workflows/ask_input.rs"]
+mod ask_input;
 #[path = "workflows/input.rs"]
 mod input;
 #[path = "workflows/model.rs"]
 mod model;
+#[path = "workflows/run_draw.rs"]
+mod run_draw;
+#[path = "workflows/runs.rs"]
+mod runs;
 #[cfg(test)]
 #[path = "workflows/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "workflows/tests_ask.rs"]
+mod tests_ask;
 
 use model::Item;
 
@@ -37,6 +50,12 @@ pub(in crate::app) enum Op {
     Probe(usize),
     Split(usize),
     Run(usize),
+    /// What `workflow.check` says of the commands for what the form holds.
+    Check,
+    /// Is a program running in the pane the form's workflow would run in?
+    FormProbe,
+    FormSplit,
+    FormRun,
     /// The commands of one, for its card or for Copy.
     Read(usize, Purpose),
     Pin,
@@ -49,6 +68,8 @@ pub(in crate::app) enum Purpose {
     Card,
     Copy,
     Pin,
+    /// The commands of a run that just started, for its card.
+    Started,
 }
 
 /// What the row's own menu offers, in order.
@@ -66,13 +87,6 @@ pub(super) struct Menu {
     pub(super) selected: usize,
 }
 
-/// The card of a workflow that was not run: its commands, and the sentence why.
-pub(super) struct Detail {
-    pub(super) name: String,
-    pub(super) sentence: String,
-    pub(super) steps: Vec<String>,
-}
-
 #[derive(Default)]
 pub(super) struct State {
     pub(super) query: String,
@@ -84,7 +98,9 @@ pub(super) struct State {
     pub(super) selected: usize,
     pub(super) first: usize,
     pub(super) menu: Option<Menu>,
-    pub(super) detail: Option<Detail>,
+    /// The card that asks for values and shows the commands.
+    pub(super) form: Option<ask::Form>,
+    pub(super) runs: runs::Runs,
     pub(super) message: Option<String>,
     /// The revision that brings back the workflow just deleted.
     pub(super) undo: Option<(u64, String)>,
@@ -107,7 +123,7 @@ impl State {
         field_editor::Line {
             text: &self.query,
             edit: &self.edit,
-            preedit: self.detail.is_none().then_some(preedit),
+            preedit: (self.form.is_none() && self.runs.shown.is_none()).then_some(preedit),
         }
     }
 
@@ -139,12 +155,19 @@ impl App {
             return;
         }
         let project = self.form_context().cwd;
+        // What ran stays known while the window is closed.
+        let runs = std::mem::take(&mut self.workflows.runs);
         self.workflows = State {
             project,
             pane: self.focused.clone(),
             then_run,
+            runs,
             ..State::default()
         };
+        // A run that is still going is what the person wants to see first.
+        self.workflows.runs.shown = None;
+        self.workflows.runs.auto = true;
+        self.workflows_runs_refresh();
         self.set_overlay(Overlay::Workflows);
         self.workflows_list();
         self.force_dirty = true;
@@ -155,6 +178,9 @@ impl App {
             self.set_overlay(Overlay::None);
         }
         self.workflows.pending = None;
+        // What was typed, a secret included, goes with the card.
+        self.workflows.form = None;
+        self.workflows.runs.shown = None;
         self.force_dirty = true;
     }
 
@@ -268,8 +294,10 @@ impl App {
 
     /// Core's answer to one of this card's requests. True: it was this card's.
     pub(in crate::app) fn workflows_answered(&mut self, name: &str, reply: &Value) -> bool {
-        if cx::requests::asked(reply)["owner"] != OWNER {
-            return false;
+        match cx::requests::asked(reply)["owner"].as_str() {
+            Some(OWNER) => {}
+            Some(runs::RUNS_OWNER) => return self.workflows_runs_answered(reply),
+            _ => return false,
         }
         let pending = self
             .workflows
@@ -290,6 +318,10 @@ impl App {
                     self.workflows_list();
                 }
                 Op::List => self.workflows.phase = Phase::Failed(error),
+                Op::Check => self.workflows_form_failed(error, true),
+                Op::FormProbe | Op::FormSplit | Op::FormRun => {
+                    self.workflows_form_failed(error, false);
+                }
                 _ => self.workflows.message = Some(error),
             }
             return true;
@@ -316,6 +348,35 @@ impl App {
                 None => self.workflows.message = Some("Seyal could not open a new pane.".into()),
             },
             Op::Run(index) => self.workflows_ran(index, body),
+            Op::Check => self.workflows_checked(body),
+            Op::FormProbe => {
+                let busy = body["items"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty());
+                let pane = self.workflows.pane.clone();
+                if busy {
+                    self.workflows_send(
+                        "pane.split",
+                        Op::FormSplit,
+                        json!({"pane": pane, "dir": "right"}),
+                    );
+                } else if let Some(session) = self.active_session().map(str::to_owned) {
+                    if let Some(form) = &mut self.workflows.form {
+                        form.session = Some(session.clone());
+                    }
+                    self.workflows_form_send(&session, false);
+                }
+            }
+            Op::FormSplit => match body["session"].as_str() {
+                Some(session) => {
+                    if let Some(form) = &mut self.workflows.form {
+                        form.session = Some(session.to_owned());
+                    }
+                    self.workflows_form_send(session, false);
+                }
+                None => self.workflows_form_failed("Seyal could not open a new pane.".into(), false),
+            },
+            Op::FormRun => self.workflows_form_ran(body),
             Op::Read(index, purpose) => self.workflows_read_done(index, purpose, body),
             Op::Pin => self.workflows_list(),
             Op::Delete(name) => {
@@ -377,34 +438,14 @@ impl App {
         }
     }
 
+    /// A workflow that asks nothing was sent to Core: it started, or Core wants it looked at.
     fn workflows_ran(&mut self, index: usize, body: &Value) {
-        let name = self
-            .workflows
-            .items
-            .get(index)
-            .map_or_else(String::new, |item| item.name.clone());
-        if let Some(review) = body["review"].as_str() {
-            let sentence = match review {
-                "ask_production" => {
-                    let targets: Vec<String> = body["protected_targets"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|t| t["target"].as_str().or_else(|| t.as_str()))
-                        .map(text_safe::clean)
-                        .collect();
-                    format!(
-                        "This runs on a protected place ({}). It was not run: Seyal asks you before it does, and that question is not in this list yet.",
-                        targets.join(", ")
-                    )
-                }
-                _ => "This workflow came from a project file. Read its commands first. It was not run.".into(),
-            };
-            self.workflows.detail = Some(detail_of(&name, sentence, body));
-            return;
+        if body["review"].is_string() {
+            // Project commands to read, or a protected place to agree on: the card does both.
+            return self.workflows_read(index, Purpose::Card);
         }
-        // It started: the pane shows the rest.
-        self.close_workflows();
+        self.workflows_run_started(body);
+        self.workflows_read(index, Purpose::Started);
     }
 
     fn workflows_read_done(&mut self, index: usize, purpose: Purpose, body: &Value) {
@@ -412,26 +453,23 @@ impl App {
             return;
         };
         match purpose {
-            Purpose::Card => {
-                let sentence = if item.needs_review {
-                    "This workflow came from a project file. Read its commands before it runs."
-                        .to_owned()
-                } else if item.prompts > 0 {
-                    format!(
-                        "It asks for {} before it runs. Asking comes in a later release; nothing was run.",
-                        if item.prompts == 1 {
-                            "1 value".to_owned()
-                        } else {
-                            format!("{} values", item.prompts)
-                        }
-                    )
-                } else {
-                    "Nothing was run.".to_owned()
+            Purpose::Card => self.workflows_open_form(&item, body),
+            Purpose::Started => {
+                let Some(id) = self.workflows.runs.shown.clone() else {
+                    return;
                 };
-                self.workflows.detail = Some(detail_of(&item.name, sentence, body));
+                let place = self.workflows.place_label();
+                let runs = &mut self.workflows.runs;
+                runs.started.retain(|s| s.run_id != id);
+                runs.started.push(runs::Started {
+                    run_id: id,
+                    commands: ask::commands_of(body),
+                    values: String::new(),
+                    place,
+                });
             }
             Purpose::Copy => {
-                let text = commands_of(body).join("\n");
+                let text = ask::commands_of(body).join("\n");
                 if !text.is_empty() && self.put_clipboard(&text) {
                     self.workflows.message = Some("Copied the commands.".into());
                 } else {
@@ -451,27 +489,6 @@ impl App {
                 self.workflows_send("workflow.save", Op::Pin, params);
             }
         }
-    }
-}
-
-fn commands_of(body: &Value) -> Vec<String> {
-    body["steps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|step| step["command"].as_str())
-        .map(str::to_owned)
-        .collect()
-}
-
-fn detail_of(name: &str, sentence: String, body: &Value) -> Detail {
-    Detail {
-        name: text_safe::clean(name),
-        sentence,
-        steps: commands_of(body)
-            .iter()
-            .map(|command| text_safe::clean(command))
-            .collect(),
     }
 }
 
