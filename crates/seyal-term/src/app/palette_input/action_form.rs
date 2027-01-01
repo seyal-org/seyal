@@ -35,6 +35,8 @@ impl App {
             let repo = fetched["repo"].as_str().map(str::to_owned);
             let mut form = agent_form::start_agent(presets, &ctx, repo, &self.agent_task_draft);
             form.can_back = from_list;
+            // Esc brings back the list that was showing: same rows, text and row.
+            self.leave_probe();
             self.form = Some(form);
             self.force_dirty = true;
             return;

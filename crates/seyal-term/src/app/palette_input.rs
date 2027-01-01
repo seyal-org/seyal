@@ -9,6 +9,10 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 #[cfg(test)]
+#[path = "palette_input/back_tests.rs"]
+mod back_tests;
+
+#[cfg(test)]
 #[path = "palette_input/search_order_tests.rs"]
 mod search_order_tests;
 
@@ -537,7 +541,9 @@ impl App {
     /// Called when the palette goes away.
     pub(super) fn palette_closed(&mut self) {
         self.form = None;
-        self.pick = None;
+        if let Some(chosen) = self.pick.take() {
+            self.revert_theme_preview(&chosen);
+        }
         self.probing = false;
         self.pending_action = None;
         self.param_fields.clear();

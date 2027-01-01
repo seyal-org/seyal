@@ -233,11 +233,44 @@ impl App {
         self.run_form(form);
     }
 
+    /// Themes are tried while you move: the highlighted theme is shown, nothing is saved.
+    pub(super) fn pick_preview(&mut self) {
+        let Some(option) = self
+            .filtered
+            .get(self.selected)
+            .and_then(|row| row["pick"].as_u64())
+        else {
+            return;
+        };
+        let Some(name) = self
+            .pick
+            .as_ref()
+            .and_then(|pick| pick.theme_to_try(option as usize))
+        else {
+            return;
+        };
+        if self.pick.as_ref().and_then(|p| p.previewing.as_deref()) == Some(name.as_str()) {
+            return;
+        }
+        self.call("theme.preview", json!({"name": name}));
+        if let Some(pick) = self.pick.as_mut() {
+            pick.previewing = Some(name);
+        }
+    }
+
+    /// Esc (or closing) puts back exactly the colours that were in force.
+    pub(super) fn revert_theme_preview(&mut self, chosen: &pick::Pick) {
+        if chosen.previewing.is_some() {
+            self.call("theme.revert", json!({}));
+        }
+    }
+
     /// One level back: to the command list it was opened from, else the palette closes.
     pub(super) fn pick_back(&mut self) {
         let Some(chosen) = self.pick.take() else {
             return;
         };
+        self.revert_theme_preview(&chosen);
         if chosen.closed.is_some() {
             self.form_prep = None;
         }
@@ -300,6 +333,7 @@ impl App {
             return;
         }
         if self.palette_edit_key(key) {
+            self.pick_preview();
             return;
         }
         if self.chord_held() {
@@ -322,6 +356,7 @@ impl App {
             WinitKey::Character(t) if !leader => self.pick_text(t),
             _ => {}
         }
+        self.pick_preview();
         self.force_dirty = true;
     }
 }
