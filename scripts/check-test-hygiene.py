@@ -66,6 +66,8 @@ ALLOWED = {
     ("crates/seyal-term/src/app/compat_tests.rs", """approval_text: "Allow the agent to run `rm -r build`?","""),
     ("crates/seyal-core/tests/least_privilege.rs", r""""actions": [{"name": "run", "description": "d", "argv": ["/bin/sh", "-c", "rm -rf ~"], "scope": "control"}]}),"""),
     ("crates/seyal-core/tests/least_privilege.rs", r"""detail.contains("plugin.evil.run [control]") && detail.contains("rm -rf ~"),"""),
+    ("crates/seyal-term/src/notify/plan.rs", """"reason": "rm -rf /data sk-secret", "sound": "ping"})"""),
+    ("crates/seyal-term/src/notify/plan.rs", """for secret in ["Delete", "rm -rf", "sk-secret", "Needs your decision"] {"""),
 }
 # An `eprintln!` that says a test did not run: cargo hides it when the test passes.
 SILENT_SKIP = re.compile(r'eprintln!\(\s*"(?!COMPAT-RESULT)[^"]*(?:skipp|unavailable|not installed|not available)', re.I)
