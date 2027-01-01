@@ -617,7 +617,7 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
             [-1.0, -1.0],
             crate::app::appearance::Appearance::default().colors(false, false),
             &crate::app::appearance::Appearance::default(),
-            true,
+            None,
         );
         assert!(
             !words_of(&scene).iter().any(|text| text == word),

@@ -152,7 +152,11 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
         },
     ] {
         let mut ids = AccessibilityIds::default();
-        let update = accessibility_tree(
+        let chord = |command| {
+            let (mods, key) = keys::chord_of_command(true, command)?;
+            Some(keys::chord_labels(true, mods, key).join(""))
+        };
+        let update = accessibility_tree_with_keys(
             &mut ids,
             &panes,
             "pane-2",
@@ -163,6 +167,7 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
                 panels: std::slice::from_ref(&panel),
                 tabs: &[],
             },
+            &chord,
         );
         let mut seen_ids = HashSet::new();
         for (id, node) in &update.nodes {
@@ -186,11 +191,23 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
                 _ => {}
             }
             if node.role() == Role::Button && node.supports_action(accesskit::Action::Click) {
-                assert!(
-                    node.keyboard_shortcut().is_some(),
-                    "pointer control {} has no keyboard equivalent",
-                    name_of(node)
-                );
+                let background_header = chrome::PaneControl::ALL.into_iter().find(|control| {
+                    id.0 == ids.panes["pane-1"]
+                        + accessibility::PANE_CONTROL_ID_OFFSET
+                        + *control as u64
+                });
+                if let Some(control) = background_header {
+                    let key = chord(control.command()).expect("the header command is bound");
+                    let instruction = format!("Focus this pane first, then press {key}.");
+                    assert_eq!(node.keyboard_shortcut(), None);
+                    assert_eq!(node.description(), Some(instruction.as_str()));
+                } else {
+                    assert!(
+                        node.keyboard_shortcut().is_some(),
+                        "pointer control {} has no keyboard equivalent",
+                        name_of(node)
+                    );
+                }
             }
         }
         // The zoom state is carried in words (the control's name), never only by colour.

@@ -459,6 +459,20 @@ fn plain_words_find_the_everyday_tasks() {
 #[test]
 fn p08c_recovery_words_put_the_matching_command_first() {
     let r = Runtime::new();
+    for catalogued in [false, true] {
+        let reply = ok(
+            &r,
+            "actions.search",
+            json!({"query":"undo", "limit":3, "catalogued":catalogued, "visibility":["primary"]}),
+        );
+        let ids: Vec<_> = reply["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["edit.undo", "closed.reopen_last", "closed.list"]);
+    }
     // "Undo close" ran a direct reopen in 1.0.0. A general recovery search offers the list.
     for (query, expected) in [
         ("recover", "closed.list"),

@@ -556,9 +556,18 @@ pub(super) fn arrange(
             out.sort_by_cached_key(|row| {
                 let title = super::palette::normalize(row["title"].as_str().unwrap_or(""));
                 let title_words = || title.split(|c: char| !c.is_alphanumeric());
-                !words
+                let fallback = !words
                     .iter()
-                    .all(|word| title_words().any(|part| part.starts_with(word)))
+                    .all(|word| title_words().any(|part| part.starts_with(word)));
+                // Preserve the service's Undo and close recovery order across sections,
+                // including when the window is connected to an older service.
+                let undo_order = match (query.as_str(), row["name"].as_str()) {
+                    ("undo", Some("edit.undo")) => 0,
+                    ("undo", Some("closed.reopen_last")) => 1,
+                    ("undo", Some("closed.list")) => 2,
+                    _ => 3,
+                };
+                (undo_order, fallback)
             });
         }
     }

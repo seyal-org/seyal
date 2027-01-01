@@ -860,8 +860,19 @@ impl Runtime {
                 row,
             ));
         }
+        // A bare "undo" also covers recovering a close. Offer the direct action before
+        // the history picker, and both before narrower commands such as Undo Theme Preview.
+        let undo = crate::schema::normalize_query(&query) == "undo";
+        let order = |name: Option<&str>| match (undo, name) {
+            (true, Some("edit.undo")) => 0,
+            (true, Some("closed.reopen_last")) => 1,
+            (true, Some("closed.list")) => 2,
+            _ => 3,
+        };
         rows.sort_by(|(x_rank, x), (y_rank, y)| {
-            (x_rank, x["name"].as_str()).cmp(&(y_rank, y["name"].as_str()))
+            let x_name = x["name"].as_str();
+            let y_name = y["name"].as_str();
+            (order(x_name), x_rank, x_name).cmp(&(order(y_name), y_rank, y_name))
         });
         let total = rows.len();
         let shown: Vec<Value> = rows

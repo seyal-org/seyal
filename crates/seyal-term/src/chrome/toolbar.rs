@@ -2,13 +2,24 @@ use super::*;
 
 /// An icon button: the hover wash only under the pointer; `lit` (an open popover or a shown
 /// panel) darkens the icon.
-fn button(scene: &mut UiScene, rect: Rect, kind: Icon, hot: bool, lit: bool, colors: ChromeColors) {
+fn button(
+    scene: &mut UiScene,
+    rect: Rect,
+    kind: Icon,
+    hot: bool,
+    lit: bool,
+    glyph_offset: f32,
+    colors: ChromeColors,
+) {
     if hot {
         shape(scene, rect, 9.0, super::tokens::hover(colors.dark), NONE);
     }
     icon(
         scene,
-        [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5],
+        [
+            rect[0] + rect[2] * 0.5 + glyph_offset,
+            rect[1] + rect[3] * 0.5,
+        ],
         kind,
         if hot || lit {
             colors.text
@@ -101,7 +112,7 @@ const TRAY_BUTTONS_GAP: f32 = 6.0;
 
 /// The Bell count fits within its button, including on a touching row of controls.
 pub(in crate::app) fn bell_badge_rect([x, y, w, _]: Rect) -> Rect {
-    [x + w - 16.0, y, 16.0, 16.0]
+    [x + w - 11.0, y, 11.0, 10.0]
 }
 
 fn centered(x: f32, w: f32, h: f32) -> Rect {
@@ -604,29 +615,29 @@ impl Toolbar {
                 Tool::Attention => {
                     let count = app.attention_count();
                     let on = hot || app.overlay == Overlay::Bell;
-                    button(scene, rect, Icon::Bell, hot, on, colors);
+                    let glyph_offset = if count > 0 { -4.0 } else { 0.0 };
+                    button(scene, rect, Icon::Bell, hot, on, glyph_offset, colors);
                     if count > 0 {
                         let text = if count > 9 {
                             "9+".to_owned()
                         } else {
                             count.to_string()
                         };
-                        // The needs-you colour, like the workspace button's pip, with a 2 pt ring in
-                        // the window colour so it reads as cut out of the bar.
+                        // The needs-you colour, with a thin ring in the window colour.
                         let pill = bell_badge_rect(rect);
                         scene.shape(UiShape {
                             rect: pill,
                             fill: colors.status_color(Status::AwaitingInput),
                             border: colors.canvas,
-                            border_width: Some(2.0),
-                            radii: [8.0; 4],
+                            border_width: Some(1.0),
+                            radii: [5.0; 4],
                             ..Default::default()
                         });
                         scene.text(UiText {
                             rect: pill,
                             text,
                             color: [255; 4],
-                            size: 9.5,
+                            size: 7.0,
                             weight: true,
                             align_center: true,
                             ..UiText::default()
@@ -645,7 +656,7 @@ impl Toolbar {
                 Tool::Sessions => app.overlay == Overlay::Sessions,
                 _ => false,
             };
-            button(scene, rect, kind, hot, selected, colors);
+            button(scene, rect, kind, hot, selected, 0.0, colors);
         }
         let tray_start = scene.len();
         if let Some(tray) = self.tray {

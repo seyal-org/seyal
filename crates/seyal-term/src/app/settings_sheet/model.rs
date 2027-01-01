@@ -2,7 +2,7 @@
 //! rows (value, default, portable flag and the `presentation` object); the window holds no list of
 //! settings, sections, labels or ranges of its own. Pages are cards of rows in the order Core gives.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// The most choices shown as chips; more are a pick list.
 const CHIPS_MAX: usize = 5;
@@ -532,8 +532,7 @@ impl Model {
                 value.index = current.unwrap_or(0);
                 let mut form =
                     Form::new("settings.set", &setting.label, "Keep Setting", vec![value]);
-                form.preset
-                    .insert("key".into(), Value::String(setting.key.clone()));
+                form.preset = Map::from_iter([("key".into(), Value::String(setting.key.clone()))]);
                 Some((row, form))
             })
             .collect()

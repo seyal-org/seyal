@@ -763,7 +763,7 @@ impl App {
                 ));
             }
         }
-        // Where the bell's count pip is drawn (see `chrome.rs`), when there is a count.
+        // Where the bell's count pip is drawn, when there is a count.
         let pip = toolbar_rect(toolbar, &Tool::Attention)
             .filter(|_| self.attention_count() > 0)
             .map(super::chrome::bell_badge_rect);
@@ -776,13 +776,10 @@ impl App {
             if let (Some(rect), Some(chord)) =
                 (toolbar_rect(toolbar, &tool), self.command_chord(command))
             {
-                // The bell's count badge hangs off its top right corner: its hint stops short
-                // of it instead of covering it.
-                let reach = if matches!(tool, Tool::Attention) && self.attention_count() > 0 {
-                    BELL_COUNT_CLEARANCE
-                } else {
-                    6.0
-                };
+                // Leave four points between the bell's hint and its count badge.
+                let reach = pip
+                    .filter(|_| matches!(tool, Tool::Attention))
+                    .map_or(6.0, |badge| badge[0] - (rect[0] + rect[2]) - 4.0);
                 let mut center = corner_badge(rect, reach, HINT_RISE, &chord, geometry.viewport);
                 if let Some(pip) = pip.filter(|_| !matches!(tool, Tool::Attention)) {
                     center = clear_of_pip(center, &chord, rect, pip);
@@ -829,19 +826,12 @@ fn agent_row_at(layout: &panels::agents::AgentsLayout, point: Point) -> Option<(
         .map(|&(row, item)| (row, item.0))
 }
 
-/// How far left of the bell's right edge its hint ends: the count badge starts 16 points in
-/// from that edge, and the hint keeps 4 points clear of it.
-const BELL_COUNT_CLEARANCE: f32 = -20.0;
-
-/// The widest a sidebar row's badge can be and stay left of the row's text (the tile's width
-/// and the margin around it).
-const ROW_BADGE_MAX: f32 = 36.0;
-
 /// A sidebar tab row's hint: centred over the row's tile, so it covers no title, subtitle or
 /// status chip. A chord too wide for that (spelt-out modifiers) shows its last key only.
 fn row_badge(row: [f32; 4], chord: String) -> ([f32; 2], String) {
     let tile = super::panels::draw::tab_row_tile(row);
-    let chord = if badge_width(&chord) > ROW_BADGE_MAX {
+    let text_edge = super::panels::draw::tab_row_text_x(row) - 2.0;
+    let chord = if badge_width(&chord) > text_edge - row[0] {
         chord
             .rsplit(['+', '\u{2318}', '\u{2325}', '\u{21e7}', '\u{2303}'])
             .next()
@@ -850,7 +840,11 @@ fn row_badge(row: [f32; 4], chord: String) -> ([f32; 2], String) {
     } else {
         chord
     };
-    ([tile[0] + tile[2] * 0.5, tile[1] + tile[3] * 0.5], chord)
+    let half = badge_width(&chord) * 0.5;
+    let x = (tile[0] + tile[2] * 0.5)
+        .min(text_edge - half)
+        .max(row[0] + half);
+    ([x, tile[1] + tile[3] * 0.5], chord)
 }
 
 /// A badge that would sit on the bell's count pip hangs below its own button instead, where it
@@ -1157,13 +1151,12 @@ mod tests {
 
     #[test]
     fn the_bell_hint_stops_short_of_its_count_badge() {
-        // The bell button and its count pill (see `Toolbar::draw`: 20 pt, 16 pt in from the
-        // button's right edge, 3 pt above it).
-        let button = [2000.0, 12.0, 30.0, 30.0];
-        let pill = [button[0] + button[2] - 16.0, button[1] - 3.0, 20.0, 20.0];
+        let button = [2000.0, 12.0, 24.0, 24.0];
+        let pill = super::super::chrome::bell_badge_rect(button);
         let bounds = [0.0, 0.0, 2360.0, 740.0];
         let chord = "\u{21e7}\u{2318}B";
-        let center = corner_badge(button, BELL_COUNT_CLEARANCE, HINT_RISE, chord, bounds);
+        let reach = pill[0] - (button[0] + button[2]) - 4.0;
+        let center = corner_badge(button, reach, HINT_RISE, chord, bounds);
         assert!(!overlap(rect_of(center, chord), pill));
         // And the neighbouring panel button's badge, spread apart, clears both.
         let panel = [2050.0, 12.0, 30.0, 30.0];
@@ -1181,8 +1174,8 @@ mod tests {
 
     #[test]
     fn a_badge_that_would_cover_the_bell_count_pip_hangs_below_its_button() {
-        let bell = [2000.0, 12.0, 30.0, 30.0];
-        let pip = [bell[0] + bell[2] - 16.0, bell[1] - 3.0, 20.0, 20.0];
+        let bell = [2000.0, 12.0, 24.0, 24.0];
+        let pip = super::super::chrome::bell_badge_rect(bell);
         let panel = [2038.0, 12.0, 30.0, 30.0];
         let bounds = [0.0, 0.0, 2070.0, 740.0];
         let g = "\u{21e7}\u{2318}G";

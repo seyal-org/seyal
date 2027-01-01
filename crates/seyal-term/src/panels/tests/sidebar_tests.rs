@@ -20,6 +20,22 @@ pub(super) fn words_of(scene: &UiScene) -> Vec<String> {
 }
 
 #[test]
+fn the_selected_tab_and_agents_share_the_same_fill_inset() {
+    let mut state = busy(3, 2);
+    let mut tab = plain_tab(1, None);
+    tab.active = true;
+    state.navigator = vec![NavigatorRow::Tab(tab)];
+    let sidebar = [20.0, 52.0, 256.0, 640.0];
+    let layout = state.sidebar_view(sidebar);
+    let lens = draw::lens_target(&state, sidebar, &layout.rows).expect("selected tab");
+    let (agent, _) = layout.agents.rows[0];
+    assert_eq!(lens[0], sidebar[0] + 8.0);
+    assert_eq!((lens[0], lens[2]), (agent[0], agent[2]));
+    let scene = drawn_sidebar(&state, sidebar, [-1.0, -1.0]);
+    assert!(scene.shapes().iter().any(|shape| shape.rect == lens));
+}
+
+#[test]
 fn the_agents_section_is_pinned_under_the_tabs_and_the_tab_list_keeps_the_rest() {
     let rect = [0.0, 0.0, 240.0, 600.0];
     let mut state = busy(3, 2);
@@ -294,7 +310,7 @@ fn a_tab_row_draws_its_process_tile_and_a_status_badge() {
             [-1.0, -1.0],
             colors,
             &appearance,
-            true,
+            None,
         );
         scene
             .texts()
@@ -365,7 +381,7 @@ fn sidebar_tabs_reserve_the_mark_but_never_cut_the_name_for_state_words() {
         [-1.0, -1.0],
         colors,
         &appearance,
-        true,
+        None,
     );
     assert!(!scene.texts().iter().any(|t| t.text.contains("Needs you")));
     let title = scene
@@ -424,7 +440,7 @@ fn the_tab_subtitle_is_the_program_then_the_branch_then_the_last_folder() {
         [-1.0, -1.0],
         colors,
         &appearance,
-        true,
+        None,
     );
     let subtitle = scene
         .texts()
@@ -450,7 +466,7 @@ fn drawn_tab(tab: &navigator::TabRow, width: f32) -> UiScene {
         [-1.0, -1.0],
         colors,
         &appearance,
-        true,
+        None,
     );
     scene
 }
@@ -841,7 +857,7 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
             [0.0, 0.0],
             colors,
             &appearance,
-            true,
+            None,
         );
         scene
     };

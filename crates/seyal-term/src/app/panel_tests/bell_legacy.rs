@@ -128,9 +128,8 @@ fn p10c_bell_badge_and_inbox_follow_the_button_in_all_tab_placements() {
         app.panels.tabs_titlebar = top;
         let bounds = app.inbox_bounds();
         let frame = panels::inbox_layout(bounds, &[], 0).frame;
-        let bell = Toolbar::new(&app, width as f32)
-            .control_rect(&Tool::Attention)
-            .unwrap();
+        let toolbar = Toolbar::new(&app, width as f32);
+        let bell = toolbar.control_rect(&Tool::Attention).unwrap();
         let center = bell[0] + bell[2] * 0.5;
         assert!(frame[0] <= center && center <= frame[0] + frame[2]);
         assert!(frame[1] >= bell[1] + bell[3]);
@@ -139,6 +138,34 @@ fn p10c_bell_badge_and_inbox_follow_the_button_in_all_tab_placements() {
         let badge = chrome::bell_badge_rect(bell);
         assert!(badge[0] >= bell[0] && badge[0] + badge[2] <= bell[0] + bell[2]);
         assert!(badge[1] >= bell[1] && badge[1] + badge[3] <= bell[1] + bell[3]);
+
+        let colors = app.chrome_colors();
+        let mut scene = crate::app::gpu::UiScene::default();
+        toolbar.draw(&mut scene, &app, width as f32, colors);
+        assert!(
+            scene
+                .texts()
+                .iter()
+                .any(|text| text.rect == badge && text.text == "1")
+        );
+        let ink = crate::app::tokens::text_secondary(colors.dark);
+        let glyph: Vec<_> = scene
+            .shapes()
+            .into_iter()
+            .filter(|shape| {
+                let [x, y, w, h] = shape.rect;
+                (shape.fill == ink || shape.border == ink)
+                    && x >= bell[0]
+                    && x + w <= bell[0] + bell[2]
+                    && y >= bell[1]
+                    && y + h <= bell[1] + bell[3]
+            })
+            .collect();
+        assert_eq!(glyph.len(), 3, "the dome, rim and clapper are visible");
+        assert!(glyph.iter().all(|shape| {
+            let [x, y, w, h] = shape.rect;
+            x + w <= badge[0] || y >= badge[1] + badge[3]
+        }));
     }
 }
 

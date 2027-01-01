@@ -118,7 +118,7 @@ Add **Shift** to a movement to select. On macOS, **Ctrl+A**, **E**, **F**, **B**
 
 Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. The equivalent **Search** icon is **not in release 1.0.0**. Type what you want to do, such as “split”, “new tab” or “find”. **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands.
 
-**Not in release 1.0.0.** Commands with the words you typed in their titles appear first. Search also finds commands by their descriptions, alternate names and partial text.
+**Not in release 1.0.0.** Commands with the words you typed in their titles appear first. Search also finds commands by their descriptions, alternate names and partial text. Search for “undo” to see **Undo**, **Reopen Last Closed**, then **Recently Closed**.
 
 - Move with the arrow keys and press **Enter** to select a command. Press **Esc** to close.
 - With nothing typed, the palette shows tabs from every workspace under **Tabs**, above the command suggestions. Typing a workspace, folder or program name finds tabs too. Press **Enter** to switch to the selected tab.
@@ -149,7 +149,7 @@ The Keymap uses palette titles with keys on the right. Search Panes lists all pa
 
 **Not in release 1.0.0**. To move a binding, choose its displayed shortcut under **Settings > Shortcuts** and press a free chord. If the chord is taken, Seyal names what already uses it. This also lets you move **Find in Terminal** to another key.
 
-**Not in release 1.0.0**. After upgrading, **What’s New** lists shortcut changes in the notification area when you pause and finish composing text. It identifies bindings you already set. Typing again or dismissing it closes the notice for good. Close notices show your shortcut for reopening, including key sequences. Pane-header tooltips, the command palette, and the macOS menu bar also show effective shortcuts where available.
+**Not in release 1.0.0**. After upgrading, **What’s New** lists shortcut changes in the notification area when you pause and finish composing text. It identifies bindings you already set. Typing again or dismissing it closes the notice for good. Close notices show your shortcut for reopening, including key sequences. Pane-header tooltips, the command palette, and the macOS menu bar also show effective shortcuts where available. Focus a pane to use its header shortcuts.
 
 **Not in release 1.0.0**. During startup, new or reassigned shortcuts since 1.0.0 wait for your saved bindings to load. The other built-in shortcuts are available as soon as the window opens.
 

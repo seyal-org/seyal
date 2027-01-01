@@ -60,8 +60,16 @@ pub(super) fn add_panes(
             let id = NodeId(base + PANE_CONTROL_ID_OFFSET + control as u64);
             let mut button = Node::new(Role::Button);
             button.set_label(control.label_for(*zoomed, *pop_out == Some(true)));
-            if let Some(key) = command_chord(control.command()) {
-                button.set_keyboard_shortcut(key);
+            let chord = command_chord(control.command());
+            if name == focused {
+                if let Some(key) = chord {
+                    button.set_keyboard_shortcut(key);
+                }
+            } else {
+                button.set_description(match chord {
+                    Some(key) => format!("Focus this pane first, then press {key}."),
+                    None => "Focus this pane first to use its keyboard commands.".to_owned(),
+                });
             }
             button.add_action(Action::Click);
             let px = |coord: f32| f64::from(coord * scale);

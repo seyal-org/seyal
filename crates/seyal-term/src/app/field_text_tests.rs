@@ -127,7 +127,7 @@ fn palette_search_edits_at_the_caret_and_keeps_spaces() {
 }
 
 #[test]
-fn field_history_precedes_window_zoom() {
+fn field_history_and_window_zoom_use_separate_shortcuts() {
     let chord = if cfg!(target_os = "macos") {
         ModifiersState::SUPER
     } else {
@@ -167,14 +167,20 @@ fn field_history_precedes_window_zoom() {
 
     let (mut terminal, tabs) = app_with_real_tabs(1);
     super::ui_tests::split_tabs(&mut terminal, &tabs);
-    let zoom = if cfg!(target_os = "macos") {
-        chord
-    } else {
-        chord | ModifiersState::SHIFT
+    let zoom = |app: &mut App| {
+        if cfg!(target_os = "macos") {
+            key(
+                app,
+                WinitKey::Named(NamedKey::Enter),
+                ModifiersState::SUPER | ModifiersState::SHIFT,
+            );
+        } else {
+            app.run_command(keys::Command::ZoomPane);
+        }
     };
-    key(&mut terminal, WinitKey::Character("z".into()), zoom);
+    zoom(&mut terminal);
     assert!(terminal.zoomed(&terminal.focused));
-    key(&mut terminal, WinitKey::Character("z".into()), zoom);
+    zoom(&mut terminal);
     assert!(!terminal.zoomed(&terminal.focused));
 }
 

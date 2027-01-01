@@ -23,6 +23,7 @@ const MIN_BODY: f32 = AGENT_ROW + PAD + 4.0;
 /// Two lines, with the full location available from the row card.
 const AGENT_ROW: f32 = 44.0;
 const PAD: f32 = 8.0;
+pub(super) const ROW_INSET: f32 = 8.0;
 /// A rail item: a 28 pt tile with room around it.
 const RAIL_ROW: f32 = 44.0;
 /// The most the rail's section keeps while the tab list is long (agents and "+N").
@@ -195,10 +196,10 @@ impl PanelsState {
     pub(in crate::app) fn agents_split(&self, rect: Rect) -> (Rect, Rect) {
         let [x, y, w, h] = rect;
         let rail = self.rail_shown();
-        let section = if self.agents_count() == 0 && !rail {
-            AGENTS_HEADER
-        } else if self.tabs_titlebar {
+        let section = if self.tabs_titlebar {
             h
+        } else if self.agents_count() == 0 && !rail {
+            AGENTS_HEADER.min(h)
         } else if self.agents_collapsed && !rail {
             AGENTS_HEADER + PAD
         } else {
@@ -299,7 +300,7 @@ impl PanelsState {
         }
         let body_top = y + AGENTS_HEADER;
         let body_bottom = (y + h - PAD).max(body_top);
-        let row_rect = |top, height| [x + PAD, top, (w - 2.0 * PAD).max(0.0), height];
+        let row_rect = |top, height| [x + ROW_INSET, top, (w - 2.0 * ROW_INSET).max(0.0), height];
         let mut cursor = body_top;
         let room = body_bottom - body_top;
         let total = agents.len();

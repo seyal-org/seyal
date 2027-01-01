@@ -76,7 +76,7 @@ fn common_searches_keep_their_best_commands_at_the_top() {
         ),
         ("quit", &["core.stop", "Pane Signals: Quiet"]),
         ("new", &["agent.start", "tab.create", "workspace.create"]),
-        ("undo", &["edit.undo", "theme.revert", "closed.list"]),
+        ("undo", &["edit.undo", "closed.reopen_last", "closed.list"]),
         ("zoom", &["pane.zoom_toggle"]),
         (
             "record",
@@ -105,8 +105,11 @@ fn common_searches_keep_their_best_commands_at_the_top() {
         let rows = app.filtered.iter().take_while(|row| row["more"] != true);
         let first: Vec<_> = rows.clone().take(3).map(palette_rows::key_of).collect();
         assert_eq!(first, expected, "first rows for {query:?}");
+        // The undo recovery commands lead, then literal titles still precede other results.
+        let prioritized = if query == "undo" { expected.len() } else { 0 };
         assert!(
             rows.clone()
+                .skip(prioritized)
                 .map(|row| crate::app::palette::title_rank(row, query) >= 3)
                 .is_sorted(),
             "title matches buried for {query:?}"

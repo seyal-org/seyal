@@ -450,6 +450,13 @@ fn p20_keeps_each_command_that_needs_its_original_controls() {
             "{action}"
         );
     }
+    assert_eq!(
+        app.call(
+            "keys.bind",
+            json!({"chord":"ctrl+b d", "action":"pane.swap"})
+        )["chord"],
+        "ctrl+b d"
+    );
     let at = search_for(&mut app, "remove keyboard shortcut", "keys.unbind");
     app.run_palette_entry(at);
     app.settle_palette();
@@ -462,6 +469,16 @@ fn p20_keeps_each_command_that_needs_its_original_controls() {
     chord.text = "ctrl+b d".into();
     assert!(form.validate());
     assert_eq!(form.values()["chord"], "ctrl+b d");
+    app.run_form(form);
+    let keys = app.call("keys.list", json!({}));
+    assert!(
+        keys["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|binding| binding["chord"] != "ctrl+b d"),
+        "{keys}"
+    );
 }
 
 #[test]

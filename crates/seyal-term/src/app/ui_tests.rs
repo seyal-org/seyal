@@ -782,9 +782,13 @@ fn empty_tabs_are_only_reaped_when_another_tab_remains() {
     assert!(commands::layout_is_empty(&empty));
 }
 
+pub(super) fn empty_app() -> App {
+    App::with_runtime(None, Runtime::new())
+}
+
 /// A runtime with one workspace and `count` tabs, each with one idle pane.
 pub(super) fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
-    let mut app = App::with_runtime(None, Runtime::new());
+    let mut app = empty_app();
     let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
         .as_str()
         .expect("workspace id")

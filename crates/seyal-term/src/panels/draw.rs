@@ -109,7 +109,7 @@ pub(in crate::app) fn tab_row_text_x(row: Rect) -> f32 {
     tile[0] + tile[2] + crate::app::icon_metrics::TILE_LABEL_GAP
 }
 
-/// `own_lens` is false when the caller draws one gliding lens under every row.
+/// `selection` is absent when the caller draws one gliding lens under every row.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_tab_row_with(
     scene: &mut UiScene,
@@ -120,14 +120,14 @@ pub(super) fn draw_tab_row_with(
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
-    own_lens: bool,
+    selection: Option<Rect>,
 ) {
     let [x, y, w, h] = r;
     let mid = y + h * 0.5;
     // The lens marks the selection: this row, unless its panes are listed and one of them is
     // the selected row.
-    if own_lens && tab.active {
-        lens(scene, r, colors);
+    if let Some(rect) = selection {
+        lens(scene, rect, colors);
     }
     highlight(scene, r, false, keyed, pointer, colors, colors.surface);
     let tile_size = TILE_SIZE.min(h - 8.0);
@@ -410,11 +410,31 @@ fn draw_rail_item(
     });
 }
 
+/// The flat tab list shares its selection inset with the Agents section.
+fn tab_lens_rect(state: &PanelsState, sidebar: Rect, row: Rect) -> Rect {
+    if state.tree_depth == TreeDepth::Workspaces {
+        return row;
+    }
+    let inset = super::agents::ROW_INSET;
+    [
+        sidebar[0] + inset,
+        row[1],
+        (sidebar[2] - 2.0 * inset).max(0.0),
+        row[3],
+    ]
+}
+
 /// The selection lens's target in the sidebar: the active tab row, or the focused pane row.
-pub(super) fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option<Rect> {
+pub(super) fn lens_target(
+    state: &PanelsState,
+    sidebar: Rect,
+    rows: &[(Rect, usize)],
+) -> Option<Rect> {
     rows.iter()
         .find_map(|&(r, index)| match state.navigator.get(index)? {
-            NavigatorRow::Tab(tab) if tab.active && !state.rail_shown() => Some(r),
+            NavigatorRow::Tab(tab) if tab.active && !state.rail_shown() => {
+                Some(tab_lens_rect(state, sidebar, r))
+            }
             NavigatorRow::Pane(pane) if pane.focused && !state.rail_shown() => {
                 let [x, y, w, h] = r;
                 Some([x + SIDEBAR_CHILD_INSET, y, w - SIDEBAR_CHILD_INSET, h])
@@ -499,7 +519,7 @@ pub(in crate::app) fn draw_sidebar_with(
     // With a glide hook the one lens is drawn first, under every row, wherever it is this frame.
     let own_lens = glide.is_none();
     if let Some(glide) = glide.as_mut()
-        && let Some(at) = glide(lens_target(state, &layout.rows))
+        && let Some(at) = glide(lens_target(state, rect, &layout.rows))
     {
         lens(scene, at, colors);
     }
@@ -533,7 +553,7 @@ pub(in crate::app) fn draw_sidebar_with(
                     pointer,
                     colors,
                     appearance,
-                    own_lens,
+                    (own_lens && tab.active).then(|| tab_lens_rect(state, rect, row_rect)),
                 );
             }
             NavigatorRow::Pane(pane) => {
