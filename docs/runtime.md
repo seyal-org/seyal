@@ -229,6 +229,8 @@ A live daemon handoff preserves source information on the screen it hands over. 
 
 `host.rename_group {from, to}` (scope `control`, untargeted, so a host-limited grant is denied) gives every saved host of group `from` (compared whole in Unicode lower case, the same rule labels use) the group `to`, in one save, and returns `{renamed}`. It is refused with `protected_target` when an environment label of the config file covers the group of a selected host and not `to`, so a rename never drops a label. Open panes keep the label they had. `host.import_ssh_config {confirm: true, group}` puts every host it imports in that group. Both refuse a name with characters that cannot be seen, as `host.edit` does.
 
+When a person's `host.add`, `host.edit` or `host.remove` changed something, the reply also carries `undo_revision`: the edit-history revision that this very save created. Pass it as `expected_revision` to `edit.undo` and Core refuses with `conflict` when anything newer was saved, here or in another window. A save that changed nothing has no `undo_revision`.
+
 `actions.search {row: "host"}` lists what a saved host's row can do, each entry one typed action with `host_id` as the row's parameter. An action that needs `host_id` is listed as unavailable ("choose a host") where the context names none.
 
 ## What a grant reaches

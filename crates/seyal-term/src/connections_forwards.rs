@@ -288,7 +288,6 @@ pub(super) fn route_words(row: &Row, host: &str, address: &str) -> String {
 }
 
 fn sentence(row: &Row, host: &str, address: &str) -> String {
-    let machine = forward_form::this_machine();
     let inside = forward_form::this_machine_inside();
     let rule = &row.rule;
     let port = |v: &Value| v.as_u64().map(|p| p.to_string()).unwrap_or_default();
@@ -299,7 +298,7 @@ fn sentence(row: &Row, host: &str, address: &str) -> String {
             .listen_port
             .map_or_else(|| row.detail.clone(), |p| p.to_string());
         return match row.kind.as_str() {
-            "dynamic" => format!("SOCKS proxy on {inside} {listen}, through {host}"),
+            "dynamic" => format!("localhost:{listen} is a SOCKS proxy through {host}"),
             _ => row.detail.clone(),
         };
     }
@@ -315,13 +314,13 @@ fn sentence(row: &Row, host: &str, address: &str) -> String {
         || target == host
         || target == address;
     match row.kind.as_str() {
-        "dynamic" => format!("SOCKS proxy on {inside} {listen}, through {host}"),
-        "reverse" if itself => format!("{host} {listen} \u{2192} {inside} {to}"),
+        "dynamic" => format!("localhost:{listen} is a SOCKS proxy through {host}"),
+        "reverse" if itself => format!("Port {listen} on {host} opens port {to} on {inside}"),
         "reverse" => {
-            format!("{host} {listen} \u{2192} {target} port {to}, by way of {inside}")
+            format!("Port {listen} on {host} opens {target} port {to}, by way of {inside}")
         }
-        _ if itself => format!("{machine} {listen} \u{2192} {host} {to}"),
-        _ => format!("{machine} {listen} \u{2192} {target} port {to}, by way of {host}"),
+        _ if itself => format!("localhost:{listen} opens port {to} on {host}"),
+        _ => format!("localhost:{listen} opens {target} port {to}, by way of {host}"),
     }
 }
 

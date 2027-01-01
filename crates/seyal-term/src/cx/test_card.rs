@@ -195,7 +195,6 @@ fn steps(app: &App) -> (Vec<Step>, Option<usize>) {
     };
     let via = words(&reply["reached"]["via"], 512);
     let user = words(&reply["user"], 255);
-    let key = words(&reply["identity_file"], 1024);
     let check = |name: &str| {
         reply["checks"]
             .as_array()
@@ -259,18 +258,7 @@ fn steps(app: &App) -> (Vec<Step>, Option<usize>) {
                 ),
                 (2, Mark::Ok) if user.is_empty() => ("Signed in".to_owned(), None),
                 (2, Mark::Ok) => (format!("Signed in as {user}"), None),
-                (2, Mark::Failed) => (
-                    "Sign-in refused".to_owned(),
-                    Some(if key.is_empty() {
-                        "The host answered but did not accept your keys.".to_owned()
-                    } else {
-                        format!(
-                            "The host answered but did not accept {}, the key this host is set \
-                             to use.",
-                            super::super::panel::fields::leaf(&key)
-                        )
-                    }),
-                ),
+                (2, Mark::Failed) => ("Sign-in refused".to_owned(), detail),
                 (2, _) => ("Sign-in not tried".to_owned(), None),
                 (_, Mark::Ok) => (ready(&detail.unwrap_or_default()), Some(RAN.to_owned())),
                 (_, Mark::Failed) => ("System check failed".to_owned(), detail),
@@ -284,6 +272,35 @@ fn steps(app: &App) -> (Vec<Step>, Option<usize>) {
         })
         .collect();
     (rows, failed)
+}
+
+/// What the test found, in one sentence: good, the wrong key, no answer. `None` while it runs
+/// and when Core itself failed (that has its own line). The flag is true for a good result.
+pub(super) fn verdict(app: &App) -> Option<(String, bool)> {
+    let test = app.cx.sheets.test.as_ref()?;
+    let reply = test.reply.as_ref().filter(|r| r.get("error").is_none())?;
+    let (steps, failed) = steps(app);
+    if steps.is_empty() {
+        return None;
+    }
+    let host = match words(&reply["reached"]["host"], 255) {
+        h if h.is_empty() => test.label.clone(),
+        h => h,
+    };
+    let said = match failed {
+        None if passed(&steps) && reply["reused"] == true => {
+            "Good. The existing connection is ready.".to_owned()
+        }
+        None if passed(&steps) => "Good. Seyal signed in and the host is ready.".to_owned(),
+        None => return None,
+        Some(0) => format!("No answer from {host}."),
+        Some(1) => {
+            "The host key is not the one you know. Seyal never accepts it for you.".to_owned()
+        }
+        Some(2) => "SSH sign-in was refused.".to_owned(),
+        Some(_) => "Signed in, but the system check did not pass.".to_owned(),
+    };
+    Some((said, failed.is_none()))
 }
 
 /// `uname -sm` as words: `Ready: Linux on x86_64`.
@@ -422,6 +439,14 @@ pub(super) fn place(app: &App, pen: &mut Pen<'_>, [x, y, w, _]: UiRect) -> f32 {
         Weight::Semibold,
     );
     let mut at = y + 50.0;
+    if let Some((said, good)) = verdict(app) {
+        let ink = if good {
+            pen.colors.status_color(Status::Succeeded)
+        } else {
+            pen.colors.danger
+        };
+        at += pen.para([x + SIDE, at, w - 2.0 * SIDE], &said, 13.0, ink) + 4.0;
+    }
     let room = w - TEXT_AT - SIDE;
     for (i, step) in steps.iter().enumerate() {
         at += 6.0;
@@ -572,6 +597,7 @@ pub(super) fn hits(app: &App) -> Vec<(UiRect, Ctl)> {
 pub(super) fn lines(app: &App) -> Vec<(Option<Ctl>, String)> {
     let (steps, failed) = steps(app);
     let mut out = vec![(None, format!("{}, heading", title_of(app)))];
+    out.extend(verdict(app).map(|(said, _)| (None, said)));
     for step in &steps {
         let state = match step.mark {
             Mark::Ok => "passed",

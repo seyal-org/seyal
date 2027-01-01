@@ -67,6 +67,7 @@ pub(crate) fn recorded(m: &str) -> bool {
             | "remote.read_file"
             | "remote.write_file"
             | "remote.session"
+            | "kube.namespaces"
             | "kube.pods"
             | "kube.exec_pane"
             | "kube.logs_pane"

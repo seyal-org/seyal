@@ -465,7 +465,10 @@ fn a_key_that_was_not_checked_is_never_said_to_be_unloaded_or_unused() {
     let mut app = app();
     reads::keys_answered(&mut app, &incomplete_keys());
     let shown = words(&page(&mut app, Page::Keys));
-    assert_eq!(shown[1], "late, Not checked, Hosts not checked");
+    assert_eq!(
+        shown[1],
+        "late, Not known, Hosts not checked \u{b7} Key agent: Not known."
+    );
 }
 
 fn host_state(app: &mut App, host: &str, state: &str) {
