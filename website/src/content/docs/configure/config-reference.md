@@ -230,7 +230,7 @@ Environment labels and protected targets. See [Environment labels](/terminal/con
 
 ### Kubernetes
 
-These settings are not shown in the Settings window. See [Kubernetes contexts](/terminal/connecting-machines/#kubernetes-contexts).
+These settings are not shown in the Settings window. See [Kubernetes contexts](/terminal/kubernetes/#kubernetes-contexts).
 
 | Key | Default | Use |
 | --- | --- | --- |

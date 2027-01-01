@@ -22,6 +22,7 @@ export const DOCS_SIDEBAR: readonly DocsGroup[] = [
       'terminal/menu-bar',
       'terminal/session-state',
       'terminal/connecting-machines',
+      'terminal/kubernetes',
       'terminal/browser',
     ],
   },
