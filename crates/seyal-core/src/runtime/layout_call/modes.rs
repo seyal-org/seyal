@@ -120,11 +120,15 @@ impl Runtime {
                 )
             }
             "layout.template.save" => {
-                let a: NamedTab = params(p)?;
-                self.model
-                    .locked()
-                    .template_save(&a.name, &a.tab)
-                    .map_err(le)?;
+                let a: SaveTemplate = params(p)?;
+                let mut model = self.model.locked();
+                if a.create_if_absent == Some(true) && model.templates.contains_key(&a.name) {
+                    return Err(err(
+                        "conflict",
+                        format!("layout template “{}” already exists", a.name),
+                    ));
+                }
+                model.template_save(&a.name, &a.tab).map_err(le)?;
                 Value::Null
             }
             "layout.template.list" => {

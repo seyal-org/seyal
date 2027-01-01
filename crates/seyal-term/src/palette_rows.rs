@@ -22,6 +22,7 @@ pub(super) const DEFAULT_FAVORITE_KEY: &str = "ctrl+d";
 /// `palette.actions_key` when none is set: Command+K on macOS, Ctrl+K elsewhere.
 pub(super) const DEFAULT_ACTIONS_KEY_MAC: &str = "cmd+k";
 pub(super) const DEFAULT_ACTIONS_KEY: &str = "ctrl+k";
+pub(super) const THEME_FILE_ROW: &str = "theme.import#Import Terminal Theme File…";
 
 /// Key-cap labels for a chord Core reports (`ctrl+shift+t`, `ctrl+b c`).
 pub(super) fn chord_labels(chord: &str, mac: bool) -> Vec<String> {
@@ -219,15 +220,16 @@ pub(super) fn rows_from_search_preserving(
         v["preset"] = variant["preset"].clone();
         if matches!(
             v["key"].as_str(),
-            Some(
-                "workspace.defaults#Workspace Colour…" | "theme.import#Import Terminal Theme File…"
-            )
+            Some("workspace.defaults#Workspace Colour…" | THEME_FILE_ROW)
         ) {
             // These shipped variants add controls. Preserve the person's action preset here
             // while leaving existing variants' established presets alone.
             let mut preset = main_preset.as_object().cloned().unwrap_or_default();
             preset.extend(variant["preset"].as_object().cloned().unwrap_or_default());
             v["preset"] = Value::Object(preset);
+        }
+        if v["key"] == THEME_FILE_ROW && !super::form_build::default_flow(&v) {
+            continue;
         }
         v["popular"] = json!(false);
         v["chips"] = json!(chips(
@@ -242,8 +244,10 @@ pub(super) fn rows_from_search_preserving(
         for row in out.iter_mut().filter(|row| !saved(key_of(row))) {
             row["palette_destination"] = json!(destination);
             row["description"] = json!(format!("Moved to {destination}."));
-            row["reason"] = row["description"].clone();
-            row["available"] = json!(shown["settings_home"].is_string());
+            if row["available"] != false {
+                row["reason"] = row["description"].clone();
+                row["available"] = json!(shown["settings_home"].is_string());
+            }
             row["settings_home"] = shown["settings_home"].clone();
             row["chips"] = json!([]);
         }
@@ -336,8 +340,8 @@ pub(super) fn recording_state(row: &mut Value, session: Option<&str>, captures: 
         row["reason"] = json!("open a terminal to record");
         return;
     };
-    match captures.as_array() {
-        Some(captures) if captures.iter().any(|capture| capture["session"] == session) => {
+    match recording_action(session, captures) {
+        Some("capture.stop") => {
             row["description"] = json!("Stop recording this pane’s output.");
             row["badge"] = json!("Recording");
             row["recording_session"] = json!(session);
@@ -345,11 +349,22 @@ pub(super) fn recording_state(row: &mut Value, session: Option<&str>, captures: 
         Some(_) => {
             row["description"] = json!("Start recording this pane’s output.");
         }
-        None => {
+        _ => {
             row["available"] = json!(false);
             row["reason"] = json!("couldn’t read recording status");
         }
     }
+}
+
+pub(super) fn recording_action(session: &str, captures: &Value) -> Option<&'static str> {
+    let captures = captures.as_array()?;
+    Some(
+        if captures.iter().any(|capture| capture["session"] == session) {
+            "capture.stop"
+        } else {
+            "capture.start"
+        },
+    )
 }
 
 /// The ids in the `palette.favorites` setting, in order, without blanks or repeats.
@@ -572,6 +587,39 @@ mod tests {
         assert_eq!(idle["description"], "Start recording this pane’s output.");
         recording_state(&mut idle, Some("third"), &Value::Null);
         assert_eq!(idle["available"], false);
+    }
+
+    #[test]
+    fn p20c_hides_theme_file_when_the_original_form_is_configured() {
+        let rows = |presentation| {
+            rows_from_search_preserving(
+                &json!({"id":"theme.import","presentation":presentation}),
+                true,
+                &|_| false,
+                &|_| true,
+            )
+        };
+        let mut presentation = json!({"variants":[{"title":"Import Terminal Theme File…"}]});
+        assert_eq!(rows(presentation.clone()).len(), 2);
+        presentation["preset"] = json!({"save":true,"name":"Ocean"});
+        let shown = rows(presentation.clone());
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0]["preset"], presentation["preset"]);
+        presentation["preset"] = Value::Null;
+        presentation["form"] = json!("ask");
+        assert_eq!(rows(presentation).len(), 1);
+    }
+
+    #[test]
+    fn p20c_moved_row_keeps_the_core_denial() {
+        let result = json!({"id":"layout.scheme.set","available":false,
+            "unavailable_code":"outside_grant","unavailable_reason":"this grant cannot change the split style",
+            "presentation":{"palette_destination":"Settings › Workspaces › Splits",
+                "settings_home":"workspaces:Splits"}});
+        let rows = rows_from_search_preserving(&result, true, &|_| false, &|_| false);
+        assert_eq!(rows[0]["available"], false);
+        assert_eq!(rows[0]["reason"], result["unavailable_reason"]);
+        assert_eq!(rows[0]["code"], result["unavailable_code"]);
     }
 
     fn row(name: &str, group: &str, advanced: bool) -> Value {

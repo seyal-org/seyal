@@ -78,10 +78,16 @@ impl App {
         if full["key"] == "workspace.defaults#Workspace Colour…" && default_flow {
             full["fields"] = json!(["color"]);
             full["require"] = json!(["color"]);
+            if self.saves_portable_preferences(&name) {
+                full["preset"]["config"] = json!(true);
+            }
         }
         let row = &full;
         let mut form = form_build::generic(row, &ctx);
         form.confirm = form_build::asks_confirmation(row);
+        if row["key"] == palette_rows::THEME_FILE_ROW {
+            form.preset.insert("create_if_absent".into(), json!(true));
+        }
         if name == "settings.set" && default_flow && fetched["settings"].is_array() {
             let choices = settings_sheet::palette_settings(&fetched["settings"]);
             if let Some(chosen) =
@@ -91,18 +97,10 @@ impl App {
                 return self.enter_pick(chosen);
             }
         }
-        if name == "layout.template.save" && !form.fields.is_empty() {
-            if let Some(revision) = fetched["layout_revision"].as_u64() {
-                form.preset
-                    .entry("expected_revision")
-                    .or_insert(json!(revision));
-            } else if !form.preset.contains_key("expected_revision") {
-                form.blocked =
-                    Some("Couldn’t read the current layout. Close and try again.".into());
-            }
+        if name == "layout.template.save" {
+            form.preset.insert("create_if_absent".into(), json!(true));
             if default_flow
                 && form.blocked.is_none()
-                && fetched["layouts"].is_array()
                 && let Some(chosen) = pick::Pick::for_layout_save(
                     form.clone(),
                     &ctx,
@@ -172,29 +170,10 @@ impl App {
         } else {
             let mut fields = form.values();
             let name = form.action.clone();
-            if name == "agent.snooze"
-                && let Some(duration) = fields
-                    .remove("quiet_duration")
-                    .and_then(|value| value.as_f64())
-            {
-                let unit = fields.remove("quiet_unit");
-                let factor = match unit.as_ref().and_then(Value::as_str) {
-                    Some("seconds") => 1_000.0,
-                    Some("hours") => 3_600_000.0,
-                    _ => 60_000.0,
-                };
-                fields.insert("for_ms".into(), json!((duration * factor).round() as u64));
+            if name == "agent.snooze" {
+                snooze_values(&mut fields, panels::run_now::now_ms());
             }
             let mut values = Value::Object(fields);
-            if name == "workspace.defaults"
-                && values["color"].is_string()
-                && values["cwd"].is_null()
-                && values["env"].is_null()
-                && values["config"].is_null()
-                && self.saves_portable_preferences(&name)
-            {
-                values["config"] = json!(true);
-            }
             // Saving a visual setting from the UI follows the same path as a preset.
             if matches!(name.as_str(), "settings.set" | "settings.reset")
                 && values["client"].is_null()
@@ -251,5 +230,50 @@ impl App {
             self.launch_action(name, params);
         }
         self.force_dirty = true;
+    }
+}
+
+fn snooze_values(fields: &mut serde_json::Map<String, Value>, now: u64) {
+    if let Some(duration) = fields.remove("quiet_duration").and_then(|v| v.as_f64()) {
+        let unit = fields.remove("quiet_unit");
+        let factor = match unit.as_ref().and_then(Value::as_str) {
+            Some("seconds") => 1_000.0,
+            Some("hours") => 3_600_000.0,
+            _ => 60_000.0,
+        };
+        fields.insert("for_ms".into(), json!((duration * factor).round() as u64));
+    }
+    if !fields.contains_key("until_ms")
+        && let Some(ms) = fields
+            .get("for_ms")
+            .and_then(Value::as_u64)
+            .filter(|ms| *ms > 0)
+    {
+        // Use the time of submission even if the window's action queue is busy.
+        const MAX_SNOOZE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+        fields.insert(
+            "until_ms".into(),
+            json!(now.saturating_add(ms.min(MAX_SNOOZE_MS))),
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn p20c_snooze_submission_uses_absolute_deadlines() {
+    let now = 12_345;
+    for (mut values, expected) in [
+        (json!({"for_ms": 900_000}), json!(now + 900_000)),
+        (
+            json!({"quiet_duration": 0.5, "quiet_unit": "hours"}),
+            json!(now + 1_800_000),
+        ),
+        (json!({"for_ms": 0, "until_ms": 50_000}), json!(50_000)),
+        (json!({"for_ms": 0}), Value::Null),
+    ] {
+        snooze_values(values.as_object_mut().unwrap(), now);
+        assert_eq!(values["until_ms"], expected);
+        assert!(values["for_ms"].is_u64());
+        assert!(values.get("quiet_duration").is_none() && values.get("quiet_unit").is_none());
     }
 }

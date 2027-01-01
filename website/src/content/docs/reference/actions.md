@@ -47,6 +47,8 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | List and detach the windows connected to the service, and take a picture of one | `window.detach`, `window.list`, `window.report`, `ui.screenshot` |
 | Write a report for a bug, or quit and end all shells | `app.diagnostics`, `app.quit_all` |
 
+**Not in release 1.0.0.** Pass `create_if_absent: true` to `layout.template.save` to save only when the name is unused. An existing name returns a `conflict` error. By default, this action replaces an existing layout of the same name.
+
 ## Agents and coordination
 
 | What it is for | Actions |

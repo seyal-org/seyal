@@ -98,3 +98,82 @@ fn theme_create_if_absent_publishes_only_one_concurrent_import() {
     drop(rt);
     common::remove_own(&dir).unwrap();
 }
+
+#[test]
+fn p20c_layout_create_only_is_atomic_and_keeps_legacy_replacement() {
+    use seyal_core::access::{Caller, with_caller};
+
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"P20"})).unwrap()["workspace"].clone();
+    let argv = ["/bin/sh", "-c", "sleep 30"];
+    let new_tab = || {
+        rt.call("tab.create", json!({"workspace":ws, "argv":argv}))
+            .unwrap()
+    };
+    let first = new_tab();
+    let second = new_tab();
+    rt.call(
+        "pane.split",
+        json!({"pane":second["pane"], "dir":"right", "argv":argv}),
+    )
+    .unwrap();
+    let gate = Barrier::new(2);
+    let replies = std::thread::scope(|scope| {
+        [&first["tab"], &second["tab"]]
+            .map(|tab| {
+                let rt = &rt;
+                let gate = &gate;
+                scope.spawn(move || {
+                    let grant = Caller {
+                        actions: Some(vec!["layout.template.save".into()]),
+                        ..Caller::full()
+                    };
+                    with_caller(Some(grant), || {
+                        assert!(rt.call("layout.get", json!({})).is_err());
+                        gate.wait();
+                        rt.call(
+                            "layout.template.save",
+                            json!({
+                                "name":"new", "tab":tab, "create_if_absent":true
+                            }),
+                        )
+                    })
+                })
+            })
+            .map(|handle| handle.join().unwrap())
+    });
+    assert_eq!(
+        replies.iter().filter(|reply| reply.is_ok()).count(),
+        1,
+        "{replies:?}"
+    );
+    assert_eq!(
+        replies
+            .iter()
+            .find_map(|reply| reply.as_ref().err())
+            .unwrap()
+            .code,
+        "conflict"
+    );
+    let export = || {
+        rt.call("layout.template.export", json!({"name":"new"}))
+            .unwrap()["root"]
+            .clone()
+    };
+    let original = export();
+    let replacement = if replies[0].is_ok() {
+        &second["tab"]
+    } else {
+        &first["tab"]
+    };
+    rt.call(
+        "layout.template.save",
+        json!({"name":"new", "tab":replacement}),
+    )
+    .unwrap();
+    assert_ne!(export(), original);
+    assert_eq!(
+        rt.call("layout.template.list", json!({})).unwrap(),
+        json!(["new"])
+    );
+}

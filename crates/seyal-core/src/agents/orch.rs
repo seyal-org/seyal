@@ -591,10 +591,10 @@ impl Runtime {
             });
             let item = json!({"agent": n, "alias": alias, "state": state, "source": v["source"], "unread": unread,
                 "settled_by": settled.as_ref().map(|(b, t)| json!({"by": b, "at_ms": t}))});
-            let group = if snooze.is_some_and(|t| t > now) {
-                "snoozed"
-            } else if state == "blocked" {
+            let group = if state == "blocked" {
                 "needs_input"
+            } else if snooze.is_some_and(|t| t > now) {
+                "snoozed"
             } else if settled.is_some() && state != "working" {
                 "settled"
             } else if state == "working" {

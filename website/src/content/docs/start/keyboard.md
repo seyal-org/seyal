@@ -123,6 +123,8 @@ Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar.
 
 **Not in release 1.0.0.** If a command has moved, search for its old name to see where to find it. For example, **Choose Split Style…** leads to **Settings → Workspaces → Splits**. These notices are available for one release. Existing Favorites, Recent entries, shortcuts and action names still run their commands. **Change Setting…** lets you filter common choices in the palette. Try “cursor shape”, then choose **Block**, **Bar** or **Underline**. Choose **Enter Setting and Value…** to use the form for another setting, or **Open Settings** to browse the full controls. Configured `[actions]` forms and parameters take precedence. **Record Pane** offers Start or Stop for the focused pane. **Start Recording Pane** and **Stop Recording Pane** still run independently.
 
+**Not in release 1.0.0.** In **Change Keyboard Shortcut…**, enter a key chord and a command ID, such as `pane.title`, to assign a shortcut from the palette. A command can receive a shortcut even if it has never had one.
+
 Search for **Sidebar**, **Appearance**, **Palette**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting.
 
 The Keymap uses palette titles with keys on the right. Search Panes lists all panes before you type.

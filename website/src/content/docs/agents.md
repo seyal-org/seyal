@@ -13,7 +13,7 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 
 Search the command palette for **New Agent Task…**. Describe the work, choose an installed agent and check its folder. In a Git repository, Seyal proposes a new branch and worktree. Choose **This folder** to stay in the current checkout. The agent opens in a tab and appears in the sidebar.
 
-**Not in release 1.0.0.** Search for **Snooze Agent Alerts…** and choose an agent. If an agent is focused, it starts highlighted. Choose a preset, enter a duration in minutes, seconds or hours, or pick **Resume alerts now**. **Until 9:00 tomorrow** uses your local time and ends at that time even if the request reaches the service later.
+**Not in release 1.0.0.** Search for **Snooze Agent Alerts…** and choose an agent. If an agent is focused, it starts highlighted. Choose a preset, enter a duration in minutes, seconds or hours, or pick **Resume alerts now**. The duration starts when you submit it. **Until 9:00 tomorrow** uses your local time. New completion and failure notifications are quiet until the deadline. Questions and approvals remain visible.
 
 The picker uses `seyal --ctl agent.presets` and offers every installed agent with a launch profile unless its profile opts out. **Installed** means Seyal found the executable. Sign in and review prompts in the agent’s terminal. A profile without approval modes has no **Approvals** field and starts with the agent’s own defaults. If Seyal hasn’t recognized a ready screen, the task waits and the window says it is waiting for the agent to be ready.
 

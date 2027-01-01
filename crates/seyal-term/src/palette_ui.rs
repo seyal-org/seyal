@@ -352,7 +352,8 @@ fn draw_row(
             .filter(|b| !b.is_empty())
             .map(str::to_owned);
     }
-    let described = if available || row["palette_destination"].is_string() {
+    let move_notice = row["palette_destination"].is_string() && row["reason"] == row["description"];
+    let described = if available || move_notice {
         let text = row["description"].as_str().unwrap_or("");
         match row["conflict"].as_str() {
             Some(note) => format!("{text} {note}"),

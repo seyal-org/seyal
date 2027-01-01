@@ -365,9 +365,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "layout.template.save",
-        description: "Save a named layout template",
+        description: "Save a named layout template. create_if_absent:true refuses an existing name",
         scope: "control",
-        params: "{name, tab}",
+        params: "{name, tab, create_if_absent?:bool}",
     },
     ActionSpec {
         name: "layout.template.list",

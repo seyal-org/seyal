@@ -14,7 +14,6 @@ const OWN_COMMANDS: &[&str] = &[
     "tab.rename",
     "pane.title",
     "remote.open_session",
-    "keys.bind",
 ];
 
 /// Whether Tab on `row` may try to open its choices: a plain Core action, not a jump, a "more
@@ -31,19 +30,13 @@ fn can_probe(row: &Value) -> bool {
         && !OWN_COMMANDS.contains(&name)
 }
 
-/// Read choices from the same service as the action. For Save Layout, read the revision first
-/// so a save after another writer's model change cannot replace a layout under a stale name.
+/// Read choices from the same service as the action. Core checks names on create-only saves.
 pub(super) fn fetch_choices(
     worker: &mut super::dispatch::ServiceWorker,
     ask: &str,
     known_layout: bool,
     out: &mut Value,
 ) {
-    if ask == "layout.template.save" {
-        out["layout_revision"] = worker
-            .call("layout.get", json!({}))
-            .map_or(Value::Null, |layout| layout["revision"].clone());
-    }
     if known_layout || ask == "layout.template.save" {
         out["layouts"] = worker
             .call("layout.template.list", json!({}))

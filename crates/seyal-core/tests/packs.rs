@@ -283,6 +283,21 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 /// edited; a change that is not additive fails here.
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
+        "layout.template.save",
+        "{name, tab}",
+        "{name, tab, create_if_absent?:bool}",
+    ),
+    (
+        "theme.import",
+        "{text, format?, name?, save?}",
+        "{text, format?, name?, save?, create_if_absent?:bool}",
+    ),
+    (
+        "agent.snooze",
+        "{agent, for_ms}",
+        "{agent, for_ms, until_ms?:integer}",
+    ),
+    (
         "session.send_key",
         "logo?, text?}",
         "logo?, text?, option_as_alt?:bool}",

@@ -382,6 +382,9 @@ pub(crate) fn deliver(rt: &Runtime, ev: &Event) {
     let Some((kind, id, state, title, line)) = classify(rt, ev) else {
         return;
     };
+    if super::alerts::is_snoozed_news(rt, ev) {
+        return;
+    }
     let key = episode_key(rt, ev, kind, &id, &state);
     // A submitted turn's own completion names it: a later turn is news even if no work was seen.
     let turn = ev.data["submission"]["generation"]
@@ -475,6 +478,89 @@ mod tests {
             sent += usize::from(now.iter().any(|k| !k.contains('#') && !held.contains(k)));
         }
         sent
+    }
+
+    #[test]
+    fn p20c_snooze_holds_ordinary_notifications_and_keeps_requests() {
+        let rt = watching(&["agent_done", "agent_failed", "agent_blocked", "approval"]);
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"w", "argv":["/bin/sh","-c","sleep 30"],
+                }),
+            )
+            .unwrap();
+        let session = &started["session"];
+        let snooze = |until| {
+            rt.call(
+                "agent.snooze",
+                json!({"agent":"w", "for_ms":0, "until_ms":until}),
+            )
+            .unwrap()
+        };
+        snooze(now_ms() + 60_000);
+        let event = |seq, status, kind: Option<&str>| {
+            let mut ev = state(seq, status, None);
+            ev.data["session"] = session.clone();
+            if let Some(kind) = kind {
+                ev.data["wait"] = json!({"kind":kind, "source":"observed"});
+            }
+            ev
+        };
+        for (seq, status) in [(1, "done"), (2, "failed"), (3, "idle")] {
+            let mut ordinary = event(seq, status, None);
+            ordinary.data["turn_finished"] = json!(status == "idle");
+            crate::events::alerts::on_event(&rt, &ordinary);
+            assert_eq!(notices(&rt, &[ordinary]), 0, "{status}");
+        }
+        assert!(
+            rt.call("alert.list", json!({})).unwrap()["alerts"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let question = event(4, "blocked", Some("input"));
+        crate::events::alerts::on_event(&rt, &question);
+        assert_eq!(notices(&rt, &[question]), 1);
+        let alerts = rt.call("alert.list", json!({})).unwrap();
+        assert_eq!(alerts["alerts"][0]["kind"], "request");
+
+        rt.call(
+            "request.create",
+            json!({"kind":"approve","title":"Confirm the edit","agent":"w"}),
+        )
+        .unwrap();
+        let alerts = rt.call("alert.list", json!({})).unwrap();
+        assert_eq!(alerts["alerts"][0]["line"], "Confirm the edit");
+        assert!(
+            rt.more
+                .core
+                .d
+                .locked()
+                .notify
+                .seen
+                .iter()
+                .any(|key| key.starts_with("approval:"))
+        );
+
+        snooze(now_ms().saturating_sub(1));
+        let done = event(5, "done", None);
+        crate::events::alerts::on_event(&rt, &done);
+        assert_eq!(notices(&rt, &[done]), 1);
+        let alerts = rt.call("alert.list", json!({})).unwrap();
+        assert_eq!(alerts["alerts"].as_array().unwrap().len(), 3);
+
+        snooze(now_ms() + 60_000);
+        rt.call(
+            "agent.report",
+            json!({
+                "agent":"w", "state":"blocked", "wait":{"kind":"input"}
+            }),
+        )
+        .unwrap();
+        let inbox = rt.call("agent.inbox", json!({})).unwrap();
+        assert_eq!(inbox["groups"]["needs_input"][0]["agent"], "w");
     }
 
     #[test]

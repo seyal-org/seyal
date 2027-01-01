@@ -103,7 +103,10 @@ impl App {
             self.palette_dispatch = Dispatch::start(self.rt.clone(), "palette-search");
         }
         // What an earlier failed ask left unknown is asked again here, off the UI thread.
-        let unknown = self.unknown_param_methods();
+        let mut unknown = self.unknown_param_methods();
+        if self.params_unknown("theme.import") && !unknown.iter().any(|id| id == "theme.import") {
+            unknown.push("theme.import".into());
+        }
         let portable_unknown = self.portable_unknown();
         let recent = self.palette_recent.clone();
         let recording_requested = !asked.is_empty()
@@ -162,6 +165,17 @@ impl App {
                     } else {
                         Value::Null
                     };
+                    let recording_context = &request["context"];
+                    let recording_action = recording_context["session"]
+                        .as_str()
+                        .and_then(|session| palette_rows::recording_action(session, &captures))
+                        .and_then(|id| {
+                            let lookup = worker.call(
+                                "actions.search",
+                                json!({"query":id, "context":recording_context, "brief":true}),
+                            ).ok()?;
+                            lookup["results"].as_array()?.iter().find(|row| row["id"] == id).cloned()
+                        });
                     json!({
                         "params": unknown.iter().map(|m| {
                             (m.clone(), worker
@@ -178,6 +192,8 @@ impl App {
                         "favorites": favorites,
                         "favorite_rows": saved_rows,
                         "captures": captures,
+                        "recording_context": recording_context["session"],
+                        "recording_action": recording_action,
                         "favorite_key": worker
                             .call("settings.get", json!({"key": "palette.favorite_key"}))
                             .unwrap_or(Value::Null),
@@ -297,8 +313,12 @@ impl App {
                 .chain(&self.palette_recent)
                 .any(|id| id == key)
         };
-        let rows_of =
-            |result| palette_rows::rows_from_search_preserving(result, mac, &claimed, &saved);
+        let file_import = self.action_accepts_param("theme.import", "create_if_absent");
+        let rows_of = |result| {
+            palette_rows::rows_from_search_preserving(result, mac, &claimed, &saved)
+                .into_iter()
+                .filter(move |row| file_import || row["key"] != palette_rows::THEME_FILE_ROW)
+        };
         let mut rows: Vec<Value> = self
             .palette_raw
             .iter()
@@ -327,11 +347,28 @@ impl App {
             rows.extend(self.local_palette_rows(&query));
             let mut toggle = palette_rows::recording_toggle();
             if action_matches(&toggle, &form::fold(&query)) {
-                palette_rows::recording_state(
-                    &mut toggle,
-                    self.active_session(),
-                    &reply["captures"],
-                );
+                let session = self.active_session();
+                let captures = &reply["captures"];
+                palette_rows::recording_state(&mut toggle, session, captures);
+                if toggle["available"] == true {
+                    let action = &reply["recording_action"];
+                    let id = session
+                        .and_then(|session| palette_rows::recording_action(session, captures));
+                    let current = reply["recording_context"].as_str() == session
+                        && action["id"].as_str() == id;
+                    let permitted = current && action["available"] == true;
+                    toggle["available"] = json!(permitted);
+                    if !permitted {
+                        toggle["reason"] = action["unavailable_reason"]
+                            .as_str()
+                            .filter(|_| current)
+                            .unwrap_or("couldn’t check recording permissions")
+                            .into();
+                        if current {
+                            toggle["code"] = action["unavailable_code"].clone();
+                        }
+                    }
+                }
                 rows.push(toggle);
             }
         }
@@ -714,7 +751,6 @@ impl App {
                 self.set_overlay(Overlay::None);
                 return self.open_settings_page("shortcuts");
             }
-            "keys.bind" if from_list => return self.open_settings_page("shortcuts"),
             "workspace.create" => return self.new_workspace(),
             "workspace.rename" | "tab.rename" | "pane.title" => {
                 self.rename_focused(&name, &Value::Null);

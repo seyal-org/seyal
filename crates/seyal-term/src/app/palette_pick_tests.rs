@@ -869,3 +869,236 @@ fn p20_file_theme_import_has_its_own_row_and_keeps_the_saved_text_form() {
         assert!(!form.values().contains_key("save"));
     }
 }
+
+#[test]
+fn p20c_shortcut_editor_keeps_search_and_saved_palette_paths() {
+    let mut app = with_layouts(&[]);
+    let at = search_for(&mut app, "change keyboard shortcut", "keys.bind");
+    app.run_palette_entry(at);
+    app.settle_palette();
+    let mut form = app.form.take().expect("palette shortcut editor");
+    assert_eq!(form.action, "keys.bind");
+    form.fields
+        .iter_mut()
+        .find(|field| field.key == "action")
+        .unwrap()
+        .text = "pane.swap".into();
+    form.fields
+        .iter_mut()
+        .find(|field| field.key == "chord")
+        .unwrap()
+        .text = "ctrl+shift+f12".into();
+    assert!(form.validate());
+    app.run_form(form);
+    let keys = app.call("keys.list", json!({}));
+    assert!(
+        keys["bindings"].as_array().unwrap().iter().any(|binding| {
+            binding["action"] == "pane.swap" && binding["chord"] == "ctrl+shift+f12"
+        }),
+        "{keys}"
+    );
+
+    app.call(
+        "settings.set",
+        json!({"key":"palette.favorites","value":"keys.bind"}),
+    );
+    app.set_overlay(Overlay::Palette);
+    app.query.clear();
+    app.refilter_now();
+    let at = app
+        .filtered
+        .iter()
+        .position(|row| row["name"] == "keys.bind")
+        .unwrap();
+    assert_eq!(app.filtered[at]["section"], "Favorites");
+    app.run_palette_entry(at);
+    app.settle_palette();
+    assert_eq!(app.form.as_ref().unwrap().action, "keys.bind");
+    named(&mut app, NamedKey::Escape);
+
+    app.call(
+        "settings.set",
+        json!({"key":"palette.favorites","value":""}),
+    );
+    app.refilter_now();
+    let at = app
+        .filtered
+        .iter()
+        .position(|row| row["name"] == "keys.bind")
+        .unwrap();
+    assert_eq!(app.filtered[at]["section"], "Recent");
+    app.filtered[at]["preset"] = json!({"action":"pane.title"});
+    app.run_palette_entry(at);
+    app.settle_palette();
+    let form = app
+        .form
+        .as_ref()
+        .expect("palette editor with the saved parameters");
+    assert_eq!(form.values()["action"], "pane.title");
+    assert!(form.fields.iter().any(|field| field.key == "chord"));
+}
+
+#[test]
+fn p20c_colour_only_preset_keeps_the_local_override() {
+    let dir = crate::test_support::root().join(format!("p20c-colour-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("config.toml");
+    let config = "[workspace_colors]\nW = \"#112233\"\n";
+    std::fs::write(&file, config).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "app::palette_pick_tests::p20c_colour_only_preset_child",
+            "--ignored",
+        ])
+        .env("SEYAL_CONFIG", &file)
+        .env("SEYAL_P20C_COLOUR_CHILD", "1")
+        .status()
+        .unwrap();
+    let actual = std::fs::read_to_string(&file).unwrap();
+    crate::test_support::remove_own(&dir).unwrap();
+    assert!(status.success());
+    assert_eq!(actual, config);
+}
+
+#[test]
+#[ignore = "run by the colour-only preset test with an isolated config file"]
+fn p20c_colour_only_preset_child() {
+    assert!(std::env::var_os("SEYAL_P20C_COLOUR_CHILD").is_some());
+    let mut app = with_layouts(&[]);
+    app.snapshot_mode = false;
+    let row = json!({"name":"workspace.defaults", "title":"My swatch",
+        "preset":{"color":"#445566"}});
+    app.start_palette_action("workspace.defaults".into(), &row, true);
+    app.settle_palette();
+    let layout = app.call("layout.get", json!({}));
+    let workspace = layout["model"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|workspace| workspace["id"] == app.workspace)
+        .unwrap();
+    assert_eq!(workspace["color"], "#445566");
+}
+
+#[test]
+fn p20c_layout_picker_saves_without_layout_read_access() {
+    let mut app = with_layouts(&[]);
+    let tab = app.tab.clone();
+    let id = app.prep_seq + 1;
+    app.form_prep = Some(PendingForm {
+        id,
+        name: "layout.template.save".into(),
+        row: json!({"name":"layout.template.save", "args":[
+            {"name":"name","type":"string","required":true},
+            {"name":"tab","kind":"tab","required":true}
+        ]}),
+        from_list: true,
+    });
+    app.prep_tx.send((id, Value::Null)).unwrap();
+    app.poll_palette();
+    let row = app
+        .filtered
+        .first()
+        .expect("name entry offered without a layout list");
+    let form = app
+        .pick
+        .as_ref()
+        .expect("layout picker without layout.get")
+        .save_layout(row)
+        .unwrap();
+    assert_eq!(form.values()["create_if_absent"], true);
+    named(&mut app, NamedKey::Enter);
+    let saved = app.call("layout.template.list", json!({}));
+    assert_eq!(saved.as_array().unwrap().len(), 1, "{saved}");
+    assert_eq!(app.tab, tab);
+}
+
+#[test]
+fn p20c_layout_picker_replaces_only_through_the_actions_choice() {
+    let mut app = with_layouts(&["review"]);
+    let saved =
+        |app: &App| app.call("layout.template.export", json!({"name":"review"}))["root"].clone();
+    let original = saved(&app);
+    app.call(
+        "pane.split",
+        json!({"pane":app.focused,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+    );
+    app.refresh_layout();
+    let at = search_for(&mut app, "save layout", "layout.template.save");
+    app.run_palette_entry(at);
+    app.settle_palette();
+    app.query = "review".into();
+    app.show_pick_rows();
+    assert_eq!(saved(&app), original);
+    app.palette_actions_key = "cmd+k".into();
+    app.modifiers = ModifiersState::SUPER;
+    key(&mut app, WinitKey::Character("k".into()));
+    app.modifiers = ModifiersState::empty();
+    assert_eq!(titles(&app), ["Replace “review”"]);
+    named(&mut app, NamedKey::Enter);
+    assert_ne!(saved(&app), original);
+    assert_eq!(
+        app.call("layout.template.list", json!({})),
+        json!(["review"])
+    );
+}
+
+#[test]
+fn p20c_diff_file_text_keeps_its_string_type() {
+    let mut app = with_layouts(&[]);
+    let at = search_for(&mut app, "open diff", "diff.view");
+    app.run_palette_entry(at);
+    app.settle_palette();
+    let form = app.form.as_mut().expect("diff form");
+    for name in ["null", "true", "12"] {
+        form.fields
+            .iter_mut()
+            .find(|field| field.key == "file")
+            .unwrap()
+            .text = name.into();
+        assert_eq!(form.values()["file"], name);
+    }
+}
+
+#[test]
+fn p20c_record_pane_uses_the_permission_for_its_next_action() {
+    let mut app = with_layouts(&[]);
+    let session = app.active_session().unwrap().to_owned();
+    for (captures, id) in [
+        (json!([]), "capture.start"),
+        (json!([{"session":session}]), "capture.stop"),
+    ] {
+        let reason = format!("this grant does not allow {id}");
+        let reply = json!({"captures":captures, "recording_context":session, "recording_action":{
+            "id":id, "available":false, "unavailable_reason":reason,
+            "unavailable_code":"outside_grant"
+        }});
+        app.palette_hook = Some(Arc::new(move |_| reply.clone()));
+        let at = search_for(&mut app, "record pane", "capture.toggle");
+        assert_eq!(app.filtered[at]["available"], false);
+        assert_eq!(app.filtered[at]["reason"], reason);
+        assert_eq!(app.filtered[at]["code"], "outside_grant");
+        app.run_palette_entry(at);
+        assert!(app.form.is_none());
+    }
+}
+
+#[test]
+fn p20c_theme_file_row_requires_service_support_for_create_only_import() {
+    let mut app = with_layouts(&[]);
+    let reply = json!({
+        "search":{"results":[{"id":"theme.import","presentation":{
+            "title":"Import Terminal Theme…",
+            "variants":[{"title":"Import Terminal Theme File…"}]
+        }}]},
+        "params":{"theme.import":{"results":[{"id":"theme.import","args":[{"name":"text"}]}]}}
+    });
+    app.palette_hook = Some(Arc::new(move |_| reply.clone()));
+    search_for(&mut app, "import terminal theme", "theme.import");
+    assert!(
+        app.filtered
+            .iter()
+            .all(|row| row["key"] != palette_rows::THEME_FILE_ROW)
+    );
+}

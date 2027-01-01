@@ -97,6 +97,12 @@ pub(super) struct NamedTab {
     pub(super) tab: String,
 }
 #[derive(Deserialize)]
+pub(super) struct SaveTemplate {
+    pub(super) name: String,
+    pub(super) tab: String,
+    pub(super) create_if_absent: Option<bool>,
+}
+#[derive(Deserialize)]
 pub(super) struct TabName {
     pub(super) tab: String,
     pub(super) name: String,

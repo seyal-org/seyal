@@ -291,7 +291,7 @@ pub(super) fn default_flow(row: &Value) -> bool {
 }
 
 fn theme_file_flow(row: &Value) -> bool {
-    row["key"] == "theme.import#Import Terminal Theme File…" && default_flow(row)
+    row["key"] == super::palette_rows::THEME_FILE_ROW && default_flow(row)
 }
 
 pub(super) mod catalogue {
@@ -448,6 +448,12 @@ pub(super) mod catalogue {
                 field.kind = Some("folder".into());
                 field.hint = Some("string".into());
                 field.text = ctx.cwd.clone().unwrap_or_default();
+                field
+            }
+            ("diff.view", "file") => {
+                let mut field = Field::new(name, "Changed file", Control::Text);
+                field.hint = Some("string".into());
+                field.help = Some("Use the file path shown by Git.".into());
                 field
             }
             _ => return None,

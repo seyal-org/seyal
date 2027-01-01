@@ -537,6 +537,7 @@ mod layout_save {
             }
             let mut form = self.form.clone();
             form.title = "Replace Saved Layout".into();
+            form.preset.insert("create_if_absent".into(), json!(false));
             form.fields = vec![crate::app::form::Field::new(
                 "name",
                 "Saved layout",

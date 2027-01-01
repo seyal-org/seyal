@@ -972,6 +972,8 @@ title = "Change Keyboard Shortcut…"
 description = "Assign a key to a command."
 group = "Settings"
 visibility = "primary"
+fields = ["action"]
+labels = { action = "Command" }
 
 ["keys.unbind"]
 title = "Remove Keyboard Shortcut…"
