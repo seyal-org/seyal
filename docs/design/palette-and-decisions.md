@@ -297,6 +297,8 @@ appearance presets are generated from the current window.
 | Kubernetes Contexts | Agent-only | Hidden | — | `kube.contexts` |
 | Open Pane on Kubernetes Context… | Agent-only | Hidden | — | `kube.open_pane` |
 | Pane's Kubernetes Context | Agent-only | Hidden | — | `kube.pane_context` |
+| Change Pane's Kubernetes Context or Namespace… | Keep | Search | — | `kube.pane_set` |
+| Label Kubernetes Context… | Agent-only | Hidden | — | `kube.label_context` |
 | Save Forward Rule… | Agent-only | Hidden | — | `forward.rule_add` |
 | Edit Forward Rule… | Agent-only | Hidden | — | `forward.rule_edit` |
 | Remove Forward Rule… | Agent-only | Hidden | — | `forward.rule_remove` |

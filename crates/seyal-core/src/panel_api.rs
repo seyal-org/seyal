@@ -349,6 +349,14 @@ impl Runtime {
             {
                 row["environment"] = self.label_view(&name);
             }
+            // A Kubernetes pane whose place is not known counts as protected until it is.
+            if left
+                && row["environment"]["protected"] != true
+                && self.unknown_place_protection(sid).is_some()
+                && self.protection_on()
+            {
+                row["protected_until_known"] = json!(true);
+            }
             if endpoint == "unknown" {
                 // Not known to be this machine: a client must not show or inspect it as local.
                 row["endpoint"] = json!("unknown");

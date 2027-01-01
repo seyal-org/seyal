@@ -48,6 +48,16 @@ pub(super) fn parse(v: &Value) -> Option<EnvTag> {
     })
 }
 
+/// What a Kubernetes pane whose place Core cannot name wears: protected until it is known.
+pub(super) fn unknown_place() -> EnvTag {
+    EnvTag {
+        name: "unknown".into(),
+        display: "unknown".into(),
+        color: None,
+        protected: true,
+    }
+}
+
 impl EnvTag {
     /// What a screen reader and the pane description say: "staging" or "prod, protected".
     pub(super) fn words(&self) -> String {

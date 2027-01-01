@@ -18,6 +18,9 @@ impl App {
             self.palette_agents = agents.clone();
         }
         let probing = std::mem::take(&mut self.probing);
+        if name == "kube.pane_set" && self.place_menu_from_palette(&row) {
+            return;
+        }
         let mut ctx = self.form_context();
         ctx.layouts = fetched["layouts"]
             .as_array()

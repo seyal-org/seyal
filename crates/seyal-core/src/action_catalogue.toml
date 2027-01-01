@@ -1302,6 +1302,20 @@ group = "Connections"
 visibility = "automation"
 keywords = ["kubectl", "kubeconfig", "cluster", "namespace"]
 
+["kube.pane_set"]
+title = "Change Pane's Kubernetes Context or Namespace…"
+description = "Move one pane to another context or namespace without changing your kubeconfig or other panes."
+group = "Connections"
+visibility = "advanced"
+keywords = ["kubectl", "kubeconfig", "cluster", "namespace", "context", "switch"]
+
+["kube.label_context"]
+title = "Label Kubernetes Context…"
+description = "Mark a context as production, staging or another label, once for every pane."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "cluster", "prod", "production", "staging", "label", "environment"]
+
 ["kube.pane_context"]
 title = "Pane's Kubernetes Context"
 description = "Show which context a pane is on, when that is known."
