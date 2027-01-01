@@ -1,9 +1,9 @@
 //! Inverses for moving live panes and tabs. Only placement and view state are restored.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::layout::Workspace;
+use crate::layout::{Tab, Workspace};
 
 #[derive(Clone, Copy)]
 pub(in crate::runtime) enum MoveKind {
@@ -47,22 +47,33 @@ impl MovePlace {
 
     fn matches_after_navigation(&self, model: &Model) -> bool {
         self.workspaces.len() == model.workspaces.len()
-            && self.workspaces.iter().zip(&model.workspaces).all(|(expected, current)| {
-                if expected == current {
-                    return true;
-                }
-                // Activating a tab or focusing a pane is often part of finishing a drag.
-                // Check the layout while allowing those view changes.
-                let mut expected = expected.clone();
-                expected.active_tab = current.active_tab;
-                for (old, now) in expected.tabs.iter_mut().zip(&current.tabs) {
-                    old.focus.clone_from(&now.focus);
-                    old.focus_history.clone_from(&now.focus_history);
-                    old.zoomed.clone_from(&now.zoomed);
-                    old.zoomed_by.clone_from(&now.zoomed_by);
-                }
-                expected == *current
-            })
+            && self
+                .workspaces
+                .iter()
+                .zip(&model.workspaces)
+                .all(|(expected, current)| {
+                    if expected == current {
+                        return true;
+                    }
+                    // Activating a tab or focusing a pane is often part of finishing a drag.
+                    // Check the layout while allowing those view changes.
+                    let mut expected = expected.clone();
+                    expected.active_tab = current.active_tab;
+                    for (old, now) in expected.tabs.iter_mut().zip(&current.tabs) {
+                        old.focus.clone_from(&now.focus);
+                        old.focus_history.clone_from(&now.focus_history);
+                        old.zoomed.clone_from(&now.zoomed);
+                        old.zoomed_by.clone_from(&now.zoomed_by);
+                    }
+                    expected == *current
+                })
+    }
+
+    fn tabs(&self) -> BTreeMap<&str, (&str, &Tab)> {
+        self.workspaces
+            .iter()
+            .flat_map(|w| w.tabs.iter().map(|t| (t.id.as_str(), (w.id.as_str(), t))))
+            .collect()
     }
 
     fn selection(model: &Model) -> BTreeSet<String> {
@@ -105,11 +116,35 @@ impl Movement {
     }
 
     pub(in crate::runtime) fn restore(&self, model: &mut Model) {
-        model.workspaces.clone_from(&self.restore.workspaces);
-        model.active_workspace = self.restore.active_workspace;
+        self.restore_placement(model);
         for pane in &mut model.panes {
             pane.selected = self.restore.selection.contains(&pane.id);
         }
+    }
+
+    fn restore_placement(&self, model: &mut Model) {
+        let expected = self.expected.tabs();
+        let current: BTreeMap<_, _> = model
+            .workspaces
+            .iter()
+            .flat_map(|w| &w.tabs)
+            .map(|t| (t.id.as_str(), t))
+            .collect();
+        let mut workspaces = self.restore.workspaces.clone();
+        for workspace in &mut workspaces {
+            for tab in &mut workspace.tabs {
+                if expected.get(tab.id.as_str()) == Some(&(workspace.id.as_str(), &*tab))
+                    && let Some(current) = current.get(tab.id.as_str())
+                {
+                    tab.focus.clone_from(&current.focus);
+                    tab.focus_history.clone_from(&current.focus_history);
+                    tab.zoomed.clone_from(&current.zoomed);
+                    tab.zoomed_by.clone_from(&current.zoomed_by);
+                }
+            }
+        }
+        model.workspaces = workspaces;
+        model.active_workspace = self.restore.active_workspace;
         model.restore_tab_history(&self.restore.tab_history);
     }
 
@@ -119,65 +154,79 @@ impl Movement {
                 return Err(stale("The layout"));
             }
             let observed = MovePlace::capture(model);
-            if observed.selection != self.expected.selection {
-                if !observed.selection.is_empty()
-                    || observed.active_workspace == self.expected.active_workspace
-                {
-                    return Err(stale("The broadcast selection"));
-                }
-                // Crossing workspaces clears selection on activation. Keep that clear when
-                // reversing the move so navigation cannot reselect broadcast destinations.
-                Arc::make_mut(&mut self.restore).selection.clear();
+            if observed.selection != self.expected.selection
+                && (!observed.selection.is_empty()
+                    || observed.active_workspace == self.expected.active_workspace)
+            {
+                return Err(stale("The broadcast selection"));
             }
-            self.expected = Arc::new(observed);
-            self.restore(model);
+            self.restore_placement(model);
+            // The history can outlive the conditions under which broadcast was enabled.
+            for pane in &mut model.panes {
+                pane.selected &= self.restore.selection.contains(&pane.id);
+            }
+            self = self.reversed(observed, model);
             Ok(())
         })?;
-        std::mem::swap(&mut self.expected, &mut self.restore);
         Ok(self)
+    }
+
+    fn reversed(&self, before: MovePlace, after: &Model) -> Self {
+        Self {
+            kind: self.kind,
+            expected: Arc::new(MovePlace::capture(after)),
+            restore: Arc::new(before),
+        }
+    }
+
+    pub(in crate::runtime) fn reverse_receipt(&self, before: &Model, after: &Model) -> Self {
+        self.reversed(MovePlace::capture(before), after)
     }
 }
 
 impl Runtime {
-    pub(in crate::runtime) fn capture_legacy_move(&self, method: &str) -> Option<Model> {
-        (MoveKind::legacy(method).is_some() && CALL_DEPTH.with(Cell::get) == 1 && self.edit_person())
-            .then(|| self.model.locked().clone())
+    pub(in crate::runtime) fn personal_legacy_move(&self, method: &str) -> Option<MoveKind> {
+        MoveKind::legacy(method).filter(|_| CALL_DEPTH.with(Cell::get) == 1 && self.edit_person())
+    }
+
+    pub(in crate::runtime) fn record_movement(&self, movement: Movement) {
+        if movement.expected != movement.restore {
+            self.push_edit(Edit::Move(movement));
+        }
     }
 
     /// Called while both the edit and layout gates order the move with other history entries
     /// and keep its receipt and layout current. Refused moves never reach this point.
-    pub(in crate::runtime) fn record_layout_move(
-        &self,
-        method: &str,
-        before: Option<&Model>,
-        reply: &Value,
-    ) {
-        if !handles(method)
-            || CALL_DEPTH.with(Cell::get) != 1
-            || !self.edit_person()
-        {
+    pub(in crate::runtime) fn record_layout_move(&self, reply: &Value) {
+        if CALL_DEPTH.with(Cell::get) != 1 || !self.edit_person() {
             return;
         }
-        let movement = match method {
-            "layout.move" => {
-                let Some(revision) = reply["undo"].as_u64() else {
-                    return;
-                };
-                let receipt = self.layout_move_undo.locked();
-                let Some(receipt) = receipt.as_ref().filter(|r| r.revision == revision) else {
-                    return;
-                };
-                receipt.movement.clone()
-            }
-            _ => {
-                let (Some(kind), Some(before)) = (MoveKind::legacy(method), before) else {
-                    return;
-                };
-                Movement::between(kind, before, &self.model.locked())
-            }
+        let Some(revision) = reply["undo"].as_u64() else {
+            return;
         };
-        if movement.expected != movement.restore {
-            self.push_edit(Edit::Move(movement));
+        let receipt = self.layout_move_undo.locked();
+        if let Some(receipt) = receipt.as_ref().filter(|r| r.revision == revision) {
+            self.record_movement(receipt.movement.clone());
         }
+    }
+
+    pub(in crate::runtime) fn record_move_receipt_restore(
+        &self,
+        original: &Movement,
+        redo: Movement,
+    ) {
+        let labels = {
+            let mut entries = self.edit_history.entries.locked();
+            let Some(index) = entries.undo.iter().rposition(|edit| {
+                matches!(edit, Edit::Move(movement) if Arc::ptr_eq(&movement.expected, &original.expected))
+            }) else {
+                return;
+            };
+            entries.undo.remove(index);
+            entries.redo.push_back(Edit::Move(redo));
+            entries.revision = entries.revision.saturating_add(1);
+            entries.labels()
+        };
+        self.emit("edit.history", labels);
     }
 }

@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::HashMap, path::Path};
 
-use super::layout_call::le;
+use super::layout_call::{PlacementTarget, le};
 use super::{
     closed_items::can_resume_conversation,
     closed_store::{PaneInfo, Record},
@@ -172,6 +172,11 @@ impl Runtime {
                 conversation: false,
             })
             .collect::<Vec<_>>();
+        let minimum = if person {
+            None
+        } else {
+            self.placement_minimum()
+        };
         let sessions = self.sessions.locked();
         if held.iter().any(|entry| {
             sessions
@@ -234,6 +239,19 @@ impl Runtime {
             }
             place_closed(&mut updated, record, &ready)?
         };
+        if let Some(needed) = minimum
+            && let Some(refusal) = self
+                .placement_with_grid(
+                    &model,
+                    &updated,
+                    Some(PlacementTarget::Pane(&first.pane.id)),
+                    needed,
+                    |id| sessions.get(id)?.placement_grid(),
+                )
+                .filter(|placement| placement.refused())
+        {
+            return Ok(Some(json!({"placement": refusal})));
+        }
         *model = updated;
         self.st.revision.fetch_add(1, Ordering::SeqCst);
         drop(model);
