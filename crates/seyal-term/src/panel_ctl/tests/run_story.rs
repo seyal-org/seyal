@@ -348,3 +348,26 @@ fn a_task_failing_after_its_run_closed_reaches_the_open_header() {
         crate::app::panels::run_now::now_summary(app.panels.run_evidence.as_ref().unwrap(), 0);
     assert_eq!(summary.pill.words, "Failed");
 }
+
+#[test]
+fn a_finished_run_updated_while_its_detail_is_hidden_is_not_shown_again_from_memory() {
+    let mut app = story_app(RunEvidence {
+        disposition: "closed".into(),
+        title: Some("Secret refund plan".into()),
+        ..live_run()
+    });
+    app.set_panel("activity", false, true);
+    app.run_updated_event("run-story");
+    assert!(app.panels.run_evidence.is_none());
+}
+
+#[test]
+fn a_gap_in_events_reads_an_open_finished_run_again() {
+    let mut app = story_app(RunEvidence {
+        disposition: "closed".into(),
+        ..live_run()
+    });
+    app.panels.run_io_tickets.extend([1, 2, 3, 4]);
+    app.apply_events(json!([{"seq": 1, "kind": crate::app::backend::GAP_KIND, "data": {}}]));
+    assert_eq!(app.panels.run_update_pending.as_deref(), Some("run-story"));
+}

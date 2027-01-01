@@ -371,6 +371,29 @@ fn undo_of_lead_and_all_agents_hides_the_agents_it_showed_and_keeps_them_running
 }
 
 #[test]
+fn undo_of_lead_and_all_agents_is_refused_when_a_shown_agent_ended_but_its_terminal_stays() {
+    let (rt, _, _) = request();
+    let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
+    ok(&rt, "layout.report_grid", json!({"tab":tab,"columns":200,"rows":40}));
+    let open = access::with_caller(Some(Caller::full()), || {
+        ok(&rt, "layout.choose", json!({"operation":"open","tab":tab,"columns":200}))
+    });
+    access::with_caller(Some(Caller::full()), || {
+        ok(
+            &rt,
+            "layout.choose",
+            json!({"operation":"apply","lease":open["lease"],"preset":"lead_and_all_agents"}),
+        )
+    });
+    let shown = panes(&rt);
+    assert_eq!(shown.len(), 6);
+    ok(&rt, "agent.close", json!({"agent":"w3","detach":true,"confirm":true}));
+    let undo = access::with_caller(Some(Caller::full()), || rt.call("edit.undo", json!({})));
+    assert!(undo.is_err(), "undo is refused");
+    assert_eq!(panes(&rt).len(), 6, "the terminal's pane stays");
+}
+
+#[test]
 fn an_old_lease_cannot_show_agents_after_the_tab_changed() {
     let (rt, _, _) = request();
     let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();

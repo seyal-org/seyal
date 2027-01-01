@@ -322,8 +322,9 @@ impl Runtime {
         });
     }
 
-    /// Whether the agent of this run is marked private: its words are never kept in a run.
-    pub(super) fn run_is_private(&self, run_id: &str) -> bool {
+    /// Whether the run's agent is known and not private: only then are its words kept. An agent
+    /// that is gone (its private mark went with it) keeps none.
+    pub(super) fn run_keeps_words(&self, run_id: &str) -> bool {
         let who = self
             .runs
             .locked()
@@ -331,12 +332,12 @@ impl Runtime {
             .get(run_id)
             .map(|row| (row.agent.clone(), row.session.clone()));
         who.is_some_and(|(agent, session)| {
-            self.x_per_of(&agent, &session, |per| per.private) == Some(true)
+            self.x_per_of(&agent, &session, |per| per.private) == Some(false)
         })
     }
 
     pub(super) fn run_excerpt(&self, run_id: &str, text: Option<&str>) -> Option<String> {
-        if !self.run_setting("runs.save_text") || self.run_is_private(run_id) {
+        if !self.run_setting("runs.save_text") || !self.run_keeps_words(run_id) {
             return None;
         }
         // Scrub before taking a prefix: truncation must not make a secret unrecognizable.
@@ -541,7 +542,7 @@ impl Runtime {
             .run_setting("runs.save_text")
             .then(|| receipt["run_id"].as_str())
             .flatten()
-            .filter(|run_id| !self.run_is_private(run_id))
+            .filter(|run_id| self.run_keeps_words(run_id))
             .and_then(|_| {
                 self.x_team(|team| {
                     team.tasks

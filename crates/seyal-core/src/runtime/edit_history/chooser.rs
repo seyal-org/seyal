@@ -16,6 +16,16 @@ pub(super) struct ChosenLayout {
 
 impl ChosenLayout {
     pub(super) fn replay(mut self, rt: &Runtime) -> Result<Self, ErrorBody> {
+        // A shown pane whose agent ended (its terminal stays) has no owner to hide it for.
+        let ownerless = {
+            let agents = rt.agents.locked();
+            self.shown
+                .iter()
+                .any(|(_, session)| !agents.values().any(|a| &a.session == session))
+        };
+        if ownerless {
+            return Err(stale("The layout"));
+        }
         rt.apply_history_layout("layout.changed", "layout.choose", |model| {
             if self.bindings.iter().any(|(id, session)| {
                 !model

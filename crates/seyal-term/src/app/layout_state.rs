@@ -269,7 +269,6 @@ impl App {
                     .panels
                     .run_evidence
                     .as_ref()
-                    .filter(|run| run.disposition == "live")
                     .map(|run| run.run_id.clone());
                 if let Some(run_id) = live_run_id {
                     self.run_updated_event(&run_id);
