@@ -76,6 +76,7 @@ mod task_verify;
 mod task_view;
 mod task_watch;
 pub(crate) mod team;
+pub(crate) mod titles;
 pub(crate) mod transcript;
 mod view;
 pub(crate) mod workflow;

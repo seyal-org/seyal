@@ -84,6 +84,10 @@ agent agents
 agents_api.rs agents
 agents_api agents
 agents agents
+agents/start.rs agents
+agents/task/completion.rs agents
+agents/titles.rs agents
+agents/task_state/wait_titles.rs agents
 usage agents
 activity.rs agents
 agent_path.rs agents

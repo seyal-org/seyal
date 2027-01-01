@@ -96,6 +96,11 @@ impl Runtime {
         if task_text.trim().is_empty() && shape != Shape::Delegate {
             return Err(err("invalid_params", "task must not be empty"));
         }
+        let title = if shape == Shape::Task {
+            self.task_title(&p["title"], &task_text)?
+        } else {
+            None
+        };
         let reply = match p["reply"].as_str().unwrap_or("auto") {
             "auto" | "result" => "result",
             "turn" => "turn",
@@ -850,6 +855,7 @@ impl Runtime {
                         // Not counted against a tree's parallel turns: these keep their own limits.
                         e.root = String::new();
                     }
+                    e.title = title.clone();
                     e.thread = thread_task.map(String::from);
                     e.after = after.clone();
                     e.reply = reply.into();
@@ -1361,5 +1367,4 @@ impl Runtime {
         }
         false
     }
-
 }

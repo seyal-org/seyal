@@ -3,6 +3,12 @@ use super::*;
 impl Runtime {
     pub(super) fn ext_start(self: &Arc<Self>, mut p: Value) -> CallResult {
         let (driver, decision) = self.choose_driver(&p, &p["driver"], None)?;
+        let supplied_name = if p["name"].is_null() {
+            p["agent_name"].as_str()
+        } else {
+            p["name"].as_str()
+        };
+        let automatic_name = supplied_name.is_none_or(str::is_empty);
         self.start_defaults(&mut p)?;
         launch::bind_name(self, p["name"].as_str().unwrap_or_default())?;
         if driver == drivers::Driver::Acp {
@@ -10,6 +16,9 @@ impl Runtime {
         }
         let made = p["worktree_created"].clone();
         let mut started = self.ext_start_made(p);
+        if automatic_name && let Ok(reply) = &started {
+            self.remember_automatic_agent_name(reply);
+        }
         if let (Ok(reply), Some(note)) = (&mut started, decision) {
             reply["driver_note"] = json!(note);
         }

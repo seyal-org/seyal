@@ -2,6 +2,9 @@ use serde_json::{Value, json};
 
 use crate::{runtime::Runtime, sync::LockExt};
 
+#[path = "wait_titles.rs"]
+mod wait_titles;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct State {
     pub id: &'static str,
@@ -205,6 +208,11 @@ impl Runtime {
         }
         let projected = self.agent_state_word(view);
         add_fields(view, projected);
+        if projected == Some(WAITING)
+            && let Some(word) = self.agent_wait_title(view)
+        {
+            view["state_word"] = json!(word);
+        }
     }
 
     fn current_task_has_failed_turn(&self, view: &Value) -> bool {

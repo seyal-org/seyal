@@ -80,7 +80,9 @@ impl Runtime {
         // very task (it is about to be told), and the delivery waits for idle and no typing.
         let awaited = self.x_team(|i| {
             i.orch.awaiting.iter().any(|(_, who, ts)| {
-                who.as_ref().is_some_and(|waiter| waiter.session.as_deref() == Some(parent_session.as_str())) && ts.iter().any(|t| t == id)
+                who.as_ref().is_some_and(|waiter| {
+                    waiter.session.as_deref() == Some(parent_session.as_str())
+                }) && ts.iter().any(|t| t == id)
             })
         });
         if ext.wake
