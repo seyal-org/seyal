@@ -51,6 +51,9 @@ These are in the source after 1.0.0. They are not in that release, and the guide
 
 | Change | Where to read about it |
 | --- | --- |
+| Undo and redo for pane and tab moves and closes, renames, saved layouts and settings, and **Recently Closed** to bring back a closed pane or tab | [Session state](/terminal/session-state/#undo-a-workspace-edit) |
+| Choose a layout from a preview, move a pane or tab to any place from one list, and a key table that adds keys such as focus above and below | [Layouts and panes](/terminal/layout/#choose-a-layout-scheme) and [Keyboard shortcuts](/start/keyboard/) |
+| One distinct mark per agent state, the same in the sidebar, tabs, rail and pane header, with a short title for each agent's work | [Place the tabs](/terminal/layout/#place-the-tabs) |
 | Comment on a diff, send the comments to an agent, see what changed since, and undo one block | [Worktrees and diffs](/terminal/git-review/#comment-on-a-diff-and-send-it-to-an-agent) |
 | Reopen a closed tab with its shells | [Session state](/terminal/session-state/) |
 | Open supported documents and `file:line` links from terminal output | [Everyday workflows](/terminal/workflows/#follow-links-in-terminal-output) |

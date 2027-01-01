@@ -32,13 +32,13 @@ When an open Seyal window is behind another app or minimized, a new alert asking
 **Not in release 1.0.0.** System notifications and the Dock number come from the same place as the bell, so they never disagree.
 
 - A notification is sent only when Seyal is not in front and an agent needs you or failed. Finished agents stay off until you turn them on.
-- The same question never notifies twice, also after you close and reopen the window or the service restarts.
+- A question notifies once while it is open, also after you close and reopen the window.
 - Answer a question anywhere (in the window, with the command line or in the agent) and it no longer counts. Several open questions become one notification, such as “3 agents need you”.
 - On macOS the Dock icon shows how many need you. It is the same number as the bell.
-- A notification for an approval offers **Review**, which opens the card in Seyal. A server command is never allowed from a notification.
+- A notification is text and a sound only. It has no buttons, so a server command is never allowed from a notification: open Seyal and answer the request there.
 - Turn off **Show the words in notifications** in Settings (`notify.show_words`) before you share your screen. A notification then says only “An agent needs you” and the workspace. It never carries what you typed, secrets or a command line either way.
 
-Seyal asks macOS for permission to send notifications only as before. Clicking a notification to open the exact agent and question needs the system notification centre and is not part of this change.
+Seyal asks macOS for permission to send notifications only as before. Clicking a notification only brings Seyal forward. It does not open the exact agent or question, and a notification already on screen is not withdrawn when the question is answered.
 
 ## Answer a request or approval
 
