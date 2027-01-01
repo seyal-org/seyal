@@ -266,6 +266,7 @@ impl App {
         let mut images_pending = false;
         let (width, height) = self.viewport_size;
         let geometry = self.geometry();
+        self.report_tab_grid(&geometry);
         let [_, _, logical_width, logical_height] = geometry.viewport;
         let colors = self.chrome_colors();
         self.signal_budget.set(Self::SIGNAL_MOTION_PANES);

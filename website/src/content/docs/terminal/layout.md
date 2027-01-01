@@ -110,4 +110,8 @@ Choose **Save Layout…** and type a name to save a tab’s arrangement. **Open 
 
 **Not in release 1.0.0.** **Save Layout…** starts with the current tab’s name in the palette. If the name is already saved, Seyal shows the next unused numbered name. Press **Enter** to save under that name. Use the row actions key (**Cmd+K**, or **Ctrl+K** on Linux) and choose **Replace** to overwrite the original. If a name is taken before the save completes, Seyal leaves the saved layout intact. A configured Save Layout form takes precedence. In **Workspace Colour…**, choose one of the named swatches or **Use Workspace Default** to clear the workspace’s own colour.
 
+## Agents of one request
+
+**Not in release 1.0.0.** The agents of one request stay in one tab: the lead on the left, one agent on the right, each at least as wide as `agents.min_pane_columns` (50 columns, 10 lines by default). The others keep running without a pane. Click one in the Agents list, or use the arrows beside “2 of 5” in the right pane's header, to show it there. Nothing restarts and nothing is lost from the others' screens. **Cmd+J** brings an agent that needs you to the right pane without moving any other pane or taking your keys. An agent you close or move is not opened again for that request, and a tab you arranged yourself stays as you arranged it. When every agent of a request is done, the list shows one row, “6 agents done”; click it to open the rows again. **Choose Layout…** then **Lead and all agents** gives the agents that have a pane a scrolling column; to give every agent of a request a pane first, call `agent.show` with `all: true`.
+
 See [keyboard shortcuts](/start/keyboard/) for focus, zoom, and split controls.

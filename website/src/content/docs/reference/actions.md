@@ -49,6 +49,8 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 
 **Not in release 1.0.0.** Use `layout.choose` to open a layout preview for a tab, preview choices, and then apply or cancel the preview using its lease.
 
+**Not in release 1.0.0.** Use `agent.show` with an agent's name (and its `run`, to name that exact run) to show it in the pane beside the lead of its request. The agent that was there keeps running without a pane, with its text and size. A tool may use it only with a grant for layout control. It changes nothing for an agent whose pane you closed or moved, or in a tab you arranged yourself, and it answers with the reason. `all: true` gives every agent of the request a pane, for you only. The window uses `layout.report_grid` to tell Core how many columns and rows a tab really has; a tool cannot call it.
+
 **Not in release 1.0.0.** Pass `create_if_absent: true` to `layout.template.save` to save only when the name is unused. An existing name returns a `conflict` error. By default, this action replaces an existing layout of the same name.
 
 ## Agents and coordination

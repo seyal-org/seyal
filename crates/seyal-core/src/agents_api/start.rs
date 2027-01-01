@@ -82,6 +82,7 @@ impl Runtime {
                 placement: None,
             }
         } else {
+            a.place.request_parent.clone_from(&a.parent);
             self.place_agent(&a.name, &launch, &a.place, automatic_name)?
         };
         #[cfg(test)]

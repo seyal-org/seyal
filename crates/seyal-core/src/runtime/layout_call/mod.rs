@@ -13,7 +13,10 @@ mod pane_edit;
 mod pane_focus;
 mod placement_guard;
 pub(crate) use placement_guard::PlacementGrid;
+mod grid_report;
 mod reopen_guard;
+pub(super) mod show_agent;
+pub(super) use grid_report::{ACTION as REPORT_GRID, SPEC as REPORT_GRID_SPEC};
 mod reopen_pane;
 mod ws_tab;
 
@@ -139,6 +142,7 @@ impl Runtime {
             return self.pane_new(p);
         }
         let exact = method == "layout.move";
+        let leaving = self.pane_leaving_by_person(method, &p);
         let legacy = self
             .personal_legacy_move(method)
             .filter(|_| method == "tab.reorder" || !self.tool_placement());
@@ -158,6 +162,9 @@ impl Runtime {
         } else {
             self.layout_route(method, p)?
         };
+        if let Some(key) = leaving {
+            self.remember_dismissed(key);
+        }
         let out = match flow {
             Flow::Plain(v) => return Ok(v),
             Flow::Settled(v) => v,

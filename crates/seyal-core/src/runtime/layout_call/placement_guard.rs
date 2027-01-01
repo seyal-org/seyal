@@ -224,6 +224,25 @@ impl Runtime {
         self.store_placement_grid(&tab, size, &pane);
     }
 
+    /// What the window reports replaces what resizes suggested. Panes are not marked as
+    /// measured, so a PTY that has not caught up with the window cannot lower the grid.
+    pub(super) fn store_reported_grid(&self, tab: &str, grid: Grid) {
+        let model = self.model.locked();
+        let Some(rects) = view_rects(&model, tab) else {
+            return;
+        };
+        drop(model);
+        self.st.placement_grids.locked().insert(
+            tab.to_owned(),
+            PlacementGrid {
+                grid,
+                rects,
+                pending: BTreeSet::new(),
+                sizes: BTreeMap::new(),
+            },
+        );
+    }
+
     fn store_placement_grid(&self, tab: &str, size: Grid, pane: &str) {
         let cap = self.max_sessions();
         let model = self.model.locked();

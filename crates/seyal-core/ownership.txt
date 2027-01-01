@@ -95,6 +95,8 @@ userconfig_edit.rs workspace
 runtime/layout_call workspace
 runtime/layout_call/legacy_move.rs workspace
 runtime/layout_call/reopen_pane.rs workspace
+runtime/layout_call/show_agent.rs workspace
+runtime/layout_call/grid_report.rs workspace
 runtime/layout_call/chooser workspace
 runtime/layout_call/chooser/mod.rs workspace
 runtime/layout_call/chooser/arrange.rs workspace

@@ -684,6 +684,9 @@ pub(super) fn header(
         scene.fade_from(controls_start, reveal);
         scene.transform_from(controls_start, [x + w, y], -4.0 * (1.0 - reveal), 1.0);
     }
+    if let Some(pager) = app.agent_pager(&view.pane, bounds) {
+        super::agent_pager::draw(scene, app, &pager, bounds, colors, pointer);
+    }
     let first_line = HEADER_HEIGHT.max(colors.metrics.text_size + 5.0).min(h);
     let mid = y + first_line * 0.5;
     let tile_x = x + 14.0;

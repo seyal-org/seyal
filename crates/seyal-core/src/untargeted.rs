@@ -418,6 +418,8 @@ pub const UNTARGETED: &[&str] = &[
     // A nested move may touch both tabs and workspaces, including its stored inverse.
     "layout.move",
     "layout.choose",
+    "agent.show",
+    "layout.report_grid",
     "layout.template.cycle",
     "tab.close",
     "tab.close_others",

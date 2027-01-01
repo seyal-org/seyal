@@ -7,6 +7,8 @@ mod accessibility;
 mod accessibility_tests;
 #[path = "agent_form.rs"]
 mod agent_form;
+#[path = "app/agent_pager.rs"]
+mod agent_pager;
 #[path = "agent_ui.rs"]
 mod agent_ui;
 #[path = "appearance.rs"]
@@ -745,6 +747,8 @@ struct App {
     option_as_alt_retry: Option<Instant>,
     window_mode: bool,
     last_header_click: Option<(String, Instant)>,
+    /// The tab grid last reported to Core's placement guard.
+    reported_grid: (String, u16, u16),
     attention_shown_at: Option<Instant>,
     /// The approval the last frame drew in full (id), set by the draw path: Y answers only that.
     drawn_approval: std::cell::RefCell<Option<(String, Instant)>>,

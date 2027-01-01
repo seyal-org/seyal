@@ -439,6 +439,11 @@ impl App {
         if self.chip_menu_click(&pane, (point[0], point[1])) {
             return true;
         }
+        if let Some(hit) = self.pager_hit(&pane, geometry.header, point) {
+            self.last_header_click = None;
+            self.page_agent(hit);
+            return true;
+        }
         let pop_out = self.pop_out_state(&pane).is_some();
         if let Some((_, control)) = chrome::header_buttons(geometry.header, pop_out)
             .find(|(rect, _)| contains(*rect, point))

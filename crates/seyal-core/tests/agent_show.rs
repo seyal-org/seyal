@@ -1,0 +1,297 @@
+mod common;
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use seyal_core::{
+    access::{self, Caller},
+    runtime::Runtime,
+};
+
+const ARGV: [&str; 3] = ["/bin/sh", "-c", "echo up; exec sleep 60"];
+
+fn ok(rt: &Arc<Runtime>, action: &str, params: Value) -> Value {
+    rt.call(action, params)
+        .unwrap_or_else(|e| panic!("{action}: {e}"))
+}
+
+/// A lead in its own tab with one agent beside it and four more without a pane.
+fn request() -> (Arc<Runtime>, Value, Vec<String>) {
+    let rt = Runtime::new();
+    let ws = ok(&rt, "workspace.create", json!({"name":"request"}));
+    let lead = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"lead","kind":"fixture","argv":ARGV,"workspace":ws["workspace"],"placement":"tab"}),
+    );
+    let mut names = Vec::new();
+    for i in 1..=5 {
+        let name = format!("w{i}");
+        let mut args = json!({"name":name,"kind":"fixture","argv":ARGV,"parent":"lead"});
+        if i == 1 {
+            args["placement"] = json!("split");
+            args["anchor"] = lead["pane"].clone();
+            args["focus"] = json!(false);
+        }
+        let started = ok(&rt, "agent.start", args);
+        if i > 1 {
+            // No room for it: it runs on without a pane.
+            ok(&rt, "pane.detach", json!({"pane":started["pane"]}));
+        }
+        names.push(name);
+    }
+    (rt, lead, names)
+}
+
+fn panes(rt: &Arc<Runtime>) -> Vec<(String, String)> {
+    let layout = ok(rt, "layout.get", json!({}));
+    layout["model"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["id"].as_str().unwrap().into(),
+                p["session"].as_str().unwrap().into(),
+            )
+        })
+        .collect()
+}
+
+fn session_of(rt: &Arc<Runtime>, name: &str) -> String {
+    let list = ok(rt, "agent.list", json!({}));
+    list.as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["agent"] == name)
+        .unwrap_or_else(|| panic!("no agent {name}: {list}"))["session"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+
+#[test]
+fn a_request_keeps_one_tab_with_the_lead_and_one_agent_beside_it() {
+    let (rt, _, _) = request();
+    let shown = panes(&rt);
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(shown[0].1, session_of(&rt, "lead"));
+    assert_eq!(shown[1].1, session_of(&rt, "w1"));
+}
+
+#[test]
+fn picking_a_hidden_agent_swaps_the_right_pane_and_nothing_restarts() {
+    let (rt, _, _) = request();
+    let hidden = session_of(&rt, "w3");
+    let old = session_of(&rt, "w1");
+    let before = ok(&rt, "session.read", json!({"session":hidden}));
+    let out = ok(&rt, "agent.show", json!({"agent":"w3"}));
+    assert_eq!(out["shown"], true, "{out}");
+    let now = panes(&rt);
+    assert_eq!(now.len(), 2);
+    assert_eq!(now[1].1, hidden);
+    // The agent that made room is alive and keeps its text.
+    let kept = ok(&rt, "session.read", json!({"session":old}));
+    assert_eq!(kept["exited"], false);
+    assert!(kept["text"].as_str().unwrap().contains("up"));
+    assert_eq!(
+        ok(&rt, "session.read", json!({"session":hidden}))["text"],
+        before["text"]
+    );
+    // And it comes back the same way, with its own pane id.
+    ok(&rt, "agent.show", json!({"agent":"w1"}));
+    assert_eq!(panes(&rt)[1].1, old);
+}
+
+#[test]
+fn a_tool_cannot_open_what_the_person_closed_or_moved() {
+    let (rt, _, _) = request();
+    let pane = panes(&rt)[1].0.clone();
+    ok(&rt, "pane.detach", json!({"pane":pane}));
+    let grant = ok(
+        &rt,
+        "token.issue",
+        json!({"label":"show","kind":"agent","subject":"show","scopes":["read","control"],"ttl_secs":300}),
+    );
+    let tool = Caller {
+        token: Some(grant["token_id"].as_str().unwrap().to_owned()),
+        scopes: ["read", "control"].map(str::to_owned).into(),
+        ..Caller::full()
+    };
+    let by_tool = access::with_caller(Some(tool.clone()), || {
+        ok(&rt, "agent.show", json!({"agent":"w1"}))
+    });
+    assert_eq!(by_tool["reason"], "closed_by_person", "{by_tool}");
+    assert_eq!(panes(&rt).len(), 1);
+    // A tool limited to other actions is refused outright.
+    let mut narrow = tool;
+    narrow.actions = Some(vec!["pane.focus".into()]);
+    assert!(
+        access::with_caller(Some(narrow), || rt
+            .call("agent.show", json!({"agent":"w2"})))
+        .is_err()
+    );
+    // The person's own pick opens it again.
+    assert_eq!(ok(&rt, "agent.show", json!({"agent":"w1"}))["shown"], true);
+    assert_eq!(panes(&rt).len(), 2);
+}
+
+#[test]
+fn a_tab_the_person_arranged_is_left_alone() {
+    let (rt, _, _) = request();
+    let pane = panes(&rt)[0].0.clone();
+    ok(
+        &rt,
+        "pane.split",
+        json!({"pane":pane,"dir":"down","argv":ARGV}),
+    );
+    let out = ok(&rt, "agent.show", json!({"agent":"w2"}));
+    assert_eq!(out["reason"], "arranged_by_hand");
+    assert_eq!(panes(&rt).len(), 3);
+}
+
+#[test]
+fn a_stale_run_or_the_lead_is_refused() {
+    let (rt, _, _) = request();
+    assert!(rt.call("agent.show", json!({"agent":"lead"})).is_err());
+    assert!(
+        rt.call("agent.show", json!({"agent":"w2","run":"0".repeat(32)}))
+            .is_err()
+    );
+}
+
+#[test]
+fn every_agent_of_the_request_can_get_a_pane_for_the_person() {
+    let (rt, _, _) = request();
+    ok(&rt, "agent.show", json!({"agent":"w4","all":true}));
+    assert_eq!(panes(&rt).len(), 6);
+}
+
+#[test]
+fn the_window_reports_a_grid_and_only_the_person_may() {
+    let rt = Runtime::new();
+    let ws = ok(&rt, "workspace.create", json!({"name":"grid"}));
+    let first = ok(
+        &rt,
+        "tab.create",
+        json!({"workspace":ws["workspace"],"argv":ARGV}),
+    );
+    let tab = first["tab"].clone();
+    ok(
+        &rt,
+        "layout.report_grid",
+        json!({"tab":tab,"columns":160,"rows":40}),
+    );
+    let grant = ok(
+        &rt,
+        "token.issue",
+        json!({"label":"grid","kind":"agent","subject":"grid","scopes":["read","control","input","task"],"ttl_secs":300}),
+    );
+    let tool = Caller {
+        token: Some(grant["token_id"].as_str().unwrap().to_owned()),
+        scopes: ["read", "control", "input", "task"]
+            .map(str::to_owned)
+            .into(),
+        ..Caller::full()
+    };
+    // Two readable side by side panes fit 160 columns; a tool's split is placed, not guessed.
+    let split = access::with_caller(Some(tool.clone()), || {
+        ok(
+            &rt,
+            "pane.split",
+            json!({"pane":first["pane"],"dir":"right","argv":ARGV}),
+        )
+    });
+    assert_eq!(split["placement"]["reason"], "placed", "{split}");
+    assert!(
+        access::with_caller(Some(tool), || rt.call(
+            "layout.report_grid",
+            json!({"tab":tab,"columns":400,"rows":100})
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn lead_and_all_agents_is_two_scrolling_columns_of_readable_width() {
+    for columns in [130u16, 200] {
+        let (rt, lead, _) = request();
+        ok(&rt, "agent.show", json!({"agent":"w4","all":true}));
+        let _ = lead;
+        let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
+        ok(
+            &rt,
+            "layout.report_grid",
+            json!({"tab":tab,"columns":columns,"rows":40}),
+        );
+        let open = ok(
+            &rt,
+            "layout.choose",
+            json!({"operation":"open","tab":tab,"columns":columns}),
+        );
+        ok(
+            &rt,
+            "layout.choose",
+            json!({"operation":"apply","lease":open["lease"],"preset":"lead_and_all_agents"}),
+        );
+        let layout = ok(&rt, "layout.get", json!({}));
+        let rects = layout["rects"][tab.as_str().unwrap()].as_array().unwrap();
+        assert_eq!(rects.len(), 6, "{rects:?}");
+        let visible: Vec<_> = rects
+            .iter()
+            .filter(|r| r["rect"][0].as_f64().unwrap() < 0.99)
+            .collect();
+        assert_eq!(visible.len(), 2, "{rects:?}");
+        for r in visible {
+            let cells = r["rect"][2].as_f64().unwrap() * f64::from(columns);
+            assert!(cells >= 50.0, "{cells} columns at {columns}");
+        }
+    }
+}
+
+#[test]
+fn six_agents_in_one_window_make_two_readable_panes_and_four_without() {
+    for columns in [130u16, 200] {
+        let rt = Runtime::new();
+        let ws = ok(&rt, "workspace.create", json!({"name":"six"}));
+        let lead = ok(
+            &rt,
+            "agent.start",
+            json!({"name":"lead","kind":"fixture","argv":ARGV,"workspace":ws["workspace"],"placement":"tab"}),
+        );
+        let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
+        ok(
+            &rt,
+            "layout.report_grid",
+            json!({"tab":tab,"columns":columns,"rows":40}),
+        );
+        let grant = ok(
+            &rt,
+            "token.issue",
+            json!({"label":"six","kind":"agent","subject":"six","scopes":["read","control","input","task"],"ttl_secs":300}),
+        );
+        let tool = Caller {
+            token: Some(grant["token_id"].as_str().unwrap().to_owned()),
+            scopes: ["read", "control", "input", "task"]
+                .map(str::to_owned)
+                .into(),
+            ..Caller::full()
+        };
+        for i in 1..=5 {
+            access::with_caller(Some(tool.clone()), || {
+                ok(
+                    &rt,
+                    "agent.start",
+                    json!({"name":format!("w{i}"),"kind":"fixture","argv":ARGV,"parent":"lead",
+                           "placement":"auto","anchor":lead["pane"],"focus":false}),
+                )
+            });
+        }
+        let layout = ok(&rt, "layout.get", json!({}));
+        let rects = layout["rects"][tab.as_str().unwrap()].as_array().unwrap();
+        assert_eq!(rects.len(), 2, "{columns}: {rects:?}");
+        for r in rects {
+            assert!(r["rect"][2].as_f64().unwrap() * f64::from(columns) >= 50.0);
+        }
+    }
+}

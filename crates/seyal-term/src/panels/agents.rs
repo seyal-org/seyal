@@ -1031,7 +1031,13 @@ fn draw_row(
         (Some(name), None) => name.to_owned(),
         (None, None) => String::new(),
     };
-    if let Some(progress) = state.task_progress(agent) {
+    if let Some(note) = state.folded_note(agent) {
+        detail = if detail.is_empty() {
+            note
+        } else {
+            format!("{note} · {detail}")
+        };
+    } else if let Some(progress) = state.task_progress(agent) {
         detail = if detail.is_empty() {
             progress
         } else {

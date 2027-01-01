@@ -14,6 +14,9 @@ pub(super) fn header_right(app: &App, view: &PaneView, bounds: Rect, card: Rect)
             right = right.min(rect[0] - 4.0);
         }
     }
+    if let Some(pager) = app.agent_pager(&view.pane, bounds) {
+        right = right.min(pager.left(bounds) - 4.0);
+    }
     right
 }
 

@@ -41,6 +41,8 @@ mod activity;
 #[path = "panels/owned_tasks.rs"]
 mod owned_tasks;
 pub(super) use activity::{order_run_tree, parse_runs};
+#[path = "panels/request_fold.rs"]
+mod request_fold;
 #[path = "panels/agents.rs"]
 pub(in crate::app) mod agents;
 pub(in crate::app) use activity::*;
@@ -812,6 +814,7 @@ pub(super) struct PanelsState {
     pub agents_height: f32,
     /// The first entry of the section that is scrolled into view.
     pub agents_first: usize,
+    pub(in crate::app) fold: request_fold::RequestFold,
     pub agent_keyboard: Option<AgentSelection>,
     /// A divider drag: where the pointer pressed and the section's height then.
     pub agents_drag: Option<(f32, f32)>,
@@ -910,6 +913,7 @@ impl PanelsState {
             agents_collapsed: false,
             agents_height: AGENTS_DEFAULT,
             agents_first: 0,
+            fold: Default::default(),
             agent_keyboard: None,
             agents_drag: None,
             tree_depth: TreeDepth::Panes,

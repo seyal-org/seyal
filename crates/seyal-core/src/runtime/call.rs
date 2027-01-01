@@ -643,6 +643,8 @@ impl Runtime {
             }
             m if edit_history::handles(m) => self.edit_call(m, p),
             layout_call::chooser::ACTION => self.layout_choose(p),
+            layout_call::show_agent::ACTION => self.show_agent(p),
+            layout_call::REPORT_GRID => self.report_grid(p),
             m if crate::workflows::actions::handles(m) => self.saved_workflow_call(m, p),
             m if layout_call::handles(m) => self.layout_call(m, p),
             m if crate::layout_api::handles(m) => self.layout_ext_call(m, p),

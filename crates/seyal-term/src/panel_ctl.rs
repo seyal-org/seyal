@@ -485,6 +485,7 @@ impl App {
             }
             if activity != self.panels.activity {
                 self.panels.activity = activity;
+                self.panels.fold_finished_requests();
                 if let Some(run_id) = selected_run.as_deref()
                     && let Some(index) = self
                         .panels
@@ -1050,6 +1051,15 @@ impl App {
     /// even when another pane is zoomed over it.
     /// A click on a row of the Agents section takes the person there.
     pub(super) fn activate_agent_item(&mut self, item: super::panels::AgentItem) {
+        if self.panels.open_folded_request(item) {
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        // An agent without a pane is shown beside its lead first (Core decides, see agent.show).
+        if let Some(name) = self.panels.activity.agents.get(item.0).map(|a| a.name.clone()) {
+            self.show_agent_beside_lead(&name);
+        }
         if let Some(place) = self.panels.item_place(item).cloned() {
             self.goto_place(&place);
         }

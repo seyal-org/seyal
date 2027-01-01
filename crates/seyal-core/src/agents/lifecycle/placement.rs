@@ -21,6 +21,9 @@ pub(crate) struct Place {
     pub dir: Option<String>,
     /// Whether the new pane or tab takes focus. Default: yes for a person, no when an agent asked.
     pub focus: Option<bool>,
+    /// The agent that asked for this one (set by `agent.start`, never read from a caller).
+    #[serde(skip)]
+    pub request_parent: Option<String>,
 }
 
 /// See [`Runtime::caller_agent`].
@@ -119,6 +122,29 @@ impl Runtime {
             .map(|(id, _)| id.clone())
     }
 
+    /// Whether the tab of `anchor` already shows an agent of the request `parent` belongs to
+    /// beside that request's lead.
+    fn request_tab_is_full(&self, anchor: &str, parent: Option<&str>) -> bool {
+        let Some(parent) = parent else { return false };
+        let agents = self.agents.locked();
+        let Some(root) = agents.get(parent).map(|a| a.run.root.clone()) else {
+            return false;
+        };
+        let m = self.model.locked();
+        let Some(tab) = m.tab_id_of_pane(anchor) else {
+            return false;
+        };
+        let Ok(tab) = m.tab_ref(&tab) else { return false };
+        let mut ids = Vec::new();
+        if let Some(r) = &tab.root {
+            r.panes(&mut ids);
+        }
+        ids.iter()
+            .filter_map(|id| m.panes.iter().find(|p| &p.id == id))
+            .filter_map(|p| agents.values().find(|a| a.session == p.session))
+            .any(|a| a.run.root == root && a.run.id != root)
+    }
+
     /// The pane in front of the person: the active tab's focus.
     fn focused_pane(&self) -> Option<String> {
         let m = self.model.locked();
@@ -211,6 +237,30 @@ impl Runtime {
             _ => false,
         };
         let mut placement = None;
+        // One request keeps one tab: the lead and one agent beside it. The next agent of the
+        // same request runs without a pane of its own; `agent.show` brings it to the right pane.
+        if in_tab
+            && self.tool_placement()
+            && anchor
+                .as_deref()
+                .is_some_and(|a| self.request_tab_is_full(a, pl.request_parent.as_deref()))
+        {
+            let cwd = pl.cwd.as_deref().map(std::path::Path::new);
+            let session = self.new_session_in(argv, None, None, cwd)?;
+            return Ok(Placed {
+                session,
+                pane: None,
+                placement: Some(PlacementResult {
+                    reason: PlacementReason::MinimumSize,
+                    needed: PaneCells {
+                        columns: self.setting_u64("agents.min_pane_columns", 50) as u16,
+                        lines: self.setting_u64("agents.min_pane_lines", 10) as u16,
+                    },
+                    available: None,
+                    placed: PlacementWhere::Headless,
+                }),
+            });
+        }
         let made = if in_tab {
             let Some(pane) = anchor.clone() else {
                 return Err(err(

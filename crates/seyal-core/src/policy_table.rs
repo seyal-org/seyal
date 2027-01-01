@@ -517,6 +517,8 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "session.resume",
             "tab.create",
             "layout.choose",
+            "agent.show",
+            "layout.report_grid",
             "task.verify",
             "tool.discover",
             "agent.delegate",
