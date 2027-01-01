@@ -170,6 +170,7 @@ impl Runtime {
                     transcript: None,
                     created: now,
                     state_since: now,
+                    state_since_ms: crate::agents::now_ms(),
                     observed_work_ended: None,
                     last_state: State::Unknown,
                     last_display_state: State::Unknown,

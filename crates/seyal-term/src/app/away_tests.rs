@@ -55,7 +55,7 @@ fn the_gap_is_measured_on_a_clock_nobody_sleeps_on() {
 #[test]
 fn the_rows_list_what_needs_you_failed_finished_and_still_runs_since_then() {
     let a = happened();
-    let rows = rows(134 * MIN, &a.agents, &a.background);
+    let rows = rows(134 * MIN, &a.agents, &a.background, 0);
     let kinds: Vec<Kind> = rows.iter().map(|r| r.kind).collect();
     assert_eq!(
         kinds,
@@ -84,7 +84,7 @@ fn nothing_happened_nothing_shows() {
         json!([{"agent": "a", "state": "idle", "state_secs": 9000}]),
         json!([]),
     );
-    assert!(rows(60 * MIN, &quiet.agents, &quiet.background).is_empty());
+    assert!(rows(60 * MIN, &quiet.agents, &quiet.background, 0).is_empty());
 }
 
 #[test]
@@ -242,4 +242,28 @@ fn a_screen_reader_reads_the_card_and_presses_its_rows() {
     assert!(panel.rows[0].1.starts_with("Needs you:") && panel.rows[0].1.contains("Press to answer"));
     assert!(app.away_access_click(panel.rows[4].0));
     assert!(app.away.card.is_none());
+}
+
+#[test]
+fn a_wall_clock_start_counts_the_sleep_that_the_seconds_do_not() {
+    // Core's own seconds stopped while the Mac slept; the wall-clock start did not.
+    let now_ms: u64 = 200_000_000;
+    let a = activity(
+        json!([
+            {"agent": "docs", "state": "blocked", "wait": {"kind": "input"}, "state_secs": 60,
+             "state_since_ms": now_ms - 3_600_000, "pane": "p1", "tab": "t1", "workspace": "w1"},
+            {"agent": "old", "state": "failed", "state_secs": 60,
+             "state_since_ms": now_ms - 30 * 3_600_000, "pane": "p2", "tab": "t2", "workspace": "w1"}
+        ]),
+        json!([]),
+    );
+    let listed = rows(120 * MIN, &a.agents, &a.background, now_ms);
+    assert_eq!(listed.len(), 1, "a failure from a day ago is not news: {listed:?}");
+    assert_eq!(listed[0].sub, "Waiting for 60 min");
+    // A 1.0.0 service sends no start time: the seconds are used.
+    let old = activity(
+        json!([{"agent": "docs", "state": "blocked", "wait": {"kind": "input"}, "state_secs": 120, "pane": "p1", "tab": "t1", "workspace": "w1"}]),
+        json!([]),
+    );
+    assert_eq!(rows(120 * MIN, &old.agents, &old.background, now_ms)[0].sub, "Waiting for 2 min");
 }

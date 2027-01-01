@@ -427,6 +427,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.apply_changes_response(ticket, repo, value);
                 self.sync();
             }
+            UserEvent::FailedCard(run_id, key, read) => {
+                self.failed_card_read(&run_id, key, read);
+                self.sync();
+            }
             UserEvent::Review(reply) => {
                 self.review_finished(reply);
                 self.sync();

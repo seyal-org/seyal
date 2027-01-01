@@ -644,6 +644,7 @@ fn agent_named(name: &str, pane: &str, session: &str) -> crate::agent::Agent {
         transcript: None,
         created: now,
         state_since: now,
+        state_since_ms: 0,
         observed_work_ended: None,
         last_state: crate::agent::State::Unknown,
         last_display_state: crate::agent::State::Unknown,

@@ -168,9 +168,22 @@ fn minutes(secs: u64) -> String {
 
 /// The rows for what happened in the `away` span. What needs you counts whenever it began;
 /// failed and finished count when they happened inside the span; running counts what still runs.
-pub(super) fn rows(away: Duration, agents: &[AgentNode], jobs: &[BgItem]) -> Vec<Row> {
+pub(super) fn rows(
+    away: Duration,
+    agents: &[AgentNode],
+    jobs: &[BgItem],
+    now_ms: u64,
+) -> Vec<Row> {
     let since = away.as_secs();
-    let recent = |agent: &&AgentNode| agent.state_secs.is_none_or(|secs| secs <= since);
+    // How long the state has lasted: on the wall clock when Core sent its start (the seconds it
+    // counts stop while the Mac sleeps), else the seconds.
+    let age = |agent: &AgentNode| {
+        agent
+            .state_since_ms
+            .map(|at| now_ms.saturating_sub(at) / 1000)
+            .or(agent.state_secs)
+    };
+    let recent = |agent: &&AgentNode| age(agent).is_none_or(|secs| secs <= since);
     let mut out = Vec::new();
     let needs: Vec<&AgentNode> = agents.iter().filter(|a| needs_you(a)).collect();
     if let Some(first) = needs.first() {
@@ -182,7 +195,7 @@ pub(super) fn rows(away: Duration, agents: &[AgentNode], jobs: &[BgItem]) -> Vec
                     .clone()
                     .map(|m| format!("{} asked: {m}", first.title))
                     .unwrap_or_else(|| format!("{} needs you", first.title)),
-                sub: first.state_secs.map_or_else(
+                sub: age(first).map_or_else(
                     || "Waiting for you".into(),
                     |s| format!("Waiting for {}", minutes(s)),
                 ),
@@ -387,10 +400,14 @@ impl App {
         if self.away.card.is_some() {
             return;
         }
+        let now_ms = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
         let rows = rows(
             away,
             &self.panels.activity.agents,
             &self.panels.activity.background,
+            now_ms,
         );
         // Something still running is not news: the card opens for what needs you, failed or
         // finished.

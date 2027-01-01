@@ -515,6 +515,8 @@ enum UserEvent {
     PanelChanges(u64, String, Value),
     /// An answer to a review call made off the UI thread.
     Review(review_flow::Reply),
+    /// The failed-task card of a run, read off the window thread.
+    FailedCard(String, Vec<(String, String)>, failed_task::FailedRead),
     PanelState(Value),
     /// Bounded run detail, timeline, and maintenance work returned by the service worker.
     RunIo(panel_ctl::RunIoReply),

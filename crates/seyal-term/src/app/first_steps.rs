@@ -170,8 +170,21 @@ impl App {
         self.force_dirty = true;
     }
 
+    /// The focused pane holds an agent: its screen is not a shell to start from, so the panel
+    /// does not lie over it (it stays for the next shell pane).
+    fn focused_pane_has_agent(&self) -> bool {
+        self.panels
+            .activity
+            .agents
+            .iter()
+            .any(|agent| agent.place.as_ref().is_some_and(|place| place.pane == self.focused))
+    }
+
     fn first_steps_laid(&self) -> Option<Laid> {
-        (self.first_steps.visible && !self.window_mode && !self.first_steps.cleared.get())
+        (self.first_steps.visible
+            && !self.window_mode
+            && !self.first_steps.cleared.get()
+            && !self.focused_pane_has_agent())
             .then(|| lay_out(self.geometry().workspace))
             .flatten()
     }
@@ -198,8 +211,10 @@ impl App {
         colors: chrome::ChromeColors,
         cursor_bottom: Option<f32>,
     ) {
-        let Some(laid) = (self.first_steps.visible && !self.window_mode)
-            .then(|| lay_out(self.geometry().workspace))
+        let Some(laid) = (self.first_steps.visible
+            && !self.window_mode
+            && !self.focused_pane_has_agent())
+        .then(|| lay_out(self.geometry().workspace))
             .flatten()
         else {
             return;
@@ -492,5 +507,27 @@ mod tests {
         let mut quiet = gpu::UiScene::default();
         app.draw_first_steps(&mut quiet, colors, None);
         assert!(quiet.texts().is_empty());
+    }
+
+    #[test]
+    fn the_panel_is_not_drawn_over_an_agents_pane() {
+        use crate::app::panels::parse_activity;
+        let mut app = window("first-steps-agent");
+        app.take_bootstrap();
+        app.refresh_layout();
+        app.begin_first_steps();
+        let colors = app.chrome_colors();
+        let titles = |app: &App| {
+            let mut scene = gpu::UiScene::default();
+            app.draw_first_steps(&mut scene, colors, None);
+            scene.texts().iter().any(|t| t.text == TITLE)
+        };
+        assert!(titles(&app), "a shell pane shows it");
+        app.panels.activity = parse_activity(&json!({"activity": {"agents": [
+            {"agent": "lead", "state": "working", "pane": app.focused.clone(), "tab": "t1", "workspace": "w1"}
+        ], "background": []}}));
+        assert!(!titles(&app), "an agent's pane does not");
+        assert!(app.first_steps.visible, "it is only held back, not ended");
+        assert!(app.first_steps_laid().is_none());
     }
 }

@@ -4,45 +4,106 @@
 use super::*;
 use crate::app::panels::failed_task::{self, Choice};
 
+/// What to tell the person when tasks waiting on the retried one could not start again.
+pub(super) fn still_held_text(done: &Value) -> Option<String> {
+    let held = done["still_held"].as_array().filter(|held| !held.is_empty())?;
+    let why = panels::plain(held[0]["why"].as_str().unwrap_or("it may not start yet"), 160);
+    Some(match held.len() {
+        1 => format!("1 waiting task stays stopped: {why}"),
+        n => format!("{n} waiting tasks stay stopped: {why}"),
+    })
+}
+
+/// What reading the failed-task card found.
+pub(super) struct FailedRead {
+    pub card: Option<failed_task::FailedTask>,
+    /// Tasks Core says were tried again: dealt with.
+    pub retried: Vec<String>,
+}
+
+/// Picks the task the card is about and reads its row, skipping tasks Core says were retried.
+/// `ask` reads one `agent.delegation` row.
+pub(super) fn read_failed_card(
+    tasks: &[panels::RunTask],
+    mut handled: Vec<String>,
+    ask: &dyn Fn(&str) -> Value,
+) -> FailedRead {
+    let mut retried = Vec::new();
+    for _ in 0..8 {
+        let Some(task) = failed_task::pick(tasks, &handled)
+            .or_else(|| failed_task::pick_waiting(tasks))
+            .map(|task| task.id.clone())
+        else {
+            break;
+        };
+        let row = ask(&task);
+        if row["retried_as"].as_str().is_some() {
+            handled.push(task.clone());
+            retried.push(task);
+            continue;
+        }
+        return FailedRead {
+            card: failed_task::parse(&task, &row),
+            retried,
+        };
+    }
+    FailedRead { card: None, retried }
+}
+
 impl App {
     /// Reads the newest failed task of the shown run from Core, for the Summary's card. Called
-    /// when the run loads and when its tasks change; a card already read for the same task is
-    /// kept unless `force` is set (after a choice).
+    /// when the run loads and when its tasks change. Nothing is asked while the task ids and
+    /// statuses are the ones already read (or being read) unless `force` is set (after a
+    /// choice); the asking happens off the window thread.
     pub(super) fn refresh_failed_card(&mut self, force: bool) {
-        let Some(run) = self.panels.run_evidence.as_ref() else {
+        let Some(run) = self.panels.run_evidence.as_mut() else {
             return;
         };
-        // Core knows a task was tried again (`retried_as`) even after this run is reopened: that
-        // task is dealt with, and the next one is looked at.
-        let mut handled = run.failure_handled.clone();
-        let mut card = None;
-        let mut wanted_task = None;
-        for _ in 0..8 {
-            let Some(run) = self.panels.run_evidence.as_ref() else {
-                return;
-            };
-            let Some(task) = failed_task::pick(&run.tasks, &handled)
-                .or_else(|| failed_task::pick_waiting(&run.tasks))
-                .map(|task| task.id.clone())
-            else {
-                break;
-            };
-            let row = self.call("agent.delegation", json!({"task": task}));
-            if row["retried_as"].as_str().is_some() {
-                handled.push(task);
-                continue;
-            }
-            card = failed_task::parse(&task, &row);
-            wanted_task = Some(task);
-            break;
-        }
-        if !force && wanted_task == self.panels.run_evidence.as_ref().and_then(|run| run.failure.as_ref().map(|card| card.task.clone())) {
+        let key: Vec<(String, String)> = run
+            .tasks
+            .iter()
+            .map(|task| (task.id.clone(), task.status.clone()))
+            .collect();
+        if !force && (run.failure_read == key || run.failure_reading == key) {
             return;
         }
-        if let Some(run) = self.panels.run_evidence.as_mut()
-            && run.failure != card
-        {
-            run.failure = card;
+        run.failure_reading = key.clone();
+        let (run_id, tasks, handled) = (
+            run.run_id.clone(),
+            run.tasks.clone(),
+            run.failure_handled.clone(),
+        );
+        if let Some(proxy) = self.proxy.clone() {
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let read = read_failed_card(&tasks, handled, &|task| {
+                    rt.call("agent.delegation", json!({"task": task})).unwrap_or(Value::Null)
+                });
+                let _ = proxy.send_event(UserEvent::FailedCard(run_id, key, read));
+            });
+        } else {
+            let read = read_failed_card(&tasks, handled, &|task| {
+                self.call("agent.delegation", json!({"task": task}))
+            });
+            self.failed_card_read(&run_id, key, read);
+        }
+    }
+
+    /// The card that was read off the window thread arrives.
+    pub(super) fn failed_card_read(&mut self, run_id: &str, key: Vec<(String, String)>, read: FailedRead) {
+        let Some(run) = self.panels.run_evidence.as_mut().filter(|run| run.run_id == run_id)
+        else {
+            return;
+        };
+        run.failure_read = key;
+        run.failure_reading.clear();
+        for task in read.retried {
+            if !run.failure_handled.contains(&task) {
+                run.failure_handled.push(task);
+            }
+        }
+        if run.failure != read.card {
+            run.failure = read.card;
             self.force_dirty = true;
         }
     }
@@ -107,6 +168,9 @@ impl App {
                 if let Some(why) = done["error"].as_str() {
                     self.failed("Couldn\u{2019}t try again", why.to_owned());
                     return self.refresh_failed_card(true);
+                }
+                if let Some(text) = still_held_text(&done) {
+                    self.failed("Tried again", text);
                 }
                 self.failure_handled(&card.task);
             }

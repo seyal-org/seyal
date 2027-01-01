@@ -219,6 +219,7 @@ fn agent_of(name: &str, run_id: &str) -> crate::app::panels::AgentNode {
         kind: None,
         depth: 0,
         state_secs: None,
+        state_since_ms: None,
         message: None,
         dot: crate::app::agent_ui::Dot::Working,
         has_projection: false,

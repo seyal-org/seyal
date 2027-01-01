@@ -23,13 +23,32 @@ pub(super) fn keep_of(p: &Value) -> Value {
         "context",
         "access",
         "share",
-        "worktree",
     ] {
         if !p[key].is_null() {
             keep.insert(key.into(), p[key].clone());
         }
     }
     Value::Object(keep)
+}
+
+/// Keeps in `context.results` only the tasks that finished: a retry must not wait again for one
+/// that failed or is still unfinished.
+pub(super) fn keep_done_results(keep: &mut Value, done: impl Fn(&str) -> bool) {
+    if let Some(list) = keep["context"]["results"].as_array_mut() {
+        list.retain(|id| id.as_str().is_some_and(&done));
+    }
+}
+
+/// The new task starts the agent when the old one did (so `close: when_clean` still applies).
+pub(super) fn carry_over(i: &mut TeamState, old: &str, new: &str) {
+    let created = i
+        .tasks
+        .get(old)
+        .and_then(|t| t.ext.as_ref())
+        .is_some_and(|e| e.created);
+    if let Some(e) = i.tasks.get_mut(new).and_then(|t| t.ext.as_mut()) {
+        e.created |= created;
+    }
 }
 
 /// Whether a task that was stopped only because something it waited for failed may hold its
@@ -91,12 +110,23 @@ pub(super) fn can_hold_again(
     Ok(())
 }
 
+/// A held task that was changed: its id, whether it was revived, and the results it carries.
+type Woken = (String, bool, Vec<String>);
+
 impl Runtime {
     /// `agent.task_retry`: the same text, to the same agent, as a new task that takes the failed
     /// one's place: same giver, same limits; tasks held by it wait for the new one.
     pub(super) fn x_task_retry(self: &Arc<Self>, p: &Value) -> CallResult {
         let (id, run) = (req_str(p, "task")?, req_str(p, "run")?);
+        // The agents table is taken before the team tables, as everywhere else.
+        let agents = self.agents.locked();
         let info = self.x_team(|i| {
+            let done: std::collections::HashSet<String> = i
+                .tasks
+                .iter()
+                .filter(|(_, t)| t.status == "done")
+                .map(|(k, _)| k.clone())
+                .collect();
             let t = i
                 .tasks
                 .get_mut(id)
@@ -129,11 +159,11 @@ impl Runtime {
             if e.ask.is_empty() {
                 return Err(gone());
             }
-            let Some(keep) = e.keep.clone() else {
+            let Some(mut keep) = e.keep.clone() else {
                 return Err(gone());
             };
+            keep_done_results(&mut keep, |r| done.contains(r));
             // The agent and the giver must still be the ones that had the task.
-            let agents = self.agents.locked();
             let same = |name: &str, session: &str| {
                 agents.get(name).is_some_and(|a| a.session == session)
             };
@@ -159,7 +189,6 @@ impl Runtime {
                     ),
                 ));
             }
-            drop(agents);
             e.retried_as = Some(String::new());
             Ok(Ok((
                 t.child.clone(),
@@ -168,7 +197,9 @@ impl Runtime {
                 e.after.clone(),
                 keep,
             )))
-        })?;
+        });
+        drop(agents);
+        let info = info?;
         let (child, parent, ask, after, keep) = match info {
             Ok(x) => x,
             Err(new) if new.is_empty() => {
@@ -197,13 +228,22 @@ impl Runtime {
             if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
                 e.retried_as = new.clone();
             }
+            if let Some(new) = &new {
+                carry_over(i, id, new);
+            }
         });
         let (Some(new), Ok(mut out)) = (new, started.clone()) else {
             return started;
         };
-        self.chain_held_tasks(id, &new);
+        let still_held = self.chain_held_tasks(id, &new);
         self.persist_task(id);
         out["retried"] = json!(id);
+        out["still_held"] = json!(
+            still_held
+                .iter()
+                .map(|(task, why)| json!({"task": task, "why": why}))
+                .collect::<Vec<_>>()
+        );
         Ok(out)
     }
 
@@ -217,49 +257,61 @@ impl Runtime {
         out
     }
 
-    /// Tasks held by `old` wait for `new` instead. One that stopped only because `old` failed and
-    /// was never sent waits again when it may hold its folder and place.
-    fn chain_held_tasks(self: &Arc<Self>, old: &str, new: &str) {
+    /// Tasks held by `old` wait for `new` instead, and so does everything that waits on those.
+    /// One that stopped only because something it waited for failed, and was never sent, waits
+    /// again when it may hold its folder and place. Those that may not are answered with why.
+    fn chain_held_tasks(self: &Arc<Self>, old: &str, new: &str) -> Vec<(String, String)> {
         let max_parallel = self.setting_u64("agents.max_parallel_turns", 4) as usize;
-        let changed: Vec<(String, bool, Vec<String>)> = self.x_team(|i| {
-            let held: Vec<String> = i
-                .tasks
-                .iter()
-                .filter(|(_, t)| {
-                    t.ext.as_ref().is_some_and(|e| e.after.iter().any(|a| a == old))
-                        && (t.status == "waiting"
-                            || (t.status == "dependency_failed" && t.delivery == "waiting"))
-                })
-                .map(|(id, _)| id.clone())
-                .collect();
-            let mut out = Vec::new();
-            for id in held {
-                let revive = i.tasks[&id].status == "dependency_failed";
-                if revive && can_hold_again(i, &id, max_parallel).is_err() {
-                    continue;
-                }
-                let Some(t) = i.tasks.get_mut(&id) else { continue };
-                let Some(e) = t.ext.as_mut() else { continue };
-                for dep in e.after.iter_mut().chain(e.results.iter_mut()) {
-                    if dep == old {
-                        *dep = new.to_string();
+        let (changed, still_held): (Vec<Woken>, Vec<(String, String)>) =
+            self.x_team(|i| {
+                let mut out = Vec::new();
+                let mut skipped = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                let mut work = vec![old.to_string()];
+                while let Some(cause) = work.pop() {
+                    let held: Vec<String> = i
+                        .tasks
+                        .iter()
+                        .filter(|(id, t)| {
+                            !seen.contains(*id)
+                                && t.ext.as_ref().is_some_and(|e| e.after.contains(&cause))
+                                && (t.status == "waiting"
+                                    || (t.status == "dependency_failed" && t.delivery == "waiting"))
+                        })
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    for id in held {
+                        seen.insert(id.clone());
+                        let revive = i.tasks[&id].status == "dependency_failed";
+                        if revive && let Err(why) = can_hold_again(i, &id, max_parallel) {
+                            skipped.push((id, why.message));
+                            continue;
+                        }
+                        let Some(t) = i.tasks.get_mut(&id) else { continue };
+                        let Some(e) = t.ext.as_mut() else { continue };
+                        for dep in e.after.iter_mut().chain(e.results.iter_mut()) {
+                            if dep == old {
+                                *dep = new.to_string();
+                            }
+                        }
+                        if revive {
+                            t.status = "waiting".into();
+                            e.finished = false;
+                            e.close_note = None;
+                            work.push(id.clone());
+                        }
+                        out.push((id, revive, e.results.clone()));
                     }
                 }
-                if revive {
-                    t.status = "waiting".into();
-                    e.finished = false;
-                    e.close_note = None;
-                }
-                out.push((id, revive, e.results.clone()));
-            }
-            out
-        });
+                (out, skipped)
+            });
         for (id, revive, results) in changed {
             self.persist_task(&id);
             if revive {
                 self.spawn_task_driver(id, results);
             }
         }
+        still_held
     }
 }
 
@@ -303,5 +355,118 @@ mod tests {
         });
         let text = rt.text_with_results("go", &["t1".to_string()]);
         assert!(text.contains("the answer"), "{text}");
+    }
+
+    fn synthetic(i: &mut crate::agents::team::TeamState, id: &str, status: &str, delivery: &str, after: &[&str]) {
+        i.tasks.insert(
+            id.into(),
+            crate::agents::team::Task {
+                parent: "client".into(),
+                child: "w".into(),
+                parent_session: String::new(),
+                child_session: "s".into(),
+                depth: 1,
+                status: status.into(),
+                result: None,
+                created_ms: 1,
+                summary: id.into(),
+                delivery: delivery.into(),
+                kind: "task",
+                ext: Some(Box::new(crate::agents::task::TaskExt {
+                    run_id: Some("run-1".into()),
+                    ask: "do it".into(),
+                    keep: Some(json!({})),
+                    after: after.iter().map(|a| (*a).into()).collect(),
+                    created: true,
+                    ..Default::default()
+                })),
+            },
+        );
+    }
+
+    #[test]
+    fn retries_and_the_other_lock_order_never_deadlock() {
+        use crate::sync::LockExt;
+        let rt = crate::runtime::Runtime::new();
+        rt.x_team(|i| {
+            for n in 0..300 {
+                synthetic(i, &format!("r{n}"), "failed", "delivered", &[]);
+            }
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let a = rt.clone();
+        let t1 = std::thread::spawn(move || {
+            for n in 0..300 {
+                let _ = a.call("agent.task_retry", json!({"task": format!("r{n}"), "run": "run-1"}));
+            }
+            tx.send(()).ok();
+        });
+        let b = rt.clone();
+        let t2 = std::thread::spawn(move || {
+            // The order the rest of the service uses: agents first, then the team tables.
+            for _ in 0..3000 {
+                let _agents = b.agents.locked();
+                b.x_team(|_| ());
+            }
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(20)).is_ok(),
+            "retry and the agents-then-team order deadlocked"
+        );
+        t1.join().unwrap();
+        t2.join().unwrap();
+    }
+
+    #[test]
+    fn a_retry_does_not_ask_for_a_worktree_the_agent_already_has() {
+        let k = keep_of(&json!({"worktree": true, "access": "read"}));
+        assert!(k.get("worktree").is_none(), "{k}");
+    }
+
+    #[test]
+    fn only_results_of_done_tasks_are_kept() {
+        let mut keep = json!({"context": {"results": ["t1", "t2", "t9"], "notes": "n"}});
+        super::keep_done_results(&mut keep, |id| id == "t2");
+        assert_eq!(keep["context"]["results"], json!(["t2"]));
+        assert_eq!(keep["context"]["notes"], "n");
+    }
+
+    #[test]
+    fn a_retry_carries_over_that_the_task_started_its_agent() {
+        let rt = crate::runtime::Runtime::new();
+        rt.x_team(|i| {
+            synthetic(i, "old", "failed", "delivered", &[]);
+            synthetic(i, "new", "queued", "queued", &[]);
+            i.tasks.get_mut("new").unwrap().ext.as_mut().unwrap().created = false;
+            super::carry_over(i, "old", "new");
+            assert!(i.tasks["new"].ext.as_ref().unwrap().created);
+        });
+    }
+
+    #[test]
+    fn a_chain_of_held_tasks_wakes_and_the_skipped_ones_say_why() {
+        let rt = crate::runtime::Runtime::new();
+        rt.x_team(|i| {
+            synthetic(i, "a", "failed", "delivered", &[]);
+            synthetic(i, "b", "dependency_failed", "waiting", &["a"]);
+            synthetic(i, "c", "dependency_failed", "waiting", &["b"]);
+            synthetic(i, "new", "queued", "queued", &[]);
+            for (n, (id, folder)) in [("a", "/a"), ("b", "/b"), ("c", "/c"), ("new", "/n")]
+                .into_iter()
+                .enumerate()
+            {
+                let e = i.tasks.get_mut(id).unwrap().ext.as_mut().unwrap();
+                e.folder = Some(folder.into());
+                e.folder_identity = Some((1, n as u64));
+            }
+            i.tasks.get_mut("a").unwrap().ext.as_mut().unwrap().retried_as = Some("new".into());
+        });
+        let still = rt.chain_held_tasks("a", "new");
+        assert!(still.is_empty(), "{still:?}");
+        rt.x_team(|i| {
+            assert_eq!(i.tasks["b"].status, "waiting");
+            assert_eq!(i.tasks["b"].ext.as_ref().unwrap().after, ["new"]);
+            assert_eq!(i.tasks["c"].status, "waiting", "the task held by a revived one wakes too");
+        });
     }
 }

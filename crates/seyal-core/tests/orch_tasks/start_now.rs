@@ -201,3 +201,13 @@ fn another_pane_cannot_retry_or_start_a_task_it_did_not_give() {
         assert!(e.starts_with("denied"), "{m}: {e}");
     }
 }
+
+#[test]
+fn an_agent_says_when_its_state_began_on_the_wall_clock() {
+    let rt = Runtime::new();
+    let _sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("wc"));
+    let got = ok(&rt, "agent.get", json!({"agent": "wc"}));
+    let at = got["state_since_ms"].as_u64().unwrap_or(0);
+    assert!(at > 1_600_000_000_000, "{got}");
+}
