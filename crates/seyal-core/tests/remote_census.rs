@@ -701,11 +701,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         2,
         "availability and approval checks",
     ),
-    (
-        "src/runtime/closed_restore.rs",
-        2,
-        "layout events",
-    ),
+    ("src/runtime/closed_restore.rs", 2, "layout events"),
     (
         "src/runtime/edit_history/layout.rs",
         1,

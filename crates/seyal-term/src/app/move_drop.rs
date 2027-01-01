@@ -137,7 +137,17 @@ impl App {
             return;
         };
         let (source, point) = (drag.tab.clone(), self.logical_pointer());
-        if let Some(back) = self.tab_drag.as_mut().and_then(|d| d.from.take()) {
+        let geometry = self.geometry();
+        // The tab that was shown before the press comes back only when the pointer is over a
+        // pane; a click that wobbled in the bar or the sidebar keeps the clicked tab.
+        if !contains(chrome::window_drag_strip(self, geometry), point)
+            && self.pane_at(point).is_some()
+            && let Some(back) = self
+                .tab_drag
+                .as_ref()
+                .filter(|d| self.tab == d.tab)
+                .and_then(|d| d.from.clone())
+        {
             self.focus_tab(back, None);
             self.refresh_layout();
         }
@@ -206,27 +216,9 @@ impl App {
             }
             "gap" => {
                 let (workspace, index) = target.split_once(US).unwrap_or(("", "0"));
-                let index = index.parse().unwrap_or(0);
-                // Its own place among the tabs of a workspace: the move is a reorder or a
-                // change of workspace, and the tab keeps its panes.
-                let home = self.tab_place(match &source {
-                    Source::Tab(id) => id,
-                    Source::Pane(_) => "",
-                });
-                if home
-                    .as_ref()
-                    .is_some_and(|(w, at)| w == workspace && (index == *at || index == at + 1))
-                {
-                    return true;
+                if let Source::Tab(id) = &source {
+                    self.move_tab_to_gap(id, workspace, index.parse().unwrap_or(0), &name);
                 }
-                let index = home
-                    .filter(|(w, at)| w == workspace && *at < index)
-                    .map_or(index, |_| index - 1);
-                self.move_layout(
-                    &source,
-                    json!({"kind":"new_tab","workspace":workspace,"index":index}),
-                    &format!("{name} moved"),
-                );
             }
             edge => {
                 let to = self.move_pane_name(&target);
@@ -240,6 +232,81 @@ impl App {
         true
     }
 
+    /// A tab dropped at the gap `index` of `workspace`. The index counts the tabs as the line
+    /// shows them, so a tab that moves later in its own workspace leaves a place behind. At its
+    /// own place nothing changes and the clicked tab stays shown.
+    fn move_tab_to_gap(&mut self, tab: &str, workspace: &str, index: usize, name: &str) {
+        let home = self.tab_place(tab);
+        if home
+            .as_ref()
+            .is_some_and(|(w, at)| w == workspace && (index == *at || index == at + 1))
+        {
+            self.show_tab(tab);
+            return;
+        }
+        let index = home
+            .filter(|(w, at)| w == workspace && *at < index)
+            .map_or(index, |_| index - 1);
+        self.move_layout(
+            &Source::Tab(tab.to_owned()),
+            json!({"kind":"new_tab","workspace":workspace,"index":index}),
+            &format!("{name} moved"),
+        );
+    }
+
+    /// The tab, when `pane` is the only pane in it.
+    fn tab_of_only_pane(&self, pane: &str) -> Option<String> {
+        self.last_layout["model"]["workspaces"]
+            .as_array()?
+            .iter()
+            .flat_map(|w| w["tabs"].as_array().into_iter().flatten())
+            .find_map(|t| {
+                let mut panes = Vec::new();
+                tabstrip::collect(&t["root"], &mut panes);
+                if panes.len() == 1 && panes[0] == pane {
+                    t["id"].as_str().map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+    }
+
+    /// Shows `tab` when another one is shown.
+    fn show_tab(&mut self, tab: &str) {
+        if self.tab != tab {
+            self.focus_tab(tab.to_owned(), None);
+            self.refresh_layout();
+        }
+    }
+
+    /// Escape during a drag of a pane or a tab: nothing moves, the view is as before.
+    pub(super) fn move_drag_cancel(&mut self) -> bool {
+        let pane = self.pane_drag.is_some() && self.pane_drag_moved;
+        let tab = self.tab_drag.as_ref().is_some_and(|d| d.moved);
+        if !pane && !tab {
+            return false;
+        }
+        if let Some(drag) = self.tab_drag.take()
+            && let Some(back) = drag.from.filter(|_| self.tab == drag.tab)
+        {
+            self.focus_tab(back, None);
+            self.refresh_layout();
+        }
+        if self.pane_drag.take().is_some() {
+            self.last_header_click = None;
+            if let Some(window) = &self.window {
+                window.set_cursor(winit::window::CursorIcon::Default);
+            }
+        }
+        self.pane_drag_start = None;
+        self.pane_drag_moved = false;
+        self.content_drag = false;
+        self.pending_link = None;
+        self.drop_preview = None;
+        self.force_dirty = true;
+        true
+    }
+
     fn tab_title(&self, id: &str) -> String {
         tab_jump::tabs(self, true)
             .into_iter()
@@ -250,6 +317,7 @@ impl App {
     /// The drop of a dragged pane header on the tabs, in its destination's words.
     pub(super) fn drop_pane_on_tabs(&mut self, source: &str, target: &str, kind: &str) {
         let name = panels::plain(&self.move_pane_name(source), 60);
+        let pane_id = source;
         let source = Source::Pane(source.to_owned());
         if kind == "tab" {
             let to = self.tab_title(target);
@@ -261,9 +329,15 @@ impl App {
             return;
         }
         let (workspace, index) = target.split_once(US).unwrap_or(("", "0"));
+        let index = index.parse().unwrap_or(0);
+        // A tab's only pane is the tab: it moves as the tab, and a tab name survives.
+        if let Some(tab) = self.tab_of_only_pane(pane_id) {
+            self.move_tab_to_gap(&tab, workspace, index, &name);
+            return;
+        }
         self.move_layout(
             &source,
-            json!({"kind":"new_tab","workspace":workspace,"index":index.parse().unwrap_or(0)}),
+            json!({"kind":"new_tab","workspace":workspace,"index":index}),
             &format!("{name} has its own tab"),
         );
     }
@@ -358,7 +432,7 @@ impl App {
     /// The carried row at the pointer, and the dashed place it left.
     fn draw_carried(&self, scene: &mut UiScene, colors: ChromeColors, pane: bool) {
         let geometry = self.geometry();
-        let (name, detail) = if pane {
+        let (name, detail, process) = if pane {
             let id = self.pane_drag.clone().unwrap_or_default();
             if let Some(view) = self.views.iter().find(|v| v.pane == id) {
                 let card = geometry.view(view).card;
@@ -374,15 +448,16 @@ impl App {
                     ..Default::default()
                 });
             }
-            let folder = self
-                .panels
-                .rows
-                .iter()
-                .find(|r| r.pane == id)
-                .and_then(|r| r.cwd.as_deref())
-                .map(tabstrip::cwd_name)
+            let row = self.panels.rows.iter().find(|r| r.pane == id);
+            let tile = self.panels.pane_tile(&id).map(str::to_owned);
+            // The program it runs, else the folder.
+            let detail = row
+                .and_then(|r| r.process.as_deref())
+                .map(|p| process_tile::shown_program(p, tile.as_deref()))
+                .filter(|p| !p.is_empty())
+                .or_else(|| row.and_then(|r| r.cwd.as_deref()).map(tabstrip::cwd_name))
                 .unwrap_or_default();
-            (self.move_pane_name(&id), folder)
+            (self.move_pane_name(&id), detail, tile)
         } else {
             let id = self
                 .tab_drag
@@ -397,20 +472,51 @@ impl App {
                     dashed(scene, *row, tokens::text_tertiary(colors.dark));
                 }
             }
-            (self.tab_name(&id), String::new())
+            let row = self.panels.navigator.iter().find_map(|row| match row {
+                NavigatorRow::Tab(t) if t.id == id => Some(t),
+                _ => None,
+            });
+            let tile = self.panels.tab_tile(&id).map(str::to_owned);
+            let detail = row
+                .map(|t| {
+                    let program = t
+                        .process
+                        .as_deref()
+                        .map(|p| process_tile::shown_program(p, t.tile.as_deref()))
+                        .filter(|p| !p.is_empty());
+                    let branch = t.branch.clone().filter(|b| !b.is_empty());
+                    [program, branch]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            (self.tab_name(&id), detail, tile)
         };
-        let point = self.logical_pointer();
-        let width = (kit::text_width(&name, 13.0) + 48.0).clamp(150.0, 260.0);
+        const TILE: f32 = 28.0;
+        let text_x = 14.0 + TILE + 10.0;
+        let wide = kit::text_width(&name, 13.0).max(kit::text_width(&detail, 11.0));
+        let width = (wide + text_x + 14.0).clamp(170.0, 280.0);
         let viewport = geometry.viewport;
+        let point = self.logical_pointer();
         let card = [
             (point[0] - width * 0.5).clamp(4.0, (viewport[2] - width - 4.0).max(4.0)),
-            (point[1] - 22.0).clamp(4.0, (viewport[3] - 48.0).max(4.0)),
+            (point[1] - 26.0).clamp(4.0, (viewport[3] - 56.0).max(4.0)),
             width,
-            44.0,
+            52.0,
         ];
         kit::popover_surface(scene, card, kit::Radius::Popover, colors);
+        self.draw_tile_at(
+            scene,
+            [card[0] + 14.0, card[1] + (card[3] - TILE) * 0.5],
+            TILE,
+            process.as_deref(),
+            colors,
+        );
+        let text_w = width - text_x - 14.0;
         scene.text(UiText {
-            rect: [card[0] + 14.0, card[1] + 6.0, width - 28.0, 18.0],
+            rect: [card[0] + text_x, card[1] + 8.0, text_w, 18.0],
             text: name,
             color: colors.text,
             size: 13.0,
@@ -418,13 +524,32 @@ impl App {
         });
         if !detail.is_empty() {
             scene.text(UiText {
-                rect: [card[0] + 14.0, card[1] + 24.0, width - 28.0, 16.0],
+                rect: [card[0] + text_x, card[1] + 27.0, text_w, 16.0],
                 text: detail,
                 color: tokens::text_secondary(colors.dark),
                 size: 11.0,
                 ..Default::default()
             });
         }
+    }
+
+    fn draw_tile_at(
+        &self,
+        scene: &mut UiScene,
+        at: [f32; 2],
+        size: f32,
+        process: Option<&str>,
+        colors: ChromeColors,
+    ) {
+        process_tile::draw(
+            scene,
+            at,
+            size,
+            process.filter(|_| self.appearance.show_process_icon),
+            None,
+            kit::surface_fill(colors),
+            colors,
+        );
     }
 }
 

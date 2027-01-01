@@ -138,8 +138,12 @@ fn a_tab_dragged_from_the_sidebar_onto_a_pane_edge_joins_it_there_and_undo_retur
     mv!(app, [row[0] + row[2] * 0.5, row[1] + row[3] * 0.5]);
     press(&mut app);
     assert!(app.tab_drag.is_some());
-    // The first steps of the drag bring the tab that was shown back.
+    // Moving within the sidebar keeps the tab that was pressed; over a pane the one that was
+    // shown comes back.
     mv!(app, [row[0] + row[2] * 0.5 + 30.0, row[1] + row[3] * 0.5]);
+    assert_eq!(app.tab, other);
+    let area = app.geometry().workspace;
+    mv!(app, [area[0] + area[2] * 0.5, area[1] + area[3] * 0.5]);
     assert_eq!(app.tab, home);
     let card = geometry_of(&app, &visible).card;
     mv!(app, [card[0] + card[2] - 4.0, card[1] + card[3] * 0.5]);
@@ -159,7 +163,7 @@ fn a_tab_dragged_from_the_sidebar_onto_a_pane_edge_joins_it_there_and_undo_retur
 #[test]
 fn escape_or_a_drop_outside_changes_nothing() {
     let mut app = window();
-    let (left, _) = two_panes(&mut app);
+    let (left, right) = two_panes(&mut app);
     let before = (tab_ids(&app), rect_of(&app, &left));
     mv!(app, header_point(&app, &left));
     press(&mut app);
@@ -167,6 +171,23 @@ fn escape_or_a_drop_outside_changes_nothing() {
     let [x, y, w, h] = app.geometry().workspace;
     mv!(app, [x + w * 0.5, y + h + 200.0]);
     assert!(app.drop_preview.is_none());
+    release(&mut app);
+    app.refresh_layout();
+    assert_eq!((tab_ids(&app), rect_of(&app, &left)), before);
+    // Escape while over a real target: nothing moves and the drag is over.
+    mv!(app, header_point(&app, &left));
+    press(&mut app);
+    let card = geometry_of(&app, &right).card;
+    mv!(app, [card[0] + card[2] - 4.0, card[1] + card[3] * 0.5]);
+    assert!(app.drop_preview.is_some());
+    let key = WinitKey::Named(NamedKey::Escape);
+    app.handle_key(&KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text: None,
+        repeat: false,
+    });
+    assert!(app.pane_drag.is_none() && app.drop_preview.is_none());
     release(&mut app);
     app.refresh_layout();
     assert_eq!((tab_ids(&app), rect_of(&app, &left)), before);

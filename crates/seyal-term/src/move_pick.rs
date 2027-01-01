@@ -11,6 +11,8 @@ use super::palette;
 pub(super) struct PaneRef {
     pub id: String,
     pub title: String,
+    /// The pane's own name, without where it sits beside a pane of the same name.
+    pub base: String,
 }
 
 /// A tab of any workspace.
@@ -225,10 +227,12 @@ impl MovePick {
             }
         }
         let taken = |candidate: &str| layout.workspaces.iter().any(|(_, n)| n == candidate);
-        let mut workspace = name.clone();
+        // A pane names its workspace as it is named, not by where it sits beside a namesake.
+        let base = moved_pane.map_or_else(|| name.clone(), |pane| pane.base.clone());
+        let mut workspace = base.clone();
         let mut number = 2;
         while taken(&workspace) {
-            workspace = format!("{name} {number}");
+            workspace = format!("{base} {number}");
             number += 1;
         }
         entries.push(Entry {
@@ -300,6 +304,7 @@ mod tests {
         PaneRef {
             id: id.into(),
             title: title.into(),
+            base: title.into(),
         }
     }
 

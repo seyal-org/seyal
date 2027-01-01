@@ -1415,3 +1415,6 @@ mod reporting;
 
 #[path = "mouse_tests/moves.rs"]
 mod moves;
+
+#[path = "mouse_tests/moves_review.rs"]
+mod moves_review;

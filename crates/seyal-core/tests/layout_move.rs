@@ -397,3 +397,41 @@ fn a_tool_break_out_reports_the_new_tabs_unknown_size() {
         json!({"kind":"layout","tab":result["tab"]})
     );
 }
+
+#[test]
+fn a_move_reports_the_edit_it_recorded_and_a_move_that_changes_nothing_reports_none() {
+    seyal_core::access::with_caller(Some(seyal_core::access::Caller::full()), run_edit_revision);
+}
+
+fn run_edit_revision() {
+    let rt = Runtime::new();
+    let ws = ok(&rt, "workspace.create", json!({"name":"start"}))["workspace"].clone();
+    let first = ok(&rt, "tab.create", json!({"workspace":ws,"argv":ARGV}));
+    let second = ok(&rt, "tab.create", json!({"workspace":ws,"argv":ARGV}));
+    ok(
+        &rt,
+        "workspace.rename",
+        json!({"workspace":ws,"name":"earlier"}),
+    );
+    let earlier = ok(&rt, "edit.history", json!({}))["revision"].clone();
+    // The second tab sits at index 1; moving it there again changes nothing.
+    let same = ok(
+        &rt,
+        "layout.move",
+        json!({"source":{"kind":"tab","tab":second["tab"]},
+               "destination":{"kind":"new_tab","workspace":ws,"index":1}}),
+    );
+    assert!(same.get("edit_revision").is_none(), "{same}");
+    assert_eq!(ok(&rt, "edit.history", json!({}))["revision"], earlier);
+    let moved = ok(
+        &rt,
+        "layout.move",
+        json!({"source":{"kind":"tab","tab":first["tab"]},
+               "destination":{"kind":"new_tab","workspace":ws,"index":1}}),
+    );
+    assert_eq!(
+        moved["edit_revision"],
+        ok(&rt, "edit.history", json!({}))["revision"]
+    );
+    assert_ne!(moved["edit_revision"], earlier);
+}

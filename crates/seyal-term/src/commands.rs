@@ -1002,6 +1002,12 @@ impl App {
     }
 
     pub(super) fn finish_tab_drag(&mut self) {
+        // A drag that moved nothing keeps the tab that was clicked, as a plain click does.
+        let clicked = self
+            .tab_drag
+            .as_ref()
+            .filter(|d| d.moved && d.from.is_some())
+            .map(|d| d.tab.clone());
         if self.finish_tab_move() {
             self.force_dirty = true;
             self.sync();
@@ -1011,6 +1017,10 @@ impl App {
         let Some(drag) = self.tab_drag.take() else {
             return;
         };
+        if let Some(tab) = clicked.filter(|tab| *tab != self.tab) {
+            self.focus_tab(tab, None);
+            self.refresh_layout();
+        }
         self.force_dirty = true;
         if let (true, Some(to)) = (drag.moved, drag.to) {
             let from = active_workspace_tabs(&self.last_layout)

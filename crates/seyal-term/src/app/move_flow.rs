@@ -46,6 +46,7 @@ impl App {
                         .into_iter()
                         .map(|id| move_pick::PaneRef {
                             title: panels::plain(&self.move_pane_name(&id), 60),
+                            base: panels::plain(&self.pane_base_name(&id), 60),
                             id,
                         })
                         .collect(),
@@ -201,7 +202,9 @@ impl App {
                     self.focused = pane.clone();
                 }
                 self.refresh_layout();
-                self.offer_move_undo(done);
+                // Only the edit this move recorded is offered for Undo; a move that changed
+                // nothing recorded none and says nothing.
+                self.offer_move_undo(done, reply["edit_revision"].as_u64());
                 self.force_dirty = true;
                 true
             }
@@ -216,19 +219,13 @@ impl App {
         }
     }
 
-    fn offer_move_undo(&mut self, done: &str) {
+    fn offer_move_undo(&mut self, done: &str, revision: Option<u64>) {
+        let Some(revision) = revision else {
+            return;
+        };
         if self.toast_mode == notices::Mode::Off {
             return;
         }
-        let Some(revision) = self
-            .rt
-            .call("edit.history", json!({}))
-            .ok()
-            .and_then(|h| h["revision"].as_u64())
-        else {
-            self.confirm(text_safe::clean(done));
-            return;
-        };
         let mut toast = pane_close::UndoToast::new(
             pane_close::Toast {
                 title: text_safe::clean(done),
