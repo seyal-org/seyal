@@ -45,6 +45,7 @@ pub(crate) enum MenuAction {
     /// The output, or the command and its output, of the chosen or last finished command.
     CopyOutput,
     CopyCommandAndOutput,
+    GiveToAgent,
     Paste,
     CloseTab,
     CloseOtherTabs,
@@ -301,6 +302,8 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                     pane,
                 ),
                 item("Paste", MenuAction::Paste, pane),
+                Separator,
+                item("Give to Agent\u{2026}", MenuAction::GiveToAgent, pane),
                 Separator,
                 cmd("Find\u{2026}", Command::Find, pane),
             ],

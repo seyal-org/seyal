@@ -159,6 +159,9 @@ impl App {
         if form.kind == form::Kind::Handover {
             return self.review_handover(&form);
         }
+        if matches!(form.kind, form::Kind::Give(_)) {
+            return self.give_run(form);
+        }
         if form.kind == form::Kind::Pods {
             return self.pods_form_run(form);
         }

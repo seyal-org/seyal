@@ -11,6 +11,8 @@ The keys on this page are the macOS defaults. Every command is also in the palet
 
 - **Copy Output** copies the output. The arrow also offers **Command** (exactly as you typed it, as the shell reported it, several lines, quotes and tabs included) and **Command and Output**, each with its number of lines.
 - What you copy has no prompt, right prompt, colours or line breaks made by the window width, and it holds every line, also those scrolled away. If the start of a very long output is no longer kept (see `term.scrollback_bytes`), the notice says how many lines were copied and that the beginning is gone.
+
+**Not in release 1.0.0.** **Edit > Give to Agent...** gives the selected text (or, with nothing selected, the chosen or last command's output) to an agent with a sentence. The card shows exactly the lines that are sent. Lines that do not fit are cut and not sent, control and hidden characters are removed. A working agent gets it when it is done (as one line, breaks shown as a return mark), a free agent or one whose state Seyal cannot tell gets it now, an agent that is waiting on a question only gets it when done, and **New agent** starts in its own copy of the project. From a pane with an environment label the card names the server the lines come from.
 - **Run Again** types the command into the prompt line of the same pane. It never presses Return. It passes the same check as a paste, so a protected or remote pane asks first.
 - **Cmd+Shift+C** copies the output of the chosen or last command when no text is selected; with text selected it copies the selection as before. **Cmd+Option+Shift+C** copies the command and its output. On Linux these are **Ctrl+Shift+C** and **Ctrl+Alt+Shift+C**. The **Edit** menu has the same items.
 

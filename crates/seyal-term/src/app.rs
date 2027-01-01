@@ -43,6 +43,8 @@ mod command_results_draw;
 mod command_results_tests;
 #[path = "app/compose.rs"]
 mod compose;
+#[path = "app/give_agent.rs"]
+mod give_agent;
 #[path = "app/compose_motion.rs"]
 mod compose_motion;
 #[cfg(test)]

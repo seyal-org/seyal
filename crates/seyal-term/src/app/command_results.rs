@@ -381,7 +381,7 @@ impl App {
     }
 
     /// The command the keys mean in the focused pane: the chosen one, else the newest.
-    fn command_for_keys(&mut self) -> Option<(String, u64)> {
+    pub(super) fn command_for_keys(&mut self) -> Option<(String, u64)> {
         let session = self.active_session()?.to_owned();
         let (screen, _) = self.rt.screen(&session)?;
         let pane = self.focused.clone();

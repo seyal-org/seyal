@@ -123,6 +123,8 @@ pub(super) struct Field {
     pub browsing: bool,
     /// What the parameter refers to (`layout`, `agent`, `tab`, ...), as Core declares it.
     pub kind: Option<String>,
+    /// Shown and selectable, never edited (the lines a card will send).
+    pub read_only: bool,
 }
 
 impl Field {
@@ -150,6 +152,7 @@ impl Field {
             must_be_on: false,
             window: std::cell::Cell::new(0),
             browsing: false,
+            read_only: false,
         }
     }
 
@@ -161,7 +164,8 @@ impl Field {
     }
 
     pub(super) fn accepts_text(&self) -> bool {
-        matches!(
+        !self.read_only
+            && matches!(
             self.control,
             Control::Text
                 | Control::Multiline { .. }
@@ -314,6 +318,8 @@ pub(super) enum Kind {
     },
     /// A person-reviewed handoff to a newly started agent in another folder.
     Handover,
+    /// Gives selected text or a command's output to an agent (`app/give_agent.rs`).
+    Give(Box<super::give_agent::Give>),
     /// Removes a worktree: its `name` choices follow the chosen repository. Each entry is a
     /// repository path and the worktrees Core reported for it.
     RemoveWorktree { by_repo: Vec<(String, Vec<Choice>)> },
@@ -540,6 +546,9 @@ impl Form {
         if let Kind::Forward(sheet) = &mut self.kind {
             sheet.plain = plain;
         }
+        if let Kind::Give(give) = &mut self.kind {
+            give.now = plain;
+        }
     }
 
     fn folder_at_focus(&self) -> bool {
@@ -607,6 +616,7 @@ impl Form {
             FormKey::Enter
                 if self.focus < self.fields.len()
                     && matches!(self.fields[self.focus].control, Control::Multiline { .. })
+                    && self.fields[self.focus].accepts_text()
                     && !self.on_choose =>
             {
                 let at = self.focus;
@@ -943,6 +953,9 @@ impl Form {
         if matches!(self.kind, Kind::Forward(_)) {
             super::cx::forward_form::changed(self, at);
         }
+        if matches!(self.kind, Kind::Give(_)) {
+            super::give_agent::changed(self);
+        }
         if let Kind::StartAgent { .. } = self.kind {
             match self.fields.get(at).map(|f| f.key.as_str()) {
                 Some("kind") => super::agent_form::agent_changed(self),
@@ -984,6 +997,7 @@ impl Form {
         {
             field.on = !field.on;
             self.focus_field(at);
+            self.field_changed(at);
         }
     }
 
