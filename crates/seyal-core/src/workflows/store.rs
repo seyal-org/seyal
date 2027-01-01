@@ -23,29 +23,61 @@ pub(crate) fn read_file(path: &Path) -> Result<Workflow, Error> {
     }
     let source = std::str::from_utf8(&bytes)
         .map_err(|_| Error::State("workflow must be UTF-8; save it as UTF-8 text"))?;
-    parse(source)
+    parse(source).map(|workflow| workflow.loaded_at(Place::Mac))
 }
-/// Project root and parent are resolved before opening. The final component may not be a
-/// symlink. The project owner must recheck the root's authorization when using the result.
+/// Walk below an authorized root using retained directory handles; no parent or leaf symlinks.
 pub(crate) fn read_project_file(root: &Path, path: &Path) -> Result<Workflow, Error> {
-    let root = root.canonicalize()?;
-    let parent = path
-        .parent()
-        .ok_or(Error::State(
-            "workflow has no parent; choose a project file",
-        ))?
-        .canonicalize()?;
-    if !parent.starts_with(&root) {
-        return Err(Error::State(
-            "workflow leaves the project; choose a file inside the project",
-        ));
+    use rustix::fs::{Mode, OFlags, open, openat};
+    use std::path::Component;
+    let relative = path.strip_prefix(root).map_err(|_| {
+        Error::State("workflow leaves the project; choose a file inside the project")
+    })?;
+    let mut dir = open(
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(std::io::Error::from)?;
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else {
+            return Err(Error::State("workflow path must be beneath project root"));
+        };
+        let last = components.peek().is_none();
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+        let file = openat(
+            &dir,
+            name,
+            if last {
+                flags
+            } else {
+                flags | OFlags::DIRECTORY
+            },
+            Mode::empty(),
+        )
+        .map_err(std::io::Error::from)?;
+        if last {
+            let file = std::fs::File::from(file);
+            if !file.metadata()?.is_file() {
+                return Err(Error::State("workflow is not a regular file"));
+            }
+            let mut bytes = Vec::new();
+            file.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+            if bytes.len() > MAX_BYTES {
+                return Err(Error::Limit("workflow exceeds 128 KiB"));
+            }
+            let source =
+                std::str::from_utf8(&bytes).map_err(|_| Error::State("workflow must be UTF-8"))?;
+            return parse(source).map(|workflow| workflow.loaded_at(Place::Project));
+        }
+        dir = file;
     }
-    read_file(path)
+    Err(Error::State("workflow has no file name"))
 }
 /// The caller supplies a path under its authorized Mac store, not a project path.
 /// Existing symlinks are refused before the atomic private write.
 pub(crate) fn write_mac(path: &Path, workflow: &Workflow) -> Result<(), Error> {
-    if workflow.place != Place::Mac {
+    if workflow.place() != Place::Mac {
         return Err(Error::State(
             "project workflow cannot be written to Mac store",
         ));

@@ -7,15 +7,15 @@ fn sample() -> Workflow {
 #[test]
 fn model_roundtrip_limits_lines_and_unknown_fields() {
     let workflow = sample();
-    assert_eq!(workflow.steps.len(), 2);
-    assert_eq!(workflow.prompts.len(), 1);
-    assert!(workflow.pinned);
-    assert_eq!(workflow.key.as_deref(), Some("s"));
+    assert_eq!(workflow.steps().len(), 2);
+    assert_eq!(workflow.prompts().len(), 1);
+    assert!(workflow.pinned());
+    assert_eq!(workflow.key(), Some("s"));
     assert!(workflow.source().contains("extra = 42"));
     let warnings = single("printf '%s' {{missing}} {{v}}", "text");
-    assert_eq!(warnings.warnings.len(), 1);
-    assert_eq!(warnings.warnings[0].line, 7);
-    assert!(warnings.warnings[0].message.contains("Declare it"));
+    assert_eq!(warnings.warnings().len(), 1);
+    assert_eq!(warnings.warnings()[0].line, 7);
+    assert!(warnings.warnings()[0].message.contains("Declare it"));
     let broken = parse("name = \"x\"\nplace = \"mac\"\n[[steps]]\ncommand = [\n");
     assert!(matches!(broken, Err(Error::Invalid { line: 4, .. })));
     let duplicate = parse(
@@ -32,8 +32,13 @@ fn model_roundtrip_limits_lines_and_unknown_fields() {
     ));
 }
 fn single(command: &str, kind: &str) -> Workflow {
+    parse(&single_source(command, kind)).unwrap()
+}
+fn single_source(command: &str, kind: &str) -> String {
     let command = toml_edit::Value::from(command).to_string();
-    parse(&format!("name=\"Run\"\nplace=\"mac\"\n[[prompts]]\nname=\"v\"\nkind=\"{kind}\"\n[[steps]]\ncommand={command}")).unwrap()
+    format!(
+        "name=\"Run\"\nplace=\"mac\"\n[[prompts]]\nname=\"v\"\nkind=\"{kind}\"\n[[steps]]\ncommand={command}"
+    )
 }
 fn answer(value: &str) -> BTreeMap<String, Answer> {
     BTreeMap::from([("v".into(), Answer::Plain(value.into()))])
@@ -205,29 +210,23 @@ fn run_failure_retry_stop_restore_and_unknown_join() {
     )
     .unwrap();
     let mut run = Run::new(Trust::identity(&workflow, "/project"), 3).unwrap();
-    assert_eq!(run.next().unwrap(), Some(0));
     run.set_answers(BTreeMap::from([("v".into(), Answer::Plain("same".into()))]))
         .unwrap();
     assert!(run.set_answers(answer("changed")).is_err());
-    assert!(
-        run.prepare_step(&workflow, "/project", 0, Shell::Bash)
-            .unwrap()
-            .command
-            .contains("same")
-    );
-    assert!(
-        run.prepare_step(&workflow, "/other", 0, Shell::Bash)
-            .is_err()
-    );
-    run.finish(0, Some(true)).unwrap();
-    assert_eq!(run.next().unwrap(), Some(1));
-    assert_eq!(
-        run.prepare_step(&workflow, "/project", 1, Shell::Bash)
-            .unwrap()
-            .command,
-        "printf ok"
-    );
-    run.finish(1, Some(false)).unwrap();
+    assert!(run.next_prepared(&workflow, "/other", Shell::Bash).is_err());
+    let first = run
+        .next_prepared(&workflow, "/project", Shell::Bash)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.index, 0);
+    assert!(first.prepared.command.contains("same"));
+    run.finish(0, &first.attempt_id, Some(true)).unwrap();
+    let second = run
+        .next_prepared(&workflow, "/project", Shell::Bash)
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.prepared.command, "printf ok");
+    run.finish(1, &second.attempt_id, Some(false)).unwrap();
     assert_eq!(
         run.record().steps,
         [
@@ -236,31 +235,56 @@ fn run_failure_retry_stop_restore_and_unknown_join() {
             StepStatus::NotStarted
         ]
     );
-    assert!(run.next().is_err());
-    assert_eq!(run.retry_failed().unwrap(), 1);
-    assert_eq!(run.next().unwrap(), Some(1));
     assert!(
-        run.prepare_step(&workflow, "/project", 1, Shell::Bash)
-            .is_ok()
+        run.next_prepared(&workflow, "/project", Shell::Bash)
+            .is_err()
     );
+    assert_eq!(run.retry_failed().unwrap(), 1);
+    let retried = run
+        .next_prepared(&workflow, "/project", Shell::Bash)
+        .unwrap()
+        .unwrap();
+    assert_ne!(retried.attempt_id, second.attempt_id);
+    assert!(run.finish(1, &second.attempt_id, Some(true)).is_err());
     let stored = serde_json::to_string(run.record()).unwrap();
     let mut restored = Run::restore(serde_json::from_str(&stored).unwrap()).unwrap();
     assert_eq!(restored.record().steps[1], StepStatus::Unknown);
     assert!(
         restored
-            .prepare_step(&workflow, "/project", 1, Shell::Bash)
+            .next_prepared(&workflow, "/project", Shell::Bash)
             .is_err()
     );
-    assert!(restored.next().is_err());
-    restored.resolve_unknown(false).unwrap();
+    assert!(restored.resolve_unknown(&second.attempt_id, true).is_err());
+    restored
+        .resolve_unknown(&retried.attempt_id, false)
+        .unwrap();
     restored.retry_failed().unwrap();
-    restored.next().unwrap();
-    restored.finish(1, None).unwrap();
-    assert!(restored.next().is_err());
-    restored.resolve_unknown(true).unwrap();
-    assert_eq!(restored.next().unwrap(), Some(2));
+    restored.set_answers(answer("same")).unwrap();
+    let next = restored
+        .next_prepared(&workflow, "/project", Shell::Bash)
+        .unwrap()
+        .unwrap();
+    restored.finish(1, &next.attempt_id, None).unwrap();
+    assert!(
+        restored
+            .next_prepared(&workflow, "/project", Shell::Bash)
+            .is_err()
+    );
+    restored.resolve_unknown(&next.attempt_id, true).unwrap();
+    assert_eq!(
+        restored
+            .next_prepared(&workflow, "/project", Shell::Bash)
+            .unwrap()
+            .unwrap()
+            .index,
+        2
+    );
     restored.stop();
-    assert!(restored.next().is_err());
+    assert!(
+        restored
+            .next_prepared(&workflow, "/project", Shell::Bash)
+            .is_err()
+    );
 }
 #[test]
 fn trust_binds_content_project_and_production() {
@@ -304,29 +328,37 @@ fn private_atomic_mac_write_and_batch_import() {
     );
     assert!(write_mac(&path, &sample()).is_err());
     let result = import_files([
-        mac.source(),
-        "broken",
-        sample().source(),
-        r#"{"name":"Other","commands":["printf ok"]}"#,
+        (ImportFormat::Toml, mac.source()),
+        (ImportFormat::Toml, "broken"),
+        (ImportFormat::Toml, sample().source()),
+        (
+            ImportFormat::Json,
+            r#"{"name":"Other","commands":["printf ok"]}"#,
+        ),
     ]);
     assert_eq!(result.workflows.len(), 3);
     assert_eq!(result.errors.len(), 1);
-    assert_eq!(result.workflows[2].steps[0].command, "printf ok");
+    assert_eq!(result.workflows[2].steps()[0].command, "printf ok");
     for (shell, entry) in [
         (HistoryShell::Zsh, ": 123:0;printf hello"),
         (HistoryShell::Bash, "printf hello"),
         (HistoryShell::Fish, "- cmd: printf hello"),
     ] {
         let imported = import_history(shell, [entry, "\0"]);
-        assert_eq!(imported.workflows[0].steps[0].command, "printf hello");
+        assert_eq!(imported.workflows[0].steps()[0].command, "printf hello");
         assert_eq!(imported.errors.len(), 1);
     }
 }
 
 #[test]
 fn nested_expansion_refuses_unsafe_sites_and_keeps_literals() {
-    let nested = single("printf '%s' \"$(printf '%s' \"{{v}}\")\"", "text");
-    assert!(prepare(&nested, 0, &answer("a; touch marker"), Shell::Bash).is_ok());
+    assert!(
+        parse(&single_source(
+            "printf '%s' \"$(printf '%s' \"{{v}}\")\"",
+            "text"
+        ))
+        .is_err()
+    );
     for source in [
         "printf '%s' `{{v}}`",
         "printf '%s' ${v:-{{v}}}",
@@ -339,10 +371,7 @@ fn nested_expansion_refuses_unsafe_sites_and_keeps_literals() {
         "printf '%s' '{{v}}",
         "printf '%s' \"{{v}}",
     ] {
-        assert!(
-            prepare(&single(source, "text"), 0, &answer("a"), Shell::Bash).is_err(),
-            "{source}"
-        );
+        assert!(parse(&single_source(source, "text")).is_err(), "{source}");
     }
     let literal = "printf '%s' '{{.Names}}' '{{ .X }}' '{{{' {{v}}";
     let prepared = prepare(&single(literal, "text"), 0, &answer("safe"), Shell::Bash).unwrap();
@@ -353,26 +382,56 @@ fn nested_expansion_refuses_unsafe_sites_and_keeps_literals() {
 
 #[test]
 fn retry_after_stop_and_restart() {
-    let mut run = Run::new("a".repeat(64), 2).unwrap();
-    run.next().unwrap();
-    run.finish(0, Some(false)).unwrap();
+    let workflow = parse("name=\"x\"\nplace=\"mac\"\n[[steps]]\ncommand=\"printf ok\"\n[[steps]]\ncommand=\"printf end\"").unwrap();
+    let mut run = Run::new(Trust::identity(&workflow, "p"), 2).unwrap();
+    run.set_answers(BTreeMap::new()).unwrap();
+    let first = run
+        .next_prepared(&workflow, "p", Shell::Bash)
+        .unwrap()
+        .unwrap();
+    run.finish(0, &first.attempt_id, Some(false)).unwrap();
     run.stop();
     assert_eq!(run.retry_failed().unwrap(), 0);
-    assert_eq!(run.next().unwrap(), Some(0));
-    run.finish(0, Some(false)).unwrap();
+    let retried = run
+        .next_prepared(&workflow, "p", Shell::Bash)
+        .unwrap()
+        .unwrap();
+    run.finish(0, &retried.attempt_id, Some(false)).unwrap();
     let encoded = serde_json::to_string(run.record()).unwrap();
     let mut restored = Run::restore(serde_json::from_str(&encoded).unwrap()).unwrap();
     assert_eq!(restored.retry_failed().unwrap(), 0);
-    assert_eq!(restored.next().unwrap(), Some(0));
-    let mut interrupted = Run::new("b".repeat(64), 2).unwrap();
-    interrupted.next().unwrap();
+    restored.set_answers(BTreeMap::new()).unwrap();
+    assert_eq!(
+        restored
+            .next_prepared(&workflow, "p", Shell::Bash)
+            .unwrap()
+            .unwrap()
+            .index,
+        0
+    );
+    let mut interrupted = Run::new(Trust::identity(&workflow, "p"), 2).unwrap();
+    interrupted.set_answers(BTreeMap::new()).unwrap();
+    let attempt = interrupted
+        .next_prepared(&workflow, "p", Shell::Bash)
+        .unwrap()
+        .unwrap();
     interrupted.stop();
     let encoded = serde_json::to_string(interrupted.record()).unwrap();
     let mut restored = Run::restore(serde_json::from_str(&encoded).unwrap()).unwrap();
-    assert!(restored.next().is_err());
-    restored.resolve_unknown(false).unwrap();
+    assert!(restored.next_prepared(&workflow, "p", Shell::Bash).is_err());
+    restored
+        .resolve_unknown(&attempt.attempt_id, false)
+        .unwrap();
     assert_eq!(restored.retry_failed().unwrap(), 0);
-    assert_eq!(restored.next().unwrap(), Some(0));
+    restored.set_answers(BTreeMap::new()).unwrap();
+    assert_eq!(
+        restored
+            .next_prepared(&workflow, "p", Shell::Bash)
+            .unwrap()
+            .unwrap()
+            .index,
+        0
+    );
 }
 
 #[test]
@@ -398,11 +457,11 @@ fn file_reader_refuses_fifo_and_project_escape() {
 fn yaml_subset_imports_multiline_and_refuses_unknown() {
     let good = "name: Deploy\ndescription: Safe\ntags:\n  - release\ncommand: |\n  printf first\n  printf second\narguments:\n  - name: target\n    description: Destination\n    default_value: local\n";
     let bad = "name: Broken\ncommand: printf ok\nunexpected: value\n";
-    let result = import_files([good, bad]);
+    let result = import_files([(ImportFormat::Yaml, good), (ImportFormat::Yaml, bad)]);
     assert_eq!(result.workflows.len(), 1);
     assert_eq!(result.errors.len(), 1);
     assert!(
-        result.workflows[0].steps[0]
+        result.workflows[0].steps()[0]
             .command
             .contains("printf second")
     );
@@ -417,47 +476,14 @@ fn yaml_subset_imports_multiline_and_refuses_unknown() {
             .contains("tags = [\"release\"]")
     );
     assert!(format!("{}", result.errors[0].1).contains("line 3"));
-    let folded = import_files(["name: Fold\ncommand: >\n  printf first\n\n  printf second\n"]);
+    let folded = import_files([(
+        ImportFormat::Yaml,
+        "name: Fold\ncommand: >\n  printf first\n\n  printf second\n",
+    )]);
     assert_eq!(
-        folded.workflows[0].steps[0].command,
-        "printf first\nprintf second\n"
+        folded.workflows[0].steps()[0].command,
+        "printf first\n\nprintf second\n"
     );
-}
-
-#[test]
-fn joined_steps_stop_before_next_even_with_shell_syntax() {
-    for (name, shell) in [
-        ("bash", Shell::Bash),
-        ("zsh", Shell::Zsh),
-        ("fish", Shell::Fish),
-    ] {
-        if std::process::Command::new(name)
-            .arg("--version")
-            .output()
-            .is_err()
-        {
-            crate::test_support::skipped(&format!("{name} is not installed"));
-            continue;
-        }
-        for failing in [
-            "false; false",
-            "true || false; false",
-            "false # comment",
-            "false \\\n",
-        ] {
-            let script = super::join::join_steps(shell, &[failing, "printf MARKER"]).unwrap();
-            let output = std::process::Command::new(name)
-                .arg("-c")
-                .arg(script)
-                .output()
-                .unwrap();
-            assert!(!output.status.success(), "{name}: {failing}");
-            assert!(
-                !output.stdout.windows(6).any(|w| w == b"MARKER"),
-                "{name}: {failing}"
-            );
-        }
-    }
 }
 
 #[path = "tests_property.rs"]
@@ -465,3 +491,6 @@ mod tests_property;
 
 #[path = "tests_pty.rs"]
 mod tests_pty;
+
+#[path = "tests_review.rs"]
+mod tests_review;

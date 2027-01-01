@@ -37,6 +37,7 @@ pub(crate) fn read(source: &str) -> Result<Workflow, Error> {
     let (mut name, mut command, mut description) = (None, None, None);
     let mut tags = Vec::new();
     let mut has_tags = false;
+    let mut has_arguments = false;
     let mut args: Vec<(String, Option<String>, Option<String>)> = Vec::new();
     let mut section = "";
     let mut index = 0;
@@ -100,7 +101,15 @@ pub(crate) fn read(source: &str) -> Result<Workflow, Error> {
             "tags" | "arguments" if value.is_empty() => {
                 section = key;
                 if key == "tags" {
+                    if has_tags {
+                        return Err(invalid(number, "duplicate tags"));
+                    }
                     has_tags = true;
+                } else {
+                    if has_arguments {
+                        return Err(invalid(number, "duplicate arguments"));
+                    }
+                    has_arguments = true;
                 }
             }
             "command" if value == "|" || value == ">" => {
@@ -121,15 +130,23 @@ pub(crate) fn read(source: &str) -> Result<Workflow, Error> {
                 if parts.is_empty() {
                     return Err(invalid(number, "block command needs indented lines"));
                 }
+                // YAML's default clip chomping keeps exactly one final line break.
+                while parts.last() == Some(&"") {
+                    parts.pop();
+                }
                 command = Some(if value == "|" {
                     parts.join("\n") + "\n"
                 } else {
                     let mut folded = String::new();
                     for (position, part) in parts.iter().enumerate() {
                         if position > 0 {
-                            if part.is_empty() {
+                            if part.is_empty()
+                                || parts[position - 1].is_empty()
+                                || part.starts_with(' ')
+                                || parts[position - 1].starts_with(' ')
+                            {
                                 folded.push('\n');
-                            } else if !parts[position - 1].is_empty() {
+                            } else {
                                 folded.push(' ');
                             }
                         }

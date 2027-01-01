@@ -17,7 +17,15 @@ impl Trust {
         let mut hash = Sha256::new();
         hash.update((project.len() as u64).to_be_bytes());
         hash.update(project.as_bytes());
+        hash.update(match workflow.place() {
+            Place::Mac => b"mac".as_slice(),
+            Place::Project => b"project".as_slice(),
+        });
         hash.update(workflow.source().as_bytes());
+        for step in workflow.steps() {
+            hash.update((step.command.len() as u64).to_be_bytes());
+            hash.update(step.command.as_bytes());
+        }
         format!("{:x}", hash.finalize())
     }
     pub(crate) fn decision(
@@ -26,7 +34,7 @@ impl Trust {
         project: &str,
         production: bool,
     ) -> TrustDecision {
-        if workflow.place == Place::Project
+        if workflow.place() == Place::Project
             && !self.accepted.contains(&Self::identity(workflow, project))
         {
             TrustDecision::ShowCommands
@@ -38,7 +46,7 @@ impl Trust {
     }
     /// A reviewed exact revision only. Production confirmation is intentionally not cached.
     pub(crate) fn accept(&mut self, workflow: &Workflow, project: &str) {
-        if workflow.place == Place::Project {
+        if workflow.place() == Place::Project {
             self.accepted.insert(Self::identity(workflow, project));
         }
     }

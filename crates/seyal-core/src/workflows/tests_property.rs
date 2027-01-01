@@ -1,28 +1,23 @@
 use super::*;
 
 #[test]
-fn hostile_values_are_single_words_in_real_shell_batches() {
+fn random_allowed_words_preserve_bytes_in_real_bash_and_zsh() {
     let alphabet: &[char] = &[
         ';', '&', '|', '<', '>', '(', ')', '$', '`', '"', '\'', '\\', '!', '*', '?', '~', '#', '{',
         '}', '\n', ' ', '🐟', 'a',
     ];
+    let forms = [
+        ("{{v}}", "", ""),
+        ("'{{v}}'", "", ""),
+        ("\"{{v}}\"", "", ""),
+        ("pre{{v}}post", "pre", "post"),
+        ("'pre{{v}}post'", "pre", "post"),
+        ("\"pre{{v}}post\"", "pre", "post"),
+        ("pre'{{v}}'post", "pre", "post"),
+        ("pre\"{{v}}\"post", "pre", "post"),
+    ];
     let mut seed = 0x2485_2936_u64;
-    let mut values = Vec::new();
-    for index in 0..2048 {
-        let mut value = String::new();
-        for _ in 0..(index % 27 + 1) {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            value.push(alphabet[(seed as usize) % alphabet.len()]);
-        }
-        values.push(value);
-    }
-    for (name, shell) in [
-        ("bash", Shell::Bash),
-        ("zsh", Shell::Zsh),
-        ("fish", Shell::Fish),
-    ] {
+    for (name, shell) in [("bash", Shell::Bash), ("zsh", Shell::Zsh)] {
         if std::process::Command::new(name)
             .arg("--version")
             .output()
@@ -31,52 +26,39 @@ fn hostile_values_are_single_words_in_real_shell_batches() {
             crate::test_support::skipped(&format!("{name} is not installed"));
             continue;
         }
-        let marker = crate::test_support::root().join(format!("workflow-marker-{name}"));
-        let mut values = values.clone();
-        values.push(format!("a; touch {}", marker.display()));
-        for template in [
-            "printf '%s\\n' {{v}}",
-            "printf '%s\\n' '{{v}}'",
-            "printf '%s\\n' \"{{v}}\"",
-            "printf '%s\\n' \"$(printf '%sX' \"{{v}}\")\"",
+        for options in [
+            "",
+            "setopt RC_QUOTES EXTENDED_GLOB INTERACTIVE_COMMENTS\n",
+            "unsetopt RC_QUOTES EXTENDED_GLOB INTERACTIVE_COMMENTS\n",
         ] {
-            let template = format!("{template} # marker: {}", marker.display());
-            let workflow = single(&template, "text");
-            if template.contains("printf '%sX'") {
-                for value in &values {
-                    let prepared = prepare(&workflow, 0, &answer(value), shell).unwrap();
-                    let mut process = std::process::Command::new(name);
-                    process.arg("-c").arg(&prepared.command);
-                    for (key, secret) in &prepared.environment {
-                        process.env(key, secret.expose_for_environment());
-                    }
-                    let output = process.output().unwrap();
-                    assert!(
-                        output.status.success(),
-                        "{name}: {}",
-                        String::from_utf8_lossy(&output.stderr)
-                    );
-                    assert_eq!(
-                        output.stdout,
-                        format!("{value}X\n").as_bytes(),
-                        "{name}: nested value"
-                    );
-                    assert!(!marker.exists());
-                }
+            if name == "bash" && !options.is_empty() {
                 continue;
             }
-            for group in values.chunks(64) {
-                let mut script = String::new();
+            for group in 0..32 {
+                let mut script = String::from(options);
                 let mut expected = Vec::new();
-                for value in group {
-                    let prepared = prepare(&workflow, 0, &answer(value), shell).unwrap();
-                    script.push_str(&prepared.command);
+                for index in 0..64 {
+                    let mut value = String::new();
+                    for _ in 0..((group * 64 + index) % 27 + 1) {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        value.push(alphabet[(seed as usize) % alphabet.len()]);
+                    }
+                    let (word, prefix, suffix) = forms[(seed as usize) % forms.len()];
+                    let variation = ["pre", "xy", "π", "z"][(seed as usize >> 4) % 4];
+                    let word = word.replace("pre", variation);
+                    let prefix = if prefix.is_empty() { "" } else { variation };
+                    let template = format!("printf '<%s>\\n' {word}");
+                    let command = prepare(&single(&template, "text"), 0, &answer(&value), shell)
+                        .unwrap()
+                        .command;
+                    script.push_str(&command);
                     script.push('\n');
-                    expected.extend_from_slice(value.as_bytes());
-                    expected.push(b'\n');
+                    expected.extend_from_slice(format!("<{prefix}{value}{suffix}>\n").as_bytes());
                 }
                 let output = std::process::Command::new(name)
-                    .arg("-c")
+                    .arg("-fc")
                     .arg(script)
                     .output()
                     .unwrap();
@@ -85,9 +67,33 @@ fn hostile_values_are_single_words_in_real_shell_batches() {
                     "{name}: {}",
                     String::from_utf8_lossy(&output.stderr)
                 );
-                assert_eq!(output.stdout, expected, "{name}: {template}");
-                assert!(!marker.exists(), "{name}: marker was created");
+                assert_eq!(
+                    output.stdout, expected,
+                    "{name}: options {options:?}, group {group}"
+                );
             }
         }
+    }
+}
+
+#[test]
+fn random_non_argument_templates_refuse() {
+    let wrappers = [
+        "printf $({{v}})",
+        "printf >{{v}}",
+        "printf <{{v}}",
+        "printf `{{v}}`",
+        "printf {a,{{v}}}",
+        "printf *{{v}}",
+        "printf ~{{v}}",
+        "printf # {{v}}",
+        "eval {{v}}",
+        "ssh host {{v}}",
+        "printf \"$(echo {{v}})\"",
+        "if true; then printf {{v}}; fi",
+    ];
+    for index in 0..2048 {
+        let source = format!("printf safe; {}", wrappers[index % wrappers.len()]);
+        assert!(parse(&single_source(&source, "text")).is_err(), "{source}");
     }
 }

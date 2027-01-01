@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use toml_edit::{DocumentMut, Item};
+use toml_edit::{Document, Item};
 
 pub(crate) const MAX_BYTES: usize = 128 * 1024;
 pub(crate) const MAX_STEPS: usize = 64;
@@ -65,16 +65,17 @@ pub(crate) struct Prompt {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Step {
     pub command: String,
+    pub line: usize,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Workflow {
-    pub name: String,
-    pub steps: Vec<Step>,
-    pub prompts: Vec<Prompt>,
-    pub pinned: bool,
-    pub key: Option<String>,
-    pub place: Place,
-    pub warnings: Vec<Warning>,
+    name: String,
+    steps: Vec<Step>,
+    prompts: Vec<Prompt>,
+    pinned: bool,
+    key: Option<String>,
+    place: Place,
+    warnings: Vec<Warning>,
     // Original source is the only write representation: unknown fields and comments survive.
     source: String,
 }
@@ -86,6 +87,31 @@ pub(crate) struct Warning {
 impl Workflow {
     pub(crate) fn source(&self) -> &str {
         &self.source
+    }
+    pub(crate) fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+    pub(crate) fn prompts(&self) -> &[Prompt] {
+        &self.prompts
+    }
+    pub(crate) fn place(&self) -> Place {
+        self.place
+    }
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+    pub(crate) fn pinned(&self) -> bool {
+        self.pinned
+    }
+    pub(crate) fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+    pub(crate) fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+    pub(super) fn loaded_at(mut self, place: Place) -> Self {
+        self.place = place;
+        self
     }
 }
 
@@ -133,14 +159,11 @@ fn command_text(value: &str, source: &str, offset: usize) -> Result<String, Erro
     }
     Ok(value.to_owned())
 }
-fn location(source: &str, needle: &str, fallback: usize) -> usize {
-    source.find(needle).unwrap_or(fallback)
-}
 pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
     if source.len() > MAX_BYTES {
         return Err(Error::Limit("workflow exceeds 128 KiB"));
     }
-    let doc: DocumentMut = source.parse().map_err(|error: toml_edit::TomlError| {
+    let doc = Document::parse(source).map_err(|error: toml_edit::TomlError| {
         let offset = error.span().map_or(0, |range| range.start);
         invalid(source, offset, "invalid TOML")
     })?;
@@ -156,7 +179,9 @@ pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
         _ => {
             return Err(invalid(
                 source,
-                location(source, "place", 0),
+                doc.get("place")
+                    .and_then(Item::span)
+                    .map_or(0, |span| span.start),
                 "place must be mac or project",
             ));
         }
@@ -168,7 +193,9 @@ pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
         .ok_or_else(|| {
             invalid(
                 source,
-                location(source, "pinned", 0),
+                doc.get("pinned")
+                    .and_then(Item::span)
+                    .map_or(0, |span| span.start),
                 "pinned must be boolean",
             )
         })?;
@@ -178,10 +205,10 @@ pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
             field(
                 Some(item),
                 source,
-                location(source, "key", 0),
+                item.span().map_or(0, |span| span.start),
                 "key must be text",
             )
-            .and_then(|value| text(value, 64, source, location(source, "key", 0)))
+            .and_then(|value| text(value, 64, source, item.span().map_or(0, |span| span.start)))
         })
         .transpose()?;
     let step_tables = doc
@@ -192,8 +219,8 @@ pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
         return Err(Error::Limit("workflow needs 1..64 steps"));
     }
     let mut steps = Vec::with_capacity(step_tables.len());
-    for (index, table) in step_tables.iter().enumerate() {
-        let offset = nth(source, "[[steps]]", index);
+    for table in step_tables.iter() {
+        let offset = table.span().map_or(0, |span| span.start);
         steps.push(Step {
             command: command_text(
                 field(
@@ -205,6 +232,7 @@ pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
                 source,
                 offset,
             )?,
+            line: line(source, offset),
         });
     }
     let mut prompts = Vec::new();
@@ -213,15 +241,15 @@ pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
         let tables = item.as_array_of_tables().ok_or_else(|| {
             invalid(
                 source,
-                location(source, "prompts", 0),
+                item.span().map_or(0, |span| span.start),
                 "prompts must be an array of tables",
             )
         })?;
         if tables.len() > MAX_PROMPTS {
             return Err(Error::Limit("at most 32 prompts"));
         }
-        for (index, table) in tables.iter().enumerate() {
-            let offset = nth(source, "[[prompts]]", index);
+        for table in tables.iter() {
+            let offset = table.span().map_or(0, |span| span.start);
             let name = text(
                 field(
                     table.get("name"),
@@ -297,9 +325,12 @@ pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
     for (index, row) in source.lines().enumerate() {
         let mut rest = row;
         while let Some(start) = rest.find("{{") {
-            rest = &rest[start + 2..];
-            let Some(end) = rest.find("}}") else { break };
-            let candidate = &rest[..end];
+            let tail = &rest[start + 2..];
+            let Some(end) = tail.find("}}") else {
+                rest = &rest[start + 2..];
+                continue;
+            };
+            let candidate = &tail[..end];
             if !candidate.is_empty()
                 && candidate.len() <= 64
                 && candidate.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -310,10 +341,10 @@ pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
             {
                 warnings.push(Warning { line: index + 1, message: format!("{{{{{candidate}}}}} is not a declared value; it stays literal. Declare it or remove the braces") });
             }
-            rest = &rest[end + 2..];
+            rest = &rest[start + 2..];
         }
     }
-    Ok(Workflow {
+    let workflow = Workflow {
         name,
         steps,
         prompts,
@@ -322,11 +353,48 @@ pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
         place,
         warnings,
         source: source.to_owned(),
-    })
-}
-fn nth(source: &str, marker: &str, index: usize) -> usize {
-    source
-        .match_indices(marker)
-        .nth(index)
-        .map_or(0, |(at, _)| at)
+    };
+    // Refuse unsafe templates at load, before a caller can collect or insert any answers.
+    let empty_answers = workflow
+        .prompts()
+        .iter()
+        .map(|prompt| {
+            let answer = if prompt.kind == PromptKind::Secret {
+                super::fill::Answer::Secret(super::fill::Secret::new(String::new())?)
+            } else {
+                super::fill::Answer::Plain(String::new())
+            };
+            Ok((prompt.name.clone(), answer))
+        })
+        .collect::<Result<std::collections::BTreeMap<_, _>, Error>>()?;
+    let named_prompts: std::collections::BTreeMap<_, _> = workflow
+        .prompts()
+        .iter()
+        .map(|prompt| (prompt.name.as_str(), prompt))
+        .collect();
+    for step in workflow.steps() {
+        for shell in [
+            super::fill::Shell::Bash,
+            super::fill::Shell::Zsh,
+            super::fill::Shell::Fish,
+        ] {
+            match super::lexer::render(
+                &step.command,
+                &named_prompts,
+                &empty_answers,
+                shell,
+                "CHECK",
+            ) {
+                Ok(_) | Err(Error::Limit(_)) => (),
+                Err(Error::Invalid { reason, .. }) | Err(Error::State(reason)) => {
+                    return Err(Error::Invalid {
+                        line: step.line,
+                        reason,
+                    });
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(workflow)
 }
