@@ -115,13 +115,32 @@ impl Runtime {
     }
 
     pub(super) fn layout_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+        self.layout_call_inner(method, p, None)
+    }
+
+    pub(super) fn layout_call_for_agent_terminate(
+        self: &Arc<Self>,
+        p: Value,
+        session: &str,
+    ) -> CallResult {
+        self.layout_call_inner("pane.terminate", p, Some(session))
+    }
+
+    fn layout_call_inner(
+        self: &Arc<Self>,
+        method: &str,
+        p: Value,
+        closing_agent_session: Option<&str>,
+    ) -> CallResult {
         if method == "pane.new" {
             return self.pane_new(p);
         }
         let shape_before = self.model.locked().shapes();
         let before = self.layout_before(method);
         let exact = method == "layout.move";
-        let flow = if exact {
+        let flow = if let Some(session) = closing_agent_session {
+            self.terminate_pane(p, Some(session))?
+        } else if exact {
             self.move_layout(p)?
         } else if is_geometry_edit(method) {
             self.apply_geometry(method, p)?
@@ -133,7 +152,7 @@ impl Runtime {
             Flow::Settled(v) => v,
         };
         if method != "layout.rects" {
-            if method != "tab.history" {
+            if !exact && method != "tab.history" {
                 self.model.locked().remember_active_tab();
             }
             // A change of topology equalizes (per layout.autobalance) and ends a zoom; a drag

@@ -133,6 +133,15 @@ impl Model {
         Err(LayoutError::Invalid("no earlier focus in this tab".into()))
     }
 
+    pub(crate) fn tab_history_snapshot(&self) -> (Vec<String>, usize) {
+        (self.tab_history.clone(), self.tab_cursor)
+    }
+
+    pub(crate) fn restore_tab_history(&mut self, snapshot: &(Vec<String>, usize)) {
+        self.tab_history.clone_from(&snapshot.0);
+        self.tab_cursor = snapshot.1;
+    }
+
     /// Records the shown tab in the back/forward history (call after any change of tab).
     pub fn remember_active_tab(&mut self) {
         let Some(id) = self

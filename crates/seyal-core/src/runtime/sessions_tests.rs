@@ -162,7 +162,7 @@ fn saved_host_placement_parser_owns_layout_direction_and_validation() {
 }
 
 #[test]
-fn failed_saved_host_placement_rolls_back_quota_and_emits_no_partial_commit() {
+fn invalid_saved_host_placement_never_starts_the_program() {
     let rt = Runtime::new();
     let issued = rt
         .call(
@@ -215,16 +215,102 @@ fn failed_saved_host_placement_rolls_back_quota_and_emits_no_partial_commit() {
             .iter()
             .all(|event| event.kind != "session.created" && event.kind != "layout.changed")
     );
-    let pid = child_pid
-        .lock()
-        .unwrap()
-        .expect("unpublished child started");
-    let until = Instant::now() + Duration::from_secs(3);
-    while crate::platform::sys::exists(pid) {
-        assert!(Instant::now() < until, "rejected child was not reaped");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(
+        child_pid.lock().unwrap().is_none(),
+        "invalid placement started a child"
+    );
     let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
+fn stale_saved_host_placement_never_starts_the_program() {
+    let rt = Runtime::new();
+    let first = rt
+        .call("pane.new", json!({"argv": ["/bin/sleep", "30"]}))
+        .unwrap();
+    let revision = rt.layout_revision();
+    rt.call(
+        "pane.split",
+        json!({"pane":first["pane"],"dir":"right","argv":["/bin/sleep","30"]}),
+    )
+    .unwrap();
+    let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+        let started = Arc::clone(&started);
+        move |_, point, _| {
+            if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                started.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }));
+    let error = rt
+        .spawn_checked_placed_session(
+            "s900",
+            &["/bin/sleep".into(), "30".into()],
+            PanePlacement::Split {
+                anchor: first["pane"].as_str().unwrap().into(),
+                dir: crate::layout::Dir::Right,
+            },
+            Default::default(),
+            Some(((80, 24), revision)),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "conflict");
+    assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[test]
+fn saved_host_placement_reserves_the_anchor_through_program_start() {
+    let rt = Runtime::new();
+    let workspace = rt
+        .call("workspace.create", json!({"name":"saved-host"}))
+        .unwrap();
+    let first = rt
+        .call(
+            "tab.create",
+            json!({"workspace":workspace["workspace"],"argv":["/bin/sleep","30"]}),
+        )
+        .unwrap();
+    let anchor = first["pane"].as_str().unwrap().to_owned();
+    rt.call(
+        "pane.split",
+        json!({"pane":anchor,"dir":"right","argv":["/bin/sleep","30"]}),
+    )
+    .unwrap();
+    let worker = Arc::new(std::sync::Mutex::new(None));
+    *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+        let runtime = Arc::downgrade(&rt);
+        let anchor = anchor.clone();
+        let worker = Arc::clone(&worker);
+        move |_, point, _| {
+            if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                let runtime = runtime.upgrade().unwrap();
+                let anchor = anchor.clone();
+                let (changed, wait) = std::sync::mpsc::channel();
+                *worker.lock().unwrap() = Some(std::thread::spawn(move || {
+                    let result = runtime.call("pane.break_out", json!({"pane":anchor}));
+                    let _ = changed.send(());
+                    result.unwrap()
+                }));
+                // An ungated breakout can finish before the saved-host pane is published.
+                let _ = wait.recv_timeout(Duration::from_millis(250));
+            }
+        }
+    }));
+    let placed = rt
+        .spawn_placed_session(
+            "s900",
+            &["/bin/sleep".into(), "30".into()],
+            PanePlacement::Split {
+                anchor,
+                dir: crate::layout::Dir::Right,
+            },
+            Default::default(),
+        )
+        .unwrap();
+    let moved = worker.lock().unwrap().take().unwrap().join().unwrap();
+    assert_eq!(json!(placed.tab), first["tab"]);
+    assert_ne!(moved["tab"], json!(placed.tab));
 }
 
 #[test]

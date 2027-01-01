@@ -49,7 +49,6 @@ impl PanePlacement {
 pub(crate) struct HeldIds {
     pane: String,
     tab: Option<String>,
-    revision: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -627,14 +626,18 @@ impl Runtime {
             crate::runtime::SessionStartCheckpoint::PaneTokenGatesAcquired,
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
-        let _late_dispatch = edits_layout.then(|| self.defer_dispatch());
-        let layout_gate = edits_layout.then(|| {
+        // A saved-host placement reserved the layout before starting the program.
+        // A replacement still takes the layout gate only for publication.
+        let _late_dispatch = rebind.is_some().then(|| self.defer_dispatch());
+        let layout_gate = rebind.is_some().then(|| {
             self.st
                 .gate
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         });
-        if edits_layout && let Err(error) = self.refuse_layout_if_handed_off() {
+        if rebind.is_some()
+            && let Err(error) = self.refuse_layout_if_handed_off()
+        {
             drop(layout_gate);
             drop(_pane_effect_guards);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
@@ -785,16 +788,6 @@ impl Runtime {
         };
         let mut model = (edits_layout || attach.is_some()).then(|| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
-            (Some((_, held)), _)
-                if held
-                    .revision
-                    .is_some_and(|expected| expected != self.layout_revision()) =>
-            {
-                Err(err(
-                    "conflict",
-                    "layout changed during pane startup; re-read it and retry",
-                ))
-            }
             (Some((target, held)), Some(model)) => {
                 // A pane that only names a host (`remote.open_typed`) is not a saved-host pane.
                 let typed = metadata.pane_origin.is_none() && metadata.host.is_some();

@@ -445,6 +445,13 @@ impl Runtime {
             }
             "pane.split" if self.anchor_in_tree(pane, session, p["pane"].as_str()) => Some(Ok(())),
             "pane.split" => denied("a pane token may split only its own pane or a pane it started"),
+            "pane.split_auto" if Self::is_agent_split() && origin().is_some() => {
+                if self.anchor_in_tree(pane, session, p["pane"].as_str()) {
+                    Some(Ok(()))
+                } else {
+                    denied("a pane token may split only its own pane or a pane it started")
+                }
+            }
             "tab.create" if !p["env"].is_null() => {
                 denied("a pane token cannot set the tab environment")
             }
@@ -743,7 +750,10 @@ impl Runtime {
         });
         // Any early failure before a program started (a refusal, a bad parameter, a taken name, a
         // failed fork) gives the person's yes back: they are not asked twice for nothing.
-        if result.is_err()
+        if (result.is_err()
+            || result
+                .as_ref()
+                .is_ok_and(crate::agents::lifecycle::placement_refused))
             && let Some(yes) = approved_call.unused_yes()
         {
             self.pane_spawn_refund(&yes);

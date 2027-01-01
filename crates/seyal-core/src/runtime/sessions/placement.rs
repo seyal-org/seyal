@@ -66,10 +66,7 @@ pub(crate) enum PlacementAttempt {
 }
 
 impl Runtime {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "placement launch carries its child and layout transaction"
-    )]
+    #[cfg(test)]
     pub(crate) fn spawn_placed_session(
         &self,
         id: &str,
@@ -77,6 +74,8 @@ impl Runtime {
         placement: PanePlacement,
         metadata: crate::runtime::state::SessMeta,
     ) -> Result<PlacedSession, ErrorBody> {
+        let _late_dispatch = self.defer_dispatch();
+        let _layout_gate = self.st.gate.lock().unwrap_or_else(|e| e.into_inner());
         self.spawn_checked_placed_session(id, argv, placement, metadata, None)
     }
 
@@ -88,22 +87,19 @@ impl Runtime {
         metadata: crate::runtime::state::SessMeta,
         fit: Option<((u16, u16), u64)>,
     ) -> Result<PlacedSession, ErrorBody> {
-        // The layout ids first: a launch refused for them never starts ssh.
+        // The caller holds the layout gate from the preview through publication.
+        self.refuse_layout_if_handed_off()?;
+        if fit.is_some_and(|(_, revision)| revision != self.layout_revision()) {
+            return Err(err(
+                "conflict",
+                "layout changed before pane startup; re-read it and retry",
+            ));
+        }
         let held = {
             let mut model = self.model.locked();
-            match &placement {
-                PanePlacement::Split { .. } => model.issue_pane_id().map(|pane| HeldIds {
-                    pane,
-                    tab: None,
-                    revision: fit.map(|(_, revision)| revision),
-                }),
-                PanePlacement::NewTab { .. } => model.issue_tab_ids().map(|(tab, pane)| HeldIds {
-                    pane,
-                    tab: Some(tab),
-                    revision: fit.map(|(_, revision)| revision),
-                }),
-            }
-            .map_err(crate::layout::LayoutError::into_error)?
+            let held = HeldIds::issue(&mut model, &placement)?;
+            commit_pane_placement(&mut model.clone(), id, &placement, &held, None, None)?;
+            held
         };
         self.spawn_session_transaction(
             id,
@@ -129,32 +125,16 @@ impl Runtime {
         placement: PanePlacement,
         metadata: crate::runtime::state::SessMeta,
     ) -> Result<PlacementAttempt, ErrorBody> {
+        let _late_dispatch = self.defer_dispatch();
+        let _layout_gate = self.st.gate.lock().unwrap_or_else(|e| e.into_inner());
         let revision = self.layout_revision();
         let outcome = self.preview_pane_placement(|model, session| {
-            let held = match &placement {
-                PanePlacement::Split { .. } => HeldIds {
-                    pane: model
-                        .issue_pane_id()
-                        .map_err(crate::runtime::layout_call::le)?,
-                    tab: None,
-                    revision: None,
-                },
-                PanePlacement::NewTab { .. } => {
-                    let (tab, pane) = model
-                        .issue_tab_ids()
-                        .map_err(crate::runtime::layout_call::le)?;
-                    HeldIds {
-                        pane,
-                        tab: Some(tab),
-                        revision: None,
-                    }
-                }
-            };
+            let held = HeldIds::issue(model, &placement)?;
             commit_pane_placement(model, session, &placement, &held, None, None)
                 .map(|entry| entry.pane)
         })?;
         let Some(mut outcome) = outcome else {
-            let placed = self.spawn_placed_session(id, argv, placement, metadata)?;
+            let placed = self.spawn_checked_placed_session(id, argv, placement, metadata, None)?;
             return Ok(PlacementAttempt::Placed(placed, None));
         };
         if outcome.refused() {
@@ -169,5 +149,23 @@ impl Runtime {
         )?;
         outcome.set_pane(&placed.pane);
         Ok(PlacementAttempt::Placed(placed, Some(outcome)))
+    }
+}
+
+impl HeldIds {
+    fn issue(
+        model: &mut crate::layout::Model,
+        placement: &PanePlacement,
+    ) -> Result<Self, ErrorBody> {
+        match placement {
+            PanePlacement::Split { .. } => {
+                model.issue_pane_id().map(|pane| Self { pane, tab: None })
+            }
+            PanePlacement::NewTab { .. } => model.issue_tab_ids().map(|(tab, pane)| Self {
+                pane,
+                tab: Some(tab),
+            }),
+        }
+        .map_err(crate::runtime::layout_call::le)
     }
 }

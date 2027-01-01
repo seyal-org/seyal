@@ -458,12 +458,7 @@ impl Runtime {
             .map(str::to_owned)
             .collect::<Vec<_>>();
         if !detach {
-            match &ag.pane {
-                Some(p) => {
-                    self.call_implied("pane.terminate", json!({"pane": p, "confirm": true}))?;
-                }
-                None => self.end_session(&ag.session),
-            }
+            self.terminate_agent_session(&ag.session)?;
         }
         self.finish_run_git(&ag.run.id);
         if !persistence_debt.is_empty() {

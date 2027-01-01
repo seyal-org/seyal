@@ -13,6 +13,58 @@ fn ok(rt: &Arc<Runtime>, method: &str, p: Value) -> Value {
 }
 
 #[test]
+fn move_undo_restores_broadcast_selection_and_tab_history() {
+    let rt = Runtime::new();
+    let target = ok(&rt, "workspace.create", json!({"name":"destination"}));
+    let destination = ok(
+        &rt,
+        "tab.create",
+        json!({"workspace":target["workspace"],"argv":ARGV}),
+    );
+    let ws = ok(&rt, "workspace.create", json!({"name":"before"}));
+    let tab = |name| {
+        let created = ok(
+            &rt,
+            "tab.create",
+            json!({"workspace":ws["workspace"],"name":name,"argv":ARGV}),
+        );
+        ok(&rt, "tab.activate", json!({"tab":created["tab"]}));
+        created
+    };
+    let previous = tab("previous");
+    let current = tab("current");
+    let split = ok(
+        &rt,
+        "pane.split",
+        json!({"pane":current["pane"],"dir":"right","argv":ARGV}),
+    );
+    let next = tab("next");
+    let step = |direction| ok(&rt, "tab.history", json!({"direction":direction}))["tab"].clone();
+    assert_eq!(step("back"), current["tab"]);
+    for pane in [&current["pane"], &split["pane"]] {
+        ok(&rt, "pane.multifocus", json!({"pane":pane,"selected":true}));
+    }
+    let moved = ok(
+        &rt,
+        "layout.move",
+        json!({"source":{"kind":"pane","pane":split["pane"]},
+        "destination":{"kind":"tab","tab":destination["tab"]},"focus":true}),
+    );
+    ok(&rt, "layout.move", json!({"restore":moved["undo"]}));
+    let layout = ok(&rt, "layout.get", json!({}));
+    let panes = layout["model"]["panes"].as_array().unwrap();
+    for pane in [&current["pane"], &split["pane"]] {
+        assert_eq!(
+            panes.iter().find(|p| &p["id"] == pane).unwrap()["selected"],
+            true
+        );
+    }
+    assert_eq!(step("back"), previous["tab"]);
+    assert_eq!(step("forward"), current["tab"]);
+    assert_eq!(step("forward"), next["tab"]);
+}
+
+#[test]
 fn every_move_destination_round_trips_order_ratios_and_processes() {
     let rt = Runtime::new();
     let ws = ok(&rt, "workspace.create", json!({"name":"start"}))["workspace"].clone();

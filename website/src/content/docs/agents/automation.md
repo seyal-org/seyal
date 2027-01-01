@@ -52,6 +52,8 @@ Use `agent.focus` to bring the agent's pane into view in the desktop window. If 
 
 Use `agent.attach` with a holder name when you want automation input held back while you work directly, then use `agent.release` with the same holder to let it resume. If you want to end the agent, inspect `agent.close_impact` first for the pane and downstream work affected.
 
+**Not in release 1.0.0.** A successful `agent.close` ends the agent's terminal session even if you detached its pane or reattached it elsewhere. Pass `detach:true` to remove the agent record and keep the session running.
+
 When an approval is unresolved, `agent.close` refuses both detach and confirmed close so the PTY cannot keep running without its input guard. Use an authorized `pane.terminate` to end that pane. The guard remains until the session ends.
 
 If an action times out, check the agent and its current output before retrying. Resending a prompt can submit the same work twice.

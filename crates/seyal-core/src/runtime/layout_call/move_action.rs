@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::layout::Workspace;
+use std::collections::BTreeSet;
 
 const MAX_PREVIOUS_RECTS: usize = 256;
 // Leave room for the protocol envelope and the wrapper when a move runs through approval.run.
@@ -85,6 +86,8 @@ pub(in crate::runtime) struct MoveUndo {
     caller: crate::access::Caller,
     workspaces: Vec<Workspace>,
     active_workspace: usize,
+    selection: BTreeSet<String>,
+    tab_history: (Vec<String>, usize),
     expected: Vec<Workspace>,
 }
 
@@ -120,6 +123,7 @@ impl Runtime {
                 } else {
                     candidate.retain_move_view(&original, &tab);
                 }
+                candidate.remember_active_tab();
                 let workspace = candidate
                     .workspaces
                     .iter()
@@ -132,6 +136,13 @@ impl Runtime {
                     caller,
                     workspaces: original.workspaces.clone(),
                     active_workspace: original.active_workspace,
+                    selection: original
+                        .panes
+                        .iter()
+                        .filter(|p| p.selected)
+                        .map(|p| p.id.clone())
+                        .collect(),
+                    tab_history: original.tab_history_snapshot(),
                     expected: candidate.workspaces.clone(),
                 };
                 (
@@ -156,6 +167,10 @@ impl Runtime {
                     })?;
                 candidate.workspaces.clone_from(&inverse.workspaces);
                 candidate.active_workspace = inverse.active_workspace;
+                for pane in &mut candidate.panes {
+                    pane.selected = inverse.selection.contains(&pane.id);
+                }
+                candidate.restore_tab_history(&inverse.tab_history);
                 (json!({"restored":true}), None)
             }
             _ => {

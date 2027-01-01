@@ -209,7 +209,6 @@ impl Runtime {
             }
             _ => false,
         };
-        let tool_origin = self.tool_placement();
         let mut placement = None;
         let made = if in_tab {
             let Some(pane) = anchor.clone() else {
@@ -221,10 +220,12 @@ impl Runtime {
             if mode == "split" {
                 // `dir` was validated to be right or down on entry.
                 let dir = pl.dir.as_deref().unwrap_or("right");
-                place(
-                    "pane.split",
-                    json!({"pane": pane, "dir": dir, "argv": argv, "cwd": pl.cwd}),
-                )?
+                Self::with_agent_split(|| {
+                    place(
+                        "pane.split",
+                        json!({"pane": pane, "dir": dir, "argv": argv, "cwd": pl.cwd}),
+                    )
+                })?
             } else {
                 // Split the biggest pane (the anchor on a tie), so a tab fills as a grid
                 // instead of the anchor being halved again and again.
@@ -233,30 +234,14 @@ impl Runtime {
                 } else {
                     self.largest_pane(&pane).unwrap_or(pane)
                 };
-                let tab_scheme = self.setting_str("agents.auto_scheme") == "tab";
-                if tool_origin || source.is_some() {
-                    let (preferred, alternate) =
-                        self.agent_split_directions(&target, tab_scheme)?;
-                    let args =
-                        |dir| json!({"pane": target, "dir": dir, "argv": argv, "cwd": pl.cwd});
-                    let first = place("pane.split", args(preferred))?;
-                    if placement_refused(&first) {
-                        let second = place("pane.split", args(alternate))?;
-                        if placement_refused(&second) {
-                            first
-                        } else {
-                            second
-                        }
-                    } else {
-                        first
-                    }
-                } else {
-                    let scheme = (!tab_scheme).then_some("longest_side");
+                let scheme =
+                    (self.setting_str("agents.auto_scheme") != "tab").then_some("longest_side");
+                Self::with_agent_split(|| {
                     place(
                         "pane.split_auto",
                         json!({"pane": target, "argv": argv, "cwd": pl.cwd, "scheme": scheme}),
-                    )?
-                }
+                    )
+                })?
             }
         } else {
             let workspace = match pl
@@ -287,7 +272,7 @@ impl Runtime {
         };
         let made = if !made["placement"].is_null() {
             let mut outcome: PlacementResult = params(made["placement"].clone())?;
-            if placement_refused(&made) {
+            if placement_refused(&made) && made["session"].is_null() {
                 let cwd = pl.cwd.as_deref().map(std::path::Path::new);
                 let session = self.new_session_in(argv, None, None, cwd)?;
                 outcome.placed = PlacementWhere::Headless;

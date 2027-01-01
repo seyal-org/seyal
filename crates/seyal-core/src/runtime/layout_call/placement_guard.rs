@@ -156,14 +156,13 @@ impl Runtime {
         preferred.or(other)
     }
 
-    /// Use the same insertion scheme as pane.split_auto, even for a pane token
-    /// whose admitted spawn action is pane.split.
-    pub(crate) fn agent_split_directions(
+    pub(super) fn agent_split_directions(
         &self,
         pane: &str,
-        tab_scheme: bool,
+        requested_grid: Option<Grid>,
+        scheme: Option<crate::layout::InsertScheme>,
     ) -> Result<(&'static str, &'static str), crate::proto::ErrorBody> {
-        use crate::layout::{Dir, InsertScheme, split_direction};
+        use crate::layout::{Dir, split_direction};
         let model = self.model.locked().clone();
         let tab = model
             .tab_id_of_pane(pane)
@@ -174,8 +173,7 @@ impl Runtime {
             .iter()
             .map(|p| (p.id.as_str(), p.session.as_str()))
             .collect();
-        let grid = self.placement_tab_grid(&model, tab, &sessions);
-        let scheme = (!tab_scheme).then_some(InsertScheme::LongestSide);
+        let grid = requested_grid.or_else(|| self.placement_tab_grid(&model, tab, &sessions));
         let (dir, before) = model
             .auto_insertion(pane, grid, scheme)
             .map_err(super::le)?;

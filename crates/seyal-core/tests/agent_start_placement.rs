@@ -74,6 +74,197 @@ fn start(
     })
 }
 
+#[test]
+fn auto_start_uses_the_split_auto_grant_with_or_without_a_client_grid() {
+    for reported in [false, true] {
+        let rt = Runtime::new();
+        let ws = ok(&rt, "workspace.create", json!({"name":"auto-grant"}));
+        let first = ok(
+            &rt,
+            "tab.create",
+            json!({"workspace":ws["workspace"],"argv":ARGV}),
+        );
+        if reported {
+            // The preferred side-by-side split is too narrow. Stacking still fits.
+            report_grid(&rt, &first, 80, 40);
+        }
+        let mut caller = tool(&rt);
+        caller.actions = Some(vec![
+            "agent.start".into(),
+            "pane.new".into(),
+            "pane.split_auto".into(),
+        ]);
+        let result = start(&rt, &caller, "granted", &first["pane"], "auto", "right");
+        assert!(result["pane"].is_string(), "{result}");
+        if reported {
+            assert_eq!(
+                result["placement"]["available"],
+                json!({"columns":80,"lines":20})
+            );
+        } else {
+            assert_eq!(result["placement"]["reason"], "size_unknown");
+        }
+    }
+}
+
+#[test]
+fn a_refused_split_inherits_the_explicit_anchor_directory() {
+    let rt = Runtime::new();
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"mux.cwd_inherit","value":"source"}),
+    );
+    let ws = ok(&rt, "workspace.create", json!({"name":"cwd"}));
+    let cwd = common::unique_dir("placement-project")
+        .canonicalize()
+        .unwrap();
+    let anchor = ok(
+        &rt,
+        "tab.create",
+        json!({"workspace":ws["workspace"],"argv":ARGV,"cwd":cwd}),
+    );
+    assert_grid(&rt, &anchor["session"], 80, 24);
+    ok(
+        &rt,
+        "tab.create",
+        json!({"workspace":ws["workspace"],"argv":ARGV}),
+    );
+    let caller = tool(&rt);
+    for (name, cols, kind) in [("headless", 80, "headless"), ("attached", 120, "pane")] {
+        report_grid(&rt, &anchor, cols, 24);
+        let result = access::with_caller(Some(caller.clone()), || {
+            ok(
+                &rt,
+                "agent.start",
+                json!({"name":name,"kind":"fixture","argv":["/bin/pwd"],
+                "placement":"split","anchor":anchor["pane"],"focus":false}),
+            )
+        });
+        assert_eq!(result["placement"]["placed"]["kind"], kind, "{result}");
+        ok(
+            &rt,
+            "session.wait",
+            json!({"session":result["session"],"until_exit":true,"timeout_ms":5000}),
+        );
+        let screen = ok(&rt, "session.read", json!({"session":result["session"]}));
+        // The PTY wraps long absolute paths at the starting grid width.
+        let output: String = screen["text"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .collect();
+        assert_eq!(output, cwd.to_str().unwrap());
+    }
+}
+
+#[test]
+fn closing_an_agent_ends_its_session_after_detach_or_reattach() {
+    for (from_parent, reattach) in [(false, false), (false, true), (true, false), (true, true)] {
+        let rt = Runtime::new();
+        let first = initial(&rt, 120, 40);
+        let caller = if from_parent {
+            pane_caller(&first)
+        } else {
+            Caller::embedded()
+        };
+        let agent = start(&rt, &caller, "closing", &first["pane"], "split", "right");
+        let sid = agent["session"].as_str().unwrap();
+        ok(&rt, "pane.detach", json!({"pane":agent["pane"]}));
+        let pane = reattach.then(|| {
+            let current = ok(
+                &rt,
+                "pane.attach",
+                json!({"pane":first["pane"],"session":sid,"dir":"right"}),
+            );
+            assert_ne!(current["pane"], agent["pane"]);
+            current["pane"].clone()
+        });
+        access::with_caller(Some(caller), || {
+            ok(
+                &rt,
+                "agent.close",
+                json!({"agent":"closing","confirm":true}),
+            );
+        });
+        assert!(
+            rt.session(sid).is_none(),
+            "agent session still running (reattach={reattach})"
+        );
+        assert!(rt.session(first["session"].as_str().unwrap()).is_some());
+        if let Some(pane) = pane {
+            let layout = ok(&rt, "layout.get", json!({}));
+            assert!(
+                layout["model"]["panes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|p| p["id"] != pane)
+            );
+        }
+    }
+}
+
+fn pane_caller(first: &Value) -> Caller {
+    Caller {
+        panes: Some(vec![first["pane"].as_str().unwrap().into()]),
+        sessions: Some(vec![first["session"].as_str().unwrap().into()]),
+        scopes: vec!["read".into(), "input".into(), "spawn".into()],
+        ..Caller::full()
+    }
+}
+
+#[test]
+fn a_pane_token_can_use_auto_for_its_admitted_agent_start() {
+    let rt = Runtime::new();
+    let first = initial(&rt, 80, 40);
+    let caller = pane_caller(&first);
+    let direct = access::with_caller(Some(caller.clone()), || {
+        rt.call("pane.split_auto", json!({"pane":first["pane"],"argv":ARGV}))
+    });
+    assert_eq!(direct.unwrap_err().code, "denied");
+    let result = start(&rt, &caller, "child", &first["pane"], "auto", "right");
+    assert!(result["pane"].is_string(), "{result}");
+    assert_eq!(
+        result["placement"]["available"],
+        json!({"columns":80,"lines":20})
+    );
+}
+
+#[test]
+fn a_size_refusal_preserves_a_pane_spawn_retry_approval() {
+    let rt = Runtime::new();
+    let first = initial(&rt, 80, 24);
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.spawn_max_children","value":1}),
+    );
+    let caller = pane_caller(&first);
+    let call = |method, args| access::with_caller(Some(caller.clone()), || rt.call(method, args));
+    call("session.create", json!({"argv":ARGV})).unwrap();
+    let args = json!({"pane":first["pane"],"dir":"right","argv":ARGV});
+    let split = || call("pane.split", args.clone());
+    let pending = split().unwrap_err();
+    assert_eq!(pending.code, "approval_required");
+    let id = pending
+        .message
+        .split_once("(request ")
+        .unwrap()
+        .1
+        .split_once(')')
+        .unwrap()
+        .0;
+    ok(&rt, "request.answer", json!({"id":id,"approve":true}));
+    let refused = split().unwrap();
+    assert_eq!(refused["placement"]["reason"], "minimum_size");
+    assert_eq!(refused["placement"]["placed"]["kind"], "unplaced");
+    report_grid(&rt, &first, 120, 40);
+    assert!(split().unwrap()["pane"].is_string());
+    assert_eq!(split().unwrap_err().code, "approval_required");
+}
+
 fn assert_grid(rt: &Arc<Runtime>, session: &Value, cols: u64, rows: u64) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {

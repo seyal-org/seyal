@@ -2,6 +2,11 @@
 
 use super::*;
 use crate::sync::LockExt;
+use std::cell::Cell;
+
+thread_local! {
+    static AGENT_SPLIT: Cell<bool> = const { Cell::new(false) };
+}
 
 /// The hosts a broadcast reaches, one entry per group. Two groups with one label are told apart
 /// by the detail the owning pack gave (see `PackHooks::broadcast_target`).
@@ -24,6 +29,53 @@ fn broadcast_confirmation_hosts(
 }
 
 impl Runtime {
+    /// The split action still admits the caller normally. Only the nested step of an
+    /// admitted agent.start may launch without a pane when the placement is refused.
+    pub(crate) fn with_agent_split<T>(f: impl FnOnce() -> T) -> T {
+        struct Reset(bool);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                AGENT_SPLIT.set(self.0);
+            }
+        }
+        let _reset = Reset(AGENT_SPLIT.replace(true));
+        f()
+    }
+
+    pub(crate) fn is_agent_split() -> bool {
+        AGENT_SPLIT.get()
+    }
+
+    fn split_cwd(&self, pane: &str, cwd: Option<&str>) -> Result<Option<PathBuf>, ErrorBody> {
+        match cwd {
+            Some(c) if Path::new(c).is_absolute() && Path::new(c).is_dir() => {
+                Ok(Some(PathBuf::from(c)))
+            }
+            Some(_) => Err(err(
+                "invalid_params",
+                "cwd must be an existing absolute directory",
+            )),
+            None => Ok(self.inherited_cwd(pane)),
+        }
+    }
+
+    fn refused_split(
+        &self,
+        refusal: &crate::agents::lifecycle::PlacementResult,
+        agent_split: bool,
+        argv: &[String],
+        cwd: Option<&Path>,
+    ) -> Result<Flow, ErrorBody> {
+        if agent_split {
+            let session = self.new_session_in(argv, None, None, cwd)?;
+            let mut placement = refusal.clone();
+            placement.placed = crate::agents::lifecycle::PlacementWhere::Headless;
+            answer(json!({"session":session,"placement":placement}))
+        } else {
+            answer(json!({"placement": refusal}))
+        }
+    }
+
     /// The broadcast group of one pane's session: (group key, (what to show, detail that tells
     /// two groups of one label apart)). A pack that launched the pane describes it through its
     /// hook; otherwise the machine it runs on, or this one.
@@ -49,6 +101,49 @@ impl Runtime {
 }
 
 impl Runtime {
+    pub(super) fn terminate_pane(
+        &self,
+        p: Value,
+        agent_session: Option<&str>,
+    ) -> Result<Flow, ErrorBody> {
+        let a: ClosePane = params(p)?;
+        if !a.confirm {
+            return Err(err(
+                "confirmation_required",
+                "pane.terminate requires confirm:true",
+            ));
+        }
+        let (sid, empty, closed_workspace) = {
+            let mut model = self.model.locked();
+            let pane = model
+                .panes
+                .iter()
+                .find(|p| p.id == a.pane)
+                .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+            if let Some(expected) = agent_session {
+                if pane.session != expected {
+                    return Err(err(
+                        "conflict",
+                        "the pane no longer shows the agent session",
+                    ));
+                }
+                self.check_spawn_session(expected)?;
+            } else {
+                self.check_owned_pane(pane)?;
+            }
+            let workspace = model.workspace_of_pane(&a.pane);
+            let (sid, empty) = model.close_pane(&a.pane).map_err(le)?;
+            let closed_workspace = (a.close_empty_workspace && empty)
+                .then(|| workspace.and_then(|id| model.close_workspace_if_empty(&id)))
+                .flatten();
+            (sid, empty, closed_workspace)
+        };
+        self.end_session(&sid);
+        Ok(Flow::Settled(
+            json!({"tab_empty":empty,"closed_workspace":closed_workspace}),
+        ))
+    }
+
     pub(super) fn pane_edit_arms(
         self: &Arc<Self>,
         method: &str,
@@ -107,6 +202,7 @@ impl Runtime {
                 json!({"closed_sessions":ended})
             }
             "pane.split_auto" => {
+                let agent_split = AGENT_SPLIT.replace(false);
                 #[derive(Deserialize)]
                 struct Auto {
                     pane: String,
@@ -118,30 +214,37 @@ impl Runtime {
                     scheme: Option<crate::layout::InsertScheme>,
                 }
                 let a: Auto = params(p)?;
-                let cwd = match &a.cwd {
-                    Some(c) if Path::new(c).is_absolute() && Path::new(c).is_dir() => {
-                        Some(PathBuf::from(c))
-                    }
-                    Some(_) => {
-                        return Err(err(
-                            "invalid_params",
-                            "cwd must be an existing absolute directory",
-                        ));
-                    }
-                    None => self.inherited_cwd(&a.pane),
-                };
-                let edit = |model: &mut Model, sid: &str| {
+                let cwd = self.split_cwd(&a.pane, a.cwd.as_deref())?;
+                let requested_grid = a.cols.zip(a.rows);
+                let directions = (agent_split && self.tool_placement())
+                    .then(|| self.agent_split_directions(&a.pane, requested_grid, a.scheme))
+                    .transpose()?;
+                let edit = |model: &mut Model, sid: &str, dir: Option<&str>| {
                     if let Some(o) = crate::pane_spawn::origin() {
                         o.check_anchor(model, &self.pane_tree, &a.pane)
                             .map_err(le)?;
                     }
-                    model
-                        .auto_split_with(&a.pane, sid, a.cols.zip(a.rows), a.scheme)
-                        .map_err(le)
+                    match dir {
+                        Some(dir) => model.split_toward(&a.pane, dir, 0.5, sid),
+                        None => model.auto_split_with(&a.pane, sid, requested_grid, a.scheme),
+                    }
+                    .map_err(le)
                 };
-                let placement = self.preview_pane_placement(edit)?;
+                let mut dir = directions.map(|(preferred, _)| preferred);
+                let mut placement =
+                    self.preview_pane_placement(|model, sid| edit(model, sid, dir))?;
+                if placement.as_ref().is_some_and(|result| result.refused())
+                    && let Some((_, alternate)) = directions
+                {
+                    let other = self
+                        .preview_pane_placement(|model, sid| edit(model, sid, Some(alternate)))?;
+                    if other.as_ref().is_some_and(|result| !result.refused()) {
+                        dir = Some(alternate);
+                        placement = other;
+                    }
+                }
                 if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
-                    return answer(json!({"placement": refusal}));
+                    return self.refused_split(refusal, agent_split, &a.argv, cwd.as_deref());
                 }
                 let grid = placement.as_ref().and_then(|result| result.size());
                 let mut pane = None;
@@ -154,7 +257,7 @@ impl Runtime {
                     PaneRef::New,
                     None,
                     |model, sid| {
-                        pane = Some(edit(model, sid)?);
+                        pane = Some(edit(model, sid, dir)?);
                         Ok(())
                     },
                 )?;
@@ -327,22 +430,12 @@ impl Runtime {
                 json!({"pane":a.pane,"session":session})
             }
             "pane.split" => {
+                let agent_split = AGENT_SPLIT.replace(false);
                 let a: Split = params(p)?;
                 if !self.model.locked().panes.iter().any(|x| x.id == a.pane) {
                     return Err(err("not_found", format!("no pane {}", a.pane)));
                 }
-                let cwd = match &a.cwd {
-                    Some(c) if Path::new(c).is_absolute() && Path::new(c).is_dir() => {
-                        Some(PathBuf::from(c))
-                    }
-                    Some(_) => {
-                        return Err(err(
-                            "invalid_params",
-                            "cwd must be an existing absolute directory",
-                        ));
-                    }
-                    None => self.inherited_cwd(&a.pane),
-                };
+                let cwd = self.split_cwd(&a.pane, a.cwd.as_deref())?;
                 let env = checked_env(a.env.clone())?;
                 let edit = |model: &mut Model, sid: &str| {
                     if let Some(o) = crate::pane_spawn::origin() {
@@ -355,7 +448,7 @@ impl Runtime {
                 };
                 let placement = self.preview_pane_placement(edit)?;
                 if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
-                    return answer(json!({"placement": refusal}));
+                    return self.refused_split(refusal, agent_split, &a.argv, cwd.as_deref());
                 }
                 let grid = placement.as_ref().and_then(|result| result.size());
                 let mut pane = None;
@@ -465,32 +558,7 @@ impl Runtime {
                 };
                 json!({"tab_empty":empty,"closed_workspace":closed_workspace,"retained_secs":retained})
             }
-            "pane.terminate" => {
-                let a: ClosePane = params(p)?;
-                if !a.confirm {
-                    return Err(err(
-                        "confirmation_required",
-                        "pane.terminate requires confirm:true",
-                    ));
-                }
-                let (sid, empty, closed_workspace) = {
-                    let mut model = self.model.locked();
-                    let pane = model
-                        .panes
-                        .iter()
-                        .find(|p| p.id == a.pane)
-                        .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
-                    self.check_owned_pane(pane)?;
-                    let workspace = model.workspace_of_pane(&a.pane);
-                    let (sid, empty) = model.close_pane(&a.pane).map_err(le)?;
-                    let closed_workspace = (a.close_empty_workspace && empty)
-                        .then(|| workspace.and_then(|id| model.close_workspace_if_empty(&id)))
-                        .flatten();
-                    (sid, empty, closed_workspace)
-                };
-                self.end_session(&sid);
-                json!({"tab_empty":empty,"closed_workspace":closed_workspace})
-            }
+            "pane.terminate" => return self.terminate_pane(p, None),
             "pane.reopen" => {
                 self.expire_closed();
                 // Entries whose tab is gone can never be restored: drop them (and their kept
