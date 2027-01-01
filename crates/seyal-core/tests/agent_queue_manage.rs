@@ -471,3 +471,27 @@ fn every_change_of_the_waiting_messages_is_an_event_without_their_text() {
     assert!(changed.iter().all(|e| e["data"]["agent"] == "ev"));
     assert!(!events.to_string().contains("private words"));
 }
+
+#[test]
+fn messages_dropped_because_their_grant_ended_are_an_event() {
+    let rt = Runtime::new();
+    let go = common::unique_dir("qm9").join("go");
+    busy_until(&rt, "gr", &go);
+    let g = grant(&rt);
+    let id = as_caller(&rt, &g, "agent.queue_reply", json!({"agent": "gr", "text": "mine"}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let changes = |rt: &Arc<Runtime>| {
+        ok(rt, "events.poll", json!({"after": 0}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "agent.queue_changed")
+            .count()
+    };
+    let before = changes(&rt);
+    ok(&rt, "token.revoke", json!({"token_id": g.token.clone().unwrap()}));
+    until("the message is dropped", || status_of(&messages(&rt, "gr"), id) == "dropped");
+    assert!(changes(&rt) > before, "the window is told");
+}

@@ -222,6 +222,13 @@ fn an_agent_that_asks_keeps_the_messages_says_why_and_nothing_is_typed_into_it()
     );
     // Send Now is refused by Core, and the window shows the refusal.
     app.waiting_act(&pane, 0, Button::SendNow);
+    assert!(
+        app.waiting.sending.contains(&("asks".to_owned(), 1)),
+        "the row says Sending"
+    );
+    app.waiting_act(&pane, 0, Button::SendNow);
+    wait_until(&mut app, "Core's refusal", |a| a.waiting.note.is_some());
+    assert!(app.waiting.sending.is_empty());
     let (_, note) = app.waiting.note.clone().expect("the refusal is shown");
     assert!(!note.is_empty());
     assert_eq!(texts(&app, &pane), ["sneak in"]);
@@ -278,18 +285,18 @@ fn a_pane_without_room_shows_a_count_that_opens_the_same_list() {
     assert!(place.strip.is_none(), "no strip over text");
     // The count opens the list, whose buttons act.
     let centre = |r: Rect| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
-    let at = centre(place.chip);
+    let at = centre(place.chip.expect("a count in the header"));
     app.pointer = (f64::from(at[0] * app.scale), f64::from(at[1] * app.scale));
     assert!(app.waiting_press());
     assert!(app.waiting.popover.is_some());
     frame(&mut app);
     // Keys: Down, Right to Send Now, Left back to Edit, Backspace removes.
-    assert!(app.waiting_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    assert!(app.waiting_key(&WinitKey::Named(NamedKey::ArrowDown), false));
     assert_eq!(app.waiting.popover.as_ref().unwrap().row, 1);
-    assert!(app.waiting_key(&WinitKey::Named(NamedKey::Backspace)));
+    assert!(app.waiting_key(&WinitKey::Named(NamedKey::Backspace), false));
     assert_eq!(texts(&app, &pane), ["one", "three"]);
     assert!(app.waiting.undo.is_some());
-    assert!(app.waiting_key(&WinitKey::Named(NamedKey::Escape)));
+    assert!(app.waiting_key(&WinitKey::Named(NamedKey::Escape), false));
     assert!(app.waiting.popover.is_none());
 }
 
@@ -454,4 +461,164 @@ fn no_recorded_prompt_has_its_typing_line_or_text_under_a_strip() {
     // never fits there (the count in the header opens the list instead).
     assert_eq!(with_room, 0);
     assert!(without > 0);
+}
+
+/// A pane with its list in the popover (a full screen), for the tests of the count.
+fn full_pane(app: &mut App, name: &str) -> String {
+    let pane = start(app, name, FULL, "working");
+    queue(app, name, "one");
+    queue(app, name, "two");
+    wait_until(app, "both", |a| texts(a, &pane).len() == 2);
+    pane
+}
+
+fn inside(inner: Rect, outer: Rect) -> bool {
+    inner[0] >= outer[0]
+        && inner[1] >= outer[1]
+        && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
+        && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
+}
+
+#[test]
+fn without_pane_headers_there_is_no_count_no_hit_area_and_no_room_kept_for_it() {
+    let (mut app, _) = window();
+    let pane = full_pane(&mut app, "bare");
+    assert!(app.waiting.placed[&pane].chip.is_some());
+    app.appearance.show_header = false;
+    frame(&mut app);
+    let place = app.waiting.placed.get(&pane).cloned().unwrap();
+    assert!(place.chip.is_none(), "a count would cover terminal text");
+    assert_eq!(app.waiting_chip_left(&pane), None);
+    let old = [app
+        .geometry()
+        .view(app.views.iter().find(|v| v.pane == pane).unwrap())
+        .content];
+    let c = old[0];
+    for at in [
+        [c[0] + c[2] - 60.0, c[1] + 5.0],
+        [c[0] + c[2] - 120.0, c[1] + 8.0],
+    ] {
+        assert_eq!(super::waiting_draw::hit_at(&app, at), None);
+    }
+    // The palette command still opens the list, in the middle of the pane, where a person asked.
+    app.open_waiting_list();
+    frame(&mut app);
+    assert!(app.waiting.popover.is_some());
+    let place = app.waiting.placed.get(&pane).cloned().unwrap();
+    assert!(inside([place.anchor[0], place.anchor[1], 0.0, 0.0], c));
+    assert!(matches!(
+        super::waiting_draw::hit_at(&app, [place.anchor[0], place.anchor[1] + 20.0]),
+        Some(super::waiting_draw::Hit::Inside | super::waiting_draw::Hit::Button { .. })
+    ));
+}
+
+#[test]
+fn a_popped_out_card_over_the_header_takes_the_count_and_its_clicks() {
+    let (mut app, _) = window();
+    let pane = full_pane(&mut app, "under");
+    let chip = app.waiting.placed[&pane].chip.expect("a count");
+    let view = app.views.iter().find(|v| v.pane == pane).unwrap().clone();
+    let mut card = view;
+    card.pane = "popped-out".into();
+    card.floating = true;
+    app.views.push(card);
+    frame(&mut app);
+    let place = app.waiting.placed.get(&pane).cloned().unwrap();
+    assert!(place.chip.is_none(), "{:?} would be under the card", chip);
+    assert_eq!(app.waiting_chip_left(&pane), None);
+    let at = [chip[0] + chip[2] / 2.0, chip[1] + chip[3] / 2.0];
+    assert_eq!(super::waiting_draw::hit_at(&app, at), None);
+}
+
+#[test]
+fn the_count_stays_in_the_header_of_a_zoomed_and_of_a_popped_out_pane() {
+    let (mut app, _) = window();
+    let pane = full_pane(&mut app, "zoomy");
+    app.activate_pane_control(&pane, chrome::PaneControl::SplitRight);
+    app.refresh_layout();
+    app.refresh_panels();
+    frame(&mut app);
+    app.activate_pane_control(&pane, chrome::PaneControl::Zoom);
+    app.refresh_layout();
+    frame(&mut app);
+    let view = app
+        .views
+        .iter()
+        .find(|v| v.pane == pane)
+        .cloned()
+        .expect("zoomed pane");
+    let header = app.geometry().view(&view).header;
+    if let Some(chip) = app.waiting.placed.get(&pane).and_then(|p| p.chip) {
+        assert!(inside(chip, header), "{chip:?} in {header:?}");
+    }
+    app.activate_pane_control(&pane, chrome::PaneControl::Zoom);
+    app.refresh_layout();
+    app.activate_pane_control(&pane, chrome::PaneControl::PopOut);
+    app.refresh_layout();
+    frame(&mut app);
+    if let Some(view) = app
+        .views
+        .iter()
+        .find(|v| v.pane == pane && v.floating)
+        .cloned()
+    {
+        let header = app.geometry().view(&view).header;
+        let chip = app
+            .waiting
+            .placed
+            .get(&pane)
+            .and_then(|p| p.chip)
+            .expect("its own count");
+        assert!(inside(chip, header), "{chip:?} in {header:?}");
+    }
+}
+
+#[test]
+fn a_list_left_open_closes_when_its_agent_leaves_the_pane_and_takes_no_key() {
+    let (mut app, _) = window();
+    let pane = full_pane(&mut app, "leaves");
+    app.open_waiting_list();
+    assert!(app.waiting.popover.is_some());
+    // The agent ended to its shell: the pane has no agent any more.
+    let rows = panels::pane_rows(
+        &json!({"rows":[{"pane": pane, "tab": "t", "workspace": "w", "title": "sh"}]}),
+    );
+    app.panels.replace_pane_rows(rows);
+    frame(&mut app);
+    assert!(app.waiting.popover.is_none());
+    assert!(!app.waiting_key(&WinitKey::Named(NamedKey::Enter), false));
+}
+
+#[test]
+fn a_held_key_acts_once_not_on_one_message_after_another() {
+    let (mut app, _) = window();
+    let pane = full_pane(&mut app, "held");
+    app.open_waiting_list();
+    assert!(app.waiting_key(&WinitKey::Named(NamedKey::Backspace), false));
+    assert_eq!(texts(&app, &pane).len(), 1);
+    for _ in 0..5 {
+        assert!(
+            app.waiting_key(&WinitKey::Named(NamedKey::Backspace), true),
+            "used, not acted on"
+        );
+        assert!(app.waiting_key(&WinitKey::Named(NamedKey::Enter), true));
+    }
+    assert_eq!(texts(&app, &pane).len(), 1);
+}
+
+#[test]
+fn a_lost_events_gap_reads_every_list_again() {
+    let (mut app, _) = window();
+    let pane = full_pane(&mut app, "gap");
+    assert!(app.waiting.stale.is_empty());
+    app.waiting_events(&json!([{"kind": backend::GAP_KIND}]));
+    assert!(app.waiting.stale.contains("gap"));
+    super::waiting::OWN_CALLS.with(|n| n.set(0));
+    wait_until(&mut app, "read again", |a| a.waiting.stale.is_empty());
+    assert_eq!(
+        super::waiting::OWN_CALLS.with(std::cell::Cell::get),
+        0,
+        "never on the window thread"
+    );
+    let _ = pane;
 }

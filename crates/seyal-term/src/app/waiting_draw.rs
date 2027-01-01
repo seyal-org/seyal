@@ -30,8 +30,11 @@ const POPOVER_W: f32 = 480.0;
 pub(super) struct Place {
     /// The strip, when the pane has room for it.
     pub strip: Option<Rect>,
-    /// The count in the header, which also anchors the popover.
-    pub chip: Rect,
+    /// The count in the header. None where it would cover text or take another pane's clicks:
+    /// no pane header, or a popped-out pane's card over the header.
+    pub chip: Option<Rect>,
+    /// Where the popover hangs: the count, else the middle of the pane.
+    pub anchor: Rect,
     pub count: usize,
 }
 
@@ -254,7 +257,13 @@ pub(super) fn place_all(app: &App, geometry: &super::scene::Geometry) -> HashMap
         }
         let geo = geometry.view(view);
         let count = content.items.len();
-        let chip = chip_rect(app, view, &geo, &chip_text(count, &content, geo.header[2]));
+        let chip = (geo.header[3] >= super::scene::HEADER_HEIGHT)
+            .then(|| chip_rect(app, view, &geo, &chip_text(count, &content, geo.header[2])))
+            .filter(|r| !under_floating_card(app, &view.pane, *r, geometry));
+        let anchor = chip.unwrap_or_else(|| {
+            let c = geo.content;
+            [c[0] + c[2] * 0.5, c[1] + c[3] * 0.3, 0.0, 0.0]
+        });
         let mut strip = None;
         if let Some((screen, _)) = app.rt.screen(&view.session)
             && let Some(needed) = strip_rows(&screen, &content, ch, geo.content[2])
@@ -273,7 +282,15 @@ pub(super) fn place_all(app: &App, geometry: &super::scene::Geometry) -> HashMap
                 strip = Some(rect);
             }
         }
-        out.insert(view.pane.clone(), Place { strip, chip, count });
+        out.insert(
+            view.pane.clone(),
+            Place {
+                strip,
+                chip,
+                anchor,
+                count,
+            },
+        );
     }
     out
 }
@@ -309,8 +326,14 @@ fn surfaces(app: &App) -> Vec<Surface> {
         let [_, _, vw, vh] = app.geometry().viewport;
         let w = POPOVER_W.min(vw - 16.0);
         let h = full_height(&content, MOST);
-        let x = (place.chip[0] + place.chip[2] - w).clamp(8.0, (vw - w - 8.0).max(8.0));
-        let below = place.chip[1] + place.chip[3] + 6.0;
+        let a = place.anchor;
+        let x = if place.chip.is_some() {
+            a[0] + a[2] - w
+        } else {
+            a[0] - w * 0.5
+        }
+        .clamp(8.0, (vw - w - 8.0).max(8.0));
+        let below = a[1] + a[3] + if place.chip.is_some() { 6.0 } else { 0.0 };
         let y = if below + h <= vh - 8.0 {
             below
         } else {
@@ -357,7 +380,9 @@ pub(super) fn hit_at(app: &App, point: Point) -> Option<Hit> {
     app.waiting
         .placed
         .iter()
-        .find(|(_, place)| place.strip.is_none() && contains(place.chip, point))
+        .find(|(_, place)| {
+            place.strip.is_none() && place.chip.is_some_and(|chip| contains(chip, point))
+        })
         .map(|(pane, _)| Hit::Chip(pane.clone()))
 }
 
@@ -367,17 +392,17 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, colors: ChromeColors) {
         let Some(content) = content(app, pane) else {
             continue;
         };
-        if place.strip.is_some() {
+        let Some(chip) = place.chip.filter(|_| place.strip.is_none()) else {
             continue;
-        }
+        };
         let text = chip_text(place.count, &content, 400.0);
-        let text = if place.chip[2] < kit::text_width(&text, 12.0) + 19.0 {
+        let text = if chip[2] < kit::text_width(&text, 12.0) + 19.0 {
             place.count.to_string()
         } else {
             text
         };
         let [r, g, b, _] = colors.accent;
-        let lit = contains(place.chip, point)
+        let lit = contains(chip, point)
             || app
                 .waiting
                 .popover
@@ -385,19 +410,14 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, colors: ChromeColors) {
                 .is_some_and(|p| p.pane == *pane);
         chrome::shape(
             scene,
-            place.chip,
+            chip,
             CHIP_H * 0.5,
             [r, g, b, if lit { 70 } else { 40 }],
             [0; 4],
         );
         chrome::label(
             scene,
-            [
-                place.chip[0] + 10.0,
-                place.chip[1],
-                place.chip[2] - 10.0,
-                place.chip[3],
-            ],
+            [chip[0] + 10.0, chip[1], chip[2] - 10.0, chip[3]],
             &text,
             12.0,
             colors.accent,
@@ -479,11 +499,20 @@ fn draw_surface(app: &App, scene: &mut UiScene, s: &Surface, colors: ChromeColor
             if open.is_some_and(|p| p.row == index && p.button == *button) {
                 chrome::shape(scene, rect, 5.0, [0; 4], colors.accent);
             }
-            let ink = if off { dim } else { colors.accent };
+            let sending = *button == Button::SendNow
+                && app
+                    .waiting
+                    .sending
+                    .contains(&(s.content.agent.clone(), msg.id));
+            let ink = if off || sending { dim } else { colors.accent };
             chrome::label(
                 scene,
                 [rect[0] + 6.0, rect[1], rect[2] - 6.0, rect[3]],
-                button.label(),
+                if sending {
+                    "Sending\u{2026}"
+                } else {
+                    button.label()
+                },
                 SIZE,
                 ink,
                 false,
@@ -530,5 +559,5 @@ fn draw_surface(app: &App, scene: &mut UiScene, s: &Surface, colors: ChromeColor
 /// The count chip's room, for the header's words to stop short of it.
 pub(super) fn chip_left(app: &App, pane: &str) -> Option<f32> {
     let place = app.waiting.placed.get(pane)?;
-    place.strip.is_none().then_some(place.chip[0])
+    place.chip.filter(|_| place.strip.is_none()).map(|c| c[0])
 }

@@ -148,6 +148,8 @@ struct Reply {
     agent: String,
     /// `None` when Core could not list them (the agent is gone).
     queue: Option<Queue>,
+    /// The answer to a Send Now: the message and Core's refusal in words, if it refused.
+    sent: Option<(u64, Result<(), String>)>,
 }
 
 #[derive(Default)]
@@ -157,6 +159,13 @@ pub(super) struct State {
     pub(super) stale: HashSet<String>,
     pub(super) asking: HashSet<String>,
     worker: Option<dispatch::Dispatch>,
+    /// Send Now runs here: a slow refusal never holds up the list or the window.
+    sender: Option<dispatch::Dispatch>,
+    /// Messages being sent now (agent, id): shown as "Sending…", pressed once.
+    pub(super) sending: HashSet<(String, u64)>,
+    /// Messages this window removed or sent (session, id): an answer that was already on its way
+    /// when it did so does not bring them back.
+    hidden: HashSet<(String, u64)>,
     inbox: Arc<Mutex<Vec<Reply>>>,
     pub(super) undo: Option<Undo>,
     /// Core's words for a refusal, shown in the strip until something changes.
@@ -229,6 +238,13 @@ impl App {
     pub(super) fn waiting_events(&mut self, events: &Value) {
         let mut any = false;
         for event in events.as_array().into_iter().flatten() {
+            // Events were missed: whatever waits is read again.
+            if event["kind"] == backend::GAP_KIND {
+                let known: Vec<String> = self.waiting.known.iter().cloned().collect();
+                self.waiting.stale.extend(known);
+                any = true;
+                continue;
+            }
             let (Some(kind), Some(agent)) =
                 (event["kind"].as_str(), event["data"]["agent"].as_str())
             else {
@@ -279,9 +295,9 @@ impl App {
             self.waiting.placed = placed;
             self.force_dirty = true;
         }
+        // The agent left its pane (it ended to its shell): the list is gone and takes no key.
         if let Some(p) = &self.waiting.popover
             && !self.waiting.placed.contains_key(&p.pane)
-            && !self.views.iter().any(|v| v.pane == p.pane)
         {
             self.waiting.popover = None;
         }
@@ -301,7 +317,11 @@ impl App {
             w.submit(move |worker| {
                 let queue = list_from_core(|m, p| worker.call(m, p), &name);
                 if let Ok(mut inbox) = inbox.lock() {
-                    inbox.push(Reply { agent: name, queue });
+                    inbox.push(Reply {
+                        agent: name,
+                        queue,
+                        sent: None,
+                    });
                 }
                 if let Some(proxy) = proxy {
                     let _ = proxy.send_event(UserEvent::WaitingReady);
@@ -311,15 +331,20 @@ impl App {
         if sent {
             state.asking.insert(agent.to_owned());
         } else {
-            // No worker (a headless window): a person's own view asks Core itself, once.
-            let queue = list_from_core(|m, p| self.rt.call(m, p), agent);
-            self.waiting_store(agent, queue);
+            // The worker could not take it. Never ask Core from here (this runs while drawing):
+            // it is asked again at the next frame an event wakes.
+            state.known.remove(agent);
+            state.stale.insert(agent.to_owned());
         }
     }
 
     fn waiting_store(&mut self, agent: &str, queue: Option<Queue>) {
         match queue {
-            Some(queue) => {
+            Some(mut queue) => {
+                let hidden = &self.waiting.hidden;
+                queue
+                    .items
+                    .retain(|m| !hidden.contains(&(queue.session.clone(), m.id)));
                 if self.waiting.lists.get(agent) != Some(&queue) {
                     // Something changed under the person's hands: an old refusal is not news.
                     if self.waiting.note.as_ref().is_some_and(|(a, _)| a == agent)
@@ -360,6 +385,10 @@ impl App {
             .map(|mut inbox| std::mem::take(&mut *inbox))
             .unwrap_or_default();
         for reply in replies {
+            if let Some((id, result)) = reply.sent {
+                self.waiting_sent(&reply.agent, id, result);
+                continue;
+            }
             self.waiting.asking.remove(&reply.agent);
             self.waiting_store(&reply.agent, reply.queue);
         }
@@ -424,23 +453,7 @@ impl App {
         self.waiting.undo = None;
         match button {
             Button::Edit => self.waiting_open_edit(&agent, &queue, &msg),
-            Button::SendNow => {
-                let sent = self.rt.call(
-                    "agent.queue_send_now",
-                    json!({"agent": agent, "id": msg.id, "session": queue.session}),
-                );
-                match sent {
-                    Ok(_) => {
-                        self.waiting_take_out(&agent, msg.id);
-                        self.announce(format!("Sent to {}", panels::plain(&agent, 48)));
-                    }
-                    Err(e) => {
-                        let why = refusal(&e);
-                        self.announce(why.clone());
-                        self.waiting_refused(&agent, why);
-                    }
-                }
-            }
+            Button::SendNow => self.waiting_send(&agent, &queue.session, msg.id),
             Button::Remove => {
                 let removed = self.rt.call(
                     "agent.queue_remove",
@@ -463,6 +476,59 @@ impl App {
         self.waiting_after_action(pane);
     }
 
+    /// Send Now on the action worker: the row says "Sending…" and takes no second press.
+    fn waiting_send(&mut self, agent: &str, session: &str, id: u64) {
+        if !self.waiting.sending.insert((agent.to_owned(), id)) {
+            return;
+        }
+        if self.waiting.sender.is_none() {
+            self.waiting.sender = dispatch::Dispatch::start(self.rt.clone(), "window-waiting-send");
+        }
+        let inbox = self.waiting.inbox.clone();
+        let proxy = self.proxy.clone();
+        let params = json!({"agent": agent, "id": id, "session": session});
+        let name = agent.to_owned();
+        let sent = self.waiting.sender.as_ref().is_some_and(|w| {
+            w.submit(move |worker| {
+                let result = worker
+                    .call("agent.queue_send_now", params)
+                    .map(|_| ())
+                    .map_err(|e| refusal(&e));
+                if let Ok(mut inbox) = inbox.lock() {
+                    inbox.push(Reply {
+                        agent: name,
+                        queue: None,
+                        sent: Some((id, result)),
+                    });
+                }
+                if let Some(proxy) = proxy {
+                    let _ = proxy.send_event(UserEvent::WaitingReady);
+                }
+            })
+        });
+        if !sent {
+            self.waiting.sending.remove(&(agent.to_owned(), id));
+            self.waiting_refused(agent, "Could not send it now. Try again".into());
+        }
+        self.force_dirty = true;
+    }
+
+    /// Core's answer to a Send Now.
+    fn waiting_sent(&mut self, agent: &str, id: u64, result: Result<(), String>) {
+        self.waiting.sending.remove(&(agent.to_owned(), id));
+        match result {
+            Ok(()) => {
+                self.waiting_take_out(agent, id);
+                self.announce(format!("Sent to {}", panels::plain(agent, 48)));
+            }
+            Err(why) => {
+                self.announce(why.clone());
+                self.waiting_refused(agent, why);
+            }
+        }
+        self.force_dirty = true;
+    }
+
     /// Takes the message back that was just removed.
     pub(super) fn waiting_undo(&mut self) {
         let Some(undo) = self.waiting.undo.take() else {
@@ -472,6 +538,7 @@ impl App {
             "agent.queue_remove",
             json!({"agent": undo.agent, "id": undo.id, "session": undo.session, "undo": true}),
         );
+        self.waiting.hidden.remove(&(undo.session.clone(), undo.id));
         match result {
             Ok(_) => self.announce("Message is waiting again".to_owned()),
             Err(e) => {
@@ -487,6 +554,10 @@ impl App {
     fn waiting_take_out(&mut self, agent: &str, id: u64) {
         if let Some(queue) = self.waiting.lists.get_mut(agent) {
             queue.items.retain(|m| m.id != id);
+            if self.waiting.hidden.len() > 256 {
+                self.waiting.hidden.clear();
+            }
+            self.waiting.hidden.insert((queue.session.clone(), id));
         }
         self.waiting.stale.insert(agent.to_owned());
     }
@@ -610,13 +681,24 @@ impl App {
     }
 
     /// Keys while the list is open. True when the key was used.
-    pub(super) fn waiting_key(&mut self, key: &WinitKey) -> bool {
+    pub(super) fn waiting_key(&mut self, key: &WinitKey, repeat: bool) -> bool {
         let Some(open) = self.waiting.popover.clone() else {
             return false;
         };
         if self.overlay != Overlay::None || self.cx_open() {
             self.waiting.popover = None;
             return false;
+        }
+        // A held Return or Backspace acts once, not on one message after another.
+        if repeat
+            && matches!(
+                key,
+                WinitKey::Named(
+                    NamedKey::Enter | NamedKey::Space | NamedKey::Backspace | NamedKey::Delete
+                )
+            )
+        {
+            return true;
         }
         let count = self
             .waiting_queue(&open.pane)

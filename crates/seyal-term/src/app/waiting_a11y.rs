@@ -39,6 +39,14 @@ pub(super) fn shown(app: &App) -> Option<Shown> {
         for (b, button) in Button::ALL.iter().enumerate() {
             let label = match button {
                 Button::Edit => format!("Edit message {n}: {said}"),
+                Button::SendNow
+                    if app
+                        .waiting
+                        .sending
+                        .contains(&(content.agent.clone(), msg.id)) =>
+                {
+                    format!("Send Now, message {n}, sending")
+                }
                 Button::SendNow => match content.why.refuses() {
                     Some(why) => format!("Send Now, message {n}, not available now. {why}"),
                     None => format!("Send Now, message {n}: {said}"),

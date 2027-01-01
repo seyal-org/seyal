@@ -378,13 +378,21 @@ impl Runtime {
 
     /// Drops the waiting replies `which` picks, if `n` is still the agent in `sid`.
     pub(crate) fn drop_queued(&self, n: &str, sid: &str, which: impl Fn(&Queued) -> bool) {
-        self.x_per_of(n, sid, |p| {
-            p.team()
-                .queue
-                .iter_mut()
-                .filter(|q| q.status == "queued" && which(q))
-                .for_each(|q| q.status = "dropped");
+        let dropped = self.x_per_of(n, sid, |p| {
+            let mut dropped = 0;
+            for q in p.team().queue.iter_mut() {
+                if q.status == "queued" && which(q) {
+                    q.status = "dropped";
+                    dropped += 1;
+                }
+            }
+            dropped
         });
+        // A window that shows them must read them again (the grant that queued them ended, or
+        // the agent did).
+        if dropped.is_some_and(|d| d > 0) {
+            self.emit("agent.queue_changed", json!({"agent": n}));
+        }
     }
 
     /// Types the oldest waiting reply of agent `n` if the screen is still the one `evidence` read
