@@ -5,7 +5,7 @@ description: Upgrade your installed app and prepare for runtime changes.
 
 ## Check for a newer release
 
-Press **Cmd+Shift+P** and choose **Check for Updates**. The window asks GitHub for the project’s latest release and tells you if it is newer than yours. The check does not see betas: GitHub’s latest release is always a stable one, so until the first stable release is published the check cannot find a release. If you use the beta, look at the [releases page](https://github.com/seyal-org/seyal/releases) or let Homebrew check.
+Press **Cmd+Shift+P** and choose **Check for Updates**. The window asks GitHub for the project’s latest release and tells you if it is newer than yours. The check does not see betas: GitHub’s latest release is always a stable one. If you use the beta, look at the [releases page](https://github.com/seyal-org/seyal/releases) or let Homebrew check.
 
 `update.release_source` changes the address, including for automatic checks when `update.auto_check = true`.
 
@@ -51,7 +51,7 @@ In beta and development builds, the window requests an automatic compatibility h
 
 On a compatible handoff, eligible local terminals keep their process IDs and visible screens and bracketed-paste mode. Seyal preserves history clearances so cleared text stays cleared. Eligible idle agents keep their Seyal identity and pane credentials. Revoking a grant still stops a local terminal that the grant started. Full scrollback and adopted child exit status do not transfer. Output can be lost during the transfer.
 
-**Not in release 0.0.1-beta.6.** A handoff also keeps the other ways the program asked for keys and the mouse, and the text and background colours it set. Panes without colours of their own use the terminal theme in force. A line wrapped on the screen still copies as one line.
+**Not in release 1.0.0.** A handoff also keeps the other ways the program asked for keys and the mouse, and the text and background colours it set. Panes without colours of their own use the terminal theme in force. A line wrapped on the screen still copies as one line.
 
 When both builds support verification, the successful `handoff.live` reply includes `verification` for the successor's check of process IDs and output generations. Use `handoff.verify` with a previous snapshot to compare the visible screens as well.
 

@@ -7,7 +7,7 @@ description: Find configuration keys and inspect the values your runtime uses.
 
 Run `seyal --ctl settings.list` to see each setting’s current value, type, description and default. The response also includes allowed values (`allowed`) and a TOML example (`example`).
 
-Run `seyal --ctl config print` to inspect the configuration. Add `--changed` to omit settings whose source is the built-in default. The [example TOML](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/config.example.toml) lists the settings you can edit.
+Run `seyal --ctl config print` to inspect the configuration. Add `--changed` to omit settings whose source is the built-in default. The [example TOML](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/config.example.toml) lists the settings you can edit.
 
 ## All settings
 
@@ -52,7 +52,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.paste_warning` | `"unsafe"` | Ask before pasting several lines or control characters when bracketed paste is off. `never` skips the prompt. |
 | `terminal.click_to_move_cursor` | `true` | A plain click on the shell's command line moves the text cursor there. |
 | `terminal.shell_integration` | `true` | Let zsh, bash and fish report prompts and command results. Needed for command status. |
-| `terminal.pane_env` | `"TERM_PROGRAM=ghostty"` | (**Not in release 0.0.1-beta.6**) Variables (`NAME=value`, comma separated) every new pane starts with, unless the pane sets its own. The default (`TERM_PROGRAM=ghostty`) tells agents that go by `TERM_PROGRAM` to use their image support, which some enable only for terminals they know by name. Remove it to turn that off. Each agent profile that is active also adds its own variables to every new pane (the bundled Claude profile adds `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` so Claude Code shows image previews); an entry here with the same name wins. Empty adds nothing from this setting. Applies to panes started afterwards. |
+| `terminal.pane_env` | `"TERM_PROGRAM=ghostty"` | (**Not in release 1.0.0**) Variables (`NAME=value`, comma separated) every new pane starts with, unless the pane sets its own. The default (`TERM_PROGRAM=ghostty`) tells agents that go by `TERM_PROGRAM` to use their image support, which some enable only for terminals they know by name. Remove it to turn that off. Each agent profile that is active also adds its own variables to every new pane (the bundled Claude profile adds `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` so Claude Code shows image previews); an entry here with the same name wins. Empty adds nothing from this setting. Applies to panes started afterwards. |
 | `terminal.image_paste` | `"auto"` | `auto` pastes nonempty text first and uses the saved image’s file path when there is no text. `path` prefers the image path. `ctrl_v` bypasses image-path pasting. |
 | `shell.program` | `""` | Program to start in new panes. Empty uses your login shell. |
 
@@ -80,7 +80,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.show_process` | `true` | Show the name of the program running in a pane. |
 | `ui.show_process_icon` | `true` | Show the program glyph on sidebar rows, the rail, title-bar tabs and pane headers. |
 | `ui.process_icons_context` | `true` | A shell at its prompt takes the tile of the project it is in (Rust, Node, Python, Go, Ruby, Java, container, cloud or git), found from marker files in its folder or the ones above it. The subtitle stays the folder and the program. |
-| `ui.process_icons` | `""` | Extra process-icon entries separated by semicolons: a glyph (`shell git branch rust ssh build agent arch chevrons steps brackets pillars zigzag diamond legs test logs folder bench node remote vm python go ruby java k8s editor db monitor cloud container run`, or a monogram such as `monogram-cx` with one or two ASCII letters), a `#RRGGBB` colour and program names, for example `branch #ef6a3a jj; test #2fa36b mytests`. `@marker FILE glyph` lines choose a shell's tile from files in its folder and `@launcher NAME [WORD...]` lines name programs that run another, such as `uv run`. The built-in agent kinds (`claude`, `codex`, `copilot`, `opencode`, `gemini`, `amp`, `droid`, `pi`) each have a distinct monogram; add a line to give a kind another glyph or hue, and a kind in no line gets the common agent glyph. Yours come before the shipped list; a program in no entry gets a run glyph in a hue taken from its name. **Not in release 0.0.1-beta.6.** The Antigravity profile also has its own monogram. |
+| `ui.process_icons` | `""` | Extra process-icon entries separated by semicolons: a glyph (`shell git branch rust ssh build agent arch chevrons steps brackets pillars zigzag diamond legs test logs folder bench node remote vm python go ruby java k8s editor db monitor cloud container run`, or a monogram such as `monogram-cx` with one or two ASCII letters), a `#RRGGBB` colour and program names, for example `branch #ef6a3a jj; test #2fa36b mytests`. `@marker FILE glyph` lines choose a shell's tile from files in its folder and `@launcher NAME [WORD...]` lines name programs that run another, such as `uv run`. The built-in agent kinds (`claude`, `codex`, `copilot`, `opencode`, `gemini`, `amp`, `droid`, `pi`) each have a distinct monogram; add a line to give a kind another glyph or hue, and a kind in no line gets the common agent glyph. Yours come before the shipped list; a program in no entry gets a run glyph in a hue taken from its name. **Not in release 1.0.0.** The Antigravity profile also has its own monogram. |
 | `ui.show_pane_status` | `true` | Show each pane's verified agent status in its header (**Show status in pane headers** in Settings). |
 | `ui.pane_padding` | `18` | Space between a pane's side edges and its text. The bottom keeps 4 less. |
 | `ui.pane_gap` | `10` | Space between split panes. |
@@ -99,7 +99,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `confirm.workspace` | `true` | Controls whether to ask before closing a workspace when the card finds no agent or foreground program. Background work alone does not force confirmation. |
 | `quit.behavior` | `"ask"` | Controls window close and **Cmd+Q**. With `ask`, idle shells let the service stay running quietly; running work prompts, including background commands hidden from Activity by `activity.ignore`. Use `keep` to skip the dialog even with active work. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. The macOS app menu’s **Quit** item exits the app and keeps the background service running. |
 | `term.focus_follows_pointer` | `false` | Focus the pane under the pointer when it moves. |
-| `term.option_as_alt` | `false` | On macOS, send Option as the terminal Alt modifier instead of composing characters. (**Not in release 0.0.1-beta.6**.) |
+| `term.option_as_alt` | `false` | On macOS, send Option as the terminal Alt modifier instead of composing characters. (**Not in release 1.0.0**.) |
 
 ### Agents & attention
 
@@ -127,7 +127,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `budget.team_enforce` | `"warn"` | When the team budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. |
 | `budget.day_tokens` | `0` | Token budget (input plus output) for one day. 0 is no budget, the default. Usage an agent does not report is not counted. |
 | `budget.day_enforce` | `"warn"` | When the day budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. |
-| `integrations.auto_register` | `true` | Attempt to register Seyal’s tool server with installed agent tools at startup. It also requires `mcp.grant` to be on. **Not in release 0.0.1-beta.6.** Automatic registration covers every installed agent CLI whose active profile declares it. See the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md). |
+| `integrations.auto_register` | `true` | Attempt to register Seyal’s tool server with installed agent tools at startup. It also requires `mcp.grant` to be on. **Not in release 1.0.0.** Automatic registration covers every installed agent CLI whose active profile declares it. See the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md). |
 | `integrations.auto_register_status` | `"Not run"` | The outcome Seyal recorded for the latest automatic registration. |
 
 ### Notifications
@@ -199,7 +199,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
 | `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |
 | `agent.hook_post_tool` | `false` | Install the hook profile’s opt-in events. The default event runs after each tool call so an answered approval clears promptly. Reinstall the kind’s hooks after changing this setting with `seyal --ctl hook install <kind> --yes`. |
-| `activity.ignore` | `"rust-analyzer,gopls,clangd,lua-language-server"` | Filter terminal programs by name. **Not in release 0.0.1-beta.6.** In beta.6 the default is `""`. Separate names with commas. The default hides standalone language-server binaries; matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces the list, so keep any default name you still want hidden. It filters foreground and background programs in **Activity**. In the inbox’s **Working** group, the filter applies to agent-associated background processes. Quit and pane-close confirmations still account for hidden background work. |
+| `activity.ignore` | `"rust-analyzer,gopls,clangd,lua-language-server"` | Filter terminal programs by name. **Not in release 1.0.0.** In 1.0.0 the default is `""`. Separate names with commas. The default hides standalone language-server binaries; matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces the list, so keep any default name you still want hidden. It filters foreground and background programs in **Activity**. In the inbox’s **Working** group, the filter applies to agent-associated background processes. Quit and pane-close confirmations still account for hidden background work. |
 | `activity.show_args` | `false` | Show a background program's whole command line, with passwords masked, instead of only its name. |
 | `browser.executable` | `""` | The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you. |
 | `browser.headed` | `false` | Open agent browsers as visible windows. Off runs them without a window. |
@@ -208,7 +208,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `mcp.profile` | `"curated"` | Offer agents a short curated set of Seyal's actions, or every action. |
 | `mcp.tools_allow` | `""` | Actions to add to the short list, separated by commas. |
 | `mcp.tools_deny` | `""` | Tools to hide from agents, separated by commas. |
-| `update.release_source` | `""` | HTTPS endpoint for manual and automatic window update checks. It must return JSON with a release version in `tag_name`, such as `v0.0.1-beta.6`. Empty uses the project’s GitHub releases. Pass a `source` argument to [override the CLI check](/help/updates/). Direct changes with `settings.set` require the `approve` scope. Configuration-file changes are held for approval. |
+| `update.release_source` | `""` | HTTPS endpoint for manual and automatic window update checks. It must return JSON with a release version in `tag_name`, such as `v1.0.0`. Empty uses the project’s GitHub releases. Pass a `source` argument to [override the CLI check](/help/updates/). Direct changes with `settings.set` require the `approve` scope. Configuration-file changes are held for approval. |
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 | `core.restore_card` | `true` | After a restart, ask once whether to start each program that can be resumed. Nothing starts unless you choose it. |
 | `core.max_sessions` | `256` | Most terminal sessions held at once, from 1 to 1024. A new one past it is refused as busy. |

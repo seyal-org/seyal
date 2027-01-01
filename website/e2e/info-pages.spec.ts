@@ -41,7 +41,7 @@ test.describe('information pages without JavaScript', () => {
   test('public beta names its app and command beside the install command', async ({ page }) => {
     test.skip(!isPublic, 'no public release exists in this build');
     await page.goto('/download/');
-    const beta = page.locator('section').filter({ has: page.getByRole('heading', { name: /Beta v/ }) }).first();
+    const beta = page.locator('section').filter({ has: page.getByRole('heading', { name: /Beta (\(secondary\) )?v/ }) }).first();
     await expect(beta.getByText(/early build for feedback/)).toBeVisible();
     await expect(beta.getByText(/brew install --cask/)).toBeVisible();
   });
