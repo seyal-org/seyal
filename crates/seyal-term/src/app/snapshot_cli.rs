@@ -499,6 +499,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.modifiers = ModifiersState::empty();
         } else if let Some(give) = step.get("give") {
             app.give_scene(give);
+        } else if let Some(waiting) = step.get("waiting") {
+            app.waiting_scene(waiting);
         } else if step["arrange_panes"].as_bool() == Some(true) {
             app.run_command(keys::Command::ArrangePanes);
         } else if step["hints_elapse"].as_bool() == Some(true) {
@@ -1131,6 +1133,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.anchor_animations(elapsed);
             }
             app.settle_commands();
+            app.settle_waiting_for_capture();
             app.force_dirty = true;
             app.sync();
             let frame =

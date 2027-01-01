@@ -57,7 +57,11 @@ fn busy_until(rt: &Arc<Runtime>, name: &str, go: &Path) {
 }
 
 fn queue(rt: &Arc<Runtime>, name: &str, text: &str) -> u64 {
-    ok(rt, "agent.queue_reply", json!({"agent": name, "text": text}))["id"]
+    ok(
+        rt,
+        "agent.queue_reply",
+        json!({"agent": name, "text": text}),
+    )["id"]
         .as_u64()
         .unwrap()
 }
@@ -99,7 +103,12 @@ fn grant(rt: &Arc<Runtime>) -> Caller {
     c
 }
 
-fn as_caller(rt: &Arc<Runtime>, c: &Caller, m: &str, p: Value) -> Result<Value, seyal_core::proto::ErrorBody> {
+fn as_caller(
+    rt: &Arc<Runtime>,
+    c: &Caller,
+    m: &str,
+    p: Value,
+) -> Result<Value, seyal_core::proto::ErrorBody> {
     access::with_caller(Some(c.clone()), || rt.call(m, p))
 }
 
@@ -121,18 +130,43 @@ fn two_messages_can_be_read_edited_removed_taken_back_and_arrive_in_order() {
         json!({"agent": "q", "id": first, "text": "first, better"}),
     );
     assert_eq!(edited["id"], first);
-    assert_eq!(text_of(&messages(&rt, "q"), first).as_deref(), Some("first, better"));
+    assert_eq!(
+        text_of(&messages(&rt, "q"), first).as_deref(),
+        Some("first, better")
+    );
     // Remove, and the text is still there to take back.
-    ok(&rt, "agent.queue_remove", json!({"agent": "q", "id": second}));
+    ok(
+        &rt,
+        "agent.queue_remove",
+        json!({"agent": "q", "id": second}),
+    );
     let list = messages(&rt, "q");
     assert_eq!(status_of(&list, second), "removed");
-    assert_eq!(code(&rt, "agent.queue_edit", json!({"agent": "q", "id": second, "text": "x"})), "conflict");
-    ok(&rt, "agent.queue_remove", json!({"agent": "q", "id": second, "undo": true}));
+    assert_eq!(
+        code(
+            &rt,
+            "agent.queue_edit",
+            json!({"agent": "q", "id": second, "text": "x"})
+        ),
+        "conflict"
+    );
+    ok(
+        &rt,
+        "agent.queue_remove",
+        json!({"agent": "q", "id": second, "undo": true}),
+    );
     assert_eq!(status_of(&messages(&rt, "q"), second), "queued");
     // Line breaks are one line, as the message will arrive.
     let third = queue(&rt, "q", "one\ntwo");
-    assert_eq!(text_of(&messages(&rt, "q"), third).as_deref(), Some("onetwo"));
-    ok(&rt, "agent.queue_remove", json!({"agent": "q", "id": third}));
+    assert_eq!(
+        text_of(&messages(&rt, "q"), third).as_deref(),
+        Some("onetwo")
+    );
+    ok(
+        &rt,
+        "agent.queue_remove",
+        json!({"agent": "q", "id": third}),
+    );
     std::fs::write(&go, "").unwrap();
     until("both messages typed", || {
         let t = screen(&rt, "q");
@@ -140,11 +174,21 @@ fn two_messages_can_be_read_edited_removed_taken_back_and_arrive_in_order() {
     });
     let t = screen(&rt, "q");
     assert!(t.contains("GOT:first, better"), "{t}");
-    assert!(!t.contains("onetwo"), "a removed message is never typed: {t}");
+    assert!(
+        !t.contains("onetwo"),
+        "a removed message is never typed: {t}"
+    );
     let list = messages(&rt, "q");
     assert_eq!(status_of(&list, first), "delivered");
     assert_eq!(status_of(&list, second), "delivered");
-    assert_eq!(code(&rt, "agent.queue_remove", json!({"agent": "q", "id": first})), "conflict");
+    assert_eq!(
+        code(
+            &rt,
+            "agent.queue_remove",
+            json!({"agent": "q", "id": first})
+        ),
+        "conflict"
+    );
 }
 
 #[test]
@@ -156,9 +200,14 @@ fn send_now_types_a_message_while_the_agent_works_and_only_once() {
     let sent = ok(&rt, "agent.queue_send_now", json!({"agent": "w", "id": id}));
     assert_eq!(sent["status"], "delivered");
     assert_eq!(status_of(&messages(&rt, "w"), id), "delivered");
-    assert_eq!(code(&rt, "agent.queue_send_now", json!({"agent": "w", "id": id})), "conflict");
+    assert_eq!(
+        code(&rt, "agent.queue_send_now", json!({"agent": "w", "id": id})),
+        "conflict"
+    );
     std::fs::write(&go, "").unwrap();
-    until("the message arrives", || screen(&rt, "w").contains("GOT:now please"));
+    until("the message arrives", || {
+        screen(&rt, "w").contains("GOT:now please")
+    });
     thread::sleep(Duration::from_millis(600));
     assert_eq!(screen(&rt, "w").matches("GOT:now please").count(), 1);
 }
@@ -178,11 +227,21 @@ fn an_agent_that_asks_keeps_the_messages_and_nothing_is_typed_into_the_question(
     let id = queue(&rt, "ask", "sneak");
     let list = messages(&rt, "ask");
     assert_eq!(list["agent_state"], "asks");
-    assert_eq!(code(&rt, "agent.queue_send_now", json!({"agent": "ask", "id": id})), "blocked");
+    assert_eq!(
+        code(
+            &rt,
+            "agent.queue_send_now",
+            json!({"agent": "ask", "id": id})
+        ),
+        "blocked"
+    );
     thread::sleep(Duration::from_millis(700));
     let list = messages(&rt, "ask");
     assert_eq!(status_of(&list, id), "queued", "the message stays");
-    assert!(!screen(&rt, "ask").contains("GOT:"), "nothing typed into the question");
+    assert!(
+        !screen(&rt, "ask").contains("GOT:"),
+        "nothing typed into the question"
+    );
 }
 
 #[test]
@@ -206,10 +265,18 @@ fn an_agent_that_fails_keeps_the_text_of_what_was_not_sent_and_it_can_be_dismiss
     assert_eq!(list["agent_state"], "ended");
     assert_eq!(text_of(&list, id).as_deref(), Some("never typed"));
     assert_eq!(
-        code(&rt, "agent.queue_send_now", json!({"agent": "later", "id": id})),
+        code(
+            &rt,
+            "agent.queue_send_now",
+            json!({"agent": "later", "id": id})
+        ),
         "conflict"
     );
-    ok(&rt, "agent.queue_remove", json!({"agent": "later", "id": id}));
+    ok(
+        &rt,
+        "agent.queue_remove",
+        json!({"agent": "later", "id": id}),
+    );
     assert_eq!(status_of(&messages(&rt, "later"), id), "removed");
 }
 
@@ -219,8 +286,13 @@ fn a_second_agent_cannot_read_or_change_another_ones_messages() {
     let go = common::unique_dir("qm4").join("go");
     busy_until(&rt, "s", &go);
     let (mine, other) = (grant(&rt), grant(&rt));
-    let own = as_caller(&rt, &mine, "agent.queue_reply", json!({"agent": "s", "text": "secret plan"}))
-        .unwrap()["id"]
+    let own = as_caller(
+        &rt,
+        &mine,
+        "agent.queue_reply",
+        json!({"agent": "s", "text": "secret plan"}),
+    )
+    .unwrap()["id"]
         .as_u64()
         .unwrap();
     let person = queue(&rt, "s", "the person's note");
@@ -234,7 +306,10 @@ fn a_second_agent_cannot_read_or_change_another_ones_messages() {
     assert!(!list.to_string().contains("secret plan"));
     assert!(!list.to_string().contains("person's note"));
     for (m, p) in [
-        ("agent.queue_edit", json!({"agent": "s", "id": own, "text": "x"})),
+        (
+            "agent.queue_edit",
+            json!({"agent": "s", "id": own, "text": "x"}),
+        ),
         ("agent.queue_remove", json!({"agent": "s", "id": own})),
         ("agent.queue_send_now", json!({"agent": "s", "id": own})),
     ] {
@@ -242,10 +317,157 @@ fn a_second_agent_cannot_read_or_change_another_ones_messages() {
         assert_eq!(e.code, "denied", "{m}");
     }
     // Nor can the sender change the person's.
-    let e = as_caller(&rt, &mine, "agent.queue_remove", json!({"agent": "s", "id": person})).unwrap_err();
+    let e = as_caller(
+        &rt,
+        &mine,
+        "agent.queue_remove",
+        json!({"agent": "s", "id": person}),
+    )
+    .unwrap_err();
     assert_eq!(e.code, "denied");
     // The person sees both.
     let list = messages(&rt, "s");
     assert_eq!(text_of(&list, own).as_deref(), Some("secret plan"));
     assert_eq!(text_of(&list, person).as_deref(), Some("the person's note"));
+}
+
+#[test]
+fn a_refused_send_now_gives_the_message_back_to_the_queue() {
+    let rt = Runtime::new();
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "r", "kind": "claude", "argv": ["sh", "-c",
+            "printf '%s' \"$1\"; read a; echo GOT:$a; sleep 60", "fixture", common::CLAUDE_BASH_APPROVAL]}),
+    );
+    until("the question", || {
+        ok(&rt, "agent.get", json!({"agent": "r"}))["state"] == "blocked"
+    });
+    let id = queue(&rt, "r", "still there");
+    for _ in 0..3 {
+        assert_eq!(
+            code(&rt, "agent.queue_send_now", json!({"agent": "r", "id": id})),
+            "blocked"
+        );
+        assert_eq!(status_of(&messages(&rt, "r"), id), "queued");
+    }
+}
+
+#[test]
+fn a_new_agent_with_the_name_of_an_old_one_is_not_mistaken_for_it() {
+    let rt = Runtime::new();
+    let go = common::unique_dir("qm6").join("go");
+    busy_until(&rt, "same", &go);
+    let id = queue(&rt, "same", "for the old one");
+    let old = messages(&rt, "same")["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&rt, "agent.close", json!({"agent": "same"}));
+    let go2 = common::unique_dir("qm6b").join("go");
+    busy_until(&rt, "same", &go2);
+    let again = queue(&rt, "same", "for the new one");
+    let fresh = messages(&rt, "same");
+    assert_ne!(fresh["session"].as_str().unwrap(), old);
+    assert!(again == id || again != id, "ids may start again");
+    for (m, p) in [
+        (
+            "agent.queue_edit",
+            json!({"agent": "same", "id": id, "text": "x", "session": old}),
+        ),
+        (
+            "agent.queue_remove",
+            json!({"agent": "same", "id": id, "session": old}),
+        ),
+        (
+            "agent.queue_send_now",
+            json!({"agent": "same", "id": id, "session": old}),
+        ),
+        (
+            "agent.queue_messages",
+            json!({"agent": "same", "session": old}),
+        ),
+    ] {
+        assert_eq!(code(&rt, m, p), "agent_replaced", "{m}");
+    }
+    assert_eq!(text_of(&fresh, again).as_deref(), Some("for the new one"));
+}
+
+#[test]
+fn the_shared_opt_in_grant_and_an_approved_call_are_not_the_person() {
+    let rt = Runtime::new();
+    let go = common::unique_dir("qm7").join("go");
+    busy_until(&rt, "o", &go);
+    let person = queue(&rt, "o", "the person's note");
+    let mut shared = Caller::full();
+    shared.token = Some(format!("{}:1", seyal_core::profiles::OPT_IN_TOKEN));
+    let mut approved = Caller::full();
+    approved.approved_for = Some("someone-else".into());
+    for c in [&shared, &approved] {
+        let list = as_caller(&rt, c, "agent.queue_messages", json!({"agent": "o"})).unwrap();
+        assert!(
+            !list.to_string().contains("person's note"),
+            "no text: {list}"
+        );
+        let e = as_caller(
+            &rt,
+            c,
+            "agent.queue_remove",
+            json!({"agent": "o", "id": person}),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "denied");
+    }
+    // Two clients of the shared grant do not own what the other queued.
+    let mine = as_caller(
+        &rt,
+        &shared,
+        "agent.queue_reply",
+        json!({"agent": "o", "text": "one client"}),
+    )
+    .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let list = as_caller(&rt, &shared, "agent.queue_messages", json!({"agent": "o"})).unwrap();
+    assert_eq!(text_of(&list, mine), None);
+    assert_eq!(
+        as_caller(
+            &rt,
+            &shared,
+            "agent.queue_edit",
+            json!({"agent": "o", "id": mine, "text": "x"})
+        )
+        .unwrap_err()
+        .code,
+        "denied"
+    );
+}
+
+#[test]
+fn every_change_of_the_waiting_messages_is_an_event_without_their_text() {
+    let rt = Runtime::new();
+    let go = common::unique_dir("qm8").join("go");
+    busy_until(&rt, "ev", &go);
+    let id = queue(&rt, "ev", "private words");
+    ok(
+        &rt,
+        "agent.queue_edit",
+        json!({"agent": "ev", "id": id, "text": "more private words"}),
+    );
+    ok(&rt, "agent.queue_remove", json!({"agent": "ev", "id": id}));
+    ok(
+        &rt,
+        "agent.queue_remove",
+        json!({"agent": "ev", "id": id, "undo": true}),
+    );
+    let events = ok(&rt, "events.poll", json!({"after": 0}));
+    let changed: Vec<&Value> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "agent.queue_changed")
+        .collect();
+    assert_eq!(changed.len(), 4, "queued, edited, removed, taken back");
+    assert!(changed.iter().all(|e| e["data"]["agent"] == "ev"));
+    assert!(!events.to_string().contains("private words"));
 }

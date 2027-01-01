@@ -332,6 +332,8 @@ pub(super) enum Kind {
     /// Sends review comments to a running agent (`review_flow.rs`).
     /// The sentence that saves a port forward (`cx/forward_form.rs`).
     Forward(Box<super::cx::forward_form::Sheet>),
+    /// Edits a message waiting for an agent (`app/waiting.rs`).
+    Waiting(Box<super::waiting::Edit>),
 }
 
 #[derive(Clone, Debug, PartialEq)]

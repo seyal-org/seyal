@@ -43,6 +43,15 @@ mod command_results_sync;
 #[cfg(test)]
 #[path = "app/command_results_tests.rs"]
 mod command_results_tests;
+#[path = "app/waiting.rs"]
+mod waiting;
+#[path = "app/waiting_a11y.rs"]
+mod waiting_a11y;
+#[path = "app/waiting_draw.rs"]
+mod waiting_draw;
+#[cfg(test)]
+#[path = "app/waiting_tests.rs"]
+mod waiting_tests;
 #[path = "app/compose.rs"]
 mod compose;
 #[path = "app/give_agent.rs"]
@@ -506,6 +515,8 @@ enum UserEvent {
     PaletteReady,
     /// The finished-commands list of a pane arrived on its worker.
     CommandsReady,
+    /// The waiting messages of an agent arrived on their worker.
+    WaitingReady,
     /// The settings window's page data (shortcuts, agent programs) arrived on its worker.
     SettingsReady,
     /// Open the folder chooser for this form field.
@@ -630,6 +641,8 @@ struct App {
     paste_summary: Option<paste_card::Summary>,
     /// Buttons, chosen command and dropdown of finished commands (`command_results`).
     commands: command_results::State,
+    /// Messages waiting for agents (`waiting`).
+    waiting: waiting::State,
     paste_focus: request_layout::Target,
     event_seq: u64,
     selecting: Option<String>,

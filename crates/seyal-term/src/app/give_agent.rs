@@ -189,8 +189,9 @@ fn agent_choices(agents: &Value, give: &Give) -> Vec<Choice> {
         choice.disabled = refused.is_some();
         out.push(choice);
     }
-    // Free agents first, then working ones; a stable sort keeps Core's order within each.
-    out.sort_by_key(|c| c.disabled);
+    // Working agents first, then those that wait on a question, then the free ones; a stable
+    // sort keeps Core's order within each. Agents that cannot take it go last.
+    out.sort_by_key(|c| (c.disabled, rank(c)));
     // One row for each installed kind, so the row says which agent will start.
     match (&give.repo, give.new_kinds.is_empty()) {
         (Some(_), false) => {
@@ -219,6 +220,42 @@ fn agent_choices(agents: &Value, give: &Give) -> Vec<Choice> {
         }
     }
     out
+}
+
+/// Working agents come first in the list, then waiting ones, then the rest.
+fn rank(choice: &Choice) -> u8 {
+    let timing = serde_json::from_str::<Value>(&choice.value)
+        .ok()
+        .and_then(|v| v["t"].as_str().and_then(Timing::parse));
+    match timing {
+        Some(Timing::Working) => 0,
+        Some(Timing::Asking) => 1,
+        _ => 2,
+    }
+}
+
+/// The row the card starts on: the agent the lines come from when it can take them (they are
+/// its request or its words), otherwise the free one, otherwise the first that can take them.
+fn first_pick(choices: &[Choice], from: Option<&str>) -> usize {
+    let usable = |c: &Choice| !c.disabled;
+    let named = |c: &Choice| {
+        from.is_some_and(|name| {
+            serde_json::from_str::<Value>(&c.value)
+                .ok()
+                .is_some_and(|v| v["agent"] == name)
+        })
+    };
+    let free = |c: &Choice| {
+        serde_json::from_str::<Value>(&c.value)
+            .ok()
+            .is_some_and(|v| v["t"] == "now" && v["agent"].is_string())
+    };
+    choices
+        .iter()
+        .position(|c| usable(c) && named(c))
+        .or_else(|| choices.iter().position(|c| usable(c) && free(c)))
+        .or_else(|| choices.iter().position(usable))
+        .unwrap_or(0)
 }
 
 /// The picked agent's timing and name.
@@ -392,8 +429,8 @@ impl App {
                 rows: 5,
             },
         );
+        // Only read: nothing to fill in, so no "(optional)" beside it.
         lines.read_only = true;
-        lines.optional = true;
         let mut fields = vec![lines];
         if let Some(all) = &give.whole {
             let mut toggle = Field::new(
@@ -408,7 +445,11 @@ impl App {
         say.optional = true;
         say.placeholder = Some("Say what to do with it".into());
         fields.push(say);
-        let first = choices.iter().position(|c| !c.disabled).unwrap_or(0);
+        let from = self
+            .panels
+            .pane_metadata(&self.focused)
+            .and_then(|p| p.agent.as_ref().map(|a| a.name.clone()));
+        let first = first_pick(&choices, from.as_deref());
         let mut agent = Field::new("agent", "Give it to", Control::Pick(choices));
         agent.index = first;
         fields.push(agent);

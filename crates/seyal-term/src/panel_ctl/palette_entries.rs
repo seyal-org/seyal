@@ -45,6 +45,14 @@ impl App {
             "Agents",
             serde_json::Value::Null,
         ));
+        if self.waiting_agent(&self.focused).is_some() {
+            out.push(palette_rows::local_row(
+                "Waiting Messages\u{2026}",
+                "Show the messages waiting for this agent: edit, send now or remove them.",
+                "Agents",
+                serde_json::Value::Null,
+            ));
+        }
         out.push(palette_rows::settings_row());
         out.push(palette_rows::shortcuts_row());
         out.push(palette_rows::local_row(

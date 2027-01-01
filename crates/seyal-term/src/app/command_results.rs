@@ -109,7 +109,8 @@ pub(super) struct State {
 }
 
 /// What moves a session's finished commands: finished count, history, columns, rows.
-pub(super) type CacheKey = (u64, u64, u16, u16, u64);
+/// The last is whether the shell is at its prompt line (no command is running).
+pub(super) type CacheKey = (u64, u64, u16, u16, u64, bool);
 
 /// A command the window is showing buttons for.
 pub(super) struct Target {
@@ -135,6 +136,7 @@ pub(super) fn cache_key(screen: &Screen) -> CacheKey {
         screen.cols,
         screen.rows.len() as u16,
         marks_key(screen),
+        screen.input_start.is_some(),
     )
 }
 
@@ -233,7 +235,17 @@ impl App {
                 .session
                 .clone();
             let id = menu.id;
-            return self.command_target_of(&session, id);
+            let target = self.command_target_of(&session, id);
+            // Nowhere to draw the dropdown's buttons now: it closes, and takes no key or click.
+            if target
+                .as_ref()
+                .is_none_or(|t| super::command_results_draw::lay_out(self, t).is_none())
+            {
+                self.commands.menu = None;
+                self.force_dirty = true;
+                return None;
+            }
+            return target;
         }
         if let Some(target) = self.command_under_pointer() {
             return Some(target);

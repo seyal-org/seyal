@@ -1,0 +1,457 @@
+//! Window tests for the messages waiting for an agent (D13): with a real Core and real agents
+//! (two messages, edit, remove and undo, Send Now, an agent that fails, asks or ended, a pane
+//! without room, a window that restarts) and with injected data (placement over recorded
+//! prompts and small screens).
+
+use super::ui_tests::{serve_for_window_tests, window_on};
+use super::waiting::{Button, Why};
+use super::waiting_draw::{Content, Extra};
+use super::*;
+use seyal_core::runtime::Runtime;
+
+fn settle(app: &mut App) {
+    let geometry = app.geometry();
+    app.settle_waiting(&geometry);
+}
+
+fn frame(app: &mut App) {
+    app.force_dirty = true;
+    app.sync();
+}
+
+/// A claude-kind agent in its own tab that is busy (or asks, or failed) as `state` says.
+fn start(app: &mut App, name: &str, script: &str, state: &str) -> String {
+    app.rt
+        .call(
+            "agent.start",
+            json!({"name": name, "kind": "claude", "placement": "tab", "argv": ["/bin/sh", "-c", script]}),
+        )
+        .unwrap();
+    app.rt
+        .call("agent.report", json!({"agent": name, "state": state}))
+        .unwrap();
+    app.call("agent.focus", json!({"agent": name}));
+    app.refresh_layout();
+    app.refresh_panels();
+    app.refresh_agent_status();
+    frame(app);
+    app.waiting_pane_of(name)
+        .expect("the agent's pane is shown")
+}
+
+const BUSY: &str = "printf 'thinking (esc to interrupt)\\n'; sleep 60";
+/// Fills the screen to its last line, so no free rows are left.
+const FULL: &str = "seq 1 200; sleep 60";
+
+/// Queues through Core, as a CLI or an agent would, and tells the window the way Core's
+/// `agent.queue_changed` event does.
+fn queue(app: &mut App, name: &str, text: &str) -> u64 {
+    app.waiting_events(&json!([{"kind": "agent.queue_changed", "data": {"agent": name}}]));
+    app.rt
+        .call("agent.queue_reply", json!({"agent": name, "text": text}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap()
+}
+
+fn core_list(app: &App, name: &str) -> Value {
+    app.rt
+        .call("agent.queue_messages", json!({"agent": name}))
+        .unwrap()
+}
+
+fn texts(app: &App, pane: &str) -> Vec<String> {
+    app.waiting_queue(pane)
+        .map(|(_, q)| q.items.iter().map(|m| m.text.clone()).collect())
+        .unwrap_or_default()
+}
+
+fn wait_until(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
+    let end = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < end {
+        settle(app);
+        frame(app);
+        if done(app) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!(
+        "never saw {what}: lists {:?} known {:?} asking {:?} stale {:?} views {:?}",
+        app.waiting.lists,
+        app.waiting.known,
+        app.waiting.asking,
+        app.waiting.stale,
+        app.views.iter().map(|v| v.pane.clone()).collect::<Vec<_>>()
+    );
+}
+
+fn window() -> (App, std::path::PathBuf) {
+    let sock = serve_for_window_tests(Runtime::new());
+    (window_on(&sock), sock)
+}
+
+#[test]
+fn two_messages_are_a_strip_that_covers_no_text_and_no_typing() {
+    let (mut app, _) = window();
+    let pane = start(&mut app, "strip", BUSY, "working");
+    queue(&mut app, "strip", "Fix this, and keep the 409 for refunded");
+    queue(&mut app, "strip", "Then run all tests once more");
+    wait_until(&mut app, "both messages", |a| texts(a, &pane).len() == 2);
+    let place = app.waiting.placed.get(&pane).cloned().expect("placed");
+    let rect = place
+        .strip
+        .expect("a busy agent with a blank screen has room");
+    let (screen, _) = app
+        .rt
+        .screen(&app.views.iter().find(|v| v.pane == pane).unwrap().session)
+        .unwrap();
+    let view = app.views.iter().find(|v| v.pane == pane).unwrap().clone();
+    let geo = app.geometry().view(&view);
+    let ch = app.cell.1 / app.scale;
+    let first = ((rect[1] - geo.content[1]) / ch).floor().max(0.0) as usize;
+    let last = (((rect[1] + rect[3] - geo.content[1]) / ch).ceil() as usize).min(screen.rows.len());
+    for row in first..last {
+        assert!(
+            screen.rows[row].iter().all(|c| c.text.trim().is_empty()),
+            "text under the strip at row {row}"
+        );
+        assert_ne!(
+            screen.cursor.map(|c| usize::from(c.y)),
+            Some(row),
+            "the typing line"
+        );
+    }
+    assert_eq!(app.waiting.placed[&pane].count, 2);
+    // Drawing makes no call of its own to Core.
+    super::waiting::OWN_CALLS.with(|n| n.set(0));
+    for _ in 0..5 {
+        frame(&mut app);
+    }
+    assert_eq!(super::waiting::OWN_CALLS.with(std::cell::Cell::get), 0);
+}
+
+#[test]
+fn a_window_that_restarts_shows_the_same_messages_again() {
+    let (mut app, sock) = window();
+    let pane = start(&mut app, "again", BUSY, "working");
+    queue(&mut app, "again", "first");
+    queue(&mut app, "again", "second");
+    drop(app);
+    let mut app = window_on(&sock);
+    app.call("agent.focus", json!({"agent": "again"}));
+    app.refresh_layout();
+    app.refresh_panels();
+    app.refresh_agent_status();
+    let pane2 = app.waiting_pane_of("again").expect("pane");
+    let _ = pane;
+    wait_until(&mut app, "the messages", |a| texts(a, &pane2).len() == 2);
+    assert_eq!(texts(&app, &pane2), ["first", "second"]);
+}
+
+#[test]
+fn edit_saves_on_return_and_a_message_sent_meanwhile_refuses_the_edit() {
+    let (mut app, _) = window();
+    let pane = start(&mut app, "edit", BUSY, "working");
+    let one = queue(&mut app, "edit", "old words");
+    let two = queue(&mut app, "edit", "other");
+    wait_until(&mut app, "both", |a| texts(a, &pane).len() == 2);
+    app.waiting_act(&pane, 0, Button::Edit);
+    assert_eq!(app.overlay, Overlay::Palette);
+    let mut form = app.form.clone().expect("the shared text field is open");
+    assert_eq!(form.fields[0].text, "old words");
+    // Esc leaves it as it was.
+    app.form = None;
+    app.set_overlay(Overlay::None);
+    assert_eq!(core_list(&app, "edit")["items"][0]["text"], "old words");
+    // Return saves.
+    app.waiting_act(&pane, 0, Button::Edit);
+    form = app.form.clone().unwrap();
+    form.fields[0].text = "new words".into();
+    app.waiting_edit_run(form);
+    assert!(app.form.is_none());
+    assert_eq!(core_list(&app, "edit")["items"][0]["text"], "new words");
+    // Sent (here: taken away) while it was being edited: the edit is refused and says so.
+    app.waiting_act(&pane, 1, Button::Edit);
+    let mut form = app.form.clone().unwrap();
+    app.rt
+        .call("agent.queue_remove", json!({"agent": "edit", "id": two}))
+        .unwrap();
+    form.fields[0].text = "too late".into();
+    app.form = Some(form.clone());
+    app.waiting_edit_run(form);
+    let error = app.form.as_ref().unwrap().fields[0].error.clone().unwrap();
+    assert!(error.contains("nothing was changed"), "{error}");
+    assert_eq!(core_list(&app, "edit")["items"][1]["text"], "other");
+    let _ = one;
+}
+
+#[test]
+fn remove_shows_a_notice_with_undo_and_undo_puts_it_back() {
+    let (mut app, _) = window();
+    let pane = start(&mut app, "rm", BUSY, "working");
+    queue(&mut app, "rm", "keep me");
+    queue(&mut app, "rm", "remove me");
+    wait_until(&mut app, "both", |a| texts(a, &pane).len() == 2);
+    app.waiting_act(&pane, 1, Button::Remove);
+    assert_eq!(texts(&app, &pane), ["keep me"]);
+    assert!(app.waiting.undo.is_some());
+    assert!(matches!(
+        super::waiting_draw::content(&app, &pane).unwrap().extra,
+        Some(Extra::Undo)
+    ));
+    assert_eq!(core_list(&app, "rm")["items"][1]["status"], "removed");
+    app.waiting_undo();
+    wait_until(&mut app, "both again", |a| texts(a, &pane).len() == 2);
+    assert_eq!(texts(&app, &pane), ["keep me", "remove me"]);
+    assert!(app.waiting.undo.is_none());
+}
+
+#[test]
+fn an_agent_that_asks_keeps_the_messages_says_why_and_nothing_is_typed_into_it() {
+    let (mut app, _) = window();
+    let pane = start(&mut app, "asks", BUSY, "blocked");
+    queue(&mut app, "asks", "sneak in");
+    wait_until(&mut app, "the message", |a| texts(a, &pane).len() == 1);
+    let (_, queue) = app.waiting_queue(&pane).unwrap();
+    assert_eq!(queue.why, Why::Asks);
+    assert!(Why::Asks.title().contains("asks you a question"));
+    assert!(
+        Why::Asks.refuses().is_some(),
+        "Send Now is dimmed with a reason"
+    );
+    // Send Now is refused by Core, and the window shows the refusal.
+    app.waiting_act(&pane, 0, Button::SendNow);
+    let (_, note) = app.waiting.note.clone().expect("the refusal is shown");
+    assert!(!note.is_empty());
+    assert_eq!(texts(&app, &pane), ["sneak in"]);
+    assert_eq!(core_list(&app, "asks")["items"][0]["status"], "queued");
+    let read = app
+        .rt
+        .call("agent.read", json!({"agent": "asks", "redact": false}))
+        .unwrap();
+    assert!(!read["text"].as_str().unwrap_or("").contains("sneak in"));
+}
+
+#[test]
+fn an_agent_that_failed_keeps_its_messages_and_says_so() {
+    let (mut app, _) = window();
+    let pane = start(&mut app, "fails", BUSY, "working");
+    queue(&mut app, "fails", "after the failure");
+    app.rt
+        .call("agent.report", json!({"agent": "fails", "state": "failed"}))
+        .unwrap();
+    app.waiting.stale.insert("fails".into());
+    wait_until(&mut app, "the failed state", |a| {
+        a.waiting_queue(&pane)
+            .is_some_and(|(_, q)| q.why == Why::Failed)
+    });
+    assert_eq!(texts(&app, &pane), ["after the failure"]);
+    assert!(Why::Failed.title().contains("failed"));
+    assert!(Why::Failed.refuses().is_some());
+}
+
+#[test]
+fn a_pane_without_room_shows_a_count_that_opens_the_same_list() {
+    let (mut app, _) = window();
+    let pane = start(&mut app, "full", FULL, "working");
+    queue(&mut app, "full", "one");
+    queue(&mut app, "full", "two");
+    queue(&mut app, "full", "three");
+    // The screen is full of text to its last line: no free rows.
+    wait_until(&mut app, "text at the bottom", |a| {
+        let session = a
+            .views
+            .iter()
+            .find(|v| v.pane == pane)
+            .unwrap()
+            .session
+            .clone();
+        a.rt.screen(&session).is_some_and(|(s, _)| {
+            s.rows
+                .get(s.rows.len().saturating_sub(2))
+                .is_some_and(|r| r.iter().any(|c| !c.text.trim().is_empty()))
+                && texts(a, &pane).len() == 3
+        })
+    });
+    let place = app.waiting.placed.get(&pane).cloned().unwrap();
+    assert!(place.strip.is_none(), "no strip over text");
+    // The count opens the list, whose buttons act.
+    let centre = |r: Rect| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    let at = centre(place.chip);
+    app.pointer = (f64::from(at[0] * app.scale), f64::from(at[1] * app.scale));
+    assert!(app.waiting_press());
+    assert!(app.waiting.popover.is_some());
+    frame(&mut app);
+    // Keys: Down, Right to Send Now, Left back to Edit, Backspace removes.
+    assert!(app.waiting_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    assert_eq!(app.waiting.popover.as_ref().unwrap().row, 1);
+    assert!(app.waiting_key(&WinitKey::Named(NamedKey::Backspace)));
+    assert_eq!(texts(&app, &pane), ["one", "three"]);
+    assert!(app.waiting.undo.is_some());
+    assert!(app.waiting_key(&WinitKey::Named(NamedKey::Escape)));
+    assert!(app.waiting.popover.is_none());
+}
+
+#[test]
+fn the_palette_command_opens_the_list_of_the_focused_agent_and_the_tree_has_real_buttons() {
+    use accesskit::{Action, NodeId, Role};
+    let (mut app, _) = window();
+    let pane = start(&mut app, "tree", BUSY, "working");
+    queue(&mut app, "tree", "alpha");
+    queue(&mut app, "tree", "beta");
+    wait_until(&mut app, "both", |a| texts(a, &pane).len() == 2);
+    assert!(
+        app.palette_extras()
+            .iter()
+            .any(|r| r["name"] == "Waiting Messages\u{2026}")
+    );
+    app.start_palette_action(
+        "Waiting Messages\u{2026}".into(),
+        &json!({"name": "Waiting Messages\u{2026}"}),
+        false,
+    );
+    assert!(app.waiting.popover.is_some());
+    app.waiting.popover = None;
+    frame(&mut app);
+    let geometry = app.geometry();
+    let update = app.accessible_tree(&mut Default::default(), &[], &geometry);
+    let base = super::waiting_a11y::A11Y_WAITING;
+    let node = |id: u64| {
+        update
+            .nodes
+            .iter()
+            .find(|(n, _)| *n == NodeId(id))
+            .map(|(_, n)| n.clone())
+    };
+    for offset in [1, 8, 9, 10, 11, 12, 13] {
+        let node = node(base + offset).unwrap_or_else(|| panic!("node {offset}"));
+        assert_eq!(node.role(), Role::Button);
+        assert!(node.supports_action(Action::Click));
+    }
+    assert!(
+        node(base + 8)
+            .unwrap()
+            .label()
+            .unwrap()
+            .starts_with("Edit message 1: alpha")
+    );
+    // Remove message 2 through its node.
+    assert!(app.waiting_a11y_click(NodeId(base + 13)));
+    assert_eq!(texts(&app, &pane), ["alpha"]);
+    frame(&mut app);
+    let update = app.accessible_tree(&mut Default::default(), &[], &geometry);
+    assert!(
+        update.nodes.iter().any(|(n, _)| *n == NodeId(base + 2)),
+        "Undo"
+    );
+}
+
+fn content_of(n: usize) -> Content {
+    Content {
+        agent: "a".into(),
+        why: Why::Working,
+        items: (0..n)
+            .map(|i| super::waiting::Msg {
+                id: i as u64,
+                text: format!("m{i}"),
+            })
+            .collect(),
+        extra: None,
+    }
+}
+
+fn blank_screen(cols: u16, rows: usize) -> Screen {
+    Screen {
+        cols,
+        rows: vec![vec![seyal_protocol::screen::Cell::default(); usize::from(cols)]; rows],
+        ..Screen::default()
+    }
+}
+
+#[test]
+fn a_50_by_10_pane_a_full_screen_agent_and_text_at_the_bottom_get_no_strip() {
+    let content = content_of(2);
+    let ch = 16.0;
+    let free = blank_screen(80, 24);
+    assert!(super::waiting_draw::strip_rows(&free, &content, ch, 600.0).is_some());
+    assert!(super::waiting_draw::strip_rows(&blank_screen(50, 10), &content, ch, 400.0).is_none());
+    let mut full_screen = blank_screen(80, 24);
+    full_screen.alt_screen = true;
+    assert!(super::waiting_draw::strip_rows(&full_screen, &content, ch, 600.0).is_none());
+    let mut text_below = blank_screen(80, 24);
+    text_below.rows[23][3].text = "x".into();
+    assert!(super::waiting_draw::strip_rows(&text_below, &content, ch, 600.0).is_none());
+    let mut typing = blank_screen(80, 24);
+    typing.cursor = Some(seyal_protocol::screen::Cursor { x: 2, y: 22 });
+    assert!(super::waiting_draw::strip_rows(&typing, &content, ch, 600.0).is_none());
+    assert!(
+        super::waiting_draw::strip_rows(&free, &content, ch, 200.0).is_none(),
+        "too narrow"
+    );
+}
+
+#[test]
+fn no_recorded_prompt_has_its_typing_line_or_text_under_a_strip() {
+    let rt = Runtime::new();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/prompts");
+    let (mut with_room, mut without) = (0, 0);
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "vt") {
+            continue;
+        }
+        for (cols, rows) in [(60u16, 24u16), (80, 24), (140, 40), (50, 10)] {
+            let argv = [
+                "/bin/sh".to_owned(),
+                "-c".into(),
+                format!("cat '{}'; sleep 20", path.display()),
+            ];
+            let s = rt
+                .call(
+                    "session.create",
+                    json!({"argv":argv,"cols":cols,"rows":rows}),
+                )
+                .unwrap();
+            let id = s["session"].as_str().unwrap().to_owned();
+            let session = rt.session(&id).unwrap();
+            let end = Instant::now() + Duration::from_secs(10);
+            let screen = loop {
+                let screen = session.snapshot().screen;
+                let text: String = screen
+                    .rows
+                    .iter()
+                    .flatten()
+                    .map(|c| c.text.as_str())
+                    .collect();
+                if text.contains("exit") || Instant::now() > end {
+                    break screen;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            for n in [1, 2, 5] {
+                let content = content_of(n);
+                match super::waiting_draw::strip_rows(&screen, &content, 16.0, 600.0) {
+                    Some(needed) => {
+                        with_room += 1;
+                        let total = screen.rows.len();
+                        for row in total - needed..total {
+                            assert!(
+                                screen.rows[row].iter().all(|c| c.text.trim().is_empty()),
+                                "{path:?} {cols}x{rows}: text under the strip at {row}"
+                            );
+                            assert_ne!(screen.cursor.map(|c| usize::from(c.y)), Some(row));
+                            assert_ne!(screen.input_start.map(|c| usize::from(c.y)), Some(row));
+                        }
+                    }
+                    None => without += 1,
+                }
+            }
+            let _ = rt.call("session.close", json!({"session": id}));
+        }
+    }
+    // Every recording ends with the prompt on the bottom line, where the person types: a strip
+    // never fits there (the count in the header opens the list instead).
+    assert_eq!(with_room, 0);
+    assert!(without > 0);
+}

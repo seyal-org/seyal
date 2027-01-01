@@ -138,6 +138,13 @@ impl App {
                 rows: shown.rows.clone(),
             });
         }
+        if let Some(shown) = &self.waiting.a11y {
+            panel_nodes.push(panels::AccessiblePanel {
+                id: super::waiting_a11y::A11Y_WAITING,
+                label: shown.label.clone(),
+                rows: shown.rows.clone(),
+            });
+        }
         if self.overlay == Overlay::Bell {
             panel_nodes.push(self.accessible_inbox());
         }

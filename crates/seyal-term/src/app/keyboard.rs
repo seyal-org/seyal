@@ -637,7 +637,7 @@ impl App {
         {
             return self.sync();
         }
-        if self.command_menu_key(&key) {
+        if self.command_menu_key(&key) || self.waiting_key(&key) {
             return;
         }
         // A comment being written has its keys before any window or pane command.

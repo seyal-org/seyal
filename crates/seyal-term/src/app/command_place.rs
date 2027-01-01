@@ -50,6 +50,24 @@ pub(super) fn place(screen: &Screen, rows: &[i64], cells: usize) -> Option<(usiz
     })
 }
 
+/// Whether the whole rows `rows` (in the view) show nothing: every cell blank, no picture over
+/// one, and neither the cursor nor the line being typed in among them. A full-screen program
+/// repaints what it likes, so it never has a free band.
+pub(super) fn band_free(screen: &Screen, rows: std::ops::Range<usize>) -> bool {
+    if screen.alt_screen || screen.mouse || rows.is_empty() || rows.end > screen.rows.len() {
+        return false;
+    }
+    let typing = [screen.cursor, screen.input_start]
+        .into_iter()
+        .flatten()
+        .map(|c| usize::from(c.y));
+    if typing.into_iter().any(|row| rows.contains(&row)) {
+        return false;
+    }
+    rows.into_iter()
+        .all(|row| (0..usize::from(screen.cols)).all(|col| blank(screen, row, col)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +167,22 @@ mod tests {
         });
         assert_eq!(place(&s, &[0], 10), None);
         assert_eq!(place(&s, &[0, 1], 10), Some((1, 20)));
+    }
+
+    #[test]
+    fn a_band_is_free_only_when_every_cell_of_it_is_blank_and_nobody_types_in_it() {
+        let mut s = screen(&["$ x", "text", "", "", ""], 20);
+        assert!(band_free(&s, 2..5));
+        assert!(!band_free(&s, 1..5));
+        assert!(!band_free(&s, 3..6), "past the last row");
+        s.cursor = Some(seyal_protocol::screen::Cursor { x: 0, y: 3 });
+        assert!(!band_free(&s, 2..5), "the cursor's line");
+        s.cursor = None;
+        s.input_start = Some(seyal_protocol::screen::Cursor { x: 2, y: 4 });
+        assert!(!band_free(&s, 2..5), "the line being typed in");
+        s.input_start = None;
+        s.alt_screen = true;
+        assert!(!band_free(&s, 2..5), "a full-screen program");
     }
 
     #[test]

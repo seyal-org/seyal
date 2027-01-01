@@ -277,13 +277,14 @@ impl Runtime {
             });
             // Only history makes room: a reply still waiting goes when it is typed or dropped.
             while team.queue.len() > QUEUE_CAP * 2
-                && let Some(i) = team.queue.iter().position(|q| q.status != "queued")
+                && let Some(i) = team.queue.iter().position(|q| !matches!(q.status, "queued" | "sending"))
             {
                 team.queue.remove(i);
             }
             Ok(id)
         })?;
         self.x_start_pump();
+        self.emit("agent.queue_changed", json!({"agent": name}));
         Ok(json!({"agent": name, "id": r, "status": "queued",
             "policy": "delivered only when the agent is observed idle, nobody holds it and no person is typing"}))
     }

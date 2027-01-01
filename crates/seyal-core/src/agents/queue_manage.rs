@@ -20,6 +20,7 @@ const LONGEST: usize = 4096;
 
 /// Who is asking: a person sees everything; a grant sees what it queued.
 struct Asker {
+    /// Nobody holds a grant: a call a person approved for a grant is the grant's, not theirs.
     person: bool,
     grant: Option<String>,
 }
@@ -28,13 +29,19 @@ impl Asker {
     fn now() -> Self {
         let caller = crate::access::current();
         Self {
-            person: !caller.is_grant(),
+            person: caller.grant().is_none(),
             grant: caller.grant().map(str::to_owned),
         }
     }
 
+    /// The shared opt-in grant is held by every MCP client at once, so it says nothing about who
+    /// queued a message: it gives no text and no right to change.
     fn owns(&self, q: &Queued) -> bool {
-        self.person || (self.grant.is_some() && q.grant == self.grant)
+        self.person
+            || self
+                .grant
+                .as_deref()
+                .is_some_and(|g| !crate::profiles::is_opt_in(g) && q.grant.as_deref() == Some(g))
     }
 }
 
@@ -47,8 +54,13 @@ fn why_waiting(view: &Value) -> &'static str {
         Some("idle") => "idle",
         Some("working") => "working",
         Some("blocked") => "asks",
+        Some("failed") => "failed",
         _ => "unknown",
     }
+}
+
+fn replaced(name: &str) -> crate::proto::ErrorBody {
+    err("agent_replaced", format!("agent {name} changed sessions"))
 }
 
 impl Runtime {
@@ -62,16 +74,30 @@ impl Runtime {
         })
     }
 
-    fn x_queue_messages(self: &Arc<Self>, p: &Value) -> CallResult {
+    /// The agent and its session now; a caller that names the `session` it read earlier gets
+    /// `agent_replaced` when the name has another occupant (message ids start again for each).
+    fn queue_target(&self, p: &Value) -> Result<(String, String), crate::proto::ErrorBody> {
         let name = req_str(p, "agent")?;
         let sid = self.x_session(name)?;
+        if p["session"].as_str().is_some_and(|s| s != sid) {
+            return Err(replaced(name));
+        }
+        Ok((name.to_owned(), sid))
+    }
+
+    fn queue_changed(&self, name: &str) {
+        self.emit("agent.queue_changed", json!({"agent": name}));
+    }
+
+    fn x_queue_messages(self: &Arc<Self>, p: &Value) -> CallResult {
+        let (name, sid) = self.queue_target(p)?;
         let who = Asker::now();
         // Why they wait: the agent's own state, read without holding the queue.
         let state = self
-            .x_state_with_evidence(name, Some(&sid))
+            .x_state_with_evidence(&name, Some(&sid))
             .map(|(view, _, _)| why_waiting(&view))
             .unwrap_or("unknown");
-        self.x_per(name, &sid, |per| {
+        self.x_per_of(&name, &sid, |per| {
             let items: Vec<Value> = per
                 .team()
                 .queue
@@ -91,42 +117,14 @@ impl Runtime {
                     row
                 })
                 .collect();
-            Ok(json!({"agent": name, "agent_state": state, "items": items,
-                "note": "waiting messages are kept in memory only and end with the service"}))
+            json!({"agent": name, "session": sid, "agent_state": state, "items": items,
+                "note": "waiting messages are kept in memory only and end with the service; \
+                    ids start again for a new agent of the same name, so read them with `session`"})
         })
-    }
-
-    /// The one waiting message `id` of `name`, for an asker who may change it.
-    fn queue_check(
-        &self,
-        name: &str,
-        sid: &str,
-        id: u64,
-        who: &Asker,
-        want: &[&str],
-    ) -> Result<(), crate::proto::ErrorBody> {
-        self.x_per(name, sid, |per| {
-            let q = per
-                .team()
-                .queue
-                .iter()
-                .find(|q| q.id == id)
-                .ok_or_else(|| err("not_found", "no such waiting message"))?;
-            if !who.owns(q) {
-                return Err(err("denied", "that message was queued by someone else"));
-            }
-            if !want.contains(&q.status) {
-                return Err(err(
-                    "conflict",
-                    format!("that message is {}, not waiting", q.status),
-                ));
-            }
-            Ok(())
-        })
+        .ok_or_else(|| replaced(&name))
     }
 
     fn x_queue_edit(self: &Arc<Self>, p: &Value) -> CallResult {
-        let name = req_str(p, "agent")?;
         let id = p["id"]
             .as_u64()
             .ok_or_else(|| err("invalid_params", "id is required"))?;
@@ -134,9 +132,13 @@ impl Runtime {
         if text.is_empty() {
             return Err(err("invalid_params", "empty text"));
         }
-        let (_, sid) = self.x_guard(name, p["holder"].as_str())?;
+        let (name, _) = self.queue_target(p)?;
+        let (_, sid) = self.x_guard(&name, p["holder"].as_str())?;
+        if p["session"].as_str().is_some_and(|s| s != sid) {
+            return Err(replaced(&name));
+        }
         let who = Asker::now();
-        self.x_per(name, &sid, |per| {
+        self.x_per_of(&name, &sid, |per| {
             let q = per
                 .team()
                 .queue
@@ -155,86 +157,100 @@ impl Runtime {
             q.text = text.clone();
             Ok(json!({"agent": name, "id": id, "status": "queued", "text": text}))
         })
+        .ok_or_else(|| replaced(&name))
+        .and_then(|r| r)
+        .inspect(|_| self.queue_changed(&name))
     }
 
     fn x_queue_remove(self: &Arc<Self>, p: &Value) -> CallResult {
-        let name = req_str(p, "agent")?;
         let id = p["id"]
             .as_u64()
             .ok_or_else(|| err("invalid_params", "id is required"))?;
         let undo = p["undo"].as_bool().unwrap_or(false);
-        let sid = self.x_session(name)?;
+        let (name, sid) = self.queue_target(p)?;
         let who = Asker::now();
-        if undo {
-            // Only a live agent takes a message back, and only while there is room.
-            let (view, _) = self.x_state(name)?;
-            if super::ended(&view) {
-                return Err(err("conflict", "agent has exited"));
-            }
-            self.queue_check(name, &sid, id, &who, &["removed"])?;
-            let status = self.x_per(name, &sid, |per| {
+        // Only a live agent takes a message back.
+        if undo && super::ended(&self.x_state(&name)?.0) {
+            return Err(err("conflict", "agent has exited"));
+        }
+        // Looked at and changed under one lock: the answer is what happened.
+        let done = self
+            .x_per_of(&name, &sid, |per| {
                 let team = per.team();
-                if team.waiting() >= super::workflow::QUEUE_CAP {
-                    return Err(err("limit", "too many waiting messages"));
-                }
-                if let Some(q) = team
+                let full = team.waiting() >= super::workflow::QUEUE_CAP;
+                let q = team
                     .queue
                     .iter_mut()
-                    .find(|q| q.id == id && q.status == "removed")
-                {
-                    q.status = "queued";
+                    .find(|q| q.id == id)
+                    .ok_or_else(|| err("not_found", "no such waiting message"))?;
+                if !who.owns(q) {
+                    return Err(err("denied", "that message was queued by someone else"));
                 }
-                Ok("queued")
-            })?;
+                let (from, to): (&[&str], &'static str) = if undo {
+                    (&["removed"], "queued")
+                } else {
+                    (&["queued", "dropped"], "removed")
+                };
+                if !from.contains(&q.status) {
+                    return Err(err(
+                        "conflict",
+                        format!("that message is {}, not waiting", q.status),
+                    ));
+                }
+                if undo && full {
+                    return Err(err("limit", "too many waiting messages"));
+                }
+                q.status = to;
+                Ok(to)
+            })
+            .ok_or_else(|| replaced(&name))??;
+        self.queue_changed(&name);
+        if undo {
             self.x_start_pump();
-            return Ok(json!({"agent": name, "id": id, "status": status}));
+            return Ok(json!({"agent": name, "id": id, "status": done}));
         }
-        self.queue_check(name, &sid, id, &who, &["queued", "dropped"])?;
-        self.x_per(name, &sid, |per| {
-            if let Some(q) = per
-                .team()
-                .queue
-                .iter_mut()
-                .find(|q| q.id == id && matches!(q.status, "queued" | "dropped"))
-            {
-                q.status = "removed";
-            }
-        });
-        Ok(json!({"agent": name, "id": id, "status": "removed",
+        Ok(json!({"agent": name, "id": id, "status": done,
             "undo": "agent.queue_remove with undo:true, while the agent lives"}))
     }
 
     fn x_queue_send_now(self: &Arc<Self>, p: &Value) -> CallResult {
-        let name = req_str(p, "agent")?;
         let id = p["id"]
             .as_u64()
             .ok_or_else(|| err("invalid_params", "id is required"))?;
-        let sid = self.x_session(name)?;
+        let (name, sid) = self.queue_target(p)?;
         let who = Asker::now();
-        self.queue_check(name, &sid, id, &who, &["queued"])?;
-        // Claimed first: the pump skips a message being sent now, so it is typed once.
+        // Checked and claimed under one lock: the pump skips a message being sent now, so it is
+        // typed once.
         let text = self
-            .x_per(name, &sid, |per| {
-                per.team()
+            .x_per_of(&name, &sid, |per| {
+                let q = per
+                    .team()
                     .queue
                     .iter_mut()
-                    .find(|q| q.id == id && q.status == "queued")
-                    .map(|q| {
-                        q.status = "sending";
-                        q.text.clone()
-                    })
+                    .find(|q| q.id == id)
+                    .ok_or_else(|| err("not_found", "no such waiting message"))?;
+                if !who.owns(q) {
+                    return Err(err("denied", "that message was queued by someone else"));
+                }
+                if q.status != "queued" {
+                    return Err(err(
+                        "conflict",
+                        format!("that message is {}, not waiting", q.status),
+                    ));
+                }
+                q.status = "sending";
+                Ok(q.text.clone())
             })
-            .ok_or_else(|| err("conflict", "that message is no longer waiting"))?;
-        let sent = self.prompt_session(
+            .ok_or_else(|| replaced(&name))??;
+        // The same way `agent.prompt` goes, structured agents included.
+        let sent = self.ext_prompt(
             json!({"agent": name, "text": text, "holder": p["holder"]}),
             Some(&sid),
             false,
             Self::grant_token().as_deref(),
-            None,
-            None,
         );
         let back = |status: &'static str, at: Option<u64>| {
-            self.x_per_of(name, &sid, |per| {
+            self.x_per_of(&name, &sid, |per| {
                 if let Some(q) = per.team().queue.iter_mut().find(|q| q.id == id) {
                     q.status = status;
                     q.delivered_ms = at;
@@ -248,12 +264,16 @@ impl Runtime {
                     "agent.reply_delivered",
                     json!({"agent": name, "id": id, "delivery": "written_to_terminal"}),
                 );
+                self.queue_changed(&name);
                 Ok(json!({"agent": name, "id": id, "status": "delivered",
                     "delivery": "written_to_terminal"}))
             }
             Err(e) => {
                 // It stays waiting, and the refusal says why (a question, an approval, a shell).
+                // The pump stopped while it was claimed: start it again.
                 back("queued", None);
+                self.x_start_pump();
+                self.queue_changed(&name);
                 Err(e)
             }
         }

@@ -275,3 +275,47 @@ fn an_agent_that_changed_since_the_card_was_made_gets_nothing() {
         "refreshed to the live run"
     );
 }
+
+#[test]
+fn working_agents_come_first_and_the_free_one_is_chosen_unless_the_lines_are_from_an_agent() {
+    let agents = json!([
+        {"agent":"free","state":"idle"},
+        {"agent":"busy","state":"working"},
+        {"agent":"asks","state":"blocked"},
+        {"agent":"gone","state":"failed"},
+    ]);
+    let c = agent_choices(&agents, &give());
+    let names: Vec<&str> = c.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(&names[..4], ["busy", "asks", "free", "gone"]);
+    // The free one is chosen; the agent the lines come from is chosen instead when it can take them.
+    assert_eq!(c[first_pick(&c, None)].label, "free");
+    assert_eq!(c[first_pick(&c, Some("busy"))].label, "busy");
+    assert_eq!(
+        c[first_pick(&c, Some("gone"))].label,
+        "free",
+        "it cannot take them"
+    );
+}
+
+#[test]
+fn the_read_only_lines_field_has_no_optional_beside_it() {
+    let (mut app, _) = super::ui_tests::app_with_real_tabs(1);
+    app.open_give(prepare("a\nb"), None);
+    let form = app.form.as_ref().unwrap();
+    let lines = form.fields.iter().find(|f| f.key == "lines").unwrap();
+    assert!(lines.read_only && !lines.optional);
+    let say = form.fields.iter().find(|f| f.key == "say").unwrap();
+    assert!(say.optional);
+}
+
+#[test]
+fn the_right_click_menu_of_the_terminal_offers_give_to_agent_beside_copy() {
+    use panels::SidebarMenuAction::*;
+    let (mut app, tabs) = super::ui_tests::app_with_real_tabs(1);
+    let pane = super::ui_tests::pane_of_tab(&app, &tabs[0]).unwrap();
+    app.refresh_panels();
+    app.show_sidebar_menu_in_text_for_test(&pane);
+    let actions = app.panels.workspace_menu.as_ref().unwrap().actions.clone();
+    let copy = actions.iter().position(|a| *a == CopySelection).unwrap();
+    assert_eq!(actions[copy + 1], GiveToAgent);
+}

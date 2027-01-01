@@ -772,7 +772,8 @@ impl App {
                 return;
             }
         }
-        if self.command_press()
+        if self.waiting_press()
+            || self.command_press()
             || self.begin_agents_drag()
             || self.begin_sidebar_drag()
             || self.begin_right_drag()
@@ -866,6 +867,7 @@ impl App {
         }
         self.hover_selects_row();
         self.command_hover_moved();
+        self.waiting_hover_moved();
         // A drag over diff lines, or in a form's text, has the pointer until the button comes up.
         if self.panels.review.drag.is_some() {
             return self.review_drag_moved();

@@ -76,6 +76,7 @@ impl App {
             lit_list: Default::default(),
             paste_summary: None,
             commands: Default::default(),
+            waiting: Default::default(),
             paste_focus: request_layout::Target::NotNow,
             event_seq: 0,
             selecting: None,

@@ -165,6 +165,9 @@ impl App {
         if matches!(form.kind, form::Kind::Give(_)) {
             return self.give_run(form);
         }
+        if matches!(form.kind, form::Kind::Waiting(_)) {
+            return self.waiting_edit_run(form);
+        }
         if form.kind == form::Kind::Pods {
             return self.pods_form_run(form);
         }

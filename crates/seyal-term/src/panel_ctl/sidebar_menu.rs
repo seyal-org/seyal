@@ -123,6 +123,11 @@ impl App {
             .filter(|path| path.is_absolute())
     }
 
+    #[cfg(test)]
+    pub(crate) fn show_sidebar_menu_in_text_for_test(&mut self, pane: &str) {
+        self.show_sidebar_menu_with(NavigationTarget::Pane(pane.to_owned()), [10.0, 10.0], true);
+    }
+
     fn show_sidebar_menu(&mut self, target: NavigationTarget, anchor: super::super::Point) {
         self.show_sidebar_menu_with(target, anchor, false);
     }
@@ -179,6 +184,7 @@ impl App {
             ],
             NavigationTarget::Pane(_) if in_text => vec![
                 CopySelection,
+                GiveToAgent,
                 PasteText,
                 FindInPane,
                 SplitPaneRight,

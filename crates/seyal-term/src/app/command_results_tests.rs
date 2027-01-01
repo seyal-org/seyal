@@ -500,6 +500,24 @@ fn the_strip_never_goes_under_a_popped_out_pane() {
         command_results_draw::lay_out(&app, &target).is_none(),
         "no strip and so no click taken under the card"
     );
+    // An open dropdown with nowhere to draw closes, and takes no key or click.
+    app.commands.menu = Some(command_results::Menu {
+        pane: pane.clone(),
+        id: target.item.id,
+        selected: 0,
+    });
+    assert!(app.command_target().is_none());
+    assert!(app.commands.menu.is_none());
+    assert!(!app.command_menu_key(&WinitKey::Named(NamedKey::ArrowDown)));
+}
+
+#[test]
+fn a_running_command_is_not_the_same_screen_as_the_finished_one() {
+    let mut screen = Screen::default();
+    screen.input_start = Some(seyal_protocol::screen::Cursor { x: 2, y: 0 });
+    let at_prompt = command_results::cache_key(&screen);
+    screen.input_start = None;
+    assert_ne!(command_results::cache_key(&screen), at_prompt);
 }
 
 #[test]
