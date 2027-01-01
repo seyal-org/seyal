@@ -194,7 +194,9 @@ fn capture_seven_marks_at_each_size_and_scale() {
                     encoder.set_depth(png::BitDepth::Eight);
                     let mut writer = encoder.write_header().unwrap();
                     let rgb: Vec<u8> = rgba
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .flat_map(|pixel| {
                             let gray = (0.2126 * f32::from(pixel[0])
                                 + 0.7152 * f32::from(pixel[1])
