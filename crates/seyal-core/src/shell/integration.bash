@@ -96,7 +96,7 @@ if [[ $- == *i* && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
       fi
     fi
     if [[ $- != *x* && ${__seyal_ps0-} == 1 && -n ${__seyal_command_key-} &&
-          ${PS0-} == "$__seyal_legacy_ps0" ]] &&
+          ${PS0-} == "$__seyal_legacy_ps0"* ]] &&
        shopt -q promptvars; then
       __seyal_report 'A;bash'
       __seyal_armed=1
@@ -115,6 +115,8 @@ if [[ $- == *i* && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
   if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))) && __seyal_writable PS0; then
     __seyal_ps0=1
     # PS0 is shown after Enter, before the command runs; the arithmetic records that it did.
+    # Text the system's own startup files put in PS0 (Ubuntu 26.04 adds a command substitution)
+    # stays after the mark; a PS0 that no longer begins with the mark switches command capture off.
     __seyal_legacy_ps0=$'\e]133;C;$((__seyal_ran=1))\a'
     PS0=$__seyal_legacy_ps0${PS0-}
   fi
