@@ -51,6 +51,7 @@ try {
   }, table, {
     allowShallow: !publicationFile && process.env.RELEASES_ALLOW_SHALLOW === '1',
     allowUnlisted: !publicationFile && !process.env.CI,
+    deployTag: targetTag,
   });
 } catch (e) {
   console.error(`make-releases: ${e.message}`);
