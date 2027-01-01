@@ -351,6 +351,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "down" if app.link_modifier_held() => app.press_with_modifier(),
                 "down" => {
                     if !app.composer_press()
+                        && !app.command_press()
                         && !app.cx_press()
                         && !app.activate_toolbar_at_pointer()
                         && !app.begin_float_drag()

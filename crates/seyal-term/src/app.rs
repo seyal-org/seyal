@@ -34,6 +34,8 @@ mod compat_tests;
 mod command_place;
 #[path = "app/command_results.rs"]
 mod command_results;
+#[path = "app/command_results_a11y.rs"]
+mod command_results_a11y;
 #[path = "app/command_results_draw.rs"]
 mod command_results_draw;
 #[cfg(test)]

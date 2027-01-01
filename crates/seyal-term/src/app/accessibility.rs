@@ -948,6 +948,7 @@ pub(super) fn accessibility_tree_with_keys(
                 Some(panels::RunControl::Segment(_)) => Role::Tab,
                 Some(_) => Role::Button,
                 None if row == A11Y_RUN_BACK => Role::Button,
+                None if super::command_results_a11y::owns(*row_id) => Role::Button,
                 None => Role::ListItem,
             };
             let mut node = Node::new(role);

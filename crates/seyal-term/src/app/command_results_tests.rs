@@ -227,3 +227,177 @@ fn no_recorded_prompt_is_covered_at_any_width() {
     }
     assert!(placed > 0, "no recording had a free place");
 }
+
+fn type_now(app: &mut App, line: &str) {
+    run(app, line);
+}
+
+fn pointer_on_row(app: &mut App, pane: &str, row: f32) {
+    let view = app.views.iter().find(|v| v.pane == pane).unwrap().clone();
+    let geo = app.geometry().view(&view);
+    let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from((geo.content[0] + 4.0 * cw) * app.scale),
+        f64::from((geo.content[1] + (row + 0.5) * ch) * app.scale),
+    ));
+}
+
+#[test]
+fn a_two_line_theme_with_a_right_prompt_leaves_only_the_command_and_its_output() {
+    RealClipboard::reset();
+    let mut app = window();
+    type_now(&mut app, "PROMPT=$'~/shop main\\n%# '; RPROMPT='12:00'");
+    let (session, id) = run(&mut app, "echo themed");
+    app.copy_part(&session, Some(id), command_results::Part::Both);
+    assert_eq!(
+        RealClipboard::peek().as_deref(),
+        Some("echo themed\nthemed")
+    );
+    app.copy_part(&session, Some(id), command_results::Part::Output);
+    assert_eq!(RealClipboard::peek().as_deref(), Some("themed"));
+}
+
+#[test]
+fn a_400_letter_line_in_a_60_column_pane_comes_back_as_one_line() {
+    RealClipboard::reset();
+    let mut app = window();
+    let session = app.active_session().unwrap().to_owned();
+    // Shrink the window until the pane is 60 columns or fewer wide.
+    for width in (300..800).rev().step_by(8) {
+        app.viewport_size = (width, 480);
+        app.force_dirty = true;
+        app.sync();
+        std::thread::sleep(Duration::from_millis(60));
+        app.sync();
+        if app
+            .rt
+            .screen(&session)
+            .is_some_and(|(s, _)| (40..=60).contains(&s.cols))
+        {
+            break;
+        }
+    }
+    let cols = app.rt.screen(&session).unwrap().0.cols;
+    assert!(cols <= 60, "pane is {cols} columns");
+    let (session, id) = run(&mut app, "printf '%0400d\\n' 0");
+    app.copy_part(&session, Some(id), command_results::Part::Output);
+    assert_eq!(RealClipboard::peek().unwrap(), "0".repeat(400));
+}
+
+#[test]
+fn output_above_the_scrollback_limit_says_the_beginning_is_gone() {
+    RealClipboard::reset();
+    let mut app = window();
+    app.call(
+        "settings.set",
+        json!({"key":"term.scrollback_bytes","value":100_000}),
+    );
+    let (session, id) = run(&mut app, "seq 1 20000");
+    app.copy_part(&session, Some(id), command_results::Part::Output);
+    let text = RealClipboard::peek().unwrap();
+    assert!(text.lines().count() < 20_000);
+    assert_eq!(text.lines().last(), Some("20000"));
+    let notice = app.notices.latest().unwrap().text.clone();
+    assert!(notice.contains("beginning is gone"), "{notice}");
+    assert!(
+        notice.contains(&format!("{} lines", text.lines().count())),
+        "{notice}"
+    );
+}
+
+#[test]
+fn a_full_screen_program_shows_no_strip_and_no_key_copies() {
+    let mut app = window();
+    run(&mut app, "echo before");
+    let session = app.active_session().unwrap().to_owned();
+    let pane = app.focused.clone();
+    app.call(
+        "session.send_text",
+        json!({"session":session,"text":"printf '\\033[?1049h'; sleep 20\r"}),
+    );
+    wait_for(&mut app, "the alternate screen", |a| {
+        a.rt.screen(&session).is_some_and(|(s, _)| s.alt_screen)
+    });
+    pointer_on_row(&mut app, &pane, 0.0);
+    assert!(app.command_target().is_none());
+    assert!(!app.command_copy_key(keys::window::CommandCopy::Output));
+    app.call(
+        "session.send_key",
+        json!({"session":session,"key":{"Char":"c"},"mods":{"ctrl":true}}),
+    );
+}
+
+#[test]
+fn an_agents_own_screen_shows_no_strip() {
+    let mut app = window();
+    let start = app.call(
+        "agent.start",
+        json!({
+            "name":"worker","kind":"shell","placement":"tab",
+            "argv":["/bin/sh","-c","printf ready; sleep 30"]
+        }),
+    );
+    let pane = start["pane"].as_str().unwrap().to_owned();
+    app.refresh_layout();
+    app.refresh_agent_status();
+    app.force_dirty = true;
+    app.sync();
+    assert_eq!(app.focused, pane);
+    pointer_on_row(&mut app, &pane, 0.0);
+    assert!(app.command_target().is_none());
+    assert!(app.commands.a11y.is_none());
+}
+
+#[test]
+fn the_strip_is_three_named_buttons_with_a_press_action_and_the_menu_rows_too() {
+    use accesskit::{Action, NodeId, Role};
+    RealClipboard::reset();
+    let mut app = window();
+    let (_, _) = run(&mut app, "echo spoken");
+    let pane = app.focused.clone();
+    let session = app.active_session().unwrap().to_owned();
+    let (screen, _) = app.rt.screen(&session).unwrap();
+    let top = command_results::viewport_top(&screen);
+    let items = app.command_items(&session, &screen);
+    pointer_on_row(&mut app, &pane, items[0].rows(top).1 as f32);
+    app.force_dirty = true;
+    app.sync();
+    let geometry = app.geometry();
+    let tree = |app: &App| app.accessible_tree(&mut Default::default(), &[], &geometry);
+    let base = command_results_a11y::A11Y_COMMANDS;
+    let update = tree(&app);
+    let find = |update: &accesskit::TreeUpdate, id: u64| {
+        update
+            .nodes
+            .iter()
+            .find(|(n, _)| *n == NodeId(id))
+            .map(|(_, node)| node.clone())
+    };
+    let names: Vec<String> = (1..=3)
+        .map(|n| {
+            let node = find(&update, base + n).expect("button node");
+            assert_eq!(node.role(), Role::Button);
+            assert!(node.supports_action(Action::Click));
+            node.label().unwrap().to_owned()
+        })
+        .collect();
+    assert!(names[0].starts_with("Copy Output, 1 line"), "{names:?}");
+    assert!(names[0].contains("Shortcut"), "{names:?}");
+    assert!(names[1].contains("options"), "{names:?}");
+    assert!(names[2].starts_with("Run Again"), "{names:?}");
+    assert!(app.command_a11y_click(NodeId(base + 2)));
+    app.force_dirty = true;
+    app.sync();
+    let update = tree(&app);
+    for (n, title) in [(4, "Output"), (5, "Command,"), (6, "Command and Output")] {
+        let node = find(&update, base + n).expect("menu row");
+        assert_eq!(node.role(), Role::Button);
+        assert!(node.label().unwrap().starts_with(title));
+    }
+    assert!(app.command_a11y_click(NodeId(base + 6)));
+    assert_eq!(
+        RealClipboard::peek().as_deref(),
+        Some("echo spoken\nspoken")
+    );
+    assert!(app.commands.menu.is_none());
+}

@@ -859,7 +859,11 @@ impl App {
         self.watch_list();
         self.cx_reads();
         popover::draw_pane_close(self, &mut chrome, &geometry);
-        if let Some(target) = self.command_target() {
+        let command = self.command_target();
+        self.commands.a11y = command
+            .as_ref()
+            .map(|target| command_results_a11y::shown(self, target));
+        if let Some(target) = command {
             command_results_draw::draw(self, &mut chrome, &target, colors);
         }
         panels::draw_popups(

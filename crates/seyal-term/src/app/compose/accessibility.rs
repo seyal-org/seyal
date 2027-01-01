@@ -131,6 +131,13 @@ impl App {
                     .collect(),
             });
         }
+        if let Some(shown) = &self.commands.a11y {
+            panel_nodes.push(panels::AccessiblePanel {
+                id: super::command_results_a11y::A11Y_COMMANDS,
+                label: shown.label.clone(),
+                rows: shown.rows.clone(),
+            });
+        }
         if self.overlay == Overlay::Bell {
             panel_nodes.push(self.accessible_inbox());
         }

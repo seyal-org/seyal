@@ -221,6 +221,7 @@ impl ApplicationHandler<UserEvent> for App {
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
                         && (self.cx_accessible_click(request.target_node)
+                            || self.command_a11y_click(request.target_node)
                             || self.accessible_chip_click(request.target_node)) => {}
                 // Pop-up rows first, by their own id range, whatever else is open.
                 accesskit_winit::WindowEvent::ActionRequested(request)

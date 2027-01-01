@@ -28,7 +28,7 @@ pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
     if height < 13.0 || cw <= 0.0 {
         return None;
     }
-    let size = (height * 0.6).clamp(9.5, 12.0);
+    let size = (height * 0.68).clamp(10.0, 12.0);
     let time_text = time_text(target.item.elapsed_ms, target.item.exit);
     let widths = [
         kit::text_width("Copy Output", size) + 2.0 * PAD,
@@ -36,7 +36,7 @@ pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
         kit::text_width("Run Again", size) + 2.0 * PAD,
         kit::text_width(&time_text, size) + PAD,
     ];
-    let total: f32 = widths.iter().sum::<f32>() + GAP * 3.0;
+    let total: f32 = widths.iter().sum::<f32>() + GAP * 2.0 + 1.0;
     let cells = (total / cw).ceil() as usize;
     let top = viewport_top(&target.screen);
     let (first, command, _) = target.item.rows(top);
@@ -55,7 +55,7 @@ pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
         x += w + gap;
         r
     };
-    let copy = next(widths[0], 0.0);
+    let copy = next(widths[0], 1.0);
     let arrow = next(widths[1], GAP);
     let again = next(widths[2], GAP);
     let time = next(widths[3], 0.0);

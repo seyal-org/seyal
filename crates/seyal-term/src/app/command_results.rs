@@ -99,6 +99,8 @@ pub(super) struct State {
     pub hover: Option<(String, u64)>,
     pub chosen: Option<(String, u64)>,
     pub menu: Option<Menu>,
+    /// What the accessibility tree says about the strip now (set when it is drawn).
+    pub a11y: Option<super::command_results_a11y::Shown>,
 }
 
 /// What moves a session's finished commands: finished count, history, columns, rows.
@@ -453,14 +455,14 @@ impl App {
         if let Some(id) = id {
             params["id"] = json!(id);
         }
-        let mut text = String::new();
+        let mut joined = String::new();
         let mut first: Option<Value> = None;
         loop {
             let reply = self
                 .rt
                 .call("session.copy_command", params.clone())
                 .map_err(|e| e.message)?;
-            text.push_str(reply["text"].as_str().unwrap_or(""));
+            joined += reply["text"].as_str().unwrap_or("");
             let next = reply["next_offset"].as_u64();
             first.get_or_insert_with(|| reply.clone());
             let Some(offset) = next else { break };
@@ -472,7 +474,7 @@ impl App {
         Ok(Copied {
             lines: first["lines"].as_u64().unwrap_or(0) as usize,
             beginning_gone: first["beginning_gone"].as_bool().unwrap_or(false),
-            text,
+            text: joined,
         })
     }
 
@@ -545,7 +547,7 @@ pub(super) fn copied_notice(what: &str, copied: &Copied) -> String {
 /// "0.9 s", "38 s", "2 min 5 s", with ", failed" after a non-zero exit.
 pub(super) fn time_text(elapsed_ms: u64, exit: i32) -> String {
     let secs = elapsed_ms / 1000;
-    let mut text = if elapsed_ms < 100 {
+    let mut words = if elapsed_ms < 100 {
         "under 0.1 s".to_owned()
     } else if elapsed_ms < 10_000 {
         format!("{:.1} s", elapsed_ms as f64 / 1000.0)
@@ -555,9 +557,9 @@ pub(super) fn time_text(elapsed_ms: u64, exit: i32) -> String {
         format!("{} min {} s", secs / 60, secs % 60)
     };
     if exit != 0 {
-        text.push_str(", failed");
+        words += ", failed";
     }
-    text
+    words
 }
 
 pub(super) fn lines_label(n: Option<usize>) -> String {
