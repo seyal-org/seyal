@@ -72,7 +72,8 @@ fn a_pane_menu_offers_clear_only_for_an_outcome_the_pane_shows() {
             MovePaneToTab,
             SetObjective,
             ViewObjective,
-            ClearObjective
+            ClearObjective,
+            GiveToAgent
         ]
     );
     // "Failed (exit 2)" is in the header: it can be cleared.
@@ -84,6 +85,7 @@ fn a_pane_menu_offers_clear_only_for_an_outcome_the_pane_shows() {
             SetObjective,
             ViewObjective,
             ClearObjective,
+            GiveToAgent,
             ClearStatus,
             SnoozeStatus
         ]

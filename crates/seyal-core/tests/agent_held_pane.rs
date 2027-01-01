@@ -618,3 +618,106 @@ fn a_person_revealing_the_id_held_for_an_agent_shows_it_and_a_tool_is_told_no_su
     );
     assert!(layout_panes(&rt).contains(&p1));
 }
+
+fn front_of(rt: &Arc<Runtime>, workspace: &Value) -> Value {
+    ok(rt, "tab.list", json!({"workspace": workspace}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["active"] == true)
+        .map(|t| t["tab"].clone())
+        .unwrap()
+}
+
+#[test]
+fn a_hidden_agent_never_splits_beside_its_lead_and_its_tabs_never_come_to_the_front() {
+    let (rt, sock) = serve();
+    request(&rt);
+    let s1 = session_of(&rt, "w1");
+    let (p1, t1) = identity(&rt, &s1);
+    ok(&rt, "agent.show", json!({"agent": "w2"}));
+    let lead = ok(&rt, "agent.get", json!({"agent": "lead"}));
+    let (lead_pane, ws) = (
+        lead["pane"].as_str().unwrap().to_owned(),
+        lead["workspace"].clone(),
+    );
+    // The person is in another workspace, with the lead's workspace behind.
+    let other = ok(&rt, "workspace.create", json!({"name": "elsewhere"}));
+    ok(
+        &rt,
+        "tab.create",
+        json!({"workspace": other["workspace"], "argv": ["/bin/sh"]}),
+    );
+    ok(
+        &rt,
+        "workspace.activate",
+        json!({"workspace": other["workspace"]}),
+    );
+    let lead_front = front_of(&rt, &ws);
+    let fronts = |rt: &Arc<Runtime>| -> Vec<(Value, Value, Value)> {
+        ok(rt, "workspace.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| {
+                (
+                    w["workspace"].clone(),
+                    w["active"].clone(),
+                    w["active_tab"].clone(),
+                )
+            })
+            .collect()
+    };
+    let in_front = fronts(&rt);
+    assert!(
+        in_front
+            .iter()
+            .any(|w| w.1 == true && w.0 == other["workspace"])
+    );
+    let mut c = client_with(&sock, &t1);
+    // A direct split of the lead's pane, or of any other, is refused as for a visible agent.
+    for method in ["pane.split", "pane.split_auto"] {
+        let e = c
+            .call(
+                method,
+                json!({"pane": lead_pane, "dir": "right", "argv": ["/bin/sh"]}),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(e.starts_with("denied"), "{method}: {e}");
+    }
+    // Its own pane, pane.new and tab.create: tabs, behind everything.
+    for (m, p) in [
+        (
+            "pane.split",
+            json!({"pane": p1, "dir": "right", "argv": ["/bin/sh"]}),
+        ),
+        ("pane.new", json!({"argv": ["/bin/sh"]})),
+        ("tab.create", json!({"workspace": ws, "argv": ["/bin/sh"]})),
+    ] {
+        let r = c.call(m, p).unwrap_or_else(|e| panic!("{m}: {e}"));
+        assert!(r["tab"].is_string() || m == "pane.new", "{m}: {r}");
+    }
+    assert_eq!(
+        front_of(&rt, &ws),
+        lead_front,
+        "the lead's front tab stayed"
+    );
+    assert_eq!(
+        fronts(&rt),
+        in_front,
+        "the workspace and every front tab stayed"
+    );
+    assert!(layout_panes(&rt).contains(&lead_pane));
+    // The limits hold for what it opens.
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key": "agents.spawn_max_children", "value": 1}),
+    );
+    let e = c
+        .call("pane.new", json!({"argv": ["/bin/sh"]}))
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("approval_required"), "{e}");
+}

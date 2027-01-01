@@ -637,6 +637,9 @@ impl App {
         {
             return self.sync();
         }
+        if self.command_menu_key(&key) || self.waiting_key(&key, input.repeat) {
+            return;
+        }
         // A comment being written has its keys before any window or pane command.
         if self.composer_key(input, base) {
             return;
@@ -773,6 +776,15 @@ impl App {
                 return;
             }
             None => {}
+        }
+        if self.overlay == Overlay::None
+            && !self.user_binding_claims(&key)
+            && (key == input.bare || !self.user_binding_claims(&input.bare))
+            && let Some(copy) = keys::window::command_copy(mac, mods, press_of(&key))
+                .or_else(|| keys::window::command_copy(mac, mods, press_of(&input.bare)))
+            && self.command_copy_key(copy)
+        {
+            return;
         }
         if self.overlay == Overlay::None
             && let Some(clip) = keys::window::clipboard(mac, mods, press_of(&key))

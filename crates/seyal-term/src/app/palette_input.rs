@@ -9,6 +9,22 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 #[cfg(test)]
+#[path = "palette_input/menus_tests.rs"]
+mod menus_tests;
+
+#[cfg(test)]
+#[path = "palette_input/forms_audit_tests.rs"]
+mod forms_audit_tests;
+
+#[cfg(test)]
+#[path = "palette_input/back_tests.rs"]
+mod back_tests;
+
+#[cfg(test)]
+#[path = "palette_input/here_tests.rs"]
+mod here_tests;
+
+#[cfg(test)]
 #[path = "palette_input/search_order_tests.rs"]
 mod search_order_tests;
 
@@ -52,6 +68,65 @@ impl App {
             }
         }
         Value::Object(context)
+    }
+
+    /// Where the person is, for the rows that fit it (`palette_here`).
+    fn palette_place(&self) -> palette_here::Place {
+        use palette_here::Place;
+        if self.cx_is_under() {
+            return Place::Connections;
+        }
+        let Some(row) = self.panels.pane_metadata(&self.focused) else {
+            return Place::Shell;
+        };
+        if row.agent.is_some() {
+            Place::Agent
+        } else if row.kube.is_some() || row.kube_tool {
+            Place::Cluster(
+                row.kube
+                    .clone()
+                    .flatten()
+                    .map(|place| panels::plain(&place.context, 40)),
+            )
+        } else if row.host.is_some() {
+            Place::Server
+        } else {
+            Place::Shell
+        }
+    }
+
+    /// What the focused pane, or the host selected on the Connections page, gives the place's
+    /// commands (`palette_here`): a saved host, a Kubernetes context.
+    fn palette_target(&self) -> palette_here::Target {
+        let mut target = palette_here::Target::default();
+        let label_of = |id: &str| {
+            self.conn
+                .hosts
+                .iter()
+                .find(|host| host.id == id)
+                .map(|host| panels::plain(&host.label, 40))
+        };
+        if self.cx_is_under() {
+            if let Some(id) = self.cx_selected_host() {
+                target.host_label = label_of(&id);
+                target.host_id = Some(id);
+            }
+            return target;
+        }
+        let Some(row) = self.panels.pane_metadata(&self.focused) else {
+            return target;
+        };
+        target.pane = Some(self.focused.clone());
+        target.agent = row.agent.as_ref().map(|agent| agent.name.clone());
+        if let (Some(saved), Some(_)) = (&row.saved_host, &row.host) {
+            target.host_label = Some(panels::plain(&saved.label, 40));
+            target.host_id = Some(saved.id.clone());
+        }
+        if let Some(Some(place)) = &row.kube {
+            target.context = Some(place.context.clone());
+            target.namespace = place.namespace.clone();
+        }
+        target
     }
 
     /// Rows only this window can run, matching `query`.
@@ -100,8 +175,13 @@ impl App {
             .chars()
             .take(SEARCH_QUERY_CHARS)
             .collect();
+        let mut scope = self.palette_scope();
+        // A saved host the place acts on: Core lists its host commands as available only then.
+        if browsing && let Some(host) = self.palette_target().host_id {
+            scope["host_id"] = json!(host);
+        }
         let request = json!({"query": asked, "visibility": visibility,
-            "catalogued": true, "context": self.palette_scope(), "limit": SEARCH_LIMIT,
+            "catalogued": true, "context": scope, "limit": SEARCH_LIMIT,
             "offset": offset, "brief": true});
         if self.palette_dispatch.is_none() {
             self.palette_dispatch = Dispatch::start(self.rt.clone(), "palette-search");
@@ -117,6 +197,14 @@ impl App {
             && action_matches(&palette_rows::recording_toggle(), &form::fold(&asked));
         let latest = self.palette_latest.clone();
         let hook = self.palette_hook.clone();
+        // The place's own commands are asked for by id: Core's first page may not hold them.
+        let here_ids: Vec<&'static str> = if browsing {
+            self.palette_place().commands()
+        } else {
+            Vec::new()
+        };
+        // What the place's commands still ask for is known from the parameters the window keeps.
+        let here_unknown = here_ids.iter().any(|id| self.params_unknown(id));
         let tx = self.palette_tx.clone();
         let proxy = self.proxy.clone();
         self.palette_pending = self.palette_dispatch.as_ref().is_some_and(|queue| {
@@ -160,7 +248,14 @@ impl App {
                         favorites["value"].as_str().unwrap_or(""),
                     );
                     let saved_rows = if browsing {
-                        saved_rows::fetch(worker, &search, &wanted, &recent, &request["context"])
+                        saved_rows::fetch(
+                            worker,
+                            &search,
+                            &wanted,
+                            &recent,
+                            &here_ids,
+                            &request["context"],
+                        )
                     } else {
                         Value::Null
                     };
@@ -181,6 +276,12 @@ impl App {
                             lookup["results"].as_array()?.iter().find(|row| row["id"] == id).cloned()
                         });
                     json!({
+                        "here": saved_rows["results"].clone(),
+                        "here_args": if here_unknown {
+                            worker.call("actions.list", json!({})).unwrap_or(Value::Null)
+                        } else {
+                            Value::Null
+                        },
                         "params": unknown.iter().map(|m| {
                             (m.clone(), worker
                                 .call("actions.search", json!({"query": m, "limit": 30}))
@@ -281,6 +382,14 @@ impl App {
             self.remember_params(method, found);
         }
         self.remember_portable(&reply["portable"]);
+        if !reply["here_args"].is_null() {
+            let listed = reply["here_args"]
+                .get("actions")
+                .unwrap_or(&reply["here_args"]);
+            for id in self.palette_place().commands() {
+                self.remember_params(id, &json!({"results": listed}));
+            }
+        }
         if let Some(conflicts) = reply["conflicts"]["conflicts"].as_array() {
             self.key_conflicts = conflicts.clone();
         }
@@ -407,6 +516,7 @@ impl App {
         rows.extend(pane_rows);
         // The row named by what was typed comes first; sections follow their best row.
         rows.sort_by_key(|row| super::palette::title_rank(row, &query));
+        let all_rows = query.is_empty().then(|| rows.clone());
         let (mut rows, empty_state) = palette_rows::arrange(
             rows,
             &query,
@@ -436,8 +546,44 @@ impl App {
                     row
                 })
                 .collect();
+            // What fits this place leads; a command already under Favorites or Recent, or
+            // listed here, is not repeated lower down.
+            let taken: Vec<String> = rows
+                .iter()
+                .filter(|row| matches!(row["section"].as_str(), Some("Favorites" | "Recent")))
+                .map(|row| palette_rows::key_of(row).to_owned())
+                .collect();
+            // Core's first page may not hold the place's commands: they were asked for by id.
+            let mut pool = all_rows.unwrap_or_default();
+            for result in reply["here"].as_array().into_iter().flatten() {
+                for row in rows_of(result) {
+                    if !pool
+                        .iter()
+                        .any(|p| palette_rows::key_of(p) == palette_rows::key_of(&row))
+                    {
+                        pool.push(row);
+                    }
+                }
+            }
+            let (place, target) = (self.palette_place(), self.palette_target());
+            let here =
+                palette_here::rows(&place, &pool, &taken, &target, &|row| self.row_asks(row));
+            // A saved command of this place is filled in the same way, else it asks as before.
+            for row in rows
+                .iter_mut()
+                .filter(|row| matches!(row["section"].as_str(), Some("Favorites" | "Recent")))
+            {
+                palette_here::adapt_saved(&place, row, &target);
+            }
+            rows.retain(|row| {
+                matches!(row["section"].as_str(), Some("Favorites" | "Recent"))
+                    || !here
+                        .iter()
+                        .any(|h| palette_rows::key_of(h) == palette_rows::key_of(row))
+            });
             all.append(&mut rows);
-            rows = all;
+            rows = here;
+            rows.append(&mut all);
         }
         let left = self.palette_matches.saturating_sub(self.palette_raw.len());
         if left > 0 && !empty_state {
@@ -462,7 +608,12 @@ impl App {
         if let Some(at) = reselect {
             self.selected = at;
         } else if !keep {
-            self.selected = palette_rows::first_selectable(&rows);
+            // With nothing typed Return by habit opens something; it never does a thing at once.
+            self.selected = if query.is_empty() {
+                palette_here::first_to_open(&rows, palette_rows::JUMP_SECTION).unwrap_or(rows.len())
+            } else {
+                palette_rows::first_selectable(&rows)
+            };
         }
         // Nothing is picked for a search cut short, nor for one that cleaning would change.
         if [&self.scopes.unselected, &self.scopes.untold]
@@ -537,7 +688,9 @@ impl App {
     /// Called when the palette goes away.
     pub(super) fn palette_closed(&mut self) {
         self.form = None;
-        self.pick = None;
+        if let Some(chosen) = self.pick.take() {
+            self.revert_theme_preview(&chosen);
+        }
         self.probing = false;
         self.pending_action = None;
         self.param_fields.clear();
@@ -638,7 +791,7 @@ impl App {
     }
 
     /// The full row of `name` in a `actions.search` reply (with its parameters).
-    fn row_in_search(found: &Value, name: &str) -> Option<Value> {
+    pub(super) fn row_in_search(found: &Value, name: &str) -> Option<Value> {
         found["results"]
             .as_array()?
             .iter()
@@ -745,12 +898,27 @@ impl App {
 
     /// `from_list`: Esc in the form returns to the list rather than closing the palette.
     pub(super) fn start_palette_action(&mut self, name: String, row: &Value, from_list: bool) {
+        // A row bound to the pane the palette was opened for is not run on another one.
+        if let Some(pane) = row["bound_pane"].as_str()
+            && self.panels.pane_metadata(pane).is_none()
+        {
+            self.confirm("That pane is no longer open.");
+            return;
+        }
         match name.as_str() {
             pick::recently_closed::LIST => return self.request_recently_closed(from_list),
             pick::recently_closed::REOPEN_LAST => return self.reopen_last_closed(),
             "Settings…" => {
                 self.set_overlay(Overlay::None);
                 return self.open_settings(None);
+            }
+            "Give to Agent\u{2026}" => {
+                self.set_overlay(Overlay::None);
+                return self.give_to_agent();
+            }
+            "Waiting Messages\u{2026}" => {
+                self.set_overlay(Overlay::None);
+                return self.open_waiting_list();
             }
             "Keyboard Shortcuts…" => {
                 self.set_overlay(Overlay::None);

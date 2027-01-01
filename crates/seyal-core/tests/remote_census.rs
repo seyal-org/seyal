@@ -39,6 +39,60 @@ const NEAR: usize = 5;
 /// Every one is an explicit person's action except `host.status`, which runs no remote command.
 const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
+        "form_build.rs",
+        "forward.open",
+        1,
+        "a saved rule asks for no direction or ports in the forward form (calls nothing itself)",
+    ),
+    (
+        "form.rs",
+        "forward.open",
+        1,
+        "checks the fields of a submitted forward form (calls nothing itself)",
+    ),
+    (
+        "palette_here.rs",
+        "forward.open",
+        2,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.check",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.connect",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.copy_from",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.copy_to",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.disconnect",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.import_ssh_config",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
         "app/commands.rs",
         "host.copy_from",
         1,

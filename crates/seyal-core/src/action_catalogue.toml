@@ -204,7 +204,7 @@ description = "Give this pane a name."
 group = "Panes"
 visibility = "primary"
 keywords = ["name pane", "retitle"]
-row = [{ kind = "pane", rank = 1, title = "Rename Pane", description = "Give the pane a name." }]
+row = [{ kind = "pane", rank = 1, title = "Rename Pane…", description = "Give the pane a name." }]
 
 ["pane.objective.get"]
 title = "Show What This Pane Is For"
@@ -354,13 +354,14 @@ title = "Close Tab"
 description = "Close this tab and its panes."
 group = "Tabs"
 visibility = "primary"
-row = [{ kind = "tab", rank = 2, title = "Close Tab", description = "Close the tab and its panes." }]
+row = [{ kind = "tab", rank = 4, title = "Close Tab", description = "Close the tab and its panes." }]
 
 ["tab.close_others"]
 title = "Close Other Tabs"
 description = "Close every other tab in this workspace."
 group = "Tabs"
 visibility = "primary"
+row = [{ kind = "tab", rank = 3, title = "Close Other Tabs", description = "Close every other tab in this workspace." }]
 
 ["tab.rename"]
 title = "Rename Tab…"
@@ -368,7 +369,7 @@ description = "Give this tab a name."
 group = "Tabs"
 visibility = "primary"
 keywords = ["name tab", "retitle"]
-row = [{ kind = "tab", rank = 1, title = "Rename Tab", description = "Give the tab a name." }]
+row = [{ kind = "tab", rank = 1, title = "Rename Tab…", description = "Give the tab a name." }]
 
 ["tab.navigate"]
 title = "Next Tab / Previous Tab"
@@ -436,7 +437,7 @@ title = "Close Workspace"
 description = "Close this workspace and end its shells."
 group = "Workspaces"
 visibility = "primary"
-row = [{ kind = "workspace", rank = 1, title = "Close Workspace", description = "Close the workspace and end its shells." }]
+row = [{ kind = "workspace", rank = 2, title = "Close Workspace…", description = "Close the workspace and end its shells." }]
 
 ["workspace.rename"]
 title = "Rename Workspace…"
@@ -444,6 +445,7 @@ description = "Give this workspace a name."
 group = "Workspaces"
 visibility = "primary"
 keywords = ["name workspace", "retitle"]
+row = [{ kind = "workspace", rank = 1, title = "Rename Workspace…", description = "Give the workspace a name." }]
 
 ["workspace.defaults"]
 title = "Workspace Settings…"
@@ -921,6 +923,8 @@ description = "Reach a remote port from this computer."
 group = "Connections"
 visibility = "automation"
 submit = "Open Forward"
+require = ["direction", "listen_port"]
+fields = ["target_port"]
 
 ["forward.close"]
 title = "Stop Port Forward"
@@ -1452,6 +1456,7 @@ description = "Open a pane showing a pod's logs, following them if you ask."
 group = "Connections"
 visibility = "automation"
 keywords = ["kubectl", "logs", "pod", "follow"]
+fields = ["pod", "selector"]
 
 ["kube.port_forward"]
 title = "Forward Pod Port…"

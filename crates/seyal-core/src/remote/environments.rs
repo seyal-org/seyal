@@ -366,6 +366,9 @@ const AGENT_INPUT: &[(&str, &str)] = &[
     ("agent.interrupt", "agent"),
     ("agent.cancel", "agent"),
     ("agent.queue_reply", "agent"),
+    ("agent.queue_edit", "agent"),
+    ("agent.queue_remove", "agent"),
+    ("agent.queue_send_now", "agent"),
     ("review.send", "agent"),
     ("agent.handover", "to"),
 ];

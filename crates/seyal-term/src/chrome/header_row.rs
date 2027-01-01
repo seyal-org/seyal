@@ -17,6 +17,10 @@ pub(super) fn header_right(app: &App, view: &PaneView, bounds: Rect, card: Rect)
     if let Some(pager) = app.agent_pager(&view.pane, bounds) {
         right = right.min(pager.left(bounds) - 4.0);
     }
+    // The count of waiting messages, where the strip has no room for them.
+    if let Some(left) = app.waiting_chip_left(&view.pane) {
+        right = right.min(left - 4.0);
+    }
     right
 }
 

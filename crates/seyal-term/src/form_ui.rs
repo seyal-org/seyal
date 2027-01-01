@@ -417,10 +417,16 @@ pub(in crate::app) struct TextArea {
 
 /// The text area of the field laid out in `boxed`, when it takes text.
 pub(in crate::app) fn text_area(form: &Form, boxed: &FieldBox) -> Option<TextArea> {
-    let field = &form.fields[boxed.index];
-    if !field.accepts_text() {
+    if !form.fields[boxed.index].accepts_text() {
         return None;
     }
+    area_of(form, boxed)
+}
+
+/// Where a field's text is laid out, for drawing: a read-only field (the lines a card shows) has
+/// one too, though nothing can be typed or picked in it.
+fn area_of(form: &Form, boxed: &FieldBox) -> Option<TextArea> {
+    let field = &form.fields[boxed.index];
     let [x, y, mut w, h] = boxed.control;
     if matches!(form.kind, Kind::Forward(_)) {
         return Some(TextArea {
@@ -437,7 +443,8 @@ pub(in crate::app) fn text_area(form: &Form, boxed: &FieldBox) -> Option<TextAre
     }
     let face = Face {
         size: 14.0,
-        mono: false,
+        // Lines a card only shows (output given to an agent) read as they were printed.
+        mono: field.read_only,
     };
     if matches!(field.control, Control::Multiline { .. }) {
         let inner = inset(boxed.control, GUTTER, 4.0);
@@ -625,7 +632,7 @@ fn multiline_box(
     focused: bool,
     colors: &Colors,
 ) {
-    let Some(area) = text_area(form, boxed) else {
+    let Some(area) = area_of(form, boxed) else {
         return;
     };
     let border = if field.error.is_some() {
@@ -1093,5 +1100,47 @@ fn run_label(form: &Form) -> String {
     if form.busy {
         return "Working\u{2026}".into();
     }
-    form.submit.clone()
+    named_submit(form).unwrap_or_else(|| form.submit.clone())
+}
+
+/// Commands whose button names who or what it happens to once that is chosen: "Hand Over to api".
+/// Data: the action, the words before the name, and the field that holds it.
+const NAMED_SUBMIT: &[(&str, &str, &str)] = &[
+    ("agent.handover", "Hand Over to", "to"),
+    ("agent.close", "Stop", "agent"),
+    ("agent.interrupt", "Interrupt", "agent"),
+    ("layout.template.load", "Open", "name"),
+];
+
+fn named_submit(form: &Form) -> Option<String> {
+    let (_, words, key) = NAMED_SUBMIT.iter().find(|(a, _, _)| *a == form.action)?;
+    let label = &form.fields.iter().find(|f| f.key == *key)?.picked()?.label;
+    let short: String = label.chars().take(24).collect();
+    let ellipsis = if label.chars().count() > 24 {
+        "\u{2026}"
+    } else {
+        ""
+    };
+    Some(format!("{words} {short}{ellipsis}"))
+}
+
+#[cfg(test)]
+mod submit_tests {
+    use super::*;
+
+    #[test]
+    fn the_button_names_who_gets_the_handover_once_chosen() {
+        let mut to = crate::app::form::Field::new(
+            "to",
+            "Hand over to",
+            crate::app::form::Control::Pick(vec![crate::app::form::Choice::new("a1", "api")]),
+        );
+        to.unset = true;
+        let mut form = Form::new("agent.handover", "Hand Off Work", "Hand Off Work", vec![]);
+        form.fields = vec![to.clone()];
+        assert_eq!(run_label(&form), "Hand Off Work");
+        to.unset = false;
+        form.fields = vec![to];
+        assert_eq!(run_label(&form), "Hand Over to api");
+    }
 }

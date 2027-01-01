@@ -1391,3 +1391,27 @@ fn the_namespace_picker_reaches_the_last_option_in_a_compact_panel() {
     assert!(press(&mut app, NamedKey::Enter));
     assert_eq!(namespace(&app, &selected(&app).unwrap()), "team-15");
 }
+
+#[test]
+fn a_refused_context_name_selects_nothing_and_says_why() {
+    let mut app = app_with(json!({"contexts": [
+        {"name": "Other", "cluster": "o", "current": true},
+        {"name": "prod", "cluster": "a"}]}));
+    app.cx_event(&json!({"kind": "connections.show", "data": {
+        "view": "manage", "page": "kubernetes", "text": "pr\u{1b}[31mod"
+    }}));
+    assert!(
+        selected(&app).is_none(),
+        "the default context is not chosen instead"
+    );
+    let said: Vec<String> = app
+        .notices
+        .latest()
+        .map(|n| n.text.clone())
+        .into_iter()
+        .collect();
+    assert!(
+        said.iter().any(|w| w.starts_with("No context chosen")),
+        "{said:?}"
+    );
+}

@@ -29,11 +29,9 @@ impl Runtime {
         // Where the user is looking: the active workspace's active tab and its focused pane.
         let source = crate::pane_spawn::origin();
         let (workspace, focus) = if let Some(source) = source {
-            // A hidden agent works from its lead's tab: a split beside the lead when that tab
-            // has room, else a tab in the background.
+            // A hidden agent always opens a tab in the background of its lead's workspace.
             if let Some(home) = &source.home {
-                let beside = home.can_split.then(|| home.lead_pane.clone()).flatten();
-                (Some(home.workspace.clone()), beside)
+                (Some(home.workspace.clone()), None)
             } else {
                 let (workspace, _, _, _) = self
                     .tab_of_pane_id(&source.pane)

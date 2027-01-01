@@ -23,13 +23,11 @@ pub(crate) struct Origin {
     pub(crate) home: Option<Home>,
 }
 
-/// The place a hidden agent works from: its lead's workspace, and the lead's pane when that
-/// tab has room for a split (only the request's own panes, fewer than two).
+/// The place a hidden agent works from: its lead's workspace. Its panes and tabs open there,
+/// in the background, as tabs of their own.
 #[derive(Clone, Debug)]
 pub(crate) struct Home {
     pub workspace: String,
-    pub lead_pane: Option<String>,
-    pub can_split: bool,
 }
 
 impl Origin {
@@ -64,15 +62,6 @@ impl Origin {
     ) -> Result<(), crate::layout::LayoutError> {
         if target == self.pane {
             return self.check_pane(model, target);
-        }
-        // A hidden agent may place beside its lead's pane.
-        if self
-            .home
-            .as_ref()
-            .is_some_and(|h| h.lead_pane.as_deref() == Some(target))
-            && self.check_pane(model, &self.pane).is_ok()
-        {
-            return Ok(());
         }
         if self.check_pane(model, &self.pane).is_ok()
             && model
@@ -431,52 +420,20 @@ impl Runtime {
                     .find_map(|s| pane_of(s).and_then(|p| m.workspace_of_pane(&p)))
             })
             .or_else(|| m.workspaces.get(m.active_workspace).map(|w| w.id.clone()))?;
-        let can_split = lead_pane.as_deref().is_some_and(|lead| {
-            let Some(tab) = m.tab_id_of_pane(lead).and_then(|t| m.tab_ref(&t).ok()) else {
-                return false;
-            };
-            let mut ids = Vec::new();
-            if let Some(root) = &tab.root {
-                root.panes(&mut ids);
-            }
-            ids.len() < 2
-                && ids.iter().all(|id| {
-                    m.panes
-                        .iter()
-                        .find(|p| &p.id == id)
-                        .is_some_and(|p| request.contains(&p.session))
-                })
-        });
-        Some(Home {
-            workspace,
-            lead_pane,
-            can_split,
-        })
+        Some(Home { workspace })
     }
 
-    /// A hidden agent's `pane.split` of its own pane: beside its lead when that tab has room
-    /// (the normal rules apply), else a tab of its own in the background. Never an error for
-    /// want of a pane, and never closing or replacing one.
-    fn hidden_split(self: &Arc<Self>, home: &Home, method: &str, p: Value) -> CallResult {
-        let mut fallback = serde_json::Map::new();
-        fallback.insert("workspace".into(), json!(home.workspace));
+    /// A hidden agent's `pane.split` of its own pane: a tab of its own in the background of
+    /// its lead's workspace. Never a split beside the lead, never an error for want of a pane.
+    fn hidden_split(self: &Arc<Self>, home: &Home, p: Value) -> CallResult {
+        let mut tab = serde_json::Map::new();
+        tab.insert("workspace".into(), json!(home.workspace));
         for key in ["argv", "cwd"] {
             if !p[key].is_null() {
-                fallback.insert(key.into(), p[key].clone());
+                tab.insert(key.into(), p[key].clone());
             }
         }
-        if home.can_split
-            && let Some(lead) = &home.lead_pane
-        {
-            let mut q = p;
-            q["pane"] = json!(lead);
-            if let Ok(made) = self.call(method, q)
-                && !crate::agents::lifecycle::placement_refused(&made)
-            {
-                return Ok(made);
-            }
-        }
-        self.call("tab.create", Value::Object(fallback))
+        self.call("tab.create", Value::Object(tab))
     }
 
     pub(crate) fn check_spawn_session(&self, session: &str) -> Result<(), ErrorBody> {
@@ -563,11 +520,12 @@ impl Runtime {
     ) -> Option<Result<(), ErrorBody>> {
         let (pane, session) = crate::access::spawn_source(c)?;
         let denied = |reason: &str| Some(Err(err("denied", format!("{method}: {reason}"))));
-        // A hidden agent has no pane in the layout: it works from its lead's workspace and tab.
-        if matches!(method, "pane.split" | "pane.split_auto" | "tab.create")
+        // A hidden agent has no pane in the layout: it works from its lead's workspace. Its own
+        // pane splits into a background tab there; any other pane is refused as for a visible
+        // agent, and the count, depth and approval limits of `invoke_pane_spawn` apply.
+        if matches!(method, "pane.split" | "tab.create")
             && let Some(home) = self.hidden_home(session, pane)
         {
-            let target = p["pane"].as_str();
             match method {
                 "tab.create" if p["workspace"].as_str() == Some(home.workspace.as_str()) => {
                     if !p["env"].is_null() {
@@ -576,9 +534,7 @@ impl Runtime {
                     return Some(Ok(()));
                 }
                 "tab.create" => return denied(HIDDEN_TABS),
-                _ if target == Some(pane)
-                    || (target.is_some() && target == home.lead_pane.as_deref()) =>
-                {
+                _ if p["pane"].as_str() == Some(pane) => {
                     if !p["env"].is_null() {
                         return denied("a pane token cannot set the split environment");
                     }
@@ -915,10 +871,9 @@ impl Runtime {
         let result = with_origin(&self.pane_tree, origin, || {
             with_acp_task_permit(acp_permit, || match &home {
                 Some(home)
-                    if matches!(method, "pane.split" | "pane.split_auto")
-                        && p["pane"].as_str() == Some(own.as_str()) =>
+                    if method == "pane.split" && p["pane"].as_str() == Some(own.as_str()) =>
                 {
-                    self.hidden_split(home, method, p)
+                    self.hidden_split(home, p)
                 }
                 _ => self.call(method, p),
             })

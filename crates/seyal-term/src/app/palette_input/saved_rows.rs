@@ -1,4 +1,5 @@
-//! Recover Favorites and Recent by stable action ID even when the browse page omits them.
+//! Recover Favorites and Recent by stable action ID, and the commands of the place (`also`), even
+//! when the browse page omits them. Any visibility: one paged walk of the list finds them all.
 
 use std::collections::HashSet;
 
@@ -9,6 +10,7 @@ pub(super) fn fetch(
     visible: &Value,
     favorites: &[String],
     recent: &[String],
+    also: &[&str],
     context: &Value,
 ) -> Value {
     let mut wanted: HashSet<&str> = favorites
@@ -22,6 +24,7 @@ pub(super) fn fetch(
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
         })
+        .chain(also.iter().copied())
         .collect();
     for row in visible["results"].as_array().into_iter().flatten() {
         if let Some(id) = row["id"].as_str() {

@@ -36,8 +36,32 @@ mod commands;
 #[cfg(test)]
 #[path = "app/compat_tests.rs"]
 mod compat_tests;
+#[path = "app/command_place.rs"]
+mod command_place;
+#[path = "app/command_results.rs"]
+mod command_results;
+#[path = "app/command_results_a11y.rs"]
+mod command_results_a11y;
+#[path = "app/command_results_draw.rs"]
+mod command_results_draw;
+#[path = "app/command_results_sync.rs"]
+mod command_results_sync;
+#[cfg(test)]
+#[path = "app/command_results_tests.rs"]
+mod command_results_tests;
+#[path = "app/waiting.rs"]
+mod waiting;
+#[path = "app/waiting_a11y.rs"]
+mod waiting_a11y;
+#[path = "app/waiting_draw.rs"]
+mod waiting_draw;
+#[cfg(test)]
+#[path = "app/waiting_tests.rs"]
+mod waiting_tests;
 #[path = "app/compose.rs"]
 mod compose;
+#[path = "app/give_agent.rs"]
+mod give_agent;
 #[path = "app/compose_motion.rs"]
 mod compose_motion;
 #[cfg(test)]
@@ -204,6 +228,8 @@ mod palette;
 #[cfg(test)]
 #[path = "app/palette_flow_tests.rs"]
 mod palette_flow_tests;
+#[path = "palette_here.rs"]
+mod palette_here;
 #[path = "app/palette_input.rs"]
 mod palette_input;
 #[path = "app/palette_pick.rs"]
@@ -499,6 +525,10 @@ enum UserEvent {
     Transfer(transfer::Step),
     /// A palette search finished on its worker.
     PaletteReady,
+    /// The finished-commands list of a pane arrived on its worker.
+    CommandsReady,
+    /// The waiting messages of an agent arrived on their worker.
+    WaitingReady,
     /// The settings window's page data (shortcuts, agent programs) arrived on its worker.
     SettingsReady,
     /// Open the folder chooser for this form field.
@@ -623,6 +653,10 @@ struct App {
     lit_list: rules::Watched,
     /// What the paste prompt shows about `pending_paste`.
     paste_summary: Option<paste_card::Summary>,
+    /// Buttons, chosen command and dropdown of finished commands (`command_results`).
+    commands: command_results::State,
+    /// Messages waiting for agents (`waiting`).
+    waiting: waiting::State,
     paste_focus: request_layout::Target,
     event_seq: u64,
     selecting: Option<String>,

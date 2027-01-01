@@ -42,6 +42,8 @@ pub(super) struct Pick {
     duration: Option<super::form::Field>,
     settings: Vec<Form>,
     setting_form: Option<Box<Form>>,
+    /// The theme last shown while moving; set once a preview is in force and must be reverted.
+    pub previewing: Option<String>,
 }
 
 /// Whether `form` is one choice and nothing else: its only field is a required pick or choice.
@@ -82,6 +84,7 @@ impl Pick {
             duration: None,
             settings: Vec::new(),
             setting_form: None,
+            previewing: None,
         })
     }
 
@@ -110,6 +113,7 @@ impl Pick {
             duration: None,
             settings: Vec::new(),
             setting_form: None,
+            previewing: None,
         }
     }
 
@@ -140,6 +144,7 @@ impl Pick {
             duration: None,
             settings: Vec::new(),
             setting_form: None,
+            previewing: None,
         }
     }
 
@@ -406,6 +411,18 @@ impl Pick {
 
     /// The form with choice `option` picked, ready to run; `None` for a choice that cannot be
     /// picked (the row says why).
+    /// The theme to try while the highlight is on choice `option`: only a named theme, never
+    /// one of the "follow" modes, which are not colours.
+    pub(super) fn theme_to_try(&self, option: usize) -> Option<String> {
+        if self.form.action != "theme.apply" || self.menu.is_some() {
+            return None;
+        }
+        let chosen = self.choices().get(option)?;
+        (chosen.available()
+            && !matches!(chosen.value.as_str(), "app" | "terminal_config" | "shell"))
+        .then(|| chosen.value.clone())
+    }
+
     pub(super) fn choose(&self, option: usize) -> Option<Form> {
         let chosen = self.choices().get(option)?;
         if !chosen.available() {
@@ -537,6 +554,7 @@ mod layout_save {
                 duration: None,
                 settings: Vec::new(),
                 setting_form: None,
+                previewing: None,
             })
         }
 

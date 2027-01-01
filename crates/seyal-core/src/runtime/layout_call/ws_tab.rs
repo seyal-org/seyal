@@ -333,11 +333,15 @@ impl Runtime {
                         if let Some(o) = crate::pane_spawn::origin() {
                             o.check_workspace(model, &a.workspace).map_err(le)?;
                         }
-                        let before = model
-                            .workspaces
-                            .get(model.active_workspace)
-                            .and_then(|w| w.tabs.get(w.active_tab))
-                            .map(|t| t.id.clone());
+                        // The workspace in front, and the tab in front of the target workspace.
+                        let before = (
+                            model.active_workspace,
+                            model
+                                .workspaces
+                                .iter()
+                                .find(|w| w.id == a.workspace)
+                                .map(|w| w.active_tab),
+                        );
                         made = Some(
                             model
                                 .create_tab_held(
@@ -351,10 +355,14 @@ impl Runtime {
                         );
                         // A hidden agent's tab opens in the background: what the person is
                         // looking at stays in front.
-                        if crate::pane_spawn::origin().is_some_and(|o| o.home.is_some())
-                            && let Some(before) = before
-                        {
-                            model.activate_tab(&before).map_err(le)?;
+                        if crate::pane_spawn::origin().is_some_and(|o| o.home.is_some()) {
+                            model.active_workspace = before.0;
+                            if let (Some(w), Some(tab)) = (
+                                model.workspaces.iter_mut().find(|w| w.id == a.workspace),
+                                before.1,
+                            ) {
+                                w.active_tab = tab;
+                            }
                         }
                         Ok(())
                     },

@@ -222,6 +222,7 @@ fn a_right_click_in_a_pane_at_a_prompt_opens_the_terminal_menu_and_each_item_wor
         menu(&app),
         [
             CopySelection,
+            GiveToAgent,
             PasteText,
             FindInPane,
             SplitPaneRight,
@@ -245,11 +246,11 @@ fn a_right_click_in_a_pane_at_a_prompt_opens_the_terminal_menu_and_each_item_wor
         );
     }
     // Keyboard: the menu takes arrows and Enter like every other menu.
-    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
-    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
-    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
+    for _ in 0..4 {
+        app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
+    }
     app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
-    app.finish_workspace_menu(Some(3));
+    app.finish_workspace_menu(Some(4));
     app.refresh_layout();
     assert_eq!(app.views.len(), 2, "Split Right split the clicked pane");
 }

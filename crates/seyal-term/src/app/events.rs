@@ -221,6 +221,8 @@ impl ApplicationHandler<UserEvent> for App {
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
                         && (self.cx_accessible_click(request.target_node)
+                            || self.command_a11y_click(request.target_node)
+                            || self.waiting_a11y_click(request.target_node)
                             || self.accessible_chip_click(request.target_node)) => {}
                 // Pop-up rows first, by their own id range, whatever else is open.
                 accesskit_winit::WindowEvent::ActionRequested(request)
@@ -413,6 +415,7 @@ impl ApplicationHandler<UserEvent> for App {
                         )
                     })
                 });
+                self.waiting_events(&events);
                 self.apply_events(events);
                 if mail_changed {
                     self.refresh_agent_status();
@@ -551,6 +554,14 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::SettingsReady => {
                 self.settings_poll();
                 self.force_dirty = true;
+                self.sync();
+            }
+            UserEvent::WaitingReady => {
+                self.waiting_take_replies();
+                self.sync();
+            }
+            UserEvent::CommandsReady => {
+                self.commands_take_replies();
                 self.sync();
             }
             UserEvent::PaletteReady => {
