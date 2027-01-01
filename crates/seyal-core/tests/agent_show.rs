@@ -564,7 +564,9 @@ fn after_a_cold_restart_the_lead_and_every_agent_are_back_and_the_file_is_an_ord
                     json!({"name":name,"kind":"fixture","argv":ARGV,"parent":"lead","placement":"split","anchor":lead["pane"]}),
                 )
             });
-            held.push(out["pane"].as_str().unwrap().to_owned());
+            // Not in the layout: `pane` is null, the id held for it is `held_pane`.
+            assert!(out["pane"].is_null(), "{out}");
+            held.push(out["held_pane"].as_str().unwrap().to_owned());
         }
         assert_eq!(panes(&rt).len(), 2, "two agents are hidden");
         rt.shutdown(std::time::Duration::from_secs(5));

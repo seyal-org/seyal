@@ -94,8 +94,26 @@ fn a_layout_and_an_agent_list_what_they_can_do_in_menu_order() {
 #[test]
 fn the_row_supplies_its_own_target_but_not_the_others() {
     let r = Runtime::new();
-    // Closing a tab needs no tab in the context: the row is the tab.
-    let tab = menu(&r, "tab", json!({}));
+    // Closing a tab needs no tab in the context: the row is the tab. "Close Other Tabs" depends
+    // on what exists (another tab in the workspace), not on the context: with one tab it is
+    // unavailable for its own stated reason, with two every entry is.
+    let t = Runtime::new();
+    let ws = ok(&t, "workspace.create", json!({"name": "w"}));
+    ok(
+        &t,
+        "tab.create",
+        json!({"workspace": ws["workspace"], "argv": ["/bin/sh"]}),
+    );
+    let one = menu(&t, "tab", json!({}));
+    let lonely: Vec<_> = one.iter().filter(|i| i["available"] == false).collect();
+    assert_eq!(lonely.len(), 1, "{one:?}");
+    assert_eq!(lonely[0]["unavailable_code"], "only_one_tab");
+    ok(
+        &t,
+        "tab.create",
+        json!({"workspace": ws["workspace"], "argv": ["/bin/sh"]}),
+    );
+    let tab = menu(&t, "tab", json!({}));
     assert!(tab.iter().all(|i| i["available"] == true), "{tab:?}");
     // Replacing a tab's layout needs the tab to replace, which the row does not supply.
     let without = menu(&r, "layout", json!({}));

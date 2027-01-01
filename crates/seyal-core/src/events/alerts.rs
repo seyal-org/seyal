@@ -473,6 +473,16 @@ fn raise(rt: &Runtime, ev: &Event) {
     let tab = pane
         .as_deref()
         .and_then(|p| rt.model.locked().tab_id_of_pane(p));
+    // An agent that is not in the layout has no pane, as in 1.0.0; the id held for it is the
+    // additive `held_pane`.
+    let held_pane = match (&pane, &session) {
+        (Some(p), Some(s)) if tab.is_none() => {
+            let model = rt.model.locked();
+            (model.reserved_pane(s) == Some(p.as_str())).then(|| p.clone())
+        }
+        _ => None,
+    };
+    let pane = if held_pane.is_some() { None } else { pane };
     let subagents = setting("notify.subagents")
         .and_then(|v| v.as_str().map(String::from))
         .unwrap_or_default();
@@ -549,7 +559,7 @@ fn raise(rt: &Runtime, ev: &Event) {
         "line": line, "reason": reason,
         "request": request, "channel": channel, "sound": sound,
         "delay_ms": setting("notify.delay_ms"), "position": setting("notify.position"),
-        "target": {"agent": agent, "pane": pane, "tab": tab, "session": session},
+        "target": {"agent": agent, "pane": pane, "held_pane": held_pane, "tab": tab, "session": session},
         "tab": tab, "unread": true, "at_ms": now_ms()});
     st.list.push_back(alert.clone());
     while st.list.len() > MAX_ALERTS {

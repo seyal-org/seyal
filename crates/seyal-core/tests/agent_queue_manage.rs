@@ -363,7 +363,7 @@ fn a_new_agent_with_the_name_of_an_old_one_is_not_mistaken_for_it() {
         .as_str()
         .unwrap()
         .to_string();
-    ok(&rt, "agent.close", json!({"agent": "same", "confirm": true}));
+    ok(&rt, "agent.close", json!({"agent": "same"}));
     let go2 = common::unique_dir("qm6b").join("go");
     busy_until(&rt, "same", &go2);
     let again = queue(&rt, "same", "for the new one");
@@ -478,8 +478,13 @@ fn messages_dropped_because_their_grant_ended_are_an_event() {
     let go = common::unique_dir("qm9").join("go");
     busy_until(&rt, "gr", &go);
     let g = grant(&rt);
-    let id = as_caller(&rt, &g, "agent.queue_reply", json!({"agent": "gr", "text": "mine"}))
-        .unwrap()["id"]
+    let id = as_caller(
+        &rt,
+        &g,
+        "agent.queue_reply",
+        json!({"agent": "gr", "text": "mine"}),
+    )
+    .unwrap()["id"]
         .as_u64()
         .unwrap();
     let changes = |rt: &Arc<Runtime>| {
@@ -491,7 +496,13 @@ fn messages_dropped_because_their_grant_ended_are_an_event() {
             .count()
     };
     let before = changes(&rt);
-    ok(&rt, "token.revoke", json!({"token_id": g.token.clone().unwrap()}));
-    until("the message is dropped", || status_of(&messages(&rt, "gr"), id) == "dropped");
+    ok(
+        &rt,
+        "token.revoke",
+        json!({"token_id": g.token.clone().unwrap()}),
+    );
+    until("the message is dropped", || {
+        status_of(&messages(&rt, "gr"), id) == "dropped"
+    });
     assert!(changes(&rt) > before, "the window is told");
 }

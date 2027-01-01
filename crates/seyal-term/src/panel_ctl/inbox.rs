@@ -307,7 +307,10 @@ impl App {
                     let identity = (
                         row["agent"].as_str().filter(|s| !s.is_empty()),
                         row["session"].as_str().filter(|s| !s.is_empty()),
-                        row["pane"].as_str().filter(|s| !s.is_empty()),
+                        row["pane"]
+                            .as_str()
+                            .or(row["held_pane"].as_str())
+                            .filter(|s| !s.is_empty()),
                     );
                     let (Some(agent), Some(session), Some(pane)) = identity else {
                         self.notify_error(

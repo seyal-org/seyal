@@ -306,7 +306,7 @@ impl Runtime {
                 for ag in self.agents.locked().values() {
                     if hit(&ag.name) || hit(&ag.kind) || ag.role.as_deref().is_some_and(&hit) {
                         out.push(json!({"kind": "agent", "agent": ag.name, "agent_kind": ag.kind, "role": ag.role,
-                            "session": ag.session, "pane": ag.pane}));
+                            "session": ag.session, "pane": self.agent_pane_fields(ag).0}));
                     }
                 }
                 // Hosts with their connection state, so one picker covers local and remote.

@@ -645,12 +645,32 @@ impl Runtime {
         self.agent_view_identity_projection(ag, false)
     }
 
+    /// What an agent reports as its `pane`. One that is not in the layout answers `null` as in
+    /// 1.0.0; the id held for it (its hooks and credentials use it) is the additive
+    /// `held_pane`, which the window and tools read when they need it.
+    pub(crate) fn agent_pane_fields(&self, ag: &Agent) -> (Value, Option<String>) {
+        let held = ag.pane.as_deref().is_some_and(|pane| {
+            let model = self.model.locked();
+            !model.panes.iter().any(|p| p.id == pane)
+                && model.reserved_pane(&ag.session) == Some(pane)
+        });
+        if held {
+            (Value::Null, ag.pane.clone())
+        } else {
+            (json!(ag.pane), None)
+        }
+    }
+
     fn agent_view_identity_projection(&self, ag: &Agent, include_places: bool) -> Value {
+        let (shown_pane, held_pane) = self.agent_pane_fields(ag);
         let mut view = json!({"agent": ag.name, "kind": ag.kind, "run_id": ag.run.id,
-            "root_run_id": ag.run.root, "parent_run_id": ag.run.parent, "driver": "pty", "session": ag.session, "pane": ag.pane,
+            "root_run_id": ag.run.root, "parent_run_id": ag.run.parent, "driver": "pty", "session": ag.session, "pane": shown_pane,
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
             "state_secs": ag.state_since.elapsed().as_secs(), "state_since_ms": ag.state_since_ms, "age_secs": ag.created.elapsed().as_secs(),
             "provider_session": ag.provider_session, "observed_provider_session": ag.observed_provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});
+        if let Some(held) = held_pane {
+            view["held_pane"] = json!(held);
+        }
         if let Some(diagnostics) = self
             .x_per_of(&ag.name, &ag.session, |per| {
                 per.slots

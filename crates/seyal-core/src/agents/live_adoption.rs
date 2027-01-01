@@ -81,7 +81,7 @@ fn report_channel_name<'a>(per: &'a super::Per, directory: &std::path::Path) -> 
     (crate::agent::valid_name(name)
         && per.token.get(..8) == Some(token)
         && per.control_path.as_deref() == Some(directory.join(format!("{prefix}.ctl")).as_path()))
-        .then_some(name)
+    .then_some(name)
 }
 
 /// Snapshot agent identities only for the exact sessions the predecessor is offering. A session
@@ -140,11 +140,18 @@ pub(crate) fn snapshot_for_sessions(
             let directory = report_dir
                 .as_ref()
                 .ok_or_else(|| err("handoff_failed", "agent report directory is unavailable"))?;
-            let launch_name = report_channel_name(per, directory)
-                .ok_or_else(|| err("handoff_failed", "agent report channel cannot be re-created safely"))?;
+            let launch_name = report_channel_name(per, directory).ok_or_else(|| {
+                err(
+                    "handoff_failed",
+                    "agent report channel cannot be re-created safely",
+                )
+            })?;
             let renamed = per.was_manually_renamed();
             if launch_name != agent.name && (!renamed || !in_layout.contains(&agent.session)) {
-                return Err(err("handoff_failed", "agent report channel cannot be re-created safely"));
+                return Err(err(
+                    "handoff_failed",
+                    "agent report channel cannot be re-created safely",
+                ));
             }
             let rename_from = renamed.then(|| launch_name.to_owned());
             let child_pid = per
@@ -220,7 +227,7 @@ pub(crate) fn snapshot_for_sessions(
             .map_err(|_| err("handoff_failed", "agent state could not be verified"))?;
         if view["session"].as_str() != Some(&session)
             || view["kind"].as_str() != Some(&kind)
-            || view["pane"].as_str() != pane.as_deref()
+            || view["pane"].as_str().or(view["held_pane"].as_str()) != pane.as_deref()
             || view["state"] != "idle"
             || view["source"] != "observed"
             || view["lifecycle_state"] != "idle"
@@ -259,7 +266,9 @@ pub(crate) fn snapshot_for_sessions(
                     && per.child_pid == Some(child_pid)
                     && per.token == agent_token
                     && per.was_manually_renamed() == rename_from.is_some()
-                    && report_dir.as_deref().and_then(|dir| report_channel_name(per, dir))
+                    && report_dir
+                        .as_deref()
+                        .and_then(|dir| report_channel_name(per, dir))
                         == Some(rename_from.as_deref().unwrap_or(&name))
                     && per.report_seq == report_seq
                     && per.report_append_seq == report_append_seq
@@ -334,7 +343,10 @@ pub(crate) fn restore_for_accepted_sessions(
             || !sessions.insert(record.session.clone())
             || !accepted.contains(record.session.as_str())
             || !crate::agent::valid_name(&record.name)
-            || record.rename_from.as_deref().is_some_and(|name| !crate::agent::valid_name(name))
+            || record
+                .rename_from
+                .as_deref()
+                .is_some_and(|name| !crate::agent::valid_name(name))
             || record.kind.trim().is_empty()
             || record
                 .provider_session
@@ -724,9 +736,9 @@ mod tests {
 
 #[cfg(test)]
 mod task_text_tests {
-    use serde_json::json;
     use super::*;
     use crate::agents::team::Task;
+    use serde_json::json;
 
     #[test]
     fn p04d_live_adoption_preserves_only_the_submitting_parent_reply_grant() {
@@ -896,17 +908,31 @@ mod task_text_tests {
         let dir = crate::test_support::unique_dir("compacted-live-receipt");
         let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
         rt.x_team(|team| {
-            team.tasks.insert("t1".into(), Task {
-                parent: "lead".into(), child: "worker".into(), parent_session: String::new(),
-                child_session: "worker-session".into(), depth: 1, status: "done".into(),
-                result: Some(("reply still served by incumbent".into(), 42)), created_ms: 12,
-                summary: "summary still served by incumbent".into(), delivery: "delivered".into(),
-                kind: "task", ext: Some(Box::default()),
-            });
+            team.tasks.insert(
+                "t1".into(),
+                Task {
+                    parent: "lead".into(),
+                    child: "worker".into(),
+                    parent_session: String::new(),
+                    child_session: "worker-session".into(),
+                    depth: 1,
+                    status: "done".into(),
+                    result: Some(("reply still served by incumbent".into(), 42)),
+                    created_ms: 12,
+                    summary: "summary still served by incumbent".into(),
+                    delivery: "delivered".into(),
+                    kind: "task",
+                    ext: Some(Box::default()),
+                },
+            );
         });
         rt.persist_task_checked("t1").unwrap();
         assert!(snapshot_for_sessions(&rt, &[]).is_ok());
-        std::fs::write(rt.tasks_file().unwrap(), b"{\"kind\":\"task_sequence\",\"high_water\":1}\n").unwrap();
+        std::fs::write(
+            rt.tasks_file().unwrap(),
+            b"{\"kind\":\"task_sequence\",\"high_water\":1}\n",
+        )
+        .unwrap();
         assert!(snapshot_for_sessions(&rt, &[]).is_err());
         rt.shutdown(std::time::Duration::from_secs(2));
         drop(rt);
@@ -984,7 +1010,8 @@ mod task_text_tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(
             &file,
-            format!("{}\n{}\n",
+            format!(
+                "{}\n{}\n",
                 json!({"id":"t1","kind":"task","status":"running","delivery":"delivered",
                     "parent":"lead","parent_session":"lead-session","child":"worker",
                     "child_session":"worker-session","created_ms":12,"access_read":true,
@@ -992,8 +1019,10 @@ mod task_text_tests {
                 json!({"id":"t2","kind":"task","status":"done","delivery":"delivered",
                     "parent":"lead","parent_session":"lead-session","child":"worker",
                     "child_session":"worker-session","created_ms":13,"access_read":true,
-                    "summary":"","result":{"text":null,"at_ms":43}})),
-        ).unwrap();
+                    "summary":"","result":{"text":null,"at_ms":43}})
+            ),
+        )
+        .unwrap();
         for _ in 0..2 {
             let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
             rt.x_team(|team| {
@@ -1004,7 +1033,9 @@ mod task_text_tests {
             });
             let reply = rt.call("agent.reply", json!({"task":"t1"})).unwrap();
             assert_eq!(reply["text"], "saved reply");
-            let receipt = rt.call("agent.await", json!({"tasks":["t2"],"timeout_ms":0})).unwrap();
+            let receipt = rt
+                .call("agent.await", json!({"tasks":["t2"],"timeout_ms":0}))
+                .unwrap();
             assert_eq!(receipt["done"][0]["result"]["at_ms"], 43, "{receipt}");
             assert!(receipt["done"][0]["result"]["text"].is_null());
             rt.persist_task_checked("t2").unwrap();

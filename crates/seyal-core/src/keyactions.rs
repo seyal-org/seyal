@@ -122,8 +122,8 @@ fn scroll_of(a: &Scrolling) -> Result<Scroll, ErrorBody> {
 pub(crate) fn waiting_targets(agents: &[Value], requests: &[Value]) -> Vec<Value> {
     let mut out: Vec<Value> = agents
         .iter()
-        .filter(|a| a["state"] == "blocked" && a["pane"].is_string())
-        .map(|a| json!({"agent": a["agent"], "pane": a["pane"]}))
+        .filter(|a| a["state"] == "blocked" && (a["pane"].is_string() || a["held_pane"].is_string()))
+        .map(|a| json!({"agent": a["agent"], "pane": if a["pane"].is_string() { &a["pane"] } else { &a["held_pane"] }}))
         .collect();
     for r in requests.iter().filter(|r| r["status"] == "pending") {
         let pane = r["review"]["asked_by"]["pane"]

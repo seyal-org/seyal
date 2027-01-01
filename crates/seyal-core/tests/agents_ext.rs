@@ -437,10 +437,12 @@ fn focus_targets_the_pane_and_marks_seen() {
     assert_eq!(d["unread"], false);
     assert!(d["settled"].is_null(), "focus never settles");
     start(&r, "nop", "fake", "sleep 60");
-    assert_eq!(
-        ok(&r, "agent.focus", json!({"agent": "nop"}))["focused"],
-        false
-    );
+    // An agent with no pane in the layout: the person's focus (this call) shows it in a tab of
+    // its own and then focuses it, so nothing running is ever out of reach. A tool still gets
+    // `focused: false, reason: no_pane` (agent_held_pane covers that).
+    let shown = ok(&r, "agent.focus", json!({"agent": "nop"}));
+    assert_eq!(shown["focused"], true, "{shown}");
+    assert!(shown["pane"].is_string());
 }
 
 // ---------------------------------------------------------------- AGT-014

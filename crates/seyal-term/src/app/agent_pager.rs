@@ -493,10 +493,10 @@ mod tests {
     /// A permission request of an agent that is hidden: it carries the id held for the agent.
     fn hidden_request(rt: &Arc<Runtime>, s: &[String]) -> (String, Value) {
         rt.call("agent.show", json!({"agent":"w2"})).unwrap();
-        let pane = rt.call("agent.get", json!({"agent":"w1"})).unwrap()["pane"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        // Not in the layout: `pane` is null, the id held for it is `held_pane`.
+        let got = rt.call("agent.get", json!({"agent":"w1"})).unwrap();
+        assert!(got["pane"].is_null(), "{got}");
+        let pane = got["held_pane"].as_str().unwrap().to_owned();
         assert!(!shown_sessions(rt).contains(&s[1]), "w1 is hidden");
         // A real request, asked by the hidden agent: it carries the id held for it.
         let request = rt

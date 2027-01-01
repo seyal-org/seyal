@@ -332,7 +332,13 @@ impl Runtime {
                 .get(a)
                 .ok_or_else(|| err("not_found", format!("no agent {a}")))?;
             self.check_spawn_session(&agent.session)?;
-            panes.extend(agent.pane.clone());
+            // An agent that never had a pane in the layout has none to close, as in 1.0.0; one
+            // that was paged away asks, as its pane would have.
+            let never_shown =
+                self.agent_pane_fields(agent).1.is_some() && !self.paged_away(&agent.session);
+            if !never_shown {
+                panes.extend(agent.pane.clone());
+            }
         } else if let Some(x) = p["pane"].as_str() {
             panes.push(x.to_string());
         } else if p["tab"].is_string() || p["workspace"].is_string() {
@@ -472,7 +478,7 @@ impl Runtime {
         }
         let mut out = report;
         out["mode"] = json!(if detach { "detach" } else { "close" });
-        out["pane"] = json!(ag.pane);
+        out["pane"] = self.agent_pane_fields(&ag).0;
         Ok(out)
     }
 

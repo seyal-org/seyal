@@ -255,7 +255,8 @@ impl Runtime {
                     .is_none_or(|generation| agent.submission_generation == generation)
         });
         let mut basis = status.clone();
-        let result = result.map(|(text, at)| (Some(text), at))
+        let result = result
+            .map(|(text, at)| (Some(text), at))
             .or_else(|| ext.restored_result_at_ms.map(|at| (None, at)));
         let pending_settlement = result.is_some() && status != "done";
         if result.is_some() && matches!(status.as_str(), "running" | "done") {
@@ -608,7 +609,10 @@ impl Runtime {
             let Some(run_id) = v["run_id"].as_str().filter(|id| !id.is_empty()) else {
                 continue;
             };
-            let pane = v["pane"].as_str().map(str::to_owned);
+            let pane = v["pane"]
+                .as_str()
+                .or(v["held_pane"].as_str())
+                .map(str::to_owned);
             authorized.insert(n.clone(), (sid.clone(), run_id.to_owned(), pane));
             let state = v["state"].as_str().unwrap_or("unknown");
             let (unread, settled, snooze, alias) = self.x_per(n, &sid, |per| {
@@ -652,6 +656,7 @@ impl Runtime {
                     {
                         return None;
                     }
+                    let pane = self.agent_pane_fields(current).0;
                     Some(json!({"key": e.key, "agent": e.id, "pane": pane,
                         "unread": e.title, "at_ms": e.at_ms}))
                 })

@@ -400,7 +400,10 @@ pub(in crate::app) fn agent_needs_you<'a>(
     request_panes: impl Iterator<Item = &'a str>,
 ) -> bool {
     unwoken_mail(row)
-        || (row["state"] == "blocked" && !request_panes.into_iter().any(|pane| row["pane"] == pane))
+        || (row["state"] == "blocked"
+            && !request_panes
+                .into_iter()
+                .any(|pane| row["pane"] == pane || row["held_pane"] == pane))
 }
 
 fn row_height(e: &InboxEntry) -> f32 {

@@ -13,7 +13,7 @@ pub(in crate::app) struct Place {
 
 pub(in crate::app) fn place(x: &Value) -> Option<Place> {
     Some(Place {
-        pane: opt(&x["pane"], 64)?,
+        pane: opt(&x["pane"], 64).or_else(|| opt(&x["held_pane"], 64))?,
         tab: opt(&x["tab"], 64).unwrap_or_default(),
         workspace: opt(&x["workspace"], 64).unwrap_or_default(),
     })

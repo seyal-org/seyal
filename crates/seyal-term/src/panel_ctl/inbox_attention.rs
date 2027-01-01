@@ -65,7 +65,10 @@ impl App {
             .iter()
             .filter(|row| panels::agent_needs_you(row, request_panes.iter().map(String::as_str)))
         {
-            if let Some(pane) = row["pane"].as_str().filter(|p| !p.is_empty())
+            if let Some(pane) = row["pane"]
+                .as_str()
+                .or(row["held_pane"].as_str())
+                .filter(|p| !p.is_empty())
                 && seen.insert(pane)
             {
                 let target = match (row["agent"].as_str(), row["session"].as_str()) {
