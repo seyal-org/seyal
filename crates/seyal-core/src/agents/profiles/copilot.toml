@@ -208,6 +208,10 @@ resume = ["copilot", "--resume", "{session}"]
 [drivers.acp]
 command = ["copilot", "--acp"]
 
+[drivers.acp.edit]
+event = "tool_call"
+path_field = "/locations/*/path"
+
 [mcp]
 register = ["copilot", "mcp", "add", "{name}", "--", "{launch...}"]
 list = ["copilot", "mcp", "list"]

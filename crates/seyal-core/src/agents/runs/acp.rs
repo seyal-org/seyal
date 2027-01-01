@@ -253,8 +253,10 @@ impl Runtime {
         let Some(path) = cwd.to_str().filter(|p| self.scrub_text(p) == *p) else {
             return;
         };
-        let repo =
-            crate::vcs::repo_of(cwd).and_then(|(p, _)| p.to_str().map(|s| self.scrub_text(s)));
+        let repo = self
+            .authorized_checkout_root(cwd)
+            .filter(|p| self.scrub_text(p) == *p);
+        let branch = repo.as_deref().and_then(|repo| self.launch_branch(repo));
         self.update_run(id, |row| {
             if row.driver != "acp" || row.acp.is_some() {
                 return;
@@ -265,8 +267,11 @@ impl Runtime {
                 claimed: false,
             });
             row.home = json!({"path":path,"repo":repo});
-            if let Some(repo) = repo {
-                row.repos.push(repo);
+            if let Some(branch) = branch {
+                row.home["branch"] = json!(branch);
+            }
+            if let Some(repo) = &repo {
+                row.repos.push(repo.clone());
             }
             row.append(
                 Source::Seyal,
@@ -274,6 +279,9 @@ impl Runtime {
                 json!({"driver":"acp","protocol":1}),
             );
         });
+        if let Some(repo) = repo {
+            self.remember_run_checkout(id, &repo);
+        }
         self.flush_run(id);
     }
 

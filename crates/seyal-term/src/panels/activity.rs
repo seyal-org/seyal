@@ -354,7 +354,8 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                     .as_str()
                     .map(path)
                     .filter(|s| !s.is_empty()),
-                home_branch: opt(&x["home"]["worktree"]["branch"], 160),
+                home_branch: opt(&x["home"]["worktree"]["branch"], 160)
+                    .or_else(|| opt(&x["home"]["branch"], 160)),
                 current_dir: x["current_dir"]
                     .as_str()
                     .map(path)
@@ -364,6 +365,7 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                     .into_iter()
                     .flatten()
                     .take(8)
+                    .chain(x.get("last_other_repo"))
                     .filter_map(|r| r.as_str().map(path).filter(|s| !s.is_empty()))
                     .collect(),
                 exited: x["exited"] == true,

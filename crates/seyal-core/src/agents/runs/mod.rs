@@ -161,6 +161,7 @@ mod acp;
 mod actions;
 mod capture;
 mod changes;
+mod edits;
 mod git;
 mod git_journal;
 mod git_scan;

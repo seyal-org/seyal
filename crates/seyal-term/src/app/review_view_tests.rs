@@ -907,3 +907,149 @@ fn opening_the_view_keeps_every_pane_size_and_nothing_typed_reaches_a_terminal()
         std::thread::sleep(std::time::Duration::from_millis(40));
     }
 }
+
+fn attributed_changes(second: bool) -> Changes {
+    let alpha = json!({"agent":"alpha","run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"});
+    let zeta = json!({"agent":"zeta","run_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"});
+    let shared = if second {
+        json!([alpha.clone(), zeta])
+    } else {
+        json!([alpha.clone()])
+    };
+    super::super::panels::parse_changes(
+        REPO,
+        &json!({
+            "files":[{"path":"a.rs","status":"M"},{"path":"package.json","status":"M"},
+                     {"path":"b.rs","status":"M"}],
+            "diff":DIFF,
+            "attribution":{
+                "a.rs":{"agents":[alpha],"changed_since":false},
+                "package.json":{"agents":shared,"changed_since":true}
+            }
+        }),
+    )
+}
+
+#[test]
+fn review_groups_a_shared_file_twice_and_keeps_unreported_files_separate() {
+    let mut app = view_app();
+    let layout = app.review_view_layout();
+    app.panels.changes = attributed_changes(false);
+    let rows = view::accessible_view(&app.panels, &layout).rows;
+    assert!(
+        !rows
+            .iter()
+            .any(|(_, label, _)| label == "alpha" || label == "You, or not known")
+    );
+    app.panels.changes = attributed_changes(true);
+    app.panels.activity = super::super::panels::parse_activity(&json!({"activity":{"agents":[
+        {"agent":"alpha","state":"idle"},
+        {"agent":"zeta","state":"blocked"}
+    ]}}));
+    let rows = view::accessible_view(&app.panels, &layout).rows;
+    let at = |needle: &str| {
+        rows.iter()
+            .position(|(_, label, _)| label == needle)
+            .unwrap()
+    };
+    assert!(at("zeta") < at("alpha"));
+    assert!(at("alpha") < at("You, or not known"));
+    let shared: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, label, _))| {
+            label.starts_with("File package.json")
+                && label.contains("Two agents")
+                && label.contains("Changed since")
+        })
+        .collect();
+    assert_eq!(shared.len(), 2);
+    assert!(shared[0].0 < at("alpha") && shared[1].0 > at("alpha"));
+    let unknown = rows
+        .iter()
+        .position(|(_, label, _)| label.starts_with("File b.rs"))
+        .unwrap();
+    assert!(unknown > at("You, or not known"));
+    app.review_view_accessible_click((shared[1].1).0);
+    assert_eq!(
+        view::shown_path(&app.panels).as_deref(),
+        Some("package.json")
+    );
+}
+
+#[test]
+fn review_send_uses_exact_attribution_and_leaves_the_shared_comment_for_a_choice() {
+    let mut app = view_app();
+    app.panels.changes = attributed_changes(true);
+    listed(
+        &mut app,
+        json!({"comments":[
+            {"id":1,"file":"a.rs","side":"new","line":2,"text":"check","state":"current","revision":base()},
+            {"id":2,"file":"package.json","side":"new","line":1,"text":"check","state":"current","revision":base()}
+        ]}),
+    );
+    let candidates = json!([
+        {"agent":"alpha","run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cwd":REPO,"state":"idle"},
+        {"agent":"zeta","run_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cwd":REPO,"state":"idle"}
+    ]);
+    app.open_send_sheet(&candidates);
+    assert_eq!(sheet(&app).ids, [1]);
+    assert_eq!(sheet(&app).to(), "alpha");
+    app.sheet_close();
+    letter(&mut app, "]");
+    assert_eq!(
+        view::shown_path(&app.panels).as_deref(),
+        Some("package.json")
+    );
+    app.open_send_sheet(&candidates);
+    assert_eq!(sheet(&app).ids, [2]);
+    assert!(sheet(&app).picked.is_none());
+}
+
+#[test]
+fn review_attribution_stays_readable_in_both_palettes_and_keyboard_only() {
+    let mut app = view_app();
+    app.panels.changes = attributed_changes(true);
+    let draw = |app: &App, dark| {
+        let mut scene = super::super::gpu::UiScene::default();
+        view::draw(
+            &mut scene,
+            app.review_region(),
+            &app.review_view_layout(),
+            &app.panels,
+            [0.0, 0.0],
+            app.appearance.colors(dark, false),
+        );
+        scene
+            .texts()
+            .into_iter()
+            .map(|entry| entry.text.clone())
+            .collect::<Vec<_>>()
+    };
+    for dark in [false, true] {
+        let words = draw(&app, dark);
+        for label in ["alpha", "zeta", "Two agents", "You, or not known"] {
+            assert!(
+                words.iter().any(|word| word == label),
+                "{label} in {words:?}"
+            );
+        }
+    }
+    app.viewport_size = (700, 540);
+    assert_eq!(app.review_view_layout().files[2], 0.0);
+    letter(&mut app, "]");
+    assert_eq!(
+        view::shown_path(&app.panels).as_deref(),
+        Some("package.json")
+    );
+    for dark in [false, true] {
+        let words = draw(&app, dark);
+        assert!(
+            words
+                .iter()
+                .any(|word| word.contains("package.json · Two agents · Changed since"))
+        );
+    }
+    letter(&mut app, "]");
+    assert_eq!(view::shown_path(&app.panels).as_deref(), Some("b.rs"));
+}

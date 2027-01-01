@@ -41,6 +41,7 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
             revision: None,
             digest: None,
             digest_envelope: None,
+            edit: None,
             fields: vec!["a".into(), "b".into(), "c".into()],
             matched: Some(Vec::new()),
             exact: Vec::new(),
@@ -467,6 +468,7 @@ fn competing_profile() -> HookProfile {
         opt_in_events: None,
         shared_server: None,
         correlation: None,
+        edit: None,
         settings: vec![".competing".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -656,6 +658,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         opt_in_events: None,
         shared_server: None,
         correlation: None,
+        edit: None,
         settings: vec![".largest".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -721,6 +724,7 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
             revision: None,
             digest: None,
             digest_envelope: None,
+            edit: None,
             fields: names.clone(),
             matched: Some(names.clone()),
             exact: Vec::new(),
@@ -907,4 +911,37 @@ fn a_boolean_settlement_marker_and_an_error_reason_survive_the_wire() {
         assert!(observed["background"].is_null(), "{observed}");
     }
     assert!(map_event(&profile, "Stop", &json!({"fullyIdle":"false"})).is_none());
+}
+
+#[test]
+fn a_declared_edit_sends_the_exact_path_and_none_of_the_edit_payload() {
+    let profile = prof(CLAUDE).unwrap();
+    let event = "PostToolUse";
+    let path = "/repo/with spaces/file.txt";
+    let payload = json!({
+        "tool_name":"Edit","session_id":"private session",
+        "tool_input":{"file_path":path,"new_string":"private edit"},
+        "tool_response":"private content", "prompt":"private prompt"
+    });
+    let mut sent = None;
+    send_hook_report(
+        "p1",
+        "claude",
+        event,
+        &payload,
+        &mut |report| {
+            if report["hook"]["needs"] == true {
+                Ok(needs_answer(&profile, event))
+            } else {
+                sent = Some(report);
+                Ok(json!({}))
+            }
+        },
+        &|| true,
+    )
+    .unwrap();
+    let sent = sent.unwrap();
+    assert_eq!(sent["hook"]["edit_path"], path, "{sent}");
+    assert_eq!(sent["hook"]["fields"], json!({}), "{sent}");
+    assert!(!sent.to_string().contains("private"));
 }

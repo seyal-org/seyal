@@ -38,9 +38,16 @@ Press **Cmd+Shift+G** to open Changes for the focused pane’s checkout. Select 
 
 **Not in release 1.0.0.** **Return** opens the file inside the panel instead, and **O** opens the diff in the pager pane (see [Open a file](#open-a-file)).
 
-To review one agent's work instead, right-click its row in **Agents** and choose **Show Changes**. The view lists the agent's home repository first (its worktree, or the folder it started in), then a section for each other repository its process was seen working in. Press **Esc**, or focus another pane, to go back to the focused pane's changes. Seyal sees a repository only when the agent's process enters it, and it does not watch files. Edits the agent makes by full path in a repository it never entered are not listed. The view says so, and notes that other repositories show all their uncommitted changes, which may include work that is not the agent's. Core keeps up to eight repositories per agent and reads the agent's folder whenever anything asks for the agent, so `seyal --ctl agent.get '{"agent":"NAME"}'` shows `home` (with its `repo`), `repos` and `repos_more`, and `agent.list` shows the same for every agent. **Not in release 1.0.0:** `activity.state` also carries the scoped `home`, `repos`, `current_dir` and `exited` fields alongside `repo_count`. `seyal --ctl changes.get '{"agent":"NAME"}'` returns the same per-repository changes the view shows (files only, home first); give `path` or `agent`, not both. The MCP tool `seyal_changes_get` takes the same `agent` field. The lists end with the agent.
+To review one agent's work, right-click its row in **Agents** and choose **Show Changes**. The view lists the agent's home repository first, then the other repositories where Seyal verified that its process worked. Each section shows the checkout's current uncommitted changes. Press **Esc**, or focus another pane, to go back to the focused pane's changes.
 
-**Not in release 1.0.0.** The agent row keeps Core's recorded home folder and worktree branch when its process changes directories. A separate line says where its verified process is working while away, or names another repository it entered after exit. The Changes view states the limit of this evidence: the repository lists are *not* file authorship. A second agent or a person may have changed those files; do not use the list alone to decide whom to send a line comment to.
+**Not in release 1.0.0.** The agent row keeps its recorded home folder and branch while it moves. A separate line shows its verified working folder while away or names another repository after it exits. With **Save run history** enabled, the home and recorded repository list survive a service restart. Open the run from **Activity** to see its home.
+
+**Not in release 1.0.0.** Use `changes.get` from the CLI with `path`, `agent` or `run_id`. The last two return current files by repository, home first, without diff text. Opening a retained run by ID requires full local access. The MCP tool accepts `path` or `agent` and returns only the attribution in its grant. Repositories outside the run's recorded list are outside this view. A file can have contributions from a person, an agent, or both.
+
+```sh
+seyal --ctl changes.get '{"agent":"NAME"}'
+seyal --ctl changes.get '{"run_id":"RUN_ID"}'
+```
 
 Use **Cmd+Shift+O** to browse files. Seyal allows browsing in the focused pane’s working directory and Git root when it knows them. If a folder needs permission, press **Enter** to allow the displayed folder. Select a file and press **Enter** to insert its quoted path in your terminal.
 
@@ -97,6 +104,13 @@ A comment on removed lines whose diff base has since moved (you committed, or sw
 **Not in release 1.0.0.** Click **⤢** above an open file, press **W** in the line cursor, or choose **Review Changes** in the command palette. The view opens over the terminal panes and the right panel. Your panes keep running and keep their sizes, and while the view is open nothing you type, paste or compose goes to a terminal. Press **Esc** or the close button to leave.
 
 It lists the changed files (and files that only have comments) beside the diff. **Unified** shows one column; **Side by side** shows the old lines beside the new ones and needs a wide window. Dragging, the comment box and **Send** work as in the panel. In a narrow window the file list gives way to **‹** and **›** buttons.
+
+**Not in release 1.0.0.** When at least two agents have recorded edits among the listed files, Review follows the order shown in **Agents**. Retained agents absent from that list follow by name. A file reported by two agents appears under both with **Two agents**. Files with no report appear under **You, or not known**. **Changed since** means the current content differs from the last recorded version of every contributing run. With zero or one contributing agent the file list keeps its usual layout.
+
+File evidence comes from a supported agent reporting a completed edit. Core reads a bounded fingerprint in an authorized repository for that run and stores the file path and time with the fingerprint. The attribution record contains no file content. Reports can miss changes, including edits through unreported tools and edits in repositories outside the recorded list. A worktree by itself gives no file attribution.
+
+When file evidence is available, **Send** starts with comments for the selected file's recipient. A single exact run with current evidence is preselected when it can take comments. For shared, changed, unreported or unavailable files, choose a recipient in the sheet. Comments for a different recipient stay available for the next send.
+
 
 With the keyboard: **Up** and **Down** move the line cursor (**Shift** extends), **Left** and **Right** pick a side, **Return** comments, **E** edits, **Space** resolves or reopens, **Delete** twice deletes, **L** goes to the next comment, **[** and **]** change file, **S** sends, **U** switches Unified and Side by side, **V** switches All changes and New since I sent, **R** undoes the change under the cursor, **Z** puts the last one back.
 

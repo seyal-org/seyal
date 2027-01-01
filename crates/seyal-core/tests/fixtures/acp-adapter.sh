@@ -48,6 +48,15 @@ while IFS= read -r line; do
             echo 'api_key: diagnostic-secret' >&2
             exec 0<&-; echo cancel-write-closed >> requests; sleep 1; exit 0 ;;
           *close-failure*) fail_close=1 ;;
+          *edit-evidence-fixture*)
+            update '{"sessionUpdate":"tool_call","toolCallId":"edit-one","title":"private input sentinel","kind":"edit","status":"in_progress","locations":[{"path":"hand.txt"}],"rawInput":{"text":"private input sentinel"}}'
+            printf 'fixture edit\n' > written.txt
+            update '{"sessionUpdate":"tool_call_update","toolCallId":"edit-one","status":"completed","locations":[{"path":"written.txt"}],"content":[{"type":"content","content":{"type":"text","text":"private input sentinel"}}]}'
+            update '{"sessionUpdate":"tool_call","toolCallId":"failed-edit","title":"Failed edit","kind":"edit","status":"failed","locations":[{"path":"hand.txt"}]}'
+            update '{"sessionUpdate":"tool_call","toolCallId":"retyped","title":"Corrected","kind":"edit","status":"in_progress","locations":[{"path":"hand.txt"}]}'
+            update '{"sessionUpdate":"tool_call_update","toolCallId":"retyped","status":"completed","kind":"read"}'
+            reply '{"stopReason":"end_turn"}'
+            continue ;;
           *permission-fixture*)
             emit '{"jsonrpc":"2.0","id":"tool-a","method":"session/request_permission","params":{"sessionId":"test-session","toolCall":{"toolCallId":"fixture-operation","title":"Inspect synthetic file","kind":"read"},"options":[{"optionId":"yes","name":"Allow once","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}'
             IFS= read -r answer; log_wire client "$answer"

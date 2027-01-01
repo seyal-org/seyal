@@ -387,7 +387,7 @@ impl Runtime {
     /// A place comes from an approved launch root or a verified process, never a string
     /// interpolated into the terminal. A path in this display projection carries no authority.
     pub(crate) fn run_places(&self, name: &str, session: &str) {
-        let places = self.redact_value(&self.agent_places(name, session));
+        let mut places = self.redact_value(&self.agent_places(name, session));
         let mut book = self.runs.locked();
         let Some(row) = book
             .rows
@@ -404,11 +404,24 @@ impl Runtime {
             .take(super::super::places::MAX_REPOS)
             .map(String::from)
             .collect::<Vec<_>>();
-        if row.home == places["home"] && row.repos == repos {
+        let home = if row.home.is_null() {
+            places["home"].clone()
+        } else {
+            row.home.clone()
+        };
+        let mut retained = row.repos.clone();
+        for repo in repos {
+            if retained.len() < super::super::places::MAX_REPOS && !retained.contains(&repo) {
+                retained.push(repo);
+            }
+        }
+        if row.home == home && row.repos == retained {
             return;
         }
-        row.home = places["home"].clone();
-        row.repos = repos;
+        row.home = home;
+        row.repos = retained;
+        places["home"] = row.home.clone();
+        places["repos"] = json!(row.repos);
         row.append(Source::Observed, "worktree", places);
         let id = row.run_id.clone();
         drop(book);

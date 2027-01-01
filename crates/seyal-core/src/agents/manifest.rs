@@ -202,8 +202,8 @@ pub struct Perm {
 
 mod hook_profile;
 pub use hook_profile::{
-    HookCorrelation, HookEvent, HookOut, HookPlugin, HookProfile, HookRule, HookShape, HookWait,
-    HookWhen, SharedServer,
+    EditReport, HookCorrelation, HookEvent, HookOut, HookPlugin, HookProfile, HookRule, HookShape,
+    HookWait, HookWhen, SharedServer,
 };
 
 /// How the older installer (`integration.hook_install`) writes a kind's hooks.

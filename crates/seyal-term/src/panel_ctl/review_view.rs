@@ -150,14 +150,17 @@ impl App {
         self.panels.diff_first = 0;
         self.panels.review.file_changed();
         let list = self.review_view_layout().file_rows();
+        let index_in_list = view::file_list_row(&self.panels, &files, index, list);
         let review = &mut self.panels.review.view;
         review.first = 0;
         review.cursor = 0;
         review.comment = None;
-        if index < review.file_first {
-            review.file_first = index;
-        } else if list > 0 && index >= review.file_first + list {
-            review.file_first = index + 1 - list;
+        if let Some(index) = index_in_list {
+            if index < review.file_first {
+                review.file_first = index;
+            } else if index >= review.file_first + list {
+                review.file_first = index + 1 - list;
+            }
         }
         self.announce(format!("File {}", file.path));
     }
@@ -167,11 +170,16 @@ impl App {
         let Some(current) = view::current_file(&self.panels, &files) else {
             return;
         };
-        let next = if forward {
-            (current + 1).min(files.len() - 1)
-        } else {
-            current.saturating_sub(1)
+        let order = view::file_step_order(&self.panels, &files);
+        let Some(at) = order.iter().position(|index| *index == current) else {
+            return;
         };
+        let next = if forward {
+            (at + 1).min(order.len() - 1)
+        } else {
+            at.saturating_sub(1)
+        };
+        let next = order[next];
         if next != current {
             self.view_select_file(next);
         }
@@ -581,7 +589,8 @@ impl App {
         let layout = self.review_view_layout();
         let whole = whole as isize;
         if contains(layout.files, self.logical_pointer()) {
-            let most = view::files(&self.panels)
+            let files = view::files(&self.panels);
+            let most = view::list_rows(&self.panels, &files)
                 .len()
                 .saturating_sub(layout.file_rows());
             let first = &mut self.panels.review.view.file_first;

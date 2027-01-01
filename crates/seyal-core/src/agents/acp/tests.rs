@@ -19,6 +19,7 @@ fn profile_argv_is_literal_bounded_and_takeover_pinned() {
         takeover: Some(vec!["bob".into(), "--resume".into(), "{session}".into()]),
         meta: HashMap::new(),
         permissions: vec![],
+        edit: None,
     };
     assert!(good.validate().is_ok());
     let bad = Profile {
@@ -26,6 +27,7 @@ fn profile_argv_is_literal_bounded_and_takeover_pinned() {
         takeover: Some(vec!["bob".into(), "--resume".into()]),
         meta: HashMap::new(),
         permissions: vec![],
+        edit: None,
     };
     assert!(bad.validate().is_err());
     for takeover in [
@@ -200,6 +202,7 @@ fn fixture(script: &str) -> Driver {
         takeover: None,
         meta: HashMap::new(),
         permissions: vec![],
+        edit: None,
     };
     Driver::spawn(&profile, "/", &HashMap::new(), &[]).unwrap()
 }

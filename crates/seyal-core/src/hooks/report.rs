@@ -122,7 +122,7 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
             matched.push(&w.field);
         }
     }
-    json!({
+    let mut answer = json!({
         "applied": false,
         "revision": profile_revision(profile),
         "needs": fields_read(profile, event),
@@ -134,7 +134,11 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
         "digest_envelope": profile.correlation.as_ref()
             .filter(|c| c.submit_event == event)
             .and_then(|c| c.prompt_envelope.as_deref()),
-    })
+    });
+    if let Some(edit) = profile.edit.as_ref().filter(|edit| edit.event == event) {
+        answer["edit"] = json!(edit);
+    }
+    answer
 }
 
 /// What the hook process learns from `needs_answer`.
@@ -160,6 +164,9 @@ pub struct Needs {
     /// Optional strict wrapper parser for the digest field.
     #[serde(default)]
     pub digest_envelope: Option<String>,
+    /// A successful edit event can send only its declared path.
+    #[serde(default)]
+    pub edit: Option<crate::agents::manifest::EditReport>,
 }
 
 /// Why a hook event was not reported. Nothing is sent rather than a report whose cut fields could
@@ -388,6 +395,29 @@ pub fn hook_report(
     Ok(request(pane, kind, event, &kept, revision))
 }
 
+fn edit_request(
+    pane: &str,
+    kind: &str,
+    event: &str,
+    payload: &Value,
+    needs: &Needs,
+) -> Option<Value> {
+    let edit = needs.edit.as_ref().filter(|edit| edit.event == event)?;
+    if let Some(when) = &edit.when
+        && !super::lookup(payload, &when.field).is_some_and(|value| when.values.contains(value))
+    {
+        return None;
+    }
+    let mut report = request(pane, kind, event, &Map::new(), None);
+    if let Some(path) = super::lookup(payload, &edit.path_field)
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty() && p.len() <= 2048 && !p.chars().any(char::is_control))
+    {
+        report["hook"]["edit_path"] = json!(path);
+    }
+    Some(report)
+}
+
 /// Why `send_hook_report` did not deliver a report.
 #[derive(Debug)]
 pub enum SendFailure {
@@ -435,10 +465,16 @@ pub fn send_hook_report(
                 }
             }
         }
-        let mut report = hook_report(pane, kind, event, &safe_payload, || Some(needs))
-            .map_err(SendFailure::NotReported)?;
+        let mut report = match edit_request(pane, kind, event, payload, &needs) {
+            Some(report) => report,
+            None => hook_report(pane, kind, event, &safe_payload, || Some(needs))
+                .map_err(SendFailure::NotReported)?,
+        };
         if let Some(revision) = revision.filter(|r| r.len() <= 64) {
             report["hook"]["revision"] = Value::String(revision);
+        }
+        if !fits(&report) {
+            return Err(SendFailure::NotReported(NotReported::Oversize));
         }
         match call(report) {
             Err(ClientError::Service(e))

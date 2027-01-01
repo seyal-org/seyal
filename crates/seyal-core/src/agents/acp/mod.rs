@@ -4,7 +4,9 @@
 //! Wire contract: official ACP schema v1.39.1, pinned at
 //! `agentclientprotocol/agent-client-protocol@ab8f3f9691c6f31a79acd98ac5163244b5553f7b`.
 
+mod edit_reports;
 pub(crate) mod managed;
+pub use edit_reports::EditReport;
 mod permissions;
 mod takeover_support;
 
@@ -46,6 +48,8 @@ pub struct Profile {
     pub meta: HashMap<String, Value>,
     #[serde(default)]
     pub permissions: Vec<super::manifest::Perm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<EditReport>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +58,7 @@ pub(crate) enum ProfileValidationError {
     Takeover,
     Permissions,
     Meta,
+    Edit,
 }
 impl std::fmt::Display for ProfileValidationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -64,6 +69,9 @@ impl std::fmt::Display for ProfileValidationError {
             }
             Self::Permissions => "permissions exceed 64 entries",
             Self::Meta => "meta exceeds 64 entries or 16 KiB",
+            Self::Edit => {
+                "edit requires a tool_call or tool_call_update event with a bounded path selector"
+            }
         })
     }
 }
@@ -86,6 +94,9 @@ impl Profile {
         }
         if self.permissions.len() > 64 {
             return Err(ProfileValidationError::Permissions);
+        }
+        if self.edit.as_ref().is_some_and(|edit| !edit.valid()) {
+            return Err(ProfileValidationError::Edit);
         }
         if self.meta.len() > 64
             || serde_json::to_vec(&self.meta).map_or(true, |v| v.len() > 16 * 1024)
@@ -301,6 +312,7 @@ pub(crate) struct Driver {
     transport: Arc<Transport>,
     capabilities: Mutex<Option<Capabilities>>,
     meta: HashMap<String, Value>,
+    edits: Option<(EditReport, Mutex<edit_reports::PendingEdits>)>,
 }
 
 impl Driver {
@@ -385,6 +397,7 @@ impl Driver {
             }),
             capabilities: Mutex::new(None),
             meta: profile.meta.clone(),
+            edits: profile.edit.clone().map(|edit| (edit, Mutex::default())),
         })
     }
 

@@ -213,6 +213,10 @@ about = "Runs commands without filesystem sandbox restrictions"
 [drivers.acp]
 command = ["codex-acp"]
 
+[drivers.acp.edit]
+event = "tool_call"
+path_field = "/locations/*/path"
+
 [mcp]
 register = ["codex", "mcp", "add", "{name}", "--", "{launch...}"]
 list = ["codex", "mcp", "list"]

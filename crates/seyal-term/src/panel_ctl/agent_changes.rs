@@ -1128,6 +1128,8 @@ impl App {
             truncated: changes["truncated"] == true,
             error: None,
             unusable: Vec::new(),
+            attribution: Default::default(),
+            attribution_truncated: false,
         };
         if let Some(run) = self
             .panels

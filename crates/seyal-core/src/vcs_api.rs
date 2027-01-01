@@ -159,34 +159,53 @@ fn active_writers(rt: &Arc<Runtime>, path: &std::path::Path) -> Vec<String> {
 /// repos_more}`. A repository that cannot be read carries `error` instead of `changes`.
 fn agent_changes(rt: &Arc<Runtime>, agent: &str) -> CallResult {
     let view = rt.call("agent.get", json!({"agent": agent}))?;
+    Ok(place_changes(rt, &view, None))
+}
+
+fn place_changes(rt: &Runtime, view: &Value, run: Option<&str>) -> Value {
+    let unavailable =
+        || json!({"message":"The recorded checkout is unavailable or has changed identity"});
     let home = view["home"]["repo"].as_str();
-    let mut repos: Vec<String> = view["repos"]
+    let mut repos: Vec<&str> = view["repos"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|r| r.as_str())
-        // Recheck the ambient caller's scope and the nearest checkout marker before invoking Git.
-        .filter_map(|repo| rt.authorized_checkout_root(std::path::Path::new(repo)))
         .collect();
     // The home repository leads; the others keep the order they were entered in.
-    repos.sort_by_key(|r| Some(r.as_str()) != home);
+    repos.sort_by_key(|r| Some(*r) != home);
     let repos: Vec<Value> = repos
         .iter()
-        .map(|repo| {
-            let mut entry = json!({"repo": repo, "home": Some(repo.as_str()) == home});
-            match vcs::worktree::changes(std::path::Path::new(repo), None, None) {
+        .filter_map(|&repo| {
+            let mut entry = json!({"repo": repo, "home": Some(repo) == home});
+            let root = std::path::Path::new(repo);
+            let qualified = rt.authorized_checkout_root(root).as_deref() == Some(repo);
+            if let Some(run) = run {
+                if !qualified || !rt.remembered_run_checkout(run, repo) {
+                    entry["error"] = unavailable();
+                    return Some(entry);
+                }
+            } else if !qualified {
+                return None;
+            }
+            match vcs::worktree::changes(root, None, None) {
                 Ok(mut c) => {
                     if let Some(o) = c.as_object_mut() {
                         o.retain(|k, _| matches!(k.as_str(), "files" | "truncated"));
                     }
-                    entry["changes"] = c;
+                    rt.attach_file_attribution(root, &mut c, 3 << 10);
+                    if run.is_some_and(|id| !rt.remembered_run_checkout(id, repo)) {
+                        entry["error"] = unavailable();
+                    } else {
+                        entry["changes"] = c;
+                    }
                 }
                 Err(e) => entry["error"] = json!({"message": e.to_string()}),
             }
-            entry
+            Some(entry)
         })
         .collect();
-    Ok(json!({"agent": agent, "repos": repos, "repos_more": view["repos_more"]}))
+    json!({"agent": view["agent"], "repos": repos, "repos_more": view["repos_more"].as_u64().unwrap_or(0)})
 }
 
 pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
@@ -240,6 +259,20 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
         "changes.get" if p["path"].is_string() && p["agent"].is_string() => {
             Err(err("invalid_params", "give path or agent, not both"))
         }
+        "changes.get" if !p["run_id"].is_null() => {
+            if !p["path"].is_null() || !p["agent"].is_null() {
+                return Err(err("invalid_params", "give run_id, path or agent"));
+            }
+            let id = p["run_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| err("invalid_params", "run_id must be a nonempty string"))?;
+            let view = rt.call("run.get", json!({"run_id":id}))?;
+            let mut out = place_changes(rt, &view, Some(id));
+            out["home"] = view["home"].clone();
+            out["run_id"] = json!(id);
+            Ok(out)
+        }
         // One agent's repositories (`agent` without `path`): its home first, then the others it
         // entered, each read like a single `changes.get` but without the diff text.
         "changes.get" if p["path"].is_null() && p["agent"].is_string() => {
@@ -249,7 +282,11 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             let mut a: At = params(p)?;
             a.path = rt.authorize_repo(&a.path)?;
             // Observed from the file system and git, never from what an agent claims.
-            vcs::worktree::changes(&a.path, a.baseline.as_deref(), a.begin.as_deref()).map_err(ge)
+            let mut changes =
+                vcs::worktree::changes(&a.path, a.baseline.as_deref(), a.begin.as_deref())
+                    .map_err(ge)?;
+            rt.attach_file_attribution(&a.path, &mut changes, 24 << 10);
+            Ok(changes)
         }
         "changes.revert_hunk" => revert_hunk(rt, p),
         "changes.begin" => {

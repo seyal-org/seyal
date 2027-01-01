@@ -21,15 +21,27 @@ impl App {
             self.review_status(SENDING);
             return;
         }
-        let ids = self.sendable_ids();
+        let (ids, recipient) = self.attributed_send_batch();
         if ids.is_empty() {
             self.review_status("Nothing new to send");
             return;
         }
         let rows = agent_rows(agents, &self.panels.review.repo);
-        let picked = picked(&self.panels.review.comments, &rows);
+        let picked = if !self.panels.changes.has_file_attribution() {
+            picked(&self.panels.review.comments, &rows)
+        } else {
+            recipient.as_ref().and_then(|(agent, run)| {
+                rows.iter().position(|row| {
+                    let value: Value = serde_json::from_str(&row.choice.value).unwrap_or_default();
+                    !row.choice.disabled
+                        && value["agent"] == agent.as_str()
+                        && value["run_id"] == run.as_str()
+                })
+            })
+        };
         let rows = rows.into_iter().map(|a| (a.here, a.choice)).collect();
         let mut sheet = SendSheet::new(ids, rows, picked);
+        sheet.evidence_selection = recipient.filter(|_| picked.is_some());
         sheet.repo = self.panels.review.repo.clone();
         sheet.stale = self.panels.review.unconfirmed(&sheet.repo);
         // What was written and cancelled is still there.
@@ -65,6 +77,38 @@ impl App {
             .collect()
     }
 
+    /// One send still has one recipient. Prefer the selected file's batch so the
+    /// person can review each recipient in the existing sheet.
+    fn attributed_send_batch(&self) -> (Vec<u64>, Option<(String, String)>) {
+        let evidence = &self.panels.changes.attribution;
+        if !self.panels.changes.has_file_attribution() {
+            return (self.sendable_ids(), None);
+        }
+        let owner = |comment: &Comment| {
+            (!comment.elsewhere)
+                .then(|| evidence.get(&comment.file)?.recipient())
+                .flatten()
+        };
+        let comments = self.panels.review.comments.iter().filter(|c| c.sendable());
+        let selected = self
+            .panels
+            .review
+            .view
+            .orphan
+            .as_deref()
+            .or_else(|| self.panels.selected_file().map(|file| file.path.as_str()));
+        let recipient = comments
+            .clone()
+            .find(|c| Some(c.file.as_str()) == selected)
+            .or_else(|| comments.clone().next())
+            .and_then(owner);
+        let ids = comments
+            .filter(|c| owner(c) == recipient)
+            .map(|c| c.id)
+            .collect();
+        (ids, recipient.map(|c| (c.agent.clone(), c.run_id.clone())))
+    }
+
     /// The comments were read again: the sheet sends only what still waits to be sent.
     pub(in crate::app) fn sheet_narrow(&mut self) {
         let repo = self.panels.review.repo.clone();
@@ -81,6 +125,24 @@ impl App {
             return;
         }
         held.ids.retain(|id| sendable.contains(id));
+        if let Some((agent, run)) = &held.evidence_selection
+            && self.panels.review.comments.iter().any(|comment| {
+                held.ids.contains(&comment.id)
+                    && (comment.elsewhere
+                        || self
+                            .panels
+                            .changes
+                            .attribution
+                            .get(&comment.file)
+                            .and_then(|e| e.recipient())
+                            .is_none_or(|c| &c.agent != agent || &c.run_id != run))
+            })
+        {
+            held.evidence_selection = None;
+            held.picked = None;
+            held.focus = Focus::To;
+            held.error = Some("File attribution changed. Choose an agent.".into());
+        }
         if held.ids.is_empty() {
             held.error = Some("These comments were already sent.".into());
         }
@@ -161,6 +223,7 @@ impl App {
         }
         let name = choice.label.clone();
         held.picked = Some(index);
+        held.evidence_selection = None;
         held.listing = None;
         held.error = None;
         held.focus = Focus::Message;

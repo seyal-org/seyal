@@ -290,6 +290,10 @@ about = "Disables tool permission checks after Claude’s startup confirmation"
 [drivers.acp]
 command = ["claude-agent-acp"]
 
+[drivers.acp.edit]
+event = "tool_call"
+path_field = "/locations/*/path"
+
 [mcp]
 register = ["claude", "mcp", "add", "--scope", "user", "{name}", "--", "{launch...}"]
 list = ["claude", "mcp", "list"]
@@ -305,6 +309,11 @@ mechanism = "json-hooks"
 settings = [".claude", "settings.json"]
 transcript_field = "transcript_path"
 session_field = "session_id"
+
+[integration.hooks.edit]
+event = "PostToolUse"
+path_field = "tool_input.file_path"
+when = { field = "tool_name", values = ["Edit", "MultiEdit", "Write"] }
 
 [integration.hooks.correlation]
 submit_event = "UserPromptSubmit"

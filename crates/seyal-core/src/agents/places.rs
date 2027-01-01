@@ -18,6 +18,7 @@ pub(crate) struct Home {
     pub path: String,
     /// The repository `path` is in (a worktree is its own), when it is in one.
     pub repo: Option<String>,
+    pub branch: Option<String>,
     /// The worktree Core created for the agent: its name and branch.
     pub worktree: Option<(String, String)>,
 }
@@ -130,6 +131,7 @@ impl Places {
             self.home = Some(Home {
                 path: dir.to_owned(),
                 repo: root.map(str::to_owned),
+                branch: None,
                 worktree: None,
             });
         }
@@ -147,6 +149,7 @@ impl Places {
             self.home = Some(Home {
                 path: dir.to_owned(),
                 repo: None,
+                branch: None,
                 worktree: None,
             });
         }
@@ -154,7 +157,6 @@ impl Places {
 
     /// A descendant can establish observed evidence, but cannot replace the agent's
     /// launch home, last foreground directory or task delivery folder.
-    #[cfg(test)]
     fn record_repo(&mut self, root: Option<&str>) {
         let Some(root) = root else {
             return;
@@ -183,13 +185,23 @@ impl Places {
     /// The bounded view clients read: the home and the repositories entered.
     pub(crate) fn view(&self) -> Value {
         json!({
-            "home": self.home.as_ref().map(|h| json!({
-                "path": h.path, "repo": h.repo,
-                "worktree": h.worktree.as_ref().map(|(name, branch)| json!({"name": name, "branch": branch})),
-            })),
+            "home": self.home.as_ref().map(Home::view),
             "repos": self.repos,
             "repos_more": self.more,
         })
+    }
+}
+
+impl Home {
+    fn view(&self) -> Value {
+        let mut out = json!({
+            "path": self.path, "repo": self.repo,
+            "worktree": self.worktree.as_ref().map(|(name, branch)| json!({"name": name, "branch": branch})),
+        });
+        if let Some(branch) = &self.branch {
+            out["branch"] = json!(branch);
+        }
+        out
     }
 }
 
@@ -310,9 +322,10 @@ impl Runtime {
     }
 
     fn cache_checkout_root(&self, name: &str, session: &str, evidence: RepoCache) {
+        let root = evidence.root.clone();
+        let mut new_repo = false;
         self.x_per_of(name, session, |per| {
-            let cache = &mut per.places.repo_cache;
-            let unchanged = cache.iter().any(|entry| {
+            let unchanged = per.places.repo_cache.iter().any(|entry| {
                 entry.directory == evidence.directory
                     && entry.directory_identity == evidence.directory_identity
                     && entry.root == evidence.root
@@ -321,6 +334,12 @@ impl Runtime {
             if unchanged {
                 return;
             }
+            new_repo =
+                per.places.repos.len() < MAX_REPOS && !per.places.repos.contains(&evidence.root);
+            if new_repo {
+                per.places.record_repo(Some(&evidence.root));
+            }
+            let cache = &mut per.places.repo_cache;
             if let Some(previous) = cache
                 .iter_mut()
                 .find(|entry| entry.directory == evidence.directory)
@@ -330,6 +349,22 @@ impl Runtime {
                 cache.push(evidence);
             }
         });
+        if new_repo {
+            self.run_places(name, session);
+            self.remember_verified_agent_checkout(name, session, &root);
+        }
+    }
+
+    fn remember_verified_agent_checkout(&self, name: &str, session: &str, repo: &str) {
+        let run = self
+            .agents
+            .locked()
+            .get(name)
+            .filter(|agent| agent.session == session)
+            .map(|agent| agent.run.id.clone());
+        if let Some(run) = run {
+            self.remember_run_checkout(&run, repo);
+        }
     }
 
     fn current_verified_dir(&self, name: &str, session: &str) -> Option<String> {
@@ -469,11 +504,7 @@ impl Runtime {
             home = None;
         }
         json!({
-            "home": home.as_ref().map(|h| json!({
-                "path": h.path,
-                "repo": h.repo,
-                "worktree": h.worktree.as_ref().map(|(name, branch)| json!({"name": name, "branch": branch})),
-            })),
+            "home": home.as_ref().map(Home::view),
             "repos": candidates,
             "repos_more": if caller.unlimited() { stored_more.max(more) } else { more },
             "current_dir": visible_dir,
@@ -505,13 +536,32 @@ impl Runtime {
         // Its repository is fixed from the authorized launch folder using only `.git` metadata,
         // even if the process has left it by the time anyone looks.
         let repo = self.authorized_checkout_root(Path::new(path));
+        let branch = worktree
+            .as_ref()
+            .map(|(_, branch)| branch.clone())
+            .or_else(|| self.launch_branch(repo.as_deref()?));
         let home = Home {
             path: path.to_owned(),
-            repo,
+            repo: repo.clone(),
+            branch,
             worktree,
         };
         self.x_per(name, session, |per| per.places.set_home(home));
         self.run_places(name, session);
+        if let Some(repo) = repo {
+            self.remember_verified_agent_checkout(name, session, &repo);
+        }
+    }
+
+    pub(crate) fn launch_branch(&self, root: &str) -> Option<String> {
+        use std::io::Read;
+        let mut head = String::new();
+        self.open_read_below(Path::new(root), Path::new(".git/HEAD"))
+            .ok()?
+            .take(4097)
+            .read_to_string(&mut head)
+            .ok()?;
+        (head.len() <= 4096).then(|| crate::vcs::branch_from_head(&head))
     }
 
     /// Notes where an agent's process is now. This is an OS-qualified path observation only;

@@ -401,7 +401,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "seyal_changes_get",
         how: How::Direct("changes.get"),
-        description: "Observed changes in a git working tree: changed files and a bounded diff (facts from git, not agent claims). Give exactly one of path (one repository) or agent (every repository that agent works in, home first, files only).",
+        description: "Observed changes in a Git working tree with a bounded diff and scoped file attribution where reported. Give path for one checkout or agent for its repositories, home first, without diffs.",
         schema: || {
             obj(
                 json!({"path": s("Repository or worktree path."), "agent": s("An agent's name instead of a path."), "baseline": s("Optional baseline revision (with path).")}),

@@ -13,6 +13,11 @@ use super::strip::Strip;
 use super::*;
 use crate::app::kit;
 
+#[path = "review_file_list.rs"]
+mod file_list;
+use file_list::ListRow;
+pub(in crate::app) use file_list::{file_list_row, file_step_order, list_rows};
+
 #[cfg(test)]
 pub(in crate::app) use super::rows::HOLDS;
 pub(in crate::app) use super::rows::{ROW, Row, row_index};
@@ -359,12 +364,12 @@ pub(in crate::app) fn view_hit(
     let files = files(state);
     if contains(layout.files, point) {
         let n = ((point[1] - layout.files[1]) / super::super::right::LIST_ROW) as usize;
-        let index = first_row(
-            state.review.view.file_first,
-            files.len(),
-            layout.file_rows(),
-        ) + n;
-        return (n < layout.file_rows() && index < files.len()).then_some(ViewHit::File(index));
+        let rows = list_rows(state, &files);
+        let index = first_row(state.review.view.file_first, rows.len(), layout.file_rows()) + n;
+        return match rows.get(index) {
+            Some(ListRow::File(file)) if n < layout.file_rows() => Some(ViewHit::File(*file)),
+            _ => None,
+        };
     }
     if layout.files[2] <= 0.0 && files.len() > 1 {
         if contains(layout.prev, point) {
@@ -470,7 +475,11 @@ pub(in crate::app) fn view_node(node: u64, state: &PanelsState) -> Option<ViewHi
         return head.get((node - A11Y_WIDE - 1) as usize).cloned();
     }
     if (A11Y_FILES..A11Y_DIFF).contains(&node) {
-        return Some(ViewHit::File((node - A11Y_FILES) as usize));
+        let files = files(state);
+        return match list_rows(state, &files).get((node - A11Y_FILES) as usize)? {
+            ListRow::File(file) => Some(ViewHit::File(*file)),
+            ListRow::Heading(_) => None,
+        };
     }
     if (A11Y_DIFF..A11Y_TEXT).contains(&node) {
         let line = (node - A11Y_DIFF) as usize;
@@ -522,15 +531,32 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
     out.extend(super::accessible_box(state));
     let files = files(state);
     let current = current_file(state, &files);
-    for (i, f) in files.iter().enumerate().take(0x1000) {
+    let listed = list_rows(state, &files);
+    let grouped = listed.len() != files.len();
+    for (i, row) in listed
+        .into_iter()
+        .enumerate()
+        .take((A11Y_DIFF - A11Y_FILES) as usize)
+    {
+        let file = match row {
+            ListRow::Heading(name) => {
+                out.push((A11Y_FILES + i as u64, name, false));
+                continue;
+            }
+            ListRow::File(file) => file,
+        };
+        let f = &files[file];
         let status = f
             .status
             .map_or_else(|| "no changes".into(), |s| s.to_string());
-        out.push((
-            A11Y_FILES + i as u64,
-            format!("File {}, {status}, {} comments", f.path, f.comments),
-            current == Some(i),
-        ));
+        let mut label = format!("File {}, {status}, {} comments", f.path, f.comments);
+        if grouped && let Some(evidence) = state.changes.attribution.get(&f.path) {
+            for mark in evidence.marks() {
+                label.push_str(", ");
+                label.push_str(mark);
+            }
+        }
+        out.push((A11Y_FILES + i as u64, label, current == Some(file)));
     }
     let held = held_lines(state);
     let (diff, nos) = &*held;

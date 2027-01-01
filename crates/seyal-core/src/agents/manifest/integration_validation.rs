@@ -158,6 +158,31 @@ pub(super) fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
     }
     let plain_field = |f: &str| plain(f, false);
     let field = |f: &str| field_path(f);
+    if let Some(edit) = &h.edit
+        && (!field(&edit.path_field)
+            || !h
+                .events
+                .iter()
+                .any(|e| e.event == edit.event && e.report == "hook")
+            || h.correlation
+                .as_ref()
+                .is_some_and(|c| edit.event == c.submit_event || edit.event == c.stop_event)
+            || h.rules.iter().any(|r| {
+                r.event == edit.event && (r.when.is_some() || !matches!(r.out, HookOut::Working))
+            })
+            || edit.when.as_ref().is_some_and(|w| {
+                !field(&w.field)
+                    || w.values.is_empty()
+                    || w.values.len() > MAX_HOOK_VALUES
+                    || w.values
+                        .iter()
+                        .any(|v| v.as_str().is_none_or(|s| !when_value_ok(s)))
+            }))
+    {
+        return Some(format!(
+            "{k}: hooks.edit needs a declared edit hook, a path field and an optional tool filter"
+        ));
+    }
     if h.transcript_field
         .as_deref()
         .is_some_and(|f| !plain_field(f))

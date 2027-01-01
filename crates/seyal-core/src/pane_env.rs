@@ -589,6 +589,7 @@ impl Runtime {
             #[serde(default)]
             ancestry_suppressed: bool,
             revision: Option<String>,
+            edit_path: Option<String>,
         }
         #[derive(Deserialize)]
         struct Rep {
@@ -633,7 +634,7 @@ impl Runtime {
         )> = None;
         // Only a declared, mapped provider hook can carry this identity.
         let mut hook_identity = None;
-        if let Some(h) = a.hook.take() {
+        if let Some(mut h) = a.hook.take() {
             if h.ancestry_suppressed {
                 let Some(session) = self.caller_pane_token_session() else {
                     return Err(err(
@@ -743,6 +744,17 @@ impl Runtime {
             }
             if report_session()? != session {
                 return Ok(json!({"applied":false,"reason":"pane occupant changed"}));
+            }
+            if let Some(path) = h.edit_path.as_deref()
+                && profile
+                    .edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.event == h.event)
+                && self.caller_pane_token_session().as_deref() == Some(session.as_str())
+                && h.revision.is_some()
+            {
+                self.record_pane_edit(&a.pane, &session, &h.kind, path);
+                h.fields = Value::Null;
             }
             hooked_session = Some(session);
             // Only the fields the event's rules read, wherever they are in the payload: a cap on

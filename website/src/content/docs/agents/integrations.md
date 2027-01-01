@@ -218,3 +218,19 @@ For `run.resume`, the adapter must advertise ACP `session/resume`. Support for `
 A changed profile or checkout, a consumed continuation or an uncertain stop can prevent recovery. Check the receipt and the new session before issuing more work. A successful terminal launch alone cannot prove that the provider restored its conversation.
 
 A worker started with a pane’s grant cannot switch to a terminal while that grant owns the live adapter. Wait for the current turn to end and close the worker first. Once the stop is confirmed, the local owner can take over a compatible saved session. The terminal keeps the run ID and gets a new session under the owner’s control. Revoking the original pane’s grant leaves that terminal running.
+
+
+### Report completed file edits
+
+**Not in release 1.0.0.** A hook profile can declare an edit event and the field holding its path. The helper sends the path only for a matched edit, without the file content, tool input or typed text. For example, a profile with a declared `PostToolUse` hook can select its successful edit tools with a filter.
+
+```toml
+[integration.hooks.edit]
+event = "PostToolUse"
+path_field = "tool_input.file_path"
+when = { field = "tool_name", values = ["Edit", "Write"] }
+```
+
+An ACP profile can declare `[drivers.acp.edit]` with `event = "tool_call"` and `path_field = "/locations/*/path"`. Seyal records paths from completed edit, delete or move calls. A profile without an edit declaration contributes no per-file evidence.
+
+Hooks installed by 1.0.0 continue reporting the events already installed. Seyal offers to update managed hooks through the existing install flow. If the profile puts the edit event behind `agent.hook_post_tool`, enable that setting to install the event.

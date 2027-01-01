@@ -722,6 +722,9 @@ impl Runtime {
                 let parent = x["parent"]
                     .as_str()
                     .or_else(|| pane_parents.get(sid).copied());
+                let last_other_repo = x["repos"]
+                    .as_array()
+                    .and_then(|repos| repos.iter().rev().find(|repo| **repo != x["home"]["repo"]));
                 json!({"agent": name, "kind": x["kind"], "state": x["state"],
                     "state_id": x["state_id"], "state_word": x["state_word"],
                     "state_priority": x["state_priority"],
@@ -732,7 +735,7 @@ impl Runtime {
                     "root_run_id": x["root_run_id"], "driver": x["driver"],
                     "current_task": x["current_task"],
                     "state_secs": x["state_secs"], "subagents": sub,
-                    "home": x["home"], "repos": x["repos"],
+                    "home": x["home"], "last_other_repo": last_other_repo,
                     "current_dir": x["current_dir"], "exited": x["process"]["exited"],
                     "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64
                         + x["repos_more"].as_u64().unwrap_or(0)})

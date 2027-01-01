@@ -376,15 +376,51 @@ fn file_list(
     }
     let area = layout.files;
     let visible = layout.file_rows();
-    let first = first_row(state.review.view.file_first, files.len(), visible);
-    for (n, f) in files.iter().enumerate().skip(first).take(visible) {
+    let rows = list_rows(state, files);
+    let grouped = rows.len() != files.len();
+    let first = first_row(state.review.view.file_first, rows.len(), visible);
+    for (n, row) in rows.iter().enumerate().skip(first).take(visible) {
         let r = [
             area[0],
             area[1] + (n - first) as f32 * LIST_ROW,
             area[2],
             LIST_ROW,
         ];
-        if current == Some(n) || contains(r, pointer) {
+        let i = match row {
+            ListRow::File(i) => *i,
+            ListRow::Heading(name) => {
+                let inset = if name == "You, or not known" {
+                    8.0
+                } else {
+                    let tile = icon_metrics::TILE_FILE;
+                    let token = crate::app::process_tile::agent_token("");
+                    kit::glyph_tile(
+                        scene,
+                        [r[0] + 8.0, r[1] + (r[3] - tile) * 0.5],
+                        tile,
+                        TileKind::Process(Some(&token)),
+                        None,
+                        colors.surface,
+                        colors,
+                    );
+                    17.0 + tile
+                };
+                say(
+                    scene,
+                    [r[0] + inset, r[1], r[2] - inset - 8.0, r[3]],
+                    name,
+                    12.5,
+                    colors.text,
+                    Style {
+                        semibold: true,
+                        ..REGULAR
+                    },
+                );
+                continue;
+            }
+        };
+        let f = &files[i];
+        if current == Some(i) || contains(r, pointer) {
             fill(scene, r, tokens::hover(colors.dark), 8.0);
         }
         let tile = icon_metrics::TILE_FILE;
@@ -421,7 +457,39 @@ fn file_list(
         } else {
             0.0
         };
-        let room = (r[0] + r[2] - 8.0 - marks - left).max(0.0);
+        let right = r[0] + r[2] - 8.0 - marks;
+        let attribution = grouped
+            .then(|| state.changes.attribution.get(&f.path))
+            .flatten();
+        let extra = attribution.map_or(0.0, |evidence| {
+            let Some(label) = evidence.marks().next() else {
+                return 0.0;
+            };
+            let size = kit::MarkSize::List;
+            let mark = size.points();
+            let available = (right - left - 64.0 - mark - 12.0).max(0.0);
+            let words = (kit::text_width(label, 10.5) + 5.0).min(available);
+            if right - left < mark + 16.0 {
+                return 0.0;
+            }
+            kit::state_mark(
+                scene,
+                [right - words - mark * 0.5 - 3.0, r[1] + r[3] * 0.5],
+                Status::Approval,
+                size,
+                colors,
+            );
+            say(
+                scene,
+                [right - words, r[1], words, r[3]],
+                label,
+                10.5,
+                colors.status_color(Status::Approval),
+                REGULAR,
+            );
+            words + mark + 10.0
+        });
+        let room = (right - extra - left).max(0.0);
         let name_w = (kit::text_width(leaf, 12.5) + 6.0).min(room);
         say(
             scene,
@@ -430,7 +498,7 @@ fn file_list(
             12.5,
             colors.text,
             Style {
-                medium: current == Some(n),
+                medium: current == Some(i),
                 ..REGULAR
             },
         );
@@ -452,8 +520,8 @@ fn file_list(
         scene,
         area,
         first,
-        files.len().saturating_sub(first).min(visible),
-        files.len(),
+        rows.len().saturating_sub(first).min(visible),
+        rows.len(),
         colors.surface,
         colors,
     );
@@ -482,7 +550,18 @@ fn file_head(
     } else {
         head[0] + head[2] - 8.0
     };
-    let path = shown_path(state).unwrap_or_default();
+    let mut path = shown_path(state).unwrap_or_default();
+    if list_rows(state, files).len() != files.len()
+        && let Some(evidence) = state.changes.attribution.get(&path)
+    {
+        for mark in evidence
+            .marks()
+            .filter(|mark| layout.files[2] <= 0.0 || *mark == "Changed since")
+        {
+            path.push_str(" · ");
+            path.push_str(mark);
+        }
+    }
     say(
         scene,
         [
@@ -511,6 +590,8 @@ fn file_head(
                 colors,
             );
         }
+        let order = file_step_order(state, files);
+        let position = current.and_then(|current| order.iter().position(|file| *file == current));
         say(
             scene,
             [
@@ -519,7 +600,7 @@ fn file_head(
                 layout.next[0] - layout.prev[0] - layout.prev[2],
                 layout.prev[3],
             ],
-            &format!("  file {}/{}", current.map_or(0, |c| c + 1), files.len()),
+            &format!("  file {}/{}", position.map_or(0, |at| at + 1), files.len()),
             11.0,
             tokens::text_secondary(colors.dark),
             REGULAR,

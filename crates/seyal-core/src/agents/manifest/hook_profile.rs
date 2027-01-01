@@ -86,6 +86,16 @@ pub struct HookCorrelation {
     pub prompt_envelope: Option<String>,
 }
 
+/// A completed edit report, optionally restricted to an exact tool name in a shared event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditReport {
+    pub event: String,
+    pub path_field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<HookWhen>,
+}
+
 /// How an agent kind reports through its own hooks: where its settings file is (path components
 /// under the home directory), which events get a hook, and how an event's JSON maps to a state.
 /// An event with no rule changes nothing. A kind with no profile has no hook installer.
@@ -122,6 +132,9 @@ pub struct HookProfile {
     /// Optional provider-neutral, data-only submit/stop correlation declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation: Option<HookCorrelation>,
+    /// This event may report the path of a completed edit. The helper forwards only its path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<EditReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_server: Option<SharedServer>,
 }
@@ -181,4 +194,3 @@ impl HookProfile {
         }
     }
 }
-

@@ -48,19 +48,22 @@ pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
             continue;
         };
         let head = read_head(&git_dir.join("HEAD"))?;
-        let head = head.trim();
-        let branch = match head.strip_prefix("ref: ") {
-            Some(r) => r.strip_prefix("refs/heads/").unwrap_or(r).to_string(),
-            None => head.chars().take(8).collect(),
-        };
-        let branch = branch
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(80)
-            .collect();
-        return Some((ancestor.to_path_buf(), branch));
+        return Some((ancestor.to_path_buf(), branch_from_head(&head)));
     }
     None
+}
+
+pub(crate) fn branch_from_head(head: &str) -> String {
+    let head = head.trim();
+    let branch = match head.strip_prefix("ref: ") {
+        Some(r) => r.strip_prefix("refs/heads/").unwrap_or(r).to_string(),
+        None => head.chars().take(8).collect(),
+    };
+    branch
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect()
 }
 
 /// The text of a `HEAD` file. A symbolic-link `HEAD` (`core.preferSymlinkRefs`) is read as the

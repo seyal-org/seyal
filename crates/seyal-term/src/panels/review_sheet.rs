@@ -34,6 +34,8 @@ pub(in crate::app) struct SendSheet {
     pub here: Vec<bool>,
     /// Never chosen for the person unless it is unmistakable.
     pub picked: Option<usize>,
+    /// A preselection from file evidence, cleared if that evidence changes before sending.
+    pub evidence_selection: Option<(String, String)>,
     /// The agents are listed; the row the keys are on.
     pub listing: Option<usize>,
     pub message: TextEdit,
@@ -74,6 +76,7 @@ impl SendSheet {
             choices,
             here,
             picked,
+            evidence_selection: None,
             listing: None,
             message: TextEdit::new("", true, super::review::MAX_COMMENT_BYTES),
             focus: if picked.is_some() {
