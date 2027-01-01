@@ -30,7 +30,7 @@ impl App {
         match recorded.as_u64().filter(|size| (6..=72).contains(size)) {
             Some(size) => size as f32,
             None => {
-                let size = font_size.round().clamp(6.0, 72.0);
+                let size = font_size.ceil().clamp(6.0, 72.0);
                 // A failed write leaves the base unrecorded; it is recorded on the next read.
                 let _ = self.rt.call(
                     "settings.set",

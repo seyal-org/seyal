@@ -149,9 +149,9 @@ fn release_rows(app: &App, mac: bool) -> String {
             keyboard::key_sequence_step(&app.user_bindings, &chord),
             keyboard::KeySequenceStep::None
         ) {
-            "available"
+            "is free for your own binding"
         } else {
-            "your binding kept"
+            "stays your own binding"
         };
         rows.push(format!("{label} {note}"));
     }
@@ -170,7 +170,7 @@ fn p08b_whats_new_preserves_custom_keys_and_waits_for_idle() {
         text.contains("Expand pane ⌘Z (your shortcut kept)"),
         "{text}"
     );
-    assert!(text.contains("⌘P available"), "{text}");
+    assert!(text.contains("⌘P is free for your own binding"), "{text}");
     assert!(text.contains("Choose Layout… ⇧⌘L"), "{text}");
     let start = Instant::now();
     assert_eq!(quiet_until(start, Some(start)), start + QUIET);

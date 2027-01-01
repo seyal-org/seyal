@@ -1415,3 +1415,33 @@ fn a_refused_context_name_selects_nothing_and_says_why() {
         "{said:?}"
     );
 }
+
+/// The selected pod's buttons sit below its name, so a narrow panel never cuts the name.
+#[test]
+fn the_selected_pod_keeps_its_whole_name_and_its_buttons_sit_below_it() {
+    let (app, _) = with_pods();
+    let area = AREA;
+    let at = places(&app, area);
+    assert_eq!(at.buttons.len(), 3);
+    let (_, row) = at
+        .pods
+        .iter()
+        .find(|(i, _)| *i == 0)
+        .expect("the first pod shows");
+    for button in &at.buttons {
+        assert!(
+            button[1] >= row[1] + 24.0,
+            "{button:?} is on the name line of {row:?}"
+        );
+        assert!(
+            button[1] + button[3] <= row[1] + row[3],
+            "{button:?} leaves {row:?}"
+        );
+    }
+    let mut scene = UiScene::default();
+    draw(&app, &mut scene, Page::Kubernetes, area, None);
+    assert!(
+        scene.texts().iter().any(|text| text.text == "api-x7k2p"),
+        "the name is drawn whole"
+    );
+}

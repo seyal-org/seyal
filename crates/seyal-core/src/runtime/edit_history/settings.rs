@@ -91,6 +91,10 @@ impl Snapshot {
         let reset = method == "settings.reset";
         let client = params["client"].as_str().map(str::to_owned);
         let visible_keys = DEFS.iter().filter(|def| {
+            // The window records this one by itself; it is nobody's edit to undo.
+            if def.key == "ui.zoom_base_font" {
+                return false;
+            }
             if let Some(key) = params["key"].as_str() {
                 return key == def.key;
             }

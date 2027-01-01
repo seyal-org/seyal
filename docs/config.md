@@ -232,6 +232,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `ui.status_failed` | `"#d9453b"` | config file | Colour for a verified failure |
 | `ui.status_idle` | `"#97a2b6"` | config file | Colour for verified idle state. The five status colours are defaults for the light finishes; until you set one, the dark finishes use a brighter default that reads on dark surfaces. A colour you set applies to both, and chip words are darkened or lightened as needed to stay readable. |
 | `ui.text_size` | `12` | config file | Text size of interface text (sidebar, tabs, popovers) in points |
+| `ui.zoom_base_font` | `0` | config file | The terminal font size at which the interface has its normal size. `0` until the window first runs, then it records the font size at that moment; zooming the terminal font above it grows the interface with it (up to twice). |
 | `term.font_family` | `"monospace"` | config file | Font family for the terminal |
 | `term.font_size` | `14` | config file | Font size in points |
 | `ui.pane_header` | `"minimal"` | config file | `minimal`, `compact` or `detailed`: one header row that shows the folder, the program or both after the title. |

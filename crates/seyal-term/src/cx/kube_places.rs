@@ -205,7 +205,8 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
             .map(|act| {
                 let wide = kit::button_width(&act.shown(), None, true);
                 right -= wide;
-                let rect = [right, row[1] + 4.0, wide, SMALL];
+                // Below the name, beside the state, so the name keeps the whole line.
+                let rect = [right, row[1] + row[3] - 27.0, wide, 24.0];
                 right -= 6.0;
                 rect
             })

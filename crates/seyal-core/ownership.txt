@@ -333,6 +333,7 @@ frozen-dirs
 # seyal-term/src/layout_picker/card.rs terminal
 # seyal-term/src/layout_picker/input.rs terminal
 # seyal-term/src/layout_picker/tests.rs terminal
+# seyal-term/src/layout_picker/words.rs terminal
 # tests/layout_chooser.rs workspace
 # seyal-term/src/app/command_place.rs terminal
 # seyal-term/src/app/command_results.rs terminal

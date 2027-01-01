@@ -9,7 +9,7 @@ use serde_json::Value;
 const FAILED: &[&str] = &["failed", "orphaned", "undelivered", "deadline"];
 const PAD: f32 = 12.0;
 const HEAD: f32 = 20.0;
-const LINE: f32 = 14.0;
+const LINE: f32 = 16.0;
 const LINK: f32 = 22.0;
 /// At most this many waiting tasks get their own "Start ... without it" link.
 pub(in crate::app) const MAX_HELD: usize = 3;
@@ -138,13 +138,13 @@ impl FailedTask {
         } else {
             &self.why
         };
-        let mut lines: Vec<_> = kit::wrap_lines(reason, inner, 10.5, 3)
+        let mut lines: Vec<_> = kit::wrap_lines(reason, inner, crate::app::tokens::INFO_MIN, 3)
             .into_iter()
             .map(|line| (line, false))
             .collect();
         if let Some(blocked) = self.retry_blocked.as_ref().filter(|_| !self.waiting) {
             lines.extend(
-                kit::wrap_lines(blocked, inner, 10.5, 2)
+                kit::wrap_lines(blocked, inner, crate::app::tokens::INFO_MIN, 2)
                     .into_iter()
                     .map(|line| (line, true)),
             );

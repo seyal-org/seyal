@@ -76,3 +76,25 @@ fn a_long_title_is_cut_at_the_end_of_a_whole_word_with_an_ellipsis() {
         }
     }
 }
+
+/// Core names the pane after an unnamed agent at launch. When the agent works on a task, the
+/// header and the agent row say so; with no task flag (a typed name) the name stays.
+#[test]
+fn an_agent_pane_named_after_its_kind_shows_the_task_and_a_typed_name_stays() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.panels
+        .replace_pane_rows(super::panels::pane_rows(&json!({"rows":[
+        {"pane":"p1", "agent_title":"Add refund endpoint", "agent_title_task": true,
+         "cwd":"/work/api"},
+        {"pane":"p2", "agent_title":"codex in api", "agent_title_task": false,
+         "cwd":"/work/api"}]})));
+    app.last_layout = json!({"model": {"panes": [
+        {"id": "p1", "title_override": "codex"},
+        {"id": "p2", "title_override": "codex"}]}});
+    assert_eq!(
+        app.header_words("p1", Some("/work/api")).0,
+        "Add refund endpoint"
+    );
+    // No task yet: the launch name stays.
+    assert_eq!(app.header_words("p2", Some("/work/api")).0, "codex");
+}

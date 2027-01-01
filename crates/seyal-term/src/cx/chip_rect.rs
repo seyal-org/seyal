@@ -30,8 +30,15 @@ impl App {
             .and_then(|row| row.agent_title.as_deref())
             .map(str::trim)
             .filter(|title| !title.is_empty());
-        let title = model
-            .and_then(|pane| pane["title_override"].as_str())
+        // What the agent works on beats the name Core gave the pane at launch; a name somebody
+        // typed (Core says so by sending no task flag) beats both.
+        let works_on = self
+            .panels
+            .pane_metadata(pane)
+            .filter(|row| row.agent_title_task)
+            .and(task);
+        let title = works_on
+            .or_else(|| model.and_then(|pane| pane["title_override"].as_str()))
             .or(task)
             .or(directory.as_deref())
             .unwrap_or("Terminal")
@@ -46,6 +53,11 @@ impl App {
             return None;
         }
         let (view, _, point) = self.pane_at(self.logical_pointer())?;
+        // Only the header can show it: look at the rest of the pane no further.
+        let header = self.geometry().view(view).header;
+        if !contains(header, point) {
+            return None;
+        }
         let (screen, _) = self.rt.screen(&view.session)?;
         let metadata = self.panels.pane_metadata(&view.pane);
         let (title, cwd) = self.header_words(&view.pane, screen.cwd.as_deref());
@@ -54,7 +66,7 @@ impl App {
         let rect = chrome::cut_title_rect(
             self,
             view,
-            self.geometry().view(view).header,
+            header,
             &chrome::HeaderText {
                 title: &title,
                 cwd: cwd.as_deref(),

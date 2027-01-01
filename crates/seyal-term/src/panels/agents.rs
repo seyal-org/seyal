@@ -70,7 +70,14 @@ impl PanelsState {
     /// else the title somebody or something set on the pane it runs in, else the name derived
     /// from its kind. A pane with no title (Core's `title_source` is `none`) names nothing.
     fn agent_base_label(&self, agent: &AgentNode) -> String {
-        if agent.named {
+        let works_on = |row: &PaneRow| row.agent_title_task;
+        if agent.named
+            && !agent
+                .place
+                .as_ref()
+                .and_then(|place| self.pane_metadata(&place.pane))
+                .is_some_and(works_on)
+        {
             return agent.title.clone();
         }
         agent

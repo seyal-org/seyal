@@ -25,10 +25,10 @@ const MENU_PAD: f32 = 6.0;
 pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
     let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
     let height = ch - 1.0;
-    if height < 13.0 || cw <= 0.0 {
+    if height < 14.0 || cw <= 0.0 {
         return None;
     }
-    let size = (height * 0.68).clamp(10.0, 12.0);
+    let size = (height * 0.68).clamp(tokens::INFO_MIN, 13.0);
     let time_text = time_text(target.item.elapsed_ms, target.item.exit);
     let widths = [
         kit::text_width("Copy Output", size) + 2.0 * PAD,

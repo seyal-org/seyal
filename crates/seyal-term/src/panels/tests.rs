@@ -1101,6 +1101,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             title: "t".into(),
             titled: true,
             agent_title: None,
+            agent_title_task: false,
             folder: "f".into(),
             cwd: None,
             repo: None,

@@ -205,9 +205,15 @@ impl App {
         self.panels.right_width = number("ui.right_panel_width", right_resize::RIGHT_DEFAULT_WIDTH);
         let was_pref = self.panels.pref;
         self.panels.pref = RightPref::parse(&setting("ui.right_panel"));
-        if self.panels.pref != was_pref && self.panels.pref != RightPref::Hidden {
+        // The first read is the saved choice, not a request made in this session: after a restart
+        // the right panel still gives way first.
+        if self.panels.pref_read
+            && self.panels.pref != was_pref
+            && self.panels.pref != RightPref::Hidden
+        {
             self.panels.right_first = true;
         }
+        self.panels.pref_read = true;
         self.panels.mode = match self.panels.pref {
             RightPref::Files => RightMode::Files,
             RightPref::Activity => RightMode::Activity,

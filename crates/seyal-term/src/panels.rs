@@ -64,9 +64,9 @@ pub(in crate::app) use self::bell::{
     Act, BELL_MAX_ROWS, Group, InboxBounds, InboxEntry, InboxView, agent_needs_you, draw_inbox,
     draw_popups, entries as inbox_entries, inbox_first, inbox_layout, inbox_wheel, unwoken_mail,
 };
-pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu_with};
 #[cfg(test)]
 pub(super) use self::draw::draw_workspace_menu;
+pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu_with};
 pub(super) use self::right::draw_right;
 const NONE: UiColor = [0; 4];
 
@@ -336,6 +336,8 @@ pub(super) struct PaneRow {
     pub titled: bool,
     /// The title to use in an agent row when Core removed a terminal-title spinner.
     pub agent_title: Option<String>,
+    /// `agent_title` says what the agent works on (a task title or the task's words).
+    pub agent_title_task: bool,
     pub folder: String,
     pub cwd: Option<String>,
     pub repo: Option<String>,
@@ -872,6 +874,8 @@ pub(super) struct PanelsState {
     pub slide_spans: [std::cell::Cell<(usize, usize)>; 2],
     /// The right panel was the last panel the person asked for; it wins a squeeze.
     pub right_first: bool,
+    /// `ui.right_panel` has been read once: the first read is the saved choice, not a request.
+    pub pref_read: bool,
     /// `ui.tabs` is `titlebar`.
     pub tabs_titlebar: bool,
     /// The Agents section is folded to its header.
@@ -974,6 +978,7 @@ impl PanelsState {
             sidebar_fits: std::cell::Cell::new(true),
             slide_spans: Default::default(),
             right_first: false,
+            pref_read: false,
             tabs_titlebar: false,
             agents_collapsed: false,
             agents_height: AGENTS_DEFAULT,

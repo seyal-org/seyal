@@ -286,6 +286,19 @@ impl Runtime {
         } else {
             made
         };
+        if automatic_name && let Some(tab) = made["tab"].as_str() {
+            // A tab named only after its agent is not a name somebody typed: the window shows the
+            // agent's task title there, as in the agent row and the pane header.
+            let mut model = self.model.locked();
+            for tab in model
+                .workspaces
+                .iter_mut()
+                .flat_map(|ws| ws.tabs.iter_mut())
+                .filter(|t| t.id == tab)
+            {
+                tab.name_is_custom = false;
+            }
+        }
         let session = made["session"]
             .as_str()
             .filter(|id| !id.is_empty())

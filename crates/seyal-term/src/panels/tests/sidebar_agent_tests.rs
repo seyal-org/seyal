@@ -29,6 +29,7 @@ fn agents_across_tabs() -> PanelsState {
         title: title.into(),
         titled: !title.is_empty(),
         agent_title: None,
+        agent_title_task: false,
         folder: "f".into(),
         cwd: None,
         repo: None,
@@ -681,6 +682,7 @@ fn a_thousand_agents_with_one_title_are_told_apart_in_one_pass() {
                 title: "Claude Code".into(),
                 titled: true,
                 agent_title: None,
+                agent_title_task: false,
                 folder: format!("dir{i}"),
                 ..base.clone()
             })

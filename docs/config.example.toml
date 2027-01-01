@@ -71,6 +71,7 @@ version = 1
 # tab_hover_delay_ms = 600
 # Text size of interface text (sidebar, tabs, popovers) in points (whole number 8 to 32)
 # text_size = 12
+# zoom_base_font = 0
 # Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force (one of system, light, dark)
 # appearance = "system"
 # The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) (one of light, sand)
