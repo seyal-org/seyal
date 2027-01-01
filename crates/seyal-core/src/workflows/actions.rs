@@ -209,6 +209,13 @@ pub(super) fn person(rt: &Runtime, caller: &Caller) -> bool {
     !rt.automated_edit_call() && access::acts_for_person(caller)
 }
 
+enum Write<'a> {
+    Create(&'a Workflow),
+    Update(&'a Workflow),
+    Restore(&'a Workflow),
+    Delete,
+}
+
 impl Selector {
     fn library(
         &self,
@@ -253,12 +260,17 @@ impl Selector {
         &self,
         rt: &Runtime,
         defs: &mut Definitions,
-        source: Option<&Workflow>,
-        create_only: bool,
+        write: Write<'_>,
     ) -> Result<Option<String>, ErrorBody> {
+        let check_capacity = matches!(write, Write::Create(_));
+        let (source, create_only) = match write {
+            Write::Create(source) | Write::Restore(source) => (Some(source), true),
+            Write::Update(source) => (Some(source), false),
+            Write::Delete => (None, false),
+        };
         if self.project.is_none() && rt.st.dir.is_none() {
             if let Some(source) = source {
-                if !defs.memory.contains_key(&self.id) && defs.memory.len() >= library::MAX_ITEMS {
+                if check_capacity && defs.memory.len() >= library::MAX_ITEMS {
                     return Err(err("busy", "the in-memory workflow library is full"));
                 }
                 defs.memory.insert(self.id.clone(), source.clone());
@@ -275,7 +287,7 @@ impl Selector {
             let library = self
                 .library(rt, project.as_deref(), source.is_some())?
                 .ok_or_else(missing)?;
-            if create_only && library.ids().map_err(failure)?.full() {
+            if check_capacity && library.ids().map_err(failure)?.full() {
                 return Err(err(
                     "busy",
                     "the workflow library is full or could not be fully scanned",
@@ -640,8 +652,12 @@ fn save(rt: &Runtime, args: Save) -> CallResult {
             ));
         }
     }
-    args.selector
-        .replace(rt, &mut defs, Some(&workflow), before.is_none())?;
+    let write = if before.is_none() {
+        Write::Create(&workflow)
+    } else {
+        Write::Update(&workflow)
+    };
+    args.selector.replace(rt, &mut defs, write)?;
     let stored = defs.get(rt, &args.selector)?;
     Ok(json!({"id":args.selector.id,"name":stored.workflow.name(),
         "revision":stored.revision(),"project":stored.project,"needs_review":stored.needs_review(&defs)}))
@@ -663,10 +679,11 @@ impl Deleted {
                 let workflow = parse(&self.stored_source)
                     .map_err(failure)?
                     .loaded_at(self.selector.place());
-                self.selector.replace(rt, &mut defs, Some(&workflow), true)
+                self.selector
+                    .replace(rt, &mut defs, Write::Restore(&workflow))
             }
             (false, Some(current)) if current.revision() == self.revision => {
-                self.selector.replace(rt, &mut defs, None, false)
+                self.selector.replace(rt, &mut defs, Write::Delete)
             }
             _ => Err(err("conflict", "the workflow changed after this edit")),
         }
@@ -690,7 +707,7 @@ fn delete(rt: &Runtime, args: Delete) -> CallResult {
         }
         let mut selector = args.selector;
         selector.project = stored.project.clone();
-        let durability_warning = selector.replace(rt, &mut defs, None, false)?;
+        let durability_warning = selector.replace(rt, &mut defs, Write::Delete)?;
         (
             selector.id.clone(),
             Deleted {

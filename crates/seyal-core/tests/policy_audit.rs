@@ -70,6 +70,7 @@ const SPAWNS_KNOWN: &[&str] = &[
     "diff.view",
     "agent.handover",
     "workspace.activate_slot",
+    "workflow.resume",
 ];
 
 fn infer(name: &str, params: &str, description: &str) -> BTreeSet<Cap> {
@@ -209,6 +210,14 @@ const OBSERVE_REVIEWED: Reviewed = &[
     (
         "run names an occupancy. These actions read stored state only. Export returns a redacted value to the caller without writing a file",
         &["run.list", "run.get", "run.export"],
+    ),
+    (
+        "shell selects quoting for a local preview; the handler reads definition and target metadata without launching the shell or contacting a target",
+        &["workflow.check"],
+    ),
+    (
+        "run refers to stored run status; the handler filters local records by caller and starts no process",
+        &["workflow.runs"],
     ),
     (
         "agent.reply reads only the settled task result under the same exact task-giver authorization as agent.await; run.reply is owner-only and reads one exact successful live or retained turn",
@@ -581,6 +590,10 @@ const SECRET_ACTIONS: &[&str] = &[
     "token.list",
     "token.revoke",
     "token.revoke_subject",
+    // Check also masks malformed or stale prompt arguments that may contain secrets.
+    "workflow.check",
+    "workflow.resume",
+    "workflow.run",
 ];
 
 /// Parameters that name a host but are not target-checked. `session.paste_image.remote_host` is
@@ -795,6 +808,17 @@ const SITES: &[Site] = &[
         why: "a session with a program the caller names, or an ssh session",
     },
     Site {
+        file: "runtime/closed_restore.rs",
+        spawns: &[
+            "closed.reopen",
+            "closed.reopen_last",
+            "edit.undo",
+            "agent.start",
+        ],
+        complete: None,
+        why: "reopening an ended pane can start a fresh shell, a saved-host connection, or the held pane of a resumed conversation",
+    },
+    Site {
         file: "runtime/layout_call/pane_edit.rs",
         spawns: &["pane.split", "pane.split_auto", "pane.restore"],
         complete: Some(&[
@@ -955,6 +979,18 @@ const SITES: &[Site] = &[
         spawns: &[],
         complete: None,
         why: "reads one process with a fixed `ps` when a socket client connects; no action reaches it",
+    },
+    Site {
+        file: "workflows/child.rs",
+        spawns: &["workflow.run", "workflow.resume"],
+        complete: None,
+        why: "the run or resume worker launches an authorized workflow step in its own process group",
+    },
+    Site {
+        file: "workflows/tests_p27.rs",
+        spawns: &[],
+        complete: None,
+        why: "the stalled-launch test starts a separate outside peer to exercise socket peer classification",
     },
     Site {
         file: "gitsafe/runner.rs",

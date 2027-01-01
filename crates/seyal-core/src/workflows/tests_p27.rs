@@ -17,6 +17,57 @@ const SECRET: &str = "fixture-private-value";
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 #[test]
+fn workflow_ssh_modes_still_require_protected_target_confirmation() {
+    let rt = Runtime::new();
+    rt.call(
+        "host.add",
+        json!({"label":"orders","host":"orders.invalid","environment":"prod"}),
+    )
+    .unwrap();
+    for command in [
+        "ssh -N orders.invalid",
+        "ssh -f orders.invalid true",
+        "ssh -W gateway.invalid:443 orders.invalid",
+        "ssh -L 8080:localhost:80 orders.invalid",
+        "ssh -R 8080:localhost:80 orders.invalid",
+        "ssh -D 8080 orders.invalid",
+        "ssh -T orders.invalid",
+        "ssh -2 -N -p ssh orders.invalid",
+        "ssh -vNfL8080:localhost:80 orders.invalid",
+        "ssh -o HostName=orders.invalid -N alias",
+        "ssh -O forward orders.invalid",
+        "scp -r ./local operator@orders.invalid:/tmp/remote",
+        "sftp -q operator@orders.invalid",
+        "rsync -av orders.invalid:/tmp/remote ./local",
+        "rsync -e ssh ./local orders.invalid:/tmp/remote",
+        "rsync -e 'ssh -p 2222' orders.invalid:/tmp/remote ./local",
+        "rsync --rsh='ssh -o HostName=orders.invalid' ./local alias:/tmp/remote",
+    ] {
+        let source = SIMPLE.replace("'true'", &json!(command).to_string());
+        rt.call("workflow.save", json!({"id":"inspect","source":source}))
+            .unwrap();
+        let card = rt
+            .call("workflow.run", json!({"id":"inspect","shell":"/unused"}))
+            .unwrap_or_else(|error| panic!("{command}: {error:?}"));
+        assert_eq!(card["review"], "ask_production", "{command}");
+        assert_eq!(
+            card["protected_targets"][0]["target"], "orders.invalid",
+            "{command}"
+        );
+        rt.call("workflow.delete", json!({"id":"inspect"})).unwrap();
+    }
+    for command in [
+        "ssh -G orders.invalid",
+        "scp ./orders.invalid:local ./other",
+        "rsync orders.invalid::module ./local",
+        "rsync rsync://orders.invalid/module ./local",
+        "rsync -e rsh orders.invalid:/tmp/remote ./local",
+    ] {
+        assert!(rt.workflow_step_targets(command).is_empty(), "{command}");
+    }
+}
+
+#[test]
 fn workflow_literal_steps_require_a_person_to_confirm_named_targets() {
     let rt = Runtime::new();
     rt.call(
@@ -260,6 +311,35 @@ fn workflow_file_libraries_refuse_creates_and_report_manual_overflow() {
         assert!(listed["errors"].as_array().unwrap().iter().any(|error| {
             error["project"] == project_arg && error["message"].as_str().unwrap().contains("128")
         }));
+        rt.as_local_edit_client(|| {
+            let deleted = rt
+                .call(
+                    "workflow.delete",
+                    json!({"id":"excess","project":project_arg}),
+                )
+                .unwrap();
+            rt.call(
+                "edit.undo",
+                json!({"expected_revision":deleted["undo_revision"]}),
+            )
+            .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(path.join("excess.toml")).unwrap(),
+                SIMPLE
+            );
+            rt.call("edit.redo", json!({})).unwrap();
+            assert!(!path.join("excess.toml").exists());
+            let replacement = SIMPLE.replace("Sample", "Replacement");
+            std::fs::write(path.join("excess.toml"), &replacement).unwrap();
+            assert_eq!(
+                rt.call("edit.undo", json!({})).unwrap_err().code,
+                "conflict"
+            );
+            assert_eq!(
+                std::fs::read_to_string(path.join("excess.toml")).unwrap(),
+                replacement
+            );
+        });
     }
     rt.shutdown(TIMEOUT);
     drop(rt);
@@ -348,12 +428,24 @@ fn workflow_stop_and_grant_revocation_return_during_a_stalled_exec() {
         let mut entered = [0];
         parent.read_exact(&mut entered).unwrap();
         assert_eq!(entered, [1]);
+        let mut outside = std::process::Command::new("/bin/sh")
+            .args(["-c", "read -r unused"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let peer = outside.id();
         let (done, outcome) = mpsc::channel();
         let cancel = {
             let rt = rt.clone();
             let id = id.clone();
             std::thread::spawn(move || {
-                let result = if revoke {
+                let origin = rt.classify_socket_peer(Some(peer));
+                let result = if origin.is_some() {
+                    Err(crate::runtime::err(
+                        "denied",
+                        "the outside peer lost its scopes",
+                    ))
+                } else if revoke {
                     rt.call("token.revoke", json!({"token_id":grant}))
                 } else {
                     rt.call("workflow.stop", json!({"run_id":id}))
@@ -361,9 +453,11 @@ fn workflow_stop_and_grant_revocation_return_during_a_stalled_exec() {
                 done.send(result).unwrap();
             })
         };
-        let returned = outcome.recv_timeout(TIMEOUT);
+        let returned = outcome.recv_timeout(TIMEOUT + Duration::from_secs(2));
         parent.write_all(&[1]).unwrap();
         cancel.join().unwrap();
+        drop(outside.stdin.take());
+        outside.wait().unwrap();
         let end = std::time::Instant::now() + TIMEOUT;
         loop {
             let rows = rt.call("workflow.runs", json!({})).unwrap();

@@ -388,6 +388,14 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("clipboard.request", "control frame"),
     ("config.validate", "control frame"),
     ("config.check", "control frame"),
+    (
+        "workflow.check",
+        "control request; definition at most 128 KiB (MAX_BYTES), rendered commands at most 96 KiB, encoded reply capped by the metadata frame",
+    ),
+    (
+        "workflow.save",
+        "control request and reply; definition at most 128 KiB (MAX_BYTES), including when called without a wire frame",
+    ),
     ("tape.parse", "control frame"),
     ("tape.run", "control frame"),
     ("buffer.set", "control frame"),
@@ -567,6 +575,8 @@ const FITS_CONTROL: &[&str] = &[
     "core.hello",
     "core.auth",
     "core.status",
+    // Two fixed edit labels and a revision, regardless of the amount of history.
+    "edit.history",
     "packs.list",
     "policy.status",
     "usage.summary",
@@ -958,6 +968,12 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("runtime/lifecycle.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): channels between its own threads.
     ("runtime/f19_state_tests.rs", &[]),
+    ("runtime/edit_history/tests.rs", &[]),
+    ("workflows/tests_pty.rs", &[]),
+    // Test-only fixture coordinates the stalled launch and reaps its own outside peer.
+    ("workflows/tests_p27.rs", &[]),
+    // The lifecycle worker reaps step children after the run or resume action returns.
+    ("workflows/execute.rs", &[]),
     // Test-only idle fixtures also wait for their own threads at publication boundaries.
     ("runtime/idle_tests.rs", &[]),
     ("runtime/mod.rs", &["events.poll"]),
@@ -1372,6 +1388,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("fan.status", json!({})),
         ("ship.merge_check", json!({"repo": rp, "branch": "main"})),
         ("settings.get", json!({"key": "term.paste_warning"})),
+        ("edit.history", json!({})),
         ("font.resolve", json!({})),
         ("work.get", json!({"id": work0})),
         ("receipt.get", json!({"id": "none"})),

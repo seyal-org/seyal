@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::remote::machine::names;
 use crate::remote::profile::{Profile, valid_user};
 use crate::remote::ssh_text::{
-    Destination, keyword, login, scan, split_target, written_name as plain,
+    Destination, Words, keyword, login, scan, scan_connection, split_target, written_name as plain,
 };
 use crate::sync::LockExt;
 
@@ -17,7 +17,14 @@ use crate::sync::LockExt;
 /// know, and for a destination that is not a plain name or address. The user and port are the
 /// ones `login` reads; one that cannot be read is left out, never replaced by a later one.
 pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
-    let read = scan(argv.iter().skip(1).map(String::as_str)).ok()?;
+    destination(scan(argv.iter().skip(1).map(String::as_str)).ok()?, true)
+}
+
+pub(crate) fn parse_connection<'a>(args: impl IntoIterator<Item = &'a str>) -> Option<Destination> {
+    destination(scan_connection(args).ok()?, false)
+}
+
+fn destination(read: Words<'_>, require_numeric_port: bool) -> Option<Destination> {
     let target = split_target(read.target?)?;
     // A `:` would be a password in a URI: never repeat it.
     if target
@@ -35,12 +42,14 @@ pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
     {
         return None;
     }
-    // A `-p` or URI port that is no number: nothing is said at all.
+    // Pane matching needs a numeric port. Connection protection only needs the machine,
+    // including when SSH resolves a service name such as `-p ssh`.
     let numbers = read.options.iter().filter(|o| o.letter == 'p');
-    if numbers
-        .filter_map(|o| o.value)
-        .chain(target.port)
-        .any(|p| p.parse::<u16>().is_err())
+    if require_numeric_port
+        && numbers
+            .filter_map(|o| o.value)
+            .chain(target.port)
+            .any(|p| p.parse::<u16>().is_err())
     {
         return None;
     }

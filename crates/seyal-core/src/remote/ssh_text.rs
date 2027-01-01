@@ -11,9 +11,9 @@ use std::path::Path;
 use crate::redact::carries_password;
 
 /// Options that take no argument.
-const FLAGS: &str = "46AaCfgKkMnqsTtvXxYy";
+const FLAGS: &str = "246AaCfgKkMnNqsTtvXxYy";
 /// Options that take one.
-const WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpRSw";
+const WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpRSwW";
 /// With one of these a call opens no session in a terminal.
 const NO_SESSION: &str = "GNVOQW";
 
@@ -71,6 +71,20 @@ pub(crate) fn value_follows(letters: &str) -> Option<char> {
 
 /// Reads the words that follow the program name.
 pub(crate) fn scan<'a>(words: impl IntoIterator<Item = &'a str>) -> Result<Words<'a>, ScanError> {
+    scan_options(words, NO_SESSION)
+}
+
+/// A workflow can reach a server without opening a terminal session.
+pub(crate) fn scan_connection<'a>(
+    words: impl IntoIterator<Item = &'a str>,
+) -> Result<Words<'a>, ScanError> {
+    scan_options(words, "GVQ")
+}
+
+fn scan_options<'a>(
+    words: impl IntoIterator<Item = &'a str>,
+    disallowed: &str,
+) -> Result<Words<'a>, ScanError> {
     let mut words = words.into_iter();
     let mut out = Words {
         options: Vec::new(),
@@ -94,7 +108,7 @@ pub(crate) fn scan<'a>(words: impl IntoIterator<Item = &'a str>) -> Result<Words
             continue;
         };
         for (at, letter) in letters.char_indices() {
-            if NO_SESSION.contains(letter) {
+            if disallowed.contains(letter) {
                 return Err(ScanError::NoSession);
             }
             if FLAGS.contains(letter) {

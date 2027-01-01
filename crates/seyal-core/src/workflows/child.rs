@@ -12,20 +12,19 @@ pub(super) fn spawn(
     invocation: &Invocation,
     dispatch: &Dispatch,
 ) -> io::Result<Child> {
-    let mut cmd = Command::new(&invocation.program);
-    let gate = match invocation.shell {
-        Shell::Bash => {
-            cmd.args(["--noprofile", "--norc"]);
-            "builtin read -r __seyal_dispatch || exit; unset __seyal_dispatch;"
-        }
-        Shell::Zsh => {
-            cmd.arg("-f");
-            "builtin read -r __seyal_dispatch || exit; unset __seyal_dispatch;"
-        }
-        Shell::Fish => {
-            cmd.arg("--no-config");
-            "builtin read || exit;"
-        }
+    // This system shell can only wait on a private pipe until its group is recorded and
+    // dispatch is authorized. Then it replaces itself with the selected shell in that group.
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args([
+        "-c",
+        "IFS= read -r release || exit 1; exec \"$@\"",
+        "seyal-workflow",
+    ])
+    .arg(&invocation.program);
+    match invocation.shell {
+        Shell::Bash => cmd.args(["--noprofile", "--norc"]),
+        Shell::Zsh => cmd.arg("-f"),
+        Shell::Fish => cmd.arg("--no-config"),
     };
     cmd.env_clear();
     for name in [
@@ -35,10 +34,8 @@ pub(super) fn spawn(
             cmd.env(name, value);
         }
     }
-    // The executable can take arbitrarily long to start. Keep the step itself behind a gate
-    // until the worker has published the child and checked Stop and the grant again.
     cmd.arg("-c")
-        .arg(format!("{gate} {}", dispatch.prepared.command))
+        .arg(&dispatch.prepared.command)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -64,7 +61,6 @@ pub(super) fn spawn(
             });
         }
     }
-    let _starting = rt.starting.begin();
     let child = cmd.spawn()?;
     rt.workflows.children.locked().insert(child.id() as i32);
     Ok(child)

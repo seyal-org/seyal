@@ -7,10 +7,11 @@
 //! zsh, bash and fish.
 
 use std::{
+    collections::HashMap,
     ffi::OsString,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
 };
 
 /// Bump when a script changes; the directory name and the stamp carry it.
@@ -117,7 +118,7 @@ pub fn fallback_base() -> PathBuf {
 }
 
 /// Answers of the bash version probe, by path: a bash does not change under a running daemon.
-static BASH_OK: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+static BASH_OK: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Mutex::default);
 
 /// Most distinct shell paths whose answer is remembered; beyond it a new path is not probed.
 const BASH_CACHE_MAX: usize = 64;
@@ -142,20 +143,14 @@ fn trusted_for_probe(shell: &str) -> bool {
 /// Whether `shell` (a bash) is 3.2 or newer. The first question per path starts the shell, so the
 /// runtime asks it ahead of time (`prewarm`) and never with a lock held. An untrusted path, or
 /// one met after the cache is full, is not probed and counts as "no".
-fn bash_at_least_3_2(shell: &str) -> bool {
-    let cached = BASH_OK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|m| m.get(shell).copied());
-    if let Some(ok) = cached {
-        return ok;
-    }
-    let full = BASH_OK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .is_some_and(|m| m.len() >= BASH_CACHE_MAX);
+fn bash_at_least_3_2(shell: &str, cache: &Mutex<HashMap<String, bool>>) -> bool {
+    let full = {
+        let versions = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&ok) = versions.get(shell) {
+            return ok;
+        }
+        versions.len() >= BASH_CACHE_MAX
+    };
     if full || !trusted_for_probe(shell) {
         return false;
     }
@@ -171,10 +166,9 @@ fn bash_at_least_3_2(shell: &str) -> bool {
             Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?))
         })
         .is_some_and(|v| v >= (3, 2));
-    BASH_OK
+    cache
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(Default::default)
         .insert(shell.to_string(), ok);
     ok
 }
@@ -183,7 +177,7 @@ fn bash_at_least_3_2(shell: &str) -> bool {
 /// process. Call with no lock held.
 pub(crate) fn prewarm(shell: &str) {
     if kind_of(shell) == Some(Kind::Bash) {
-        let _ = bash_at_least_3_2(shell);
+        let _ = bash_at_least_3_2(shell, &BASH_OK);
     }
 }
 
@@ -197,7 +191,7 @@ pub fn plan(
     let Some(kind) = kind_of(shell) else {
         return Ok(None);
     };
-    if kind == Kind::Bash && !bash_at_least_3_2(shell) {
+    if kind == Kind::Bash && !bash_at_least_3_2(shell, &BASH_OK) {
         return Ok(None);
     }
     let dir = install(base)?;
@@ -344,7 +338,7 @@ mod tests {
             !base.join("good/ran").exists(),
             "the answer is cached: no second run"
         );
-        assert!(bash_at_least_3_2(good.to_str().unwrap()));
+        assert!(bash_at_least_3_2(good.to_str().unwrap(), &BASH_OK));
         // Untrusted: world-writable, or not executable, or not absolute: never executed.
         let writable = fake_bash(&base.join("writable"), 0o777);
         let plain = fake_bash(&base.join("plain"), 0o644);
@@ -355,7 +349,7 @@ mod tests {
                 "{} was executed",
                 p.display()
             );
-            assert!(!bash_at_least_3_2(p.to_str().unwrap()));
+            assert!(!bash_at_least_3_2(p.to_str().unwrap(), &BASH_OK));
         }
         prewarm("bash");
         let _ = crate::test_support::remove_own(&base);
@@ -364,27 +358,26 @@ mod tests {
     #[test]
     fn the_bash_cache_is_bounded() {
         use std::os::unix::fs::PermissionsExt;
+        // Filling the capacity here must leave the login shells in other tests discoverable.
+        let cache = Mutex::default();
         let base =
             crate::test_support::root().join(format!("sy-f07-bashcap-{}", std::process::id()));
         let _ = crate::test_support::remove_own(&base);
         std::fs::create_dir_all(&base).unwrap();
-        let mut answered = 0;
         for i in 0..(BASH_CACHE_MAX + 10) {
             let d = base.join(format!("d{i}"));
             std::fs::create_dir_all(&d).unwrap();
             let sh = d.join("bash");
             std::fs::write(&sh, "#!/bin/sh\necho 5.2\n").unwrap();
             std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
-            prewarm(sh.to_str().unwrap());
-            answered += 1;
+            assert_eq!(
+                bash_at_least_3_2(sh.to_str().unwrap(), &cache),
+                i < BASH_CACHE_MAX,
+                "probe {i}"
+            );
         }
-        assert!(answered > BASH_CACHE_MAX);
-        let kept = BASH_OK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .map_or(0, |m| m.len());
-        assert!(kept <= BASH_CACHE_MAX, "the cache holds {kept}");
+        let kept = cache.lock().unwrap_or_else(|e| e.into_inner()).len();
+        assert_eq!(kept, BASH_CACHE_MAX);
         let _ = crate::test_support::remove_own(&base);
     }
 }

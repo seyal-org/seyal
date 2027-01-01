@@ -253,13 +253,14 @@ impl Drop for Started<'_> {
 /// How long a connection waits for starts in flight (a fork and an insert: milliseconds).
 const SETTLE_MAX: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Places the process id the system reports for a connection. `None` means outside every pane
-/// and job (the window, a shell in another terminal) or no panes or jobs exist at all. When
-/// panes or jobs exist and the peer cannot be placed (it already exited, or the process table
-/// cannot be read), it is capped like a program inside: failing open would let a program that
-/// exits right after connecting keep the connection with full scopes.
-pub(crate) fn classify(rt: &Arc<Runtime>, peer: Option<u32>) -> Option<Origin> {
-    classify_within(rt, peer, SETTLE_MAX)
+impl Runtime {
+    /// Places the process ID the system reports for a connection. `None` means outside every
+    /// managed process (the window, a shell in another terminal), or there are none. When there
+    /// are managed processes and the peer cannot be placed, it is capped like a program inside.
+    /// This keeps a peer that exits right after connecting from retaining full scopes.
+    pub(crate) fn classify_socket_peer(self: &Arc<Self>, peer: Option<u32>) -> Option<Origin> {
+        classify_within(self, peer, SETTLE_MAX)
+    }
 }
 
 fn classify_within(
@@ -625,7 +626,7 @@ mod tests {
         let rt = Runtime::new();
         let gone = exited_pid();
         // No pane or job: nothing to protect, nothing capped (and no process table needed).
-        assert_eq!(classify(&rt, Some(gone)), None);
+        assert_eq!(rt.classify_socket_peer(Some(gone)), None);
         rt.call(
             "pane.new",
             serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
@@ -633,15 +634,15 @@ mod tests {
         .unwrap();
         // The peer left after connecting: it cannot be placed, so it is capped, 200 times over.
         for _ in 0..200 {
-            assert_eq!(classify(&rt, Some(gone)), Some(Origin::Unplaced));
+            assert_eq!(rt.classify_socket_peer(Some(gone)), Some(Origin::Unplaced));
         }
         // A platform or call that cannot name the peer is capped the same way.
         assert_eq!(
-            classify(&rt, None),
+            rt.classify_socket_peer(None),
             cfg!(any(target_os = "linux", target_os = "macos")).then_some(Origin::Unplaced)
         );
         // This very process (the embedding application) is never capped.
-        assert_eq!(classify(&rt, Some(std::process::id())), None);
+        assert_eq!(rt.classify_socket_peer(Some(std::process::id())), None);
     }
 
     #[test]
@@ -798,7 +799,9 @@ mod tests {
             rt.closing_sessions.locked().contains_key(&session_id),
             "live closing identity was released"
         );
-        let origin = classify(&rt, Some(peer)).expect("closing child must be placed");
+        let origin = rt
+            .classify_socket_peer(Some(peer))
+            .expect("closing child must be placed");
         assert_eq!(
             origin,
             Origin::Pane {
@@ -895,7 +898,7 @@ mod tests {
         };
         let in_pane = |rt: &Arc<Runtime>| {
             matches!(
-                classify(rt, u32::try_from(job).ok()),
+                rt.classify_socket_peer(u32::try_from(job).ok()),
                 Some(Origin::Pane { ref session, .. }) if session == &session_id
             )
         };
@@ -1028,7 +1031,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(matches!(
-            classify(&rt, u32::try_from(job).ok()),
+            rt.classify_socket_peer(u32::try_from(job).ok()),
             Some(Origin::Pane { ref session, .. }) if session == &session_id
         ));
         crate::platform::sys::signal(job, rustix::process::Signal::KILL).unwrap();
