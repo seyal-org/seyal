@@ -29,7 +29,7 @@ Beta:
 brew install --cask seyal-org/tap/seyal@beta
 ```
 
-If Homebrew cannot find the stable cask, or installs an older version than the releases page shows, run `brew update` and try again. If the stable cask is still missing, no stable release has been published yet. Use the beta.
+If Homebrew cannot find the stable cask, or installs an older version than the releases page shows, run `brew update` and try again.
 
 ## Install from a ZIP
 
@@ -42,7 +42,7 @@ shasum -a 256 -c SHA256SUMS
 
 It reports `OK` when the archive matches the published checksum. Extract the app and move it to `/Applications`. The ZIP contains `Seyal.app` (stable) or `Seyal Beta.app` (beta).
 
-For [v0.0.1-beta.6](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.6), the archive’s SHA-256 is `a768b7923e4b2d5b459501711df5e42aa4a92080181659b3e62b1d7f05d5154e`.
+For [v1.0.0](https://github.com/seyal-org/seyal/releases/tag/v1.0.0), the archive’s SHA-256 is `05eef7d098caeca82858e390353979fbea51d32c71d33618ef9f9f4e517095ee`.
 
 :::caution[A checksum is not notarization or provenance]
 A matching checksum shows that your download is the same file as the one on the release page. It does not show who built it. macOS checks the signature and notarization when you first open the app. To check which workflow and commit produced the file, [verify the build provenance](https://github.com/seyal-org/seyal/blob/main/docs/homebrew.md#verify-public-release-evidence). If macOS refuses to open the app, delete it, download it again from the release page, and [report it](/help/support/) if that does not help.

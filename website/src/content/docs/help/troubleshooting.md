@@ -21,6 +21,6 @@ description: "Diagnose first launch, missing panes, CLI connectivity, and config
 | Homebrew installs an older version | Homebrew keeps a copy of the release list and refreshes it about once a day. Run `brew update`, then upgrade again. |
 | Sidebar or right panel is missing | Widen the window to see both panels. The sidebar can shrink to the rail. If both panels still cannot fit, the one you opened last takes precedence. |
 
-If you suspect a state or storage problem, query `seyal --ctl core.health` while the service is available. The default state directory is `~/.local/state/seyal-next`. Service logs are named `service.log` or `service-NAME.log`. Preserve the state and logs while diagnosing the problem. See the [recovery reference](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/recovery.md) for frozen stores and quarantined files.
+If you suspect a state or storage problem, query `seyal --ctl core.health` while the service is available. The default state directory is `~/.local/state/seyal-next`. Service logs are named `service.log` or `service-NAME.log`. Preserve the state and logs while diagnosing the problem. See the [recovery reference](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/recovery.md) for frozen stores and quarantined files.
 
 [Get support](/help/support/)

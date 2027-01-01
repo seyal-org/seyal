@@ -40,7 +40,7 @@ describe('Home sections (server-rendered content)', () => {
       'Hand a task to another agent.',
       'It asks. You decide, once.',
       'Close the window. Work keeps going.',
-      'Seyal is in public beta.',
+      'Seyal is available.',
     ]);
     for (const id of ['compare', 'needs-you', 'handover', 'asks', 'how', 'follow']) {
       const s = container.querySelector(`#${id}`)!;
@@ -114,14 +114,21 @@ describe('closing view, actions and follow sections', () => {
     expect(a.textContent).toMatch(/sandbox programs/i);
   });
 
-  it('follow: public beta leads to download and docs, with no inline install command', () => {
+  it('follow: the public release leads to download and docs, with no inline install command', () => {
     renderHome();
     const f = document.getElementById('follow')!;
-    expect(f.textContent).toMatch(/The public beta is available/);
-    expect(within(f).getByRole('link', { name: 'Download the beta' })).toHaveAttribute('href', expect.stringMatching(/^\/download\/?$/));
+    expect(f.textContent).toMatch(/The stable release is available/);
+    expect(within(f).getByRole('link', { name: 'Download Seyal' })).toHaveAttribute('href', expect.stringMatching(/^\/download\/?$/));
     expect(within(f).getByRole('link', { name: 'Read the docs' })).toHaveAttribute('href', expect.stringMatching(/^\/docs\/?$/));
     expect(within(f).getByRole('link', { name: 'Download' })).toHaveAttribute('href', expect.stringMatching(/^\/download\/?$/));
     expect(f.textContent).not.toMatch(/brew|install\b.*seyal|\.zip|\.dmg/i);
+  });
+
+  it('follow: a public beta uses beta wording and its own download link', () => {
+    const html = renderToStaticMarkup(<Follow releaseState="prerelease-available" />);
+    expect(html).toContain('Seyal is in public beta.');
+    expect(html).toContain('The public beta is available');
+    expect(html).toContain('Download the beta');
   });
 
   it('follow: a stable release uses stable wording and the general download link', () => {

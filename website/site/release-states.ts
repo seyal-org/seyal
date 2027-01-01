@@ -6,7 +6,8 @@ import { RELEASE_STATES, TAG_PATTERN, type ReleaseState } from './releases-schem
 // Regular CI requires known historical date tags here and every listed tag in Git.
 //
 // Checked 2026-12-30 against the GitHub release pages: v0.0.1-beta.1 through v0.0.1-beta.6 are
-// published prereleases. The older v2026.12.21 and v2026.12.22 releases remain drafts.
+// published prereleases. Checked 2027-01-01: v1.0.0 is the published stable release, built from the
+// v0.0.1-beta.6 commit. The older v2026.12.21 and v2026.12.22 releases remain drafts.
 // v2026.12.16 was withdrawn; its tag, with v2026.12.15, is no longer on GitHub, so neither
 // appears here.
 // Offline builds use the checked states below. Release deployments also read GitHub's
@@ -84,6 +85,15 @@ export const RELEASE_TABLE: StateTable = parseStateTable({
       'Markdown file and web links in agent output can be followed.',
       'seyal --help and seyal --version answer without opening a window.',
       'Beta installs as Seyal Beta with its own service, settings and layout.',
+    ],
+  },
+  'v1.0.0': {
+    state: 'stable',
+    evidence: { url: `${REPO_RELEASES}v1.0.0`, checked: '2027-01-01' },
+    notes: [
+      'The first stable release, signed and notarized for Apple Silicon Macs.',
+      'Built from the same commit as v0.0.1-beta.6, so it has the same features.',
+      'Installs as Seyal with the command seyal, and can sit beside Seyal Beta.',
     ],
   },
 });
