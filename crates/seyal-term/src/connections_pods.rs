@@ -33,6 +33,20 @@ impl Act {
             Act::Forward => "Forward\u{2026}",
         }
     }
+
+    /// The key that runs it on the pod with the keyboard.
+    pub(super) fn key(self) -> char {
+        match self {
+            Act::Shell => 'S',
+            Act::Logs => 'L',
+            Act::Forward => 'F',
+        }
+    }
+
+    /// The button's words: its name and its key.
+    pub(super) fn shown(self) -> String {
+        format!("{} {}", self.label(), self.key())
+    }
 }
 
 /// One pod an action is for.
@@ -134,6 +148,66 @@ pub(super) struct PageRow {
     pub usable: bool,
     pub status: String,
     pub rest: String,
+    /// The state in plain words (`Keeps crashing`); [`Self::status`] stays Kubernetes' own.
+    pub word: String,
+    /// What goes with the plain word (`14 restarts, Started 3 hours ago`).
+    pub detail: String,
+    /// The pod is in trouble: its state is one of the failing ones.
+    pub problem: bool,
+}
+
+/// A pod's state in plain words, and what goes with it, for a reader who does not know the
+/// names Kubernetes gives them. A state this does not know is told as it is.
+fn plain_state(
+    status: &str,
+    ready: Option<&str>,
+    restarts: u64,
+    age: Option<&str>,
+) -> (String, String) {
+    let restarts_words = match restarts {
+        0 => None,
+        1 => Some("1 restart".to_owned()),
+        n => Some(format!("{n} restarts")),
+    };
+    let join =
+        |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let started = || age.map(|a| format!("Started {a} ago"));
+    let restarts_and_age = || join(vec![restarts_words.clone(), started()]);
+    let (word, detail) = match status {
+        "Running" => (
+            "Running",
+            join(vec![
+                ready.map(|r| format!("{} ready", r.replace('/', " of "))),
+                restarts_words.clone(),
+                started(),
+            ]),
+        ),
+        "Completed" | "Succeeded" => ("Finished", started().unwrap_or_default()),
+        "CrashLoopBackOff" => ("Keeps crashing", restarts_and_age()),
+        "Pending" | "ContainerCreating" | "PodInitializing" => {
+            ("Starting", started().unwrap_or_default())
+        }
+        w if w.starts_with("Init:") && !w.contains("Error") && !w.contains("BackOff") => {
+            ("Starting", started().unwrap_or_default())
+        }
+        "Terminating" => ("Stopping", started().unwrap_or_default()),
+        "ImagePullBackOff" | "ErrImagePull" => ("Cannot get its image", restarts_and_age()),
+        "OOMKilled" => ("Ran out of memory", restarts_and_age()),
+        "Error" | "Failed" => ("Stopped with an error", restarts_and_age()),
+        other => (other, restarts_and_age()),
+    };
+    (word.to_owned(), detail)
+}
+
+/// The plain line of a pod: its state word, then what goes with it.
+pub(super) fn state_line(row: &PageRow) -> String {
+    if row.detail.is_empty() {
+        row.word.clone()
+    } else if row.detail.starts_with("Started") {
+        format!("{}, {}", row.word, row.detail)
+    } else {
+        format!("{} {}", row.word, row.detail)
+    }
 }
 
 /// An age in the page's words: `5 days`, `3 hours`, `12 min`.
@@ -180,9 +254,19 @@ pub(super) fn page_rows(value: &Value, now: i64) -> (Vec<PageRow>, u64) {
             if let Some(age) = pod["created"].as_str().and_then(|c| age(c, now)) {
                 parts.push(age_words(&age));
             }
+            let created = pod["created"].as_str().and_then(|c| age(c, now));
+            let (word, detail) = plain_state(
+                &status,
+                pod["ready"].as_str().map(|r| plain(r, 16)).as_deref(),
+                restarts,
+                created.as_deref().map(age_words).as_deref(),
+            );
             Some(PageRow {
                 usable: crate::app::panels::intact(pod, &["name"]),
                 name,
+                problem: failed,
+                word,
+                detail,
                 status,
                 rest: parts.join(" \u{b7} "),
             })

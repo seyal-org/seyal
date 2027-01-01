@@ -119,6 +119,7 @@ fn assemble(
             address: more.map(|h| h.host.clone()).unwrap_or_default(),
             connected: entry.link == Link::Connected,
             failed: matches!(entry.link, Link::Failed | Link::KeyRejected),
+            lost: entry.link == Link::Lost,
             protected: more
                 .and_then(|h| h.env.as_ref())
                 .is_some_and(|env| env.protected),
@@ -145,14 +146,51 @@ fn assemble(
     data
 }
 
-fn keep(app: &App, data: Data) -> Rc<Data> {
-    let data = Rc::new(data);
+fn keep(app: &App, mut data: Data) -> Rc<Data> {
     let mut state = app.cx.pages.0.borrow_mut();
+    for (host, rows) in &data.forwards {
+        let other_ports: Vec<_> = rows.iter().filter_map(|row| row.listen_port).collect();
+        for row in rows {
+            let (Some(rule), Some((taken, _))) = (&row.rule_id, forwards::port_in_use(row)) else {
+                continue;
+            };
+            let key = (host.clone(), rule.clone(), taken);
+            let suggestion = state
+                .data
+                .as_ref()
+                .and_then(|previous| previous.port_suggestions.get(&key).copied())
+                .unwrap_or_else(|| ports::next_free(taken, &other_ports, ports::is_free));
+            data.port_suggestions.insert(key, suggestion);
+        }
+    }
+    let data = Rc::new(data);
     if data.hosts_problem.is_some() || data.grants_problem.is_some() || data.labels_unread {
         state.retry = Some(Instant::now() + super::super::READ_RETRY);
     }
     state.data = Some(data.clone());
     data
+}
+
+/// `offered` was refused (taken since it was drawn): it is not offered again, and the next port
+/// nothing holds is found once and kept, so that drawing never looks again.
+pub(super) fn retire_port(app: &App, host: &str, rule: &str, offered: u16) {
+    let mut state = app.cx.pages.0.borrow_mut();
+    let Some(data) = state.data.as_mut().map(Rc::make_mut) else {
+        return;
+    };
+    let other_ports: Vec<u16> = data
+        .forwards
+        .iter()
+        .filter(|(id, _)| id == host)
+        .flat_map(|(_, rows)| rows.iter().filter_map(|row| row.listen_port))
+        .collect();
+    for (key, suggestion) in &mut data.port_suggestions {
+        if key.0 == host && key.1 == rule && *suggestion == Some(offered) {
+            let mut skip = other_ports.clone();
+            skip.push(offered);
+            *suggestion = ports::next_free(offered, &skip, ports::is_free);
+        }
+    }
 }
 
 /// The records as they are now, for a press or an answer that acts on them: what is kept, or

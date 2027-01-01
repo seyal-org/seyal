@@ -14,6 +14,8 @@ pub(super) struct Places {
     pub(super) rule: f32,
     pub(super) heading: UiRect,
     pub(super) load: UiRect,
+    /// The two choices of the filter, and the keys said beside them.
+    pub(super) filter: [UiRect; 2],
     /// Where the pod list, or the line in its place, starts.
     pub(super) below: f32,
     pub(super) pods: Vec<(usize, UiRect)>,
@@ -28,6 +30,12 @@ impl Places {
 
     pub(super) fn pod_at(&self, point: [f32; 2]) -> Option<usize> {
         row_at(self.pod_rows, &self.pods, point)
+    }
+
+    pub(super) fn filter_at(&self, point: [f32; 2]) -> Option<usize> {
+        self.filter
+            .iter()
+            .position(|r| r[2] > 0.0 && contains(*r, point))
     }
 
     pub(super) fn pod_button_at(&self, point: [f32; 2]) -> Option<usize> {
@@ -98,6 +106,7 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
         rule: 0.0,
         heading: [0.0; 4],
         load: [0.0; 4],
+        filter: [[0.0; 4]; 2],
         below: 0.0,
         pods: Vec::new(),
         buttons: Vec::new(),
@@ -112,29 +121,36 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
     let open_w = kit::button_width(OPEN_SHELL, None, false) + 18.0;
     out.open = [left + wide - open_w, top, open_w, INPUT];
     out.field = [left, top, wide - open_w - 8.0, INPUT];
+    top += INPUT + 8.0;
+    let words = open_words(app, &context);
+    let error = app.cx.kube.0.borrow().error;
+    let status = namespaces::status(app, &context);
+    for line in error.map(str::to_owned).into_iter().chain(
+        status
+            .iter()
+            .flat_map(|s| kit::wrap_lines(s, wide, 12.0, 3)),
+    ) {
+        out.help.push(([left, top, wide, 18.0], line));
+        top += 18.0;
+    }
     if suggesting {
-        let count = suggestions(app, &context).len();
-        out.suggest = (0..count)
-            .map(|i| {
+        out.suggest = namespaces::visible_choices(app, &context, y + h - top - 4.0)
+            .enumerate()
+            .map(|(at, i)| {
                 let row = [
                     left,
-                    top + INPUT + 6.0 + i as f32 * 30.0,
+                    top + at as f32 * namespaces::ROW_HEIGHT,
                     out.field[2],
-                    30.0,
+                    namespaces::ROW_HEIGHT,
                 ];
                 (i, row)
             })
             .collect();
     }
-    top += INPUT + 8.0;
-    let words = open_words(app, &context);
-    let error = app.cx.kube.0.borrow().error;
-    for line in error
-        .map(str::to_owned)
-        .into_iter()
-        .chain(kit::wrap_lines(&words, wide, 12.0, 4))
-    {
-        out.help.push(([left, top, wide, 18.0], line));
+    for line in kit::wrap_lines(&words, wide, 12.0, 4) {
+        if !suggesting {
+            out.help.push(([left, top, wide, 18.0], line));
+        }
         top += 18.0;
     }
     top += 10.0;
@@ -149,6 +165,28 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
     let load_w = kit::button_width(label, None, true);
     out.heading = [left, top, wide - load_w - 8.0, SMALL];
     out.load = [left + wide - load_w, top, load_w, SMALL];
+    if let Some((all, problems)) = pod_counts(app, &context).filter(|(all, _)| *all > 0) {
+        let [one, two] = filter_words(all, problems);
+        let width = |words: &str| kit::text_width_w(words, 12.0, Weight::Medium) + 22.0;
+        let chips = width(&one) + 4.0 + width(&two);
+        let name = kit::text_width_w(&heading(pods.as_ref()), 12.0, Weight::Semibold) + 12.0;
+        // Beside the heading where there is room, else on a line of its own.
+        let (from, own) = if name + chips + 8.0 <= wide - load_w - 8.0 {
+            (left + wide - load_w - 8.0 - chips, false)
+        } else {
+            (left, true)
+        };
+        let row = if own { top + SMALL + 8.0 } else { top };
+        out.filter = [
+            [from, row, width(&one), SMALL],
+            [from + width(&one) + 4.0, row, width(&two), SMALL],
+        ];
+        if own {
+            top += SMALL + 8.0;
+        } else {
+            out.heading[2] = (from - left - 8.0).max(0.0);
+        }
+    }
     top += SMALL + 8.0;
     out.below = top;
     let from = top;
@@ -165,7 +203,7 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
             .iter()
             .rev()
             .map(|act| {
-                let wide = kit::button_width(act.label(), None, true);
+                let wide = kit::button_width(&act.shown(), None, true);
                 right -= wide;
                 let rect = [right, row[1] + (POD - SMALL) * 0.5, wide, SMALL];
                 right -= 6.0;

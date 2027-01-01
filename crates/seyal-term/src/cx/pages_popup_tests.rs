@@ -17,7 +17,7 @@ fn open() -> App {
     app.overlay = crate::app::Overlay::ConnectionsView;
     app.cx.view.page = Page::Forwards;
     let lines = page(&mut app, Page::Forwards);
-    press(&mut app, &lines, NEW_FORWARD);
+    press(&mut app, &lines, "Server");
     assert!(up(&app));
     app
 }
@@ -48,11 +48,7 @@ fn leaving_the_page_closes_its_list() {
     click_on(&mut app, &Hit::Rail(Page::All), ModifiersState::empty());
     assert!(!up(&app), "left");
     assert!(!popup_wheel(&mut app, 1));
-    click_on(
-        &mut app,
-        &Hit::Rail(Page::Forwards),
-        ModifiersState::empty(),
-    );
+    click_on(&mut app, &Hit::Tab(Page::Forwards), ModifiersState::empty());
     assert!(!up(&app), "not open on return");
 }
 

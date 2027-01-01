@@ -54,7 +54,12 @@ pub(in crate::app) fn draw_connections_footer(
     let name = "Connections";
     let title_x = tile_x + size + 9.0;
     let title_w = kit::text_width_w(name, 12.0, kit::Weight::Semibold) + 2.0;
-    let right = x + w - badge - 8.0;
+    // The badge stands 26 from the edge (`draw_chip_badge`), so the words end before it.
+    let right = if badge > 0.0 {
+        x + w - 26.0 - badge
+    } else {
+        x + w - 8.0
+    };
     label(
         scene,
         [title_x, y, (right - title_x).max(0.0), h],
@@ -78,5 +83,43 @@ pub(in crate::app) fn draw_connections_footer(
             align_right: true,
             ..UiText::default()
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_place_words_end_before_the_forward_count() {
+        let chip = Chip {
+            label: "orders-db".into(),
+            link: Some(Link::Connected),
+            historical: false,
+            forwards: 1,
+            context: false,
+        };
+        let mut scene = UiScene::default();
+        let colors = ChromeColors::new(seyal_protocol::screen::Rgb(30, 31, 36), false);
+        draw_connections_footer(
+            &mut scene,
+            [16.0, 700.0, 300.0, 36.0],
+            &chip,
+            false,
+            false,
+            colors,
+        );
+        let texts = scene.texts();
+        let place = texts
+            .iter()
+            .find(|t| t.text == "orders-db")
+            .expect("the place");
+        let count = texts.iter().find(|t| t.text == "1").expect("the count");
+        assert!(
+            place.rect[0] + place.rect[2] <= count.rect[0] - 4.0,
+            "{:?} {:?}",
+            place.rect,
+            count.rect
+        );
     }
 }
