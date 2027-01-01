@@ -274,6 +274,7 @@ frozen-dirs
 # seyal-term/src/app/panel_tests/bell_legacy.rs terminal
 # seyal-term/src/panels/owned_tasks.rs terminal
 # seyal-term/src/panel_ctl/inbox_attention.rs terminal
+# seyal-term/src/app/accessibility/panes.rs terminal
 # seyal-term/src/app/compose/accessibility.rs terminal
 # seyal-term/src/app/layout_picker_modal.rs terminal
 # seyal-term/src/layout_picker.rs terminal
