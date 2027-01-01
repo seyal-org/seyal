@@ -20,6 +20,7 @@ pub const ERROR_CODES: &[&str] = &[
     "forbidden",
     "layout_preview_expired",
     "layout_unavailable",
+    "namespaces_forbidden",
     "write_failed",
     "not_ready",
     "would_deadlock",
