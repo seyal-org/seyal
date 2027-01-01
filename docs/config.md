@@ -344,7 +344,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `notify.subagents` | `"suppress"` | app data | Whether Core creates separate alerts for sub-agents |
 | `notify.show_words` | `true` | app data | Whether system notifications carry the agent name and its question or error. Off: only "An agent needs you" and the workspace. |
 | `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. An agent that needs input and an approval card still appear. |
-| `ui.away_minutes` | `30` | config file, Settings | After this many minutes without any input or focus in the window, one card lists what needs you, failed, finished and still runs when you come back (0 to 1440; 0 turns it off). Not in release 1.0.0. |
+| `ui.away_minutes` | `30` | config file, Settings | After this many minutes without any input or focus in the window, one card lists what needs you, failed, finished and still runs when you come back (0 to 1440; 0 turns it off). **Not in release 1.0.0.** |
 | `ui.attention_snooze_minutes` | `60` | config file | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly, with no new pop-up, when the time is up, and at once if the pane shows a new outcome. |
 | `term.bell` | `"visual"` | config file | How a bell is announced (a program's BEL or its OSC 9 / OSC 777 notification); none suppresses session.bell events |
 

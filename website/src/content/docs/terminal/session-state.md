@@ -69,6 +69,8 @@ An ordinary layout restore opens fresh local shells quietly. Pane strips give sp
 
 A pane that was an SSH location says "the SSH connection ended · this is a local shell · connecting again starts a new session". A pane whose program can be resumed says "the agent is not running · resuming is your choice".
 
+**Not in release 1.0.0.** An agent that ran without a pane comes back in a tab of its own, with its kept lines and the offer to resume.
+
 When the service crashes, Seyal shows an interruption banner in the open window or when you reopen it during the same system boot. The banner clears after your next key or click. Choosing to stop the service restores the layout quietly on the next launch. [Restore failures](#when-something-could-not-be-restored) have their own notice.
 
 When a program that ended can be resumed, each window asks once while it is open, on one card per program (typing in the pane ends the offer in every window): "Restored 4 tabs. 2 programs can be resumed." **Resume** starts exactly that program, in its folder, and replaces the shell now in that pane, so anything running there ends. **Cancel** starts nothing and ends the questions. Because the card appears by itself, **Return** and **Space** answer it only after it has been up for half a second. A program can be resumed only if it reported how, through an allowlisted executable (`resume.allow`, `resume.report`) and the record has not expired. Turn the card off with `core.restore_card = false` in the config file.

@@ -61,6 +61,11 @@ These are in the source after 1.0.0. They are not in that release, and the guide
 | Antigravity CLI, and hooks, resume and tool registration for more agents. What was tested differs per agent | [Agent integrations](/agents/integrations/) and the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) |
 | Use Option as Alt on macOS, and text editing keys in forms | [Keyboard shortcuts](/start/keyboard/) |
 | Pane colors in the diagnostics report, and colors and input modes kept across a live handoff | [Support](/help/support/#report-wrong-terminal-colors) and [updates](/help/updates/#before-restarting-the-service) |
+| First steps on a new profile, a card that lists what happened while you were away (`ui.away_minutes`), and **Try Again** and **Start Now** for tasks that failed or wait | [Quick start](/start/quick-start/) and [Notifications and activity](/terminal/notifications/) |
+| Copy the output of a command with one click or key, **Give to Agent…** to pass output to an agent, and messages that wait for a busy agent, which you can edit, send now or remove | [Terminal output](/terminal/terminal-output/) |
+| Search that starts with what fits where you are, and the same **Cmd+K** and right-click items for tabs, panes and workspaces. Deleting a saved layout no longer asks and offers **Undo** | [Keyboard shortcuts](/start/keyboard/#use-the-command-palette) |
+| The agents of one request keep two readable panes with arrows such as "2 of 5". Agents without a pane keep working, come back after a restart and open what they start as background tabs | [Agents of one request](/terminal/layout/#agents-of-one-request) |
+| Text at least 12 points everywhere, a text size that grows the whole window, and small windows that keep the terminal. A size you saved before updating changes nothing by itself | [Keyboard shortcuts](/start/keyboard/) and [Layouts and panes](/terminal/layout/) |
 | Connections page tabs, host overview and settings, Kubernetes namespace selection, on-page forwards, and SSH key details | [Connections](#connections) |
 
 ### Connections

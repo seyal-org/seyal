@@ -112,4 +112,17 @@ Choose **Save Layout…** and type a name to save a tab’s arrangement. **Open 
 
 **Not in release 1.0.0.** **Save Layout…** starts with the current tab’s name in the palette. If the name is already saved, Seyal shows the next unused numbered name. Press **Enter** to save under that name. Use the row actions key (**Cmd+K**, or **Ctrl+K** on Linux) and choose **Replace** to overwrite the original. If a name is taken before the save completes, Seyal leaves the saved layout intact. A configured Save Layout form takes precedence. In **Workspace Colour…**, choose one of the named swatches or **Use Workspace Default** to clear the workspace’s own colour.
 
+## Agents of one request
+
+**Not in release 1.0.0.** The agents that one request starts stay in one tab: the lead on the left and one agent on the right, each at least as wide as `agents.min_pane_columns` (50 columns by default; `agents.min_pane_lines`, 10 lines, is the smallest height for a pane a tool opens). The other agents keep working without a pane. Their programs, screens and sizes are untouched, and nothing restarts.
+
+- **Show one.** Click an agent in the **Agents** list, or use the arrows beside “2 of 5” in the right pane's header. The agent that was there keeps working without a pane. The arrows are buttons for screen readers too. **Show Next Agent** and **Show Previous Agent** in the action palette do the same from the keyboard.
+- **Needs you.** **Cmd+J** shows an agent that needs you in the right pane without moving any other pane or taking your keys. If it cannot be shown there, it goes on to the next agent that needs you.
+- **Your arrangement stays.** An agent you close or move is not opened again for that request. A tab you split or arranged yourself stays as you arranged it. Clicking an agent that already has a pane, in this or another tab, takes you there and closes nothing. When an agent cannot go beside its lead (you arranged the tab, the lead or its tab is closed, or there is no room), picking it opens it in a tab of its own, in front.
+- **Narrow windows.** If the tab is narrower than twice `agents.min_pane_columns` plus one column, Seyal shows one pane and the arrows page through the lead and its agents. A pane you are already using is not resized by this.
+- **All at once.** **Choose Layout…**, then **Lead and all agents**, gives every agent of the request its own scrolling column, the ones without a pane included.
+- **Done.** When every agent of a request is done, the list shows one row, “6 agents done”. Click it to open the rows again.
+- **Without a pane they still work.** An agent without a pane reports what it is doing, asks questions and rings the bell as one with a pane does. It can start helpers of its own, which also run without a pane and appear in the same arrows. What such an agent opens (a split, a new pane or a new tab) comes beside the lead when its tab has room, else as a background tab of the lead's workspace, without taking your focus.
+- **After a restart** every agent of a request comes back. One that had no pane returns in a tab of its own with its kept lines and the offer to resume. See [session state](/terminal/session-state/#after-a-restart).
+
 See [keyboard shortcuts](/start/keyboard/) for focus, zoom, and split controls.

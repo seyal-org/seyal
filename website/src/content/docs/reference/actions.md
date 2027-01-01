@@ -3,7 +3,7 @@ title: Action reference
 description: Every runtime action in Seyal 1.0.0, grouped by what it works on.
 ---
 
-Everything Seyal can do is an action with a name. The palette, the [CLI](/reference/cli/), the [socket API](/reference/socket-api/) and [MCP](/reference/mcp/) all call the same ones. This page lists the 621 actions of the app’s background service in 1.0.0, so you can see what is there and find the name to look up.
+Everything Seyal can do is an action with a name. The palette, the [CLI](/reference/cli/), the [socket API](/reference/socket-api/) and [MCP](/reference/mcp/) all call the same ones. This page lists the 655 actions of the app in this release (1.0.0 had 621), so you can see what is there and find the name to look up.
 
 ## Look up one action
 
@@ -78,6 +78,8 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | Rules for starting queued tasks automatically | `dispatch.offer`, `dispatch.pause`, `dispatch.policy`, `dispatch.provider_limit`, `dispatch.report_outcome`, `dispatch.resume`, `dispatch.status`, `dispatch.tick` |
 | Settle task claims reported by several hosts | `federation.arbitrate` |
 | Run one prompt as separate attempts in separate worktrees, and compare them | `fan.compare`, `fan.select`, `fan.start`, `fan.status`, `fan.verify` |
+
+**Not in release 1.0.0.** `agent.queue_messages` lists the messages waiting for an agent, with their text and why they wait. `agent.queue_edit` changes one, `agent.queue_remove` removes one (or takes the removal back with `undo`), and `agent.queue_send_now` types one now. `agent.queue_messages` needs `read`; the others need `input`. Send Now is refused while the agent asks a question, waits for an approval or has ended. `agent.task_retry` gives a failed task again, with the same text, to the same agent as a new task; after a restart the text is gone and it answers `task_text_gone`. `agent.task_start_now` delivers a task that waits for others without waiting for them. Both need `control`.
 
 ## Tasks, review and Git
 

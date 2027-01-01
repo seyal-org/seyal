@@ -9,7 +9,7 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 
 1. Open your project directory in a pane and start the installed agent as you normally would.
 2. Press **Cmd+D** to split right. Use the new pane for tests or logs while the agent works.
-3. Look in the pane header or the tab list for agent status. Click an agent’s inbox row or select it and press **Enter** to jump when it has a pane. Blocked agent rows also offer **Show**. **Cmd+J** goes to the next blocked agent and also visits panes with pending requests.
+3. Look in the pane header or the tab list for agent status. Click an agent’s inbox row or select it and press **Enter** to jump when it has a pane. Blocked agent rows also offer **Show**. **Cmd+J** goes to the next blocked agent and also visits panes with pending requests. **Not in release 1.0.0.** An agent without a pane is listed like any other; click its row to show it beside its lead. See [agents of one request](/terminal/layout/#agents-of-one-request).
 
 Search the command palette for **New Agent Task…**. Describe the work, choose an installed agent and check its folder. In a Git repository, Seyal proposes a new branch and worktree. Choose **This folder** to stay in the current checkout. The agent opens in a tab and appears in the sidebar.
 
