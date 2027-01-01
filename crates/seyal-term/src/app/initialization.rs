@@ -190,6 +190,8 @@ impl App {
             restore_notices: Default::default(),
             restore_offer: None,
             restore_offered: false,
+            first_steps: Default::default(),
+            agent_reports: Default::default(),
             service_interruption: None,
             scene_interruption: None,
             layout_notice: None,

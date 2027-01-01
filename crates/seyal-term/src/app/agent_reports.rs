@@ -1,0 +1,194 @@
+//! The one question about agent reports (A2.4), asked the first time an agent Seyal can connect
+//! to starts in a window of a profile that has no reports yet.
+//!
+//! Nothing is installed without the yes: the card runs `hooks.install` for that agent only when
+//! it is accepted. The question is recorded with `notice.claim` when it is shown, so No is
+//! remembered for every agent and is never asked again. A profile that already has a hook
+//! (1.0.0 integrations) is never asked. Settings, Agents stays the place to change it later.
+
+use super::confirm::{Confirm, Rich};
+use super::*;
+
+const NOTICE_ID: &str = "agent-reports";
+
+/// Kinds already looked at in this window: each is read once.
+#[derive(Default)]
+pub(super) struct State {
+    looked_at: std::collections::HashSet<String>,
+}
+
+/// The kinds `integration.inventory` finds installed, and for each whether its hook is in place
+/// (a dry run of `hooks.install`, which writes nothing). Kinds that take no hook are left out.
+pub(super) fn hook_states(call: &dyn Fn(&str, Value) -> Option<Value>) -> Vec<(String, bool)> {
+    let Some(inventory) = call("integration.inventory", json!({})) else {
+        return vec![];
+    };
+    inventory["harnesses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|h| h["installed"] == true)
+        .filter_map(|h| h["kind"].as_str())
+        .filter_map(|kind| {
+            let dry = call("hooks.install", json!({"agent": kind}))?;
+            Some((kind.to_owned(), dry["would_change"] == false))
+        })
+        .collect()
+}
+
+/// What the person is asked, for the agent `kind`.
+pub(super) fn card(kind: &str) -> Confirm {
+    let kind = text_safe::clean(kind);
+    let lead = format!(
+        "Let {kind} tell Seyal what it is doing, so the sidebar, the bell and task states are right without guessing. This adds Seyal's status hook to {kind}'s own settings file."
+    );
+    Confirm {
+        title: "Show what agents report?".to_owned(),
+        subject: kind.clone(),
+        detail: lead.clone(),
+        agents: None,
+        action: "hooks.install".to_owned(),
+        params: json!({"agent": kind}),
+        label: "Yes, Turn On".to_owned(),
+        focus: 0,
+        remember: None,
+        dont_ask: false,
+        confirm_value: Some(json!(true)),
+        rich: Some(Rich {
+            lead,
+            rows: vec![
+                (
+                    "Seyal reads".to_owned(),
+                    "Its state, its approval requests, and the tool and files when it reports them"
+                        .to_owned(),
+                ),
+                (
+                    "Never read".to_owned(),
+                    "What you type to an agent: Seyal gets a fingerprint of the text, not the words"
+                        .to_owned(),
+                ),
+                (
+                    "Never touched".to_owned(),
+                    "What an agent says to its AI service".to_owned(),
+                ),
+            ],
+            note: Some(
+                "No asks nothing more, for any agent. Settings, Agents changes this later."
+                    .to_owned(),
+            ),
+            typed: None,
+            review: None,
+        }),
+    }
+}
+
+/// The card to show for `kind`, or None. `claim` records the question and says whether this was
+/// the first time; it runs only when a question would be asked, so a profile with reports
+/// already on is not marked as having been asked.
+pub(super) fn decide(
+    states: &[(String, bool)],
+    kind: &str,
+    claim: impl FnOnce() -> bool,
+) -> Option<Confirm> {
+    if states.iter().all(|(k, _)| k != kind) || states.iter().any(|(_, connected)| *connected) {
+        return None;
+    }
+    claim().then(|| card(kind))
+}
+
+impl App {
+    /// After the agents list changed: asks once, when nothing else is on screen.
+    pub(super) fn offer_agent_reports(&mut self) {
+        if self.overlay != Overlay::None || self.confirm.is_some() || self.window_mode {
+            return;
+        }
+        let kinds: Vec<String> = self
+            .agents
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a["kind"].as_str().map(str::to_owned))
+            .filter(|kind| !self.agent_reports.looked_at.contains(kind))
+            .collect();
+        for kind in kinds {
+            self.agent_reports.looked_at.insert(kind.clone());
+            let rt = &self.rt;
+            let states = hook_states(&|name, params| rt.call(name, params).ok());
+            if states.iter().all(|(k, _)| *k != kind) {
+                continue; // nothing Seyal can connect to
+            }
+            let rt = &self.rt;
+            let claim = || {
+                rt.call("notice.claim", json!({"notice": NOTICE_ID}))
+                    .is_ok_and(|reply| reply["first"] == true)
+            };
+            let Some(card) = decide(&states, &kind, claim) else {
+                return; // asked before, or reports are already on
+            };
+            self.confirm = Some(card);
+            self.set_overlay(Overlay::Confirm);
+            self.confirm_arrived = Some(Instant::now());
+            self.force_dirty = true;
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(kind: &str) -> Value {
+        json!([{ "agent": "a1", "kind": kind, "pane": "p1", "state": "working" }])
+    }
+
+    #[test]
+    fn the_card_says_what_is_read_and_never_read_and_no_is_the_default() {
+        let c = card("claude");
+        assert_eq!(c.action, "hooks.install");
+        assert_eq!(c.focus, 0, "No is in focus");
+        assert_eq!(c.cancel_label(), "No");
+        let rich = c.rich.as_ref().unwrap();
+        let labels: Vec<_> = rich.rows.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(labels, ["Seyal reads", "Never read", "Never touched"]);
+        assert_eq!(
+            c.accepted_params(),
+            json!({"agent": "claude", "confirm": true})
+        );
+    }
+
+    #[test]
+    fn it_asks_once_never_over_an_existing_integration_and_never_for_an_unknown_kind() {
+        let states = |a: bool, b: bool| vec![("claude".to_owned(), a), ("codex".to_owned(), b)];
+        let asked = std::cell::Cell::new(0);
+        let claim = |first: bool| {
+            asked.set(asked.get() + 1);
+            first
+        };
+        assert!(decide(&states(false, false), "codex", || claim(true)).is_some());
+        assert_eq!(asked.get(), 1);
+        // Claimed before (No, or a Yes): not asked again.
+        assert!(decide(&states(false, false), "codex", || claim(false)).is_none());
+        // A 1.0.0 integration on any agent: never asked, and the question is not used up.
+        assert!(decide(&states(true, false), "codex", || claim(true)).is_none());
+        assert!(decide(&states(false, false), "gemini", || claim(true)).is_none());
+        assert_eq!(
+            asked.get(),
+            2,
+            "claim ran only when a question was possible"
+        );
+    }
+
+    #[test]
+    fn a_kind_seyal_cannot_connect_to_is_never_offered() {
+        let dir = crate::test_support::unique_dir("reports-none");
+        let mut app = App::with_runtime(
+            None,
+            Runtime::with_state(Some(dir.join("terminal-runtime.json"))),
+        );
+        app.agents = agent("no-such-agent-kind");
+        app.offer_agent_reports();
+        assert!(app.confirm.is_none());
+        assert!(app.agent_reports.looked_at.contains("no-such-agent-kind"));
+    }
+}

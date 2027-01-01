@@ -323,6 +323,8 @@ impl Confirm {
     pub(crate) fn cancel_label(&self) -> &'static str {
         if self.action == "host.typed_remove" && self.params["all"] == true {
             "Keep Them"
+        } else if self.action == "hooks.install" {
+            "No"
         } else {
             "Cancel"
         }

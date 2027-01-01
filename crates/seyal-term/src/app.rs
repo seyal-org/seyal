@@ -99,6 +99,10 @@ mod keys;
 mod kit;
 #[path = "app/launch.rs"]
 mod launch;
+#[path = "app/agent_reports.rs"]
+mod agent_reports;
+#[path = "app/first_steps.rs"]
+mod first_steps;
 #[path = "app/layout_boot.rs"]
 mod layout_boot;
 #[path = "layout_picker.rs"]
@@ -758,6 +762,10 @@ struct App {
     /// The programs offered for resuming and the card now shown; asked once per window.
     restore_offer: Option<(restore_offer::Offer, usize)>,
     restore_offered: bool,
+    /// The first-open panel of a new profile (B6.1).
+    first_steps: first_steps::State,
+    /// The one question about agent reports (A2.4).
+    agent_reports: agent_reports::State,
     /// An unexpected service restart, dismissible after its banner was presented.
     service_interruption: Option<restore_flow::InterruptionNotice>,
     scene_interruption: Option<String>,

@@ -739,7 +739,7 @@ impl App {
         if self.cx_press() || covered_pane {
             return;
         }
-        if self.toast_click() || self.strip_click() || self.restore_notice_click() {
+        if self.toast_click() || self.strip_click() || self.restore_notice_click() || self.first_steps_click() {
             return;
         }
         if self.renaming_sidebar_item() {

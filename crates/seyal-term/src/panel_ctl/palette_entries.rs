@@ -31,6 +31,9 @@ impl App {
                 json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
             ));
         }
+        if self.first_steps_shown() {
+            out.push(crate::app::first_steps::palette_row());
+        }
         out.extend(self.transfer_rows());
         out.extend(self.review_palette_rows());
         out.push(palette_rows::settings_row());

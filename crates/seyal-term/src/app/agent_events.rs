@@ -200,6 +200,9 @@ impl App {
         self.panels.live.clear();
         self.panels.live_wait.clear();
         self.agents = agents;
+        if self.proxy.is_some() {
+            self.offer_agent_reports();
+        }
         let current_agents = self.agents.clone();
         self.refresh_open_bell_mail(&current_agents);
         for agent in self.agents.as_array().into_iter().flatten() {
