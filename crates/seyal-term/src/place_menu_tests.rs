@@ -427,10 +427,10 @@ fn the_first_open_of_an_unlabelled_context_asks_once_and_not_now_is_remembered()
         panic!("a choice")
     };
     let words: Vec<&str> = choices.iter().map(|c| c.label.as_str()).collect();
-    assert_eq!(words, ["Yes, it's prod", "dev", "staging", "Not now"]);
+    assert_eq!(words, ["Not now", "Yes, it's prod", "dev", "staging"]);
     assert_eq!(
         card.fields[0].index, 0,
-        "Enter says yes, as the picture's primary"
+        "it opens by itself over a pane being typed in: Enter alone sets nothing"
     );
     // Not now: the window asks nothing more about that context, whatever happens next.
     app.overlay = Overlay::None;

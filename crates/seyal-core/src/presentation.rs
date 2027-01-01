@@ -698,6 +698,23 @@ mod tests {
     use super::*;
     use crate::runtime::ACTIONS;
 
+    /// The window asks for the whole list with every row's presentation in one metadata frame, a
+    /// 1.0.0 window too: when it does not fit, the palette is empty. Keep a margin for the rows
+    /// that plugins add at run time.
+    #[test]
+    fn the_whole_action_list_fits_its_frame_with_room_for_plugins() {
+        let rt = crate::runtime::Runtime::new();
+        let list = rt
+            .call("actions.list", json!({"presentation": true}))
+            .unwrap();
+        let size = serde_json::to_vec(&list).unwrap().len();
+        let limit = seyal_protocol::limits::METADATA_FRAME_BYTES;
+        assert!(
+            size + 48 * 1024 <= limit,
+            "{size} of {limit} bytes: shorten descriptions or what a row repeats"
+        );
+    }
+
     fn spec(name: &'static str, scope: &'static str) -> ActionSpec {
         ActionSpec {
             name,
