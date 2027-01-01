@@ -116,7 +116,7 @@ appearance presets are generated from the current window.
 | Balance Panes | Keep | Default | — | `pane.balance` |
 | Rotate Split | Keep | Default | — | `pane.rotate_split` |
 | Swap Panes | Stays until P11 | Search | — | `pane.swap` |
-| Move Pane to Tab… | Make easy | Search | — | `pane.move` |
+| Move Pane… | Make easy | Search | — | `pane.move` |
 | Move Pane to New Tab | Keep | Default | — | `pane.break_out` |
 | Reorder Pane | Make easy | Search | — | `pane.reorder` |
 | Resize Pane… | Make easy | Search | — | `pane.resize` |
