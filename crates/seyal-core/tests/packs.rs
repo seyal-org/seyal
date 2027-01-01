@@ -298,6 +298,11 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "{agent, for_ms, until_ms?:integer}",
     ),
     (
+        "workspace.create",
+        "unique_name?:bool}",
+        "unique_name?:bool, suppress_initial_notice?:string}",
+    ),
+    (
         "session.send_key",
         "logo?, text?}",
         "logo?, text?, option_as_alt?:bool}",
@@ -389,7 +394,11 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     ),
     ("notice.claim", "notice}", "notice, expected_boot?:string}"),
     ("pane.multifocus", "selected}", "selected, confirm?:bool}"),
-    ("tab.broadcast", "on?}", "on?, confirm?:bool}"),
+    (
+        "tab.broadcast",
+        "on?}",
+        "on?, confirm?:bool, review?:object}",
+    ),
     (
         "layout.scheme.set",
         "scheme}",

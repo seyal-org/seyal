@@ -163,7 +163,7 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
             key: "t1".into(),
             label: "work".into(),
             selected: true,
-            status: Some("Needs input".into()),
+            status: Some("Needs you".into()),
         },
         AccessibleTab {
             key: "t2".into(),
@@ -210,7 +210,7 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
     assert_eq!(
         found,
         [
-            (Role::Tab, "work", Some(true), Some("Needs input")),
+            (Role::Tab, "work", Some(true), Some("Needs you")),
             (Role::Tab, "notes", Some(false), None)
         ]
     );
@@ -519,7 +519,7 @@ fn a_tab_row_names_its_program_and_status_in_words() {
     assert!(
         nav.rows
             .iter()
-            .any(|(_, text, _)| text == "Tab Jobs, claude, Needs input"),
+            .any(|(_, text, _)| text == "Tab Jobs, claude, Needs you"),
         "{:?}",
         nav.rows
     );

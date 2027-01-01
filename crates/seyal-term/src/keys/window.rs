@@ -10,6 +10,26 @@ use super::Mods;
 /// Whether this build's default table is the macOS one.
 pub(crate) const MAC: bool = cfg!(target_os = "macos");
 
+/// Common system-wide chords macOS handles before the application. See docs/term-keys.md.
+pub(crate) const SYSTEM_KEYS: &[&str] = &[
+    "cmd+tab",
+    "shift+cmd+tab",
+    "alt+cmd+escape",
+    "cmd+space",
+    "ctrl+cmd+f",
+    "ctrl+cmd+space",
+];
+pub(crate) fn system_takes(mac: bool, chord: &str) -> bool {
+    if !mac {
+        return false;
+    }
+    let parts: Vec<_> = chord.split('+').collect();
+    SYSTEM_KEYS.iter().any(|candidate| {
+        candidate.split('+').count() == parts.len()
+            && candidate.split('+').all(|part| parts.contains(&part))
+    })
+}
+
 /// A named key the window's chords use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Named {
@@ -44,6 +64,11 @@ pub(crate) fn leader(mac: bool, mods: Mods) -> bool {
     }
 }
 
+/// The window handles Quit before the terminal or a personal binding.
+pub(crate) fn quit(mac: bool, mods: Mods, base: Option<super::Key>) -> bool {
+    mac && mods.logo && !mods.shift && base == Some(super::Key::Char('q'))
+}
+
 /// The leader of the palette and its siblings: Command+Shift on macOS, Ctrl+Shift elsewhere.
 pub(crate) fn palette_leader(mac: bool, mods: Mods) -> bool {
     if mac {
@@ -60,7 +85,6 @@ pub(crate) enum WindowChord {
     Sessions,
     Attention,
     Hints,
-    Zoom,
     RotateSplit,
     /// Closes the newest pop-up; only when one is up and nothing else is open.
     DismissPopup,
@@ -85,15 +109,46 @@ pub(crate) fn window_chord(mac: bool, mods: Mods, press: Press) -> Option<Window
             return Some(WindowChord::Hints);
         }
     }
-    if leader(mac, mods) {
-        if letter("z") {
-            return Some(WindowChord::Zoom);
-        }
-        if letter("r") {
-            return Some(WindowChord::RotateSplit);
-        }
+    if leader(mac, mods) && letter("r") {
+        return Some(WindowChord::RotateSplit);
     }
     None
+}
+
+/// Display the native menu shortcuts that dispatch through the window's other key tables.
+#[cfg(target_os = "macos")]
+pub(crate) fn native_menu_key(
+    action: &crate::app::menu_model::MenuAction,
+) -> Option<(Mods, super::Key)> {
+    use crate::app::menu_model::MenuAction;
+    let mut mods = Mods {
+        logo: true,
+        ctrl: false,
+        alt: false,
+        shift: false,
+    };
+    let key = match action {
+        MenuAction::Palette => {
+            mods.shift = true;
+            ('a'..='z').find(|letter| {
+                window_chord(true, mods, Press::Text(&letter.to_string()))
+                    == Some(WindowChord::Palette)
+            })?
+        }
+        MenuAction::Copy | MenuAction::Paste => {
+            let target = if *action == MenuAction::Copy {
+                Clip::Copy
+            } else {
+                Clip::Paste
+            };
+            ('a'..='z').find(|letter| {
+                clipboard(true, mods, Press::Text(&letter.to_string())) == Some(target)
+            })?
+        }
+        MenuAction::Quit => 'q',
+        _ => return None,
+    };
+    Some((mods, super::Key::Char(key)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +230,6 @@ pub(crate) enum PaneAction {
     /// `pane.split` with this direction.
     Split(&'static str),
     ClosePane,
-    Zoom,
     NewTab,
     /// Steps the tab by this much (through the workspace's tab order).
     StepTab(i32),
@@ -211,7 +265,8 @@ pub(crate) struct PaneChord {
     pub consumed: bool,
 }
 
-/// Whether Command+Left or Command+Right, which belong to the program (start or end of line).
+/// Command+Left and Command+Right belong to the program (start or end of line).
+/// Command+Option+Left or Right move pane focus.
 pub(crate) fn edits_line(mac: bool, mods: Mods, press: Press) -> bool {
     mac && mods.logo && !mods.alt && matches!(press, Press::Named(Named::Left | Named::Right))
 }
@@ -264,7 +319,6 @@ pub(crate) fn pane_chord(mac: bool, mods: Mods, press: Press) -> Option<PaneChor
                 "d" => Split("right"),
                 "s" => Split("down"),
                 "w" => ClosePane,
-                "z" => Zoom,
                 "t" => NewTab,
                 "[" | "{" => StepTab(-1),
                 "]" | "}" => StepTab(1),
@@ -273,7 +327,7 @@ pub(crate) fn pane_chord(mac: bool, mods: Mods, press: Press) -> Option<PaneChor
                 "n" => NewWorkspace,
                 "b" => Balance,
                 "r" => RotateSplit,
-                "p" => Reopen,
+                "p" if !mac => Reopen,
                 "0" => return open(Activity),
                 "/" => return open(PaneSearch),
                 "?" => return open(Keymap),
@@ -335,21 +389,42 @@ pub(crate) enum WindowModeKey {
     Zoom,
 }
 
+/// Next keys, grouped as they appear in the Arrange Panes hint.
+pub(crate) const ARRANGE_GROUPS: &[(&str, &[(&str, WindowModeKey)])] = &[
+    (
+        "Go to another pane",
+        &[
+            ("H", WindowModeKey::Focus("left")),
+            ("J", WindowModeKey::Focus("down")),
+            ("K", WindowModeKey::Focus("up")),
+            ("L", WindowModeKey::Focus("right")),
+        ],
+    ),
+    (
+        "Split right or below",
+        &[
+            ("D", WindowModeKey::Split("right")),
+            ("S", WindowModeKey::Split("down")),
+        ],
+    ),
+    ("Expand or restore", &[("Z", WindowModeKey::Zoom)]),
+    (
+        "Done",
+        &[("Esc", WindowModeKey::Exit), ("Tab", WindowModeKey::Exit)],
+    ),
+];
+
 pub(crate) fn window_mode_key(press: Press) -> Option<WindowModeKey> {
-    match press {
-        Press::Named(Named::Escape | Named::Tab) => Some(WindowModeKey::Exit),
-        Press::Text(text) => match text.to_lowercase().as_str() {
-            "h" => Some(WindowModeKey::Focus("left")),
-            "j" => Some(WindowModeKey::Focus("down")),
-            "k" => Some(WindowModeKey::Focus("up")),
-            "l" => Some(WindowModeKey::Focus("right")),
-            "d" => Some(WindowModeKey::Split("right")),
-            "s" => Some(WindowModeKey::Split("down")),
-            "z" => Some(WindowModeKey::Zoom),
-            _ => None,
-        },
-        _ => None,
-    }
+    let name = match press {
+        Press::Named(Named::Escape) => "Esc",
+        Press::Named(Named::Tab) => "Tab",
+        Press::Text(text) if text.len() == 1 => text,
+        _ => return None,
+    };
+    ARRANGE_GROUPS
+        .iter()
+        .flat_map(|(_, group)| *group)
+        .find_map(|(key, action)| name.eq_ignore_ascii_case(key).then_some(*action))
 }
 
 /// What a key does in copy mode.
@@ -507,8 +582,6 @@ mod tests {
                         Some(DismissPopup)
                     } else if pl && lower("h") {
                         Some(Hints)
-                    } else if l && lower("z") {
-                        Some(Zoom)
                     } else if l && lower("r") {
                         Some(RotateSplit)
                     } else {
@@ -525,7 +598,7 @@ mod tests {
     }
 
     /// The letters the leader block consumed; "0", "/" and "?" act but go on to the program.
-    const CONSUMED: &str = "dswzftn[]{},.brpmcgxvueyhjkl=+qioa";
+    const CONSUMED: &str = "dswftn[]{},.brpmcgxvueyhjkl=+qioa";
 
     #[test]
     fn the_leader_letters_and_which_of_them_are_consumed() {
@@ -534,7 +607,6 @@ mod tests {
             ("d", Split("right")),
             ("s", Split("down")),
             ("w", ClosePane),
-            ("z", Zoom),
             ("t", NewTab),
             ("[", StepTab(-1)),
             ("{", StepTab(-1)),
@@ -575,7 +647,7 @@ mod tests {
                 for (text, action) in acts {
                     for shown in [text.to_owned(), text.to_uppercase()] {
                         let got = pane_chord(mac, mods, Press::Text(&shown));
-                        let want = l.then_some(PaneChord {
+                        let want = (l && !(mac && text == "p")).then_some(PaneChord {
                             action,
                             consumed: CONSUMED.contains(text),
                         });
@@ -591,7 +663,7 @@ mod tests {
                     });
                     assert_eq!(got, want);
                 }
-                for text in ["10", "", "-", "\\", "w1"] {
+                for text in ["10", "", "-", "\\", "w1", "z"] {
                     assert_eq!(pane_chord(mac, mods, Press::Text(text)), None, "{text}");
                 }
             }

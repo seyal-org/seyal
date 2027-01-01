@@ -24,13 +24,14 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Split Pane Down | Panes | — | ⇧⌘D / Ctrl+Shift+E | `pane.split#Split Pane Down` |
 | Close Pane | Panes | — | ⌘W / Ctrl+Shift+W | `pane.close` |
 | Close Other Panes | Panes | — | — | `pane.close_others` |
-| Recently Closed | Panes | recover, undo close, restore, bring back, history | — | `closed.list` |
+| Recently Closed | Panes | recover, restore, bring back, history | — | `closed.list` |
 | Reopen Closed Pane | Panes | recover, undo close, restore pane, bring back | — | `pane.reopen` |
-| Reopen Last Closed | Panes | recover, undo close, restore pane, bring back | ⇧⌘T / Ctrl+Shift+Z | `closed.reopen_last` |
-| Undo | Workspaces | — | — | `edit.undo` |
-| Redo | Workspaces | — | — | `edit.redo` |
-| Zoom Pane | Panes | — | — | `pane.zoom_toggle` |
+| Reopen Last Closed | Panes | recover, undo close, restore pane, bring back | ⇧⌘T / Ctrl+Alt+Shift+T | `closed.reopen_last` |
+| Undo | Workspaces | — | ⌘Z / Ctrl+Shift+Z | `edit.undo` |
+| Redo | Workspaces | — | ⇧⌘Z / Ctrl+Alt+Shift+Z | `edit.redo` |
+| Zoom Pane | Panes | — | ⇧⌘↵ / none | `pane.zoom_toggle` |
 | Pop Out Pane | Panes | — | ⌥⌘O / Ctrl+Alt+O | `pane.float_toggle` |
+| Arrange Panes | Layout | — | — | `keys.mode` |
 | Balance Panes | Panes | — | — | `pane.balance` |
 | Rotate Split | Panes | — | — | `pane.rotate_split` |
 | Move Pane to New Tab | Panes | — | — | `pane.break_out` |
@@ -44,7 +45,7 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Rename Tab… | Tabs | name tab, retitle | — | `tab.rename` |
 | Next Tab / Previous Tab | Navigation | — | — | `tab.navigate` |
 | Last Tab | Navigation | — | — | `tab.history` |
-| Type in All Panes | Tabs | — | ⌥⌘I / none | `tab.broadcast` |
+| Type in All Panes | Tabs | — | ⌥⌘I / Ctrl+Alt+Shift+I | `tab.broadcast` |
 | New Workspace | Workspaces | — | ⇧⌘N / Ctrl+Shift+N | `workspace.create` |
 | Close Workspace | Workspaces | — | — | `workspace.close` |
 | Rename Workspace… | Workspaces | name workspace, retitle | — | `workspace.rename` |
@@ -58,6 +59,8 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Clear Terminal | Terminal | — | — | `session.clear` |
 | Reset Terminal | Terminal | — | — | `session.reset` |
 | Previous / Next Prompt | Terminal | — | — | `session.prompt_jump` |
+| Previous Prompt | Terminal | — | ⇧⌘↑ / Ctrl+Alt+Shift+PageUp | `session.prompt_jump#Previous Prompt` |
+| Next Prompt | Terminal | — | ⇧⌘↓ / Ctrl+Alt+Shift+PageDown | `session.prompt_jump#Next Prompt` |
 | Insert File Path… | Terminal | — | — | `session.insert_path` |
 | Search All Panes… | Navigation | find, look for, search everywhere | — | `session.search` |
 | Select Text with Keyboard | Terminal | — | — | `copymode.enter` |

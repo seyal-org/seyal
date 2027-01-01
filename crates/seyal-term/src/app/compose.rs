@@ -18,100 +18,10 @@ const EMPTY_TITLE: &str = "No tabs in this workspace";
 const EMPTY_DETAIL: &str = "Open a terminal to start working here.";
 const EMPTY_BUTTON: &str = "New Tab";
 
+#[path = "compose_reveal.rs"]
+mod compose_reveal;
+
 impl App {
-    /// How far a pane's header controls have faded in (0 hidden, 1 shown): `wanted` is whether
-    /// they should show now, and a change of mind restarts the 160 ms fade from the other end.
-    pub(super) fn controls_reveal(&self, pane: &str, wanted: bool) -> f32 {
-        self.reveal(&self.header_reveal, pane, wanted, motion::CONTROLS)
-    }
-
-    /// How far the header's grab handle has faded in over the program tile (0 tile, 1 arrows).
-    pub(super) fn handle_reveal(&self, pane: &str, wanted: bool) -> f32 {
-        self.reveal(&self.handle_reveal, pane, wanted, motion::HANDLE)
-    }
-
-    fn reveal(
-        &self,
-        map: &std::cell::RefCell<HashMap<String, (bool, Instant)>>,
-        pane: &str,
-        wanted: bool,
-        span: Duration,
-    ) -> f32 {
-        if !self.motion_allowed() {
-            return if wanted { 1.0 } else { 0.0 };
-        }
-        let mut map = map.borrow_mut();
-        let now = Instant::now();
-        let entry = map.entry(pane.to_owned()).or_insert((wanted, now - span));
-        if entry.0 != wanted {
-            // Resume from where the other direction had got to, not from a jump.
-            let was = Self::reveal_at(*entry, now, span);
-            *entry = (
-                wanted,
-                now - span.mul_f32(if wanted { was } else { 1.0 - was }),
-            );
-        }
-        Self::reveal_at(*entry, now, span)
-    }
-
-    fn reveal_at((shown, since): (bool, Instant), now: Instant, span: Duration) -> f32 {
-        let t = (now.saturating_duration_since(since).as_secs_f32() / span.as_secs_f32())
-            .clamp(0.0, 1.0);
-        let eased = motion::Curve::EASE_OUT.at(t);
-        if shown { eased } else { 1.0 - eased }
-    }
-
-    /// True while a header's controls are fading or a tray, a tooltip or a toast is arriving.
-    fn small_motion(&self, now: Instant) -> bool {
-        if !self.motion_allowed() {
-            return false;
-        }
-        self.header_reveal
-            .borrow()
-            .values()
-            .any(|(_, since)| now.saturating_duration_since(*since) < motion::CONTROLS)
-            || self
-                .handle_reveal
-                .borrow()
-                .values()
-                .any(|(_, since)| now.saturating_duration_since(*since) < motion::HANDLE)
-            || self
-                .tray_at
-                .is_some_and(|at| now.saturating_duration_since(at) < motion::TRAY)
-            || self.hints.tip.arriving(now, motion::TIP).is_some()
-            || self
-                .inbox_leaving
-                .as_ref()
-                .is_some_and(|(_, _, at)| now.saturating_duration_since(*at) < motion::SLIDE_OUT)
-    }
-
-    /// True while an animation that is built into the scene from the clock is running: the
-    /// header controls, the tab tray, a tooltip, an inbox row leaving, a dialog dropping in, or a
-    /// popover's chevron. The GPU does not move these; the scene must be rebuilt for each frame.
-    fn scene_motion(&self, now: Instant) -> bool {
-        self.small_motion(now)
-            || self
-                .strip
-                .as_ref()
-                .is_some_and(|s| self.motion_allowed() && s.opened.elapsed() < motion::DROP)
-            || self
-                .popover_transition
-                .is_some_and(|(started, opening)| started.elapsed() < self.popover_span(opening))
-            || self.tab_strip.moving(now)
-    }
-
-    /// Whether this tick must rebuild the scene for a clock-driven animation: true for every
-    /// frame it runs and once more when it has ended (that frame draws it at rest). Idle, and
-    /// with motion off, it is false.
-    pub(super) fn scene_motion_frame(&mut self, now: Instant) -> bool {
-        if self.scene_motion(now) {
-            self.scene_motion_settled = false;
-            true
-        } else {
-            !std::mem::replace(&mut self.scene_motion_settled, true)
-        }
-    }
-
     pub(super) fn active_transition(&self) -> bool {
         let pane = self
             .transition
@@ -937,8 +847,6 @@ impl App {
                 Some("GPU buffer limit reached · Some cells are outside the render buffer")
             } else if self.copy_mode {
                 Some("Copy mode · arrows move · V select · Y yank · Esc exit")
-            } else if self.window_mode {
-                Some("Window mode · HJKL focus · D/S split · Esc exit")
             } else {
                 self.layout_notice
                     .as_deref()
@@ -947,6 +855,9 @@ impl App {
             }
         });
         let scene_interruption = self.draw_workspace_banner(&mut chrome, &geometry, colors, banner);
+        if banner.is_none() && self.arrange_hint() {
+            self.draw_arrange_hint(&mut chrome, self.banner_area(&geometry), colors);
+        }
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         self.recovery_refresh();
         self.watch_list();
@@ -970,17 +881,11 @@ impl App {
             && self.pane_progress(Instant::now()) >= 1.0
             && let Some((pane, rect, control)) = self.header_control_at(self.logical_pointer())
         {
-            chrome::header_tooltip(
-                &mut chrome,
-                rect,
-                &format!(
-                    "{}  ·  {}",
-                    control.label_for(self.zoomed(pane), self.floating_pane() == Some(pane)),
-                    control.shortcut()
-                ),
-                geometry.viewport,
-                colors,
-            );
+            let label = control.label_for(self.zoomed(pane), self.floating_pane() == Some(pane));
+            let text = self
+                .header_control_chord(pane, control.command())
+                .map_or_else(|| label.to_owned(), |key| format!("{label}  ·  {key}"));
+            chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if let Some((rect, text)) = self.chip_tooltip() {
             chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if self.appearance.show_cwd
@@ -1269,7 +1174,7 @@ impl App {
             };
             format!("{}. {}{undo}", t.toast.title, t.toast.body)
         });
-        let mut tree = accessibility_tree(
+        let mut tree = accessibility_tree_with_keys(
             ids,
             accessible_panes,
             &self.focused,
@@ -1352,6 +1257,7 @@ impl App {
                 panels: &panel_nodes,
                 tabs: &accessible_tabs,
             },
+            &|command| self.command_chord(command),
         );
         self.describe_editors(&mut tree);
         tree

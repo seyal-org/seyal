@@ -78,6 +78,9 @@ pub(super) fn base_key(key: &WinitKey) -> Option<BaseKey> {
         WinitKey::Named(NamedKey::PageDown) => Some(BaseKey::PageDown),
         WinitKey::Named(NamedKey::Home) => Some(BaseKey::Home),
         WinitKey::Named(NamedKey::End) => Some(BaseKey::End),
+        WinitKey::Named(NamedKey::Enter) => Some(BaseKey::Enter),
+        WinitKey::Named(NamedKey::ArrowLeft) => Some(BaseKey::Left),
+        WinitKey::Named(NamedKey::ArrowRight) => Some(BaseKey::Right),
         WinitKey::Named(NamedKey::ArrowUp) => Some(BaseKey::Up),
         WinitKey::Named(NamedKey::ArrowDown) => Some(BaseKey::Down),
         WinitKey::Named(NamedKey::F11) => Some(BaseKey::F11),
@@ -113,6 +116,9 @@ pub(super) fn parse_chord(text: &str) -> Option<(Mods, BaseKey)> {
             "pagedown" => key = Some(BaseKey::PageDown),
             "home" => key = Some(BaseKey::Home),
             "end" => key = Some(BaseKey::End),
+            "enter" | "return" => key = Some(BaseKey::Enter),
+            "left" => key = Some(BaseKey::Left),
+            "right" => key = Some(BaseKey::Right),
             "up" => key = Some(BaseKey::Up),
             "down" => key = Some(BaseKey::Down),
             "f11" => key = Some(BaseKey::F11),
@@ -128,6 +134,39 @@ pub(super) fn parse_chord(text: &str) -> Option<(Mods, BaseKey)> {
         mods.shift = true;
     }
     key.map(|key| (mods, key))
+}
+
+const NAMED_BINDING_KEYS: &[(&str, NamedKey)] = &[
+    ("space", NamedKey::Space),
+    ("enter", NamedKey::Enter),
+    ("tab", NamedKey::Tab),
+    ("escape", NamedKey::Escape),
+    ("up", NamedKey::ArrowUp),
+    ("down", NamedKey::ArrowDown),
+    ("left", NamedKey::ArrowLeft),
+    ("right", NamedKey::ArrowRight),
+    ("home", NamedKey::Home),
+    ("end", NamedKey::End),
+    ("pageup", NamedKey::PageUp),
+    ("pagedown", NamedKey::PageDown),
+    ("backspace", NamedKey::Backspace),
+    ("delete", NamedKey::Delete),
+    ("f2", NamedKey::F2),
+    ("f3", NamedKey::F3),
+    ("f4", NamedKey::F4),
+    ("f11", NamedKey::F11),
+];
+
+pub(super) fn named_binding_key(name: &str) -> Option<NamedKey> {
+    NAMED_BINDING_KEYS
+        .iter()
+        .find_map(|&(label, key)| (name == label).then_some(key))
+}
+
+pub(super) fn binding_key_name(key: NamedKey) -> Option<&'static str> {
+    NAMED_BINDING_KEYS
+        .iter()
+        .find_map(|&(label, named)| (key == named).then_some(label))
 }
 
 /// Sessions typed input goes to: the focused pane's, or every selected pane's when the focused
@@ -310,6 +349,10 @@ impl App {
 
     /// Routine successes stay silent; only a failed action is surfaced.
     pub(super) fn note_action_result(&mut self, name: &str, value: &Value) {
+        if name == "tab.broadcast" && value["remembered"] == false {
+            self.confirm("Broadcast is on. Seyal couldn’t save your choice.");
+            return;
+        }
         if name == "edit.history" {
             #[cfg(target_os = "macos")]
             if value.get("error").is_none() || value["error"]["code"] == "unknown_method" {
@@ -534,12 +577,23 @@ impl App {
                 }
             }
             Command::Find => self.open_find(),
+            Command::Undo => self.run_user_binding("edit.undo", &Value::Null),
+            Command::Redo => self.run_user_binding("edit.redo", &Value::Null),
             Command::ReopenClosed => self.reopen_last_closed(),
+            Command::ZoomPane => self.toggle_zoom(),
+            Command::ArrangePanes => self.arrange_panes(),
+            Command::FocusPane(direction) => self.action(
+                "pane.focus_directional",
+                json!({"pane":focused,"direction":direction}),
+            ),
             Command::PopOutPane => self.action("pane.float_toggle", json!({"pane":self.focused})),
-            Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
+            Command::ToggleBroadcast => match self.rt.call(
+                "tab.broadcast",
+                json!({"tab": (!self.tab.is_empty()).then_some(&self.tab)}),
+            ) {
                 Ok(v) if self.ask_protected_broadcast("tab.broadcast", &v) => {}
-                Ok(_) => {
-                    // The broadcast badge on every pane says so, and keeps saying it.
+                Ok(reply) => {
+                    self.note_action_result("tab.broadcast", &reply);
                     self.refresh_layout();
                 }
                 Err(e) => self.fail("tab.broadcast", &e.code, &e.message),
@@ -1073,7 +1127,10 @@ mod tests {
             base_key(&WinitKey::Named(NamedKey::PageUp)),
             Some(BaseKey::PageUp)
         );
-        assert_eq!(base_key(&WinitKey::Named(NamedKey::Enter)), None);
+        assert_eq!(
+            base_key(&WinitKey::Named(NamedKey::Enter)),
+            Some(BaseKey::Enter)
+        );
     }
 }
 

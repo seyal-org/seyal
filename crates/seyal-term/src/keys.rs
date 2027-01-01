@@ -23,6 +23,9 @@ pub(crate) enum Key {
     PageDown,
     Home,
     End,
+    Enter,
+    Left,
+    Right,
     Up,
     Down,
     F11,
@@ -62,7 +65,12 @@ pub(crate) enum Command {
     FontSmaller,
     FontReset,
     Find,
+    Undo,
+    Redo,
     ReopenClosed,
+    ZoomPane,
+    ArrangePanes,
+    FocusPane(&'static str),
     ToggleBroadcast,
     ScrollLines(i32),
     ScrollPages(i32),
@@ -77,6 +85,19 @@ pub(crate) enum Command {
     OpenSettings,
     /// New Agent Task (Option+Command+N on macOS).
     NewAgentTask,
+}
+
+/// The legacy Reopen key freed by the shortcut update.
+pub(crate) fn released_reopen_key(mac: bool) -> Option<(Mods, Key)> {
+    mac.then_some((
+        Mods {
+            logo: true,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        },
+        Key::Char('p'),
+    ))
 }
 
 /// The base key for a typed character: shifted symbols map back to the key that makes them.
@@ -152,10 +173,17 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, false, Key::Char('-')) => Some(FontSmaller),
             (false, false, Key::Char('0')) => Some(FontReset),
             (false, false, Key::Char('f')) => Some(Find),
+            (false, false, Key::Char('z')) => Some(Undo),
+            (false, true, Key::Char('z')) => Some(Redo),
+            (false, true, Key::Enter) => Some(ZoomPane),
             (false, false, Key::Up) => Some(ScrollLines(-1)),
             (false, false, Key::Down) => Some(ScrollLines(1)),
-            (true, false, Key::Up) => Some(PreviousPrompt),
-            (true, false, Key::Down) => Some(NextPrompt),
+            (false, true, Key::Up) => Some(PreviousPrompt),
+            (false, true, Key::Down) => Some(NextPrompt),
+            (true, false, Key::Left) => Some(FocusPane("left")),
+            (true, false, Key::Right) => Some(FocusPane("right")),
+            (true, false, Key::Up) => Some(FocusPane("up")),
+            (true, false, Key::Down) => Some(FocusPane("down")),
             (true, false, Key::Char('i')) => Some(ToggleBroadcast),
             (true, false, Key::Char('o')) => Some(PopOutPane),
             (true, false, Key::Char('0')) => Some(Activity),
@@ -175,7 +203,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
         }
         return match key {
             Key::Char('t') => Some(NewTab),
-            Key::Char('z') => Some(ReopenClosed),
+            Key::Char('z') => Some(Undo),
             Key::Char('n') => Some(NewWorkspace),
             Key::Char(c @ '1'..='9') => digit(c).map(TabAt),
             Key::PageDown => Some(NextTab),
@@ -195,6 +223,8 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             Key::Char('-') => Some(FontSmaller),
             Key::Char('0') => Some(FontReset),
             Key::Char('f') => Some(Find),
+            Key::Left => Some(FocusPane("left")),
+            Key::Right => Some(FocusPane("right")),
             Key::Up => Some(ScrollLines(-1)),
             Key::Down => Some(ScrollLines(1)),
             _ => None,
@@ -202,9 +232,14 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
     }
     if mods.ctrl && mods.alt && !mods.logo {
         return match (mods.shift, key) {
-            (true, Key::Up) => Some(PreviousPrompt),
-            (true, Key::Down) => Some(NextPrompt),
+            (true, Key::Up) => Some(FocusPane("up")),
+            (true, Key::Down) => Some(FocusPane("down")),
+            (true, Key::PageUp) => Some(PreviousPrompt),
+            (true, Key::PageDown) => Some(NextPrompt),
             (true, Key::Char('k')) => Some(OpenConnections),
+            (true, Key::Char('i')) => Some(ToggleBroadcast),
+            (true, Key::Char('t')) => Some(ReopenClosed),
+            (true, Key::Char('z')) => Some(Redo),
             (false, Key::Char('0')) => Some(Activity),
             (false, Key::Char('\\')) => Some(ToggleSidebar),
             (false, Key::Char('o')) => Some(PopOutPane),
@@ -212,7 +247,33 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             _ => None,
         };
     }
+    // Pending picker packages. Install each default when its typed picker is available:
+    // Choose a Layout: Shift+Cmd+L (Ctrl+Alt+Shift+L; Ctrl+Shift+L still focuses right).
+    // Run a Workflow: Shift+Cmd+R (Ctrl+Alt+Shift+R; Ctrl+Shift+R still rotates a split).
+    // Move This Pane: Cmd+I (Ctrl+Shift+I) replaces the existing pane.move form.
     None
+}
+
+/// Chords whose window meaning changed in the shortcut update. Wait for the user's map
+/// before either a new command or an older fallback can consume one.
+pub(crate) fn waits_for_keymap(mac: bool, mods: Mods, key: Key) -> bool {
+    if released_reopen_key(mac) == Some((mods, key)) {
+        return true;
+    }
+    use Command::*;
+    match command(mac, mods, key) {
+        Some(
+            Undo
+            | Redo
+            | ZoomPane
+            | FocusPane("up" | "down")
+            | PreviousPrompt
+            | NextPrompt
+            | ReopenClosed,
+        ) => true,
+        Some(ToggleBroadcast) => !mac,
+        _ => false,
+    }
 }
 
 /// The registry action (and the one fixed parameter that tells variants apart) a default-key
@@ -232,8 +293,21 @@ fn command_action(
         PopOutPane => ("pane.float_toggle", None),
         JumpToAttention => ("attention.jump", None),
         FontLarger => ("font.adjust", None),
+        FontSmaller => ("font.adjust", Some(("step", "out"))),
+        FontReset => ("font.adjust", Some(("step", "reset"))),
+        NextTab => ("tab.navigate", Some(("direction", "next"))),
+        PreviousTab => ("tab.navigate", Some(("direction", "previous"))),
+        NextPane => ("pane.cycle", Some(("direction", "next"))),
+        PreviousPane => ("pane.cycle", Some(("direction", "previous"))),
         Find => ("session.find", None),
+        Undo => ("edit.undo", None),
+        Redo => ("edit.redo", None),
         ReopenClosed => ("closed.reopen_last", None),
+        ZoomPane => ("pane.zoom_toggle", None),
+        ArrangePanes => ("keys.mode", Some(("mode", "pane"))),
+        FocusPane(direction) => ("pane.focus_directional", Some(("direction", direction))),
+        PreviousPrompt => ("session.prompt_jump", Some(("direction", "previous"))),
+        NextPrompt => ("session.prompt_jump", Some(("direction", "next"))),
         ToggleBroadcast => ("tab.broadcast", None),
         ToggleConnections => ("connections.show", Some(("view", "quick"))),
         OpenConnections => ("connections.show", Some(("view", "manage"))),
@@ -244,7 +318,7 @@ fn command_action(
 /// The default chord of `action` (with `variant`: a split's `dir`, or the `view` of
 /// `connections.show`), found by asking [`command`] itself, so
 /// the table above stays the only source. Fewest modifiers first.
-pub(crate) fn default_chord(mac: bool, action: &str, dir: Option<&str>) -> Option<(Mods, Key)> {
+pub(crate) fn default_chord(mac: bool, action: &str, variant: Option<&str>) -> Option<(Mods, Key)> {
     type Entry = (&'static str, Option<&'static str>, Mods, Key);
     static TABLES: [std::sync::OnceLock<Vec<Entry>>; 2] =
         [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
@@ -253,40 +327,44 @@ pub(crate) fn default_chord(mac: bool, action: &str, dir: Option<&str>) -> Optio
     let table = TABLES[usize::from(mac)].get_or_init(|| default_table(mac));
     table
         .iter()
-        .find(|(name, variant, _, _)| *name == action && (variant.is_none() || *variant == dir))
+        .find(|(name, fixed, _, _)| *name == action && (fixed.is_none() || *fixed == variant))
         .map(|(_, _, mods, key)| (*mods, *key))
 }
 
-/// The default chord that runs `wanted`, found by asking [`command`] itself, so the table above
-/// stays the only source. Fewest modifiers first.
+/// Window defaults, sorted by modifier count. Alternate chords for a command follow its first.
+pub(crate) fn default_commands(mac: bool) -> &'static [(Command, Mods, Key)] {
+    type Entry = (Command, Mods, Key);
+    static TABLES: [std::sync::OnceLock<Vec<Entry>>; 2] =
+        [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+    TABLES[usize::from(mac)].get_or_init(|| {
+        let mut entries = Vec::new();
+        for bits in 0u8..16 {
+            let mods = Mods {
+                ctrl: bits & 1 != 0,
+                alt: bits & 2 != 0,
+                shift: bits & 4 != 0,
+                logo: bits & 8 != 0,
+            };
+            for key in command_keys() {
+                if let Some(command) = command(mac, mods, key) {
+                    entries.push((command, mods, key));
+                }
+            }
+        }
+        entries.sort_by_key(|(_, m, _)| {
+            [m.ctrl, m.alt, m.shift, m.logo]
+                .iter()
+                .filter(|b| **b)
+                .count()
+        });
+        entries
+    })
+}
+
 pub(crate) fn chord_of_command(mac: bool, wanted: Command) -> Option<(Mods, Key)> {
-    let named = [Key::PageUp, Key::PageDown, Key::Up, Key::Down];
-    let keys: Vec<Key> = ('a'..='z')
-        .chain('0'..='9')
-        .chain(['=', '-', '[', ']', '\\', ','])
-        .map(Key::Char)
-        .chain(named)
-        .collect();
-    let mut best: Option<(usize, Mods, Key)> = None;
-    for bits in 0u8..16 {
-        let mods = Mods {
-            ctrl: bits & 1 != 0,
-            alt: bits & 2 != 0,
-            shift: bits & 4 != 0,
-            logo: bits & 8 != 0,
-        };
-        let weight = bits.count_ones() as usize;
-        if best.is_some_and(|(w, _, _)| w <= weight) {
-            continue;
-        }
-        if let Some(key) = keys
-            .iter()
-            .find(|key| command(mac, mods, **key) == Some(wanted))
-        {
-            best = Some((weight, mods, *key));
-        }
-    }
-    best.map(|(_, mods, key)| (mods, key))
+    default_commands(mac)
+        .iter()
+        .find_map(|(command, mods, key)| (*command == wanted).then_some((*mods, *key)))
 }
 
 /// The registry action and its fixed parameters that a default-key command stands for, so a
@@ -296,6 +374,7 @@ pub(crate) fn command_equivalent(
 ) -> Option<(&'static str, Option<(&'static str, &'static str)>)> {
     use Command::*;
     match command {
+        FontLarger => Some(("font.adjust", Some(("step", "in")))),
         ToggleSidebar => Some(("panel.toggle", Some(("panel", "sidebar")))),
         ToggleChanges => Some(("panel.toggle", Some(("panel", "changes")))),
         ToggleFiles => Some(("panel.toggle", Some(("panel", "files")))),
@@ -306,36 +385,81 @@ pub(crate) fn command_equivalent(
 
 /// Every default chord with its action, fewest modifiers first.
 fn default_table(mac: bool) -> Vec<(&'static str, Option<&'static str>, Mods, Key)> {
-    let named = [Key::PageUp, Key::PageDown, Key::Up, Key::Down, Key::F11];
-    let keys: Vec<Key> = ('a'..='z')
+    default_commands(mac)
+        .iter()
+        .filter_map(|(command, mods, key)| {
+            let (name, fixed) = command_action(*command)?;
+            Some((name, fixed.map(|(_, value)| value), *mods, *key))
+        })
+        .collect()
+}
+
+fn command_keys() -> impl Iterator<Item = Key> {
+    ('a'..='z')
         .chain('0'..='9')
         .chain(['=', '-', '[', ']', '\\', ','])
         .map(Key::Char)
-        .chain(named)
-        .collect();
-    let mut combos: Vec<Mods> = (0u8..16)
-        .map(|bits| Mods {
-            ctrl: bits & 1 != 0,
-            alt: bits & 2 != 0,
-            shift: bits & 4 != 0,
-            logo: bits & 8 != 0,
-        })
-        .collect();
-    combos.sort_by_key(|m| {
-        [m.ctrl, m.alt, m.shift, m.logo]
-            .iter()
-            .filter(|b| **b)
-            .count()
-    });
-    let mut out = Vec::new();
-    for mods in combos {
-        for key in &keys {
-            if let Some((name, fixed)) = command(mac, mods, *key).and_then(command_action) {
-                out.push((name, fixed.map(|(_, v)| v), mods, *key));
-            }
-        }
+        .chain([
+            Key::Enter,
+            Key::Left,
+            Key::Right,
+            Key::Up,
+            Key::Down,
+            Key::PageUp,
+            Key::PageDown,
+            Key::Home,
+            Key::End,
+            Key::F11,
+        ])
+}
+
+/// A readable name for a platform shortcut even before the action catalogue has loaded.
+pub(crate) fn command_title(command: Command) -> String {
+    use Command::*;
+    match command {
+        TabAt(number) => return format!("Go to Tab {number}"),
+        WorkspaceSlot(number) => return format!("Go to Workspace {number}"),
+        FocusPane(direction) => return format!("Focus Pane {direction}"),
+        NewTab => "New Tab",
+        NewWorkspace => "New Workspace",
+        NextTab => "Next Tab",
+        PreviousTab => "Previous Tab",
+        SplitRight => "Split Pane Right",
+        SplitDown => "Split Pane Below",
+        NextPane => "Next Pane",
+        PreviousPane => "Previous Pane",
+        ClosePane => "Close Pane",
+        PopOutPane => "Pop Out Pane",
+        JumpToAttention => "Go to What Needs You",
+        ToggleInbox => "Notifications",
+        ToggleConnections => "Quick Connect",
+        OpenConnections => "Connections",
+        CompactSidebar => "Sidebar Rail",
+        ToggleSidebar => "Toggle Sidebar",
+        ToggleChanges => "Show Changed Files",
+        ToggleFiles => "Show Folder",
+        ToggleFullscreen => "Toggle Full Screen",
+        FontLarger => "Bigger Text",
+        FontSmaller => "Smaller Text",
+        FontReset => "Actual Text Size",
+        Find => "Find",
+        Undo => "Undo",
+        Redo => "Redo",
+        ReopenClosed => "Reopen Last Closed",
+        ZoomPane => "Expand or Restore Pane",
+        ArrangePanes => "Arrange Panes",
+        ToggleBroadcast => "Type in All Panes",
+        ScrollLines(n) | ScrollPages(n) if n < 0 => "Scroll Up",
+        ScrollLines(_) | ScrollPages(_) => "Scroll Down",
+        ScrollTop => "Scroll to Top",
+        ScrollBottom => "Scroll to Bottom",
+        PreviousPrompt => "Previous Prompt",
+        NextPrompt => "Next Prompt",
+        Activity => "Background Activity",
+        OpenSettings => "Settings",
+        NewAgentTask => "New Agent Task",
     }
-    out
+    .to_owned()
 }
 
 /// A chord as separate labels for key caps: `["⌘", "⇧", "D"]` on macOS, `["Ctrl", "Shift", "D"]`
@@ -359,6 +483,9 @@ pub(crate) fn chord_labels(mac: bool, mods: Mods, key: Key) -> Vec<String> {
         Key::PageDown => "PgDn".into(),
         Key::Home => "Home".into(),
         Key::End => "End".into(),
+        Key::Enter => (if mac { "↵" } else { "Enter" }).into(),
+        Key::Left => "←".into(),
+        Key::Right => "→".into(),
         Key::Up => "\u{2191}".into(),
         Key::Down => "\u{2193}".into(),
         Key::F11 => "F11".into(),
@@ -413,6 +540,147 @@ mod tests {
     }
 
     #[test]
+    fn p08_macos_defaults_and_labels() {
+        for (action, variant, labels) in [
+            ("edit.undo", None, &["⌘", "Z"][..]),
+            ("edit.redo", None, &["⌘", "⇧", "Z"]),
+            ("pane.zoom_toggle", None, &["⌘", "⇧", "↵"]),
+            ("pane.focus_directional", Some("up"), &["⌘", "⌥", "↑"]),
+            ("pane.focus_directional", Some("down"), &["⌘", "⌥", "↓"]),
+            ("session.prompt_jump", Some("previous"), &["⌘", "⇧", "↑"]),
+            ("session.prompt_jump", Some("next"), &["⌘", "⇧", "↓"]),
+            ("attention.jump", None, &["⌘", "J"]),
+            ("tab.broadcast", None, &["⌘", "⌥", "I"]),
+            ("closed.reopen_last", None, &["⌘", "⇧", "T"]),
+        ] {
+            let (mods, key) = default_chord(true, action, variant).expect(action);
+            assert_eq!(
+                chord_labels(true, mods, key),
+                labels,
+                "{action} {variant:?}"
+            );
+        }
+        for (mods, key) in [(CMD, 'z'), (CMD, 'p'), (CMD_SHIFT, 'l'), (CMD_SHIFT, 'r')] {
+            assert_eq!(
+                window::window_chord(true, mods, window::Press::Text(&key.to_string())),
+                None
+            );
+            assert_eq!(
+                window::pane_chord(true, mods, window::Press::Text(&key.to_string())),
+                None
+            );
+        }
+        for (mods, key) in [(CMD, 'p'), (CMD_SHIFT, 'l'), (CMD_SHIFT, 'r')] {
+            assert_eq!(command(true, mods, c(key)), None);
+        }
+        assert_eq!(
+            window::pane_chord(true, CMD, window::Press::Text("i"))
+                .unwrap()
+                .action,
+            window::PaneAction::Palette("pane.move")
+        );
+        assert_eq!(
+            window::window_chord(true, CMD, window::Press::Text("r")),
+            Some(window::WindowChord::RotateSplit)
+        );
+    }
+
+    #[test]
+    fn p08c_reopen_waits_for_the_keymap_on_both_platforms() {
+        let (mods, key) = chord_of_command(true, ReopenClosed).unwrap();
+        assert!(waits_for_keymap(true, mods, key));
+        let (mods, key) = chord_of_command(false, ReopenClosed).unwrap();
+        assert!(waits_for_keymap(false, mods, key));
+        let (mods, key) = released_reopen_key(true).unwrap();
+        assert!(waits_for_keymap(true, mods, key));
+        assert!(!waits_for_keymap(false, CTRL_SHIFT, Key::Enter));
+    }
+
+    #[test]
+    fn only_shortcuts_reassigned_since_1_0_0_wait_for_the_keymap() {
+        let linux_alt = Mods {
+            alt: true,
+            ..CTRL_SHIFT
+        };
+        let changed_mac = [
+            (CMD, c('z')),
+            (CMD_SHIFT, c('z')),
+            (CMD_SHIFT, c('t')),
+            (CMD_SHIFT, Key::Enter),
+            (CMD_SHIFT, Key::Up),
+            (CMD_SHIFT, Key::Down),
+            (CMD_ALT, Key::Up),
+            (CMD_ALT, Key::Down),
+        ];
+        let changed_linux = [
+            (CTRL_SHIFT, c('z')),
+            (linux_alt, c('z')),
+            (linux_alt, c('t')),
+            (linux_alt, c('i')),
+            (linux_alt, Key::Up),
+            (linux_alt, Key::Down),
+            (linux_alt, Key::PageUp),
+            (linux_alt, Key::PageDown),
+        ];
+        for (mac, changed) in [(true, changed_mac), (false, changed_linux)] {
+            for &(command, mods, key) in default_commands(mac) {
+                assert_eq!(
+                    waits_for_keymap(mac, mods, key),
+                    changed.contains(&(mods, key)),
+                    "mac={mac}: {command:?} {mods:?} {key:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn p08_linux_defaults_preserve_unmodified_terminal_chords() {
+        let alt_leader = Mods {
+            alt: true,
+            ..CTRL_SHIFT
+        };
+        assert_eq!(command(false, CTRL_SHIFT, Key::Enter), None);
+        assert_eq!(default_chord(false, "pane.zoom_toggle", None), None);
+        for (action, variant, mods, key) in [
+            ("edit.undo", None, CTRL_SHIFT, c('z')),
+            ("edit.redo", None, alt_leader, c('z')),
+            ("pane.focus_directional", Some("up"), alt_leader, Key::Up),
+            (
+                "pane.focus_directional",
+                Some("down"),
+                alt_leader,
+                Key::Down,
+            ),
+            (
+                "session.prompt_jump",
+                Some("previous"),
+                alt_leader,
+                Key::PageUp,
+            ),
+            (
+                "session.prompt_jump",
+                Some("next"),
+                alt_leader,
+                Key::PageDown,
+            ),
+            ("attention.jump", None, CTRL_SHIFT, c('j')),
+            ("tab.broadcast", None, alt_leader, c('i')),
+            ("closed.reopen_last", None, alt_leader, c('t')),
+        ] {
+            assert_eq!(default_chord(false, action, variant), Some((mods, key)));
+        }
+        assert_eq!(
+            window::pane_chord(false, CTRL_SHIFT, window::Press::Text("y"))
+                .unwrap()
+                .action,
+            window::PaneAction::CopyMode
+        );
+        for key in [c('z'), c('y'), c('i'), Key::Up, Key::Down] {
+            assert_eq!(command(false, CTRL, key), None, "{key:?}");
+        }
+    }
+
+    #[test]
     fn macos_table_matches_the_documented_keys() {
         let mac = |m, k| command(true, m, k);
         assert_eq!(mac(CMD, c('t')), Some(NewTab));
@@ -444,8 +712,10 @@ mod tests {
         assert_eq!(mac(CMD_ALT, c('i')), Some(ToggleBroadcast));
         assert_eq!(mac(CMD, Key::Up), Some(ScrollLines(-1)));
         assert_eq!(mac(CMD, Key::Down), Some(ScrollLines(1)));
-        assert_eq!(mac(CMD_ALT, Key::Up), Some(PreviousPrompt));
-        assert_eq!(mac(CMD_ALT, Key::Down), Some(NextPrompt));
+        assert_eq!(mac(CMD_ALT, Key::Up), Some(FocusPane("up")));
+        assert_eq!(mac(CMD_ALT, Key::Down), Some(FocusPane("down")));
+        assert_eq!(mac(CMD_SHIFT, Key::Up), Some(PreviousPrompt));
+        assert_eq!(mac(CMD_SHIFT, Key::Down), Some(NextPrompt));
         assert_eq!(mac(CMD_ALT, c('3')), Some(WorkspaceSlot(3)));
         assert_eq!(mac(CMD_ALT, c('0')), Some(Activity));
     }
@@ -497,7 +767,7 @@ mod tests {
         assert_eq!(other(CTRL_SHIFT, c('j')), Some(JumpToAttention));
         assert_eq!(other(CTRL_SHIFT, c('b')), Some(ToggleInbox));
         assert_eq!(other(CTRL_SHIFT, c('k')), Some(ToggleConnections));
-        assert_eq!(other(CTRL_SHIFT, c('z')), Some(ReopenClosed));
+        assert_eq!(other(CTRL_SHIFT, c('z')), Some(Undo));
         assert_eq!(other(CTRL_SHIFT, c('f')), Some(Find));
         assert_eq!(other(CTRL_SHIFT, c('g')), Some(ToggleChanges));
         assert_eq!(other(CTRL_SHIFT, c('o')), Some(ToggleFiles));
@@ -514,11 +784,21 @@ mod tests {
                 },
                 Key::Up
             ),
-            Some(PreviousPrompt)
+            Some(FocusPane("up"))
         );
         assert_eq!(other(CTRL_ALT, c('2')), Some(WorkspaceSlot(2)));
-        // Broadcast has no default key here; it is in the palette.
+        // Ctrl+Shift+I opens the existing move form; Alt distinguishes broadcasting.
         assert_eq!(other(CTRL_SHIFT, c('i')), None);
+        assert_eq!(
+            other(
+                Mods {
+                    shift: true,
+                    ..CTRL_ALT
+                },
+                c('i')
+            ),
+            Some(ToggleBroadcast)
+        );
     }
 
     #[test]
@@ -576,7 +856,10 @@ mod tests {
             labels(true, "font.adjust", None).unwrap(),
             ["\u{2318}", "="]
         );
-        assert!(labels(true, "pane.zoom_toggle", None).is_none());
+        assert_eq!(
+            labels(true, "pane.zoom_toggle", None).unwrap(),
+            ["⌘", "⇧", "↵"]
+        );
     }
 
     #[test]

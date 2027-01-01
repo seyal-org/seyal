@@ -233,7 +233,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "approval.run",
-        description: "Redeem an approval once: needs the nonce, the same action and the same params that were approved, before expiry. The grant is spent even if the action fails",
+        description: "Redeem an approval once: needs the nonce, the same action and the same params that were approved, before expiry. A size refusal before an approved Kubernetes or saved-host pane starts leaves the grant available to retry",
         scope: "task",
         params: "{approval, nonce, action, params?}",
     },

@@ -152,6 +152,7 @@ pub(super) enum AccessibleOverlay<'a> {
         enabled: bool,
     },
 }
+#[cfg(test)]
 pub(super) fn accessibility_tree(
     ids: &mut AccessibilityIds,
     panes: &[AccessiblePane],
@@ -160,6 +161,29 @@ pub(super) fn accessibility_tree(
     overlay: AccessibleOverlay<'_>,
     announcement: &str,
     lists: AccessibleLists<'_>,
+) -> TreeUpdate {
+    accessibility_tree_with_keys(
+        ids,
+        panes,
+        focused,
+        scale,
+        overlay,
+        announcement,
+        lists,
+        &|_| None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn accessibility_tree_with_keys(
+    ids: &mut AccessibilityIds,
+    panes: &[AccessiblePane],
+    focused: &str,
+    scale: f32,
+    overlay: AccessibleOverlay<'_>,
+    announcement: &str,
+    lists: AccessibleLists<'_>,
+    command_chord: &dyn Fn(super::keys::Command) -> Option<String>,
 ) -> TreeUpdate {
     let AccessibleLists { panels, tabs } = lists;
     let root = NodeId::from(0u64);
@@ -215,7 +239,9 @@ pub(super) fn accessibility_tree(
             let id = NodeId(base + PANE_CONTROL_ID_OFFSET + control as u64);
             let mut button = Node::new(Role::Button);
             button.set_label(control.label_for(*zoomed, *pop_out == Some(true)));
-            button.set_keyboard_shortcut(control.shortcut());
+            if let Some(key) = command_chord(control.command()) {
+                button.set_keyboard_shortcut(key);
+            }
             button.add_action(Action::Click);
             let px = |coord: f32| f64::from(coord * scale);
             button.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
@@ -1145,7 +1171,7 @@ impl AccessibilityIds {
                     if appearance.show_status {
                         if w.waiting > 0 {
                             name.push_str(&format!(", {} need you", w.waiting));
-                        } else if let Some(status) = w.status.filter(|s| s.priority() >= 2) {
+                        } else if let Some(status) = w.status.filter(|s| s.is_prominent()) {
                             name.push_str(&format!(", {}", status.label()));
                         }
                     }

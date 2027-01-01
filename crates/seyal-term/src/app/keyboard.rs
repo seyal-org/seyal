@@ -111,6 +111,13 @@ impl App {
             )
         })
     }
+    fn window_default_disabled(&self, key: &WinitKey, base: Option<keys::Key>) -> bool {
+        let chord = base
+            .map(|base| palette_rows::chord_string(commands::mods_of(self.modifiers), base))
+            .or_else(|| key_chord(key, self.modifiers));
+        chord.is_some_and(|chord| window_chord_disabled(&self.user_bindings, &chord))
+    }
+
     /// Puts the focused pane's selected text on the clipboard (nothing when nothing is selected).
     pub(super) fn copy_selection(&mut self, clipboard: &mut impl Clipboard) {
         // A comment being written has the selection the person means.
@@ -367,8 +374,6 @@ fn prefer_image(mode: &str, has_text: bool) -> bool {
     }
 }
 
-/// Command+Left / Command+Right on macOS belong to the program (start / end of the line), so
-/// they do not move pane focus; Command+Option+Left / Right do.
 /// A pressed key as the key table reads it.
 pub(super) fn press_of(key: &WinitKey) -> keys::window::Press<'_> {
     use keys::window::{Named, Press};
@@ -408,6 +413,12 @@ fn typed_in_a_mode(binding: &Value) -> bool {
             first.chars().count() == 1 || first == "escape"
         })
 }
+pub(super) fn window_chord_disabled(bindings: &[Value], chord: &str) -> bool {
+    bindings.iter().any(|binding| {
+        binding["disabled"] == true && binding["context"] == "global" && binding["chord"] == chord
+    })
+}
+
 pub(super) fn key_sequence_step(bindings: &[Value], candidate: &str) -> KeySequenceStep {
     let active = || {
         bindings
@@ -430,22 +441,7 @@ pub(super) fn key_sequence_step(bindings: &[Value], candidate: &str) -> KeySeque
 pub(super) fn key_chord(key: &WinitKey, mods: ModifiersState) -> Option<String> {
     let key = match key {
         WinitKey::Character(c) => c.chars().next()?.to_lowercase().to_string(),
-        WinitKey::Named(named) => match named {
-            NamedKey::Space => "space".into(),
-            NamedKey::Enter => "enter".into(),
-            NamedKey::Tab => "tab".into(),
-            NamedKey::Escape => "escape".into(),
-            NamedKey::ArrowUp => "up".into(),
-            NamedKey::ArrowDown => "down".into(),
-            NamedKey::ArrowLeft => "left".into(),
-            NamedKey::ArrowRight => "right".into(),
-            NamedKey::Backspace => "backspace".into(),
-            NamedKey::Delete => "delete".into(),
-            NamedKey::F2 => "f2".into(),
-            NamedKey::F3 => "f3".into(),
-            NamedKey::F4 => "f4".into(),
-            _ => return None,
-        },
+        WinitKey::Named(named) => commands::binding_key_name(*named)?.to_owned(),
         _ => return None,
     };
     let mut parts: Vec<String> = Vec::new();
@@ -493,10 +489,10 @@ impl App {
         // window connection returns busy, and coercing that to an empty list would both show an
         // empty keymap and wipe the active custom bindings until the next reload (#420).
         if let Some(bindings) = self.read_bindings() {
-            self.key_bindings = bindings;
+            self.user_bindings = bindings;
+            self.key_bindings = self.displayed_bindings();
             let actions = self.call("actions.list", json!({"presentation": true}));
             super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
-            self.user_bindings = self.key_bindings.clone();
             self.warm_param_cache();
         }
         if let Some(conflicts) = self.read_answer("keys.conflicts", json!({})) {
@@ -580,6 +576,9 @@ impl App {
     /// a `winit::event::KeyEvent` has a platform-private field and cannot be built outside winit.
     pub(super) fn handle_key(&mut self, input: &KeyInput) {
         let key = input.logical.clone();
+        if self.window_mode {
+            self.arrange_input(Instant::now());
+        }
         // A held key moves and edits on any surface; it never presses anything.
         if input.repeat && self.surface_has_keys() && !self.held_key_goes_on(&key) {
             return;
@@ -599,6 +598,9 @@ impl App {
         let base = commands::base_key(&input.bare).or_else(|| commands::base_key(&key));
         if self.overlay == Overlay::Quit {
             self.quit_key(&key);
+            return;
+        }
+        if self.settings_open() && self.inspect_shortcut(input) {
             return;
         }
         if self.is_quit_chord(base) {
@@ -648,10 +650,23 @@ impl App {
             && !self.copy_mode
             && !self.window_mode
             && self.pending_paste.is_none()
+            && !self.reread.bindings_loaded
+            && base.is_some_and(|base| {
+                keys::waits_for_keymap(keys::window::MAC, commands::mods_of(self.modifiers), base)
+            })
+        {
+            return;
+        }
+        if self.overlay == Overlay::None
+            && !self.copy_mode
+            && !self.window_mode
+            && self.pending_paste.is_none()
             && let Some(base) = base
             && let Some(command) =
                 keys::command(keys::window::MAC, commands::mods_of(self.modifiers), base)
+            && !self.window_default_disabled(&key, Some(base))
             && !self.user_binding_claims(&key)
+            && (key == input.bare || !self.user_binding_claims(&input.bare))
         {
             // A held chord opens, closes and starts nothing more.
             if input.repeat && !repeats_command(&command) {
@@ -682,10 +697,6 @@ impl App {
                 self.reset_palette_items();
                 self.selected = 0;
                 self.sync();
-                return;
-            }
-            Some(WindowChord::Zoom) => {
-                self.toggle_zoom();
                 return;
             }
             Some(WindowChord::RotateSplit) => {
@@ -757,16 +768,34 @@ impl App {
                 self.sync();
                 return;
             }
-            if let Some(chord) = key_chord(&key, self.modifiers) {
+            let logical = key_chord(&key, self.modifiers);
+            let bare = (key != input.bare)
+                .then(|| key_chord(&input.bare, self.modifiers))
+                .flatten();
+            // A modifier by itself is not a step in a pending sequence.
+            if logical.is_some() || bare.is_some() {
                 let pending = self
                     .pending_key_sequence
                     .take()
                     .filter(|(_, at)| !key_sequence_expired(*at, Instant::now()))
                     .map(|(sequence, _)| sequence);
-                let candidate = pending
-                    .as_ref()
-                    .map_or_else(|| chord.clone(), |prefix| format!("{prefix} {chord}"));
-                match key_sequence_step(&self.user_bindings, &candidate) {
+                let candidate = |chord: String| match &pending {
+                    Some(prefix) => format!("{prefix} {chord}"),
+                    None => chord,
+                };
+                let logical = logical.map(candidate);
+                let step = |candidate: &str| key_sequence_step(&self.user_bindings, candidate);
+                let binding = logical.as_deref().map_or(KeySequenceStep::None, step);
+                // Option and keyboard layouts can change the logical character. A binding
+                // entered using the base key still takes precedence over a window default.
+                let binding = match binding {
+                    KeySequenceStep::None => bare
+                        .map(candidate)
+                        .as_deref()
+                        .map_or(KeySequenceStep::None, step),
+                    binding => binding,
+                };
+                match binding {
                     KeySequenceStep::Exact(binding) => {
                         let action = binding["action"].as_str().unwrap_or("").to_owned();
                         let params = binding["params"].clone();
@@ -788,11 +817,12 @@ impl App {
                         return;
                     }
                     KeySequenceStep::None => {
-                        let action = self
-                            .user_bindings
-                            .iter()
-                            .find(|binding| {
-                                binding["default"] == true && binding["chord"] == candidate
+                        let action = logical
+                            .as_ref()
+                            .and_then(|candidate| {
+                                self.user_bindings.iter().find(|binding| {
+                                    binding["default"] == true && binding["chord"] == *candidate
+                                })
                             })
                             .and_then(|binding| binding["action"].as_str())
                             .map(str::to_owned);
@@ -994,6 +1024,13 @@ impl App {
             self.list_is_mine();
             return;
         }
+        if !input.repeat
+            && !self.window_mode
+            && self.panel_unobstructed()
+            && self.open_sidebar_row_actions(&key)
+        {
+            return;
+        }
         // A request card that has not taken the keys does not send the panel's to the pane.
         if self.panel_unobstructed()
             && self.panels.focus.is_some()
@@ -1026,7 +1063,10 @@ impl App {
         }
         if self.window_mode {
             match window_mode_action(&key) {
-                Some("exit") => self.window_mode = false,
+                Some("exit") => {
+                    self.window_mode = false;
+                    self.arrange_input(Instant::now());
+                }
                 Some(action @ ("focus.left" | "focus.down" | "focus.up" | "focus.right")) => {
                     let direction = action.strip_prefix("focus.").unwrap_or(action);
                     self.action(
@@ -1104,17 +1144,14 @@ impl App {
             self.sync();
             return;
         }
-        if let Some(chord) = keys::window::pane_chord(mac, mods, press_of(&key)) {
+        if let Some(chord) = keys::window::pane_chord(mac, mods, press_of(&key))
+            && !self.window_default_disabled(&key, base)
+        {
             use keys::window::PaneAction::*;
             match chord.action {
-                WindowMode => {
-                    self.window_mode = true;
-                    self.force_dirty = true;
-                    self.sync();
-                }
+                WindowMode => self.arrange_panes(),
                 Split(dir) => self.action("pane.split", json!({"pane":self.focused,"dir":dir})),
                 ClosePane => self.confirm_focused_pane_close(),
-                Zoom => self.toggle_zoom(),
                 NewTab => self.create_tab(json!({"workspace":self.workspace,"name":"tab"})),
                 StepTab(delta) => self.switch_relative(0, delta),
                 StepWorkspace(delta) => self.switch_relative(delta, 0),
@@ -1257,6 +1294,7 @@ fn repeats_command(command: &keys::Command) -> bool {
             | PreviousTab
             | NextPane
             | PreviousPane
+            | FocusPane(_)
             | FontLarger
             | FontSmaller
             | ScrollLines(_)

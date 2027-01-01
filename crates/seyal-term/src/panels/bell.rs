@@ -727,7 +727,6 @@ pub(in crate::app) fn draw_popups(
     motion: bool,
 ) {
     use crate::app::motion::{Curve, TOAST};
-    let chord = crate::app::notices::jump_chord();
     for p in popups {
         let start = scene.len();
         let spec = crate::app::kit::ToastSpec {
@@ -739,7 +738,7 @@ pub(in crate::app) fn draw_popups(
                 p.details.is_some(),
                 p.agent_settings.is_some(),
             ),
-            jump_chord: Some(chord.as_str()),
+            jump_chord: p.jump_chord.as_deref(),
         };
         crate::app::kit::toast(
             scene,

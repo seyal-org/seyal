@@ -11,3 +11,9 @@ aa1cc3ce12617852673d0b024a469693b3f47b17:scripts/check-pass7-validation-matrix.p
 393850fad7cf7d1d8e9e3475f4cad7829fa90a03:scripts/agent-recorder.py:stripe-access-token:1425
 # A made-up value in the test that no address or option value is repeated (commit fba403c4, crates/seyal-core/tests/no_password.rs).
 fba403c4ae30e5aa8524f7682edfbfea7e85c395:crates/seyal-core/tests/no_password.rs:curl-auth-user:274
+# The keyboard chord "Cmd+Shift+Enter" in the "key" field of screen scripts. Not a credential.
+docs/screens/connections/cx/e2e-leak-view.json:generic-api-key:21
+docs/screens/connections/cx/e2e-leak-quick.json:generic-api-key:23
+docs/screens/interactions.json:generic-api-key:216
+docs/screens/interactions.json:generic-api-key:225
+docs/screens/interactions.json:generic-api-key:268

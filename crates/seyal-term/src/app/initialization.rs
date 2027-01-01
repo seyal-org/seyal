@@ -10,11 +10,12 @@ impl App {
         let (palette_tx, palette_rx) = std::sync::mpsc::channel();
         let (pane_search_tx, pane_search_rx) = std::sync::mpsc::channel();
         let (prep_tx, prep_rx) = std::sync::mpsc::channel();
-        let keys = reread::answer_of("keys.list", rt.call("keys.list", json!({})));
-        let keys_unanswered = keys.is_none();
-        let key_bindings = keys
-            .and_then(|v| v["bindings"].as_array().cloned())
-            .unwrap_or_default();
+        let keys = reread::answer_of(
+            "keys.list",
+            rt.call("keys.list", json!({"include_disabled":true})),
+        );
+        let key_bindings = keys.and_then(|v| v["bindings"].as_array().cloned());
+        let bindings_loaded = key_bindings.is_some();
         let input_dispatch = proxy
             .as_ref()
             .and_then(|_| Dispatch::start(rt.clone(), "terminal-input"));
@@ -253,7 +254,7 @@ impl App {
             keep_awake: None,
             key_conflicts: vec![],
             key_problems: vec![],
-            user_bindings: key_bindings,
+            user_bindings: key_bindings.unwrap_or_default(),
             reread: Default::default(),
             pending_key_sequence: None,
             search_results: vec![],
@@ -309,7 +310,8 @@ impl App {
             close_window: false,
             profiler: perf::FrameProfiler::new(std::env::var_os("SEYAL_PERF").is_some()),
         };
-        if keys_unanswered {
+        app.reread.bindings_loaded = bindings_loaded;
+        if !bindings_loaded {
             app.reread_failed(reread::what::BINDINGS);
         }
         app

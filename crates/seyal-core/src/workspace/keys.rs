@@ -2,6 +2,8 @@
 //! conflict detection and persistence. Clients (the terminal, remote UIs) read it with
 //! `keys.list` and run the bound action; core never interprets key events itself here.
 
+mod move_binding;
+
 use crate::sync::LockExt;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
@@ -370,11 +372,12 @@ impl Registry {
         }
     }
 
-    pub(super) fn save(&mut self) {
-        let Some(f) = &self.file else { return };
+    // Whether the file reflects this state, even if the directory could not be synced.
+    pub(super) fn save(&mut self) -> bool {
+        let Some(f) = &self.file else { return true };
         if self.frozen.is_some() {
             self.change_dropped = true;
-            return;
+            return false;
         }
         let items: Vec<Override> = self
             .user
@@ -386,9 +389,13 @@ impl Registry {
                 preset: self.presets.get(&(c.clone(), k.clone())).cloned(),
             })
             .collect();
-        self.write_error = crate::store_schema::write_value(f, STORE_SCHEMA, &items)
-            .err()
-            .map(|e| format!("{:?}", e.kind()));
+        let result = crate::store_schema::write_value(f, STORE_SCHEMA, &items);
+        let replaced = result.is_ok()
+            || result
+                .as_ref()
+                .is_err_and(crate::private::written_not_durable);
+        self.write_error = result.err().map(|e| format!("{:?}", e.kind()));
+        replaced
     }
 
     pub fn export(&self, prefixes: &[String]) -> Value {
@@ -474,7 +481,9 @@ impl Registry {
                 }
                 None => {
                     for (k, (b, _)) in &base {
-                        let same = b.action == *action
+                        let same_action = b.action == *action
+                            || (action == "pane.zoom_toggle" && b.action == "pane.zoom");
+                        let same = same_action
                             && (params.as_object().is_none_or(|o| o.is_empty())
                                 || b.params == *params);
                         if same {
@@ -493,10 +502,10 @@ impl Registry {
             .map(|(b, _)| b.clone())
     }
 
-    /// Whether the effective table holds (or the defaults have) this entry, to know whether an
-    /// unbind must be remembered as an explicit removal.
-    pub(super) fn has_default(context: &str, chord: &str, prefixes: &[String]) -> bool {
-        Self::default(context, chord, prefixes).is_some()
+    /// Whether clearing a runtime binding would expose a file binding or a Core default.
+    fn has_lower_binding(&self, key: &(String, String), prefixes: &[String]) -> bool {
+        self.config.get(key).is_some_and(Option::is_some)
+            || Self::default(&key.0, &key.1, prefixes).is_some()
     }
 }
 
@@ -519,6 +528,11 @@ impl Runtime {
         #[derive(Deserialize)]
         struct A {
             chord: Option<String>,
+            #[serde(rename = "move")]
+            move_from: Option<move_binding::MoveBinding>,
+            disable_default: Option<String>,
+            #[serde(default)]
+            include_disabled: bool,
             action: Option<String>,
             #[serde(default)]
             params: Value,
@@ -546,12 +560,22 @@ impl Runtime {
                 "context must be 1..32 of [a-z0-9_.-]",
             ));
         }
-        let chord = a
-            .chord
-            .as_deref()
-            .map(|c| normalize_in(&context, c))
-            .transpose()
-            .map_err(|e| err("invalid_params", e))?;
+        let disable_default = m == "keys.unbind" && a.disable_default.is_some();
+        if disable_default && a.chord.is_some() {
+            return Err(err(
+                "invalid_params",
+                "give chord or disable_default, not both",
+            ));
+        }
+        let chord = (if disable_default {
+            &a.disable_default
+        } else {
+            &a.chord
+        })
+        .as_deref()
+        .map(|c| normalize_in(&context, c))
+        .transpose()
+        .map_err(|e| err("invalid_params", e))?;
         let need = || {
             chord
                 .clone()
@@ -594,15 +618,23 @@ impl Runtime {
         });
         let mut reg = self.st.keys.locked();
         let before = reg.own();
+        let moving = m == "keys.bind" && a.move_from.is_some();
         let out = match m {
             "keys.list" => {
                 let all = reg.effective(&prefixes);
-                let items: Vec<Value> = all
+                let mut items: Vec<Value> = all
                     .iter()
                     .filter(|((c, _), _)| a.context.is_none() || *c == context)
                     .map(view)
                     .filter(|v| !a.unavailable || v["available"] == false)
                     .collect();
+                if a.include_disabled && !a.unavailable {
+                    items.extend(
+                        reg.user.iter()
+                            .filter(|((ctx, _), binding)| binding.is_none() && (a.context.is_none() || *ctx == context))
+                            .map(|((ctx, chord), _)| json!({"context": ctx, "chord": chord, "disabled": true}))
+                    );
+                }
                 return Ok(json!({"bindings": items, "prefixes": prefixes,
                     "sequence_timeout_ms": self.setting_int("keys.sequence_timeout_ms"),
                     "repeat_ms": self.setting_int("keys.repeat_ms"), "modes": MODES}));
@@ -656,11 +688,19 @@ impl Runtime {
             }
             "keys.bind" => {
                 let chord = need()?;
-                let (action, params) = match (a.action, a.command) {
-                    (Some(_), Some(_)) => {
+                let (action, params, repeat) = match (a.action, a.command, &a.move_from) {
+                    (None, None, Some(source)) => (
+                        source.binding.action.clone(),
+                        source.binding.params.clone(),
+                        source.binding.repeat,
+                    ),
+                    (Some(_), Some(_), None) => {
                         return Err(err("invalid_params", "give action or command, not both"));
                     }
-                    (None, Some(argv)) => {
+                    (_, _, Some(_)) => {
+                        return Err(err("invalid_params", "give move without action or command"));
+                    }
+                    (None, Some(argv), None) => {
                         if argv.is_empty()
                             || argv.len() > MAX_ARGV
                             || argv.iter().any(|x| x.len() > 1024 || x.contains('\0'))
@@ -670,10 +710,10 @@ impl Runtime {
                                 "command is 1..=32 arguments of at most 1024 bytes each, without NUL",
                             ));
                         }
-                        ("tab.create".to_string(), json!({"argv": argv}))
+                        ("tab.create".to_string(), json!({"argv": argv}), a.repeat)
                     }
-                    (Some(action), None) => (action, a.params),
-                    (None, None) => return Err(err("invalid_params", "missing action")),
+                    (Some(action), None, None) => (action, a.params, a.repeat),
+                    (None, None, None) => return Err(err("invalid_params", "missing action")),
                 };
                 if !ACTIONS.iter().any(|x| x.name == action) {
                     return Err(err("not_found", format!("no action {action}")));
@@ -692,46 +732,64 @@ impl Runtime {
                 if params.to_string().len() > 4096 {
                     return Err(err("invalid_params", "params are limited to 4 KiB"));
                 }
-                let new = Binding {
-                    action,
-                    params,
-                    repeat: a.repeat,
-                };
-                if let Some(old) = reg.get(&context, &chord, &prefixes)
-                    && old != new
-                    && !a.replace
-                {
-                    return Err(err(
-                        "conflict",
-                        format!(
-                            "{chord} in {context} is already bound to {}; pass replace:true to take it",
-                            old.action
-                        ),
-                    ));
+                if let Some(source) = a.move_from {
+                    let moved = reg.move_binding(&context, &chord, source, &prefixes)?;
+                    if !moved {
+                        let mut reply = json!({"chord": chord, "context": context});
+                        if let Some(why) = &reg.write_error {
+                            reply["persisted"] = json!(false);
+                            reply["persist_error"] = json!(why);
+                        }
+                        return Ok(reply);
+                    }
+                    json!({"chord": chord, "context": context})
+                } else {
+                    let new = Binding {
+                        action,
+                        params,
+                        repeat,
+                    };
+                    if let Some(old) = reg.get(&context, &chord, &prefixes)
+                        && old != new
+                        && !a.replace
+                    {
+                        return Err(err(
+                            "conflict",
+                            format!(
+                                "{chord} in {context} is already bound to {}; pass replace:true to take it",
+                                old.action
+                            ),
+                        ));
+                    }
+                    if reg.user.len() >= MAX_USER
+                        && !reg.user.contains_key(&(context.clone(), chord.clone()))
+                    {
+                        return Err(err("busy", "too many custom bindings"));
+                    }
+                    let shadows = (context != "global")
+                        .then(|| reg.get("global", &chord, &prefixes))
+                        .flatten()
+                        .map(|b| b.action);
+                    reg.presets.remove(&(context.clone(), chord.clone()));
+                    reg.user.insert((context.clone(), chord.clone()), Some(new));
+                    json!({"chord": chord, "context": context, "shadows_global": shadows})
                 }
-                if reg.user.len() >= MAX_USER
-                    && !reg.user.contains_key(&(context.clone(), chord.clone()))
-                {
-                    return Err(err("busy", "too many custom bindings"));
-                }
-                let shadows = (context != "global")
-                    .then(|| reg.get("global", &chord, &prefixes))
-                    .flatten()
-                    .map(|b| b.action);
-                reg.presets.remove(&(context.clone(), chord.clone()));
-                reg.user.insert((context.clone(), chord.clone()), Some(new));
-                json!({"chord": chord, "context": context, "shadows_global": shadows})
             }
             "keys.unbind" => {
                 let chord = need()?;
-                if reg.get(&context, &chord, &prefixes).is_none() {
+                if !disable_default && reg.get(&context, &chord, &prefixes).is_none() {
                     return Err(err(
                         "not_found",
                         format!("{chord} is not bound in {context}"),
                     ));
                 }
-                reg.presets.remove(&(context.clone(), chord.clone()));
-                if Registry::has_default(&context, &chord, &prefixes) {
+                let key = (context.clone(), chord.clone());
+                let keep_removal = disable_default || reg.has_lower_binding(&key, &prefixes);
+                if keep_removal && reg.user.len() >= MAX_USER && !reg.user.contains_key(&key) {
+                    return Err(err("busy", "too many custom bindings"));
+                }
+                reg.presets.remove(&key);
+                if keep_removal {
                     reg.user.insert((context.clone(), chord.clone()), None);
                 } else {
                     reg.user.remove(&(context.clone(), chord.clone()));
@@ -757,8 +815,13 @@ impl Runtime {
         };
         let changed = reg.own() != before;
         reg.freeze_if_poisoned(self.st.keys.is_poisoned());
-        reg.save();
-        // A change the disk refused (full disk) stays in memory and is not reported as saved.
+        // A move rolls back only when the store has not replaced the file. After the rename,
+        // keep memory aligned with disk and report a durability error like other key changes.
+        let saved = (!moving || reg.frozen.is_none()) && reg.save();
+        if moving && !saved {
+            (reg.user, reg.presets, reg.dropped) = before;
+            return Err(err("write_failed", "could not save the shortcut move"));
+        }
         let unsaved = reg.write_error.clone();
         drop(reg);
         if changed {

@@ -41,11 +41,34 @@ Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/do
 
 Start agents in tabs or splits using [agent automation](/agents/automation/). Give each a name that describes its job, such as `implement` or `review`. For tasks that edit the same repository independently, give each writer a [separate worktree](/terminal/git-review/).
 
+**Not in release 1.0.0.** You can split and arrange panes below the tool limits. This also applies to commands you type with your pane token in a pane opened by a person, while Seyal has no registered or observed agent in that pane. A shell opened by a tool counts as the tool's, so commands using that shell's pane token follow the tool size limits even when you type them yourself. The token keeps its usual permissions and spawn limits.
+
+**Not in release 1.0.0.** After a window or attached terminal reports a tab’s size, a tool, including a registered or observed agent using a pane token, needs at least 50 columns and 10 lines for a pane it creates, moves into that tab, or makes smaller. Until a client reports, Seyal uses normal placement, including on a headless service and after a service restart. A default or explicitly requested startup grid is only for the new terminal. The last client report still applies after that client disconnects. Only a person can change or reset `agents.min_pane_columns` and `agents.min_pane_lines`. Automatic agent placement tries the direction chosen by `agents.auto_scheme` and then the other axis if it needs more room. With a client report, the default chooses the pane’s physically longer side. Set the scheme to `tab` to follow the tab's insertion scheme. If the requested placement has too little room, the agent runs without its own pane and still appears in `agent.list` and the sidebar. It starts in the same directory the split would have used, including when `mux.cwd_inherit` takes the directory from the source pane. Closing, terminating, or detaching a pane can go ahead even if the resulting layout has a smaller pane.
+
+**Not in release 1.0.0.** For a tool request, the `placement` result has a `reason`, a `needed` grid, an `available` grid or `null`, and a `placed` object. Grids use integer `columns` and `lines`. With `reason: "minimum_size"`, `placed.kind` is `headless` for an agent that started and `unplaced` for a direct layout request that made no edit. With `reason: "size_unknown"`, placement went ahead without a size report and `available` is `null`. On successful placement, `placed.kind` is `pane` with its `pane` ID, or `layout` with a `tab` ID. When both automatic split directions are too small, `available` describes the first attempt. If `seyalctl run` cannot open a pane, it prints the needed and available grid sizes and exits with a nonzero status, including when you pass `--wait` or `--json`. A refused `plugin.pane` returns `placement` without an `opened` pane.
+
+**Not in release 1.0.0.** If a Kubernetes pane or a `host.install_key` pane approved through `approval.run` cannot fit, the result gives the needed and available grids and returns `spent: false`. After a client reports enough room, retry the same action with the same approval and nonce before it expires.
+
 `agent.task` reserves write access before it starts or queues work. Tasks without an access setting count as writers. Use `"access":"read"` for work that only inspects files. One child can share the lead agent's folder; when a second writer would use the same owning folder, the call returns `shared_writer`. Retry with `"access":"read"` for a reader, `"worktree":true` for an isolated Git worktree, or `"share":true` when both writers must use the same folder. Explicit sharing reports `mixed_changes` because concurrent edits may be combined. For Git folders, ownership resolves to the canonical repository root, so a subfolder or symlink alias does not create a separate writer slot.
 
 In the sidebar's **Agents** list, an agent appears beneath the agent that started it. This also works when the parent opens a Seyal pane and Seyal recognises the agent running in it. Agents you start in panes you opened yourself have their own rows.
 
 Press **Cmd+J** to jump to a blocked agent. It also visits panes with pending requests. Use the [bell](/terminal/notifications/#check-the-bell) to check what needs you. From the CLI, `agent.wait` can wait for any or all named agents to match the states you choose. Read the matching pane and verify tests or diffs before treating the task as complete. Each agent in the answer says where its state came from, `"source":"reported"` (the agent or its hooks said so) or `"source":"observed"` (seen on the terminal).
+
+### Move a running pane or tab
+
+**Not in release 1.0.0.** Call `layout.move` with a `source` and a `destination`. Use `{"kind":"pane","pane":"p1"}` or `{"kind":"tab","tab":"t1"}` for the source. The destination can be any of these objects.
+
+| Destination | JSON |
+| --- | --- |
+| New tab at a zero-based index | `{"kind":"new_tab","workspace":"w1","index":0}` |
+| Beside a pane | `{"kind":"beside","pane":"p2","edge":"left"}` |
+| Existing tab | `{"kind":"tab","tab":"t2"}` |
+| New workspace | `{"kind":"new_workspace","name":"Review"}` |
+
+The other edges are `right`, `top`, and `bottom`. Beside places the source in the target tab's tiled layout. Moving a tab into another tab carries its split tree with it. A tab that loses its last pane closes. All moved processes keep running. A tool move keeps your active workspace, active tab, and focused pane where they still exist. Pass `focus:true` to select the destination. A person's move selects its destination by default.
+
+**Not in release 1.0.0.** The reply includes `previous` with the original workspace and tab IDs, their indices, and up to 256 original pane rectangles. If `previous.rects_truncated` is true, the receipt still restores the full layout. Pass the reply's `undo` number as `{"restore":number}` to `layout.move` to restore the preceding layout, broadcast selection, and tab Back/Forward history. The receipt is valid for the same caller and the current layout revision. It can restore panes that were already below the tool limits.
 
 ### Delegate to a headless worker
 
@@ -213,6 +236,10 @@ Only assistant text comes back, never tool input or output or thinking. Secrets 
 ## Wait for results
 
 Use `agent.await` to wait for up to 16 task IDs, including handovers. Set `mode` to `any` or `all` (the default). Each call waits up to `timeout_ms`, which defaults to 60,000 and can be at most 600,000. A blocked or orphaned worker, or a task that needs attention, can end the wait early even in `all` mode. Check each row’s `status` before acting on it. Keep waiting on the remaining `pending` IDs only.
+
+**Not in release 1.0.0.** Agent and task rows share these state words: **Needs you**, **Failed**, **On hold**, **Working**, **Waiting**, **Done** and **Lost**. `agent.get` and `agent.state` use the same assignment state word, including for session-scoped callers who can read the agent. An agent awaiting its children shows **Waiting** unless it is working or needs attention. **Lost** means Seyal found that a restart interrupted the task.
+
+A task whose worker's turn settles as failed without a result shows **Failed** while Seyal gives it time to recover. Dependants keep waiting during that time. The grace period starts when Seyal first observes the settled failure. Repeated reports, report expiry and scrolling leave its deadline in place. After `[agents] failed_turn_grace_secs` (30 seconds by default, or 0 for immediate failure), the task ends as failed and its dependants go **On hold** (`dependency_failed`). A new Working report, retry or result received during that period cancels the grace timer. An accepted result resolves that failure for task settlement, even if the same report is repeated after expiry. A later, different settled failure can still fail the task. Rate limits continue through the task's attention path.
 
 ```sh
 seyal --ctl agent.await '{"tasks":["t1"],"timeout_ms":5000}'

@@ -216,8 +216,8 @@ impl Runtime {
                         t.child.clone(),
                         t.parent_session.clone(),
                         t.child_session.clone(),
-                        t.ext.as_ref().and_then(|e| e.run_id.clone()),
-                        t.ext.as_ref().and_then(|e| e.submission),
+                        t.ext.clone().unwrap_or_default(),
+                        super::task_borrowed::settled_handover_reply(t).is_some(),
                         t.status.clone(),
                         t.result.clone(),
                         t.depth,
@@ -231,8 +231,8 @@ impl Runtime {
             child,
             parent_session,
             child_session,
-            task_run,
-            task_submission,
+            ext,
+            unreported,
             mut status,
             result,
             depth,
@@ -243,10 +243,12 @@ impl Runtime {
         let parent_state = self.x_state_in_session(&parent, Some(&parent_session)).ok();
         let exact_child = self.agents.locked().get(&child).is_some_and(|agent| {
             agent.session == child_session
-                && task_run.as_ref().is_none_or(|run| &agent.run.id == run)
-                && task_submission
+                && ext.run_id.as_ref().is_none_or(|run| &agent.run.id == run)
+                && ext
+                    .submission
                     .is_none_or(|generation| agent.submission_generation == generation)
         });
+        let mut basis = status.clone();
         let pending_settlement = result.is_some() && status != "done";
         if result.is_some() && matches!(status.as_str(), "running" | "done") {
             status = "result_ready".into();
@@ -258,6 +260,7 @@ impl Runtime {
                 .is_some_and(|(v, _)| crate::agents::ended(v))
         {
             status = "child_finished_without_result".into();
+            basis = status.clone();
         }
         let private = child_state
             .as_ref()
@@ -270,14 +273,25 @@ impl Runtime {
                 self.scrub_text(&tail)
             })
         });
-        Ok(
-            json!({"task": id, "parent": parent, "child": child, "depth": depth, "status": status, "age_ms": now_ms().saturating_sub(created),
+        let mut row = json!({"task": id, "parent": parent, "child": child, "depth": depth, "status": status, "age_ms": now_ms().saturating_sub(created),
             "child_state": child_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
             "parent_state": parent_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
             "result_pending_settlement":pending_settlement, "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "untrusted": true, "at_ms": at})),
             "observed_evidence": {"screen_tail": evidence, "source": "observed"},
-            "note": "the child finishing never marks the parent or the objective done"}),
-        )
+            "note": "the child finishing never marks the parent or the objective done"});
+        let basis = Self::task_state_basis(
+            &basis,
+            &ext,
+            unreported,
+            child_state.as_ref().map(|(view, _)| view),
+        );
+        super::task::add_task_state_fields(
+            &mut row,
+            basis,
+            ext.orphaned_at_restart,
+            ext.status_before_uncertain.as_deref(),
+        );
+        Ok(row)
     }
 
     fn x_delegation_result(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -308,11 +322,6 @@ impl Runtime {
                 .is_some_and(|per| per.session == sid && super::token_matches(&per.token, token))
         });
         let mut agents = self.agents.locked();
-        let valid_run = agents.get(&child).is_some_and(|a| {
-            a.session == child_session
-                && task_run.as_ref().is_none_or(|run| &a.run.id == run)
-                && task_submission.is_none_or(|generation| a.submission_generation == generation)
-        });
         if sid != child_session || !valid_token {
             return Err(err(
                 "bad_token",
@@ -322,14 +331,19 @@ impl Runtime {
                 ),
             ));
         }
-        if !valid_run {
+        let Some(agent) = agents.get(&child).filter(|a| {
+            a.session == child_session
+                && task_run.as_ref().is_none_or(|run| &a.run.id == run)
+                && task_submission.is_none_or(|generation| a.submission_generation == generation)
+        }) else {
             return Err(err(
                 "stale_submission",
                 "task result is not from the task's current run and submitted turn",
             ));
-        }
+        };
         let mut ignored_reason = "already_reported";
         // One result per task: a second report for the same submission is ignored and logged.
+        let mut failure_expired = false;
         let first = self.x_team(|i| match i.tasks.get_mut(id) {
             Some(t) if t.ext.as_ref().is_some_and(|e| e.inference_claimed) => {
                 ignored_reason = "already_settling";
@@ -351,6 +365,10 @@ impl Runtime {
                         "cancel_requested" | "closed" | "parent_closed"
                     ) =>
             {
+                if Self::resolve_failed_turn_for_result(t, agent) {
+                    failure_expired = true;
+                    return false;
+                }
                 t.result = Some((text.clone(), now_ms()));
                 // A delegation without a prompt has no turn to settle. Every submitted
                 // turn stays live until the same driver's settlement is observed.
@@ -371,6 +389,9 @@ impl Runtime {
             ag.turn_record.note_result_activity();
         }
         drop(agents);
+        if failure_expired {
+            self.persist_task(id);
+        }
         if first && let Err(error) = self.persist_task_checked(id) {
             return Ok(json!({
                 "task": id,

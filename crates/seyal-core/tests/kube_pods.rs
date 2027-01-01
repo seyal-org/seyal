@@ -803,6 +803,81 @@ fn a_person_approved_kube_call_opens_its_pane() {
 }
 
 #[test]
+fn a_kube_size_refusal_preserves_the_exact_approval() {
+    let e = env("approved-sizing");
+    let first = ok(
+        &e.rt,
+        "pane.new",
+        json!({"argv":["/bin/sh", "-c", "sleep 30"]}),
+    );
+    let sock = start_daemon(&e);
+    let mut admin = Client::connect(&sock).unwrap();
+    let (mut agent, _) = connect(
+        &sock,
+        &mut admin,
+        json!({"label":"sizing","kind":"agent","subject":"sizing",
+            "scopes":["read","control"],"ttl_secs":600}),
+    );
+    let resize = |admin: &mut Client, cols| {
+        admin
+            .call(
+                "session.resize",
+                json!({"session":first["session"],"cols":cols,"rows":24}),
+            )
+            .unwrap();
+    };
+    resize(&mut admin, 80);
+    for (action, params) in [
+        ("kube.open_pane", json!({"context":"prod"})),
+        ("kube.exec_pane", json!({"context":"prod","pod":"web-0"})),
+    ] {
+        let approval = agent
+            .call("approval.request", json!({"action":action,"params":params}))
+            .unwrap();
+        admin
+            .call(
+                "request.answer",
+                json!({"id":approval["request"],"approve":true}),
+            )
+            .unwrap();
+        let run = json!({"approval":approval["approval"],"nonce":approval["nonce"],"action":action,"params":params});
+        let refused = agent.call("approval.run", run.clone()).unwrap();
+        assert_eq!(refused["spent"], false, "{refused}");
+        assert_eq!(
+            refused["result"]["placement"],
+            json!({"reason":"minimum_size","needed":{"columns":50,"lines":10},
+                "available":{"columns":40,"lines":24},"placed":{"kind":"unplaced"}})
+        );
+        assert_eq!(sessions(&e), 1);
+        assert_eq!(started(&e), 0);
+        assert!(std::fs::read_dir(e.dir.join("state/kube")).is_ok_and(|d| d.count() == 0));
+
+        resize(&mut admin, 160);
+        let ran = agent.call("approval.run", run.clone()).unwrap();
+        assert_eq!(ran["spent"], true, "{ran}");
+        assert!(ran["result"]["pane"].is_string(), "{ran}");
+        if action == "kube.exec_pane" {
+            wait_for("the program", || pids(&e, "exec").len() == 1);
+        }
+        assert!(
+            agent
+                .call("approval.run", run)
+                .unwrap_err()
+                .to_string()
+                .starts_with("replay")
+        );
+        admin
+            .call(
+                "pane.terminate",
+                json!({"pane":ran["result"]["pane"],"confirm":true}),
+            )
+            .unwrap();
+        resize(&mut admin, 80);
+    }
+    let _ = common::remove_own(&e.dir);
+}
+
+#[test]
 fn only_the_person_opening_a_context_makes_it_recent() {
     let e = env("recent-person");
     let sock = start_daemon(&e);

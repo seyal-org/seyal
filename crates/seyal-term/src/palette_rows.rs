@@ -41,7 +41,9 @@ pub(super) fn chord_labels(chord: &str, mac: bool) -> Vec<String> {
             logo: has(&["cmd", "super", "meta", "logo"]),
         };
         let key = match *key {
-            "enter" | "return" => Key::Char('\u{21b5}'),
+            "enter" | "return" => Key::Enter,
+            "left" => Key::Left,
+            "right" => Key::Right,
             "up" => Key::Up,
             "down" => Key::Down,
             "pageup" => Key::PageUp,
@@ -90,15 +92,69 @@ pub(super) fn chord_string(mods: Mods, key: Key) -> String {
         Key::PageDown => "pagedown".into(),
         Key::Home => "home".into(),
         Key::End => "end".into(),
-        _ => "f11".into(),
+        Key::Enter => "enter".into(),
+        Key::Left => "left".into(),
+        Key::Right => "right".into(),
+        Key::F11 => "f11".into(),
     });
     parts.join("+")
 }
 
-/// The key caps shown for a row, from the live table only. A key the person bound wins; then the
-/// window's own default for the action, unless the person has given that key to something else
-/// (`claimed` says so for a chord string); then the first plain binding Core knows. `variant` is
-/// the `dir` a split row decides.
+/// Whether a step cannot be matched or is taken before the user's binding is consulted.
+pub(super) fn unavailable_binding(mac: bool, chord: &str) -> bool {
+    chord.split(' ').enumerate().any(|(index, step)| {
+        let key = step.rsplit_once('+').map_or(step, |(_, key)| key);
+        (key.chars().count() != 1 && super::commands::named_binding_key(key).is_none())
+            || (index > 0 && key == "escape")
+            || step_taken_before_bindings(mac, step)
+    })
+}
+
+fn step_taken_before_bindings(mac: bool, step: &str) -> bool {
+    use keys::window::{Named, Press, WindowChord};
+    if keys::window::system_takes(mac, step) {
+        return true;
+    }
+    // Backspace has a conditional shortcut. It runs only when a popup is visible.
+    if let Some((mods, key)) = super::commands::parse_chord(step) {
+        let keys::Key::Char(letter) = key else {
+            return false;
+        };
+        let text = letter.to_string();
+        let press = Press::Text(&text);
+        return keys::window::quit(mac, mods, Some(key))
+            || keys::window::clipboard(mac, mods, press).is_some()
+            || keys::window::window_chord(mac, mods, press).is_some();
+    }
+    if let Some(prefix) = step.strip_suffix("backspace")
+        && let Some((mods, _)) = super::commands::parse_chord(&format!("{prefix}a"))
+    {
+        return keys::window::window_chord(mac, mods, Press::Named(Named::Backspace))
+            == Some(WindowChord::DismissPopup);
+    }
+    false
+}
+
+/// Resolve a displayed chord with the same precedence as window dispatch.
+pub(super) fn effective_key<'a>(
+    mut custom: impl Iterator<Item = &'a str>,
+    default: Option<(Mods, Key)>,
+    claimed: &dyn Fn(&str) -> bool,
+    legacy: Option<&str>,
+) -> Option<String> {
+    custom
+        .find(|chord| !chord.is_empty())
+        .map(str::to_owned)
+        .or_else(|| match default {
+            Some((mods, key)) => {
+                let chord = chord_string(mods, key);
+                (!claimed(&chord)).then_some(chord)
+            }
+            None => legacy.filter(|chord| !claimed(chord)).map(str::to_owned),
+        })
+}
+
+/// The key caps shown for a command in the palette.
 pub(super) fn chips(
     result: &Value,
     mac: bool,
@@ -106,27 +162,27 @@ pub(super) fn chips(
     variant: Option<&str>,
 ) -> Vec<String> {
     let id = result["id"].as_str().unwrap_or("");
-    let all = result["shortcuts"].as_array().cloned().unwrap_or_default();
-    let chord_of = |wanted: &dyn Fn(&Value) -> bool| {
-        all.iter()
-            .find(|s| {
-                let fits = match variant {
-                    Some(dir) => s["params"]["dir"] == dir,
-                    None => s["params"].is_null(),
-                };
-                fits && wanted(s)
-            })
-            .and_then(|s| s["chord"].as_str())
-            .map(|c| chord_labels(c, mac))
-    };
-    chord_of(&|s| s["source"] != "default")
-        .or_else(|| {
-            keys::default_chord(mac, id, variant)
-                .filter(|(mods, key)| !claimed(&chord_string(*mods, *key)))
-                .map(|(mods, key)| keys::chord_labels(mac, mods, key))
-        })
-        .or_else(|| chord_of(&|_| true))
-        .unwrap_or_default()
+    let all = result["shortcuts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| match variant {
+            Some(value) => ["dir", "direction", "view", "panel", "step", "mode"]
+                .iter()
+                .any(|key| s["params"][key] == value),
+            None => s["params"].is_null() || s["params"].as_object().is_some_and(|p| p.is_empty()),
+        });
+    effective_key(
+        all.clone()
+            .filter(|s| s["source"] != "default")
+            .filter_map(|s| s["chord"].as_str())
+            .filter(|chord| !unavailable_binding(mac, chord)),
+        keys::default_chord(mac, id, variant),
+        claimed,
+        all.filter(|s| s["source"] == "default")
+            .find_map(|s| s["chord"].as_str()),
+    )
+    .map_or_else(Vec::new, |c| chord_labels(&c, mac))
 }
 
 /// The tile glyph (a name from the process glyph set) of each catalogue group; a group not listed
@@ -184,6 +240,10 @@ pub(super) fn rows_from_search_preserving(
         preset["dir"]
             .as_str()
             .or(preset["view"].as_str())
+            .or(preset["direction"].as_str())
+            .or(preset["panel"].as_str())
+            .or(preset["step"].as_str())
+            .or(preset["mode"].as_str())
             .map(str::to_owned)
     };
     let mut row = json!({
@@ -689,6 +749,27 @@ mod tests {
     }
 
     #[test]
+    fn p08_palette_shows_the_new_keys_and_hides_a_claimed_undo_key() {
+        use crate::app::kit::join_labels;
+
+        for (action, mac, shown) in [
+            ("edit.undo", true, "⌘Z"),
+            ("edit.redo", true, "⇧⌘Z"),
+            ("pane.zoom_toggle", true, "⇧⌘↵"),
+            ("closed.reopen_last", true, "⇧⌘T"),
+            ("tab.broadcast", true, "⌥⌘I"),
+            ("edit.undo", false, "Ctrl+Shift+Z"),
+            ("pane.zoom_toggle", false, ""),
+            ("closed.reopen_last", false, "Ctrl+Alt+Shift+T"),
+        ] {
+            let row = json!({"id":action});
+            assert_eq!(join_labels(&chips(&row, mac, &|_| false, None), mac), shown);
+        }
+        let undo = json!({"id":"edit.undo"});
+        assert!(chips(&undo, true, &|chord| chord == "cmd+z", None).is_empty());
+    }
+
+    #[test]
     fn a_split_variant_shows_its_own_key() {
         let result = json!({"id":"pane.split","shortcuts":[],"presentation":{"title":"Split Pane",
             "preset":{"dir":"right","pane":"p1"},
@@ -948,6 +1029,9 @@ mod tests {
     fn written(mac: bool, (mods, key): (Mods, Key)) -> String {
         let key = match key {
             Key::Char(c) => c.to_ascii_uppercase().to_string(),
+            Key::Enter if mac => "↵".to_owned(),
+            Key::Up if mac => "↑".to_owned(),
+            Key::Down if mac => "↓".to_owned(),
             other => format!("{other:?}"),
         };
         if mac {
@@ -1004,6 +1088,11 @@ mod tests {
             let dir = match (action, variant.is_some()) {
                 ("pane.split", down) => Some(if down { "down" } else { "right" }),
                 ("connections.show", manage) => Some(if manage { "manage" } else { "quick" }),
+                ("session.prompt_jump", true) => match variant {
+                    Some("Previous Prompt") => Some("previous"),
+                    Some("Next Prompt") => Some("next"),
+                    _ => None,
+                },
                 _ => None,
             };
             let on = |mac: bool| keys::default_chord(mac, action, dir).map(|c| written(mac, c));
@@ -1019,5 +1108,31 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 40, "the table was read: {checked} rows");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn p08b_shortcut_surfaces_do_not_embed_chords() {
+    for (name, source) in [
+        ("pane controls", include_str!("chrome.rs")),
+        ("pane tooltips", include_str!("app/compose.rs")),
+        ("close toast", include_str!("app/pane_close_flow.rs")),
+        ("native menu", include_str!("menu_model.rs")),
+        ("notice jump hint", include_str!("notices.rs")),
+        ("toolbar hints", include_str!("app/hints.rs")),
+    ] {
+        for line in source
+            .lines()
+            .take_while(|line| !line.starts_with("#[cfg(test)]"))
+        {
+            let code = line.split("//").next().unwrap_or("");
+            assert!(
+                !["⌘", "⌥", "⇧", "Ctrl+Shift+", "Cmd+"]
+                    .iter()
+                    .any(|key| code.contains(key)),
+                "{name} embeds a key: {line}"
+            );
+        }
     }
 }

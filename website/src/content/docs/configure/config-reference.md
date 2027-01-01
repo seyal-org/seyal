@@ -90,7 +90,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.window_inset` | `5` | Margin around the panes so rounded window corners do not clip them. 0 turns it off. |
 | `mux.last_tab_behavior` | `"keep_empty"` | Keep an empty workspace, or end its session. |
 | `mux.close_on_exit` | `"clean"` | Closes a pane when its program exits, for example when you type `exit` at the shell prompt: after any exit (`always`), only after exit code 0 (`clean`), or never (`never`). The last pane closes its tab, and the last tab closes the window. The session ends with the pane, so there is no undo. A workspace whose last pane exits closes too, when another workspace remains. Only a default shell closes this way: agent panes and commands started with their own program (for example `seyalctl run`) stay open. |
-| `mux.undo_close_secs` | `10` | Seconds to keep a closed pane’s session for [undo](/terminal/session-state/) when its tab is still open and unchanged. `0` ends it immediately. |
+| `mux.undo_close_secs` | `10` | Seconds to keep a closed pane’s session for [undo](/terminal/session-state/). `0` ends it immediately. **Not in release 1.0.0.** If a move or tab close removes the original tab, the retained pane can reopen in its own tab. |
 | `mux.zoom_focus` | `"unzoom"` | What focusing another pane does while one is zoomed. |
 | `mux.cwd_inherit` | `"source"` | Where a new split or tab starts: your shell's default, or the folder of the pane it came from. |
 | `layout.autobalance` | `true` | Share space equally after a split, close or move, in every tab (**Keep panes balanced** in Settings; a tab can differ). |
@@ -110,6 +110,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.autodetect` | `true` | Notice agents you start in a pane by the program's name. |
 | `agents.auto_tab_cap` | `4` | New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason. |
 | `agents.auto_scheme` | `"longest_side"` | Split the longer side of the focused pane, or follow the tab's own scheme. |
+| `agents.min_pane_columns` | `50` | Minimum width in columns for tool placement after a client reports the tab size. Only a person can change or reset it. If placement cannot meet this size, the agent runs without a pane. **Not in release 1.0.0.** |
+| `agents.min_pane_lines` | `10` | Minimum height in lines for tool placement after a client reports the tab size. Only a person can change or reset it. If placement cannot meet this size, the agent runs without a pane. **Not in release 1.0.0.** |
 | `agents.cross_workspace` | `true` | Allow hand-offs to an explicit working folder outside the sender's recorded run folders. Agent requests need your approval for the exact folder, kind, task text and selected context. |
 | `agents.max_parallel_turns` | `4` | Most tasks one orchestrating agent may have running at once. More needs your approval. |
 | `agents.approval_rules` | `""` | Rules that answer an approval prompt of an agent started below another one, without asking you. A JSON list such as `[{"rule":"my-rule","digest":"…","decision":"approve"}]`. It applies only to a prompt rule whose author marked it `auto` and anchored to the last screen line; `agent.blocked` shows the rule id and its digest. Everything else asks you. Only you can change it; a change in the config file is held until you approve it. |
@@ -118,6 +120,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.spawn_max_depth` | `2` | Deepest spawn tree a tool may create. Deeper needs your approval. |
 | `agent.draft_wait_secs` | `120` | Text queued for an agent waits while you have an unsent draft in its input. After this long the task shows it is waiting for you; nothing is typed meanwhile. |
 | `agent.task_wait_secs` | `600` | How long a task or handover waits for its agent to take the text, and the longest one `agent.await` call. A call can set its own. When it runs out the task shows it timed out; work already started is not stopped. |
+| `agents.failed_turn_grace_secs` | `30` | **Not in release 1.0.0.** Time for a settled terminal-agent failure without a result to recover. The task shows Failed while its dependants wait. Accepts 0 to 86,400 seconds. Set to `0` to end the task immediately. Rate limits keep their attention behavior. |
 | `agent.human_grace_secs` | `3` | Automation waits this long after you last typed. |
 | `budget.run_tokens` | `0` | Token budget (input plus output) for one run. 0 is no budget, the default. Usage an agent does not report is not counted. |
 | `budget.run_enforce` | `"warn"` | When the run budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. |

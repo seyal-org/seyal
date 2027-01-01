@@ -60,7 +60,12 @@ impl KeysUndo {
                 .filter(|b| source(b) == "user")
                 .cloned()
                 .collect(),
-            unbind: after.iter().map(key).filter(|k| !had.contains(k)).collect(),
+            unbind: before
+                .iter()
+                .filter(|b| b["disabled"] == true)
+                .map(key)
+                .chain(after.iter().map(key).filter(|k| !had.contains(k)))
+                .collect(),
             reset: Vec::new(),
             after: Vec::new(),
         }
@@ -257,17 +262,27 @@ impl App {
 
     /// Reset shortcuts: every key back to its default, with Undo.
     pub(super) fn settings_reset_shortcuts(&mut self) {
-        let list = |app: &mut Self| -> Vec<Value> {
-            app.call("keys.list", json!({}))["bindings"]
+        let list = |app: &Self| -> Option<Vec<Value>> {
+            app.read_answer("keys.list", json!({"include_disabled":true}))?["bindings"]
                 .as_array()
                 .cloned()
-                .unwrap_or_default()
         };
-        let before = list(self);
+        let Some(before) = list(self) else {
+            return self.homes_notice(
+                "The shortcuts could not be read, so nothing was reset.",
+                None,
+            );
+        };
         if let Err(e) = self.rt.call("keys.reset", json!({})) {
             return self.homes_notice(format!("Could not reset shortcuts: {}", e.message), None);
         }
-        let after = list(self);
+        let Some(after) = list(self) else {
+            self.refresh_key_data();
+            return self.homes_notice(
+                "Shortcuts were reset. The new shortcuts could not be read for Undo.",
+                None,
+            );
+        };
         let mut undo = KeysUndo::between(&before, &after);
         self.refresh_key_data();
         undo.after = fingerprint(&self.key_bindings);
@@ -290,18 +305,21 @@ impl App {
         else {
             return;
         };
-        let view = self
-            .key_bindings
-            .iter()
-            .find(|k| k["chord"] == b.chord.as_str() && k["context"] == b.context.as_str())
-            .cloned();
-        let params = json!({"chord": b.chord, "context": b.context});
+        let view = self.displayed_bindings().into_iter().find(|k| {
+            k["chord"] == b.chord && k["context"] == b.context && k["action"] == b.action
+        });
+        // No chord field: an older service fails before it can unbind its own unrelated default.
+        let params = if super::key_lookup::has_window_default(&b.chord, &b.context) {
+            json!({"disable_default": b.chord, "context": b.context})
+        } else {
+            json!({"chord": b.chord, "context": b.context})
+        };
         if let Err(e) = self.rt.call("keys.unbind", params) {
             return self.homes_notice(format!("Could not remove {}: {}", b.title, e.message), None);
         }
         let mut undo = KeysUndo::default();
         match view {
-            Some(v) if v["default"] == true => {
+            Some(v) if v["default"] == true || v["source"] == "config" => {
                 undo.reset.push((b.chord.clone(), b.context.clone()));
             }
             Some(v) => undo.bind.push(v),
@@ -319,7 +337,7 @@ impl App {
     pub(super) fn apply_keys_undo(&mut self, undo: KeysUndo) {
         // Keys changed since (a config reload, another window, a script): replaying would
         // overwrite that newer change, so nothing is replayed.
-        let Some(listed) = self.read_answer("keys.list", json!({})) else {
+        let Some(listed) = self.read_answer("keys.list", json!({"include_disabled":true})) else {
             return self.homes_notice(
                 "The shortcuts could not be read, so nothing was undone.",
                 Some(undo),
@@ -354,7 +372,7 @@ impl App {
             run(
                 self,
                 "keys.unbind",
-                json!({"chord": chord, "context": context}),
+                json!({"disable_default": chord, "context": context}),
             );
         }
         for (chord, context) in &undo.reset {

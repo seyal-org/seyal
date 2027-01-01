@@ -33,6 +33,12 @@ impl App {
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
         }
+        if matches!(name, "tab.broadcast" | "pane.multifocus") {
+            if !self.ask_protected_broadcast(name, &reply) {
+                self.note_action_result(name, &reply);
+            }
+            self.refresh_layout();
+        }
         if matches!(
             name,
             "edit.history"
@@ -129,13 +135,16 @@ impl App {
     /// or `pane.multifocus` adding a pane. The card names each protected pane and its label;
     /// accepting repeats the call Core returned with `confirm: true`. Returns whether it asked.
     pub(super) fn ask_protected_broadcast(&mut self, action: &str, reply: &Value) -> bool {
-        let Some(panes) = reply["protected_panes"]
+        let ordinary = action == "tab.broadcast"
+            && (reply["first_use"] == true || reply["selection_changed"] == true);
+        let panes = reply["protected_panes"]
             .as_array()
-            .filter(|p| !p.is_empty())
-        else {
-            return false;
-        };
-        if reply["needs_confirm"] != true || !reply["params"].is_object() {
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if reply["needs_confirm"] != true
+            || !reply["params"].is_object()
+            || (!ordinary && panes.is_empty())
+        {
             return false;
         }
         let rows: Vec<(String, String)> = panes
@@ -157,7 +166,14 @@ impl App {
             })
             .collect();
         let n = rows.len();
-        let lead = if n == 1 {
+        let title = if n == 0 {
+            "Type in all panes?"
+        } else {
+            "Send typing to protected panes?"
+        };
+        let lead = if n == 0 {
+            "Everything you type will go to every pane in this tab.".to_owned()
+        } else if n == 1 {
             "Everything you type will also go to this protected pane.".to_owned()
         } else {
             format!("Everything you type will also go to these {n} protected panes.")
@@ -165,9 +181,39 @@ impl App {
         self.pending_action = None;
         self.param_fields.clear();
         self.param_values.clear();
+        let subject = if action == "tab.broadcast" {
+            self.last_layout["model"]["workspaces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|workspace| {
+                    workspace["tabs"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                })
+                .find(|(_, tab)| tab["id"] == reply["params"]["tab"])
+                .map_or_else(
+                    || {
+                        reply["params"]["tab"]
+                            .as_str()
+                            .map_or_else(String::new, text_safe::clean)
+                    },
+                    |(index, tab)| super::tabstrip::tab_title_in(tab, index, None),
+                )
+        } else {
+            String::new()
+        };
+        let lead = if subject.is_empty() {
+            lead
+        } else {
+            format!("{lead} Tab: {subject}")
+        };
+        let announcement = format!("{title} {lead}");
         self.confirm = Some(confirm::Confirm {
-            title: "Send typing to protected panes?".to_owned(),
-            subject: String::new(),
+            title: title.to_owned(),
+            subject,
             detail: lead.clone(),
             agents: None,
             action: action.to_owned(),
@@ -185,10 +231,7 @@ impl App {
                 review: None,
             }),
         });
-        self.announce(format!(
-            "Send typing to protected panes? {n} protected pane{}",
-            if n == 1 { "" } else { "s" }
-        ));
+        self.announce(announcement);
         self.set_overlay(Overlay::Confirm);
         self.force_dirty = true;
         true

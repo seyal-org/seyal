@@ -34,7 +34,7 @@ These commands also have a home in Settings, and each runs the same action as be
 
 The pane-header switch is now called **Show status in pane headers** (`ui.show_pane_status`), and **Keep splits even** is **Keep panes balanced**.
 
-To rebind an existing shortcut, open **Settings > Shortcuts**, select the keys beside the binding and press the new combination. If the combination is in use, press it again to confirm.
+**Not in release 1.0.0**. To move a shortcut, open **Settings > Shortcuts**, select the keys beside the binding and press a free combination. The previous shortcut is disabled. If the combination is in use, Seyal shows which action uses it. **Remove** also disables bindings set in your configuration file. Choose **Undo** to restore a removed binding.
 
 ## What only the config file can do
 
@@ -61,6 +61,8 @@ Set these limits in the config file. Settings also shows some limits, such as ti
 | `timeline.total_bytes` | Memory for saved history across all panes | The oldest screens go first, then older state changes; each pane keeps its latest | 33,554,432 bytes (32 MiB) |
 | `timeline.snapshot_interval_secs` | Shortest time between two saved screens of one pane | A changing screen is saved at most this often | 10 seconds |
 | `mux.minimum_pane_cells` | Smallest width and height a resize may give a pane | A resize does not go below it | 8 cells |
+| `agents.min_pane_columns` | Smallest width for tool placement after a client reports the tab size | Only a person can change or reset it. An agent starts without a pane if a split cannot fit. **Not in release 1.0.0.** | 50 columns |
+| `agents.min_pane_lines` | Smallest height for tool placement after a client reports the tab size | Only a person can change or reset it. An agent starts without a pane if a split cannot fit. **Not in release 1.0.0.** | 10 lines |
 | `activity.min_age_secs` | Minimum runtime for listing a foreground program | Background programs skip this age check | 2 seconds |
 | `activity.max_items` | Agents and background programs listed at once | Seyal reports no more than this | 100 |
 | `browser.max_instances` | Agent browsers open together | A new one is refused until one closes | 4 |

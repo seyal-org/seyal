@@ -150,6 +150,10 @@ version = 1
 # auto_tab_cap = 4
 # Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme (one of longest_side, tab)
 # auto_scheme = "longest_side"
+# Minimum width in columns for tool placement after a client reports the tab size (whole number 1 to 500)
+# min_pane_columns = 50
+# Minimum height in lines for tool placement after a client reports the tab size (whole number 1 to 200)
+# min_pane_lines = 10
 # Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval (whole number 0 to 64)
 # spawn_max_children = 4
 # Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval (whole number 1 to 4)
@@ -168,6 +172,8 @@ version = 1
 # autodetect = true
 # How often the supervisor checks for auto-detectable agents; 0 disables detection (whole number 0 to 60000)
 # detect_interval_ms = 1000
+# How long a settled terminal-agent failure without a result can recover before its task ends as failed. Zero ends it immediately. (whole number 0 to 86400)
+# failed_turn_grace_secs = 30
 
 [activity]
 # Program names (comma-separated or JSON array) that Activity and the inbox's Working group leave out of background work, e.g. helper processes an agent starts. The default lists standalone language-server binaries (rust-analyzer, gopls, clangd, lua-language-server); matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces it, so keep any default name you still want hidden (text)
@@ -388,7 +394,7 @@ version = 1
 #   split_right -> pane.split
 #   split_down -> pane.split
 #   close_pane -> pane.close
-#   zoom_pane -> pane.zoom
+#   zoom_pane -> pane.zoom_toggle
 #   balance_panes -> pane.balance
 #   next_pane -> pane.cycle
 #   focus_left -> pane.focus_directional

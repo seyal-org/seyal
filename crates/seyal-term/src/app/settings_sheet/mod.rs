@@ -5,6 +5,8 @@
 mod draw;
 mod draw_extra;
 mod homes;
+mod key_lookup;
+mod rebind;
 pub(in crate::app) use homes::SettingsReturn;
 mod input;
 mod measure;
@@ -94,6 +96,8 @@ pub(in crate::app) enum Target {
     Back,
     Forward,
     BindingFilter,
+    InspectKey,
+    SystemKey(usize),
     OptionFilter,
     /// A chip of a row that runs a typed action (`Pick`), by position.
     Chosen(Pick, usize),
@@ -128,6 +132,8 @@ impl Target {
                 | Self::Config(_)
                 | Self::Link(_)
                 | Self::BindingFilter
+                | Self::InspectKey
+                | Self::SystemKey(_)
                 | Self::Chosen(..)
                 | Self::AgentStatus
                 | Self::AgentChip(_)
@@ -249,6 +255,7 @@ pub(super) struct SettingsSheet {
     pub(super) cursor: usize,
     pub(super) integrations: Vec<Integration>,
     pub(super) bindings: Vec<Binding>,
+    lookup: key_lookup::Lookup,
     /// Key bindings a file asked for that were not applied, one line each.
     pub(super) key_problems: Vec<String>,
     pub(super) binding_filter: String,
@@ -301,6 +308,7 @@ impl SettingsSheet {
             cursor: 0,
             integrations: Vec::new(),
             bindings: Vec::new(),
+            lookup: key_lookup::Lookup::default(),
             key_problems: Vec::new(),
             binding_filter: String::new(),
             recording: None,
@@ -590,6 +598,7 @@ impl App {
         self.settings_sheet = Some(sheet);
         // Keep the current list on a busy read rather than show an empty keybindings page (#420).
         if let Some(bindings) = self.read_bindings() {
+            self.user_bindings = bindings.clone();
             self.key_bindings = bindings;
         }
         self.settings_page_data();
@@ -694,7 +703,7 @@ impl App {
         else {
             return;
         };
-        let bindings = bindings_from(&self.key_bindings, &raw.titles);
+        let bindings = bindings_from(&self.displayed_bindings(), &raw.titles);
         let preset = homes::current_preset(&self.key_bindings);
         let scheme = homes::current_scheme(&self.last_layout, &self.tab);
         if let Some(sheet) = &mut self.settings_sheet {
@@ -1355,9 +1364,10 @@ fn bindings_from(
         .filter(|b| b["chord"].as_str().is_some_and(|c| !c.contains(' ')))
         .filter_map(|b| {
             let action = b["action"].as_str()?.to_owned();
-            let title = titles
-                .get(&action)
-                .cloned()
+            let title = b["title"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| titles.get(&action).cloned())
                 .unwrap_or_else(|| action_title(&action));
             Some(Binding {
                 chord: b["chord"].as_str()?.to_owned(),

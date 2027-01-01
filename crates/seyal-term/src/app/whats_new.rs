@@ -1,0 +1,192 @@
+//! The keyboard update appears once in the window's ordinary notices after an idle pause.
+
+#[cfg(test)]
+use super::super::Runtime;
+use super::super::{App, Overlay, keyboard, keys, kit, palette_rows};
+use super::Level;
+use keys::Command;
+use std::time::{Duration, Instant};
+
+const QUIET: Duration = Duration::from_millis(750);
+pub(in crate::app) const NOTICE_ID: &str = "keyboard-update";
+const TITLE: &str = "What’s New · Shortcuts";
+
+pub(in crate::app) fn claim_args() -> serde_json::Value {
+    serde_json::json!({"notice": NOTICE_ID})
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    pending: Option<Instant>,
+    hidden: bool,
+}
+
+fn quiet_until(start: Instant, typed: Option<Instant>) -> Instant {
+    typed.map_or(start, |at| start.max(at + QUIET))
+}
+
+impl App {
+    pub(in crate::app) fn begin_whats_new(&mut self) {
+        self.notices.whats_new.pending = Some(Instant::now() + QUIET);
+    }
+
+    pub(in crate::app) fn whats_new_visible(&self, now: Instant) -> bool {
+        self.overlay == Overlay::None
+            && !self.cx_open()
+            && !self.window_mode
+            && self.preedit.is_empty()
+            && self
+                .last_typed_at
+                .is_none_or(|typed| now.saturating_duration_since(typed) >= QUIET)
+    }
+
+    pub(in crate::app) fn whats_new_tick(&mut self, now: Instant) -> Option<Instant> {
+        let active = self.notices.recent().find(|n| n.level == Level::Release);
+        if let Some(notice) = active
+            && (!self.preedit.is_empty()
+                || self.last_typed_at.is_some_and(|typed| typed >= notice.at))
+        {
+            self.notices.dismiss_popup(notice.id);
+            self.force_dirty = true;
+        } else {
+            let hidden = !self.whats_new_visible(now);
+            if active.is_some() && self.notices.whats_new.hidden != hidden {
+                self.force_dirty = true;
+            }
+            self.notices.whats_new.hidden = hidden;
+        }
+        let start = self.notices.whats_new.pending?;
+        if self.overlay != Overlay::None
+            || self.cx_open()
+            || self.window_mode
+            || !self.window_focused
+            || !self.preedit.is_empty()
+        {
+            return None;
+        }
+        let next = quiet_until(start, self.last_typed_at);
+        if next > now {
+            return Some(next);
+        }
+        if !self.reread.bindings_loaded || self.bindings_pending() {
+            return None;
+        }
+        self.notices.whats_new.pending = None;
+        match self.rt.call("notice.claim", claim_args()) {
+            Ok(reply) if reply["first"] == true => self.show_shortcut_update(now),
+            Err(error) if crate::app::reread::unanswered(&error.code) => {
+                let retry = now + QUIET;
+                self.notices.whats_new.pending = Some(retry);
+                return Some(retry);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    pub(in crate::app) fn show_shortcut_update(&mut self, now: Instant) {
+        let body = release_rows(self, kit::MAC);
+        self.notices
+            .push_titled(Level::Release, Some(TITLE), &body, None, now);
+        self.force_dirty = true;
+    }
+}
+
+fn release_rows(app: &App, mac: bool) -> String {
+    let changes = [
+        (Command::Undo, "Undo"),
+        (Command::Redo, "Redo"),
+        (Command::ZoomPane, "Expand pane"),
+        (Command::FocusPane("up"), "Pane above"),
+        (Command::FocusPane("down"), "Pane below"),
+        (Command::PreviousPrompt, "Previous prompt"),
+        (Command::NextPrompt, "Next prompt"),
+        (Command::JumpToAttention, "Go to what needs you"),
+        (Command::ToggleBroadcast, "Type in all panes"),
+        (Command::ReopenClosed, "Reopen last closed"),
+    ];
+    let mut rows: Vec<_> = changes
+        .iter()
+        .map(|(command, name)| {
+            let default = keys::chord_of_command(mac, *command)
+                .map(|(mods, key)| palette_rows::chord_string(mods, key));
+            let effective = app.effective_command_key(*command, mac);
+            let kept = effective != default;
+            let label = effective
+                .as_ref()
+                .or(default.as_ref())
+                .map(|chord| kit::format_chord(chord, mac))
+                .unwrap_or_else(|| "No default shortcut".into());
+            if kept && effective.is_none() {
+                format!("{name} {label} (your binding kept)")
+            } else if kept {
+                format!("{name} {label} (your shortcut kept)")
+            } else {
+                format!("{name} {label}")
+            }
+        })
+        .collect();
+    let row_actions = super::super::row_actions::actions_key(&app.palette_actions_key, mac);
+    rows.push(format!(
+        "Sidebar row actions {}",
+        kit::format_chord(&row_actions, mac)
+    ));
+    if let Some(old) = keys::released_reopen_key(mac) {
+        let chord = palette_rows::chord_string(old.0, old.1);
+        let label = kit::format_chord(&chord, mac);
+        let note = if matches!(
+            keyboard::key_sequence_step(&app.user_bindings, &chord),
+            keyboard::KeySequenceStep::None
+        ) {
+            "available"
+        } else {
+            "your binding kept"
+        };
+        rows.push(format!("{label} {note}"));
+    }
+    rows.join(" · ")
+}
+
+#[cfg(test)]
+#[test]
+fn p08b_whats_new_preserves_custom_keys_and_waits_for_idle() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.user_bindings =
+        vec![serde_json::json!({"default":false,"action":"pane.zoom_toggle","chord":"cmd+z"})];
+    let text = release_rows(&app, true);
+    assert!(text.contains("Undo ⌘Z (your binding kept)"), "{text}");
+    assert!(
+        text.contains("Expand pane ⌘Z (your shortcut kept)"),
+        "{text}"
+    );
+    assert!(text.contains("⌘P available"), "{text}");
+    let start = Instant::now();
+    assert_eq!(quiet_until(start, Some(start)), start + QUIET);
+
+    let dir = crate::test_support::unique_dir("whats-new");
+    let state = dir.join("terminal-runtime.json");
+    let mut app = App::with_runtime(None, Runtime::with_state(Some(state.clone())));
+    app.window_focused = true;
+    app.notices.whats_new.pending = Some(start);
+    app.last_typed_at = Some(start);
+    assert_eq!(app.whats_new_tick(start), Some(start + QUIET));
+    assert!(app.notices.recent().next().is_none());
+    app.preedit = "日".into();
+    assert_eq!(app.whats_new_tick(start + QUIET), None);
+    assert!(app.notices.recent().next().is_none());
+    app.preedit.clear();
+    assert_eq!(app.whats_new_tick(start + QUIET), None);
+
+    let notice = app.notices.recent().next().unwrap();
+    assert_eq!(notice.title.as_deref(), Some(TITLE));
+    app.last_typed_at = Some(start + QUIET);
+    app.whats_new_tick(start + QUIET);
+    app.whats_new_tick(start + QUIET * 2);
+    assert!(app.notices.recent().next().is_none());
+    drop(app);
+    let mut app = App::with_runtime(None, Runtime::with_state(Some(state)));
+    app.window_focused = true;
+    app.notices.whats_new.pending = Some(start);
+    assert_eq!(app.whats_new_tick(start + QUIET), None);
+    assert!(app.notices.recent().next().is_none());
+}

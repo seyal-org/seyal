@@ -438,6 +438,8 @@ impl App {
             Target::Names => sheet.show_names = !sheet.show_names,
             Target::ResetAll => self.open_reset_preview(),
             Target::Config(action) => self.settings_config_action(action),
+            Target::InspectKey => sheet.lookup.capturing = true,
+            Target::SystemKey(index) => sheet.lookup.show_system(index),
             Target::BindingFilter | Target::OptionFilter => {}
             Target::CopyToml(key) => {
                 let Some(toml) = sheet.model.row_toml(&key) else {
@@ -1212,6 +1214,12 @@ impl App {
                     }
             })
             .map(|(_, b)| b.title.clone());
+        if let (Recording::Binding(_), Some(title)) = (&recording, &clash) {
+            sheet.record_note = Some(format!("Already used by {title}."));
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
         let confirmed = sheet.record_note.as_deref()
             == Some(&format!(
                 "Already used by {}. Press the same keys again to take it.",
@@ -1237,64 +1245,6 @@ impl App {
         }
         self.force_dirty = true;
         self.sync();
-    }
-
-    /// Moves a binding to another chord: bind the new one (taking it from whatever held it),
-    /// then free the old one.
-    pub(super) fn settings_rebind(&mut self, index: usize, chord: &str) {
-        let Some(b) = self
-            .settings_sheet
-            .as_ref()
-            .and_then(|s| s.bindings.get(index).cloned())
-        else {
-            return;
-        };
-        // The same chord again changes nothing; binding then unbinding it would delete it.
-        if b.chord == chord {
-            if let Some(sheet) = self.settings_sheet.as_mut() {
-                sheet.notice = Some(format!(
-                    "{} is already {}.",
-                    b.title,
-                    rows::pretty_chord(chord)
-                ));
-            }
-            return;
-        }
-        let params = self
-            .key_bindings
-            .iter()
-            .find(|k| k["chord"] == b.chord.as_str() && k["action"] == b.action.as_str())
-            .map_or(Value::Null, |k| k["params"].clone());
-        let repeat = self
-            .key_bindings
-            .iter()
-            .find(|k| k["chord"] == b.chord.as_str() && k["action"] == b.action.as_str())
-            .is_some_and(|k| k["repeat"] == true);
-        let mut args = json!({"chord": chord, "action": b.action, "context": b.context, "replace": true, "repeat": repeat});
-        if !params.is_null() {
-            args["params"] = params;
-        }
-        let result = self.rt.call("keys.bind", args).and_then(|_| {
-            self.rt.call(
-                "keys.unbind",
-                json!({"chord": b.chord, "context": b.context}),
-            )
-        });
-        // A busy or failed re-read is not "no bindings": keep the current set rather than clear
-        // every custom shortcut while a slow action holds the connection (#420).
-        if let Some(bindings) = self.read_bindings() {
-            self.key_bindings = bindings;
-            self.user_bindings = self.key_bindings.clone();
-            self.warm_param_cache();
-        }
-        self.settings_page_data();
-        if let Some(sheet) = self.settings_sheet.as_mut() {
-            sheet.notice = Some(match result {
-                Ok(_) => format!("{} is now {}.", b.title, rows::pretty_chord(chord)),
-                Err(e) => format!("Could not change {}: {}", b.title, e.message),
-            });
-            sheet.undo = None;
-        }
     }
 
     /// A press on a slider: takes the value under the pointer and starts a drag.

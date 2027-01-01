@@ -130,7 +130,7 @@ impl Runtime {
         // census: remote.open_typed
         let mut argv = vec![super::ssh::program()];
         argv.extend(words.iter().cloned());
-        let result = self.spawn_placed_session(
+        let attempt = self.attempt_placed_session(
             &session,
             &argv,
             placement,
@@ -142,11 +142,20 @@ impl Runtime {
                 ..Default::default()
             },
         )?;
+        let (result, placement_check) = match attempt {
+            crate::runtime::PlacementAttempt::Placed(result, check) => (result, check),
+            crate::runtime::PlacementAttempt::Refused(result) => {
+                return Ok(json!({"placement": result}));
+            }
+        };
         if let Some(id) = &a.typed_id {
             self.typed_opened(id);
         }
-        let reply = json!({"session": session, "pane": result.pane, "tab": result.tab,
+        let mut reply = json!({"session": session, "pane": result.pane, "tab": result.tab,
             "display": display, "placement": a.placement});
+        if let Some(check) = placement_check {
+            reply["placement_check"] = json!(check);
+        }
         let mut event = reply.clone();
         event["host_id"] = Value::Null;
         self.emit("remote.session_opened", event);

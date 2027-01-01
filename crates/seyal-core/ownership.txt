@@ -49,6 +49,7 @@ screen_sync.rs terminal
 pty_input.rs terminal
 # workspace: layout, panes, sessions table, settings, themes, keys
 workspace workspace
+workspace/keys/move_binding.rs workspace
 settings workspace
 layout workspace
 layout_api.rs workspace
@@ -63,6 +64,14 @@ kube workspace
 panel_api.rs workspace
 panel_api workspace
 keyactions.rs workspace
+keyactions/broadcast.rs workspace
+# Term file owners (Core's architecture checks apply to the entries without comments).
+# crates/seyal-term/src/app/compose_reveal.rs desktop composition
+# crates/seyal-term/src/app/window_report.rs desktop event loop
+# crates/seyal-term/src/app/whats_new.rs desktop notices
+# crates/seyal-term/src/app/settings_sheet/page_items.rs desktop settings
+# crates/seyal-term/src/app/settings_sheet/key_lookup.rs desktop settings
+# crates/seyal-term/src/app/settings_sheet/rebind.rs desktop settings
 running.rs workspace
 settings.rs workspace
 settings_meta.rs workspace
@@ -76,15 +85,22 @@ themes/save_new.rs workspace
 userconfig.rs workspace
 userconfig_edit.rs workspace
 runtime/layout_call workspace
+runtime/layout_call/legacy_move.rs workspace
+runtime/layout_call/reopen_pane.rs workspace
 runtime/closed_items.rs workspace
 runtime/closed_restore.rs workspace
 runtime/closed_store.rs workspace
 runtime/closed_tabs.rs workspace
 runtime/edit_history workspace
+runtime/edit_history/movement.rs workspace
+runtime/edit_history/tests/joined_move_tests.rs workspace
 runtime/closed_tabs_tests.rs workspace
+runtime/closed_tabs_tests/joined_reopen_tests.rs workspace
+runtime/state/legacy_move_tests.rs kernel
 runtime/sessions.rs workspace
+runtime/sessions/placement.rs workspace
 runtime/reopen_pane.rs workspace
-runtime/sessions_tests.rs workspace
+runtime/sessions/tests.rs workspace
 runtime/hints.rs workspace
 # agents: agent lifecycle, activity, orchestration, dispatch
 agent_wait.rs kernel

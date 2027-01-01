@@ -19,6 +19,7 @@ pub(super) const HINT_KEYS: &[&str] = &[
     "ui.shortcut_hints_delay_ms",
     "ui.tab_hover_delay_ms",
 ];
+const ARRANGE_DELAY: Duration = Duration::from_millis(500);
 const DEFAULT_HINT_DELAY_MS: u64 = 450;
 pub(super) const DEFAULT_CARD_DELAY_MS: u64 = 600;
 
@@ -112,6 +113,7 @@ pub(super) enum Tip {
 pub(super) struct Hints {
     /// The command key is held alone.
     pub hold: Dwell<()>,
+    arrange: Dwell<()>,
     pub tip: Dwell<Tip>,
     /// The tab (by id) the pointer rests on.
     pub card: Dwell<String>,
@@ -125,6 +127,7 @@ impl Default for Hints {
     fn default() -> Self {
         Self {
             hold: Dwell::default(),
+            arrange: Dwell::default(),
             tip: Dwell::default(),
             card: Dwell::default(),
             enabled: true,
@@ -198,28 +201,129 @@ impl App {
         }
     }
 
-    /// The shortcut for a default-key command as it is written for display: the chord the person
-    /// bound to the same action when there is one, else the default chord of the key table.
     pub(super) fn command_chord(&self, command: Command) -> Option<String> {
-        let mac = kit::MAC;
-        if let Some((action, fixed)) = keys::command_equivalent(command)
-            && let Some(chord) = self
-                .user_bindings
-                .iter()
-                .filter(|binding| binding["source"] != "default" && binding["action"] == action)
-                .find(|binding| {
-                    fixed.is_none_or(|(key, value)| binding["params"][key] == value)
-                        && !binding["chord"].as_str().unwrap_or("").contains(' ')
-                })
-                .and_then(|binding| binding["chord"].as_str())
-        {
-            return Some(kit::format_chord(chord, mac));
+        self.effective_command_key(command, kit::MAC)
+            .map(|chord| kit::format_chord(&chord, kit::MAC))
+    }
+
+    pub(super) fn header_control_chord(&self, pane: &str, command: Command) -> Option<String> {
+        (pane == self.focused)
+            .then(|| self.command_chord(command))
+            .flatten()
+    }
+
+    /// Resolve only bindings that can actually run from the ordinary window context.
+    pub(super) fn effective_command_key(&self, command: Command, mac: bool) -> Option<String> {
+        self.effective_window_key(mac, keys::chord_of_command(mac, command), |binding| {
+            keys::command_equivalent(command)
+                .is_some_and(|(action, fixed)| self.binding_matches_control(binding, action, fixed))
+        })
+    }
+
+    pub(super) fn binding_matches_control(
+        &self,
+        binding: &Value,
+        action: &str,
+        fixed: Option<(&str, &str)>,
+    ) -> bool {
+        let params = &binding["params"];
+        if binding["action"] != action || fixed.is_some_and(|(key, value)| params[key] != value) {
+            return false;
         }
-        let (mods, key) = keys::chord_of_command(mac, command)?;
-        Some(kit::format_chord(
-            &palette_rows::chord_string(mods, key),
-            mac,
-        ))
+        if params.is_null() {
+            return true;
+        }
+        let scope = self.palette_scope();
+        params.as_object().is_some_and(|params| {
+            params.iter().all(|(key, value)| match key.as_str() {
+                "pane" | "tab" | "workspace" | "session" => scope.get(key) == Some(value),
+                "confirm" => action == "pane.close" && value == false,
+                _ => fixed.is_some_and(|(name, expected)| key == name && value == expected),
+            })
+        })
+    }
+
+    pub(super) fn effective_window_key(
+        &self,
+        mac: bool,
+        default: Option<(keys::Mods, keys::Key)>,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Option<String> {
+        use keyboard::{KeySequenceStep, key_sequence_step};
+        let step = |chord: &str| key_sequence_step(&self.user_bindings, chord);
+        let custom = self
+            .user_bindings
+            .iter()
+            .filter(|binding| binding["default"] == false && matches(binding))
+            .filter_map(|binding| binding["chord"].as_str())
+            .filter(|chord| {
+                if palette_rows::unavailable_binding(mac, chord) {
+                    return false;
+                }
+                if let KeySequenceStep::Exact(binding) = step(chord) {
+                    matches(&binding)
+                        && chord.match_indices(' ').all(|(end, _)| {
+                            matches!(step(&chord[..end]), KeySequenceStep::Prefix(_))
+                        })
+                } else {
+                    false
+                }
+            });
+        palette_rows::effective_key(
+            custom,
+            default,
+            &|chord| {
+                keyboard::window_chord_disabled(&self.user_bindings, chord)
+                    || !matches!(step(chord), KeySequenceStep::None)
+            },
+            None,
+        )
+    }
+
+    /// The window's list replaces the legacy symbolic Core defaults that it implements on its own.
+    /// Keep Core's raw list for dispatch, config operations and other clients.
+    pub(super) fn displayed_bindings(&self) -> Vec<Value> {
+        let mac = kit::MAC;
+        let commands = keys::default_commands(mac);
+        let mut displayed: Vec<Value> = self
+            .user_bindings
+            .iter()
+            .filter(|binding| binding["disabled"] != true)
+            .filter(|binding| {
+                let action = binding["action"].as_str().unwrap_or("");
+                binding["default"] != true
+                    || (action != "pane.zoom"
+                        && !commands.iter().any(|(command, _, _)| {
+                            keys::command_equivalent(*command).is_some_and(|(id, _)| id == action)
+                        }))
+            })
+            .cloned()
+            .collect();
+        let mut shown = Vec::new();
+        for &(command, _, _) in commands {
+            if shown.contains(&command) {
+                continue;
+            }
+            shown.push(command);
+            let Some((id, fixed)) = keys::command_equivalent(command) else {
+                continue;
+            };
+            let Some(chord) = self.effective_command_key(command, mac) else {
+                continue;
+            };
+            if matches!(
+                keyboard::key_sequence_step(&self.user_bindings, &chord),
+                keyboard::KeySequenceStep::Exact(_)
+            ) {
+                continue;
+            }
+            let params = fixed.map_or(Value::Null, |(key, value)| json!({key:value}));
+            displayed.push(json!({
+                "action":id, "chord":chord, "default":true, "source":"default", "params":params,
+                "context":"global", "title":keys::command_title(command), "window_default":true,
+            }));
+        }
+        displayed
     }
 
     /// The command key went down or up (or another modifier changed).
@@ -312,12 +416,100 @@ impl App {
         }
     }
 
+    pub(super) fn arrange_panes(&mut self) {
+        match self.rt.call("keys.mode", json!({"mode":"pane"})) {
+            Ok(answer) if answer["mode"] == "pane" => {
+                self.set_overlay(Overlay::None);
+                self.window_mode = true;
+                self.arrange_input(Instant::now());
+                self.force_dirty = true;
+                self.sync();
+            }
+            Ok(_) => {}
+            Err(error) => self.fail("keys.mode", &error.code, &error.message),
+        }
+    }
+
+    /// Reset the idle dwell on input, and clear it when management mode no longer owns keys.
+    pub(super) fn arrange_input(&mut self, now: Instant) {
+        self.force_dirty |= self.hints.arrange.set(None, now);
+        if self.arrange_has_keys() {
+            self.hints.arrange.set(Some(()), now);
+        }
+    }
+
+    fn arrange_has_keys(&self) -> bool {
+        self.window_mode
+            && !self.cx_open()
+            && (self.overlay == Overlay::None
+                || self.popover_transition.is_some_and(|(_, opening)| !opening))
+    }
+
+    pub(super) fn arrange_hint(&self) -> bool {
+        self.window_mode
+            && self.overlay == Overlay::None
+            && !self.cx_open()
+            && self.hints.arrange.shown().is_some()
+    }
+
+    pub(super) fn draw_arrange_hint(&self, scene: &mut UiScene, rect: Rect, colors: ChromeColors) {
+        let [x, y, w, h] = rect;
+        let width = (w - 16.0).clamp(0.0, 300.0);
+        if width <= 20.0 {
+            return;
+        }
+        let groups = keys::window::ARRANGE_GROUPS;
+        let row = 24.0;
+        let height = row * groups.len() as f32 + 12.0;
+        if h < height + 8.0 {
+            return;
+        }
+        let left = x + (w - width) * 0.5;
+        let top = y + h - height - 8.0;
+        kit::popover_surface(
+            scene,
+            [left, top, width, height],
+            kit::Radius::HoverCard,
+            colors,
+        );
+        for (i, (label, keys)) in groups.iter().enumerate() {
+            let text = keys
+                .iter()
+                .map(|(key, _)| *key)
+                .collect::<Vec<_>>()
+                .join("  ");
+            let y = top + 6.0 + i as f32 * row;
+            chrome::label(
+                scene,
+                [left + 10.0, y, (width - 105.0).max(0.0), row],
+                label,
+                12.0,
+                colors.text,
+                false,
+            );
+            chrome::label(
+                scene,
+                [left + (width - 90.0).max(10.0), y, width.min(80.0), row],
+                &text,
+                12.0,
+                colors.muted,
+                false,
+            );
+        }
+    }
+
     /// Shows what is due and answers when the next one is.
     pub(super) fn hints_tick(&mut self, now: Instant) -> Option<Instant> {
         let (hold, card) = (self.hints.hold_delay, self.hints.card_delay);
         let mut shown = self.hints.hold.tick(hold, now);
         shown |= self.hints.tip.tick(TOOLTIP_DELAY, now);
         shown |= self.hints.card.tick(card, now);
+        if self.arrange_has_keys() {
+            self.hints.arrange.set(Some(()), now);
+            shown |= self.hints.arrange.tick(ARRANGE_DELAY, now);
+        } else {
+            shown |= self.hints.arrange.set(None, now);
+        }
         if shown {
             self.force_dirty = true;
         }
@@ -325,6 +517,7 @@ impl App {
             self.hints.hold.deadline(hold),
             self.hints.tip.deadline(TOOLTIP_DELAY),
             self.hints.card.deadline(card),
+            self.hints.arrange.deadline(ARRANGE_DELAY),
         ]
         .into_iter()
         .flatten()
@@ -815,13 +1008,47 @@ mod tests {
                 "Ctrl+Shift+2"
             })
         );
-        app.user_bindings = vec![
-            json!({"chord":"cmd+shift+y","action":"tab.create","params":null,"source":"user"}),
-        ];
+        let chord = "ctrl+alt+y";
+        app.rt
+            .call("keys.bind", json!({"chord":chord,"action":"tab.create"}))
+            .unwrap();
+        app.reload_user_bindings();
         assert_eq!(
             app.command_chord(Command::NewTab).as_deref(),
-            Some(kit::format_chord("cmd+shift+y", kit::MAC).as_str())
+            Some(kit::format_chord(chord, kit::MAC).as_str())
         );
+    }
+
+    #[test]
+    fn a_shortcut_hint_requires_every_step_to_reach_the_binding() {
+        let mut app = App::with_runtime(None, crate::app::Runtime::new());
+        for (mac, chord, shown) in [
+            (true, "ctrl+b cmd+v", false),
+            (true, "ctrl+b cmd+shift+p x", false),
+            (true, "ctrl+b ctrl+cmd+f", false),
+            (true, "ctrl+b ctrl+escape", false),
+            (true, "ctrl+b f12", false),
+            (true, "ctrl+b insert", false),
+            (true, "ctrl+b delete", true),
+            (true, "ctrl+b cmd+w", true),
+            (false, "ctrl+b ctrl+shift+v", false),
+            (false, "ctrl+b ctrl+shift+w", true),
+        ] {
+            app.user_bindings = vec![json!({
+                "default":false, "chord":chord, "action":"pane.close",
+            })];
+            let expected = if shown {
+                chord.to_owned()
+            } else {
+                let (mods, key) = keys::chord_of_command(mac, Command::ClosePane).unwrap();
+                palette_rows::chord_string(mods, key)
+            };
+            assert_eq!(
+                app.effective_command_key(Command::ClosePane, mac),
+                Some(expected),
+                "{chord}"
+            );
+        }
     }
 
     #[test]
@@ -955,4 +1182,78 @@ mod tests {
         app.hints_modifiers_changed();
         assert_eq!(app.hints_tick(Instant::now()), None);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn p08c_close_hint_requires_the_same_target_and_confirmation() {
+    let mut app = App::with_runtime(None, crate::app::Runtime::new());
+    app.focused = "focused".into();
+    assert_eq!(app.header_control_chord("other", Command::ClosePane), None);
+    for (params, expected) in [
+        (json!({"pane":"other"}), Some("cmd+w")),
+        (json!({"confirm":true}), Some("cmd+w")),
+        (json!({"pane":"focused","confirm":false}), Some("cmd+u")),
+        (json!({}), Some("cmd+u")),
+    ] {
+        app.user_bindings = vec![json!({
+            "default":false, "action":"pane.close", "chord":"cmd+u", "params":params
+        })];
+        assert_eq!(
+            app.effective_command_key(Command::ClosePane, true)
+                .as_deref(),
+            expected
+        );
+    }
+    app.user_bindings = vec![json!({
+        "default":false,"chord":"cmd+v","action":"pane.zoom_toggle"
+    })];
+    assert_ne!(
+        app.effective_command_key(Command::ZoomPane, true)
+            .as_deref(),
+        Some("cmd+v")
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn p08c_arrange_starts_during_the_palette_closing_fade() {
+    let mut app = App::with_runtime(None, crate::app::Runtime::new());
+    app.overlay = Overlay::Palette;
+    let start = Instant::now();
+    app.popover_transition = Some((start, false));
+    app.window_mode = true;
+    app.arrange_input(start);
+    assert_eq!(app.hints_tick(start), Some(start + ARRANGE_DELAY));
+    app.overlay = Overlay::None;
+    app.popover_transition = None;
+    assert_eq!(app.hints_tick(start + ARRANGE_DELAY), None);
+    assert!(app.arrange_hint());
+}
+
+#[cfg(test)]
+#[test]
+fn p08b_arrange_uses_one_idle_deadline() {
+    let mut app = App::with_runtime(None, crate::app::Runtime::new());
+    let start = Instant::now();
+    app.window_mode = true;
+    app.arrange_input(start);
+    let fast = start + Duration::from_millis(499);
+    assert_eq!(app.hints_tick(fast), Some(start + ARRANGE_DELAY));
+    assert!(!app.arrange_hint());
+    app.arrange_input(fast);
+    assert_eq!(
+        app.hints_tick(start + ARRANGE_DELAY),
+        Some(fast + ARRANGE_DELAY)
+    );
+    assert!(!app.arrange_hint());
+    app.force_dirty = false;
+    assert_eq!(app.hints_tick(fast + ARRANGE_DELAY), None);
+    assert!(app.arrange_hint() && app.force_dirty);
+    app.force_dirty = false;
+    assert_eq!(app.hints_tick(fast + ARRANGE_DELAY * 2), None);
+    assert!(!app.force_dirty);
+    app.window_mode = false;
+    app.arrange_input(fast + ARRANGE_DELAY * 2);
+    assert!(!app.arrange_hint() && app.force_dirty);
 }

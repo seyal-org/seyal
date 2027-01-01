@@ -435,6 +435,7 @@ pub(super) enum Item {
     /// Names of the agent programs found on this machine, and whether the list is still loading.
     Detected(Vec<String>, bool),
     /// The filter field above the bindings.
+    KeyLookup,
     BindingFilter,
     Binding(Binding),
     /// A live drawing of the terminal text and cursor settings.
@@ -683,6 +684,8 @@ impl Model {
         }
         let mut items: Vec<Item> = Vec::new();
         if section == "shortcuts" {
+            items.push(Item::Card(String::new()));
+            items.push(Item::KeyLookup);
             self.shortcut_style_items(data, &mut items);
         }
         for (title, rows) in cards {
@@ -1092,4 +1095,12 @@ fn parse_setting(row: &Value) -> Option<Setting> {
     };
     setting.normalize();
     Some(setting)
+}
+
+#[cfg(test)]
+#[test]
+fn p08b_shortcuts_has_a_key_lookup_control() {
+    let items =
+        Model::parse(&serde_json::json!([])).section_items("shortcuts", &PageData::default());
+    assert!(items.contains(&Item::KeyLookup));
 }

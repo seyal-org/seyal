@@ -213,7 +213,7 @@
     "snapshot": "docs/screens/22-zoom-restored-doubleclick.png"
   },
   {
-    "key": "Cmd+Z"
+    "key": "Cmd+Shift+Enter"
   },
   {
     "assert_views": 1
@@ -222,7 +222,7 @@
     "snapshot": "docs/screens/23-zoom-key.png"
   },
   {
-    "key": "Cmd+Z"
+    "key": "Cmd+Shift+Enter"
   },
   {
     "wait_ms": 200
@@ -265,7 +265,7 @@
     "snapshot": "docs/screens/32-pane-zoom-button.png"
   },
   {
-    "key": "Cmd+Z"
+    "key": "Cmd+Shift+Enter"
   },
   {
     "wait_ms": 600
