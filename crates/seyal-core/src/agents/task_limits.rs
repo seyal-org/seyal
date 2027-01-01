@@ -149,7 +149,7 @@ fn live_folder(rt: &Runtime, name: &str, session: &str) -> Option<Folder> {
     Some((folder, identity))
 }
 
-fn folders_overlap(
+pub(super) fn folders_overlap(
     a: Option<&str>,
     aid: Option<(u64, u64)>,
     b: Option<&str>,

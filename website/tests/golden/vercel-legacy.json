@@ -275,6 +275,11 @@
       "permanent": true
     },
     {
+      "source": "/seyal/terminal/kubernetes/",
+      "destination": "/seyal/docs/terminal/kubernetes/",
+      "permanent": true
+    },
+    {
       "source": "/seyal/terminal/layout/",
       "destination": "/seyal/docs/terminal/layout/",
       "permanent": true

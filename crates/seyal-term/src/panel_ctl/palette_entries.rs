@@ -31,6 +31,9 @@ impl App {
                 json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
             ));
         }
+        if self.first_steps_shown() {
+            out.push(crate::app::first_steps::palette_row());
+        }
         out.push(palette_rows::local_row(
             super::super::move_flow::TAB_ROW,
             "Put this tab beside a pane, into another tab or into its own workspace.",

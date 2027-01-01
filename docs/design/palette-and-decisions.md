@@ -285,6 +285,8 @@ appearance presets are generated from the current window.
 | Read a Reply | Agent-only | Hidden | — | `agent.reply` |
 | Read a Run Reply | Agent-only | Hidden | — | `run.reply` |
 | Cancel a Task | Agent-only | Hidden | — | `agent.task_cancel` |
+| Start a Waiting Task Now | Agent-only | Hidden | — | `agent.task_start_now` |
+| Try a Failed Task Again | Agent-only | Hidden | — | `agent.task_retry` |
 | List Handovers | Agent-only | Hidden | — | `agent.handovers` |
 | Show Delegation | Agent-only | Hidden | — | `agent.delegation` |
 | List Child Agents | Agent-only | Hidden | — | `agent.children` |

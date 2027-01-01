@@ -34,6 +34,7 @@
 /seyal/terminal/browser/ /seyal/docs/terminal/browser/ 301
 /seyal/terminal/connecting-machines/ /seyal/docs/terminal/connecting-machines/ 301
 /seyal/terminal/git-review/ /seyal/docs/terminal/git-review/ 301
+/seyal/terminal/kubernetes/ /seyal/docs/terminal/kubernetes/ 301
 /seyal/terminal/layout/ /seyal/docs/terminal/layout/ 301
 /seyal/terminal/menu-bar/ /seyal/docs/terminal/menu-bar/ 301
 /seyal/terminal/notifications/ /seyal/docs/terminal/notifications/ 301

@@ -134,6 +134,9 @@ impl App {
         if self.overlay == Overlay::Bell {
             panel_nodes.push(self.accessible_inbox());
         }
+        if let Some(panel) = self.accessible_away() {
+            panel_nodes.push(panel);
+        }
         if let Some(panel) = self.cx_or_recovery_accessible() {
             panel_nodes.push(panel);
         }

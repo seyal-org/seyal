@@ -243,6 +243,13 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
+                        && self.overlay == Overlay::None
+                        && request.target_node.0 >= away::A11Y_AWAY
+                        && request.target_node.0 < away::A11Y_AWAY + 0x200
+                        && self.away_access_click(request.target_node.0) => {}
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
                         && self.overlay == Overlay::Bell
                         && let Some(slot) = request
                             .target_node
@@ -424,6 +431,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ServiceStopped => el.exit(),
             UserEvent::PanelChanges(ticket, repo, value) => {
                 self.apply_changes_response(ticket, repo, value);
+                self.sync();
+            }
+            UserEvent::FailedCard(run_id, key, read) => {
+                self.failed_card_read(&run_id, key, read);
                 self.sync();
             }
             UserEvent::Review(reply) => {
@@ -626,6 +637,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::MouseWheel { .. } | WindowEvent::Focused(false) => self.dismiss_hints(),
             _ => {}
+        }
+        if self.away_event(&e) {
+            return;
         }
         if self.window_mode
             && matches!(

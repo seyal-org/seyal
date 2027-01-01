@@ -190,6 +190,14 @@ pub(crate) struct TaskExt {
     pub verify_source: Option<String>,
     pub verified: Option<Value>,
     pub text: String,
+    /// The task as its giver wrote it, kept in memory only (never written to the journal), so a
+    /// failed task can be tried again. Gone after a restart.
+    pub ask: String,
+    /// What else the giver chose (limits, verify command, notes, files), kept in memory only
+    /// beside `ask` so a retry gives the same task the same way.
+    pub keep: Option<Value>,
+    /// The new task that replaced this one after a retry. `Some("")` is a retry in progress.
+    pub retried_as: Option<String>,
     pub delivery_secs: u64,
     pub source: String,
     pub cwd: Option<String>,

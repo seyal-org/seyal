@@ -71,8 +71,10 @@ mod task_model;
 mod task_ready;
 mod task_receipt;
 mod task_reply;
+mod task_retry;
 mod task_scope;
 mod task_shape;
+mod task_start_now;
 mod task_store;
 mod task_table;
 mod task_verify;
@@ -119,6 +121,8 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.task",
     "agent.await",
     "agent.task_cancel",
+    "agent.task_start_now",
+    "agent.task_retry",
     // new
     "agent.label",
     "agent.rename",

@@ -39,7 +39,7 @@ Keep the background service running to return to the same shells after closing t
 | New tab | `Cmd+T` |
 | Search terminal scrollback | `Cmd+F` |
 | Jump to a blocked agent | `Cmd+J` |
-| [Undo a pane close](/terminal/session-state/) | `Cmd+Shift+T` |
+| [Undo a pane close](/terminal/session-state/) (a closed tab too: **Not in release 1.0.0**) | `Cmd+Shift+T` |
 
 Choose **Keyboard Shortcuts…** in the palette (**Cmd+Shift+P**) to see your effective bindings. See [all keyboard shortcuts](/start/keyboard/).
 

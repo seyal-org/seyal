@@ -78,6 +78,8 @@ keyactions/broadcast.rs workspace
 # Term file owners (Core's architecture checks apply to the entries without comments).
 # crates/seyal-term/src/app/window_report.rs desktop event loop
 # crates/seyal-term/src/app/whats_new.rs desktop notices
+# crates/seyal-term/src/app/first_steps.rs desktop notices
+# crates/seyal-term/src/app/agent_reports.rs desktop agents
 # crates/seyal-term/src/app/settings_sheet/page_items.rs desktop settings
 # crates/seyal-term/src/app/settings_sheet/key_lookup.rs desktop settings
 # crates/seyal-term/src/app/settings_sheet/rebind.rs desktop settings
@@ -151,6 +153,7 @@ workflows/tests_p27.rs agents
 workflows agents
 agents/manifest/hook_profile.rs agents
 agents/task_live_text.rs agents
+agents/task_start_now.rs agents
 agents/task_store/retained_text.rs agents
 agents/start.rs agents
 agents/task/completion.rs agents

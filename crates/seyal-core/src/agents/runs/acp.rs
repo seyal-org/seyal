@@ -570,6 +570,7 @@ mod takeover_failure_tests {
             transcript: None,
             created: now,
             state_since: now,
+            state_since_ms: crate::agents::now_ms(),
             observed_work_ended: None,
             last_state: State::Idle,
             last_display_state: State::Idle,

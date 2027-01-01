@@ -111,6 +111,7 @@ impl Runtime {
         };
         if agent.last_state != state || agent.last_wait != wait {
             agent.state_since = std::time::Instant::now();
+            agent.state_since_ms = crate::agents::now_ms();
         }
         agent.last_state = state;
         agent.last_display_state = state;

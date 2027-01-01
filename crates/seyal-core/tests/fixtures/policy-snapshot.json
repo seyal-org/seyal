@@ -66,6 +66,8 @@
     "agent.start_preset": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.task": "scope=control effect=execute sens=normal idem=once cancel=deadline class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.task_cancel": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "agent.task_retry": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "agent.task_start_now": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.view_delete": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.view_list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.view_save": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",

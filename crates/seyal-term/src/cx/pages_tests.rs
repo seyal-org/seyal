@@ -1011,12 +1011,17 @@ fn a_port_taken_by_a_program_offers_the_next_free_port_and_uses_it() {
     let inside = forward_form::this_machine_inside();
     let note = format!("Port {port} on {inside} is held by node, process 4121. Stop it, or");
     assert!(all.contains(&note), "{all:?}");
-    let next = ports::next_free(port, &[port], ports::is_free).expect("a free port");
+    // The port the page offers, not one asked again: any program can take or give back a port meanwhile.
+    let next: u16 = all
+        .iter()
+        .find_map(|line| {
+            line.strip_prefix("Port ")?
+                .strip_suffix(&format!(" is free on {inside}."))?
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("no free port offered: {all:?}"));
     assert!(next > port);
-    assert!(
-        all.contains(&format!("Port {next} is free on {inside}.")),
-        "{all:?}"
-    );
     press(&mut app, &lines, &format!("Use {next}: Grafana"));
     assert_eq!(
         launched(&app)

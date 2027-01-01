@@ -649,7 +649,7 @@ impl Runtime {
         let mut view = json!({"agent": ag.name, "kind": ag.kind, "run_id": ag.run.id,
             "root_run_id": ag.run.root, "parent_run_id": ag.run.parent, "driver": "pty", "session": ag.session, "pane": ag.pane,
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
-            "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
+            "state_secs": ag.state_since.elapsed().as_secs(), "state_since_ms": ag.state_since_ms, "age_secs": ag.created.elapsed().as_secs(),
             "provider_session": ag.provider_session, "observed_provider_session": ag.observed_provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});
         if let Some(diagnostics) = self
             .x_per_of(&ag.name, &ag.session, |per| {

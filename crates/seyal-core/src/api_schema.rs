@@ -22,6 +22,7 @@ pub const ERROR_CODES: &[&str] = &[
     "layout_unavailable",
     "namespaces_forbidden",
     "write_failed",
+    "task_text_gone",
     "not_ready",
     "would_deadlock",
     "unsupported_driver",
