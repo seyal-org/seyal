@@ -26,8 +26,16 @@ Between releases the public site serves the last successful deployment. Use the 
 
 For later releases, merge the release docs into `main` before running **Release Seyal**. Check the tag and the
 Cloudflare deployment after the run. If the build or upload fails, the previous public deployment stays live.
-Fix the cause and re-run failed jobs for that release. If docs in the tagged source need editing, ship the
-fix from a new release tag.
+Fix the cause and re-run failed jobs for that release. To publish docs merged after a release, such
+as its version and checksum, run **Deploy website** from `main` with that release's tag:
+
+```sh
+gh workflow run pages.yml --ref main -f release_tag=v1.0.0
+```
+
+This publishes only the website. It does not build, change or release the app.
+It needs the same clearance, `CLOUDFLARE_PRODUCTION_READY=1` and environment as a release. Without that
+variable the job is skipped and the run still looks successful.
 
 ## Build inputs
 
