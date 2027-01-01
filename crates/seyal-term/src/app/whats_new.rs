@@ -105,6 +105,7 @@ fn release_rows(app: &App, mac: bool) -> String {
         (Command::ToggleBroadcast, "Type in all panes"),
         (Command::ReopenClosed, "Reopen last closed"),
         (Command::ChooseLayout, "Choose Layout…"),
+        (Command::RunWorkflow, "Run a workflow…"),
     ];
     let mut rows: Vec<_> = changes
         .iter()

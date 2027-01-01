@@ -20,7 +20,7 @@ The menu bar includes Seyal’s workspace, pane and notification commands alongs
 | Window | Minimize, Zoom, Bring All to Front and the list of windows |
 | Help | Getting started, configuration and keyboard shortcuts on this site |
 
-**Not in release 1.0.0.** In the **View** menu, [**Choose Layout…**](/terminal/layout/#choose-a-layout-scheme) previews an arrangement for the current tab.
+**Not in release 1.0.0.** In the **View** menu, [**Choose Layout…**](/terminal/layout/#choose-a-layout-scheme) previews an arrangement for the current tab. [**Run a Workflow…**](/terminal/workflows/#find-and-run-a-workflow) opens your saved workflows.
 
 Some items are greyed out when unavailable: there is nothing to copy without a pane, no other tab to close with one tab, nothing to mark as read when you have seen everything.
 

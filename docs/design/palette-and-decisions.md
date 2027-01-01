@@ -173,6 +173,7 @@ appearance presets are generated from the current window.
 | Arrange Panes | Keep | Default | — | `keys.mode` |
 | Move Pane or Tab | Agent-only | Hidden | — | `layout.move` |
 | Choose Layout… | Make easy | Search | — | `layout.choose` |
+| Run a Workflow… | Make easy | Search | — | `workflow.list` |
 | Layout: Main and Stack | Keep | Default | — | `layout.master_stack` |
 | Layout: Columns | Keep | Default | — | `layout.columns` |
 | Cycle Column Width | Keep | Search | — | `layout.columns.cycle` |

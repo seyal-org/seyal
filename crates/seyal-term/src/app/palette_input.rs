@@ -115,6 +115,7 @@ impl App {
         let recent = self.palette_recent.clone();
         let recording_requested = !asked.is_empty()
             && action_matches(&palette_rows::recording_toggle(), &form::fold(&asked));
+        let workflow_project = self.form_context().cwd;
         let latest = self.palette_latest.clone();
         let hook = self.palette_hook.clone();
         let tx = self.palette_tx.clone();
@@ -193,6 +194,7 @@ impl App {
                         },
                         "search": search,
                         "panes": panes,
+                        "workflows": workflows::palette_read(worker, &pane_query, workflow_project.as_deref()),
                         "favorites": favorites,
                         "favorite_rows": saved_rows,
                         "captures": captures,
@@ -405,6 +407,9 @@ impl App {
             && pane_rows[0]["objective_match"].as_str().is_some())
         .then(|| palette_rows::key_of(&pane_rows[0]).to_owned());
         rows.extend(pane_rows);
+        if offset == 0 {
+            rows.extend(workflows::palette_rows(&reply["workflows"]));
+        }
         // The row named by what was typed comes first; sections follow their best row.
         rows.sort_by_key(|row| super::palette::title_rank(row, &query));
         let (mut rows, empty_state) = palette_rows::arrange(
@@ -420,7 +425,14 @@ impl App {
             let section = row["section"].as_str().unwrap_or("");
             if !matches!(
                 section,
-                "Favorites" | "Recent" | "Popular" | "Advanced" | "Tabs" | "Panes" | "More"
+                "Favorites"
+                    | "Recent"
+                    | "Popular"
+                    | "Advanced"
+                    | "Tabs"
+                    | "Panes"
+                    | "Workflows"
+                    | "More"
             ) {
                 row["section"] = json!(palette_rows::ACTION_SECTION);
             }
@@ -683,6 +695,10 @@ impl App {
             self.set_overlay(Overlay::None);
             return;
         }
+        if row["kind"] == "workflow" {
+            self.set_overlay(Overlay::None);
+            return self.open_workflow_row(&row);
+        }
         if row["available"] == false {
             return;
         }
@@ -757,6 +773,10 @@ impl App {
                 return self.open_settings_page("shortcuts");
             }
             layout_picker::ACTION => return self.open_layout_picker(),
+            "workflow.list" => {
+                self.set_overlay(Overlay::None);
+                return self.open_workflows();
+            }
             "workspace.create" => return self.new_workspace(),
             "workspace.rename" | "tab.rename" | "pane.title" => {
                 self.rename_focused(&name, &Value::Null);

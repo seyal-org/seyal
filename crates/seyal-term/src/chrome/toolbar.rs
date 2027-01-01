@@ -41,6 +41,8 @@ pub(in crate::app) enum Tool {
     NewTab,
     /// The Search button opens the command palette.
     Jump,
+    /// The play button opens the workflows list.
+    Run,
     Tab(String),
     TabClose(String),
     /// The quiet tile of an empty rail (no hit in the bar: it only carries a tooltip).
@@ -252,6 +254,21 @@ impl Toolbar {
     }
 
     pub(crate) fn build(app: &App, width: f32, jump: bool) -> Self {
+        let with = Self::build_with(app, width, jump, true);
+        // The play button never costs a title-bar tab its place: where it would push tabs into
+        // the overflow list, the bar keeps its earlier shape and the key, menu and palette stay.
+        if with.control_rect(&Tool::Run).is_some()
+            && with.sessions_button().is_some()
+            && Self::build_with(app, width, jump, false)
+                .sessions_button()
+                .is_none()
+        {
+            return Self::build_with(app, width, jump, false);
+        }
+        with
+    }
+
+    fn build_with(app: &App, width: f32, jump: bool, run: bool) -> Self {
         if let Some(sidebar) = frame::sidebar_frame(app, app.geometry()) {
             return Self::in_sidebar(app, sidebar);
         }
@@ -294,6 +311,16 @@ impl Toolbar {
                 Tool::Attention,
             ));
             tools_left -= BUTTON_GAP;
+            // Workflows sit between Search and Bell, and never push Search out.
+            let pair = 2.0 * COMPACT_BUTTON + BUTTON_GAP;
+            if jump
+                && run
+                && tools_left - pair >= left_end + 8.0
+                && let Some(at) = place(&mut tools_left, COMPACT_BUTTON, left_end + 8.0)
+            {
+                controls.push((centered(at, COMPACT_BUTTON, COMPACT_BUTTON), Tool::Run));
+                tools_left -= BUTTON_GAP;
+            }
             if jump && let Some(at) = place(&mut tools_left, COMPACT_BUTTON, left_end + 8.0) {
                 controls.push((centered(at, COMPACT_BUTTON, COMPACT_BUTTON), Tool::Jump));
                 tools_left -= BUTTON_GAP;
@@ -459,11 +486,17 @@ impl Toolbar {
         let size = COMPACT_BUTTON;
         let right = sidebar[2] - 5.0;
         let y = (frame::SIDEBAR_STRIP_HEIGHT - size) * 0.5;
-        let mut controls = [Tool::Sidebar, Tool::Jump, Tool::Attention, Tool::Panel]
-            .into_iter()
-            .enumerate()
-            .map(|(index, tool)| ([right - (4 - index) as f32 * size, y, size, size], tool))
-            .collect::<Vec<_>>();
+        let mut controls = [
+            Tool::Sidebar,
+            Tool::Jump,
+            Tool::Run,
+            Tool::Attention,
+            Tool::Panel,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, tool)| ([right - (5 - index) as f32 * size, y, size, size], tool))
+        .collect::<Vec<_>>();
         let mut workspace = super::workspaces::button_rect(
             app,
             app.chrome_colors(),
@@ -646,6 +679,7 @@ impl Toolbar {
                     continue;
                 }
                 Tool::Jump => Icon::Search,
+                Tool::Run => Icon::Play,
                 Tool::Panel => Icon::PanelRight,
                 Tool::NewTab => Icon::Add,
                 Tool::Tab(_) | Tool::TabClose(_) | Tool::RailEmpty | Tool::HostChip => continue,

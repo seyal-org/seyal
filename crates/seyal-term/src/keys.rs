@@ -52,6 +52,8 @@ pub(crate) enum Command {
     /// Quick Connect: open it, or close it.
     ToggleConnections,
     ChooseLayout,
+    /// The workflows list: open it, or close it.
+    RunWorkflow,
     /// The Connections view: open it, or close it.
     OpenConnections,
     /// Full sidebar and compact rail, one after the other (the sidebar stays on screen).
@@ -166,6 +168,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, true, Key::Char('b')) => Some(ToggleInbox),
             (false, true, Key::Char('k')) => Some(ToggleConnections),
             (false, true, Key::Char('l')) => Some(ChooseLayout),
+            (false, true, Key::Char('r')) => Some(RunWorkflow),
             (true, true, Key::Char('k')) => Some(OpenConnections),
             (false, false, Key::Char('\\')) => Some(CompactSidebar),
             (true, false, Key::Char('\\')) => Some(ToggleSidebar),
@@ -240,6 +243,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (true, Key::PageDown) => Some(NextPrompt),
             (true, Key::Char('k')) => Some(OpenConnections),
             (true, Key::Char('l')) => Some(ChooseLayout),
+            (true, Key::Char('r')) => Some(RunWorkflow),
             (true, Key::Char('i')) => Some(ToggleBroadcast),
             (true, Key::Char('t')) => Some(ReopenClosed),
             (true, Key::Char('z')) => Some(Redo),
@@ -251,7 +255,6 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
         };
     }
     // Pending picker packages. Install each default when its typed picker is available:
-    // Run a Workflow: Shift+Cmd+R (Ctrl+Alt+Shift+R; Ctrl+Shift+R still rotates a split).
     // Move This Pane: Cmd+I (Ctrl+Shift+I) replaces the existing pane.move form.
     None
 }
@@ -266,6 +269,7 @@ pub(crate) fn waits_for_keymap(mac: bool, mods: Mods, key: Key) -> bool {
     match command(mac, mods, key) {
         Some(
             ChooseLayout
+            | RunWorkflow
             | Undo
             | Redo
             | ZoomPane
@@ -313,6 +317,7 @@ fn command_action(
         NextPrompt => ("session.prompt_jump", Some(("direction", "next"))),
         ToggleBroadcast => ("tab.broadcast", None),
         ChooseLayout => ("layout.choose", None),
+        RunWorkflow => ("workflow.list", None),
         ToggleConnections => ("connections.show", Some(("view", "quick"))),
         OpenConnections => ("connections.show", Some(("view", "manage"))),
         _ => return None,
@@ -437,6 +442,7 @@ pub(crate) fn command_title(command: Command) -> String {
         JumpToAttention => "Go to What Needs You",
         ToggleInbox => "Notifications",
         ChooseLayout => "Choose Layout…",
+        RunWorkflow => "Run a Workflow…",
         ToggleConnections => "Quick Connect",
         OpenConnections => "Connections",
         CompactSidebar => "Sidebar Rail",
@@ -575,9 +581,8 @@ mod tests {
                 None
             );
         }
-        for (mods, key) in [(CMD, 'p'), (CMD_SHIFT, 'r')] {
-            assert_eq!(command(true, mods, c(key)), None);
-        }
+        assert_eq!(command(true, CMD, c('p')), None);
+        assert_eq!(command(true, CMD_SHIFT, c('r')), Some(RunWorkflow));
         assert_eq!(
             window::pane_chord(true, CMD, window::Press::Text("i"))
                 .unwrap()
@@ -609,6 +614,7 @@ mod tests {
         };
         let changed_mac = [
             (CMD_SHIFT, c('l')),
+            (CMD_SHIFT, c('r')),
             (CMD, c('z')),
             (CMD_SHIFT, c('z')),
             (CMD_SHIFT, c('t')),
@@ -620,6 +626,7 @@ mod tests {
         ];
         let changed_linux = [
             (linux_alt, c('l')),
+            (linux_alt, c('r')),
             (CTRL_SHIFT, c('z')),
             (linux_alt, c('z')),
             (linux_alt, c('t')),

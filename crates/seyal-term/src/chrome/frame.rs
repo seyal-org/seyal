@@ -59,8 +59,9 @@ pub(in crate::app) fn toolbar_surface(app: &App, geometry: Geometry) -> Rect {
 
 /// These controls have a group independent of the sidebar footer.
 pub(in crate::app) const A11Y_WINDOW_CONTROLS: u64 = 0x7801_0005;
-const WINDOW_CONTROLS: [(u64, &str, super::Tool); 3] = [
+const WINDOW_CONTROLS: [(u64, &str, super::Tool); 4] = [
     (0x7801_0002, "Search", super::Tool::Jump),
+    (0x7801_0006, "Run a workflow", super::Tool::Run),
     (0x7801_0003, "Bell", super::Tool::Attention),
     (0x7801_0004, "Right panel", super::Tool::Panel),
 ];
@@ -70,7 +71,14 @@ pub(in crate::app) fn window_control_rows(app: &App) -> Vec<(u64, String, bool)>
     WINDOW_CONTROLS
         .iter()
         .filter(|(_, _, tool)| toolbar.control_rect(tool).is_some())
-        .map(|(id, label, _)| (*id, (*label).into(), false))
+        .map(|(id, label, tool)| {
+            let name = if *tool == super::Tool::Run {
+                app.workflows_button_name()
+            } else {
+                (*label).into()
+            };
+            (*id, name, false)
+        })
         .collect()
 }
 
@@ -88,6 +96,7 @@ pub(in crate::app) fn activate_window_control(app: &mut App, node: accesskit::No
     }
     match tool {
         super::Tool::Jump => app.open_palette_list(""),
+        super::Tool::Run => app.open_workflows(),
         super::Tool::Attention => app.show_notifications(),
         super::Tool::Panel => app.toggle_panel("right"),
         _ => return false,

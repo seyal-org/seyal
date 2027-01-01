@@ -171,6 +171,7 @@ impl App {
             pointer: (-1., -1.),
             overlay: Overlay::None,
             layout_picker: layout_picker::State::default(),
+            workflows: workflows::State::default(),
             layout_picker_keys: Default::default(),
             attention_focused: false,
             attention_query: String::new(),

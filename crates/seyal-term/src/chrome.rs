@@ -126,6 +126,8 @@ pub(super) enum Icon {
     Close,
     /// Two overlapping squares: a pane lifting out of the tiling.
     PopOut,
+    /// A right-pointing triangle: run.
+    Play,
 }
 
 /// A down chevron turned by `turn` (0 is down, 1 is up) about `center`, for a disclosure that
@@ -217,6 +219,13 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             });
             bar(scene, [-6.25, 3.25, 12.5, 1.4]);
             dot(scene, 0.0, 6.4, 1.5);
+        }
+        Icon::Play => {
+            // An outlined triangle, centred on its weight.
+            let (a, b, c) = ([x - 3.5, y - 5.0], [x - 3.5, y + 5.0], [x + 5.0, y]);
+            scene.shape(UiShape::stroke(a, b, 1.5, color));
+            scene.shape(UiShape::stroke(b, c, 1.5, color));
+            scene.shape(UiShape::stroke(c, a, 1.5, color));
         }
         Icon::Search => {
             let radius = (super::icon_metrics::SEARCH_GLYPH - 3.0) * 0.5;

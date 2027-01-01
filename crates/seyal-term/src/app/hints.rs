@@ -170,6 +170,7 @@ fn tool_tip(app: &App, tool: &Tool) -> Option<(&'static str, Option<String>)> {
                 kit::MAC,
             )),
         ),
+        Tool::Run => ("Run a workflow", chord(Command::RunWorkflow)),
         Tool::Attention => ("Bell", chord(Command::ToggleInbox)),
         Tool::Panel => (
             "Right panel",

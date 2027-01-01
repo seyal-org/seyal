@@ -308,6 +308,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                 Separator,
                 cmd("Quick Connect", Command::ToggleConnections, true),
                 cmd("Connections", Command::OpenConnections, true),
+                cmd("Run a Workflow…", Command::RunWorkflow, true),
                 Separator,
                 cmd("Next Tab", Command::NextTab, several_tabs),
                 cmd("Previous Tab", Command::PreviousTab, several_tabs),

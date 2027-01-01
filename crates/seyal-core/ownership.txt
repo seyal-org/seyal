@@ -291,4 +291,9 @@ frozen-dirs
 # seyal-term/src/layout_picker/card.rs terminal
 # seyal-term/src/layout_picker/input.rs terminal
 # seyal-term/src/layout_picker/tests.rs terminal
+# seyal-term/src/workflows.rs terminal
+# seyal-term/src/workflows/card.rs terminal
+# seyal-term/src/workflows/input.rs terminal
+# seyal-term/src/workflows/model.rs terminal
+# seyal-term/src/workflows/tests.rs terminal
 # tests/layout_chooser.rs workspace

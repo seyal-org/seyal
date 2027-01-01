@@ -258,6 +258,7 @@ impl App {
             Tool::NewTab => self.new_tab(),
             // The same palette the menu's Command Palette item and its shortcut open.
             Tool::Jump => self.open_palette_list(""),
+            Tool::Run => self.open_workflows(),
             // Tooltip targets of the rail: never in the bar, so never hit there.
             Tool::RailEmpty | Tool::HostChip => return false,
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),

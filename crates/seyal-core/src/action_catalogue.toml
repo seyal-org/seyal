@@ -531,6 +531,13 @@ visibility = "advanced"
 form = "run"
 preset = { operation = "open" }
 
+["workflow.list"]
+title = "Run a Workflow…"
+description = "Find a saved sequence of commands and run it."
+group = "Terminal"
+visibility = "advanced"
+form = "run"
+
 ["layout.template.delete"]
 title = "Delete Saved Layout…"
 description = "Remove a saved layout."

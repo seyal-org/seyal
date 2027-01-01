@@ -111,6 +111,8 @@ mod links;
 mod macos_menu;
 #[path = "text_edit.rs"]
 mod text_edit;
+#[path = "workflows.rs"]
+mod workflows;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
 #[cfg(test)]
@@ -454,6 +456,8 @@ enum Overlay {
     /// Quick Connect (`cx`).
     QuickConnect,
     ChooseLayout,
+    /// The workflows list (`workflows`).
+    Workflows,
     /// The Connections view, over the pane area (`cx`).
     ConnectionsView,
     /// The wide review view over the panes.
@@ -735,6 +739,7 @@ struct App {
     pointer: (f64, f64),
     overlay: Overlay,
     layout_picker: layout_picker::State,
+    workflows: workflows::State,
     layout_picker_keys: layout_picker_modal::HeldKeys,
     attention_focused: bool,
     attention_query: String,

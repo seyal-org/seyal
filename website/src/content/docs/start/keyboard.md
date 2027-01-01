@@ -24,6 +24,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Undo / redo a Seyal edit (**Not in release 1.0.0**) | Cmd+Z / Cmd+Shift+Z |
 | Move the pane to another tab | Cmd+I |
 | [Choose Layout…](/terminal/layout/#choose-a-layout-scheme) (**Not in release 1.0.0**) | Cmd+Shift+L |
+| [Run a workflow](/terminal/workflows/#find-and-run-a-workflow) (**Not in release 1.0.0**) | Cmd+Shift+R |
 | Close the pane | Cmd+W |
 | Full screen | Ctrl+Cmd+F or F11 |
 | Pop the focused pane out to float, or back in | Cmd+Option+O |

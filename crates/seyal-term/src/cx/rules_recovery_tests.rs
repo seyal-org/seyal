@@ -86,6 +86,7 @@ fn every_surface_is_one_a_held_key_cannot_press_on() {
             | Overlay::QuickConnect
             | Overlay::ConnectionsView
             | Overlay::ChooseLayout
+            | Overlay::Workflows
             | Overlay::ReviewView
             | Overlay::Keymap
             | Overlay::Search

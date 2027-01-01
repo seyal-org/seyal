@@ -42,6 +42,14 @@ Set `quit.behavior = "keep"` to leave shells running when you close or quit, or 
 
 See [session state and restore](/terminal/session-state/) before ending the service or rebooting.
 
+## Find and run a workflow
+
+**Not in release 1.0.0.** Press **Cmd+Shift+R** on macOS or **Ctrl+Alt+Shift+R** on Linux, or press the play button in the title bar between Search and Bell, to open your workflows. The list shows what you pinned, what this project keeps, and what is only on this Mac. Type to find one by its name or by a command in it. The same search also shows workflows in **Jump to Anything**, and **Run a Workflow…** in the palette opens the list.
+
+Press **Return** or click a row. A workflow that asks for nothing runs at once, in this pane when the shell is at a prompt, and in a new pane to the right when a program is running there. Nothing is typed into a running program. A workflow that asks for values, or that a project file added or changed and you have not looked at yet, is not run from the list: its card shows the commands and says why. A run on a protected server shows the server the same way. Asking for the values and the run view come in a later release.
+
+Press **Cmd+K** (**Ctrl+K** on Linux) on a row for **Run**, **Pin** or **Unpin**, **Give It a Key…**, **Copy Commands** and **Delete**. **Give It a Key…** opens the shortcut form with the workflow already chosen. **Delete** removes the workflow and offers **Undo**; **Cmd+Z** does the same while the offer shows.
+
 ## Save and run a workflow through Core
 
 **Not in release 1.0.0.** These actions are available in builds that include the saved workflow action registry. Run `seyal --ctl help workflow.run` to check your build.
