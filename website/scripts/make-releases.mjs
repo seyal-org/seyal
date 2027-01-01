@@ -27,8 +27,8 @@ let data;
 try {
   const { SITE_RELEASE_TAG: targetTag, SITE_PUBLISHED_RELEASES: publicationFile } = process.env;
   if (targetTag && (!publicationFile || !PUBLIC_TAG_PATTERN.test(targetTag) ||
-    git('rev-parse', `refs/tags/${targetTag}^{commit}`) !== git('rev-parse', 'HEAD'))) {
-    throw new Error('SITE_RELEASE_TAG must select HEAD and have GitHub publication data');
+    git('merge-base', '--is-ancestor', `refs/tags/${targetTag}`, 'HEAD') === null)) {
+    throw new Error('SITE_RELEASE_TAG must be reachable from HEAD and have GitHub publication data');
   }
   const allTags = (git('tag', '--list', 'v*') ?? '').split('\n').filter(Boolean);
   const merged = publicationFile ? git('tag', '--merged', 'HEAD', '--list', 'v*') : null;

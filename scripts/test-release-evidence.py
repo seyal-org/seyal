@@ -278,7 +278,7 @@ class Preflight(unittest.TestCase):
         source = (ROOT / ".github/actions/release-preflight/action.yml").read_text()
         cls.blocks = [re.sub(r"^ {8}", "", m, flags=re.M)
                       for m in re.findall(r"^      run: \|\n((?: {8}[^\n]*\n|\n)+)", source, re.M)]
-        assert len(cls.blocks) == 3
+        assert len(cls.blocks) == 4
 
     def test_tags(self):
         valid = [("alpha", "v2026.12.28"), ("beta", "v0.1.0-beta.4"), ("stable", "v1.0.0")]
@@ -296,6 +296,43 @@ class Preflight(unittest.TestCase):
                                               env=env, capture_output=True)
                         self.assertEqual(proc.returncode == 0, good)
                         self.assertEqual(out.read_text(), f"version={tag[1:]}\n" if good else "")
+
+    def test_source_commit(self):
+        beta = "b" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "output"
+            gh = Path(tmp) / "gh"
+            gh.write_text("""#!/bin/bash
+set -eu
+case "$2" in
+  */releases/tags/v0.0.1-beta.6) echo "$FIXTURE_PUBLISHED" ;;
+  */commits/refs/tags/v0.0.1-beta.6) echo "$FIXTURE_BETA" ;;
+  */compare/$FIXTURE_BETA...$RELEASE_COMMIT) echo "$FIXTURE_RELATION" ;;
+  *) exit 41 ;;
+esac
+""")
+            gh.chmod(0o700)
+            base = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", GH_REPO="fixture/seyal",
+                        RELEASE_COMMIT=CONTEXT["commit"], RELEASE_CHANNEL="stable",
+                        RELEASE_FROM_BETA="v0.0.1-beta.6", GITHUB_OUTPUT=str(out),
+                        FIXTURE_PUBLISHED="true", FIXTURE_BETA=beta, FIXTURE_RELATION="ahead")
+            for change, expected in [
+                ({}, beta),
+                ({"RELEASE_FROM_BETA": ""}, CONTEXT["commit"]),
+                ({"RELEASE_FROM_BETA": "", "RELEASE_CHANNEL": "beta"}, CONTEXT["commit"]),
+                ({"RELEASE_CHANNEL": "beta"}, None),
+                ({"RELEASE_FROM_BETA": "main"}, None),
+                ({"RELEASE_FROM_BETA": "v0.0.1-beta.7"}, None),
+                ({"FIXTURE_PUBLISHED": "false"}, None),
+                ({"FIXTURE_BETA": "bad"}, None),
+                ({"FIXTURE_RELATION": "diverged"}, None),
+            ]:
+                with self.subTest(change=change):
+                    out.write_text("")
+                    p = subprocess.run(["bash", "-eo", "pipefail", "-c", self.blocks[1]],
+                                       env=dict(base, **change), capture_output=True)
+                    self.assertEqual(p.returncode == 0, expected is not None, p.stderr)
+                    self.assertEqual(out.read_text(), f"commit={expected}\n" if expected else "")
 
     def test_ci_and_stable_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -319,11 +356,11 @@ fi
                        CHECKS_APP_ID="15368", REQUIRED_CHECKS="hygiene\nci-gate\ntest (macos-26)")
             for conclusion in ["success", "missing", "failure", "pending", "skipped"]:
                 with self.subTest(conclusion=conclusion):
-                    p = subprocess.run(["bash", "-eo", "pipefail", "-c", self.blocks[1]],
+                    p = subprocess.run(["bash", "-eo", "pipefail", "-c", self.blocks[2]],
                                        env=dict(env, FIXTURE_CONCLUSION=conclusion), capture_output=True)
                     self.assertEqual(p.returncode == 0, conclusion == "success")
             for gate in ["open", "closed"]:
-                p = subprocess.run(["bash", "-eo", "pipefail", "-c", self.blocks[2]],
+                p = subprocess.run(["bash", "-eo", "pipefail", "-c", self.blocks[3]],
                                    env=dict(env, FIXTURE_GATE=gate), capture_output=True)
                 self.assertEqual(p.returncode == 0, gate == "closed")
 

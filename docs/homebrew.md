@@ -56,6 +56,17 @@ Stable tags use SemVer without a prerelease suffix, such as `v0.1.0`. Dispatch f
 gh workflow run release.yml --ref main -f channel=stable -f tag=v0.1.0
 ```
 
+To promote a beta, add its tag as `from_beta`:
+
+```sh
+gh workflow run release.yml --ref main -f channel=stable -f tag=v1.0.0 -f from_beta=v0.0.1-beta.6
+```
+
+This builds the beta's exact commit again as the stable app with the new version, then signs and
+notarizes it. The stable tag points to that commit, so newer work on `main` is not included. The CI
+checks are not repeated: the beta passed them before it was published. The workflow refuses a tag that
+is not a published beta or is not in the history of `main`. The website is built from `main`.
+
 ## Release artifacts
 
 Each release ZIP contains one app: `Seyal Beta.app` for isolated betas, and `Seyal.app` for stable and alpha. Every release includes `SHA256SUMS`. The beta and stable releases also include the generated cask file. Publishing runs in the `release` environment, so it waits for approval when that environment requires a reviewer. The workflow updates the public tap cask only after the release is created. Alpha releases contain only the ZIP and checksum and do not update a tap.
@@ -89,15 +100,22 @@ set -eu
 tag=v0.0.0-beta.0 # example only; replace with the actual published tag
 zip="Seyal-${tag#v}-darwin-arm64.app.zip"
 commit=$(gh api "repos/seyal-org/seyal/commits/$tag" --jq .sha)
+run=$(jq -r .release.run_id RELEASE-VERIFICATION.json)
+workflow_commit=$(gh api "repos/seyal-org/seyal/actions/runs/$run" --jq .head_sha)
 printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$'
+printf '%s\n' "$workflow_commit" | grep -Eq '^[0-9a-f]{40}$'
+test "$(jq -r .release.commit RELEASE-VERIFICATION.json)" = "$commit"
 shasum -a 256 -c SHA256SUMS
 for f in "$zip" SBOM.cdx.json THIRD_PARTY_NOTICES.txt RELEASE-VERIFICATION.json; do
   gh attestation verify "$f" --repo seyal-org/seyal --bundle PROVENANCE.sigstore.json \
     --signer-workflow seyal-org/seyal/.github/workflows/release.yml \
-    --source-digest "$commit" --source-ref refs/heads/main --deny-self-hosted-runners
+    --source-digest "$workflow_commit" --source-ref refs/heads/main --deny-self-hosted-runners
 done
 )
 ```
+
+The attested receipt names the commit the app was built from, which must be the tag's commit. The
+attestation names the commit the release workflow ran at. They differ when a stable release promotes a beta.
 
 Do not install an archive if verification fails. Earlier releases without these files
 cannot be retrospectively claimed to carry this evidence. For macOS install/upgrade and
