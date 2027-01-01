@@ -149,7 +149,14 @@ fn p10_activity_does_not_mark_idle_cancelled_or_unreported_runs() {
     use crate::app::panels::activity::RunState;
 
     for state in [RunState::Idle, RunState::Cancelled, RunState::Unknown] {
-        assert_eq!(run_chip(state, false, true), None);
+        let (word, tone) = run_chip(state, false, true).expect("the status stays visible");
+        assert_eq!(word, state.label());
+        assert_eq!(tone, ChipTone::Quiet);
+        let mut scene = UiScene::default();
+        let colors = crate::app::appearance::Appearance::default().colors(true, false);
+        chip(&mut scene, 160.0, 20.0, &word, tone, colors);
+        assert_eq!(scene.shapes().len(), 1, "only the chip background");
+        assert_eq!(scene.texts()[0].text, word);
     }
     assert_eq!(
         run_chip(RunState::Waiting, false, true),

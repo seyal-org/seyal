@@ -321,6 +321,7 @@ pub(in crate::app) enum ChipTone {
     Wait,
     Done,
     Bad,
+    Quiet,
 }
 
 /// One Activity row: an agent or a background job.
@@ -486,36 +487,31 @@ pub(in crate::app) fn act_hit(
 
 impl PanelsState {
     fn activity_runs(&self) -> impl Iterator<Item = &super::activity::RunItem> {
+        let visible_sidebar = self.sidebar_on
+            && self.sidebar_fits.get()
+            && !self.rail_shown()
+            && (self.tabs_titlebar || !self.agents_collapsed);
         let sidebar_runs: std::collections::HashSet<_> = self
-            .rows
+            .activity
+            .agents
             .iter()
-            .filter_map(|row| {
-                let chip = row.agent.as_ref()?;
-                self.activity
-                    .agents
-                    .iter()
-                    .any(|agent| {
-                        agent.name == chip.name
-                            && agent
-                                .place
-                                .as_ref()
-                                .is_some_and(|place| place.pane == row.pane)
-                    })
-                    .then_some(chip.run_id.as_deref())
-                    .flatten()
-            })
+            .filter_map(|agent| agent.run_id.as_deref())
             .collect();
         self.activity.runs.iter().filter(move |run| {
-            !self.sidebar_on
+            !visible_sidebar
                 || run.disposition != "live"
                 || !sidebar_runs.contains(run.run_id.as_str())
+                || self
+                    .run_evidence
+                    .as_ref()
+                    .is_some_and(|selected| selected.run_id == run.run_id)
         })
     }
 
     /// The Activity rows as the panel lists them: background work, then agent runs.
     pub(crate) fn act_rows(&self) -> Vec<ActRow> {
         let mut rows: Vec<ActRow> = act_background(self).collect();
-        rows.extend(self.activity_runs().enumerate().map(|(index, run)| {
+        rows.extend(self.activity_runs().map(|run| {
             ActRow {
                 key: None,
                 run_id: Some(run.run_id.clone()),
@@ -549,9 +545,6 @@ impl PanelsState {
                     }),
                     Some(run.source.clone()),
                     run.pinned.then(|| "Pinned".into()),
-                    (index == 0)
-                        .then(|| self.activity.runs_notice.clone())
-                        .flatten(),
                 ]
                 .into_iter()
                 .flatten()
@@ -560,9 +553,7 @@ impl PanelsState {
                 place: None,
             }
         }));
-        if self.activity.runs.is_empty()
-            && let Some(notice) = &self.activity.runs_notice
-        {
+        if let Some(notice) = &self.activity.runs_notice {
             rows.push(ActRow {
                 key: None,
                 run_id: None,
@@ -599,7 +590,7 @@ impl PanelsState {
 
     fn act_run_row_count(&self) -> usize {
         self.activity_runs().count()
-            + usize::from(self.activity.runs.is_empty() && self.activity.runs_notice.is_some())
+            + usize::from(self.activity.runs_notice.is_some())
             + usize::from(self.activity.runs_loading || self.activity.runs_more)
     }
 
@@ -1226,7 +1217,7 @@ fn run_chip(
     use super::activity::RunState;
 
     let tone = match state {
-        RunState::Idle | RunState::Cancelled | RunState::Unknown => return None,
+        RunState::Idle | RunState::Cancelled | RunState::Unknown => ChipTone::Quiet,
         _ if needs_attention => return Some(("Needs attention".into(), ChipTone::Need)),
         RunState::Starting | RunState::Running => ChipTone::Work,
         RunState::Waiting => ChipTone::Wait,
@@ -1246,11 +1237,15 @@ impl ChipTone {
             Self::Wait => Status::Waiting,
             Self::Done => Status::Completed,
             Self::Bad => Status::Failed,
+            Self::Quiet => Status::Idle,
         }
     }
 }
 
 fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
+    if tone == ChipTone::Quiet {
+        return (tokens::hover(colors.dark), t2(colors));
+    }
     let status = tone.status();
     let base = colors.status_color(status);
     ([base[0], base[1], base[2], 40], colors.status_ink(status))
@@ -1289,7 +1284,7 @@ pub(in crate::app) fn chip(
             radii: [3.0; 4],
             ..UiShape::default()
         });
-    } else {
+    } else if tone != ChipTone::Quiet {
         kit::state_mark(
             scene,
             [rect[0] + 8.5, mid_y],
@@ -1298,9 +1293,10 @@ pub(in crate::app) fn chip(
             colors,
         );
     }
+    let left = if tone == ChipTone::Quiet { 12.5 } else { 18.0 };
     text(
         scene,
-        [rect[0] + 18.0, rect[1], width - 18.0, 18.0],
+        [rect[0] + left, rect[1], width - left, 18.0],
         label,
         10.5,
         ink,

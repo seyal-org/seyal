@@ -93,6 +93,7 @@ impl App {
         use super::panels::{SidebarMenu, SidebarMenuAction::*};
         let colors = self.chrome_colors();
         let mut caption = None;
+        let mut run_id = None;
         let mut current_color = None;
         let tabs_in_titlebar = self.panels.tabs_titlebar;
         let actions = match &target {
@@ -179,12 +180,28 @@ impl App {
                 },
             ],
             NavigationTarget::TabTray => vec![MoveTabsToSidebar],
-            NavigationTarget::Agent(_) => vec![ShowAgentChanges],
+            NavigationTarget::Agent(key) => {
+                run_id = key.strip_prefix("agent:").and_then(|name| {
+                    self.panels
+                        .activity
+                        .agents
+                        .iter()
+                        .find(|agent| agent.name == name)?
+                        .run_id
+                        .clone()
+                });
+                let mut actions = vec![ShowAgentChanges];
+                if run_id.is_some() {
+                    actions.push(ShowAgentRun);
+                }
+                actions
+            }
         };
         self.panels.workspace_menu = Some(SidebarMenu {
             target,
             anchor,
             actions,
+            run_id,
             caption,
             current_color,
         });
@@ -226,25 +243,42 @@ impl App {
             self.sync();
             return;
         }
-        let index = self
-            .panels
-            .navigator
-            .iter()
-            .position(|row| row.target() == target);
-        if index.is_none()
-            && !matches!(&target, NavigationTarget::Pane(id) if self.panels.rows.iter().any(|row| &row.pane == id))
-        {
-            return;
-        }
         let Some(rect) = self.geometry().left_panel else {
             return;
         };
         let layout = self.panels.sidebar_view(rect);
-        let row = layout
-            .rows
-            .iter()
-            .find(|(_, i)| Some(*i) == index)
-            .map_or(layout.header, |(row, _)| *row);
+        let row = if let NavigationTarget::Agent(key) = &target {
+            let Some((_, item)) = self
+                .panels
+                .activity_items()
+                .into_iter()
+                .find(|(id, _)| id == key)
+            else {
+                return;
+            };
+            layout
+                .agents
+                .rows
+                .iter()
+                .find(|(_, candidate)| *candidate == item)
+                .map_or(layout.agents.header, |(row, _)| *row)
+        } else {
+            let index = self
+                .panels
+                .navigator
+                .iter()
+                .position(|row| row.target() == target);
+            if index.is_none()
+                && !matches!(&target, NavigationTarget::Pane(id) if self.panels.rows.iter().any(|row| &row.pane == id))
+            {
+                return;
+            }
+            layout
+                .rows
+                .iter()
+                .find(|(_, i)| Some(*i) == index)
+                .map_or(layout.header, |(row, _)| *row)
+        };
         self.show_sidebar_menu(target, [row[0] + 15.0, row[1] + row[3]]);
         self.menu_lens = true;
         self.sync();
@@ -344,6 +378,11 @@ impl App {
                     }
                 }
                 (ShowAgentChanges, NavigationTarget::Agent(key)) => self.open_agent_changes(&key),
+                (ShowAgentRun, NavigationTarget::Agent(_)) => {
+                    if let Some(id) = menu.run_id {
+                        self.open_run_changes(&id);
+                    }
+                }
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
                 (MovePaneToTab, NavigationTarget::Pane(id)) => {

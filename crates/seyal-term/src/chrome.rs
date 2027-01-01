@@ -21,7 +21,8 @@ mod footer;
 mod frame;
 pub(super) use footer::draw_connections_footer;
 pub(super) use frame::{
-    activate_window_control, window_control_rows, window_drag_strip, window_geometry,
+    A11Y_WINDOW_CONTROLS, activate_window_control, is_window_control, toolbar_surface,
+    window_control_rows, window_drag_strip, window_geometry,
 };
 
 #[cfg(any(feature = "embedded", test))]
@@ -218,15 +219,15 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             dot(scene, 0.0, 6.4, 1.5);
         }
         Icon::Search => {
-            let radius = (super::icon_metrics::SEARCH_GLYPH - 4.5) * 0.5;
+            let radius = (super::icon_metrics::SEARCH_GLYPH - 3.0) * 0.5;
             shape(
                 scene,
-                [x - 5.0, y - 5.0, radius * 2.0, radius * 2.0],
+                [x - 6.5, y - 6.5, radius * 2.0, radius * 2.0],
                 radius,
                 NONE,
                 color,
             );
-            diagonal(scene, 2.0, 2.0, 5.0, 5.0);
+            diagonal(scene, 2.0, 2.0, 6.5, 6.5);
         }
         Icon::Remote => {
             scene.shape(UiShape {
@@ -314,7 +315,7 @@ pub(in crate::app) use header_row::location_rect;
 use header_row::{HeaderRow, header_right, header_row, place_chips};
 #[path = "chrome/toolbar.rs"]
 mod toolbar;
-pub(super) use toolbar::{PaneControl, Tool, Toolbar, tabs_in_titlebar};
+pub(super) use toolbar::{PaneControl, Tool, Toolbar, bell_badge_rect, tabs_in_titlebar};
 
 impl PaneControl {
     pub(crate) const ALL: [Self; PANE_CONTROL_COUNT] =
@@ -558,7 +559,7 @@ pub(super) fn controls_visible(app: &App, view: &PaneView, card: Rect) -> bool {
 #[path = "chrome/status.rs"]
 mod status;
 use status::{PaneStatusStyle, paint_status_pill, status_dot};
-pub(super) use status::{status_pill_width, status_pill_width_for, status_pill_words};
+pub(super) use status::{status_pill_width_for, status_pill_words};
 
 /// Header text size and the process tile beside it (`docs/design/design-system.md` §3, §4).
 const HEADER_TITLE_SIZE: f32 = 12.5;

@@ -5,9 +5,7 @@ use super::{CLEAR, Colors, button, column, inset, shape, text};
 use crate::app::App;
 use crate::app::appearance::Status;
 use crate::app::gpu::{UiColor, UiRect, UiScene};
-use crate::app::kit::{
-    ButtonKind, ButtonState, CapSurface, keycap, keycap_width, pill_button, status_chip,
-};
+use crate::app::kit::{ButtonKind, ButtonState, CapSurface, keycap, keycap_width, pill_button};
 use crate::app::process_tile::TileKind;
 use crate::app::quit::{Dialog, Focus, Layout, Row, Tone};
 
@@ -60,15 +58,19 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
         true,
     );
     let mut x = label_x + r.label.chars().count() as f32 * 7.6 + 8.0;
-    let chip = r.state.as_ref().and_then(|(word, tone)| {
-        let status = row_status(word, *tone)?;
-        Some((status, crate::app::chrome::status_pill_width(status)))
+    let chip = r.state.as_ref().map(|(word, tone)| {
+        let status = row_status(word, *tone);
+        let width = status.map_or_else(
+            || crate::app::kit::text_width(word, 10.5) + 12.0,
+            |_| crate::app::chrome::status_pill_width_for(word),
+        );
+        (word, status, width)
     });
     // The kind goes first when the row is too narrow for name, kind and chip before the next column.
     let kind = r.kind.as_deref().filter(|_| r.agent);
     let kind_w = kind.map_or(0.0, |k| k.chars().count() as f32 * 6.6 + 10.0);
     let room = inner[1] - 8.0;
-    let kind = kind.filter(|_| x + kind_w + chip.map_or(0.0, |(_, w)| w) <= room);
+    let kind = kind.filter(|_| x + kind_w + chip.map_or(0.0, |(_, _, w)| w) <= room);
     if let Some(kind) = kind {
         text(
             scene,
@@ -80,8 +82,25 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
         );
         x += kind_w;
     }
-    if let Some((status, width)) = chip.filter(|(_, w)| x + w <= room) {
-        status_chip(scene, [x, mid - 12.0, width, 24.0], status, false, chrome);
+    if let Some((word, status, width)) = chip.filter(|(_, _, w)| x + w <= room) {
+        if let Some(status) = status {
+            crate::app::chrome::status_pill_words(
+                scene,
+                [x, mid - 12.0, width, 24.0],
+                status,
+                word,
+                chrome,
+            );
+        } else {
+            text(
+                scene,
+                [x + 6.0, mid - 9.0, width - 12.0, 18.0],
+                word,
+                colors.muted,
+                10.5,
+                false,
+            );
+        }
     }
     text(
         scene,

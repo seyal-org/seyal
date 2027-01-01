@@ -321,7 +321,14 @@ impl App {
             let snap = ScreenSnap { screen, generation };
             gs.push((view.session.clone(), snap.generation));
             let pane = geometry.view(view);
-            if view.pane == self.focused && self.views.len() > 1 {
+            if view.pane == self.focused
+                && (self.views.len() > 1
+                    || self
+                        .panels
+                        .pane_metadata(&view.pane)
+                        .is_some_and(|row| row.agent.is_some())
+                    || self.agent_status.contains_key(&view.pane))
+            {
                 focused_card = Some(pane.card);
             }
             if view.floating {
@@ -622,7 +629,7 @@ impl App {
             let [r, g, b, _] = colors.accent;
             chrome::shape(
                 &mut chrome,
-                [0.0, 0.0, geometry.viewport[2], super::scene::TITLE_HEIGHT],
+                chrome::window_drag_strip(self, geometry),
                 0.0,
                 [r, g, b, 40],
                 colors.accent,
@@ -777,7 +784,7 @@ impl App {
         }
         if let Some(ring) = focus_ring {
             let surfaces = [
-                Some([0.0, 0.0, logical_width, super::scene::TITLE_HEIGHT]),
+                Some(chrome::toolbar_surface(self, geometry)),
                 Some(geometry.status_line()),
                 left,
                 right,
@@ -1094,6 +1101,14 @@ impl App {
         }
         if let Some(panel) = self.cx_or_recovery_accessible() {
             panel_nodes.push(panel);
+        }
+        let window_controls = chrome::window_control_rows(self);
+        if !window_controls.is_empty() {
+            panel_nodes.push(panels::AccessiblePanel {
+                id: chrome::A11Y_WINDOW_CONTROLS,
+                label: "Window controls".into(),
+                rows: window_controls,
+            });
         }
         if geometry
             .left_panel

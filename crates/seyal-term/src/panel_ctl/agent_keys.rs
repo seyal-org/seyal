@@ -12,21 +12,35 @@ impl App {
             self.panels.agent_keyboard = None;
             return false;
         }
+        let context = matches!(key, Key::Named(NamedKey::ContextMenu))
+            || (matches!(key, Key::Named(NamedKey::F10)) && self.modifiers.shift_key());
+        let activation = matches!(key, Key::Named(NamedKey::Enter)) || context;
+        let was_on_agent = self.panels.agent_keyboard.is_some();
         let Some(sidebar) = self.geometry().left_panel else {
             self.panels.agent_keyboard = None;
-            return false;
+            return was_on_agent && activation;
         };
         let layout = self.panels.sidebar_view(sidebar).agents;
         let items = &self.panels.activity.tree;
         if layout.visible == 0 || items.is_empty() {
-            self.panels.agent_keyboard = None;
-            return false;
+            if !was_on_agent || !activation {
+                self.panels.agent_keyboard = None;
+            }
+            return was_on_agent && activation;
         }
-        let current = self.panels.agent_keyboard.as_deref().and_then(|name| {
+        let current = self.panels.agent_keyboard.as_ref().and_then(|selected| {
             items
                 .iter()
-                .position(|&i| self.panels.activity.agents[i].name == name)
+                .position(|&i| selected.matches(&self.panels.activity.agents[i]))
         });
+        if activation && was_on_agent && current.is_none() {
+            return true;
+        }
+        if context && let Some(at) = current {
+            let name = &self.panels.activity.agents[items[at]].name;
+            self.sidebar_menu_for_target(NavigationTarget::Agent(format!("agent:{name}")));
+            return true;
+        }
         let tabs = if self.panels.tabs_titlebar {
             0
         } else {
@@ -61,11 +75,20 @@ impl App {
                 0
             }
             _ => {
-                self.panels.agent_keyboard = None;
+                if matches!(
+                    key,
+                    Key::Named(
+                        NamedKey::Escape | NamedKey::Tab | NamedKey::PageUp | NamedKey::PageDown
+                    )
+                ) {
+                    self.panels.agent_keyboard = None;
+                }
                 return false;
             }
         };
-        self.panels.agent_keyboard = Some(self.panels.activity.agents[items[pos]].name.clone());
+        self.panels.agent_keyboard = Some(panels::AgentSelection::new(
+            &self.panels.activity.agents[items[pos]],
+        ));
         self.panels.agents_first =
             super::panels::keep_visible(self.panels.agents_first, pos, layout.visible, items.len());
         self.panels.keyboard_focus = true;

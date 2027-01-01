@@ -60,6 +60,7 @@ pane_new.rs workspace
 pane_spawn.rs workspace
 # kube: Kubernetes contexts and the panes opened on one (it places panes, so it sits with them)
 kube workspace
+agents/panel_tasks.rs agents
 panel_api.rs workspace
 panel_api workspace
 keyactions.rs workspace
@@ -236,3 +237,5 @@ frozen-dirs
 # seyal-term/src/app/ui_tests/window_chrome.rs terminal
 # seyal-term/src/app/mouse_tests/window_chrome.rs terminal
 # seyal-term/src/app/panel_tests/bell_legacy.rs terminal
+# seyal-term/src/panels/owned_tasks.rs terminal
+# seyal-term/src/panel_ctl/inbox_attention.rs terminal

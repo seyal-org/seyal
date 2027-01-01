@@ -211,35 +211,7 @@ fn entry(
                 primary: Act::Show,
             }
         }
-        Some("mail") => {
-            let mail = super::mail_summary(&row["mail"])?;
-            let name = plain(row["agent"].as_str().unwrap_or("agent"), 48);
-            let title = match row["workspace"].as_str().and_then(|id| workspaces.get(id)) {
-                Some(ws) if !ws.is_empty() => format!("{name} · {}", plain(ws, 32)),
-                _ => name,
-            };
-            InboxEntry {
-                group: if mail.unwoken > 0 {
-                    Group::NeedsYou
-                } else {
-                    Group::Working
-                },
-                source,
-                title,
-                detail: mail.detail,
-                age: age("age_secs"),
-                state: if mail.unwoken > 0 {
-                    "blocked"
-                } else {
-                    "working"
-                },
-                program: plain(row["kind"].as_str().unwrap_or(""), 48),
-                tile: Tile::Program,
-                evidence: "mail metadata".to_owned(),
-                acts: vec![Act::Show],
-                primary: Act::Show,
-            }
-        }
+        Some("mail") => return mail_entry(source, row, workspaces),
         Some("notice") => {
             let error = row["error"] == true;
             let (acts, primary) = if row["agent_settings"] == true {
@@ -285,11 +257,12 @@ fn entry(
             }
         }
         _ => {
-            let state = match row["state"].as_str()? {
+            let state = match row["state"].as_str().unwrap_or_default() {
                 "blocked" => "blocked",
                 "working" => "working",
                 "done" => "done",
                 "failed" => "failed",
+                _ if unwoken_mail(row) => return mail_entry(source, row, workspaces),
                 _ => return None,
             };
             let name = plain(row["agent"].as_str().unwrap_or("agent"), 48);
@@ -328,6 +301,7 @@ fn entry(
                 .map(|mail| format!("{detail} · {}", mail.detail))
                 .unwrap_or(detail);
             let blocked = state == "blocked";
+            let unwoken = unwoken_mail(row);
             // An outcome Core lets a person clear (its pane's attention key) can be snoozed or
             // cleared from here; waiting for a person never can.
             let clearable = !blocked && row["attention_key"].is_string();
@@ -336,7 +310,7 @@ fn entry(
             InboxEntry {
                 group: match state {
                     "blocked" => Group::NeedsYou,
-                    _ if mail.as_ref().is_some_and(|mail| mail.unwoken > 0) => Group::NeedsYou,
+                    _ if unwoken => Group::NeedsYou,
                     "working" => Group::Working,
                     "failed" => Group::Failed,
                     _ => Group::Done,
@@ -351,7 +325,7 @@ fn entry(
                 evidence,
                 acts: if clearable {
                     vec![Act::Show, Act::Snooze, Act::Clear]
-                } else if blocked {
+                } else if blocked || unwoken {
                     vec![Act::Show]
                 } else {
                     vec![]
@@ -359,6 +333,40 @@ fn entry(
                 primary: Act::Show,
             }
         }
+    })
+}
+
+fn mail_entry(
+    source: usize,
+    row: &Value,
+    workspaces: &std::collections::HashMap<String, String>,
+) -> Option<InboxEntry> {
+    let mail = super::mail_summary(&row["mail"])?;
+    let name = plain(row["agent"].as_str().unwrap_or("agent"), 48);
+    let title = match row["workspace"].as_str().and_then(|id| workspaces.get(id)) {
+        Some(ws) if !ws.is_empty() => format!("{name} · {}", plain(ws, 32)),
+        _ => name,
+    };
+    Some(InboxEntry {
+        group: if mail.unwoken > 0 {
+            Group::NeedsYou
+        } else {
+            Group::Working
+        },
+        source,
+        title,
+        detail: mail.detail,
+        age: row["age_secs"].as_u64().map_or(String::new(), age_text),
+        state: if mail.unwoken > 0 {
+            "blocked"
+        } else {
+            "working"
+        },
+        program: plain(row["kind"].as_str().unwrap_or(""), 48),
+        tile: Tile::Program,
+        evidence: "mail metadata".to_owned(),
+        acts: vec![Act::Show],
+        primary: Act::Show,
     })
 }
 
@@ -380,6 +388,21 @@ pub(in crate::app) struct InboxLayout {
     pub total: usize,
 }
 
+/// Whether the agent has unread mail that could not wake it.
+pub(in crate::app) fn unwoken_mail(row: &Value) -> bool {
+    row["mail"]["unread_count"].as_u64().is_some_and(|n| n > 0)
+        && row["mail"]["unwoken_count"].as_u64().is_some_and(|n| n > 0)
+}
+
+/// An unwoken message and an input wait are separate reasons a row can need attention.
+pub(in crate::app) fn agent_needs_you<'a>(
+    row: &Value,
+    request_panes: impl Iterator<Item = &'a str>,
+) -> bool {
+    unwoken_mail(row)
+        || (row["state"] == "blocked" && !request_panes.into_iter().any(|pane| row["pane"] == pane))
+}
+
 fn row_height(e: &InboxEntry) -> f32 {
     ROW_H
         + if e.acts.is_empty() {
@@ -389,12 +412,24 @@ fn row_height(e: &InboxEntry) -> f32 {
         }
 }
 
-/// The room a list of entries gets in a window `window_height` high.
-fn list_room(window_height: f32) -> f32 {
-    let y = crate::app::scene::TITLE_HEIGHT - 6.0;
-    (window_height - y - 12.0)
-        .min(window_height - WINDOW_MARGIN)
-        .max(MIN_HEIGHT)
+/// The window viewport and the Bell button it contains.
+#[derive(Clone, Copy)]
+pub(in crate::app) struct InboxBounds {
+    pub width: f32,
+    pub height: f32,
+    pub bell: Rect,
+}
+
+impl InboxBounds {
+    fn top(self) -> f32 {
+        (self.bell[1] + self.bell[3] + 6.0).min((self.height - MIN_HEIGHT - 8.0).max(0.0))
+    }
+
+    fn list_room(self) -> f32 {
+        (self.height - self.top() - 8.0)
+            .min(self.height - WINDOW_MARGIN)
+            .max(0.0)
+    }
 }
 
 /// How many entries from `first` fit, counting a group head above the first one and wherever the
@@ -420,12 +455,12 @@ fn fit(entries: &[InboxEntry], first: usize, room: f32) -> usize {
 /// `first`, moved only as far as needed for entry `selected` to be shown in a window
 /// `window_height` high.
 pub(in crate::app) fn inbox_first(
-    window_height: f32,
+    bounds: InboxBounds,
     entries: &[InboxEntry],
     selected: usize,
     first: usize,
 ) -> usize {
-    let room = list_room(window_height);
+    let room = bounds.list_room();
     let mut first = first.min(entries.len().saturating_sub(1));
     if selected < first {
         return selected;
@@ -438,12 +473,12 @@ pub(in crate::app) fn inbox_first(
 
 /// `first` moved by `rows` whole entries, kept within the list.
 pub(in crate::app) fn inbox_wheel(
-    window_height: f32,
+    bounds: InboxBounds,
     entries: &[InboxEntry],
     first: usize,
     rows: isize,
 ) -> usize {
-    let room = list_room(window_height);
+    let room = bounds.list_room();
     let mut last_first = entries.len().saturating_sub(1);
     // The last position that still fills the window: from there to the end fits.
     while last_first > 0 && fit(entries, last_first - 1, room) >= entries.len() - (last_first - 1) {
@@ -455,15 +490,15 @@ pub(in crate::app) fn inbox_wheel(
 /// The popover under the bell: its frame, group heads and entries (each with its buttons), from
 /// entry `first` on.
 pub(in crate::app) fn inbox_layout(
-    window_width: f32,
-    window_height: f32,
+    bounds: InboxBounds,
     entries: &[InboxEntry],
     first: usize,
 ) -> InboxLayout {
-    let w = INBOX_W.min((window_width - 16.0).max(0.0));
-    let x = (window_width - w - 8.0).max(0.0);
-    let y = crate::app::scene::TITLE_HEIGHT - 6.0;
-    let room = list_room(window_height);
+    let w = INBOX_W.min((bounds.width - 16.0).max(0.0));
+    let centered = bounds.bell[0] + (bounds.bell[2] - w) * 0.5;
+    let x = centered.clamp(8.0, (bounds.width - w - 8.0).max(8.0));
+    let y = bounds.top();
+    let room = bounds.list_room();
     let first = first.min(entries.len().saturating_sub(1));
     let shown = fit(entries, first, room);
     let mut used = PAD;
@@ -523,6 +558,7 @@ pub(in crate::app) struct InboxView<'a> {
     /// A key has moved the pick since the inbox opened.
     pub keyed: bool,
     pub entries: &'a [InboxEntry],
+    pub needs_you: usize,
     pub selected: usize,
     /// The focused button of the selected entry.
     pub act: usize,
@@ -543,11 +579,11 @@ fn needs_you_hint() -> String {
 
 pub(in crate::app) fn draw_inbox(
     scene: &mut UiScene,
-    window: (f32, f32),
+    bounds: InboxBounds,
     view: &InboxView<'_>,
     colors: ChromeColors,
 ) {
-    let layout = inbox_layout(window.0, window.1, view.entries, view.first);
+    let layout = inbox_layout(bounds, view.entries, view.first);
     kit::popover_surface(scene, layout.frame, kit::Radius::Popover, colors);
     let surface = kit::surface_fill(colors);
     let hint = needs_you_hint();
@@ -556,7 +592,11 @@ pub(in crate::app) fn draw_inbox(
             scene,
             *rect,
             group.title(),
-            Some(*count),
+            Some(if *group == Group::NeedsYou {
+                view.needs_you
+            } else {
+                *count
+            }),
             (*group == Group::NeedsYou).then_some(hint.as_str()),
             kit::HeaderStyle::Group,
             colors,

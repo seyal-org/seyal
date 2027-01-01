@@ -76,3 +76,174 @@ fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
         .collect();
     assert_eq!(names, ["waiting", "broken"]);
 }
+
+#[test]
+fn p10c_unwoken_mail_needs_attention_even_while_its_agent_is_working() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.agents = json!([{
+        "agent":"worker", "state":"working", "pane":"p1", "session":"s1", "run_id":"r1",
+        "mail":{"unread_count":1,"unwoken_count":1}
+    }]);
+    app.panels.bell = app.agents.as_array().unwrap().clone();
+    assert_eq!(app.attention_count(), 1);
+    let entries = app.inbox_entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].group, crate::app::panels::Group::NeedsYou);
+}
+
+#[test]
+fn p10c_narrow_titlebar_keeps_the_tab_switcher() {
+    use crate::app::chrome::Toolbar;
+    let (mut app, _) = app_with_real_tabs(3);
+    app.viewport_size = (420, 500);
+    app.panels.sidebar_on = false;
+    app.call(
+        "workspace.rename",
+        json!({
+            "workspace":app.workspace, "name":"A workspace name long enough to fill its full slot"
+        }),
+    );
+    app.refresh_layout();
+    let toolbar = Toolbar::new(&app, 420.0);
+    assert!(toolbar.sessions_button().is_some());
+}
+
+#[test]
+fn p10c_bell_badge_and_inbox_follow_the_button_in_all_tab_placements() {
+    use crate::app::{
+        chrome::{self, Tool, Toolbar},
+        panels,
+    };
+    let (mut app, _) = app_with_real_tabs(3);
+    app.agents = json!([{"agent":"review", "state":"blocked", "pane":"a"}]);
+    for (width, sidebar, rail, top) in [
+        (1000, true, false, false),
+        (1000, true, true, false),
+        (1000, true, false, true),
+        (420, false, false, true),
+    ] {
+        app.viewport_size = (width, 600);
+        app.panels.sidebar_on = sidebar;
+        app.panels.rail = rail;
+        app.panels.tabs_titlebar = top;
+        let bounds = app.inbox_bounds();
+        let frame = panels::inbox_layout(bounds, &[], 0).frame;
+        let bell = Toolbar::new(&app, width as f32)
+            .control_rect(&Tool::Attention)
+            .unwrap();
+        let center = bell[0] + bell[2] * 0.5;
+        assert!(frame[0] <= center && center <= frame[0] + frame[2]);
+        assert!(frame[1] >= bell[1] + bell[3]);
+        assert!(frame[0] >= 0.0 && frame[0] + frame[2] <= width as f32);
+        assert!(frame[1] + frame[3] <= 600.0);
+        let badge = chrome::bell_badge_rect(bell);
+        assert!(badge[0] >= bell[0] && badge[0] + badge[2] <= bell[0] + bell[2]);
+        assert!(badge[1] >= bell[1] && badge[1] + badge[3] <= bell[1] + bell[3]);
+    }
+}
+
+#[test]
+fn p10c_agent_context_uses_the_selected_row_and_a_gone_row_cannot_activate_a_tab() {
+    use crate::app::accessibility::NavigationTarget;
+    let (mut app, _) = app_with_real_tabs(2);
+    app.viewport_size = (1000, 600);
+    app.panels.activity = super::panels::parse_activity(&json!({"activity":{"agents":[
+        {"agent":"lead","session":"s1","run_id":"r1","state":"working","pane":"p1"}
+    ]}}));
+    app.panels.focus = Some(PanelFocus::Sidebar);
+    app.panels.agent_keyboard = Some(super::panels::AgentSelection::new(
+        &app.panels.activity.agents[0],
+    ));
+    app.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::F10)));
+    let menu = app.panels.workspace_menu.as_ref().unwrap();
+    assert_eq!(menu.target, NavigationTarget::Agent("agent:lead".into()));
+    assert_eq!(menu.run_id.as_deref(), Some("r1"));
+    app.finish_workspace_menu(None);
+    app.panels.activity.agents[0].run_id = Some("reused-name".into());
+    let focused = app.focused.clone();
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::Enter)));
+    assert_eq!(app.focused, focused);
+    assert_eq!(app.overlay, Overlay::None);
+}
+
+#[test]
+fn p10c_activity_keeps_live_run_details_when_the_sidebar_cannot_show_them() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.viewport_size = (1000, 600);
+    app.panels.activity = super::panels::parse_activity(&json!({"activity":{"agents":[
+        {"agent":"lead","session":"s1","run_id":"r1","state":"working","pane":"p1"}
+    ]}}));
+    app.panels.activity.runs = super::panels::parse_runs(&json!({"items":[
+        {"run_id":"r1","agent":"lead","started_ms":1,"state":"working","disposition":"live"}
+    ]}));
+    assert_eq!(app.panels.activity.runs.len(), 1);
+    app.panels.activity.runs_notice = Some("History read failed".into());
+    app.panels.activity.runs_more = true;
+    let _ = app.geometry();
+    let rows = app.panels.act_rows();
+    assert!(rows.iter().all(|row| row.run_id.is_none()));
+    assert!(rows.iter().any(|row| row.sub == "History read failed"));
+    assert!(rows.iter().any(|row| row.name == "More run history"));
+    app.panels.agents_collapsed = true;
+    assert!(
+        app.panels
+            .act_rows()
+            .iter()
+            .any(|row| row.run_id.as_deref() == Some("r1"))
+    );
+    app.panels.agents_collapsed = false;
+    app.panels.sidebar_on = false;
+    let _ = app.geometry();
+    assert!(
+        app.panels
+            .act_rows()
+            .iter()
+            .any(|row| row.run_id.as_deref() == Some("r1"))
+    );
+}
+
+#[test]
+fn p10c_jump_reaches_unwoken_mail_even_before_the_background_read() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let worker = app.call(
+        "agent.start",
+        json!({
+            "name":"mailer","kind":"shell","argv":["/bin/sh","-c","sleep 30"],
+            "placement":"split","focus":false
+        }),
+    );
+    let pane = worker["pane"].as_str().unwrap();
+    app.call("agent.report", json!({"agent":"mailer","state":"working"}));
+    app.call(
+        "agent.mail_send",
+        json!({"to":"mailer","body":"Synthetic task message"}),
+    );
+    assert_ne!(app.focused, pane);
+    app.open_bell();
+    assert_eq!(app.attention_count(), 1);
+    app.modifiers = if cfg!(target_os = "macos") {
+        winit::keyboard::ModifiersState::SUPER
+    } else {
+        winit::keyboard::ModifiersState::CONTROL | winit::keyboard::ModifiersState::SHIFT
+    };
+    app.bell_key(&WinitKey::Character("j".into()));
+    assert_eq!(app.focused, pane);
+}
+
+#[test]
+fn p10c_a_working_inbox_recipient_can_become_idle_without_losing_its_mail() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.overlay = Overlay::Bell;
+    app.panels.bell = vec![json!({
+        "agent":"worker","state":"working","pane":"p1","session":"s1","run_id":"r1",
+        "mail":{"unread_count":1,"unwoken_count":1}
+    })];
+    app.refresh_open_bell_mail(&json!([{
+        "agent":"worker","state":"idle","pane":"p1","session":"s1","run_id":"r1",
+        "mail":{"unread_count":1,"unwoken_count":1}
+    }]));
+    assert_eq!(app.inbox_entries().len(), 1);
+    assert_eq!(app.attention_count(), 1);
+    assert!(app.accessible_inbox().label.contains("1 need you"));
+}

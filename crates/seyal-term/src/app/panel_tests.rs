@@ -417,15 +417,25 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
         .map(|a| a["agent"].as_str().unwrap_or("").to_owned())
         .collect();
     assert_eq!(names, ["waiting", "idle-one", "finished"]);
-
     app.open_bell();
     assert!(app.overlay == Overlay::Bell);
-    assert_eq!(app.panels.bell.len(), 3);
+    let groups: Vec<_> = app
+        .inbox_entries()
+        .into_iter()
+        .map(|entry| entry.group)
+        .collect();
+    assert_eq!(
+        groups,
+        [super::panels::Group::NeedsYou, super::panels::Group::Done]
+    );
     assert_eq!(app.selected, 0);
     app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
     app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
     app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
-    assert_eq!(app.selected, 2, "the selection stops at the last row");
+    assert_eq!(
+        app.selected, 1,
+        "the selection stops at the last visible row"
+    );
     app.bell_key(&WinitKey::Named(NamedKey::ArrowUp));
     app.bell_key(&WinitKey::Named(NamedKey::ArrowUp));
     assert_eq!(app.selected, 0);

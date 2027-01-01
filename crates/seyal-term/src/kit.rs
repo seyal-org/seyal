@@ -1037,13 +1037,11 @@ pub(super) fn row_focus_ring(scene: &mut UiScene, rect: UiRect, colors: ChromeCo
 // K6 segmented control
 // ---------------------------------------------------------------------------------------------
 
-/// The tray metrics: the standard control, or the sidebar's larger one.
+/// The tray metrics of the standard control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SegSize {
     /// Padding 2, tray radius 9, item radius 7.
     Standard,
-    /// Padding 3, tray radius 11, item radius 8, gap 2.
-    Sidebar,
 }
 
 /// Draws the tray in `rect` with one item per label and the selected one raised. Returns the item
@@ -1112,7 +1110,6 @@ fn draw_segments<'a>(
 ) -> Vec<UiRect> {
     let (pad, tray_radius, radius, gap) = match size {
         SegSize::Standard => (2.0, 9.0, 7.0, 0.0),
-        SegSize::Sidebar => (3.0, 11.0, 8.0, 2.0),
     };
     fill_shape(scene, rect, tray_radius, tokens::tray(colors.dark));
     let inner = [

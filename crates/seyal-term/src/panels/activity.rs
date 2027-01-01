@@ -23,6 +23,9 @@ pub(in crate::app) fn place(x: &Value) -> Option<Place> {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct AgentNode {
     pub name: String,
+    pub session: Option<String>,
+    pub run_id: Option<String>,
+    pub(in crate::app) owned_tasks: Option<super::owned_tasks::OwnedTasks>,
     pub title: String,
     /// Whether the agent has a name of its own, not one Core generated from its kind.
     pub named: bool,
@@ -42,6 +45,33 @@ pub(in crate::app) struct AgentNode {
     pub subagents: Vec<String>,
     /// Finished and not looked at yet.
     pub unseen: bool,
+}
+
+/// The exact agent row last selected with the keyboard.
+#[derive(Clone, Debug)]
+pub(in crate::app) struct AgentSelection {
+    pub name: String,
+    session: Option<String>,
+    run_id: Option<String>,
+    place: Option<Place>,
+}
+
+impl AgentSelection {
+    pub(in crate::app) fn new(agent: &AgentNode) -> Self {
+        Self {
+            name: agent.name.clone(),
+            session: agent.session.clone(),
+            run_id: agent.run_id.clone(),
+            place: agent.place.clone(),
+        }
+    }
+
+    pub(in crate::app) fn matches(&self, agent: &AgentNode) -> bool {
+        self.name == agent.name
+            && self.session == agent.session
+            && self.run_id == agent.run_id
+            && self.place == agent.place
+    }
 }
 
 /// A background job or process.
@@ -109,6 +139,7 @@ pub(in crate::app) fn disposition_label(disposition: &str, state: RunState) -> S
         "closed" => match state {
             RunState::Completed => "Done".into(),
             RunState::Failed => "Failed".into(),
+            RunState::Cancelled => "Cancelled".into(),
             _ => "Ended".into(),
         },
         "orphaned" => "Ended at restart".into(),
@@ -332,6 +363,9 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 depth: 0,
                 title,
                 name,
+                session: opt(&x["session"], 64),
+                run_id: opt(&x["run_id"], 96),
+                owned_tasks: super::owned_tasks::OwnedTasks::parse(&x["owned_tasks"]),
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
                 state_secs: x["state_secs"].as_u64(),
                 dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),

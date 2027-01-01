@@ -3,7 +3,7 @@ use super::*;
 use crate::app::scene::Geometry;
 
 pub(super) const SIDEBAR_STRIP_HEIGHT: f32 = 42.0;
-const SIDEBAR_HEADER_HEIGHT: f32 = 76.0;
+const SIDEBAR_HEADER_HEIGHT: f32 = 82.0;
 const PANE_TOP: f32 = 8.0;
 
 /// The icon strip fits in an expanded sidebar. A rail or hidden sidebar keeps the window bar.
@@ -50,7 +50,15 @@ pub(in crate::app) fn window_drag_strip(app: &App, geometry: Geometry) -> Rect {
     }
 }
 
-/// These controls share the existing sidebar footer's accessible group and action handler.
+/// The region the toolbar paints above the panes (the whole title bar or just the sidebar).
+pub(in crate::app) fn toolbar_surface(app: &App, geometry: Geometry) -> Rect {
+    sidebar_frame(app, geometry).map_or([0.0, 0.0, geometry.viewport[2], TITLE_HEIGHT], |sidebar| {
+        [0.0, 0.0, sidebar[2], sidebar[1]]
+    })
+}
+
+/// These controls have a group independent of the sidebar footer.
+pub(in crate::app) const A11Y_WINDOW_CONTROLS: u64 = 0x7801_0005;
 const WINDOW_CONTROLS: [(u64, &str, super::Tool); 3] = [
     (0x7801_0002, "Search", super::Tool::Jump),
     (0x7801_0003, "Bell", super::Tool::Attention),
@@ -64,6 +72,10 @@ pub(in crate::app) fn window_control_rows(app: &App) -> Vec<(u64, String, bool)>
         .filter(|(_, _, tool)| toolbar.control_rect(tool).is_some())
         .map(|(id, label, _)| (*id, (*label).into(), false))
         .collect()
+}
+
+pub(in crate::app) fn is_window_control(node: accesskit::NodeId) -> bool {
+    WINDOW_CONTROLS.iter().any(|(id, _, _)| *id == node.0)
 }
 
 pub(in crate::app) fn activate_window_control(app: &mut App, node: accesskit::NodeId) -> bool {

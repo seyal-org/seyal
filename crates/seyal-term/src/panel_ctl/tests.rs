@@ -740,6 +740,9 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
     use crate::app::panels::{AgentNode, SidebarMenuAction::ShowAgentChanges};
     let mut app = sidebar_app();
     app.panels.activity.agents.push(AgentNode {
+        session: None,
+        run_id: None,
+        owned_tasks: None,
         name: "fixer".into(),
         title: "Fixer".into(),
         named: true,

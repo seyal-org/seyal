@@ -70,16 +70,17 @@ impl PaneRow {
 
     /// The status word, with when the wait began when Core said (for a spoken name).
     fn status_words(&self, status: Status) -> String {
-        let mut text = self.agent_status_detail(status);
+        let text = self.agent_status_detail(status);
         if let Some(clock) = self
             .wait
             .as_ref()
             .and_then(|w| w.since_unix)
             .map(super::super::agent_ui::clock_text)
         {
-            text.push_str(&format!(" since {clock}"));
+            format!("{text} since {clock}")
+        } else {
+            text
         }
-        text
     }
 
     pub(in crate::app) fn process_description(

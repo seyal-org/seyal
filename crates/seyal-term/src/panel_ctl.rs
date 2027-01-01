@@ -152,6 +152,7 @@ impl App {
             },
         );
         self.panels.rail_fit.set(planned.rail || yields.is_some());
+        self.panels.sidebar_fits.set(planned.left > 0.0);
         planned
     }
 
@@ -1236,6 +1237,8 @@ impl App {
 
 #[path = "panel_ctl/inbox.rs"]
 mod inbox;
+#[path = "panel_ctl/inbox_attention.rs"]
+mod inbox_attention;
 
 #[cfg(test)]
 #[path = "panel_ctl/tests.rs"]

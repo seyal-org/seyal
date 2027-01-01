@@ -38,6 +38,8 @@ pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
 #[path = "panels/activity.rs"]
 mod activity;
+#[path = "panels/owned_tasks.rs"]
+mod owned_tasks;
 pub(super) use activity::{order_run_tree, parse_runs};
 #[path = "panels/agents.rs"]
 pub(in crate::app) mod agents;
@@ -54,13 +56,13 @@ pub(super) use agents::{
 #[path = "panels/tests.rs"]
 mod tests;
 #[cfg(test)]
+pub(in crate::app) use self::bell::Tile;
+#[cfg(test)]
 use self::bell::age_text;
 pub(in crate::app) use self::bell::{
-    Act, BELL_MAX_ROWS, InboxEntry, InboxView, draw_inbox, draw_popups, entries as inbox_entries,
-    inbox_first, inbox_layout, inbox_wheel,
+    Act, BELL_MAX_ROWS, Group, InboxBounds, InboxEntry, InboxView, agent_needs_you, draw_inbox,
+    draw_popups, entries as inbox_entries, inbox_first, inbox_layout, inbox_wheel, unwoken_mail,
 };
-#[cfg(test)]
-pub(in crate::app) use self::bell::{Group, Tile};
 pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu};
 pub(super) use self::right::draw_right;
 const NONE: UiColor = [0; 4];
@@ -545,6 +547,7 @@ pub(super) enum SidebarMenuAction {
     HandoffAgent,
     /// Opens Changes for the agent: its home repository, then the others it entered.
     ShowAgentChanges,
+    ShowAgentRun,
     /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
     DownloadFromHost,
     /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
@@ -600,6 +603,7 @@ impl SidebarMenuAction {
             Self::ClearObjective => "Clear Objective",
             Self::HandoffAgent => "Hand Off Work…",
             Self::ShowAgentChanges => "Show Changes",
+            Self::ShowAgentRun => "Open Run Details",
             Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
             Self::SnoozeStatus => "Snooze Status",
@@ -626,7 +630,8 @@ impl SidebarMenuAction {
             | Self::HandoffAgent
             | Self::DownloadFromHost
             | Self::NewTab
-            | Self::ShowAgentChanges => 0,
+            | Self::ShowAgentChanges
+            | Self::ShowAgentRun => 0,
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus | Self::ClearObjective => {
                 2
             }
@@ -658,6 +663,8 @@ pub(super) struct SidebarMenu {
     pub target: super::accessibility::NavigationTarget,
     pub anchor: Point,
     pub actions: Vec<SidebarMenuAction>,
+    /// The run represented when the agent's menu was opened.
+    pub run_id: Option<String>,
     /// The workspace the menu is about: its colour and name, for the caption.
     pub caption: Option<(UiColor, String)>,
     /// Which swatch is the workspace's colour now (it gets the ring).
@@ -791,6 +798,7 @@ pub(super) struct PanelsState {
     pub rail: bool,
     /// The window is too narrow for the full sidebar, so the rail is shown (the setting is kept).
     pub rail_fit: std::cell::Cell<bool>,
+    pub sidebar_fits: std::cell::Cell<bool>,
     /// Where the title-bar tab capsules and the sidebar's rows were drawn in the scene last
     /// frame (`start..end`), so a workspace switch can slide them.
     pub slide_spans: [std::cell::Cell<(usize, usize)>; 2],
@@ -804,7 +812,7 @@ pub(super) struct PanelsState {
     pub agents_height: f32,
     /// The first entry of the section that is scrolled into view.
     pub agents_first: usize,
-    pub agent_keyboard: Option<String>,
+    pub agent_keyboard: Option<AgentSelection>,
     /// A divider drag: where the pointer pressed and the section's height then.
     pub agents_drag: Option<(f32, f32)>,
     pub tree_depth: TreeDepth,
@@ -895,6 +903,7 @@ impl PanelsState {
             sidebar_on: true,
             rail: false,
             rail_fit: std::cell::Cell::new(false),
+            sidebar_fits: std::cell::Cell::new(true),
             slide_spans: Default::default(),
             right_first: false,
             tabs_titlebar: false,
@@ -979,12 +988,14 @@ impl PanelsState {
                     .is_some_and(|id| requests.insert(id)),
                 Some("notice") => row["error"] == true,
                 Some("mail") => entry.group == bell::Group::NeedsYou,
-                // An input wait from an older hook may have no request record.
-                None if row["state"] == "blocked" => !pending.iter().any(|request| {
-                    ["pane", "agent"]
-                        .into_iter()
-                        .any(|key| row[key].is_string() && row[key] == request[key])
-                }),
+                // Keep clearable outcomes, even when they no longer need an answer.
+                None => {
+                    row["attention_key"].is_string()
+                        || bell::agent_needs_you(
+                            row,
+                            pending.iter().filter_map(|r| r["pane"].as_str()),
+                        )
+                }
                 _ => false,
             }
         });
@@ -1251,5 +1262,4 @@ pub(super) use review::{
 mod accessible;
 pub(super) use accessible::{
     A11Y_RUN_PANEL, AccessiblePanel, RunControl, RunControlState, accessible_panels, goto_actions,
-    needs_you_count,
 };

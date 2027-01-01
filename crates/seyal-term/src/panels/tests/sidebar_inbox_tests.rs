@@ -71,7 +71,7 @@ fn a_question_is_answered_not_approved() {
 #[test]
 fn inbox_rows_and_buttons_sit_inside_the_popover_and_nothing_overflows_the_window() {
     let entries = inbox_entries(&inbox_rows(), &Default::default());
-    let layout = inbox_layout(1000.0, 900.0, &entries, 0);
+    let layout = inbox_layout(bounds(1000.0, 900.0), &entries, 0);
     let frame = layout.frame;
     let headings: Vec<_> = layout
         .heads
@@ -99,12 +99,12 @@ fn inbox_rows_and_buttons_sit_inside_the_popover_and_nothing_overflows_the_windo
     let request = layout.rows.iter().find(|r| r.entry == 1).unwrap();
     assert!(request.acts[0].0[0] + request.acts[0].0[2] <= request.acts[1].0[0]);
     // A short window shows whole entries and scrolls the rest; nothing says "not shown".
-    let short = inbox_layout(1000.0, 300.0, &entries, 0);
+    let short = inbox_layout(bounds(1000.0, 300.0), &entries, 0);
     assert!(short.shown < entries.len() && short.frame[1] + short.frame[3] <= 300.0);
     assert_eq!(short.total, entries.len());
     // The empty inbox has a frame to say so in; a narrow window keeps it on screen.
-    assert!(inbox_layout(1000.0, 800.0, &[], 0).frame[3] > 0.0);
-    assert!(inbox_layout(200.0, 800.0, &entries, 0).frame[0] >= 0.0);
+    assert!(inbox_layout(bounds(1000.0, 800.0), &[], 0).frame[3] > 0.0);
+    assert!(inbox_layout(bounds(200.0, 800.0), &entries, 0).frame[0] >= 0.0);
     assert_eq!(age_text(1), "now");
     assert_eq!(age_text(5), "5s ago");
     assert_eq!(age_text(125), "2m ago");
@@ -116,10 +116,14 @@ fn drawn_inbox(entries: &[InboxEntry], selected: usize, act: usize, first: usize
     let mut scene = UiScene::default();
     draw_inbox(
         &mut scene,
-        (1180.0, 740.0),
+        bounds(1180.0, 740.0),
         &InboxView {
             keyed: true,
             entries,
+            needs_you: entries
+                .iter()
+                .filter(|e| e.group == Group::NeedsYou)
+                .count(),
             selected,
             act,
             pointer: [-1.0, -1.0],
@@ -195,7 +199,7 @@ fn twenty_entries_scroll_by_whole_rows_with_no_more_not_shown_line() {
         .map(|i| json!({"agent":format!("a{i}"),"state":"done","source":"observed","state_secs":5}))
         .collect();
     let entries = inbox_entries(&rows, &Default::default());
-    let top = inbox_layout(1180.0, 740.0, &entries, 0);
+    let top = inbox_layout(bounds(1180.0, 740.0), &entries, 0);
     assert!(top.shown < 20 && top.shown > 3);
     assert_eq!(top.total, 20);
     let scene = drawn_inbox(&entries, 0, 0, 0);
@@ -208,16 +212,16 @@ fn twenty_entries_scroll_by_whole_rows_with_no_more_not_shown_line() {
             .any(|s| s.rect[2] == 3.0 && s.rect[3] >= 24.0)
     );
     // The wheel moves whole entries, and the last position still fills the window.
-    let moved = inbox_wheel(740.0, &entries, 0, 3);
+    let moved = inbox_wheel(bounds(1180.0, 740.0), &entries, 0, 3);
     assert_eq!(moved, 3);
-    let end = inbox_wheel(740.0, &entries, 0, 100);
-    let bottom = inbox_layout(1180.0, 740.0, &entries, end);
+    let end = inbox_wheel(bounds(1180.0, 740.0), &entries, 0, 100);
+    let bottom = inbox_layout(bounds(1180.0, 740.0), &entries, end);
     assert_eq!(bottom.first + bottom.shown, 20, "the end is reachable");
     // Keyboard selection stays in view.
-    let first = inbox_first(740.0, &entries, 15, 0);
-    let seen = inbox_layout(1180.0, 740.0, &entries, first);
+    let first = inbox_first(bounds(1180.0, 740.0), &entries, 15, 0);
+    let seen = inbox_layout(bounds(1180.0, 740.0), &entries, first);
     assert!((seen.first..seen.first + seen.shown).contains(&15));
-    assert_eq!(inbox_first(740.0, &entries, 0, first), 0);
+    assert_eq!(inbox_first(bounds(1180.0, 740.0), &entries, 0, first), 0);
 }
 
 #[test]
@@ -262,6 +266,20 @@ fn p10_attention_list_keeps_only_one_copy_of_each_pending_request() {
     assert!(
         entries
             .iter()
+            .filter(|entry| entry.group == Group::NeedsYou)
             .all(|entry| matches!(entry.title.as_str(), "Approval" | "Problem"))
     );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.group == Group::Failed && entry.acts.contains(&Act::Clear))
+    );
+}
+
+fn bounds(width: f32, height: f32) -> InboxBounds {
+    InboxBounds {
+        width,
+        height,
+        bell: [width - 55.0, 10.0, 24.0, 24.0],
+    }
 }

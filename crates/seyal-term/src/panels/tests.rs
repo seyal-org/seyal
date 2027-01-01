@@ -639,6 +639,9 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
 
 fn mover() -> AgentNode {
     AgentNode {
+        session: None,
+        run_id: None,
+        owned_tasks: None,
         name: "fix-login".into(),
         title: "Fix the login test".into(),
         named: true,

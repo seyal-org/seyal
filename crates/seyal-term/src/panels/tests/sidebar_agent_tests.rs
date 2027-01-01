@@ -408,7 +408,9 @@ fn the_sidebar_stays_agent_only_in_both_tab_placements() {
             [0.0, 0.0, 308.0, 700.0],
             [-1.0, -1.0],
         ));
-        assert!(words.iter().any(|w| w == "a, Claude"));
+        assert!(words.iter().any(|word| word == "a"));
+        assert!(words.iter().any(|word| word == "Claude"));
+        assert!(words.iter().all(|word| word != "a, Claude"));
         assert!(
             words
                 .iter()
@@ -492,7 +494,11 @@ fn an_agent_row_keeps_its_details_and_has_no_redundant_button_on_hover() {
             .collect();
         assert_eq!(texts.len(), 2);
         assert!(texts[0].rect[1] + texts[0].rect[3] <= texts[1].rect[1]);
-        assert_eq!(texts[1].text, "a, Claude");
+        assert_eq!(texts[0].text, "a");
+        assert_eq!(
+            texts[1].text, "Claude",
+            "the name appears only in the first line"
+        );
         let words = words_of(&scene);
         assert!(
             !words

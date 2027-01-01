@@ -952,10 +952,8 @@ fn walk_pending_requests_in_inbox(count: usize) {
 
     let entries = app.inbox_entries();
     assert_eq!(entries.len(), count);
-    let layout = |app: &App| {
-        let [_, _, width, height] = app.geometry().viewport;
-        super::panels::inbox_layout(width, height, &entries, app.inbox_first)
-    };
+    let layout =
+        |app: &App| super::panels::inbox_layout(app.inbox_bounds(), &entries, app.inbox_first);
     let initial = layout(&app);
     assert_eq!(initial.heads[0].2, count);
     assert!(initial.shown < count, "the fixture must require scrolling");

@@ -1,10 +1,5 @@
 use super::*;
 
-/// The width of a pane's state chip for `status`.
-pub(in crate::app) fn status_pill_width(status: Status) -> f32 {
-    status_pill_width_for(&status.label())
-}
-
 /// The chip's text size, and the room before its words (edge, dot, gap) and after them.
 const PILL_TEXT: f32 = 10.5;
 const PILL_LEAD: f32 = 17.0;
@@ -77,7 +72,7 @@ pub(super) fn paint_status_pill(
     if let Some(mark) = style.mark(status) {
         super::kit::state_mark(
             scene,
-            [rect[0] + 7.5, rect[1] + 9.0],
+            [rect[0] + 10.0, rect[1] + 9.0],
             mark,
             super::kit::MarkSize::List,
             colors,

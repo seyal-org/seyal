@@ -22,7 +22,7 @@ pub(crate) const TILE_FILE: f32 = 16.0;
 pub(crate) const SETTINGS_NAV: f32 = 18.0;
 
 /// Sidebar tab tile inset from the row's leading edge.
-pub(crate) const SIDEBAR_TILE_INSET: f32 = 10.0;
+pub(crate) const SIDEBAR_TILE_INSET: f32 = 2.0;
 /// Nested pane tile inset.
 pub(crate) const NESTED_TILE_INSET: f32 = 8.0;
 /// Gap between a tile or orb and the label beside it.

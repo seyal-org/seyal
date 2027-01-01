@@ -484,6 +484,7 @@ impl App {
                 json!({"pane":focused,"direction":"previous","wrap":true}),
             ),
             Command::ClosePane => self.confirm_focused_pane_close(),
+            Command::JumpToAttention if self.jump_from_inbox_projection() => {}
             Command::JumpToAttention => match self.rt.call("attention.jump", json!({})) {
                 Ok(v) if v["jumped"] == false => self.confirm("No agent is waiting for you"),
                 Ok(v) => {

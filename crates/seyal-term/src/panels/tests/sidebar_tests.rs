@@ -58,11 +58,15 @@ fn the_agents_section_folds_to_its_header_and_never_disappears() {
     );
     assert!(folded.header[3] > 0.0, "the header stays");
     assert!(words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0])).contains(&"Agents".to_owned()));
-    // With nothing running it still says so.
+    // With nothing running, the folded heading occupies one row.
     let empty = PanelsState::new();
     let words = words_of(&drawn_sidebar(&empty, rect, [-1.0, -1.0]));
     assert!(words.iter().any(|w| w == "Agents"));
-    assert!(words.iter().any(|w| w.starts_with("No agents to show")));
+    assert!(!words.iter().any(|w| w.starts_with("No agents to show")));
+    assert_eq!(
+        empty.sidebar_view(rect).agents.section[3],
+        super::agents::AGENTS_HEADER
+    );
 }
 
 #[test]
@@ -506,8 +510,9 @@ fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
             .find(|s| (s.rect[2] - 18.0).abs() < 0.01 && (s.rect[3] - 18.0).abs() < 0.01)
             .expect("an 18 pt tile");
         assert_eq!(
-            tile.rect[0], 10.0,
-            "tiles start at 10 whatever the pane count"
+            tile.rect[0] + SidebarMetrics::default().padding,
+            16.0,
+            "tabs share the default sidebar icon edge whatever the pane count"
         );
     }
 }

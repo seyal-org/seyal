@@ -5,21 +5,15 @@ description: Find blocked agents, finished work, and recent changes.
 
 ## Check the bell
 
-**Not in release 1.0.0.** The Bell badge counts unanswered requests across tabs. The list shows those requests and problems that need attention. Follow live agents in the sidebar and open Activity for background work or run history.
+**Not in release 1.0.0.** The inbox opens under the Bell in each tab placement. Click the Bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows). The badge and **Needs you** heading count pending requests across tabs, agents waiting for input, problems and [mail that didn’t wake its recipient](/agents/coordination/#read-agent-mail). An input wait with a pending request appears through that request.
 
-
-Click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has four groups.
-
-- **Needs you** lists requests, agents waiting for input, problems and [mail that didn’t wake its recipient](/agents/coordination/#read-agent-mail). Use **Review** to open an approval or **Reject** to decline it. A question has **Answer**. **Show** opens the agent’s pane without acknowledging mail.
-- **Working** lists agents marked as working and background processes associated with an agent. Use the right panel’s **Activity** for other terminal programs and running jobs.
-- **Failed** lists failed agents. If an agent has mail that did not wake it, its row stays under **Needs you**.
-- **Done** lists agents that finished and unread alerts for finished turns. Core raises a finished-turn alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle. Seeing or clearing the alert removes the entry.
+Use **Review** to open an approval or **Reject** to decline it. A question has **Answer**. **Show** opens the agent’s pane without acknowledging mail. Clearable agent outcomes appear under **Failed** or **Done**. Follow live work in the sidebar and open **Activity** for background work or run history.
 
 A finished or failed agent row also has **Snooze** and **Clear**. **Clear** hides that outcome until something new happens in the pane. **Snooze** hides it for `ui.attention_snooze_minutes` (default 60), and it returns quietly. A hidden outcome stops marking the pane's edge. An agent's header still shows it. To show it again, right-click the pane's header or its row in the sidebar and choose **Show Status Again**. Waiting agents cannot be snoozed or cleared.
 
 A long list scrolls by whole entries. An empty inbox says “You're all caught up”.
 
-Scroll to reach pending requests below the visible rows. Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up.
+Scroll to reach pending requests below the visible rows. Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits panes with pending requests, agents waiting for input and recipients of mail that did not wake them. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up.
 
 ![Seyal activity view with one agent blocked, one working, and one finished](/images/release-1-0-0/agent-activity.png)
 
@@ -99,10 +93,11 @@ Select a run and press **Enter** to open its saved details, even when the run ha
 | --- | --- |
 | **Live** | The run is still going |
 | **Finished** or **Failed** | The run recorded this outcome |
+| **Cancelled** | The run was cancelled |
 | **Ended** | It closed without a recorded outcome, so it may have unfinished work |
 | **Ended at restart** | The service restarted under it |
 
-A run opens on its **Summary**. It shows the agent’s name, a state such as **Waiting for you** or **Working**, and a line of known facts. A **Needs you** card appears when an approval or question is pending. When the card offers review, click it or press **K**.
+Open a live run from its agent row’s **Open Run Details** menu. When the sidebar can’t show the agent list, **Agent runs** also offers the live run directly. A run opens on its **Summary**. It shows the agent’s name, a state such as **Waiting for you** or **Working**, and a line of known facts. A **Needs you** card appears when an approval or question is pending. When the card offers review, click it or press **K**.
 
 Below that are rows for what the run recorded:
 

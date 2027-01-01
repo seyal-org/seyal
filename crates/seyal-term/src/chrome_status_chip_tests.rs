@@ -204,9 +204,9 @@ fn p10_connections_footer_is_named_and_opens_the_existing_view() {
         app.chrome_colors(),
     );
     assert!(scene.texts().iter().any(|text| text.text == "Connections"));
-    let controls = app.accessible_host_chip();
+    let controls = window_control_rows(&app);
     for label in ["Search", "Bell", "Right panel"] {
-        assert!(controls.rows.iter().any(|(_, text, _)| text == label));
+        assert!(controls.iter().any(|(_, text, _)| text == label));
     }
     app.pointer = (
         f64::from(x + w / 2.0) * f64::from(app.scale),
@@ -247,4 +247,49 @@ fn p10_keyboard_shows_the_next_agent_card_immediately() {
     let child = row_card(&app);
     assert!(child.iter().any(|text| text == "tests"));
     assert!(!child.iter().any(|text| text == "lead"));
+}
+
+#[test]
+fn p10c_accessible_window_controls_work_with_no_sidebar_and_over_other_views() {
+    use crate::app::accessibility::AccessibilityIds;
+    let mut app = crate::app::ui_tests::app_with_tabs(1);
+    app.panels.sidebar_on = false;
+    let mut ids = AccessibilityIds::default();
+    let controls = window_control_rows(&app);
+    let geometry = app.geometry();
+    assert!(geometry.left_panel.is_none());
+    for overlay in [Overlay::ConnectionsView, Overlay::ReviewView] {
+        app.overlay = overlay;
+        let tree = app.accessible_tree(&mut ids, &[], &geometry);
+        for (id, label, _) in &controls {
+            assert!(tree.nodes.iter().any(|(key, node)| {
+                *key == accesskit::NodeId(*id) && node.label() == Some(label)
+            }));
+        }
+        let search = accesskit::NodeId(
+            controls
+                .iter()
+                .find(|(_, label, _)| label == "Search")
+                .unwrap()
+                .0,
+        );
+        assert!(!app.cx_accessible_click(search));
+        assert!(app.accessible_chip_click(search));
+        assert_eq!(app.overlay, Overlay::Palette);
+        app.set_overlay(Overlay::None);
+    }
+}
+
+#[test]
+fn p10c_the_sidebar_strip_does_not_overpaint_the_focus_glow_on_the_pane() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.viewport_size = (760, 520);
+    app.panels.tabs_titlebar = false;
+    let geometry = app.geometry();
+    let painted = toolbar_surface(&app, geometry);
+    let strip = window_drag_strip(&app, geometry);
+    assert_eq!(painted[2], strip[2]);
+    let card = geometry.pane([0.0, 0.0, 1.0, 1.0]).card;
+    assert!(card[0] >= painted[2]);
+    assert!(card[1] < strip[3]);
 }

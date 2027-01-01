@@ -723,7 +723,9 @@ impl App {
         if self.composer_press() {
             return;
         }
-        if self.cx_press() {
+        let covered_pane = matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
+            && self.pane_at(self.logical_pointer()).is_some();
+        if self.cx_press() || covered_pane {
             return;
         }
         if self.toast_click() || self.strip_click() || self.restore_notice_click() {

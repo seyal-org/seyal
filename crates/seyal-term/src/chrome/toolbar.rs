@@ -99,6 +99,11 @@ mod environment_tests {
 /// Space between the tray and the "+" / "⋯" buttons beside it.
 const TRAY_BUTTONS_GAP: f32 = 6.0;
 
+/// The Bell count fits within its button, including on a touching row of controls.
+pub(in crate::app) fn bell_badge_rect([x, y, w, _]: Rect) -> Rect {
+    [x + w - 16.0, y, 16.0, 16.0]
+}
+
 fn centered(x: f32, w: f32, h: f32) -> Rect {
     [x, (TITLE_HEIGHT - h) * 0.5, w, h]
 }
@@ -208,6 +213,7 @@ pub(in crate::app) struct Toolbar {
     #[cfg_attr(not(test), allow(dead_code))]
     window: Option<(usize, usize, usize)>,
     hidden_count: usize,
+    compact_overflow: bool,
 }
 
 /// The tray and the capsules in it (`docs/design/design-system.md` §3, §5).
@@ -244,8 +250,19 @@ impl Toolbar {
         let mut x = title_start(app);
         controls.push((centered(x, BUTTON, BUTTON), Tool::Sidebar));
         x += BUTTON + 8.0;
-        let workspace =
-            super::workspaces::button_rect(app, app.chrome_colors(), x, (width * 0.3).min(260.0));
+        let right_controls = 3.0 * (COMPACT_BUTTON + BUTTON_GAP);
+        let tab_controls = COMPACT_BUTTON + BUTTON + 14.0;
+        let max_workspace = if tabs_in_titlebar(app) {
+            (width - x - BAR_PAD_RIGHT - right_controls - tab_controls).max(96.0)
+        } else {
+            260.0
+        };
+        let workspace = super::workspaces::button_rect(
+            app,
+            app.chrome_colors(),
+            x,
+            (width * 0.3).min(max_workspace),
+        );
         controls.push((workspace, Tool::Workspaces));
         let left_end = workspace[0] + workspace[2];
         // Right, from the edge in: the side panel, Bell and Search.
@@ -279,6 +296,7 @@ impl Toolbar {
                 tray: None,
                 window: None,
                 hidden_count: 0,
+                compact_overflow: false,
             };
         }
         // Tabs are in the title bar: a tray after the workspace button holds resizable
@@ -317,7 +335,20 @@ impl Toolbar {
             12.0,
             super::kit::Weight::Medium,
         ) + 20.0;
-        let room = if scrolls { room - more_width } else { room }.max(0.0);
+        let compact_overflow = scrolls && room - more_width < TAB_MIN_WIDTH;
+        let overflow_width = if compact_overflow {
+            COMPACT_BUTTON
+        } else {
+            more_width
+        };
+        let room = if scrolls && !compact_overflow {
+            room - overflow_width
+        } else if scrolls {
+            0.0
+        } else {
+            room
+        }
+        .max(0.0);
         let widths = super::tabstrip::fit_widths(&natural, &mins, room);
         let content = widths.iter().sum::<f32>() + gaps(tabs.len());
         let view_x = tray_start + TRAY_PAD;
@@ -390,12 +421,17 @@ impl Toolbar {
         // The strip already reserved these slots. Rebuilding the coordinates can round an
         // exactly filled strip a fraction of a pixel past its budget at fractional scales.
         let button_fits = |at: f32| at + BUTTON <= region_end + 0.01;
+        if compact_overflow && at + COMPACT_BUTTON <= region_end + 0.01 {
+            // The switcher is the only way to choose a tab here. Give it the first slot.
+            controls.push((centered(at, COMPACT_BUTTON, BUTTON), Tool::Sessions));
+            at += COMPACT_BUTTON;
+        }
         if button_fits(at) {
             controls.push((centered(at, BUTTON, BUTTON), Tool::NewTab));
             at += BUTTON;
         }
-        if scrolls && at + more_width <= region_end + 0.01 {
-            controls.push((centered(at, more_width, BUTTON), Tool::Sessions));
+        if scrolls && !compact_overflow && at + overflow_width <= region_end + 0.01 {
+            controls.push((centered(at, overflow_width, BUTTON), Tool::Sessions));
         }
         Self {
             controls,
@@ -404,6 +440,7 @@ impl Toolbar {
             tray,
             window,
             hidden_count: tabs.len().saturating_sub(seen),
+            compact_overflow,
         }
     }
 
@@ -431,6 +468,7 @@ impl Toolbar {
             tray: None,
             window: None,
             hidden_count: 0,
+            compact_overflow: false,
         }
     }
 
@@ -488,10 +526,10 @@ impl Toolbar {
     pub(crate) fn draw(&self, scene: &mut UiScene, app: &App, width: f32, colors: ChromeColors) {
         let geometry = app.geometry();
         let sidebar_frame = frame::sidebar_frame(app, geometry);
-        if let Some(sidebar) = sidebar_frame {
+        if sidebar_frame.is_some() {
             shape(
                 scene,
-                [0.0, 0.0, sidebar[2], sidebar[1]],
+                frame::toolbar_surface(app, geometry),
                 0.0,
                 colors.sidebar,
                 NONE,
@@ -499,7 +537,7 @@ impl Toolbar {
         } else {
             shape(
                 scene,
-                [0.0, 0.0, width, TITLE_HEIGHT],
+                frame::toolbar_surface(app, geometry),
                 0.0,
                 colors.bar,
                 NONE,
@@ -550,7 +588,11 @@ impl Toolbar {
                     }
                     scene.text(UiText {
                         rect,
-                        text: format!("{} more", self.hidden_count),
+                        text: if self.compact_overflow {
+                            "⋯".to_owned()
+                        } else {
+                            format!("{} more", self.hidden_count)
+                        },
                         size: 12.0,
                         medium: true,
                         color: colors.text,
@@ -560,7 +602,7 @@ impl Toolbar {
                     continue;
                 }
                 Tool::Attention => {
-                    let count = app.pending_total.max(app.pending_requests.len());
+                    let count = app.attention_count();
                     let on = hot || app.overlay == Overlay::Bell;
                     button(scene, rect, Icon::Bell, hot, on, colors);
                     if count > 0 {
@@ -571,13 +613,13 @@ impl Toolbar {
                         };
                         // The needs-you colour, like the workspace button's pip, with a 2 pt ring in
                         // the window colour so it reads as cut out of the bar.
-                        let pill = [rect[0] + rect[2] - 16.0, rect[1] - 3.0, 20.0, 20.0];
+                        let pill = bell_badge_rect(rect);
                         scene.shape(UiShape {
                             rect: pill,
                             fill: colors.status_color(Status::AwaitingInput),
                             border: colors.canvas,
                             border_width: Some(2.0),
-                            radii: [10.0; 4],
+                            radii: [8.0; 4],
                             ..Default::default()
                         });
                         scene.text(UiText {

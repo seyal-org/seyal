@@ -381,7 +381,13 @@ impl App {
             && self.panels.keyboard_focus
             && let Some(agent) = &self.panels.agent_keyboard
             && self
-                .draw_tip(scene, toolbar, geometry, &Tip::Agent(agent.clone()), colors)
+                .draw_tip(
+                    scene,
+                    toolbar,
+                    geometry,
+                    &Tip::Agent(agent.name.clone()),
+                    colors,
+                )
                 .is_some()
         {
             return;
@@ -447,10 +453,18 @@ impl App {
                 let layout = self.panels.sidebar_view(geometry.left_panel?);
                 let keyed = self.panels.focus == Some(panels::PanelFocus::Sidebar)
                     && self.panels.keyboard_focus
-                    && self.panels.agent_keyboard.as_ref() == Some(name);
+                    && self
+                        .panels
+                        .agent_keyboard
+                        .as_ref()
+                        .is_some_and(|selected| selected.name == *name);
                 let (row, index) = if keyed {
                     layout.agents.rows.iter().find_map(|(row, item)| {
-                        (self.panels.activity.agents.get(item.0)?.name == *name)
+                        let agent = self.panels.activity.agents.get(item.0)?;
+                        self.panels
+                            .agent_keyboard
+                            .as_ref()?
+                            .matches(agent)
                             .then_some((*row, item.0))
                     })?
                 } else {
@@ -558,8 +572,8 @@ impl App {
         }
         // Where the bell's count pip is drawn (see `chrome.rs`), when there is a count.
         let pip = toolbar_rect(toolbar, &Tool::Attention)
-            .filter(|_| self.pending_total.max(self.pending_requests.len()) > 0)
-            .map(|bell| [bell[0] + bell[2] - 16.0, bell[1] - 3.0, 20.0, 20.0]);
+            .filter(|_| self.attention_count() > 0)
+            .map(super::chrome::bell_badge_rect);
         for (tool, command) in [
             (Tool::Sidebar, Command::CompactSidebar),
             (Tool::Panel, Command::ToggleChanges),
@@ -571,9 +585,7 @@ impl App {
             {
                 // The bell's count badge hangs off its top right corner: its hint stops short
                 // of it instead of covering it.
-                let reach = if matches!(tool, Tool::Attention)
-                    && self.pending_total.max(self.pending_requests.len()) > 0
-                {
+                let reach = if matches!(tool, Tool::Attention) && self.attention_count() > 0 {
                     BELL_COUNT_CLEARANCE
                 } else {
                     6.0

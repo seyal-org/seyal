@@ -180,12 +180,7 @@ impl PanelsState {
         if self.rail_shown() {
             return count.max(1) as f32 * RAIL_ROW + 14.0;
         }
-        let body = if count == 0 {
-            40.0
-        } else {
-            count as f32 * AGENT_ROW
-        };
-        AGENTS_HEADER + body + PAD
+        AGENTS_HEADER + count as f32 * AGENT_ROW + PAD
     }
 
     pub(in crate::app) fn agents_count(&self) -> usize {
@@ -200,7 +195,9 @@ impl PanelsState {
     pub(in crate::app) fn agents_split(&self, rect: Rect) -> (Rect, Rect) {
         let [x, y, w, h] = rect;
         let rail = self.rail_shown();
-        let section = if self.tabs_titlebar {
+        let section = if self.agents_count() == 0 && !rail {
+            AGENTS_HEADER
+        } else if self.tabs_titlebar {
             h
         } else if self.agents_collapsed && !rail {
             AGENTS_HEADER + PAD
@@ -291,6 +288,9 @@ impl PanelsState {
             return layout;
         }
         layout.header = [x, y, w, AGENTS_HEADER];
+        if agents.is_empty() {
+            return layout;
+        }
         if !self.tabs_titlebar && !self.agents_collapsed {
             layout.divider = [x, y - GRAB, w, GRAB * 2.0];
         }
@@ -301,30 +301,23 @@ impl PanelsState {
         let body_bottom = (y + h - PAD).max(body_top);
         let row_rect = |top, height| [x + PAD, top, (w - 2.0 * PAD).max(0.0), height];
         let mut cursor = body_top;
-        if agents.is_empty() {
-            let height = (body_bottom - cursor).min(40.0);
-            if height >= 20.0 {
-                layout.empty = Some([x + 14.0, cursor + 4.0, (w - 28.0).max(0.0), height - 4.0]);
-            }
+        let room = body_bottom - body_top;
+        let total = agents.len();
+        let overflow = total as f32 * AGENT_ROW > room;
+        let cue = if overflow && room >= AGENT_ROW + MORE_CUE {
+            MORE_CUE
         } else {
-            let room = body_bottom - body_top;
-            let total = agents.len();
-            let overflow = total as f32 * AGENT_ROW > room;
-            let cue = if overflow && room >= AGENT_ROW + MORE_CUE {
-                MORE_CUE
-            } else {
-                0.0
-            };
-            let shown = (((room - cue) / AGENT_ROW).floor() as usize).min(total);
-            let first = self.agents_first.min(total.saturating_sub(shown));
-            for &index in agents.iter().skip(first).take(shown) {
-                layout.rows.push((row_rect(cursor, AGENT_ROW), Item(index)));
-                cursor += AGENT_ROW;
-            }
-            layout.visible = layout.rows.len();
-            if cue > 0.0 {
-                layout.more = Some((row_rect(cursor, cue), total - layout.visible));
-            }
+            0.0
+        };
+        let shown = (((room - cue) / AGENT_ROW).floor() as usize).min(total);
+        let first = self.agents_first.min(total.saturating_sub(shown));
+        for &index in agents.iter().skip(first).take(shown) {
+            layout.rows.push((row_rect(cursor, AGENT_ROW), Item(index)));
+            cursor += AGENT_ROW;
+        }
+        layout.visible = layout.rows.len();
+        if cue > 0.0 {
+            layout.more = Some((row_rect(cursor, cue), total - layout.visible));
         }
         layout
     }
@@ -422,6 +415,9 @@ impl PanelsState {
     }
 
     fn task_progress(&self, agent: &AgentNode) -> Option<String> {
+        if let Some(tasks) = &agent.owned_tasks {
+            return Some(format!("{} of {} done", tasks.done, tasks.count));
+        }
         let run = self.run_for_agent(agent)?;
         if run.tasks_truncated || run.task_count != Some(run.tasks.len()) {
             return None;
@@ -516,6 +512,9 @@ impl PanelsState {
             .and_then(|wait| wait.detail.as_deref())
         {
             details.push(format!("Question · {question}"));
+        }
+        if let Some(tasks) = &agent.owned_tasks {
+            tasks.append_details(&mut details);
         }
         details
     }
@@ -812,7 +811,7 @@ pub(in crate::app) fn draw_agents(
     let t2 = tokens::text_secondary(colors.dark);
     let t3 = tokens::text_tertiary(colors.dark);
     // The line that sets the section off from the tabs.
-    if !state.tabs_titlebar {
+    if !state.tabs_titlebar || layout.entries == 0 {
         shape(
             scene,
             [x + 10.0, y, (w - 20.0).max(0.0), 1.0],
@@ -884,16 +883,13 @@ pub(in crate::app) fn draw_agents(
     icon(
         scene,
         [hx + hw - 20.0, hy + hh * 0.5],
-        if state.agents_collapsed && !state.tabs_titlebar {
+        if count == 0 || (state.agents_collapsed && !state.tabs_titlebar) {
             Icon::ChevronRight
         } else {
             Icon::ChevronDown
         },
         t3,
     );
-    if let Some(rect) = layout.empty {
-        label(scene, rect, "No agents to show", 12.0, t2, false);
-    }
     let labels = state.agent_labels();
     for &(rect, item) in &layout.rows {
         draw_row(
@@ -999,11 +995,21 @@ fn draw_row(
     };
     let focused = state.show_typing_outline(agent);
     if focused {
+        shape(
+            scene,
+            rect,
+            tokens::RADIUS_LENS,
+            tokens::line_select(colors.accent, colors.dark),
+            NONE,
+        );
         crate::app::kit::row_focus_ring(scene, rect, colors);
     } else if hovered
         || (state.focus == Some(PanelFocus::Sidebar)
             && state.keyboard_focus
-            && state.agent_keyboard.as_deref() == Some(agent.name.as_str()))
+            && state
+                .agent_keyboard
+                .as_ref()
+                .is_some_and(|selected| selected.matches(agent)))
     {
         shape(
             scene,
@@ -1015,13 +1021,21 @@ fn draw_row(
     }
     let t2 = tokens::text_secondary(colors.dark);
     let title = labels.get(item.0).map_or("", String::as_str);
-    let mut detail = match agent_kind(agent) {
-        Some(kind) if !kind.eq_ignore_ascii_case(&agent.name) => format!("{}, {kind}", agent.name),
-        Some(kind) => kind,
-        None => agent.name.clone(),
+    let base_title = title.split(super::SEPARATOR).next().unwrap_or(title);
+    let name = (!base_title.eq_ignore_ascii_case(&agent.name)).then_some(agent.name.as_str());
+    let kind = agent_kind(agent).filter(|kind| !base_title.eq_ignore_ascii_case(kind));
+    let mut detail = match (name, kind) {
+        (Some(name), Some(kind)) if !kind.eq_ignore_ascii_case(name) => format!("{name}, {kind}"),
+        (_, Some(kind)) => kind,
+        (Some(name), None) => name.to_owned(),
+        (None, None) => String::new(),
     };
     if let Some(progress) = state.task_progress(agent) {
-        detail = format!("{progress} · {detail}");
+        detail = if detail.is_empty() {
+            progress
+        } else {
+            format!("{progress} · {detail}")
+        };
     }
     let process = agent_tile(state, agent);
     let tile_size = crate::app::icon_metrics::TILE_ROW;
@@ -1046,22 +1060,33 @@ fn draw_row(
     let status = PanelsState::agent_status(agent).filter(|_| appearance.show_status);
     let title_size = colors.metrics.text_size.clamp(12.0, 16.0);
     let subtitle_size = (title_size - 1.5).min(14.0);
+    let full_w = kit::trailing_tab_mark(scene, [text_x, y, full_w, h], status, colors);
     kit::state_row(
         scene,
         [text_x, y + 4.0, full_w, 19.0],
         title,
-        status,
+        None,
         title_size,
         false,
         colors,
     );
     scene.text(UiText {
-        rect: [text_x, y + 23.0, full_w, 17.0],
+        rect: [
+            text_x,
+            y + 23.0,
+            full_w,
+            if agent.owned_tasks.is_some() {
+                15.0
+            } else {
+                17.0
+            },
+        ],
         text: kit::fit_end(&detail, subtitle_size, Weight::Regular, full_w),
         color: muted,
         size: subtitle_size,
         ..UiText::default()
     });
+    super::owned_tasks::draw_segments(scene, agent, [text_x, y + h - 5.0, full_w, 2.0], colors);
 }
 
 /// The tile token of an agent kind: the kind's own name when `manifest` has an entry for it, else

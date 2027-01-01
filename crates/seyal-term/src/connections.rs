@@ -413,25 +413,22 @@ impl App {
         let chip = self.host_chip();
         super::panels::AccessiblePanel {
             id: A11Y_HOST_CHIP - 1,
-            label: "Window controls".into(),
-            rows: chrome::window_control_rows(self)
-                .into_iter()
-                .chain([(
-                    A11Y_HOST_CHIP,
-                    match chip.forwards {
-                        0 => format!("Connections. {}", chip.label),
-                        1 => format!(
-                            "Connections. {}. 1 forward open on saved hosts.",
-                            chip.label
-                        ),
-                        n => format!(
-                            "Connections. {}. {n} forwards open on saved hosts.",
-                            chip.label
-                        ),
-                    },
-                    self.overlay == Overlay::ConnectionsView,
-                )])
-                .collect(),
+            label: "Connections".into(),
+            rows: vec![(
+                A11Y_HOST_CHIP,
+                match chip.forwards {
+                    0 => format!("Connections. {}", chip.label),
+                    1 => format!(
+                        "Connections. {}. 1 forward open on saved hosts.",
+                        chip.label
+                    ),
+                    n => format!(
+                        "Connections. {}. {n} forwards open on saved hosts.",
+                        chip.label
+                    ),
+                },
+                self.overlay == Overlay::ConnectionsView,
+            )],
         }
     }
 

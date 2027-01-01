@@ -17,6 +17,15 @@ pub(in crate::app) fn draw_connections_footer(
     if w <= 0.0 || h <= 0.0 {
         return;
     }
+    if !rail {
+        shape(
+            scene,
+            [x, y - 8.0, w, 1.0],
+            0.0,
+            tokens::line(colors.dark),
+            NONE,
+        );
+    }
     if hot {
         shape(scene, rect, 9.0, tokens::hover(colors.dark), NONE);
     }

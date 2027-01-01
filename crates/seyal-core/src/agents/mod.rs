@@ -46,6 +46,7 @@ pub mod mcp_registration;
 mod meta;
 mod ops;
 mod orch;
+mod panel_tasks;
 pub(crate) mod places;
 pub mod profile;
 mod profile_store;

@@ -154,15 +154,10 @@ pub(super) fn draw_tab_row_with(
         appearance,
     );
     let subtitle = tab_subtitle(tab, appearance);
-    let title_row = if subtitle.is_some() {
-        [text_x, y + 6.0, right - text_x, 18.0]
-    } else {
-        [text_x, y, right - text_x, h]
-    };
     right = text_x
         + crate::app::kit::trailing_tab_mark(
             scene,
-            title_row,
+            [text_x, y, right - text_x, h],
             status.map(|(status, _)| status),
             colors,
         );
@@ -461,47 +456,16 @@ pub(in crate::app) fn draw_sidebar_with(
         })
         .count();
     if !state.rail_shown() && !state.tabs_titlebar {
-        // One segment in the sidebar tray ("Targets" joins it when that is approved).
         let [hx, hy, _, hh] = layout.header;
-        let count = tabs.to_string();
-        let title_size = 12.0;
-        let seg_w =
-            crate::app::kit::text_width_w(heading, title_size, crate::app::kit::Weight::Semibold)
-                + 6.0
-                + crate::app::kit::text_width(&count, title_size - 0.5)
-                + 24.0
-                + 6.0;
-        let items = crate::app::kit::segmented(
+        crate::app::kit::section_header(
             scene,
-            [hx, hy, seg_w, hh],
-            &[""],
-            0,
-            crate::app::kit::SegSize::Sidebar,
+            [hx - 10.0, hy, layout.header[2], hh],
+            heading,
+            Some(tabs),
+            None,
+            crate::app::kit::HeaderStyle::Group,
             colors,
         );
-        if let Some(&[ix, iy, _, ih]) = items.first() {
-            let tabs_w = crate::app::kit::text_width_w(
-                heading,
-                title_size,
-                crate::app::kit::Weight::Semibold,
-            ) + 2.0;
-            label(
-                scene,
-                [ix + 12.0, iy, tabs_w, ih],
-                heading,
-                title_size,
-                colors.sidebar_text,
-                true,
-            );
-            label(
-                scene,
-                [ix + 12.0 + tabs_w + 4.0, iy, 28.0, ih],
-                &count,
-                title_size - 0.5,
-                colors.sidebar_muted,
-                false,
-            );
-        }
     }
     if !state.tabs_titlebar {
         if contains(layout.add, pointer) {
@@ -715,7 +679,9 @@ pub(in crate::app) fn draw_workspace_menu(
             | SidebarMenuAction::RenameTab
             | SidebarMenuAction::CustomColor
             | SidebarMenuAction::RenamePane => Leading::Glyph(Glyph::Pen),
-            SidebarMenuAction::ShowAgentChanges => Leading::Glyph(Glyph::Lines),
+            SidebarMenuAction::ShowAgentChanges | SidebarMenuAction::ShowAgentRun => {
+                Leading::Glyph(Glyph::Lines)
+            }
             SidebarMenuAction::MovePaneToTab => Leading::Glyph(Glyph::Arrows),
             SidebarMenuAction::RevealDirectory | SidebarMenuAction::DownloadFromHost => {
                 Leading::Glyph(Glyph::Folder)
