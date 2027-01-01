@@ -440,6 +440,7 @@ impl Runtime {
         host_id: &str,
         f: impl FnOnce(&mut Vec<ForwardRule>) -> Result<T, crate::proto::ErrorBody>,
     ) -> Result<T, crate::proto::ErrorBody> {
+        let _edit_gate = self.guard_saved_host_edit();
         let mut h = self.rx().edit_hosts()?;
         let prof = h
             .profiles

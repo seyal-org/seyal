@@ -9,7 +9,9 @@
 //! directly, which leaves the service and its shells running.
 
 #[cfg(target_os = "macos")]
-use super::menu_model::{Entry, MenuAction, MenuState, Role, System, action_for, id_of, model};
+use super::menu_model::{
+    EditLabels, Entry, MenuAction, MenuState, Role, System, action_for, id_of, model,
+};
 
 /// The installed menu bar. Its one owner is this thread (AppKit's main thread); AppKit holds only
 /// what it was handed.
@@ -30,6 +32,7 @@ pub(super) enum Handle {
 
 #[cfg(target_os = "macos")]
 thread_local! {
+    static EDIT_LABELS: std::cell::RefCell<(u64, EditLabels)> = std::cell::RefCell::new((0, EditLabels::default()));
     static INSTALLED: std::cell::RefCell<Option<Installed>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -159,6 +162,30 @@ pub(crate) fn update(state: &MenuState) {
             }
         }
         installed.shown = Some(state.clone());
+    });
+}
+
+/// The latest service labels, kept by the window thread with the rest of its native menu state.
+#[cfg(target_os = "macos")]
+pub(super) fn edit_labels(service: u64) -> EditLabels {
+    EDIT_LABELS.with(|labels| {
+        let current = labels.borrow();
+        if current.0 == service {
+            current.1.clone()
+        } else {
+            EditLabels::default()
+        }
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn update_edit_labels(service: u64, reply: &serde_json::Value) {
+    let incoming = EditLabels::from_reply(reply);
+    EDIT_LABELS.with(|labels| {
+        let mut current = labels.borrow_mut();
+        if current.0 != service || !incoming.supported || current.1.revision <= incoming.revision {
+            *current = (service, incoming);
+        }
     });
 }
 

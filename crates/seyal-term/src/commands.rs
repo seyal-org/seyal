@@ -310,7 +310,27 @@ impl App {
 
     /// Routine successes stay silent; only a failed action is surfaced.
     pub(super) fn note_action_result(&mut self, name: &str, value: &Value) {
+        if name == "edit.history" {
+            #[cfg(target_os = "macos")]
+            if value.get("error").is_none() || value["error"]["code"] == "unknown_method" {
+                macos_menu::update_edit_labels(self.rt.restarts(), value);
+                self.force_dirty = true;
+            }
+            return;
+        }
+        if name == pick::recently_closed::REOPEN_LAST && value["reopen_confirmation"].is_object() {
+            if let Some(reason) = value["skipped"].as_str() {
+                self.confirm(text_safe::clean(reason));
+            }
+            self.confirm_closed_reconnect(&value["reopen_confirmation"], value["params"].clone());
+            return;
+        }
         if let Some(error) = value.get("error") {
+            if matches!(name, "edit.undo" | "edit.redo") && error["code"] == "unknown_method" {
+                #[cfg(target_os = "macos")]
+                macos_menu::update_edit_labels(self.rt.restarts(), value);
+                return;
+            }
             let message = error["message"].as_str().or_else(|| error.as_str());
             let (text, detail) = super::notices::failure(
                 name,
@@ -327,6 +347,35 @@ impl App {
     /// Closing works like a document app: the last pane of a tab closes the tab, and closing the
     /// last tab closes the window. The service and its shells keep running either way.
     pub(super) fn after_action(&mut self, name: &str, value: &Value) {
+        if name == "layout.template.delete"
+            && let (Some(name), Some(revision)) = (
+                value["deleted_layout"].as_str(),
+                value["undo_revision"].as_u64(),
+            )
+        {
+            self.offer_layout_undo(name, revision);
+        }
+        if matches!(
+            name,
+            "edit.undo"
+                | "edit.redo"
+                | pick::recently_closed::REOPEN
+                | pick::recently_closed::REOPEN_LAST
+        ) {
+            self.request_layout();
+            if let Some(message) = value["notice"].as_str() {
+                self.confirm(text_safe::clean(message));
+            }
+            if self.undo_toast.as_ref().is_some_and(|toast| {
+                (name == "edit.undo" && toast.edit.is_some())
+                    || value["pane"] == toast.toast.pane
+                    || value["panes"]
+                        .as_array()
+                        .is_some_and(|panes| panes.iter().any(|pane| pane == &toast.toast.pane))
+            }) {
+                self.undo_toast = None;
+            }
+        }
         if matches!(name, "agent.start" | "agent.start_preset")
             && value["prompt"] == "queued"
             && value["initial_prompt"]["status"] == "waiting"
@@ -360,10 +409,16 @@ impl App {
                 .as_array()
                 .and_then(|all| all.iter().find(|w| w["id"] == id))
                 .and_then(|w| w["name"].as_str());
-            self.confirm(match closed {
-                Some(name) => format!("Closed workspace {name}; reopen is unavailable"),
-                None => "Closed the emptied workspace; reopen is unavailable".to_owned(),
-            });
+            let subject = closed.map_or_else(
+                || "the emptied workspace".to_owned(),
+                |name| format!("workspace {name}"),
+            );
+            let suffix = if value["closed_id"].is_number() {
+                ""
+            } else {
+                "; reopen is unavailable"
+            };
+            self.confirm(format!("Closed {subject}{suffix}"));
         }
         if self.snapshot_mode
             || !matches!(
@@ -479,7 +534,7 @@ impl App {
                 }
             }
             Command::Find => self.open_find(),
-            Command::ReopenClosed => self.action("pane.reopen", json!({})),
+            Command::ReopenClosed => self.reopen_last_closed(),
             Command::PopOutPane => self.action("pane.float_toggle", json!({"pane":self.focused})),
             Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
                 Ok(v) if self.ask_protected_broadcast("tab.broadcast", &v) => {}

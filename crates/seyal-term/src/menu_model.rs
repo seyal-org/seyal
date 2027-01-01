@@ -38,6 +38,9 @@ pub(crate) enum MenuAction {
     Palette,
     /// The action palette, narrowed to workspaces.
     GoToWorkspace,
+    UndoEdit,
+    RedoEdit,
+    RecentlyClosed,
     Copy,
     Paste,
     CloseTab,
@@ -106,9 +109,36 @@ pub(crate) struct Menu {
     pub entries: Vec<Entry>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EditLabels {
+    pub revision: u64,
+    pub supported: bool,
+    undo: Option<String>,
+    redo: Option<String>,
+}
+
+impl EditLabels {
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn from_reply(reply: &serde_json::Value) -> Self {
+        let label = |kind: &str| {
+            reply[kind]["label"]
+                .as_str()
+                .map(safe_label)
+                .filter(|label| !label.is_empty())
+        };
+        Self {
+            revision: reply["revision"].as_u64().unwrap_or(0),
+            supported: reply.get("undo").is_some() && reply.get("redo").is_some(),
+            undo: label("undo"),
+            redo: label("redo"),
+        }
+    }
+}
+
 /// What the window knows that changes which items are enabled.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MenuState {
+    pub edits: EditLabels,
     /// A pane has the focus.
     pub has_pane: bool,
     /// Tabs in the shown workspace.
@@ -233,6 +263,17 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
             title: "Edit",
             role: Role::Plain,
             entries: vec![
+                item(
+                    state.edits.undo.as_deref().unwrap_or("Undo"),
+                    MenuAction::UndoEdit,
+                    state.edits.undo.is_some(),
+                ),
+                item(
+                    state.edits.redo.as_deref().unwrap_or("Redo"),
+                    MenuAction::RedoEdit,
+                    state.edits.redo.is_some(),
+                ),
+                Separator,
                 item("Copy", MenuAction::Copy, pane),
                 item("Paste", MenuAction::Paste, pane),
                 Separator,
@@ -288,7 +329,14 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
         Menu {
             title: "History",
             role: Role::Plain,
-            entries: vec![cmd("Reopen Closed Pane", Command::ReopenClosed, true)],
+            entries: vec![
+                cmd("Reopen Last Closed", Command::ReopenClosed, true),
+                item(
+                    "Recently Closed…",
+                    MenuAction::RecentlyClosed,
+                    state.edits.supported,
+                ),
+            ],
         },
         Menu {
             title: "Window",

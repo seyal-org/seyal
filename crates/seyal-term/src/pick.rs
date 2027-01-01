@@ -4,6 +4,9 @@
 //! decision, the rows, the filter and what a pick sends are tested directly. The window reuses
 //! the palette's own list for the rows.
 
+#[path = "recently_closed/mod.rs"]
+pub(in crate::app) mod recently_closed;
+
 use serde_json::{Value, json};
 
 use super::form::{Choice, Control, Form, Kind};
@@ -32,6 +35,7 @@ pub(super) struct Pick {
     pub menu: Option<Menu>,
     /// The pick the menu was opened from; Esc returns to it.
     pub previous: Option<Box<Pick>>,
+    pub closed: Option<recently_closed::RecentlyClosed>,
 }
 
 /// Whether `form` is one choice and nothing else: its only field is a required pick or choice.
@@ -66,7 +70,33 @@ impl Pick {
             saved,
             menu: None,
             previous: None,
+            closed: None,
         })
+    }
+
+    pub(super) fn recently_closed(
+        list: recently_closed::RecentlyClosed,
+        can_back: bool,
+        saved: Saved,
+    ) -> Self {
+        Self {
+            form: Form::new(
+                recently_closed::REOPEN,
+                "Recently Closed",
+                "Bring Back",
+                vec![super::form::Field::new(
+                    "id",
+                    "Closed item",
+                    Control::Pick(Vec::new()),
+                )],
+            ),
+            at: 0,
+            can_back,
+            saved,
+            menu: None,
+            previous: None,
+            closed: Some(list),
+        }
     }
 
     /// The actions menu of a row. `saved` is the list the row was in (Esc returns to it) and
@@ -107,12 +137,21 @@ impl Pick {
 
     /// Read out with the token: "Open Saved Layout, choosing a saved layout".
     pub(super) fn announcement(&self) -> String {
+        if let Some(closed) = &self.closed {
+            return closed
+                .announcement()
+                .unwrap_or_else(|| self.title().to_owned());
+        }
         format!("{}, choosing {}", self.title(), with_article(&self.noun()))
     }
 
     /// The faint text in an empty filter.
     pub(super) fn placeholder(&self) -> String {
-        format!("Find {}\u{2026}", with_article(&self.noun()))
+        if self.closed.is_some() {
+            "Find a closed tab or pane".into()
+        } else {
+            format!("Find {}\u{2026}", with_article(&self.noun()))
+        }
     }
 
     fn choices(&self) -> &[Choice] {
@@ -123,6 +162,9 @@ impl Pick {
     /// they were given. Each row carries the position of its choice (`pick`); a disabled choice
     /// is a row that is not `available`, with its detail as the reason.
     pub(super) fn rows(&self, query: &str) -> Vec<Value> {
+        if let Some(closed) = &self.closed {
+            return closed.rows(query);
+        }
         let query = palette::normalize(query);
         let mut rows: Vec<Value> = self
             .choices()
@@ -163,6 +205,9 @@ impl Pick {
 
     /// What the list says when no row is shown: nothing exists yet, or nothing matches.
     pub(super) fn empty(&self, query: &str) -> (String, String) {
+        if let Some(closed) = &self.closed {
+            return closed.empty(query);
+        }
         let noun = self.noun();
         let plural = if noun.ends_with('s') {
             noun

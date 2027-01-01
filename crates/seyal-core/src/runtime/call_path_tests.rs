@@ -89,3 +89,28 @@ fn the_observed_result_type_follows_the_result() {
     rt.more.note_result("bench.thing", &json!([1]));
     assert_eq!(seen("bench.thing"), Some("array"));
 }
+
+#[test]
+fn person_edit_history_restores_workspace_name() {
+    let rt = Runtime::new();
+    crate::access::with_caller(Some(crate::access::Caller::full()), || {
+        let ws = rt
+            .call("workspace.create", json!({"name": "First"}))
+            .unwrap();
+        let id = &ws["workspace"];
+        rt.call(
+            "workspace.rename",
+            json!({"workspace": id, "name": "Second"}),
+        )
+        .unwrap();
+        assert_eq!(
+            rt.call("edit.history", json!({})).unwrap()["undo"]["label"],
+            "Undo Rename Workspace"
+        );
+        rt.call("edit.undo", json!({})).unwrap();
+        assert_eq!(
+            rt.call("workspace.get", json!({"workspace": id})).unwrap()["workspace"]["name"],
+            "First"
+        );
+    });
+}

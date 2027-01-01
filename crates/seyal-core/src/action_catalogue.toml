@@ -59,11 +59,37 @@ hints = { argv = '["npm", "run", "dev"]' }
 consequence = "Save this pane's choice for future service starts."
 row = [{ kind = "pane", rank = 21, title = "Configure Recovery", description = "Choose one program or conversation to reopen here." }]
 
+["closed.list"]
+title = "Recently Closed"
+description = "Find a tab or pane you closed in the last seven days."
+group = "Panes"
+visibility = "primary"
+keywords = ["recover", "undo close", "restore", "bring back", "history"]
+
+["closed.reopen_last"]
+title = "Reopen Last Closed"
+description = "Bring back the tab or pane you closed most recently."
+group = "Panes"
+visibility = "primary"
+keywords = ["recover", "undo close", "restore pane", "bring back"]
+
+["edit.undo"]
+title = "Undo"
+description = "Undo your most recent recorded workspace edit."
+group = "Workspaces"
+visibility = "primary"
+
+["edit.redo"]
+title = "Redo"
+description = "Redo the workspace edit you just undid."
+group = "Workspaces"
+visibility = "primary"
+
 ["pane.reopen"]
 title = "Reopen Closed Pane"
 description = "Bring back the pane you just closed."
 group = "Panes"
-visibility = "primary"
+visibility = "advanced"
 keywords = ["recover", "undo close", "restore pane", "bring back"]
 
 ["pane.zoom_toggle"]
