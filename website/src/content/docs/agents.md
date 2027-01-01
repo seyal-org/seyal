@@ -50,6 +50,8 @@ Other agents can run as ordinary terminal programs. To launch one as a tracked a
 | Done | Review the result and verify it in your project. |
 | Unknown | Seyal has no reliable state yet. Open the pane to see what's happening. |
 
+**Not in release 1.0.0.** In the window, agents and tasks use these words: **Needs you** (an approval or question; it replaces **Blocked**), **Failed**, **On hold**, **Working**, **Waiting** (for a task or its children; not **Idle**), **Done** and **Lost**. Each has its own mark in the sidebar, tabs, pane header and menus, and one row shows one mark. An agent that has reported nothing shows no mark and no **Unknown** word. When several agents share a tab, its mark shows the most urgent state. `agent.get`, `agent.state` and task rows give the same word.
+
 **Observed** indicates that Seyal inferred the state from terminal output. **Claimed** indicates that the agent or a hook reported it. The API calls the latter source `reported`. A status is a navigation cue. Verify completion through evidence such as a test result or diff.
 
 If you expect a prompt but see no blocked state, inspect the pane directly. A new agent version, unusual prompt, or wrapper can change what Seyal can detect. `agent.explain` shows the rule and evidence for a tracked agent, while `agent.discover` shows what Seyal sees in its process tree.
