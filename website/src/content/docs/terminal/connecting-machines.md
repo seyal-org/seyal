@@ -72,6 +72,8 @@ Return can wait for an exact match in your SSH config, recent Kubernetes context
 
 A host in trouble says so. While it signs in for its forwards, the row offers **Cancel**. After its `ssh` ended, it reads, for example, **ssh ended 2 minutes ago. Likely no answer.** and offers **Retry**. It also offers **Show Output** while the pane is still there.
 
+**Not in release 1.0.0.** With nothing typed, the command palette first lists what suits where you are. In a pane on a server it is headed by the server's name: **Upload to Host…**, **Download from Host…**, **Forward a Port…**, **Disconnect Host** and **Split Pane**. In the Connections view it reads **For Connections: NAME** for the selected host: **Add Remote Host…**, **Check Host**, **Connect to Host…**, **Forward a Port…** and **Import Hosts from SSH Config**. Only commands that can run there are listed, and the host is filled in from the pane or the selection. **Return** never runs one of them at once; it opens a form, a list or a view.
+
 ### Words that narrow the list: ssh, k8s, forward
 
 Type a word on its own, in Quick Connect or in the command palette, then press **Space** or **Tab**. The word becomes a pill and the list shows only that kind of thing. **Backspace** in an empty field removes the pill, and **Esc** goes back. The words work only there, never in a terminal pane.

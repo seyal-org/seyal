@@ -13,7 +13,7 @@ The menu bar includes Seyal’s workspace, pane and notification commands alongs
 |---|---|
 | Seyal | About, **Settings…**, **Keep Mac Awake**, Services, Hide, Hide Others, Show All, Quit |
 | File | New workspace, tab and agent task, split pane, command palette, go to workspace, close pane, tab, other tabs, workspace or window |
-| Edit | Copy, Paste, Find. **Not in release 1.0.0**: **Copy Command Output**, **Copy Command and Output**, and **Undo** and **Redo**, which name the edit they would reverse, such as **Undo Delete Layout** |
+| Edit | Copy, Paste, Find. **Not in release 1.0.0**: **Copy Command Output**, **Copy Command and Output**, **Give to Agent…**, and **Undo** and **Redo**, which name the edit they would reverse, such as **Undo Delete Layout** |
 | View | Sidebar, changed files, folder, activity (agents and background work), Quick Connect, Connections, next and previous tab and pane, text size. **Not in release 1.0.0**: **Arrange Panes**, **Choose Layout…** and **Move Pane…** (Enter Full Screen is macOS's own item) |
 | Notifications | Show Notifications, Jump to Agent That Needs You, Mark All as Read, Clear All Notices |
 | History | [**Reopen Last Closed**](/terminal/session-state/), the new name of **Reopen Closed Pane**, which now also brings back a closed tab (**Not in release 1.0.0**). **Recently Closed…** lists closed panes and tabs (**Not in release 1.0.0**) |
