@@ -177,7 +177,7 @@ fn structured_edit_completion_reports_paths_without_input_or_content() {
         + r#"
 [drivers.acp.edit]
 event = "tool_call"
-path_field = "/locations/*/path"
+path_field = "/content/*/path"
 "#;
     call(&rt, "agent.manifest_load", json!({"json":profile}));
     let opened = start(&rt, &workspace);
@@ -196,6 +196,37 @@ path_field = "/locations/*/path"
     );
     assert_eq!(evidence["written.txt"]["changed_since"], false);
     assert!(evidence["hand.txt"].is_null());
+    call(
+        &rt,
+        "agent.start",
+        json!({
+            "name":"other","kind":"worker","placement":"tab","cwd":workspace,
+            "argv":["/bin/sh","-c","exec cat"]
+        }),
+    );
+    let target = workspace.join("written.txt");
+    let original = fs::read_to_string(&target).unwrap();
+    let note = call(
+        &rt,
+        "review.comment",
+        json!({
+            "path":workspace,"tree":changes["tree"],"file":"written.txt","line":1,"text":"review this"
+        }),
+    );
+    let args = json!({
+        "path":workspace,"ids":[note["id"]],"agent":"structured","run_id":opened["run_id"],
+        "automatic":changes["attribution_context"]
+    });
+    let send = || rt.call("review.send", args.clone());
+    fs::write(&target, format!("{original}a hand edit\n")).unwrap();
+    assert_eq!(send().unwrap_err().code, "review_recipient_changed");
+    assert_eq!(count(&workspace, "prompt"), 1);
+    assert_eq!(wait(&rt, "idle")["submission"], agent["submission"]);
+    fs::write(&target, original).unwrap();
+    assert_eq!(send().unwrap()["sent"], 1);
+    wait(&rt, "idle");
+    assert_eq!(count(&workspace, "prompt"), 2);
+    close_named(&rt, "other");
     close(&rt);
 }
 

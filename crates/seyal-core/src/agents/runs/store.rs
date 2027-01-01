@@ -27,7 +27,7 @@ fn require_dir(path: &Path, create: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn private_file(path: &Path, create: bool) -> io::Result<()> {
+pub(super) fn private_file(path: &Path, create: bool) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta)
             if meta.is_file()
@@ -62,12 +62,35 @@ pub(super) fn record_path(root: &Path, id: &str, create: bool) -> io::Result<Pat
 fn read(root: &Path, id: &str) -> io::Result<(Record, u64)> {
     let path = record_path(root, id, false)?;
     let bytes = private::read_bounded(&path, MAX_FILE_BYTES as u64)?;
-    let mut row: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let mut row: Record = match serde_json::from_slice(&bytes) {
+        Ok(row) => row,
+        Err(original) => {
+            // The pre-release format put its evidence inline. Discard only those fields
+            // and apply the normal strict schema to the rest of the run.
+            let mut old: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+            let fields = old
+                .as_object_mut()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+            let old_repos = fields.remove("verified_repos");
+            let old_edits = fields.remove("edits");
+            if old_repos.is_none() && old_edits.is_none() {
+                return Err(io::Error::other(original));
+            }
+            let mut row: Record = serde_json::from_value(old).map_err(io::Error::other)?;
+            row.dirty = true;
+            row
+        }
+    };
     if !row.validate(id) {
         return Err(io::ErrorKind::InvalidData.into());
     }
     row.persistent = true;
-    Ok((row, bytes.len() as u64))
+    let evidence_bytes = path
+        .parent()
+        .and_then(|dir| super::edit_store::read(dir, &mut row));
+    row.evidence.incomplete = evidence_bytes.is_none() || row.evidence.incomplete;
+    Ok((row, bytes.len() as u64 + evidence_bytes.unwrap_or_default()))
 }
 
 pub(super) fn save(root: &Path, row: &Record) -> io::Result<()> {
@@ -75,6 +98,11 @@ pub(super) fn save(root: &Path, row: &Record) -> io::Result<()> {
     let bytes = serde_json::to_vec(row).map_err(io::Error::other)?;
     if bytes.len() > MAX_FILE_BYTES {
         return Err(io::ErrorKind::InvalidData.into());
+    }
+    // Save evidence first. If the files disagree after an interrupted write, the
+    // revision check drops the evidence and the history record remains usable.
+    if let Some(dir) = path.parent() {
+        let _ = super::edit_store::save(dir, row);
     }
     private::write_durable(&path, &bytes)
 }
@@ -193,6 +221,7 @@ impl Runtime {
                 return;
             };
             let result = save(&root, &record);
+
             let mut book = self.runs.locked();
             if let Some(row) = book.rows.get_mut(id) {
                 match result {

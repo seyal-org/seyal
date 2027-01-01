@@ -188,12 +188,18 @@ fn place_changes(rt: &Runtime, view: &Value, run: Option<&str>) -> Value {
             } else if !qualified {
                 return None;
             }
+            let change = rt.review_diff(root);
             match vcs::worktree::changes(root, None, None) {
                 Ok(mut c) => {
+                    rt.attach_file_attribution(root, change, &mut c, 3 << 10);
                     if let Some(o) = c.as_object_mut() {
-                        o.retain(|k, _| matches!(k.as_str(), "files" | "truncated"));
+                        o.retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "files" | "truncated" | "attribution" | "attribution_truncated"
+                            )
+                        });
                     }
-                    rt.attach_file_attribution(root, &mut c, 3 << 10);
                     if run.is_some_and(|id| !rt.remembered_run_checkout(id, repo)) {
                         entry["error"] = unavailable();
                     } else {
@@ -282,10 +288,11 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             let mut a: At = params(p)?;
             a.path = rt.authorize_repo(&a.path)?;
             // Observed from the file system and git, never from what an agent claims.
+            let change = rt.review_diff(&a.path);
             let mut changes =
                 vcs::worktree::changes(&a.path, a.baseline.as_deref(), a.begin.as_deref())
                     .map_err(ge)?;
-            rt.attach_file_attribution(&a.path, &mut changes, 24 << 10);
+            rt.attach_file_attribution(&a.path, change, &mut changes, 24 << 10);
             Ok(changes)
         }
         "changes.revert_hunk" => revert_hunk(rt, p),

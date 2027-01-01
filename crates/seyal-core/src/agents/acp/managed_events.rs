@@ -408,10 +408,8 @@ impl Runtime {
                             && m.provider_session == binding.provider_session
                     })
                     .ok_or(PermissionError::RunEnded)?;
-                let mut edit_paths = m.driver.take_edit_paths(binding.generation, &mut update);
-                if !matches!(m.status, Status::Working | Status::Blocked) {
-                    edit_paths.clear();
-                }
+                let edits = m.driver.take_edit_paths(binding.generation, &mut update);
+                let working = matches!(m.status, Status::Working | Status::Blocked);
                 let kind = update["sessionUpdate"].as_str().unwrap_or("unknown");
                 let safe = if kind == "agent_message_chunk" {
                     let chunk = update["content"]["text"].as_str().unwrap_or("");
@@ -454,14 +452,22 @@ impl Runtime {
                 m.events.push_back(label.clone());
                 m.updated_ms = crate::agents::now_ms();
                 drop(registry);
-                for path in edit_paths {
-                    self.record_run_file_edit(
-                        &binding.run_id,
-                        &binding.session,
-                        Some(binding.generation),
-                        None,
-                        &path,
-                    );
+                if working {
+                    if edits.incomplete {
+                        self.note_acp_edit_limit(
+                            &binding.run_id,
+                            &binding.session,
+                            binding.generation,
+                        );
+                    }
+                    for path in edits.paths {
+                        self.record_run_file_edit(
+                            &binding.run_id,
+                            &binding.session,
+                            binding.generation,
+                            &path,
+                        );
+                    }
                 }
                 let recorded = if kind == "plan_update" {
                     json!({"type":"plan","payload":label["payload"]})

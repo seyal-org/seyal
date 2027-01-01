@@ -236,9 +236,8 @@ impl App {
                 self.composer_answered(ticket, why);
             }
             Reply::Send { ticket, value } => {
-                let why = failure(&value).map(|(_, message)| message);
                 let summary = send_summary(&value);
-                self.sheet_answered(ticket, why, summary);
+                self.sheet_answered(ticket, failure(&value), summary);
             }
             Reply::Reverted {
                 repo,

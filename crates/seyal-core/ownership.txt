@@ -91,6 +91,8 @@ agents agents
 agents/acp/edit_reports.rs agents
 agents/acp/managed_prompt.rs agents
 agents/manifest/hook_profile.rs agents
+agents/extension_actions.rs agents
+agents/runs/edit_store.rs agents
 agents/runs/edits.rs agents
 # Term has its own source tree outside this manifest's Core architecture check.
 # ../seyal-term/src/panels/review_attribution.rs adapters

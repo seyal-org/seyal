@@ -15,7 +15,7 @@ use crate::app::kit;
 
 #[path = "review_file_list.rs"]
 mod file_list;
-use file_list::ListRow;
+use file_list::{ListRow, file_contributor};
 pub(in crate::app) use file_list::{file_list_row, file_step_order, list_rows};
 
 #[cfg(test)]
@@ -550,6 +550,13 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
             .status
             .map_or_else(|| "no changes".into(), |s| s.to_string());
         let mut label = format!("File {}, {status}, {} comments", f.path, f.comments);
+        if grouped
+            && layout.files[2] <= 0.0
+            && let Some(contributor) = file_contributor(state, &f.path)
+        {
+            label.push_str(", ");
+            label.push_str(contributor);
+        }
         if grouped && let Some(evidence) = state.changes.attribution.get(&f.path) {
             for mark in evidence.marks() {
                 label.push_str(", ");

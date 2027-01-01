@@ -64,7 +64,7 @@ impl Runtime {
             }
             "agent.report" => self.apply_agent_report(p, None),
             "agent.prompt" => {
-                self.prompt_session(p, None, false, Self::grant_token().as_deref(), None)
+                self.prompt_session(p, None, false, Self::grant_token().as_deref(), None, None)
             }
             "agent.wait" => self.agent_wait(p),
             "agent.interrupt" => {

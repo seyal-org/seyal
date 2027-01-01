@@ -267,6 +267,7 @@ impl Runtime {
         sid: &str,
         grant: Option<&str>,
         managed_task_id: Option<&str>,
+        recipient: Option<&super::runs::edits::ReviewRecipient>,
     ) -> CallResult {
         let name = p["agent"].as_str().unwrap_or_default().to_owned();
         self.x_check_holder(&name, sid, p["holder"].as_str())?;
@@ -281,7 +282,7 @@ impl Runtime {
         }
         let wait = p["wait"] == true;
         let timeout = crate::pool::wait(p["timeout_ms"].as_u64(), 120_000);
-        let mut admission = self.prompt_acp(p, Some(sid), grant, managed_task_id)?;
+        let mut admission = self.prompt_acp(p, Some(sid), grant, managed_task_id, recipient)?;
         if wait {
             let end = Instant::now() + timeout;
             loop {

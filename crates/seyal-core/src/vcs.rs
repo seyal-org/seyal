@@ -30,27 +30,43 @@ pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
         let Ok(meta) = std::fs::symlink_metadata(&dot) else {
             continue;
         };
-        let git_dir = if meta.is_dir() {
-            dot
-        } else if meta.is_file() {
-            // A repository is a tree a stranger may control: a `.git` that is a symlink to
-            // `/dev/zero` or a FIFO must never be read through (it would hang or exhaust memory).
-            let text = crate::private::read_regular(&dot, GIT_META_CAP)
-                .and_then(|b| String::from_utf8(b).ok())?;
-            let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
-            let target = Path::new(target);
-            if target.is_absolute() {
-                target.to_path_buf()
-            } else {
-                ancestor.join(target)
-            }
-        } else {
+        if !meta.is_dir() && !meta.is_file() {
             continue;
-        };
-        let head = read_head(&git_dir.join("HEAD"))?;
+        }
+        let head = checkout_head(ancestor)?;
         return Some((ancestor.to_path_buf(), branch_from_head(&head)));
     }
     None
+}
+
+pub(crate) fn checkout_head(root: &Path) -> Option<String> {
+    read_head(&checkout_git_dir(root)?.join("HEAD"))
+}
+
+pub(crate) fn checkout_git_dir(root: &Path) -> Option<PathBuf> {
+    let dot = root.join(".git");
+    let meta = std::fs::symlink_metadata(&dot).ok()?;
+    let git_dir = if meta.is_dir() {
+        dot
+    } else if meta.is_file() {
+        // Linked checkout pointers and HEAD are bounded regular reads.
+        let text = crate::private::read_regular(&dot, GIT_META_CAP)
+            .and_then(|b| String::from_utf8(b).ok())?;
+        let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+        root.join(target)
+    } else {
+        return None;
+    };
+    Some(git_dir)
+}
+
+/// Qualify a linked worktree by its bounded pointer back to this checkout's marker.
+pub(crate) fn worktree_points_back(root: &Path, git_dir: &Path) -> bool {
+    let backlink = crate::private::read_regular(&git_dir.join("gitdir"), GIT_META_CAP)
+        .and_then(|b| String::from_utf8(b).ok());
+    backlink.is_some_and(|path| {
+        git_dir.join(path.trim_end()).canonicalize().ok().as_ref() == Some(&root.join(".git"))
+    })
 }
 
 pub(crate) fn branch_from_head(head: &str) -> String {
@@ -68,7 +84,7 @@ pub(crate) fn branch_from_head(head: &str) -> String {
 
 /// The text of a `HEAD` file. A symbolic-link `HEAD` (`core.preferSymlinkRefs`) is read as the
 /// ref it names, never followed: any other link, a device or a pipe is refused.
-fn read_head(head: &Path) -> Option<String> {
+pub(crate) fn read_head(head: &Path) -> Option<String> {
     if head.symlink_metadata().ok()?.is_symlink() {
         let to = std::fs::read_link(head).ok()?;
         let to = to.to_str().filter(|t| t.starts_with("refs/"))?;

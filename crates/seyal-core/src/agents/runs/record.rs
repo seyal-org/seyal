@@ -97,10 +97,8 @@ pub(super) struct Record {
     pub adapter_health: Option<String>,
     pub home: Value,
     pub repos: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub verified_repos: BTreeMap<String, super::edits::Checkout>,
-    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
-    pub edits: VecDeque<super::edits::Edit>,
+    #[serde(skip)]
+    pub evidence: super::edit_store::Evidence,
     /// Owner-authorized roots captured at launch with their original directory identities.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub launch_roots: Vec<super::git::AuthorizedRoot>,
@@ -180,8 +178,7 @@ impl Record {
             adapter_health: None,
             home: Value::Null,
             repos: Vec::new(),
-            verified_repos: BTreeMap::new(),
-            edits: VecDeque::new(),
+            evidence: super::edit_store::Evidence::default(),
             launch_roots: Vec::new(),
             worktrees: Vec::new(),
             pending_git: None,
@@ -278,16 +275,6 @@ impl Record {
             || self.revision == u64::MAX
             || self.events.len() > MAX_EVENTS
             || self.repos.len() > super::super::places::MAX_REPOS
-            || self.verified_repos.len() > super::super::places::MAX_REPOS
-            || self.verified_repos.iter().any(|(path, id)| {
-                !self.repos.contains(path)
-                    || !id.valid()
-                    || !std::path::Path::new(path).is_absolute()
-                    || path.len() > super::git::MAX_PATH
-                    || path.chars().any(char::is_control)
-            })
-            || self.edits.len() > super::edits::MAX_EDITS
-            || self.edits.iter().any(|edit| !edit.valid(self))
             || self.launch_roots.len() > super::git::MAX_AUTHORIZED_ROOTS
             || self.launch_roots.iter().any(|root| !root.valid())
             || self.worktrees.len() > super::git::MAX_LINKS

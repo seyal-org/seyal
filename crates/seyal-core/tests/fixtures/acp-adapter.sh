@@ -49,9 +49,12 @@ while IFS= read -r line; do
             exec 0<&-; echo cancel-write-closed >> requests; sleep 1; exit 0 ;;
           *close-failure*) fail_close=1 ;;
           *edit-evidence-fixture*)
-            update '{"sessionUpdate":"tool_call","toolCallId":"edit-one","title":"private input sentinel","kind":"edit","status":"in_progress","locations":[{"path":"hand.txt"}],"rawInput":{"text":"private input sentinel"}}'
+            update '{"sessionUpdate":"tool_call","toolCallId":"edit-one","title":"private input sentinel","status":"in_progress","locations":[{"path":"hand.txt"}],"rawInput":{"text":"private input sentinel"}}'
             printf 'fixture edit\n' > written.txt
-            update '{"sessionUpdate":"tool_call_update","toolCallId":"edit-one","status":"completed","locations":[{"path":"written.txt"}],"content":[{"type":"content","content":{"type":"text","text":"private input sentinel"}}]}'
+            update '{"sessionUpdate":"tool_call_update","toolCallId":"edit-one","kind":"edit","status":"completed","locations":[{"path":"hand.txt"}],"content":[{"type":"diff","path":"written.txt","newText":"private input sentinel"},{"type":"content","path":"hand.txt","content":{"type":"text","text":"private input sentinel"}}]}'
+            update '{"sessionUpdate":"tool_call","toolCallId":"future-kind","kind":"read","status":"in_progress"}'
+            update '{"sessionUpdate":"tool_call_update","toolCallId":"future-kind","kind":"future_kind","status":"completed","rawOutput":{"text":"private input sentinel"}}'
+            update '{"sessionUpdate":"tool_call","toolCallId":"location-only","kind":"edit","status":"completed","locations":[{"path":"hand.txt"}]}'
             update '{"sessionUpdate":"tool_call","toolCallId":"failed-edit","title":"Failed edit","kind":"edit","status":"failed","locations":[{"path":"hand.txt"}]}'
             update '{"sessionUpdate":"tool_call","toolCallId":"retyped","title":"Corrected","kind":"edit","status":"in_progress","locations":[{"path":"hand.txt"}]}'
             update '{"sessionUpdate":"tool_call_update","toolCallId":"retyped","status":"completed","kind":"read"}'

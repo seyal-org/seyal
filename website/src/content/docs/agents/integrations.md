@@ -231,6 +231,6 @@ path_field = "tool_input.file_path"
 when = { field = "tool_name", values = ["Edit", "Write"] }
 ```
 
-An ACP profile can declare `[drivers.acp.edit]` with `event = "tool_call"` and `path_field = "/locations/*/path"`. Seyal records paths from completed edit, delete or move calls. A profile without an edit declaration contributes no per-file evidence.
+An ACP profile can declare `[drivers.acp.edit]` with `event = "tool_call"` and `path_field = "/content/*/path"`. Seyal records explicit diff paths from completed edit, delete or move calls. Tool locations can include files the agent only read. Until Seyal knows the tool kind, the update carries only routing information. A profile without an edit declaration contributes no per-file evidence.
 
 Hooks installed by 1.0.0 continue reporting the events already installed. Seyal offers to update managed hooks through the existing install flow. If the profile puts the edit event behind `agent.hook_post_tool`, enable that setting to install the event.

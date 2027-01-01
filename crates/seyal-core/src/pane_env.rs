@@ -701,6 +701,16 @@ impl Runtime {
                 self.note_ignored_hook(&a.pane, &session, "hook_kind_mismatch");
                 return Ok(json!({"applied":false,"ignored_reason":"hook_kind_mismatch"}));
             }
+            let edit_event = profile
+                .edit
+                .as_ref()
+                .is_some_and(|edit| edit.event == h.event);
+            let edit_binding = (edit_event
+                && h.edit_path.is_some()
+                && h.revision.is_some()
+                && self.caller_pane_token_session().as_deref() == Some(session.as_str()))
+            .then(|| self.pane_edit_binding(&a.pane, &session, &h.kind))
+            .flatten();
             if let Some(peer) = crate::runtime::state::socket_peer()
                 && let Some(own_session) = self.caller_pane_token_session()
             {
@@ -745,15 +755,10 @@ impl Runtime {
             if report_session()? != session {
                 return Ok(json!({"applied":false,"reason":"pane occupant changed"}));
             }
-            if let Some(path) = h.edit_path.as_deref()
-                && profile
-                    .edit
-                    .as_ref()
-                    .is_some_and(|edit| edit.event == h.event)
-                && self.caller_pane_token_session().as_deref() == Some(session.as_str())
-                && h.revision.is_some()
-            {
-                self.record_pane_edit(&a.pane, &session, &h.kind, path);
+            if edit_event && let Some(path) = h.edit_path.as_deref() {
+                if let Some(binding) = edit_binding.as_ref() {
+                    self.record_pane_edit(binding, &session, path);
+                }
                 h.fields = Value::Null;
             }
             hooked_session = Some(session);
@@ -957,6 +962,54 @@ mod refused_names_tests {
 #[cfg(test)]
 mod report_race_tests {
     use super::*;
+
+    #[test]
+    fn pane_edit_binding_fences_a_reused_foreground_and_run() {
+        let rt = Runtime::new();
+        let dir = std::env::temp_dir().join(format!(
+            "seyal-edit-binding-{}",
+            crate::private::random_hex(8).unwrap()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let git = |args: &[&str]| {
+            crate::vcs::git(&dir, args, None).unwrap();
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "--allow-empty", "-qm", "test"]);
+        std::fs::write(dir.join("edited.txt"), "changed").unwrap();
+        let start = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"writer", "kind":"worker", "placement":"tab",
+                    "argv":["/bin/sh","-c","exec cat"], "cwd":dir
+                }),
+            )
+            .unwrap();
+        let pane = start["pane"].as_str().unwrap();
+        let session = start["session"].as_str().unwrap();
+        let binding = rt.pane_edit_binding(pane, session, "worker").unwrap();
+        // A detection for a previous foreground process cannot qualify this hook.
+        rt.agents
+            .locked()
+            .get_mut("writer")
+            .unwrap()
+            .discovered_pgid = Some(i32::MAX);
+        assert!(rt.pane_edit_binding(pane, session, "worker").is_none());
+        {
+            let mut agents = rt.agents.locked();
+            let agent = agents.get_mut("writer").unwrap();
+            agent.discovered_pgid = None;
+            agent.run =
+                crate::agents::runs::Identity::new(crate::agents::runs::fresh_id().unwrap(), None);
+        }
+        // The prior hook cannot claim a write under either occupancy after replacement.
+        rt.record_pane_edit(&binding, session, dir.join("edited.txt").to_str().unwrap());
+        let changes = rt.call("changes.get", json!({"path":dir})).unwrap();
+        assert!(changes["attribution"].is_null(), "{changes}");
+        rt.shutdown(std::time::Duration::from_secs(5));
+        let _ = crate::test_support::remove_own(&dir);
+    }
 
     #[test]
     fn a_custom_wrapper_without_hooks_accepts_its_clis_hook() {

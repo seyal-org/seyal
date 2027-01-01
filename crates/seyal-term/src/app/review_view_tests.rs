@@ -1007,6 +1007,40 @@ fn review_send_uses_exact_attribution_and_leaves_the_shared_comment_for_a_choice
 }
 
 #[test]
+fn an_attribution_aware_sheet_requires_a_choice_without_current_evidence() {
+    let mut app = view_app();
+    app.panels.changes = super::super::panels::parse_changes(
+        REPO,
+        &json!({
+            "files":[{"path":"a.rs","status":"M"}],
+            "diff":DIFF,
+            "attribution_available":true
+        }),
+    );
+    listed(
+        &mut app,
+        json!({"comments":[
+            {"id":1,"file":"a.rs","side":"new","line":2,"text":"check","state":"current","revision":base()}
+        ]}),
+    );
+    let alpha = json!({"agent":"alpha","run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cwd":REPO,"state":"idle"});
+    let zeta = json!({"agent":"zeta","run_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cwd":"/away","state":"idle"});
+    app.open_send_sheet(&json!([alpha, zeta]));
+    assert!(sheet(&app).picked.is_none());
+    app.sheet_close();
+    app.open_send_sheet(&json!([alpha]));
+    assert_eq!(sheet(&app).to(), "alpha");
+    assert_eq!(sheet(&app).automatic_context.as_deref(), Some(""));
+    sent_as(&mut app, 5);
+    app.review_finished(Reply::Send {
+        ticket: 5,
+        value: json!({"error":{"code":"review_recipient_changed","message":"Choose an agent."}}),
+    });
+    assert!(sheet(&app).picked.is_none());
+    assert!(!sheet(&app).stale);
+}
+
+#[test]
 fn review_attribution_stays_readable_in_both_palettes_and_keyboard_only() {
     let mut app = view_app();
     app.panels.changes = attributed_changes(true);
@@ -1037,6 +1071,13 @@ fn review_attribution_stays_readable_in_both_palettes_and_keyboard_only() {
     }
     app.viewport_size = (700, 540);
     assert_eq!(app.review_view_layout().files[2], 0.0);
+    for dark in [false, true] {
+        let words = draw(&app, dark);
+        assert!(
+            words.iter().any(|word| word.contains("a.rs · alpha")),
+            "{words:?}"
+        );
+    }
     letter(&mut app, "]");
     assert_eq!(
         view::shown_path(&app.panels).as_deref(),
@@ -1052,4 +1093,9 @@ fn review_attribution_stays_readable_in_both_palettes_and_keyboard_only() {
     }
     letter(&mut app, "]");
     assert_eq!(view::shown_path(&app.panels).as_deref(), Some("b.rs"));
+    assert!(
+        draw(&app, true)
+            .iter()
+            .any(|word| word.contains("b.rs · You, or not known"))
+    );
 }

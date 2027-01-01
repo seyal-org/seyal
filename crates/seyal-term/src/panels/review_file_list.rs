@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{FileItem, PanelsState, first_row};
 
+pub(super) const UNKNOWN_CONTRIBUTOR: &str = "You, or not known";
+
 pub(in crate::app) enum ListRow {
     Heading(String),
     File(usize),
@@ -46,7 +48,7 @@ pub(in crate::app) fn list_rows(state: &PanelsState, files: &[FileItem]) -> Vec<
         rows.extend(group.into_iter().map(ListRow::File));
     }
     if !unknown.is_empty() {
-        rows.push(ListRow::Heading("You, or not known".into()));
+        rows.push(ListRow::Heading(UNKNOWN_CONTRIBUTOR.into()));
         rows.extend(unknown.into_iter().map(ListRow::File));
     }
     rows
@@ -81,4 +83,12 @@ pub(in crate::app) fn file_list_row(
         .position(matches)
         .map(|at| at + first)
         .or_else(|| rows.iter().position(matches))
+}
+
+/// Contributor for a narrow header, where the group name is off screen.
+pub(super) fn file_contributor<'a>(state: &'a PanelsState, path: &str) -> Option<&'a str> {
+    match state.changes.attribution.get(path) {
+        Some(evidence) => evidence.only_contributor().map(|only| only.agent.as_str()),
+        None => Some(UNKNOWN_CONTRIBUTOR),
+    }
 }

@@ -227,6 +227,8 @@ impl Runtime {
         );
         if let Some(dir) = places.get("current_dir") {
             object.insert("current_dir".into(), dir.clone());
+        } else {
+            object.remove("current_dir");
         }
     }
 
@@ -554,14 +556,20 @@ impl Runtime {
     }
 
     pub(crate) fn launch_branch(&self, root: &str) -> Option<String> {
-        use std::io::Read;
-        let mut head = String::new();
-        self.open_read_below(Path::new(root), Path::new(".git/HEAD"))
-            .ok()?
-            .take(4097)
-            .read_to_string(&mut head)
-            .ok()?;
-        (head.len() <= 4096).then(|| crate::vcs::branch_from_head(&head))
+        let root = Path::new(root);
+        let git_dir = crate::vcs::checkout_git_dir(root)?.canonicalize().ok()?;
+        if self.authorize_repo(&git_dir).is_err()
+            && !crate::vcs::worktree_points_back(root, &git_dir)
+        {
+            return None;
+        }
+        let head = crate::vcs::read_head(&git_dir.join("HEAD"))?;
+        let head = head.trim_end();
+        let branch = head.strip_prefix("ref: refs/heads/").is_some_and(|name| {
+            !name.is_empty() && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+        });
+        let detached = matches!(head.len(), 40 | 64) && head.bytes().all(|c| c.is_ascii_hexdigit());
+        (branch || detached).then(|| crate::vcs::branch_from_head(head))
     }
 
     /// Notes where an agent's process is now. This is an OS-qualified path observation only;
@@ -800,12 +808,13 @@ mod tests {
         let _target_session = start(&rt, "list-target", &foreign);
         let mut caller = crate::access::Caller::full();
         caller.sessions = Some(vec![caller_session]);
-        let mut malformed = json!({"agent":"broken","home":{"path":"unscoped"},"repos":["unscoped"],"repos_more":7});
+        let mut malformed = json!({"agent":"broken","home":{"path":"unscoped"},"repos":["unscoped"],"repos_more":7,"current_dir":"unscoped"});
         let empty = Places::default().view();
         Runtime::set_scoped_agent_list_places(&mut malformed, empty);
         assert!(malformed["home"].is_null());
         assert_eq!(malformed["repos"], json!([]));
         assert_eq!(malformed["repos_more"], 0);
+        assert!(malformed["current_dir"].is_null());
         for view in [
             crate::access::with_caller(Some(caller.clone()), || {
                 rt.ext_call("agent.list", json!({})).unwrap()

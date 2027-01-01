@@ -159,6 +159,7 @@ fn a_worktree_is_the_home_repository_and_the_repository_it_sits_in_is_another() 
     });
     assert_eq!(view["home"]["repo"], canon(&wt), "{view}");
     assert_eq!(view["repos"], json!([canon(&wt), main_text]), "{view}");
+    assert_eq!(view["home"]["branch"], "fix", "{view}");
     let _ = common::remove_own(&main);
 }
 
@@ -241,6 +242,32 @@ fn declared_edits_distinguish_shared_unknown_and_changed_since_after_restart() {
     for unknown in ["a.txt", "by-hand.txt", "link.txt"] {
         assert!(attribution[unknown].is_null(), "{view}");
     }
+    let sub = checkout.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(sub.join("package.json"), "second agent").unwrap();
+    git(&checkout, &["config", "diff.relative", "true"]);
+    let sub_changes = rt.call("changes.get", json!({"path":sub})).unwrap();
+    assert!(
+        sub_changes["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file["path"] == "package.json"),
+        "{sub_changes}"
+    );
+    assert!(
+        sub_changes["attribution"]["package.json"].is_null(),
+        "{sub_changes}"
+    );
+    git(&checkout, &["config", "--unset", "diff.relative"]);
+
+    let start = rt.call("changes.begin", json!({"path":checkout})).unwrap();
+    std::fs::write(checkout.join("package.json"), "since the different base").unwrap();
+    let started = rt
+        .call("changes.get", json!({"path":checkout,"begin":start["id"]}))
+        .unwrap();
+    assert!(started["attribution"].is_null(), "{started}");
+    std::fs::write(checkout.join("package.json"), "second agent").unwrap();
     let first = first.unwrap();
     let scope = seyal_core::access::Caller {
         sessions: Some(vec![first["session"].as_str().unwrap().to_owned()]),
@@ -275,13 +302,62 @@ fn declared_edits_distinguish_shared_unknown_and_changed_since_after_restart() {
     rt.shutdown(Duration::from_secs(5));
     drop(rt);
 
+    let records = layout.parent().unwrap().join("runs");
+    let run_dir = records.join(run.as_str().unwrap());
+    let legacy: Value =
+        serde_json::from_slice(&std::fs::read(run_dir.join("run.json")).unwrap()).unwrap();
+    assert!(
+        legacy.get("edits").is_none() && legacy.get("verified_repos").is_none(),
+        "{legacy}"
+    );
     let restarted = Runtime::try_with_state(Some(layout)).unwrap();
+    assert_eq!(
+        changes(&restarted)["attribution"]["package.json"]["changed_since"],
+        true
+    );
+    restarted
+        .call("files.roots", json!({"set":[checkout]}))
+        .unwrap();
+    let grant = seyal_core::access::Caller {
+        scopes: vec!["read".into()],
+        actions: Some(vec!["changes.get".into(), "agent.get".into()]),
+        ..seyal_core::access::Caller::full()
+    };
+    let scoped = seyal_core::access::with_caller(Some(grant), || changes(&restarted));
+    assert!(scoped["attribution"].is_null(), "{scoped}");
+    git(&checkout, &["switch", "-q", "-c", "different-branch"]);
+    assert!(changes(&restarted)["attribution"].is_null());
+    git(&checkout, &["switch", "-q", "work"]);
     assert_eq!(
         changes(&restarted)["attribution"]["package.json"]["changed_since"],
         true
     );
     let retained = restarted.call("run.get", json!({"run_id":run})).unwrap();
     assert_eq!(retained["home"]["path"], canon(&checkout), "{retained}");
+    restarted.shutdown(Duration::from_secs(5));
+    drop(restarted);
+    std::fs::write(run_dir.join("file-evidence.json"), "{broken").unwrap();
+    let restarted = Runtime::try_with_state(Some(
+        run_dir
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("layout.json"),
+    ))
+    .unwrap();
+    let archive = restarted.call("run.get", json!({"run_id":run})).unwrap();
+    assert_eq!(archive["home"]["path"], canon(&checkout), "{archive}");
+    let damaged = changes(&restarted);
+    assert_eq!(
+        damaged["attribution"]["package.json"]["agents"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{damaged}"
+    );
+    assert_eq!(damaged["attribution_truncated"], true, "{damaged}");
     // A replacement Git marker at the same directory name is a different checkout.
     let git_dir = checkout.join(".git");
     std::fs::rename(&git_dir, checkout.join("old-git-metadata")).unwrap();
@@ -351,4 +427,119 @@ fn live_agent_cd_away_and_back_keeps_home_and_remembers_both_repositories() {
         .unwrap();
     assert_eq!(changes["repos"][0]["repo"], canon(&home), "{changes}");
     assert_eq!(changes["repos"][1]["repo"], canon(&away), "{changes}");
+}
+
+#[test]
+fn automatic_review_send_rechecks_new_reports_unknown_files_and_the_run_cap() {
+    let checkout = repo("review-recipient");
+    let rt = Runtime::new();
+    let profile = json!({"version":1,"kinds":{"writer":{
+        "command":["/bin/sh"],
+        "hooks":{
+            "settings":[".seyal-test-writer","hooks.json"],
+            "events":[{"event":"AfterEdit","report":"hook"}],
+            "rules":[],
+            "edit":{"event":"AfterEdit","path_field":"tool_input.file_path"}
+        }
+    }}});
+    rt.call("agent.manifest_load", json!({"json":profile.to_string()}))
+        .unwrap();
+    let workspace = rt
+        .call("workspace.create", json!({"name":"review-edits"}))
+        .unwrap();
+    let start = |name: &str| {
+        rt.call(
+            "agent.start",
+            json!({
+                "kind":"writer", "name":name, "workspace":workspace["workspace"],
+                "cwd":checkout, "argv":["/bin/sh","-c","exec cat"]
+            }),
+        )
+        .unwrap()
+    };
+    let first = start("first");
+    let second = start("second");
+    let report = |opened: &Value, file: &str| {
+        let caller = seyal_core::access::Caller {
+            scopes: vec!["read".into(), "input".into()],
+            sessions: Some(vec![opened["session"].as_str().unwrap().to_owned()]),
+            panes: Some(vec![opened["pane"].as_str().unwrap().to_owned()]),
+            ..seyal_core::access::Caller::embedded()
+        };
+        seyal_core::access::with_caller(Some(caller), || {
+            let needs = rt.call("pane.report", json!({
+                "pane":opened["pane"], "hook":{"kind":"writer","event":"AfterEdit","needs":true}
+            })).unwrap();
+            rt.call(
+                "pane.report",
+                json!({
+                    "pane":opened["pane"], "hook":{
+                        "kind":"writer","event":"AfterEdit","edit_path":checkout.join(file),
+                        "revision":needs["revision"]
+                    }
+                }),
+            )
+            .unwrap();
+        });
+    };
+    for file in ["shared.txt", "unknown.txt", "sole.txt"] {
+        std::fs::write(checkout.join(file), "added text\n").unwrap();
+    }
+    report(&first, "shared.txt");
+    report(&first, "sole.txt");
+    let changes = || rt.call("changes.get", json!({"path":checkout})).unwrap();
+    let view = changes();
+    assert_eq!(
+        view["attribution"]["shared.txt"]["agents"][0]["agent"],
+        "first"
+    );
+    let comment = |file: &str| {
+        rt.call(
+            "review.comment",
+            json!({
+                "path":checkout,"tree":view["tree"],"file":file,"line":1,"text":"review this"
+            }),
+        )
+        .unwrap()["id"]
+            .clone()
+    };
+    let unknown = comment("unknown.txt");
+    let shared = comment("shared.txt");
+    let sole = comment("sole.txt");
+    let auto = |id: &Value| {
+        rt.call(
+            "review.send",
+            json!({
+                "path":checkout,"ids":[id],"agent":"first","run_id":first["run_id"],
+                "automatic":view["attribution_context"]
+            }),
+        )
+    };
+    assert_eq!(auto(&unknown).unwrap_err().code, "review_recipient_changed");
+    report(&second, "shared.txt");
+    assert_eq!(auto(&shared).unwrap_err().code, "review_recipient_changed");
+    for i in 0..63 {
+        let name = format!("cap-{i}.txt");
+        std::fs::write(checkout.join(&name), "another edit\n").unwrap();
+        report(&second, &name);
+    }
+    let capped = changes();
+    assert_eq!(capped["attribution_truncated"], true, "{capped}");
+    assert_eq!(auto(&sole).unwrap_err().code, "review_recipient_changed");
+    let comments = rt.call("review.list", json!({"path":checkout})).unwrap();
+    assert!(
+        comments["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|comment| comment["sent"].is_null())
+    );
+    rt.call(
+        "review.send",
+        json!({
+            "path":checkout,"ids":[sole],"agent":"first","run_id":first["run_id"]
+        }),
+    )
+    .unwrap();
+    rt.shutdown(Duration::from_secs(5));
 }

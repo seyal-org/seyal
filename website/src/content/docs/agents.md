@@ -19,7 +19,7 @@ For a task queued at launch, run `seyal --ctl agent.get '{"agent":"review"}'` wi
 
 When one agent is ready for a second opinion, [hand off a review](/agents/coordination/) with the relevant notes and track its reply. For changes in parallel, put each writer in its own [Git worktree](/terminal/git-review/).
 
-**Not in release 1.0.0.** An agent row retains its recorded home folder and branch as it moves. A separate line shows a verified working folder while it is away. After exit, the row can still name another repository the agent used. With **Save run history** enabled, you can reopen the run's home from **Activity** after restarting the service. [Show Changes](/terminal/git-review/#review-changes-beside-the-terminal) lists changes in the home checkout first, then the other recorded repositories.
+**Not in release 1.0.0.** With **Save run history** enabled, you can reopen a run’s recorded home folder and branch from **Activity** after restarting the service. [Show Changes](/terminal/git-review/#review-changes-beside-the-terminal) lists changes in the home checkout first, then the other recorded repositories.
 
 ## Supported agents
 

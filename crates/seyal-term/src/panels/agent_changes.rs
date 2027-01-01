@@ -31,6 +31,7 @@ pub(in crate::app) struct Changes {
     pub unusable: Vec<String>,
     pub attribution: std::collections::BTreeMap<String, FileAttribution>,
     pub attribution_truncated: bool,
+    pub attribution_context: Option<String>,
     pub diff: std::sync::Arc<str>,
     pub truncated: bool,
     pub error: Option<String>,
@@ -176,6 +177,13 @@ pub(in crate::app) fn parse_changes(repo: &str, value: &Value) -> Changes {
         unusable: Vec::new(),
         attribution: attribution::read(&value["attribution"]),
         attribution_truncated: value["attribution_truncated"] == true,
+        attribution_context: (value["attribution_available"] == true).then(|| {
+            value["attribution_context"]
+                .as_str()
+                .filter(|v| v.len() <= 64)
+                .unwrap_or_default()
+                .to_owned()
+        }),
     };
     changes.unusable = unusable;
     changes

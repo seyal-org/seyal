@@ -380,6 +380,18 @@ impl Runtime {
             .contains_key(&run)
     }
 
+    pub(crate) fn acp_run_is_running(&self, run: &str, session: &str) -> bool {
+        let driver = self
+            .acp
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .by_run
+            .get(run)
+            .filter(|managed| managed.session == session)
+            .map(|managed| managed.driver.clone());
+        driver.is_some_and(|driver| driver.process_is_running().unwrap_or(false))
+    }
+
     pub(crate) fn acp_view(&self, name: &str, expected: Option<&str>) -> CallResult {
         let (run, session, parent, root, kind) = {
             let agents = self.agents.locked();

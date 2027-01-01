@@ -181,6 +181,7 @@ pub const ERROR_CODES: &[&str] = &[
     "resize_denied",
     "review_required",
     "shutting_down",
+    "review_recipient_changed",
     "stale",
     "stale_prompt",
     "already_decided",

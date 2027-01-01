@@ -13,6 +13,7 @@ use super::{
     now_ms, req_str,
     review::{Record, Sent, Stored, bounded, clean, span, track},
     review_anchor::{State, Tracked},
+    runs::edits::ReviewRecipient,
     ship::Drafts,
 };
 use crate::{
@@ -300,6 +301,15 @@ impl Runtime {
             Value::Null => None,
             _ => Some(req_str(p, "run_id")?),
         };
+        let automatic = match &p["automatic"] {
+            Value::Null => None,
+            value => Some(value.as_str().filter(|v| v.len() <= 64).ok_or_else(|| {
+                err(
+                    "invalid_params",
+                    "automatic must be the review attribution context",
+                )
+            })?),
+        };
         let note = match &p["message"] {
             Value::Null => None,
             _ => Some(bounded(req_str(p, "message")?, "the message")?)
@@ -379,8 +389,23 @@ impl Runtime {
                 ),
             ));
         }
-        let (session, run_id) = self.x_occupant(agent)?;
+        let replaced_automatic = |error: ErrorBody| {
+            if automatic.is_some()
+                && matches!(
+                    error.code.as_str(),
+                    "not_found" | "agent_replaced" | "stale" | "unsupported_driver"
+                )
+            {
+                ReviewRecipient::changed()
+            } else {
+                error
+            }
+        };
+        let (session, run_id) = self.x_occupant(agent).map_err(replaced_automatic)?;
         let replaced = || {
+            if automatic.is_some() {
+                return ReviewRecipient::changed();
+            }
             err(
                 "stale",
                 format!("{agent} is not that run any more; choose the agent again"),
@@ -391,7 +416,11 @@ impl Runtime {
         }
         // A process that handed its files to a successor refuses before anything is typed.
         drop(self.review_file().edit()?);
-        let multiline = self.is_acp(agent) || self.get(&session)?.bracketed_paste();
+        let multiline = self.is_acp(agent)
+            || self
+                .get(&session)
+                .map_err(replaced_automatic)?
+                .bracketed_paste();
         let extras = Extras {
             session: self
                 .x_agent_may_mark_fixed(agent, &session)
@@ -409,7 +438,8 @@ impl Runtime {
         // the send went through. A failure here never fails the send.
         let marking = checkpoint.is_none() && !crate::access::current().is_grant();
         let start = marking.then(|| make_start(&scope.root).ok()).flatten();
-        if self.x_occupant(agent)? != (session.clone(), run_id.clone()) {
+        if self.x_occupant(agent).map_err(replaced_automatic)? != (session.clone(), run_id.clone())
+        {
             return Err(replaced());
         }
         // Known before the agent can see a word of it.
@@ -430,12 +460,24 @@ impl Runtime {
         }
         // The session is checked again where the text is queued. What remains: a new run under
         // the same name in the same session between the check above and that point.
-        let prompt = self.ext_prompt(
-            json!({"agent": agent, "text": out.text, "holder": p["holder"]}),
-            Some(&session),
-            false,
-            Self::grant_token().as_deref(),
-        )?;
+        let recipient = automatic
+            .map(|context| {
+                let files = selected
+                    .iter()
+                    .filter(|(r, _)| out.sent.contains(&r.id))
+                    .map(|(r, _)| r.file.clone());
+                self.prepare_review_recipient(&scope.root, context, &run_id, files)
+                    .ok_or_else(ReviewRecipient::changed)
+            })
+            .transpose()?;
+        let prompt = self
+            .ext_review_prompt(
+                json!({"agent": agent, "text": out.text, "holder": p["holder"]}),
+                &session,
+                Self::grant_token().as_deref(),
+                recipient.as_ref(),
+            )
+            .map_err(replaced_automatic)?;
         let since = marking && self.x_keep_sent(&scope.root, start.as_ref(), &out.sent);
         let recorded = self.x_review_record_sent(
             &out.sent,

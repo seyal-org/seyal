@@ -15,7 +15,7 @@ const MAX_PATH: usize = 2048;
 #[serde(deny_unknown_fields)]
 pub struct EditReport {
     pub event: String,
-    /// A JSON pointer to a path, or a path field on each array member.
+    /// The configured pointer to explicit diff paths.
     pub path_field: String,
 }
 
@@ -39,42 +39,46 @@ impl EditReport {
             })
     }
 
-    /// Absent and null mean leave the previous locations alone. An empty collection
-    /// replaces them, as it does in the ACP tool-call update.
-    fn paths(&self, update: &Value) -> Option<Vec<String>> {
-        let mut out = Vec::new();
-        let mut add = |value: &Value| {
-            if let Some(path) = value.as_str().filter(|p| {
-                !p.is_empty() && p.len() <= MAX_PATH && !p.chars().any(char::is_control)
-            }) && !out.iter().any(|known| known == path)
-            {
-                out.push(path.to_owned());
+    /// Absent and null leave the last payload alone. A new content list replaces it.
+    /// Older declarations can load, but only ACP diff entries can report writes.
+    fn paths(&self, update: &Value) -> Option<ReportedEdits> {
+        if self.path_field != "/content/*/path" {
+            return None;
+        }
+        let content = update.get("content")?.as_array()?;
+        let mut out = ReportedEdits::default();
+        for entry in content.iter().filter(|entry| entry["type"] == "diff") {
+            let Some(path) = entry["path"].as_str().filter(|path| {
+                !path.is_empty() && path.len() <= MAX_PATH && !path.chars().any(char::is_control)
+            }) else {
+                continue;
+            };
+            if out.paths.iter().any(|known| known == path) {
+                continue;
             }
-        };
-        if let Some((array, field)) = self.path_field.split_once("/*") {
-            let raw = update.pointer(array).filter(|v| !v.is_null())?;
-            if let Some(items) = raw.as_array() {
-                for path in items
-                    .iter()
-                    .take(MAX_PATHS)
-                    .filter_map(|item| item.pointer(field))
-                {
-                    add(path);
-                }
+            if out.paths.len() == MAX_PATHS {
+                out.incomplete = true;
+                break;
             }
-        } else {
-            add(update.pointer(&self.path_field).filter(|v| !v.is_null())?);
+            out.paths.push(path.to_owned());
         }
         Some(out)
     }
 }
 
 #[derive(Default)]
+pub(super) struct ReportedEdits {
+    pub(super) paths: Vec<String>,
+    pub(super) incomplete: bool,
+}
+
+#[derive(Default)]
 struct ToolCall {
     kind_is_edit: Option<bool>,
+    ever_edit: bool,
     declared: bool,
     complete: bool,
-    paths: Vec<String>,
+    edits: ReportedEdits,
 }
 
 #[derive(Default)]
@@ -87,72 +91,80 @@ pub(super) struct PendingEdits {
 
 impl Driver {
     /// Retain only routing metadata when publishing edit updates to clients and the run log.
-    pub(super) fn take_edit_paths(&self, generation: u64, update: &mut Value) -> Vec<String> {
-        let Some((edit, pending)) = &self.edits else {
-            return Vec::new();
-        };
+    pub(super) fn take_edit_paths(&self, generation: u64, update: &mut Value) -> ReportedEdits {
         let event = update["sessionUpdate"].as_str().unwrap_or_default();
         if !matches!(event, "tool_call" | "tool_call_update") {
-            return Vec::new();
+            return ReportedEdits::default();
         }
-        let mut pending = pending.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.pending_edits.lock().unwrap_or_else(|e| e.into_inner());
         if pending.generation != generation {
             pending.generation = generation;
             pending.calls.clear();
         }
-        let kind = update["kind"]
-            .as_str()
-            .map(|kind| matches!(kind, "edit" | "delete" | "move"));
+        let kind = update["kind"].as_str().and_then(|kind| match kind {
+            "edit" | "delete" | "move" => Some(true),
+            "read" | "search" | "execute" | "think" | "fetch" | "switch_mode" | "other" => {
+                Some(false)
+            }
+            _ => None,
+        });
+        let kind_present = update.get("kind").is_some();
         let id = update["toolCallId"]
             .as_str()
             .filter(|id| !id.is_empty() && id.len() <= 256);
-        let mut private = kind == Some(true);
-        let mut paths = Vec::new();
-        let mut recognized = false;
+        let status = update["status"]
+            .as_str()
+            .filter(|status| matches!(*status, "pending" | "in_progress" | "completed" | "failed"));
+        let edit = self.edit.as_ref();
+        let declared = edit.is_some_and(|edit| event == edit.event);
+        let mut private = kind != Some(false);
+        let mut edits = ReportedEdits::default();
         if let Some(id) = id {
-            if (event == "tool_call" || event == edit.event)
-                && pending.calls.len() < MAX_CALLS
-                && !pending.calls.contains_key(id)
-            {
-                pending.calls.insert(id.to_owned(), ToolCall::default());
+            if (event == "tool_call" || declared) && pending.calls.len() < MAX_CALLS {
+                pending.calls.entry(id.to_owned()).or_default();
             }
             if let Some(call) = pending.calls.get_mut(id) {
-                recognized = true;
-                private |= call.kind_is_edit == Some(true);
+                call.ever_edit |= kind == Some(true);
+                let current_kind = if kind_present {
+                    kind
+                } else {
+                    call.kind_is_edit
+                };
+                private = call.ever_edit || current_kind != Some(false);
                 if !call.complete {
-                    call.kind_is_edit = kind.or(call.kind_is_edit);
-                    call.declared |= event == edit.event;
-                    if let Some(replacement) = edit.paths(update) {
-                        call.paths = replacement;
+                    if current_kind != Some(true) {
+                        call.edits = ReportedEdits::default();
                     }
-                    if let Some(status @ ("completed" | "failed")) = update["status"].as_str() {
+                    call.kind_is_edit = current_kind;
+                    call.declared |= declared;
+                    if call.kind_is_edit == Some(true)
+                        && let Some(replacement) = edit.and_then(|edit| edit.paths(update))
+                    {
+                        call.edits = replacement;
+                    }
+                    if let Some(status @ ("completed" | "failed")) = status {
                         call.complete = true;
                         if status == "completed" && call.declared && call.kind_is_edit == Some(true)
                         {
-                            paths = std::mem::take(&mut call.paths);
+                            edits = std::mem::take(&mut call.edits);
                         } else {
-                            call.paths.clear();
+                            call.edits = ReportedEdits::default();
                         }
                     }
                 }
+            } else if edit.is_some_and(|edit| edit.path_field == "/content/*/path")
+                && pending.calls.len() == MAX_CALLS
+                && kind != Some(false)
+            {
+                edits.incomplete = true;
             }
         }
         if private {
             *update = json!({
-                "sessionUpdate": update["sessionUpdate"], "toolCallId": update["toolCallId"],
-                "kind": update["kind"], "status": update["status"],
+                "sessionUpdate": event, "toolCallId": id,
+                "kind": update["kind"].as_str().filter(|_| kind.is_some()), "status": status,
             });
-        } else if !recognized
-            && event == "tool_call_update"
-            && kind.is_none()
-            && let Some(fields) = update.as_object_mut()
-        {
-            // A bare update without a matching start may still contain edit content.
-            // Keep its structured metadata and drop free-form payloads.
-            for field in ["content", "rawInput", "rawOutput", "title"] {
-                fields.remove(field);
-            }
         }
-        paths
+        edits
     }
 }

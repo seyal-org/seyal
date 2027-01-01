@@ -1,9 +1,11 @@
 //! `agent.prompt`: typing a prompt into an agent, waiting for it to be taken, and interrupting it.
 
 use super::*;
+use crate::agents::runs::edits::ReviewRecipient;
 
 pub(crate) enum SubmissionText<'a> {
     Prompt(&'a str),
+    Review(&'a str, &'a ReviewRecipient),
     Internal(&'a str),
     Task { text: &'a str, task_id: &'a str },
 }
@@ -40,11 +42,25 @@ impl Runtime {
             })
         });
         let pty = self.get(session)?;
+        let recipient = match text.as_ref() {
+            Some(SubmissionText::Review(_, recipient)) => Some(*recipient),
+            _ => None,
+        };
+        if let Some(recipient) = recipient {
+            recipient.check_live(self)?;
+            recipient.check_change(self)?;
+        }
         let mut agents = self.agents.locked();
+        if let Some(recipient) = recipient {
+            recipient.check_occupants(&agents)?;
+        }
         let agent = agents
             .get_mut(name)
             .ok_or_else(|| err("not_found", "agent disappeared"))?;
         self.check_agent_session(name, &agent.session, Some(session))?;
+        if recipient.is_some_and(|recipient| recipient.run != agent.run.id) {
+            return Err(ReviewRecipient::changed());
+        }
         evidence
             .check_agent(agent)
             .map_err(|e| err("not_ready", e.message))?;
@@ -69,7 +85,9 @@ impl Runtime {
             evidence.composer.map(|proof| proof.screen_epoch),
         );
         let typed = text.as_ref().map(|text| match text {
-            SubmissionText::Prompt(text) | SubmissionText::Internal(text) => *text,
+            SubmissionText::Prompt(text)
+            | SubmissionText::Review(text, _)
+            | SubmissionText::Internal(text) => *text,
             SubmissionText::Task { text, .. } => *text,
         });
         let turn = TurnRecord::submitted(&screen_text(&screen), typed);
@@ -82,10 +100,26 @@ impl Runtime {
         {
             return Err(err("foreground_changed", "discovered foreground changed"));
         }
-        let result = send(&agent.kind)?;
+        let result = {
+            let review = recipient
+                .map(|recipient| {
+                    let book = self.runs.locked();
+                    recipient.check_evidence(&book)?;
+                    Ok::<_, crate::proto::ErrorBody>(book)
+                })
+                .transpose()?;
+            let result = send(&agent.kind)?;
+            drop(review);
+            result
+        };
         self.discard_screen_reply(session, None);
         // Report intake needs this same lock, so a reply cannot overtake its accepted prompt.
-        if let Some(SubmissionText::Prompt(text) | SubmissionText::Task { text, .. }) = text {
+        if let Some(
+            SubmissionText::Prompt(text)
+            | SubmissionText::Review(text, _)
+            | SubmissionText::Task { text, .. },
+        ) = text
+        {
             crate::agents::integ::thread_push(self, agent, "typed", "prompt", text);
         }
         self.x_per(name, session, |per| per.report_done = false);
@@ -160,6 +194,7 @@ impl Runtime {
         require_ready: bool,
         grant: Option<&str>,
         managed_task_id: Option<&str>,
+        recipient: Option<&ReviewRecipient>,
     ) -> CallResult {
         let a: Prompt = params(p)?;
         let sid = self.x_session(&a.agent)?;
@@ -241,12 +276,13 @@ impl Runtime {
                     "return to the live screen before submitting",
                 ));
             }
-            let text = Some(match managed_task_id {
-                Some(task_id) => SubmissionText::Task {
+            let text = Some(match (managed_task_id, recipient) {
+                (_, Some(recipient)) => SubmissionText::Review(&a.text, recipient),
+                (Some(task_id), None) => SubmissionText::Task {
                     text: &a.text,
                     task_id,
                 },
-                None => SubmissionText::Prompt(&a.text),
+                (None, None) => SubmissionText::Prompt(&a.text),
             });
             let result = self.submit_agent_input(&a.agent, &sid, evidence, text, force, |kind| {
                 self.x_inner(|inner| {

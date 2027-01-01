@@ -292,7 +292,7 @@ command = ["claude-agent-acp"]
 
 [drivers.acp.edit]
 event = "tool_call"
-path_field = "/locations/*/path"
+path_field = "/content/*/path"
 
 [mcp]
 register = ["claude", "mcp", "add", "--scope", "user", "{name}", "--", "{launch...}"]

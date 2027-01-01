@@ -550,16 +550,23 @@ fn file_head(
     } else {
         head[0] + head[2] - 8.0
     };
-    let mut path = shown_path(state).unwrap_or_default();
-    if list_rows(state, files).len() != files.len()
-        && let Some(evidence) = state.changes.attribution.get(&path)
-    {
-        for mark in evidence
-            .marks()
-            .filter(|mark| layout.files[2] <= 0.0 || *mark == "Changed since")
+    let file = shown_path(state).unwrap_or_default();
+    let mut path = file.clone();
+    if !path.is_empty() && list_rows(state, files).len() != files.len() {
+        if layout.files[2] <= 0.0
+            && let Some(contributor) = file_contributor(state, &file)
         {
             path.push_str(" · ");
-            path.push_str(mark);
+            path.push_str(contributor);
+        }
+        if let Some(evidence) = state.changes.attribution.get(&file) {
+            for mark in evidence
+                .marks()
+                .filter(|mark| layout.files[2] <= 0.0 || *mark == "Changed since")
+            {
+                path.push_str(" · ");
+                path.push_str(mark);
+            }
         }
     }
     say(

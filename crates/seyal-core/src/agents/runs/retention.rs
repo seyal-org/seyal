@@ -123,7 +123,7 @@ impl Runtime {
                 .rows
                 .values()
                 .filter(|r| r.is_live() || r.pinned)
-                .map(encoded_size)
+                .map(|row| encoded_size(row) + super::edit_store::retained_bytes(row))
                 .sum::<usize>();
             let mut total = protected_bytes;
             let mut bytes = 0;
@@ -141,7 +141,7 @@ impl Runtime {
             );
             let now = now_ms();
             for (index, row) in rows.iter().enumerate() {
-                let len = encoded_size(*row);
+                let len = encoded_size(*row) + super::edit_store::retained_bytes(row);
                 total += len;
                 let selected = if let Some(id) = &a.run_id {
                     row.run_id == *id
@@ -273,6 +273,10 @@ impl Runtime {
         }
         super::git_journal::delete_refs(r)
             .map_err(|_| err("stale_plan", "private Git refs changed or need recovery"))?;
+        if let Some(dir) = path.parent() {
+            super::edit_store::remove(dir)
+                .map_err(|_| err("io", "could not remove the run file evidence"))?;
+        }
         fs::remove_file(&path).map_err(|_| err("io", "could not remove the run record"))?;
         if let Some(dir) = path.parent() {
             fs::File::open(dir)

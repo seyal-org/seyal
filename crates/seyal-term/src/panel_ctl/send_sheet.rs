@@ -21,13 +21,31 @@ impl App {
             self.review_status(SENDING);
             return;
         }
-        let (ids, recipient) = self.attributed_send_batch();
+        let support = agents.get("attribution_support");
+        let rows = agent_rows(
+            agents.get("agents").unwrap_or(agents),
+            &self.panels.review.repo,
+        );
+        let changes = &self.panels.changes;
+        let context = changes
+            .attribution_context
+            .clone()
+            .or_else(|| (support == Some(&Value::Bool(true))).then(String::new));
+        let supported = context.is_some() || changes.has_file_attribution();
+        let multiple = rows.iter().filter(|row| !row.exited).nth(1).is_some();
+        let attribute = supported && multiple;
+        let (ids, recipient) = if attribute {
+            self.attributed_send_batch()
+        } else {
+            (self.sendable_ids(), None)
+        };
         if ids.is_empty() {
             self.review_status("Nothing new to send");
             return;
         }
-        let rows = agent_rows(agents, &self.panels.review.repo);
-        let picked = if !self.panels.changes.has_file_attribution() {
+        let picked = if changes.attribution_truncated || support == Some(&Value::Null) {
+            None
+        } else if !attribute {
             picked(&self.panels.review.comments, &rows)
         } else {
             recipient.as_ref().and_then(|(agent, run)| {
@@ -42,6 +60,9 @@ impl App {
         let rows = rows.into_iter().map(|a| (a.here, a.choice)).collect();
         let mut sheet = SendSheet::new(ids, rows, picked);
         sheet.evidence_selection = recipient.filter(|_| picked.is_some());
+        if picked.is_some() {
+            sheet.automatic_context = context;
+        }
         sheet.repo = self.panels.review.repo.clone();
         sheet.stale = self.panels.review.unconfirmed(&sheet.repo);
         // What was written and cancelled is still there.
@@ -81,7 +102,7 @@ impl App {
     /// person can review each recipient in the existing sheet.
     fn attributed_send_batch(&self) -> (Vec<u64>, Option<(String, String)>) {
         let evidence = &self.panels.changes.attribution;
-        if !self.panels.changes.has_file_attribution() {
+        if self.panels.changes.attribution_truncated {
             return (self.sendable_ids(), None);
         }
         let owner = |comment: &Comment| {
@@ -126,19 +147,22 @@ impl App {
         }
         held.ids.retain(|id| sendable.contains(id));
         if let Some((agent, run)) = &held.evidence_selection
-            && self.panels.review.comments.iter().any(|comment| {
-                held.ids.contains(&comment.id)
-                    && (comment.elsewhere
-                        || self
-                            .panels
-                            .changes
-                            .attribution
-                            .get(&comment.file)
-                            .and_then(|e| e.recipient())
-                            .is_none_or(|c| &c.agent != agent || &c.run_id != run))
-            })
+            && (self.panels.changes.attribution_truncated
+                || held.automatic_context != self.panels.changes.attribution_context
+                || self.panels.review.comments.iter().any(|comment| {
+                    held.ids.contains(&comment.id)
+                        && (comment.elsewhere
+                            || self
+                                .panels
+                                .changes
+                                .attribution
+                                .get(&comment.file)
+                                .and_then(|e| e.recipient())
+                                .is_none_or(|c| &c.agent != agent || &c.run_id != run))
+                }))
         {
             held.evidence_selection = None;
+            held.automatic_context = None;
             held.picked = None;
             held.focus = Focus::To;
             held.error = Some("File attribution changed. Choose an agent.".into());
@@ -224,6 +248,7 @@ impl App {
         let name = choice.label.clone();
         held.picked = Some(index);
         held.evidence_selection = None;
+        held.automatic_context = None;
         held.listing = None;
         held.error = None;
         held.focus = Focus::Message;
@@ -270,6 +295,9 @@ impl App {
         if picked["run_id"].is_string() {
             params["run_id"] = picked["run_id"].clone();
         }
+        if let Some(context) = &held.automatic_context {
+            params["automatic"] = json!(context);
+        }
         if !held.message.text().trim().is_empty() {
             params["message"] = json!(held.message.text());
         }
@@ -289,7 +317,7 @@ impl App {
     pub(in crate::app) fn sheet_answered(
         &mut self,
         ticket: u64,
-        failure: Option<String>,
+        failure: Option<(String, String)>,
         summary: String,
     ) {
         let sending = &mut self.panels.review.sending;
@@ -297,7 +325,10 @@ impl App {
             return;
         };
         let sent = sending.remove(at);
-        if failure.is_some() {
+        let choose_again = failure
+            .as_ref()
+            .is_some_and(|(code, _)| code == "review_recipient_changed");
+        if failure.is_some() && !choose_again {
             // Part of it may have been typed, and Core may still be at it.
             let after = self.panels.review.ticket;
             let unconfirmed = &mut self.panels.review.unconfirmed;
@@ -312,17 +343,23 @@ impl App {
             .as_ref()
             .is_some_and(|s| s.ticket == Some(ticket));
         match failure {
-            Some(message) if own => {
+            Some((_, message)) if own => {
                 if let Some(held) = self.panels.review.sheet.as_mut() {
                     held.busy = false;
                     held.ticket = None;
                     // Part of it may have been typed: read what was sent before another try.
-                    held.stale = true;
+                    held.stale = !choose_again;
+                    if choose_again {
+                        held.picked = None;
+                        held.evidence_selection = None;
+                        held.automatic_context = None;
+                        held.focus = Focus::To;
+                    }
                     held.error = Some(message.clone());
                 }
                 self.announce(format!("Error. {message}"));
             }
-            Some(message) => self.failed("Comments not sent", &message),
+            Some((_, message)) => self.failed("Comments not sent", &message),
             None => {
                 if own {
                     self.panels.review.sheet = None;

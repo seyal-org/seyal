@@ -18,8 +18,13 @@ pub(in crate::app) struct FileAttribution {
 
 impl FileAttribution {
     pub(in crate::app) fn recipient(&self) -> Option<&Contributor> {
+        self.only_contributor()
+            .filter(|_| self.changed_since == Some(false))
+    }
+
+    pub(in crate::app) fn only_contributor(&self) -> Option<&Contributor> {
         match self.contributors.as_slice() {
-            [one] if self.changed_since == Some(false) && !self.more => Some(one),
+            [one] if !self.more => Some(one),
             _ => None,
         }
     }

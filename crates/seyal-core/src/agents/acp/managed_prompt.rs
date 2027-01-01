@@ -1,6 +1,34 @@
 //! Admission and dispatch of a prompt to an owned ACP run.
 
+use super::super::PromptWrite;
 use super::*;
+
+use crate::agents::runs::edits::ReviewRecipient;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+fn begin_managed_prompt(run: &mut Managed, generation: u64) {
+    run.generation = generation;
+    run.status = Status::Working;
+    run.reply.clear();
+    run.reply_truncated = false;
+    run.reply_message_id = None;
+    run.seen_reply_message_ids.clear();
+    run.stop_reason = None;
+    run.updated_ms = crate::agents::now_ms();
+}
+
+fn begin_agent_prompt(agent: &mut Agent, generation: u64) {
+    agent.submission_generation = generation;
+    agent.report_generation = generation;
+    agent.submission_report = None;
+    agent.submission_seq = 0;
+    agent.completion_emitted = false;
+    agent.turn_record = TurnRecord::default();
+    agent.last_state = State::Working;
+    agent.last_display_state = State::Working;
+    agent.last_wait = None;
+    agent.state_since = Instant::now();
+}
 
 impl Runtime {
     pub(crate) fn prompt_acp(
@@ -9,6 +37,7 @@ impl Runtime {
         expected: Option<&str>,
         grant: Option<&str>,
         task_id: Option<&str>,
+        recipient: Option<&ReviewRecipient>,
     ) -> CallResult {
         let a: PromptAcp = params(p)?;
         let task_id = task_id.map(str::to_owned);
@@ -86,14 +115,9 @@ impl Runtime {
             }
             let generation = next_submission_generation()
                 .ok_or_else(|| err("limit", "submission generation exhausted"))?;
-            m.generation = generation;
-            m.status = Status::Working;
-            m.reply.clear();
-            m.reply_truncated = false;
-            m.reply_message_id = None;
-            m.seen_reply_message_ids.clear();
-            m.stop_reason = None;
-            m.updated_ms = crate::agents::now_ms();
+            if recipient.is_none() {
+                begin_managed_prompt(m, generation);
+            }
             (
                 m.driver.clone(),
                 Binding {
@@ -106,24 +130,19 @@ impl Runtime {
                 generation,
             )
         };
-        {
+        if recipient.is_none() {
             let mut agents = self.agents.locked();
             let agent = agents
                 .get_mut(&a.agent)
                 .filter(|agent| agent.run == run && agent.session == session)
                 .ok_or_else(|| err("agent_replaced", "ACP run changed before prompt"))?;
-            agent.submission_generation = generation;
-            agent.report_generation = generation;
-            agent.submission_report = None;
-            agent.submission_seq = 0;
-            agent.completion_emitted = false;
-            agent.turn_record = TurnRecord::default();
-            agent.last_state = State::Working;
-            agent.last_display_state = State::Working;
-            agent.last_wait = None;
-            agent.state_since = Instant::now();
+            begin_agent_prompt(agent, generation);
+            drop(agents);
+            self.record_acp_prompt(&run.id, generation, &a.text);
         }
-        self.record_acp_prompt(&run.id, generation, &a.text);
+        let recipient = recipient.cloned();
+        let waiting = Arc::new(AtomicBool::new(true));
+        let dispatch_waiting = waiting.clone();
         let runtime = self.clone();
         let name = a.agent.clone();
         let worker_name = name.clone();
@@ -137,21 +156,43 @@ impl Runtime {
             .name(format!("seyal-acp-{}", &run_id[..8]))
             .spawn(move || {
                 let mut admitted_tx = Some(admitted_tx);
+                let rejected = std::cell::Cell::new(None);
                 let result = worker_driver.prompt_with_admission_guarded(
                     &event_binding,
                     &a.text,
                     || {
                         if let Some(tx) = admitted_tx.take() {
-                            let _ = tx.send(true);
+                            let _ = tx.send(Ok(true));
                         }
                     },
-                    |send| {
+                    |enqueue| {
+                        let mut dispatch = || {
+                            let pending = if let Some(recipient) = recipient.as_ref() {
+                                match runtime.dispatch_acp_review(
+                                    &worker_name,
+                                    &event_binding,
+                                    recipient,
+                                    &a.text,
+                                    &dispatch_waiting,
+                                    enqueue,
+                                ) {
+                                    Ok(result) => result,
+                                    Err(error) => {
+                                        rejected.set(Some(error));
+                                        return Err(Error::Permission(PermissionError::RunEnded));
+                                    }
+                                }
+                            } else {
+                                enqueue()
+                            };
+                            pending.and_then(PromptWrite::finish)
+                        };
                         if let Some(permit) = event_pane_task.as_ref() {
                             runtime
-                                .with_grant_effect(&permit.token_id, send)
+                                .with_grant_effect(&permit.token_id, dispatch)
                                 .ok_or(Error::Permission(PermissionError::RunEnded))?
                         } else {
-                            send()
+                            dispatch()
                         }
                     },
                     |request, selected, write| {
@@ -165,8 +206,14 @@ impl Runtime {
                     },
                     |event| runtime.acp_event(&worker_name, &event_binding, event),
                 );
+                if let Some(error) = rejected.into_inner() {
+                    if let Some(tx) = admitted_tx.take() {
+                        let _ = tx.send(Err(error));
+                    }
+                    return;
+                }
                 if let Some(tx) = admitted_tx.take() {
-                    let _ = tx.send(false);
+                    let _ = tx.send(Ok(false));
                 }
                 match result {
                     Ok(turn) => {
@@ -285,9 +332,12 @@ impl Runtime {
                 ));
             }
         };
-        match admitted_rx.recv_timeout(std::time::Duration::from_secs(30)) {
-            Ok(true) => drop(_control),
-            Ok(false) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+        let admitted = admitted_rx.recv_timeout(std::time::Duration::from_secs(30));
+        waiting.store(false, Ordering::Release);
+        match admitted {
+            Ok(Ok(true)) => drop(_control),
+            Ok(Err(error)) => return Err(error),
+            Ok(Ok(false)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 let claim = self.publish_prompt_error_locked(&name, &binding, "adapter_error");
                 drop(_control);
                 if claim == managed_events::ErrorCompletion::Published
@@ -341,5 +391,55 @@ impl Runtime {
             }
         }
         Ok(json!({"sent":true,"submission":{"session":session,"generation":generation}}))
+    }
+
+    /// For automatic Review sends, check at the transport write. A declined write
+    /// does not start a turn or clear the reply from the previous one.
+    fn dispatch_acp_review(
+        &self,
+        name: &str,
+        binding: &Binding,
+        recipient: &ReviewRecipient,
+        text: &str,
+        waiting: &AtomicBool,
+        enqueue: &mut dyn FnMut() -> Result<PromptWrite, Error>,
+    ) -> Result<Result<PromptWrite, Error>, crate::proto::ErrorBody> {
+        recipient.check_live(self)?;
+        recipient.check_change(self)?;
+        let mut agents = self.agents.locked();
+        recipient.check_occupants(&agents)?;
+        let agent = agents
+            .get_mut(name)
+            .filter(|agent| {
+                recipient.run == binding.run_id
+                    && agent.run.id == binding.run_id
+                    && agent.session == binding.session
+            })
+            .ok_or_else(ReviewRecipient::changed)?;
+        let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+        let run = registry
+            .by_run
+            .get_mut(&binding.run_id)
+            .filter(|run| {
+                run.session == binding.session
+                    && run.connection_id == binding.connection_id
+                    && run.provider_session == binding.provider_session
+                    && run.status.can_prompt()
+                    && run.generation < binding.generation
+            })
+            .ok_or_else(ReviewRecipient::changed)?;
+        let book = self.runs.locked();
+        recipient.check_evidence(&book)?;
+        if !waiting.load(Ordering::Acquire) {
+            return Err(ReviewRecipient::changed());
+        }
+        let result = enqueue();
+        begin_managed_prompt(run, binding.generation);
+        begin_agent_prompt(agent, binding.generation);
+        drop(book);
+        drop(registry);
+        drop(agents);
+        self.record_acp_prompt(&binding.run_id, binding.generation, text);
+        Ok(result)
     }
 }
