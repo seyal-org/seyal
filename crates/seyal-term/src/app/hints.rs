@@ -1176,8 +1176,9 @@ mod tests {
     fn a_badge_that_would_cover_the_bell_count_pip_hangs_below_its_button() {
         let bell = [2000.0, 12.0, 24.0, 24.0];
         let pip = super::super::chrome::bell_badge_rect(bell);
-        let panel = [2038.0, 12.0, 30.0, 30.0];
-        let bounds = [0.0, 0.0, 2070.0, 740.0];
+        // The next button touches the bell, as in the narrow sidebar strip.
+        let panel = [2024.0, 12.0, 24.0, 24.0];
+        let bounds = [0.0, 0.0, 2052.0, 740.0];
         let g = "\u{21e7}\u{2318}G";
         let on_pip = corner_badge(panel, 6.0, HINT_RISE, g, bounds);
         assert!(overlap(rect_of(on_pip, g), pip), "the fixture collides");

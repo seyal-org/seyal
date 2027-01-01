@@ -516,14 +516,12 @@ fn f_c1_a_task_id_that_was_issued_is_not_issued_again_after_a_restart() {
     let st: Value = serde_json::from_str(seyald(&sock, &["--status"]).1.trim()).unwrap();
     d.extra.push(st["pid"].as_i64().unwrap());
     let mut c = Client::connect(&sock).unwrap();
-    // Since the core refactor (#612) the old task is restored across a restart. Either an unknown
-    // id or the original task is acceptable; another task under it is not.
-    if let Ok(v) = c.call("agent.handovers", json!({"task": first})) {
-        assert!(
-            v["summary"].as_str().unwrap_or("").contains("alpha job"),
-            "the old id answered with another task: {v}"
-        );
-    }
+    // A cold restart keeps the old task identity without its text under the default settings.
+    let restored = c.call("agent.handovers", json!({"task": first})).unwrap();
+    assert_eq!(restored["from"], "lead");
+    assert_eq!(restored["to"], "w1");
+    assert_eq!(restored["status"], "orphaned");
+    assert_eq!(restored["summary"], "");
 
     start_standin(&mut c, "lead");
     start_standin(&mut c, "w2");
@@ -598,7 +596,9 @@ fn f_c2_a_task_id_that_was_issued_is_not_issued_again_after_a_live_update() {
 
     let mut c = Client::connect(&sock).unwrap();
     assert!(c.call("agent.get", json!({"agent": "w1"})).is_ok());
-    assert!(c.call("agent.handovers", json!({"task": first})).is_ok());
+    let retained = c.call("agent.handovers", json!({"task": first})).unwrap();
+    assert_eq!(retained["summary"], "alpha job");
+    assert_eq!(retained["result"]["text"], "alpha done");
     start_standin(&mut c, "lead2");
     start_standin(&mut c, "w2");
     let second = hand(&mut c, "lead2", "w2", "beta job");
@@ -609,4 +609,254 @@ fn f_c2_a_task_id_that_was_issued_is_not_issued_again_after_a_live_update() {
     assert_not_new_task(&row, "beta job", "w2");
     drop(c);
     stop(&sock);
+}
+
+#[test]
+fn p04b_a_live_update_with_a_waiting_task_leaves_delivery_with_the_incumbent() {
+    const TEXT: &str = "Check the synthetic cobalt telescope";
+    let dir = tmp("p04b");
+    let sock = dir.join("core.sock");
+    let _daemon = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    start_standin(&mut c, "lead");
+    start_standin(&mut c, "w1");
+    let token = printed(&mut c, "w1", "TOK=");
+    let prerequisite = hand(&mut c, "lead", "w1", "Prepare the fixture");
+    let waiting = c.call("agent.task", json!({
+        "task":TEXT, "after":[prerequisite], "access":"read",
+        "new":{"name":"w2","kind":"standin","argv":["/bin/sh","-c",STANDIN],"placement":"tab"}
+    })).unwrap();
+    let id = waiting["task"].as_str().unwrap();
+    assert_eq!(waiting["status"], "waiting");
+    let refusal = c.call("handoff.live", json!({})).unwrap_err();
+    assert!(refusal.to_string().contains("busy"), "{refusal}");
+    assert_eq!(
+        c.call("agent.await", json!({"tasks":[id],"timeout_ms":0}))
+            .unwrap()["pending"][0]["status"],
+        "waiting"
+    );
+    assert!(!screen(&mut c, "w2").contains(TEXT));
+    assert!(
+        std::fs::read_to_string(dir.join("runs/tasks.jsonl"))
+            .unwrap()
+            .lines()
+            .all(|line| !line.contains(TEXT))
+    );
+
+    let result = c
+        .call(
+            "agent.result",
+            json!({
+                "task":prerequisite,"result":"Fixture ready","token":token
+            }),
+        )
+        .unwrap();
+    assert_eq!(result["accepted"], true);
+    wait_for("the old daemon's waiting task delivery", 30, || {
+        screen(&mut c, "w2").contains(&format!("got: {TEXT}"))
+    });
+    assert_eq!(
+        c.call("agent.await", json!({"tasks":[id],"timeout_ms":0}))
+            .unwrap()["pending"][0]["delivery"],
+        "delivered"
+    );
+    // The stand-in echoes receipt separately from the PTY's own input echo.
+    assert_eq!(
+        screen(&mut c, "w2")
+            .matches(&format!("got: {TEXT}"))
+            .count(),
+        1
+    );
+    drop(c);
+    stop(&sock);
+    common::remove_own(dir).unwrap();
+}
+
+#[test]
+fn p04d_live_update_keeps_reply_access_with_the_same_pane_token() {
+    let dir = tmp("live-reply");
+    let sock = dir.join("core.sock");
+    let mut daemon = start_daemon(&sock);
+    let mut owner = Client::connect(&sock).unwrap();
+    for name in ["lead", "worker", "sibling"] {
+        start_standin(&mut owner, name);
+    }
+    let token = |owner: &mut Client, agent| printed(owner, agent, "PTOK=");
+    let lead = token(&mut owner, "lead");
+    let worker = token(&mut owner, "worker");
+    let sibling = token(&mut owner, "sibling");
+    let result_token = printed(&mut owner, "worker", "TOK=");
+    let task = owner
+        .call(
+            "agent.task",
+            json!({
+                "from":"lead","to":"worker","task":"Check the synthetic fixture","access":"read"
+            }),
+        )
+        .unwrap();
+    let id = &task["task"];
+    wait_for("the task to be delivered", 30, || {
+        screen(&mut owner, "worker").contains("got: Check the synthetic fixture")
+    });
+    let accepted = owner
+        .call(
+            "agent.result",
+            json!({
+                "task":id,"result":"Fixture checked","token":result_token
+            }),
+        )
+        .unwrap();
+    assert_eq!(accepted["accepted"], true);
+    let reply = |token: &str| {
+        let mut pane = Client::connect(&sock).unwrap();
+        pane.call("core.auth", json!({"token":token})).unwrap();
+        pane.call("agent.reply", json!({"task":id}))
+    };
+    wait_for("the task reply to settle", 30, || {
+        owner
+            .call("agent.await", json!({"tasks":[id],"timeout_ms":0}))
+            .is_ok_and(|row| row["done"][0]["result"]["text"] == "Fixture checked")
+    });
+    assert_eq!(reply(&lead).unwrap()["text"], "Fixture checked");
+    let mail = owner
+        .call("agent.mail_read", json!({"agent":"lead"}))
+        .unwrap();
+    let ids: Vec<_> = mail["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|message| message["id"].as_u64())
+        .collect();
+    owner
+        .call("agent.mail_ack", json!({"agent":"lead","ids":ids}))
+        .unwrap();
+    live_update(&sock, &mut daemon);
+    assert_eq!(reply(&lead).unwrap()["text"], "Fixture checked");
+    for token in [&worker, &sibling] {
+        assert!(reply(token).unwrap_err().to_string().starts_with("denied"));
+    }
+    stop(&sock);
+    common::remove_own(dir).unwrap();
+}
+
+#[test]
+fn p04c_live_update_preserves_a_persons_rename_of_a_generated_pane() {
+    let dir = tmp("rename-live");
+    let sock = dir.join("core.sock");
+    let mut daemon = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let started = c
+        .call(
+            "agent.start",
+            json!({
+                "kind":"standin","placement":"tab","argv":["/bin/sh","-c",STANDIN]
+            }),
+        )
+        .unwrap();
+    let generated = started["agent"].as_str().unwrap();
+    wait_for("the generated pane to be ready", 30, || {
+        c.call("agent.get", json!({"agent":generated}))
+            .is_ok_and(|row| row["state"] == "idle" && row["source"] == "observed")
+    });
+    let title = |c: &mut Client| {
+        c.call("panel.state", json!({"processes":false})).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == started["pane"])
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(title(&mut c)["agent_title_source"], "generated");
+    c.call("agent.rename", json!({"agent":generated,"to":"reviewer"}))
+        .unwrap();
+    let report_path = printed(&mut c, "reviewer", "RPT=");
+    assert_eq!(title(&mut c)["agent_title_source"], "manual");
+    drop(c);
+    live_update(&sock, &mut daemon);
+    let mut c = Client::connect(&sock).unwrap();
+    assert_eq!(title(&mut c)["agent_title"], "reviewer");
+    assert_eq!(title(&mut c)["agent_title_source"], "manual");
+    assert_eq!(printed(&mut c, "reviewer", "RPT="), report_path);
+    drop(c);
+    stop(&sock);
+    common::remove_own(dir).unwrap();
+}
+
+#[test]
+fn p04c_live_downgrade_refuses_before_legacy_adoption_and_cold_restart_works() {
+    let Some(older) = std::env::var_os("SEYAL_TEST_OLDER_SEYAL") else {
+        common::skipped("set SEYAL_TEST_OLDER_SEYAL to a directory with the 1.0.0 binaries");
+        return;
+    };
+    let legacy = PathBuf::from(older).join("seyald");
+    let dir = tmp("legacy-refusal");
+    let sock = dir.join("core.sock");
+    let daemon = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let (pane, session) = start_standin(&mut c, "worker");
+    let pane_token = printed(&mut c, "worker", "PTOK=");
+    let agent_token = printed(&mut c, "worker", "TOK=");
+    let receipt = c
+        .call(
+            "agent.task",
+            json!({
+                "to":"worker","task":"Check the reply fixture","access":"read"
+            }),
+        )
+        .unwrap();
+    let id = &receipt["task"];
+    wait_for("the task to be delivered", 30, || {
+        screen(&mut c, "worker").contains("got: Check the reply fixture")
+    });
+    let result = c
+        .call(
+            "agent.result",
+            json!({"task":id,"result":"Memory-only reply","token":agent_token}),
+        )
+        .unwrap();
+    assert_eq!(result["accepted"], true);
+    wait_for("the result to settle", 30, || {
+        c.call("agent.await", json!({"tasks":[id],"timeout_ms":0}))
+            .is_ok_and(|row| row.to_string().contains("Memory-only reply"))
+    });
+    let refusal = c
+        .call("handoff.live", json!({"exe":legacy}))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.contains("current service is still running") && refusal.contains("cold restart"),
+        "{refusal}"
+    );
+    credential_works(&sock, &pane, &session, &pane_token);
+    assert!(
+        c.call("agent.await", json!({"tasks":[id],"timeout_ms":0}))
+            .unwrap()
+            .to_string()
+            .contains("Memory-only reply")
+    );
+    drop(c);
+    stop(&sock);
+    drop(daemon);
+    let old = common::Daemon {
+        child: Command::new(&legacy)
+            .arg(&sock)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+        extra: vec![],
+    };
+    common::wait_ready(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let recovered = c
+        .call("agent.await", json!({"tasks":[id],"timeout_ms":0}))
+        .unwrap();
+    assert!(recovered.to_string().contains("\"done\""), "{recovered}");
+    assert!(!recovered.to_string().contains("Memory-only reply"));
+    drop(c);
+    stop(&sock);
+    drop(old);
+    common::remove_own(dir).unwrap();
 }

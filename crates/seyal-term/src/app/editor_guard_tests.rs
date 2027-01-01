@@ -20,7 +20,7 @@ const GENERATED_TEXT: &[(&str, &str)] = &[
     ("cx/scopes.rs", r#"row.spoken.push_str(", your default");"#),
     ("agent_ui.rs", r#"text.push_str(&format!(" ({detail})"));"#),
     (
-        "app/accessibility.rs",
+        "app/accessibility/panes.rs",
         "text.push_str(if cell.text.is_empty() {",
     ),
     (

@@ -7,6 +7,7 @@ impl Runtime {
         p: Value,
         launch: Option<crate::agents::launch::Resolved>,
         takeover_session: Option<&str>,
+        automatic_name: bool,
     ) -> CallResult {
         self.grant_work_admit()?;
         let mut a: Start = params(p)?;
@@ -81,7 +82,7 @@ impl Runtime {
                 placement: None,
             }
         } else {
-            self.place_agent(&a.name, &launch, &a.place)?
+            self.place_agent(&a.name, &launch, &a.place, automatic_name)?
         };
         #[cfg(test)]
         self.checkpoint_agent_start_after_place(&placed.session);

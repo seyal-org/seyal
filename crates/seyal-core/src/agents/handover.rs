@@ -885,10 +885,13 @@ impl Runtime {
                 .iter()
                 .filter(|(id, t)| t.kind == "handover" && want.is_none_or(|w| w == id.as_str()))
                 .map(|(id, t)| {
+                    let ext = t.ext.as_deref();
+                    let result = t.result.as_ref().map(|(text, at)| (Some(text), *at))
+                        .or_else(|| ext?.restored_result_at_ms.map(|at| (None, at)));
                     let unreported = super::task_borrowed::settled_handover_reply(t);
                     let status = if unreported.is_some() {
                         super::task_borrowed::HANDOVER_UNREPORTED
-                    } else if t.result.is_some() && matches!(t.status.as_str(), "running" | "done") {
+                    } else if result.is_some() && matches!(t.status.as_str(), "running" | "done") {
                         "result_ready"
                     } else {
                         &t.status
@@ -897,16 +900,15 @@ impl Runtime {
                         json!({"task": id, "from": t.parent, "to": t.child, "summary": t.summary,
                             "status": status,
                             "outcome_age_ms": unreported.map(|reply| now_ms().saturating_sub(reply.at_ms)),
-                            "result_pending_settlement":t.result.is_some() && t.status != "done",
+                            "result_pending_settlement":result.is_some() && t.status != "done",
                             "delivery": t.delivery, "depth": t.depth,
                             "timed_out": t.delivery == "timed_out",
                             "needs_attention": t.ext.as_ref().and_then(|e| e.attention.as_ref()).map(|a| json!({"kind": a.kind, "reason": a.reason, "since_ms": a.since_ms})),
-                            "inferred": t.ext.as_ref().and_then(|e| e.inferred.as_ref()).filter(|_| t.result.is_none())
+                            "inferred": t.ext.as_ref().and_then(|e| e.inferred.as_ref()).filter(|_| result.is_none())
                                 .map(|x| json!({"text": super::task::bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms})),
                             "delivered": super::task_receipt::delivered_report(&t.delivery, t.ext.as_ref().and_then(|e| e.delivery_note.as_deref()), t.ext.as_ref().and_then(|e| e.ready_evidence.as_deref())),
                             "age_ms": now_ms().saturating_sub(t.created_ms),
-                            "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))});
-                    let ext = t.ext.as_deref();
+                            "result": result.map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))});
                     // The legacy handover list uses the same result_ready alias for a
                     // provisional reply and a settled result. Only the latter is Done.
                     let basis = if status == "result_ready" && t.status == "done" {
