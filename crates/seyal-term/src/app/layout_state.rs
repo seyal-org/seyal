@@ -241,6 +241,9 @@ impl App {
             {
                 self.failed("Recently Closed storage", message);
             }
+            if e["kind"] == "closed.cleared" {
+                self.recently_closed_cleared();
+            }
             let replayed = e["replayed"] == true;
             match e["kind"].as_str().filter(|_| !replayed) {
                 Some("clipboard.written") => clipboard_written = true,

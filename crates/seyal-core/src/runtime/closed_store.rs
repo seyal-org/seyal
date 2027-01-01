@@ -330,6 +330,27 @@ impl Store {
         }
     }
 
+    /// Privacy: forget every record in memory and remove the file, its backups and its
+    /// set-aside `corrupt-*` copies. Later closes are recorded again as usual.
+    pub(crate) fn erase(&self) -> std::io::Result<()> {
+        let _writer = self.writer.locked();
+        {
+            let mut data = self.data.locked();
+            data.records.clear();
+            data.dirty = false;
+            data.notice = None;
+        }
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        crate::private::remove_copies(path).map(|_| ())
+    }
+
     pub(super) fn set_handed_off(&self, handed_off: bool) {
         let _writer = self.writer.locked();
         self.data.locked().handed_off = handed_off;

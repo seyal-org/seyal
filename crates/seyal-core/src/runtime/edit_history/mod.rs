@@ -350,6 +350,25 @@ impl Runtime {
         revision
     }
 
+    /// Privacy: drop the edits that hold layout names (workspace, tab, layout, folder and host
+    /// labels of closed items), so an Undo can never bring them back after their data was erased.
+    pub(crate) fn forget_layout_edits(&self) {
+        let labels = {
+            let mut entries = self.edit_history.entries.locked();
+            let keep = |edit: &Edit| {
+                matches!(
+                    edit,
+                    Edit::Setting(_) | Edit::Host(_) | Edit::DeleteWorkflow(_)
+                )
+            };
+            entries.undo.retain(keep);
+            entries.redo.retain(keep);
+            entries.revision = entries.revision.saturating_add(1);
+            entries.labels()
+        };
+        self.emit("edit.history", labels);
+    }
+
     pub(super) fn forget_closed_edit(&self, id: u64) {
         if self.replaying_closed_edit(id) {
             return;

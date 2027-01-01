@@ -304,6 +304,47 @@ impl CloseTarget {
         }
     }
 
+    /// What closing would end right now (programs and agents in the panes that close), in plain
+    /// words; none when only idle shells are there.
+    fn running_impact(&self, rt: &Arc<Runtime>) -> Option<String> {
+        let panes: Vec<String> = match &self.kind {
+            CloseKind::Pane { pane, .. } => vec![pane.clone()],
+            CloseKind::Tab => self
+                .state(rt)
+                .tab?
+                .sessions
+                .into_iter()
+                .map(|(pane, ..)| pane)
+                .collect(),
+        };
+        let mut what = Vec::new();
+        for pane in panes {
+            let Ok(found) = rt.running_items(Some(&pane), true) else {
+                continue;
+            };
+            for item in found["items"].as_array().into_iter().flatten() {
+                let name = item["name"].as_str().unwrap_or("A program");
+                what.push(if item["kind"] == "agent" {
+                    format!("the agent {name}")
+                } else {
+                    name.to_owned()
+                });
+            }
+        }
+        if what.is_empty() {
+            return None;
+        }
+        what.truncate(8);
+        let target = match self.kind {
+            CloseKind::Pane { .. } => "pane",
+            CloseKind::Tab => "tab",
+        };
+        Some(format!(
+            "Closing this {target} again ends {}. Confirm to close it.",
+            what.join(", ")
+        ))
+    }
+
     pub(super) fn inverse(self, rt: &Runtime, reply: &Value) -> Option<Close> {
         let id = reply["closed_id"].as_u64()?;
         let expected = self.state(rt);
@@ -404,6 +445,10 @@ impl Close {
                 target,
                 reopen: None,
             });
+        }
+        if !confirm && let Some(impact) = self.target.running_impact(rt) {
+            // Closing again ends what has started since: ask as an ordinary close does.
+            return Err(err("confirmation_required", impact));
         }
         let (action, mut params) = self.target.action();
         params["expected_revision"] = revision.into();
