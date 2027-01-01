@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// Waits until the focused shell answers, so no key races its start-up.
+/// Waits for the explicit interactive shell used in the window-state tests.
 fn ready(app: &mut App) {
     type_text(app, "echo RDY-$((1+1))");
     app.handle_key(&input(WinitKey::Named(NamedKey::Enter), Some("\r")));
@@ -12,36 +12,60 @@ fn ready(app: &mut App) {
 }
 
 fn two() -> App {
-    let sock = serve_for_window_tests(Runtime::new());
-    let mut app = window_on(&sock);
-    press_chord(&mut app, keys::Command::SplitRight);
+    let mut app = shell_window();
+    app.action(
+        "pane.split",
+        json!({"pane":app.focused,"dir":"right","argv":["/bin/sh","-i"]}),
+    );
     app.refresh_layout();
     ready(&mut app);
     app
 }
 
-/// The line the program's terminal shows after `act`, with `cat -v` making every byte visible.
-fn line_after(app: &mut App, act: impl FnOnce(&mut App)) -> String {
-    type_text(app, "cat -v");
-    app.handle_key(&input(WinitKey::Named(NamedKey::Enter), Some("\r")));
-    type_text(app, "READY");
-    app.handle_key(&input(WinitKey::Named(NamedKey::Enter), Some("\r")));
-    render_until(app, "READY\nREADY");
-    act(app);
-    type_text(app, "END9");
-    render_until(app, "END9");
-    let screen = screen_text_of(app);
-    screen
-        .lines()
-        .find(|line| line.contains("END9"))
-        .unwrap_or_default()
-        .trim_end()
-        .to_owned()
+/// Captures the exact bytes reaching a raw PTY, including the final marker.
+#[cfg(target_os = "macos")]
+fn bytes_after(act: impl FnOnce(&mut App)) -> Vec<u8> {
+    let dir = crate::test_support::unique_dir("key-bytes");
+    let output = dir.join("input");
+    let mut app = program_window(json!([
+        "/bin/sh",
+        "-c",
+        "stty raw -echo || exit; printf 'RAW-READY\\r\\n'; exec cat > \"$1\"",
+        "key-bytes",
+        output
+    ]));
+    render_until(&mut app, "RAW-READY");
+    act(&mut app);
+    type_text(&mut app, "END9");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let bytes = std::fs::read(&output).unwrap_or_default();
+        if bytes.ends_with(b"END9") {
+            return bytes;
+        }
+        assert!(Instant::now() < deadline, "fixture received {bytes:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn program_window(argv: Value) -> App {
+    let rt = Runtime::new();
+    let workspace = rt.call("workspace.create", json!({"name":"Keys"})).unwrap();
+    rt.call(
+        "tab.create",
+        json!({"workspace":workspace["workspace"],"argv":argv}),
+    )
+    .unwrap();
+    let sock = serve_for_window_tests(rt);
+    window_on(&sock)
+}
+
+fn shell_window() -> App {
+    program_window(json!(["/bin/sh", "-i"]))
 }
 
 fn fresh() -> App {
-    let sock = serve_for_window_tests(Runtime::new());
-    let mut app = window_on(&sock);
+    let mut app = shell_window();
     ready(&mut app);
     app
 }
@@ -52,38 +76,33 @@ const CMD: ModifiersState = ModifiersState::SUPER;
 #[cfg(target_os = "macos")]
 #[test]
 fn command_right_reaches_the_program_as_end_of_line() {
-    let mut app = fresh();
-    let line = line_after(&mut app, |a| {
+    let bytes = bytes_after(|a| {
         press(a, CMD, WinitKey::Named(NamedKey::ArrowRight));
     });
-    assert_eq!(line, "^EEND9");
+    assert_eq!(bytes, b"\x05END9");
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn the_popup_chord_with_no_popup_reaches_the_program_unchanged() {
-    let mut app = fresh();
-    assert!(app.popup_layout().is_empty());
-    // The chord's Backspace is delivered: it removes the last typed character.
-    let line = line_after(&mut app, |a| {
+    let bytes = bytes_after(|a| {
+        assert!(a.popup_layout().is_empty());
         type_text(a, "xyz");
         press(
             a,
             CMD | ModifiersState::SHIFT,
             WinitKey::Named(NamedKey::Backspace),
         );
+        assert!(a.popup_layout().is_empty());
     });
-    assert_eq!(line, "xyEND9");
-    assert!(app.popup_layout().is_empty());
+    assert_eq!(bytes, b"xyz\x7fEND9");
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn without_the_chord_the_same_typed_text_stays_on_the_line() {
     // The control for the test above: the text is there when the chord is not pressed.
-    let mut app = fresh();
-    let line = line_after(&mut app, |a| type_text(a, "xyz"));
-    assert_eq!(line, "xyzEND9");
+    assert_eq!(bytes_after(|a| type_text(a, "xyz")), b"xyzEND9");
 }
 
 fn bound_workspace(app: &mut App, chord: &str) {
@@ -269,14 +288,13 @@ fn command_c_copies_the_selection_and_command_v_pastes_through_the_clipboard() {
 #[test]
 fn the_chords_that_act_and_go_on_send_nothing_to_the_program_on_macos() {
     for (key, overlay) in [("/", Overlay::Search), ("?", Overlay::Keymap)] {
-        let mut app = fresh();
-        let line = line_after(&mut app, |a| {
+        let bytes = bytes_after(|a| {
             press_char(a, CMD, key);
             assert!(a.overlay == overlay, "{key}");
             a.overlay = Overlay::None;
             a.popover_transition = None;
         });
-        assert_eq!(line, "END9", "Command+{key} is dropped after it acts");
+        assert_eq!(bytes, b"END9", "Command+{key} is dropped after it acts");
     }
 }
 

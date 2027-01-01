@@ -40,7 +40,9 @@ pub(super) fn chord_labels(chord: &str, mac: bool) -> Vec<String> {
             logo: has(&["cmd", "super", "meta", "logo"]),
         };
         let key = match *key {
-            "enter" | "return" => Key::Char('\u{21b5}'),
+            "enter" | "return" => Key::Enter,
+            "left" => Key::Left,
+            "right" => Key::Right,
             "up" => Key::Up,
             "down" => Key::Down,
             "pageup" => Key::PageUp,
@@ -89,7 +91,10 @@ pub(super) fn chord_string(mods: Mods, key: Key) -> String {
         Key::PageDown => "pagedown".into(),
         Key::Home => "home".into(),
         Key::End => "end".into(),
-        _ => "f11".into(),
+        Key::Enter => "enter".into(),
+        Key::Left => "left".into(),
+        Key::Right => "right".into(),
+        Key::F11 => "f11".into(),
     });
     parts.join("+")
 }
@@ -536,6 +541,27 @@ mod tests {
     }
 
     #[test]
+    fn p08_palette_shows_the_new_keys_and_hides_a_claimed_undo_key() {
+        use crate::app::kit::join_labels;
+
+        for (action, mac, shown) in [
+            ("edit.undo", true, "⌘Z"),
+            ("edit.redo", true, "⇧⌘Z"),
+            ("pane.zoom_toggle", true, "⇧⌘↵"),
+            ("closed.reopen_last", true, "⇧⌘T"),
+            ("tab.broadcast", true, "⌥⌘I"),
+            ("edit.undo", false, "Ctrl+Shift+Z"),
+            ("pane.zoom_toggle", false, "Ctrl+Shift+Enter"),
+            ("closed.reopen_last", false, "Ctrl+Alt+Shift+T"),
+        ] {
+            let row = json!({"id":action});
+            assert_eq!(join_labels(&chips(&row, mac, &|_| false, None), mac), shown);
+        }
+        let undo = json!({"id":"edit.undo"});
+        assert!(chips(&undo, true, &|chord| chord == "cmd+z", None).is_empty());
+    }
+
+    #[test]
     fn a_split_variant_shows_its_own_key() {
         let result = json!({"id":"pane.split","shortcuts":[],"presentation":{"title":"Split Pane",
             "preset":{"dir":"right"},
@@ -766,6 +792,7 @@ mod tests {
     fn written(mac: bool, (mods, key): (Mods, Key)) -> String {
         let key = match key {
             Key::Char(c) => c.to_ascii_uppercase().to_string(),
+            Key::Enter if mac => "↵".to_owned(),
             other => format!("{other:?}"),
         };
         if mac {

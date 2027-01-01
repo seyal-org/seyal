@@ -89,21 +89,22 @@ fn command_alone_is_not_the_palette_leader() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn command_z_zooms_and_extra_alt_still_zooms_but_shift_does_not() {
+fn p08_shift_command_return_zooms_and_restores() {
     let mut app = two_panes();
     let focused = app.focused.clone();
     assert!(!app.zoomed(&focused));
     press_char(&mut app, leader(), "z");
     app.refresh_layout();
-    assert!(app.zoomed(&focused), "Command+Z");
-    press_char(&mut app, leader() | ModifiersState::ALT, "z");
-    app.refresh_layout();
-    assert!(!app.zoomed(&focused), "Command+Option+Z toggles back");
-    press_char(&mut app, leader() | ModifiersState::SHIFT, "z");
-    app.refresh_layout();
-    assert!(!app.zoomed(&focused), "Command+Shift+Z is not the leader");
-    press_char(&mut app, ModifiersState::empty(), "z");
-    assert!(!app.zoomed(&focused));
+    assert!(!app.zoomed(&focused), "Command+Z is undo");
+    for expected in [true, false] {
+        press(
+            &mut app,
+            leader() | ModifiersState::SHIFT,
+            WinitKey::Named(NamedKey::Enter),
+        );
+        app.refresh_layout();
+        assert_eq!(app.zoomed(&focused), expected);
+    }
 }
 
 #[cfg(target_os = "macos")]

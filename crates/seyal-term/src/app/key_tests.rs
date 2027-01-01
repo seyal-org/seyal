@@ -66,6 +66,61 @@ fn type_text(app: &mut App, text: &str) {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn p08_configured_keys_keep_their_commands_and_parameters() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let dir = crate::test_support::unique_dir("p08-config");
+    let path = dir.join("config.toml");
+    std::fs::write(
+        &path,
+        "[keys]\nsplit_right = \"cmd+z\"\nsplit_down = \"alt+cmd+i\"\n",
+    )
+    .unwrap();
+    app.rt.call("files.roots", json!({"set":[dir]})).unwrap();
+    let conf = app.rt.call("config.reload", json!({"path":path})).unwrap();
+    assert_eq!(conf["keys_applied"], true, "{conf}");
+    app.reload_user_bindings();
+
+    let before = session_count(&app);
+    press_char(&mut app, ModifiersState::SUPER, "z");
+    assert_eq!(session_count(&app), before + 1);
+    let upper_right = app.focused.clone();
+    app.modifiers = ModifiersState::SUPER | ModifiersState::ALT;
+    app.handle_key(&KeyInput {
+        logical: WinitKey::Character("ˆ".into()),
+        bare: WinitKey::Character("i".into()),
+        text: None,
+        repeat: false,
+    });
+    assert_eq!(session_count(&app), before + 2);
+    assert!(!app.broadcasting(&app.focused));
+    press(
+        &mut app,
+        ModifiersState::SUPER | ModifiersState::ALT,
+        WinitKey::Named(NamedKey::ArrowUp),
+    );
+    app.refresh_layout();
+    assert_eq!(app.focused, upper_right, "the binding split down");
+}
+
+#[test]
+fn p08_page_keys_can_be_claimed_by_a_custom_binding() {
+    for (key, suffix) in [
+        (NamedKey::PageUp, "pageup"),
+        (NamedKey::PageDown, "pagedown"),
+    ] {
+        let mut app = App::with_runtime(None, Runtime::new());
+        app.modifiers = ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT;
+        app.user_bindings = vec![json!({
+            "default": false,
+            "chord": format!("ctrl+alt+shift+{suffix}"),
+            "action": "workspace.create"
+        })];
+        assert!(app.user_binding_claims(&WinitKey::Named(key)));
+    }
+}
+
 fn tab_count(app: &App) -> usize {
     active_workspace_tabs(&app.last_layout).len()
 }

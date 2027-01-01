@@ -25,10 +25,10 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Close Pane | Panes | — | ⌘W / Ctrl+Shift+W | `pane.close` |
 | Close Other Panes | Panes | — | — | `pane.close_others` |
 | Recently Closed | Panes | recover, undo close, restore, bring back, history | — | `closed.list` |
-| Reopen Last Closed | Panes | recover, undo close, restore pane, bring back | ⇧⌘T / Ctrl+Shift+Z | `closed.reopen_last` |
-| Undo | Workspaces | — | — | `edit.undo` |
-| Redo | Workspaces | — | — | `edit.redo` |
-| Zoom Pane | Panes | — | — | `pane.zoom_toggle` |
+| Reopen Last Closed | Panes | recover, undo close, restore pane, bring back | ⇧⌘T / Ctrl+Alt+Shift+T | `closed.reopen_last` |
+| Undo | Workspaces | — | ⌘Z / Ctrl+Shift+Z | `edit.undo` |
+| Redo | Workspaces | — | ⇧⌘Z / Ctrl+Alt+Shift+Z | `edit.redo` |
+| Zoom Pane | Panes | — | ⇧⌘↵ / Ctrl+Shift+Enter | `pane.zoom_toggle` |
 | Pop Out Pane | Panes | — | ⌥⌘O / Ctrl+Alt+O | `pane.float_toggle` |
 | Balance Panes | Panes | — | — | `pane.balance` |
 | Rotate Split | Panes | — | — | `pane.rotate_split` |
@@ -43,7 +43,7 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Rename Tab… | Tabs | name tab, retitle | — | `tab.rename` |
 | Next Tab / Previous Tab | Navigation | — | — | `tab.navigate` |
 | Last Tab | Navigation | — | — | `tab.history` |
-| Type in All Panes | Tabs | — | ⌥⌘I / none | `tab.broadcast` |
+| Type in All Panes | Tabs | — | ⌥⌘I / Ctrl+Alt+Shift+I | `tab.broadcast` |
 | New Workspace | Workspaces | — | ⇧⌘N / Ctrl+Shift+N | `workspace.create` |
 | Close Workspace | Workspaces | — | — | `workspace.close` |
 | Rename Workspace… | Workspaces | name workspace, retitle | — | `workspace.rename` |

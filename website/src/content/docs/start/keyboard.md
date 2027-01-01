@@ -19,7 +19,9 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Split right / down | Cmd+D / Cmd+Shift+D |
 | Next / previous pane | Cmd+] / Cmd+[ |
 | Focus the pane to the left / right | Cmd+Option+Left / Cmd+Option+Right |
-| Zoom the pane, or restore the split | Cmd+Z |
+| Focus the pane above / below (**Not in release 1.0.0**) | Cmd+Option+Up / Cmd+Option+Down |
+| Zoom the pane, or restore the split | Cmd+Z in 1.0.0. Cmd+Shift+Return (**Not in release 1.0.0**) |
+| Undo / redo a Seyal edit (**Not in release 1.0.0**) | Cmd+Z / Cmd+Shift+Z |
 | Move the pane to another tab | Cmd+I |
 | Close the pane | Cmd+W |
 | Full screen | Ctrl+Cmd+F or F11 |
@@ -32,7 +34,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Open or close [Quick Connect](/terminal/connecting-machines/#see-your-connections) | Cmd+Shift+K |
 | Open or close the [Connections view](/terminal/connecting-machines/#the-connections-view) | Cmd+Option+Shift+K |
 | Open or close the right panel’s Activity view | Cmd+Option+0 |
-| [Undo a pane close](/terminal/session-state/) | Cmd+Shift+T or Cmd+P |
+| [Reopen the last closed pane or tab](/terminal/session-state/) | Cmd+Shift+T. Cmd+P is also available in 1.0.0. |
 | [Quit Seyal](/terminal/session-state/). With the default `quit.behavior = "ask"`, idle shells keep running and Seyal asks what to do when work is active. | Cmd+Q |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
@@ -40,9 +42,13 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Dismiss the newest pop-up | Cmd+Shift+Backspace |
 | Open pending requests | Cmd+Shift+A |
 
+**Not in release 1.0.0**. A shortcut you set stays bound to your chosen action when a default changes. Outside a text field, **Cmd+Z** undoes the latest Seyal edit, which can include closing a pane or tab. Use **Cmd+Shift+T** to go straight to the most recently closed item.
+
+On Linux, the changed defaults for undo, redo and zoom are **Ctrl+Shift+Z**, **Ctrl+Alt+Shift+Z** and **Ctrl+Shift+Enter**. Reopen with **Ctrl+Alt+Shift+T** and toggle **Type in All Panes** with **Ctrl+Alt+Shift+I**. Focus the pane above or below with **Ctrl+Alt+Shift+Up/Down** and jump between prompts with **Ctrl+Alt+Shift+Page Up/Page Down**. **Ctrl+Shift+T** opens a tab, **Ctrl+Shift+I** opens the move form and **Ctrl+Shift+Up/Down** scroll a line.
+
 ## Search and text fields
 
-**Not in release 1.0.0**. Click in a field or use the arrow keys to place the caret. Hold **Shift** while moving to select text. Use **Cmd+Z** to undo an edit and **Cmd+Shift+Z** to redo it (**Ctrl+Z** and **Ctrl+Shift+Z** on Linux). With a terminal pane focused, **Cmd+Z** zooms the pane or restores the split.
+**Not in release 1.0.0**. Click in a field or use the arrow keys to place the caret. Hold **Shift** while moving to select text. Use **Cmd+Z** to undo an edit and **Cmd+Shift+Z** to redo it (**Ctrl+Z** and **Ctrl+Shift+Z** on Linux).
 
 ## Terminal
 
@@ -53,7 +59,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Search all panes by name | Cmd+/ |
 | [Select text with the keyboard](/terminal/terminal-output/#select-text-with-the-keyboard) | Cmd+Y |
 | [List visible links, paths and hashes](/terminal/terminal-output/#pick-a-link-path-or-hash) | Cmd+Shift+H |
-| Previous / next prompt | Cmd+Option+Up / Cmd+Option+Down |
+| Previous / next prompt | Cmd+Option+Up / Cmd+Option+Down in 1.0.0. Cmd+Shift+Up / Cmd+Shift+Down (**Not in release 1.0.0**) |
 | Scroll one line | Cmd+Up / Cmd+Down |
 | Scroll one page | Shift+Page Up / Shift+Page Down |
 | Scroll to the top / bottom | Shift+Home / Shift+End |

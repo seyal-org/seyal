@@ -1,7 +1,7 @@
 # Terminal keyboard bindings
 
-Defaults live in `crates/seyal-term/src/keys.rs` (one table per platform, tested). A binding a person adds
-(`keys.bind`, the `[keys]` config) wins over a default. Every command is a Core action, so a script
+Window defaults live in `crates/seyal-term/src/keys.rs` and `crates/seyal-term/src/keys/window.rs`. A binding a person adds
+(`keys.bind`, the `[keys]` config) keeps its action when a window default changes. Every command is a Core action, so a script
 can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find`, `session.prompt_jump`,
 `attention.jump`, `pane.reopen`, `pane.cycle`, `pane.break_out`, `session.link_at`.
 
@@ -26,23 +26,30 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Font larger / smaller / reset | ⌘= / ⌘- / ⌘0 | Ctrl+Shift+= / - / 0 |
 | Copy / paste | ⌘C / ⌘V | Ctrl+Shift+C / V |
 | Scroll a line | ⌘↑ / ⌘↓ | Ctrl+Shift+↑ / ↓ |
-| Previous / next prompt | ⌘⌥↑ / ⌘⌥↓ | Ctrl+Shift+Alt+↑ / ↓ |
+| Previous / next prompt (**Not in release 1.0.0**) | ⇧⌘↑ / ⇧⌘↓ | Ctrl+Alt+Shift+PageUp / PageDown |
 | Scroll page / top / bottom | ⇧PageUp / ⇧PageDown / ⇧Home / ⇧End | same |
 | Find in scrollback | ⌘F | Ctrl+Shift+F |
 | Quick Connect | ⌘⇧K | Ctrl+Shift+K |
 | Connections view | ⌘⌥⇧K | Ctrl+Alt+Shift+K |
-| Reopen a retained pane | ⌘⇧T or ⌘P | Ctrl+Shift+Z |
-| Broadcast typing to every pane of the tab | ⌘⌥I | No default chord. Choose **Type in All Panes** in the palette. |
+| Undo / redo a Seyal edit (**Not in release 1.0.0**) | ⌘Z / ⇧⌘Z | Ctrl+Shift+Z / Ctrl+Alt+Shift+Z |
+| Zoom or restore a pane (**Not in release 1.0.0**) | ⇧⌘↵ | Ctrl+Shift+Enter |
+| Reopen the last closed pane or tab (**Not in release 1.0.0**) | ⇧⌘T | Ctrl+Alt+Shift+T |
+| Broadcast typing to every pane of the tab | ⌥⌘I | Ctrl+Alt+Shift+I (**Not in release 1.0.0**) |
 | Workspace quick slot 1–9 | ⌘⌥1–⌘⌥9 | Ctrl+Alt+1–9 |
 | Right panel, Activity | ⌘⌥0 | Ctrl+Alt+0 |
 | Line start / end (to the program) | ⌘← / ⌘→ | Home / End |
 | Delete to line start | ⌘⌫ | Ctrl+U (program's own) |
 | Word left / right | ⌥← / ⌥→ | Ctrl+← / Ctrl+→ |
 | Delete previous word | ⌥⌫ | Ctrl+W / Alt+Backspace (program's own) |
-| Focus pane left / right | ⌘⌥← / ⌘⌥→ | Ctrl+Shift+← / → |
+| Focus pane left / right | ⌥⌘← / ⌥⌘→ | Ctrl+Shift+← / → |
+| Focus pane above / below (**Not in release 1.0.0**) | ⌥⌘↑ / ⌥⌘↓ | Ctrl+Alt+Shift+↑ / ↓ |
 | Pop the focused pane out to float, or pop it back in | ⌘⌥O | Ctrl+Alt+O |
 
-- Line editing keys go to the program, by what it is: at a shell prompt ⌘←/⌘→/⌘⌫ send ^A/^E/^U and ⌥←/⌥→/⌥⌫ (Linux Ctrl+←/→) send ESC b / ESC f / ESC DEL; in a full-screen program (alternate screen) ⌘←/⌘→ send Home/End in its cursor-key mode, ⌘⌫ sends ^U and the word keys keep the usual `CSI 1;3D` form; a program that enabled the kitty keyboard protocol gets that protocol's encoding. ⌘↑/⌘↓ stay window scroll, not program keys. This replaces the older ⌘←/⌘→ pane focus (now ⌘⌥←/⌘⌥→ on macOS; Linux keeps Ctrl+Shift+arrows).
+In 1.0.0, macOS uses ⌘Z to zoom, ⌥⌘↑ / ⌥⌘↓ to jump between prompts, and ⇧⌘T or ⌘P to reopen. Linux uses Ctrl+Shift+Z to reopen.
+
+Linux reserves bare Ctrl+Z and Ctrl+I for terminal programs. Ctrl+Shift+Y still enters copy mode. Ctrl+Shift+T still opens a tab and Ctrl+Shift+I still opens the move form, so reopening and broadcasting add Alt. Ctrl+Shift+Up/Down still scroll a line. Adding Alt focuses a pane above or below. Use Ctrl+Alt+Shift+PageUp/PageDown to jump between prompts.
+
+- Line editing keys go to the program, by what it is: at a shell prompt ⌘←/⌘→/⌘⌫ send ^A/^E/^U and ⌥←/⌥→/⌥⌫ (Linux Ctrl+←/→) send ESC b / ESC f / ESC DEL; in a full-screen program (alternate screen) ⌘←/⌘→ send Home/End in its cursor-key mode, ⌘⌫ sends ^U and the word keys keep the usual `CSI 1;3D` form; a program that enabled the kitty keyboard protocol gets that protocol's encoding. ⌘↑/⌘↓ stay window scroll, not program keys. This replaces the older ⌘←/⌘→ pane focus (now ⌥⌘←/⌥⌘→ on macOS; Ctrl+Shift+Left/Right on Linux).
 - The red close button and Cmd+Q on macOS use `quit.behavior`. With the default `ask` and running programs, agents or jobs, one dialog names the running app and lists them (agents with their state, such as Working, Needs you or Idle; the first six, then "and N more"; idle shells are counted, not listed) and offers **Keep running in background and close/quit** (default, so Enter never ends work) and **Stop everything and quit** (Core's `app.quit_all` with `confirm: true`; every waiting agent request is withdrawn, so its agent hears a denial). Tab and Shift+Tab move Keep, Stop, "Change this in Settings", Cancel; Esc or Cmd+. cancels; a second Cmd+Q while it is open does nothing. There is no checkbox: the choice is the `quit.behavior` setting (`ask`, `keep`, `stop`; `stop` still asks if a request is pending or an agent is working, blocked or has unknown state). With `ask` and no work running, closing and quitting both keep shells running quietly. Confirmation checks include background commands such as `cmd &` even when `activity.ignore` hides them from Activity. If running state cannot be read, Seyal asks for explicit stop confirmation. Use `quit.behavior = "keep"` to keep running without a dialog even when work is active. The list sees ssh, tmux or a container as the running program without seeing work inside it.
 - Closing a pane can retain its live shell for `mux.undo_close_secs` seconds (10 by default, up to 300). Undo restores that session while it is retained, provided its tab is still open and unchanged. Closing a tab retains the shells of all its panes the same way, and the same reopen action (`pane.reopen`) brings back the most recent close, pane or tab, with the tab in its old place. The window also removes a tab that closing its last pane emptied; that tab and pane come back together. Setting the timeout to 0 ends the shell immediately.
 - `confirm.pane` controls confirmation for a pane with running work, including background commands hidden from Activity by `activity.ignore`. A pending request from an agent in the pane or a close that also removes the workspace still prompts. When Seyal asks inside a pane, **Cancel** is selected first. An eligible close can offer **Undo** when pop-ups are enabled.
@@ -80,7 +87,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 
 The palette's row actions key (`palette.actions_key`; ⌘K or Ctrl+K) and `palette.favorite_key` are the settings these follow. The two window chords can be rebound with `keys.bind`.
 - ⌘⇧B / Ctrl+Shift+B opens or closes the bell's inbox. Up/Down walk the entries, Left/Right/Tab the buttons of the selected one, Enter presses the focused button (Review, Reject, Answer, Show, Snooze or Clear), Esc closes. Snooze and Clear on a finished or failed agent hide its outcome (see `docs/panels.md`). After ⌘J or Show, keys go to the pane that was revealed. Review opens the request card; Allow is only ever answered on the card that shows the whole request.
-- To zoom on Linux, double-click the pane header, or choose **Zoom Pane** in the palette. To end a pane’s process, search the palette for **End Pane's Process** and confirm. The resize and workspace slot shortcuts above replace their older leader keys. Use the down arrow with the leader for directional focus.
+- To zoom, you can also double-click the pane header or choose **Zoom Pane** in the palette. To end a pane’s process, choose **End Pane's Process** in the palette and confirm.
 
 ## Text fields in forms (**Not in release 0.0.1-beta.6**)
 
@@ -91,7 +98,7 @@ Single-line and multiline fields share one editor (`crates/seyal-term/src/text_e
 - Linux: Ctrl+←/→ words; Ctrl+Home/End text ends; Ctrl+Backspace/Delete a word; Ctrl+A/C/X/V/Z, Ctrl+Y and Ctrl+Shift+Z.
 - Linux also: Shift+Insert pastes, Ctrl+Insert copies, Shift+Delete cuts. Alt with a letter types nothing; AltGr characters type as usual. (**Not in release 0.0.1-beta.6**)
 - The comment box and the send sheet's message use the same editor. In them and in form fields a held key repeats typing, a new line, undo/redo, movement and delete, never submit or a button; the input method's candidates open at the caret; and the wheel over a comment longer than its box scrolls the comment, then the diff. (**Not in release 0.0.1-beta.6**)
-- While a form field has the keyboard, its undo and redo keys are the field's, not the window's zoom or reopen keys.
+- While a text field has the keyboard, undo and redo apply to that field.
 - Not yet on this editor: the palette search, the Settings search and text settings, the rename prompts, find in scrollback, the confirmation word, and the Connections view and new-host fields.
 
 ## Mouse
@@ -140,9 +147,8 @@ workspace list.
 - `Cmd+Shift+H` / `Ctrl+Shift+H`: find visible URLs, paths and hashes across panes; arrows select, Enter or `1`–`9` copies, `O` opens a selected web URL, `Esc` closes.
 - Pane leader: `Cmd` on macOS; `Ctrl+Shift` elsewhere.
 - Leader+`D` / `S`: split right / down; leader+`W`: close pane using the confirmation rules above.
-- Leader+arrows: `pane.focus_directional`; leader+`H/K/L` are directional aliases (`J` is the attention jump).
-- Leader+`Z`: zoom or restore; leader+`B`: balance; leader+`R`: rotate split.
-- Leader+`P`: reopen the last closed pane.
+- Use the directional focus shortcuts above for the pane beside, above or below. Leader+`H/K/L` are directional aliases (`J` is the attention jump).
+- Leader+`B` balances panes and leader+`R` rotates a split.
 - Leader+`PageUp` / `PageDown`: previous / next tab; leader+`,` / `.` or `Home` / `End`: previous / next workspace.
 - Palette leader (Cmd+Shift on macOS, Ctrl+Shift elsewhere)+`Backspace`: dismiss the newest pop-up (errors stay up until dismissed; the notification centre keeps them).
 - Leader+`T`: new tab; leader+`N`: new workspace.

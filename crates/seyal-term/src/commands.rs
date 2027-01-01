@@ -78,6 +78,9 @@ pub(super) fn base_key(key: &WinitKey) -> Option<BaseKey> {
         WinitKey::Named(NamedKey::PageDown) => Some(BaseKey::PageDown),
         WinitKey::Named(NamedKey::Home) => Some(BaseKey::Home),
         WinitKey::Named(NamedKey::End) => Some(BaseKey::End),
+        WinitKey::Named(NamedKey::Enter) => Some(BaseKey::Enter),
+        WinitKey::Named(NamedKey::ArrowLeft) => Some(BaseKey::Left),
+        WinitKey::Named(NamedKey::ArrowRight) => Some(BaseKey::Right),
         WinitKey::Named(NamedKey::ArrowUp) => Some(BaseKey::Up),
         WinitKey::Named(NamedKey::ArrowDown) => Some(BaseKey::Down),
         WinitKey::Named(NamedKey::F11) => Some(BaseKey::F11),
@@ -113,6 +116,9 @@ pub(super) fn parse_chord(text: &str) -> Option<(Mods, BaseKey)> {
             "pagedown" => key = Some(BaseKey::PageDown),
             "home" => key = Some(BaseKey::Home),
             "end" => key = Some(BaseKey::End),
+            "enter" | "return" => key = Some(BaseKey::Enter),
+            "left" => key = Some(BaseKey::Left),
+            "right" => key = Some(BaseKey::Right),
             "up" => key = Some(BaseKey::Up),
             "down" => key = Some(BaseKey::Down),
             "f11" => key = Some(BaseKey::F11),
@@ -534,7 +540,14 @@ impl App {
                 }
             }
             Command::Find => self.open_find(),
+            Command::Undo => self.run_user_binding("edit.undo", &Value::Null),
+            Command::Redo => self.run_user_binding("edit.redo", &Value::Null),
             Command::ReopenClosed => self.reopen_last_closed(),
+            Command::ZoomPane => self.toggle_zoom(),
+            Command::FocusPane(direction) => self.action(
+                "pane.focus_directional",
+                json!({"pane":focused,"direction":direction}),
+            ),
             Command::PopOutPane => self.action("pane.float_toggle", json!({"pane":self.focused})),
             Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
                 Ok(v) if self.ask_protected_broadcast("tab.broadcast", &v) => {}
@@ -1073,7 +1086,10 @@ mod tests {
             base_key(&WinitKey::Named(NamedKey::PageUp)),
             Some(BaseKey::PageUp)
         );
-        assert_eq!(base_key(&WinitKey::Named(NamedKey::Enter)), None);
+        assert_eq!(
+            base_key(&WinitKey::Named(NamedKey::Enter)),
+            Some(BaseKey::Enter)
+        );
     }
 }
 

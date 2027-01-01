@@ -60,7 +60,6 @@ pub(crate) enum WindowChord {
     Sessions,
     Attention,
     Hints,
-    Zoom,
     RotateSplit,
     /// Closes the newest pop-up; only when one is up and nothing else is open.
     DismissPopup,
@@ -85,13 +84,8 @@ pub(crate) fn window_chord(mac: bool, mods: Mods, press: Press) -> Option<Window
             return Some(WindowChord::Hints);
         }
     }
-    if leader(mac, mods) {
-        if letter("z") {
-            return Some(WindowChord::Zoom);
-        }
-        if letter("r") {
-            return Some(WindowChord::RotateSplit);
-        }
+    if leader(mac, mods) && letter("r") {
+        return Some(WindowChord::RotateSplit);
     }
     None
 }
@@ -175,7 +169,6 @@ pub(crate) enum PaneAction {
     /// `pane.split` with this direction.
     Split(&'static str),
     ClosePane,
-    Zoom,
     NewTab,
     /// Steps the tab by this much (through the workspace's tab order).
     StepTab(i32),
@@ -211,7 +204,8 @@ pub(crate) struct PaneChord {
     pub consumed: bool,
 }
 
-/// Whether Command+Left or Command+Right, which belong to the program (start or end of line).
+/// Command+Left and Command+Right belong to the program (start or end of line).
+/// Command+Option+Left or Right move pane focus.
 pub(crate) fn edits_line(mac: bool, mods: Mods, press: Press) -> bool {
     mac && mods.logo && !mods.alt && matches!(press, Press::Named(Named::Left | Named::Right))
 }
@@ -264,7 +258,6 @@ pub(crate) fn pane_chord(mac: bool, mods: Mods, press: Press) -> Option<PaneChor
                 "d" => Split("right"),
                 "s" => Split("down"),
                 "w" => ClosePane,
-                "z" => Zoom,
                 "t" => NewTab,
                 "[" | "{" => StepTab(-1),
                 "]" | "}" => StepTab(1),
@@ -273,7 +266,7 @@ pub(crate) fn pane_chord(mac: bool, mods: Mods, press: Press) -> Option<PaneChor
                 "n" => NewWorkspace,
                 "b" => Balance,
                 "r" => RotateSplit,
-                "p" => Reopen,
+                "p" if !mac => Reopen,
                 "0" => return open(Activity),
                 "/" => return open(PaneSearch),
                 "?" => return open(Keymap),
@@ -507,8 +500,6 @@ mod tests {
                         Some(DismissPopup)
                     } else if pl && lower("h") {
                         Some(Hints)
-                    } else if l && lower("z") {
-                        Some(Zoom)
                     } else if l && lower("r") {
                         Some(RotateSplit)
                     } else {
@@ -525,7 +516,7 @@ mod tests {
     }
 
     /// The letters the leader block consumed; "0", "/" and "?" act but go on to the program.
-    const CONSUMED: &str = "dswzftn[]{},.brpmcgxvueyhjkl=+qioa";
+    const CONSUMED: &str = "dswftn[]{},.brpmcgxvueyhjkl=+qioa";
 
     #[test]
     fn the_leader_letters_and_which_of_them_are_consumed() {
@@ -534,7 +525,6 @@ mod tests {
             ("d", Split("right")),
             ("s", Split("down")),
             ("w", ClosePane),
-            ("z", Zoom),
             ("t", NewTab),
             ("[", StepTab(-1)),
             ("{", StepTab(-1)),
@@ -575,7 +565,7 @@ mod tests {
                 for (text, action) in acts {
                     for shown in [text.to_owned(), text.to_uppercase()] {
                         let got = pane_chord(mac, mods, Press::Text(&shown));
-                        let want = l.then_some(PaneChord {
+                        let want = (l && !(mac && text == "p")).then_some(PaneChord {
                             action,
                             consumed: CONSUMED.contains(text),
                         });
@@ -591,7 +581,7 @@ mod tests {
                     });
                     assert_eq!(got, want);
                 }
-                for text in ["10", "", "-", "\\", "w1"] {
+                for text in ["10", "", "-", "\\", "w1", "z"] {
                     assert_eq!(pane_chord(mac, mods, Press::Text(text)), None, "{text}");
                 }
             }
