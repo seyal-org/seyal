@@ -136,6 +136,7 @@ requests.rs security
 roots.rs security
 # persistence: state files, recovery, history
 persistence persistence
+persistence/live/endpoint_tests.rs persistence
 # plugins: manifests, hooks, marketplace
 plugins.rs plugins
 plugins plugins
