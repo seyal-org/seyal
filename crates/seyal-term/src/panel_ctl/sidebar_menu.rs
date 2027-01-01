@@ -409,15 +409,13 @@ impl App {
                 }
                 (ViewObjective, NavigationTarget::Pane(id)) => {
                     let value = self.call("pane.objective.get", json!({"pane":id}));
-                    let objective = value["objective"]
-                        .as_str()
-                        .unwrap_or("No objective retained");
+                    let objective = value["objective"].as_str().unwrap_or("Nothing noted yet");
                     let label = if value["source"] == "assignment" {
                         "Current assignment"
                     } else if value["historical"] == true {
-                        "Objective · historical"
+                        "What it is for · earlier note"
                     } else {
-                        "Objective"
+                        "What it is for"
                     };
                     self.confirm(format!(
                         "{label}: {}",
@@ -427,7 +425,7 @@ impl App {
                 (ClearObjective, NavigationTarget::Pane(id)) => {
                     let result = self.call("pane.objective.clear", json!({"pane":id}));
                     if result.get("error").is_none() {
-                        self.confirm("Objective cleared");
+                        self.confirm("Note cleared");
                     } else {
                         self.note_action_result("pane.objective.clear", &result);
                     }

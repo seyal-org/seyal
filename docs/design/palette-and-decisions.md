@@ -36,7 +36,7 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Rotate Split | Panes | — | — | `pane.rotate_split` |
 | Move Pane to New Tab | Panes | — | — | `pane.break_out` |
 | Rename Pane… | Panes | name pane, retitle | — | `pane.title` |
-| Set Pane Objective… | Panes | context, assignment, task | — | `pane.objective.set` |
+| Note What This Pane Is For… | Panes | set pane objective, objective, context, assignment, task | — | `pane.objective.set` |
 | Next Pane | Navigation | — | — | `pane.cycle` |
 | Last Pane | Navigation | — | — | `pane.focus_previous` |
 | New Tab | Tabs | — | ⌘T / Ctrl+Shift+T | `tab.create` |
@@ -51,7 +51,7 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Rename Workspace… | Workspaces | name workspace, retitle | — | `workspace.rename` |
 | Workspace Settings… | Workspaces | workspace colour, workspace color, colour, color | — | `workspace.defaults` |
 | Workspace Colour… | Workspaces | workspace colour, workspace color, colour, color | — | `workspace.defaults#Workspace Colour…` |
-| Layout: Main and Stack | Layout | — | — | `layout.master_stack` |
+| One Big Pane, Others Stacked | Layout | layout main and stack, main and stack, master stack | — | `layout.master_stack` |
 | Layout: Columns | Layout | — | — | `layout.columns` |
 | Save Layout… | Layout | — | — | `layout.template.save` |
 | Open Saved Layout… | Layout | — | — | `layout.template.load` |
@@ -125,9 +125,9 @@ appearance presets are generated from the current window.
 | Resize Pane Edge | Agent-only | Hidden | — | `pane.resize_edge` |
 | Nudge Divider | Agent-only | Hidden | — | `pane.nudge` |
 | Rename Pane… | Keep | Default | — | `pane.title` |
-| View Pane Objective | Keep | Search | — | `pane.objective.get` |
-| Set Pane Objective… | Keep | Default | — | `pane.objective.set` |
-| Clear Pane Objective | Keep | Search | — | `pane.objective.clear` |
+| Show What This Pane Is For | Keep | Search | — | `pane.objective.get` |
+| Note What This Pane Is For… | Keep | Default | — | `pane.objective.set` |
+| Clear What This Pane Is For | Keep | Search | — | `pane.objective.clear` |
 | Change Pane Icon… | Stays until P10 | Search | — | `pane.icon` |
 | Focus Pane Left/Right/Up/Down | Keep | Search | — | `pane.focus_directional` |
 | Focus Pane Down | Keep | Search | — | `pane.focus_directional#Focus Pane Down` |
@@ -173,7 +173,7 @@ appearance presets are generated from the current window.
 | Arrange Panes | Keep | Default | — | `keys.mode` |
 | Move Pane or Tab | Agent-only | Hidden | — | `layout.move` |
 | Choose Layout… | Make easy | Search | — | `layout.choose` |
-| Layout: Main and Stack | Keep | Default | — | `layout.master_stack` |
+| One Big Pane, Others Stacked | Keep | Default | — | `layout.master_stack` |
 | Layout: Columns | Keep | Default | — | `layout.columns` |
 | Cycle Column Width | Keep | Search | — | `layout.columns.cycle` |
 | Scroll Columns | Agent-only | Hidden | — | `layout.columns.scroll` |
@@ -202,15 +202,15 @@ appearance presets are generated from the current window.
 | New Agent Task… | Make easy | Default | — | `agent.start` |
 | Stop Agent | Keep | Default | — | `agent.close` |
 | Go to Agent | Agent-only | Hidden | — | `agent.focus` |
-| Hand Off Work… | Make easy | Search | — | `agent.handover` |
+| Pass This Task to Another Agent… | Make easy | Search | — | `agent.handover` |
 | Preview Hand-off | Agent-only | Hidden | — | `agent.handover.preview` |
 | Interrupt Agent | Keep | Default | — | `agent.interrupt` |
 | Rename Agent… | Make easy | Search | — | `agent.rename` |
 | Snooze Agent Alerts… | Make easy | Search | — | `agent.snooze` |
 | Go to Agent That Needs You | Keep | Default | — | `attention.jump` |
 | Answer Request… | Stays until P25 | Search | — | `request.answer` |
-| Connect Agent Status… | Stays until P20 stage 2 | Search | — | `hooks.install` |
-| Disconnect Agent Status… | Stays until P20 stage 2 | Search | — | `hooks.uninstall` |
+| Let an Agent Tell Seyal What It Is Doing… | Stays until P20 stage 2 | Search | — | `hooks.install` |
+| Stop an Agent Telling Seyal What It Is Doing… | Stays until P20 stage 2 | Search | — | `hooks.uninstall` |
 | Show / Hide Panel | Keep | Default | — | `panel.toggle` |
 | Open Diff in Pane | Make easy | Search | — | `diff.view` |
 | Show Changes | Agent-only | Hidden | — | `changes.get` |
@@ -265,8 +265,8 @@ appearance presets are generated from the current window.
 | Quit Seyal and End All Shells | Stays until P22 | Search | — | `core.stop` |
 | Shut Down Background Service | Agent-only | Hidden | — | `core.shutdown` |
 | Help | Keep | Default | — | `help` |
-| Save Checkpoint of Files | Stays until P18 | Search | — | `checkpoint.create` |
-| Restore Checkpoint… | Make easy | Search | — | `checkpoint.restore` |
+| Save a Restore Point | Stays until P18 | Search | — | `checkpoint.create` |
+| Go Back to a Restore Point… | Make easy | Search | — | `checkpoint.restore` |
 | New Worktree… | Stays until P20 stage 2 | Search | — | `worktree.create` |
 | Remove Worktree… | Make easy | Search | — | `worktree.remove` |
 | Open Agent Browser… | Stays until P25 | Search | — | `browser.open` |
@@ -290,7 +290,7 @@ appearance presets are generated from the current window.
 | Agent Rollup | Agent-only | Hidden | — | `agent.rollup` |
 | Agent Manifest | Agent-only | Hidden | — | `agent.manifest` |
 | Agent Presets | Agent-only | Hidden | — | `agent.presets` |
-| Set Dispatch Policy… | Stays until P20 stage 2 | Search | — | `dispatch.policy` |
+| Choose Whether Queued Tasks Start by Themselves… | Stays until P20 stage 2 | Search | — | `dispatch.policy` |
 | Install Bridge… | Stays until P25 | Search | — | `bridge.install` |
 | Import Hosts from SSH Config | Agent-only | Hidden | — | `host.import_ssh_config` |
 | Export Hosts as SSH Config | Agent-only | Hidden | — | `host.export_ssh_config` |

@@ -110,8 +110,8 @@ fn registry_failures_are_titled_by_the_catalogue_not_by_a_guess_at_the_verb() {
     let mut app = fresh();
     assert_eq!(
         app.failure_title("power.keep_awake"),
-        "Couldn\u{2019}t run power.keep_awake",
-        "an empty cache answers with the id, without waiting for the service"
+        "That did not work",
+        "an empty cache answers in plain words, without waiting for the service"
     );
     app.action_titles.load(&app.rt);
     for action in [
@@ -120,14 +120,18 @@ fn registry_failures_are_titled_by_the_catalogue_not_by_a_guess_at_the_verb() {
         "session.prompt_jump",
     ] {
         let title = app.failure_title(action);
-        assert!(title.starts_with("Couldn\u{2019}t run "), "{title}");
+        assert!(
+            title.starts_with("Couldn\u{2019}t run ") || title == "That did not work",
+            "{title}"
+        );
+        assert!(!title.contains(action), "no raw id as a name: {title}");
         for garbled in ["awake power", "directional pane", "jump session prompt"] {
             assert!(!title.contains(garbled), "{title}");
         }
     }
     assert_eq!(
         app.failure_title("no.such_action"),
-        "Couldn\u{2019}t run no.such_action"
+        "That did not work"
     );
     app.fail("power.keep_awake", "failed", "No power assertion.");
     let shown = app.notices.popups(notices::Mode::Important, Instant::now());

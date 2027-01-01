@@ -110,7 +110,7 @@ You cannot comment on a diff cut short beyond the lines shown, in the view of on
 
 ## Checkpoint work in progress
 
-Replace `/absolute/path/to/checkout` with the checkout you want to snapshot.
+Replace `/absolute/path/to/checkout` with the checkout you want to snapshot. In the palette, **Save a Restore Point** does the same as `checkpoint.create`.
 
 ```sh
 seyal --ctl checkpoint.create '{"path":"/absolute/path/to/checkout","label":"before-refactor"}'
@@ -121,7 +121,7 @@ seyal --ctl checkpoint.list '{"path":"/absolute/path/to/checkout"}'
 
 A checkpoint includes tracked and untracked work that Git does not ignore. It leaves the index and current branch in place. Use `checkpoint.diff` to compare the saved state with the current checkout, and `checkpoint.restore` with `preview:true` to see what a restore would change. Seyal creates a safety snapshot before applying a restore.
 
-**Not in release 1.0.0.** **Restore Checkpoint…** accepts the repository folder and the full checkpoint ID.
+**Not in release 1.0.0.** **Go Back to a Restore Point…** (search “checkpoint” to find it) accepts the repository folder and the full checkpoint ID.
 
 ## Finish the task
 
