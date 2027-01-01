@@ -227,6 +227,12 @@ fn adapt(command: &Command, row: &Value, target: &Target) -> Option<Value> {
             preset.insert("pane".into(), json!(pane));
         }
     }
+    let before = row["preset"].as_object().cloned().unwrap_or_default();
+    let placed: Vec<&String> = preset
+        .keys()
+        .filter(|key| before.get(*key) != preset.get(*key))
+        .collect();
+    row["placed"] = json!(placed);
     row["preset"] = Value::Object(preset);
     Some(row)
 }

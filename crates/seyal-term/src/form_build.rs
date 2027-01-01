@@ -207,6 +207,16 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
         if name.is_empty() || HIDDEN.contains(&name) || preset.contains_key(name) {
             continue;
         }
+        // A saved rule is turned on as it is saved: no direction or port is asked for.
+        if action == "forward.open"
+            && preset.contains_key("rule_id")
+            && matches!(
+                name,
+                "direction" | "listen_port" | "target_port" | "target_host" | "expose"
+            )
+        {
+            continue;
+        }
         let required = arg["required"] == true || listed(row, "require", name);
         if !(required || listed(row, "fields", name) || (name == "name" && theme_file_flow(row))) {
             continue;
@@ -282,10 +292,17 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
 
 /// The standard choice flow can fill parameters only when the row leaves them up to us.
 pub(super) fn default_flow(row: &Value) -> bool {
+    // What the place filled in (the agent, host or context it stands on) does not make the
+    // command a configured one: its own nice form is still offered.
+    let placed = |key: &String| {
+        row["placed"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|k| k == key.as_str()))
+    };
     row["form"].is_null()
         && row["preset"]
             .as_object()
-            .is_none_or(serde_json::Map::is_empty)
+            .is_none_or(|preset| preset.keys().all(placed))
         && row["fields"].as_array().is_none_or(Vec::is_empty)
         && row["require"].as_array().is_none_or(Vec::is_empty)
 }

@@ -578,6 +578,15 @@ impl App {
                 View::Manage => cards::refuse(self, why),
             }
             self.announce(why.to_owned());
+            if self
+                .cx
+                .request
+                .as_ref()
+                .is_some_and(|r| r.page.as_deref() == Some("kubernetes"))
+            {
+                // No context is chosen in its place: say why it is empty.
+                self.confirm(format!("No context chosen: {why}"));
+            }
         }
         self.force_dirty = true;
     }
