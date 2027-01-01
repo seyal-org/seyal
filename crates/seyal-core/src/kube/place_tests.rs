@@ -275,7 +275,8 @@ fn a_background_or_stopped_job_keeps_its_cluster_so_the_pane_is_not_moved() {
         crate::test_support::skipped("no process table (ps) in this sandbox");
         return;
     }
-    run(&r, session, "sleep 40 &", "BG");
+    // `run` adds `; echo ...`: bash refuses `&;`, so the job ends with a command of its own.
+    run(&r, session, "sleep 40 & true", "BG");
     let before = front_text(&pane);
     let e = r
         .call(

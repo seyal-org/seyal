@@ -10,6 +10,17 @@ fn window() -> App {
     window_on(&serve_for_window_tests(Runtime::new()))
 }
 
+/// A window on a login shell that reports each command's text. zsh does; bash leaves the text out
+/// by design, and Core starts a pane's shell from the login shell alone. On a machine whose login
+/// shell is another, the test is reported as skipped.
+fn reporting_window() -> Option<App> {
+    if !seyal_core::pty::login_shell().ends_with("zsh") {
+        crate::test_support::skipped("the login shell is not zsh, the shell these tests type for");
+        return None;
+    }
+    Some(window())
+}
+
 fn wait_for(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
     let end = Instant::now() + Duration::from_secs(15);
     while Instant::now() < end {
@@ -64,7 +75,9 @@ fn run(app: &mut App, line: &str) -> (String, u64) {
 #[test]
 fn copy_gives_the_exact_command_and_the_output_without_the_prompt() {
     RealClipboard::reset();
-    let mut app = window();
+    let Some(mut app) = reporting_window() else {
+        return;
+    };
     let (session, id) = run(&mut app, "printf 'one\\ntwo\\n'");
     app.copy_part(&session, Some(id), command_results::Part::Output);
     assert_eq!(RealClipboard::peek().as_deref(), Some("one\ntwo"));
@@ -91,7 +104,9 @@ fn copy_gives_the_exact_command_and_the_output_without_the_prompt() {
 fn the_keys_copy_the_last_output() {
     use keys::window::CommandCopy;
     RealClipboard::reset();
-    let mut app = window();
+    let Some(mut app) = reporting_window() else {
+        return;
+    };
     run(&mut app, "echo first");
     run(&mut app, "echo second");
     assert!(app.command_copy_key(CommandCopy::Output));
@@ -117,7 +132,9 @@ fn ten_thousand_lines_are_copied_whole() {
 
 #[test]
 fn run_again_types_the_command_but_never_presses_return() {
-    let mut app = window();
+    let Some(mut app) = reporting_window() else {
+        return;
+    };
     let (session, id) = run(&mut app, "echo again-marker");
     let pane = app.focused.clone();
     let count = finished(&mut app, &session);
@@ -269,7 +286,9 @@ fn pointer_on_row(app: &mut App, pane: &str, row: f32) {
 #[test]
 fn a_two_line_theme_with_a_right_prompt_leaves_only_the_command_and_its_output() {
     RealClipboard::reset();
-    let mut app = window();
+    let Some(mut app) = reporting_window() else {
+        return;
+    };
     type_now(&mut app, "PROMPT=$'~/shop main\\n%# '; RPROMPT='12:00'");
     let (session, id) = run(&mut app, "echo themed");
     app.copy_part(&session, Some(id), command_results::Part::Both);
@@ -376,7 +395,9 @@ fn an_agents_own_screen_shows_no_strip() {
 fn the_strip_is_three_named_buttons_with_a_press_action_and_the_menu_rows_too() {
     use accesskit::{Action, NodeId, Role};
     RealClipboard::reset();
-    let mut app = window();
+    let Some(mut app) = reporting_window() else {
+        return;
+    };
     short_prompt(&mut app);
     let (_, _) = run(&mut app, "echo spoken");
     let pane = app.focused.clone();

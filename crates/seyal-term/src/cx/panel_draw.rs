@@ -520,15 +520,28 @@ fn saves_words(undo: bool) -> String {
     if !undo {
         return SAVES.to_owned();
     }
-    let chord = kit::format_chord(
+    format!("Saved. {} undoes it", undo_chord())
+}
+
+fn undo_chord() -> String {
+    kit::format_chord(
         if cfg!(target_os = "macos") {
             "cmd+z"
         } else {
             "ctrl+z"
         },
         kit::MAC,
-    );
-    format!("Saved. {chord} undoes it")
+    )
+}
+
+/// The footer's words for `room` points: the whole sentence, or when the face is too wide for
+/// it (a long chord such as Ctrl+Z in a wide sans-serif), just the chord that matters.
+fn saves_words_in(undo: bool, room: f32) -> String {
+    let words = saves_words(undo);
+    if undo && kit::text_width_w(&words, 12.0, Weight::Regular) > room {
+        return format!("{} undoes it", undo_chord());
+    }
+    words
 }
 
 fn footer(pen: &mut Pen<'_>, host: &Host, undo: bool, [x, y, w, _]: UiRect) {
@@ -561,9 +574,10 @@ fn footer(pen: &mut Pen<'_>, host: &Host, undo: bool, [x, y, w, _]: UiRect) {
         Weight::Medium,
     );
     let start = test[0] + test[2] + 8.0;
+    let room = (remove[0] - 8.0 - start).max(0.0);
     pen.cut(
-        [start, y + 17.0, (remove[0] - 8.0 - start).max(0.0), 17.0],
-        &saves_words(undo),
+        [start, y + 17.0, room, 17.0],
+        &saves_words_in(undo, room),
         12.0,
         second,
         Weight::Regular,

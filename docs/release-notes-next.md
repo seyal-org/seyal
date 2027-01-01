@@ -21,7 +21,7 @@ Not in release 1.0.0. Where earlier notes live: the GitHub release text; this is
 - **Text:** never below 12 pt, zoom scales the whole window, small windows keep the terminal.
 
 ## Known limits
-Never tried: VoiceOver on a real Mac, other input languages and dead keys, a Linux window, the fish shell, bash 4.4+ command results, real system notifications, real servers and clusters.
+Never tried: VoiceOver on a real Mac, other input languages and dead keys, a Linux window on a real screen, real system notifications, real servers and clusters. With bash, a command's output can be copied but not the command itself.
 - A second window ends a theme being tried in the first.
 - A notification click brings Seyal forward; it does not open the agent.
 - Folding long output and the daily tip are not built.
