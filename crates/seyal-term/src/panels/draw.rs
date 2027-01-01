@@ -25,7 +25,11 @@ fn highlight(
             } else {
                 crate::app::tokens::row_hover(colors.dark)
             },
-            if keyed { colors.accent } else { NONE },
+            if keyed {
+                crate::app::tokens::text_tertiary(colors.dark)
+            } else {
+                NONE
+            },
         );
     }
 }
@@ -122,13 +126,13 @@ pub(super) fn draw_tab_row_with(
     let mid = y + h * 0.5;
     // The lens marks the selection: this row, unless its panes are listed and one of them is
     // the selected row.
-    if own_lens && tab.active && !tab.expanded {
+    if own_lens && tab.active {
         lens(scene, r, colors);
     }
     highlight(scene, r, false, keyed, pointer, colors, colors.surface);
     let tile_size = TILE_SIZE.min(h - 8.0);
     let tile_x = x + crate::app::icon_metrics::SIDEBAR_TILE_INSET;
-    let surface = if tab.active && !tab.expanded {
+    let surface = if tab.active {
         crate::app::tokens::raised(colors.dark).0
     } else {
         colors.sidebar
@@ -149,6 +153,19 @@ pub(super) fn draw_tab_row_with(
         colors,
         appearance,
     );
+    let subtitle = tab_subtitle(tab, appearance);
+    let title_row = if subtitle.is_some() {
+        [text_x, y + 6.0, right - text_x, 18.0]
+    } else {
+        [text_x, y, right - text_x, h]
+    };
+    right = text_x
+        + crate::app::kit::trailing_tab_mark(
+            scene,
+            title_row,
+            status.map(|(status, _)| status),
+            colors,
+        );
     // CONN-004: the environment badge, compact (label and lock, no "Protected" word), only
     // while the title keeps room.
     if let Some(tag) = &tab.environment {
@@ -163,10 +180,12 @@ pub(super) fn draw_tab_row_with(
             if used > 0.0 {
                 right -= used + 6.0;
             }
+        } else if tag.protected && right - text_x >= 30.0 {
+            crate::app::environment_tag::draw_tab_lock(scene, [right - 10.0, mid], tag, colors);
+            right -= 15.0;
         }
     }
     let text_w = (right - text_x).max(0.0);
-    let subtitle = tab_subtitle(tab, appearance);
     let (title_rect, subtitle_rect) = match subtitle {
         Some(_) => (
             [text_x, y + 6.0, text_w, 18.0],
@@ -175,13 +194,7 @@ pub(super) fn draw_tab_row_with(
         None => ([text_x, y, text_w, h], [0.0; 4]),
     };
     crate::app::kit::state_row(
-        scene,
-        title_rect,
-        &tab.title,
-        status.map(|(status, _)| status),
-        TITLE_SIZE,
-        tab.active,
-        colors,
+        scene, title_rect, &tab.title, None, TITLE_SIZE, tab.active, colors,
     );
     if let Some(subtitle) = subtitle {
         let shown = crate::app::kit::fit_middle(
@@ -365,7 +378,7 @@ fn draw_rail_item(
         shape(scene, r, 15.0, tokens::row_hover(colors.dark), NONE);
     }
     if keyed {
-        shape(scene, r, 15.0, NONE, colors.accent);
+        shape(scene, r, 15.0, NONE, tokens::text_tertiary(colors.dark));
     }
     let surface = if tab.active {
         tokens::raised(colors.dark).0
@@ -379,7 +392,8 @@ fn draw_rail_item(
         [x + (w - rail) * 0.5, top],
         rail,
         tab.tile.as_deref().or(tab.process.as_deref()),
-        tab.status,
+        tab.status
+            .map(|status| crate::app::kit::lifecycle_mark(status).unwrap_or(status)),
         surface,
         colors,
         appearance,
@@ -405,7 +419,7 @@ fn draw_rail_item(
 pub(super) fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option<Rect> {
     rows.iter()
         .find_map(|&(r, index)| match state.navigator.get(index)? {
-            NavigatorRow::Tab(tab) if tab.active && !state.rail_shown() && !tab.expanded => Some(r),
+            NavigatorRow::Tab(tab) if tab.active && !state.rail_shown() => Some(r),
             NavigatorRow::Pane(pane) if pane.focused && !state.rail_shown() => {
                 let [x, y, w, h] = r;
                 Some([x + SIDEBAR_CHILD_INSET, y, w - SIDEBAR_CHILD_INSET, h])
@@ -532,6 +546,7 @@ pub(in crate::app) fn draw_sidebar_with(
         };
         let keyed = state.focus == Some(PanelFocus::Sidebar)
             && state.keyboard_focus
+            && state.agent_keyboard.is_none()
             && state.sidebar_sel == index;
         match entry {
             NavigatorRow::Workspace(workspace) => {

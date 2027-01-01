@@ -12,20 +12,22 @@ use crate::app::process_tile::TileKind;
 use crate::app::quit::{Dialog, Focus, Layout, Row, Tone};
 
 /// The status a row's state word stands for, so its chip is the kit's.
-fn row_status(word: &str, tone: Tone) -> Status {
+fn row_status(word: &str, tone: Tone) -> Option<Status> {
     match (word, tone) {
-        (_, Tone::Working) => Status::Working,
-        ("Idle", _) => Status::Idle,
-        ("Done", _) => Status::Completed,
-        ("Failed", _) => Status::Failed,
-        (_, Tone::Needs) => Status::AwaitingInput,
-        _ => Status::Idle,
+        ("Working", Tone::Working) => Some(Status::Working),
+        ("Needs you", Tone::Needs) => Some(Status::AwaitingInput),
+        ("Done", _) => Some(Status::Completed),
+        ("Failed", _) => Some(Status::Failed),
+        _ => None,
     }
 }
 
 fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Colors) {
     let chrome = colors.chrome;
-    let needs = matches!(r.state, Some((_, Tone::Needs)));
+    let needs = r
+        .state
+        .as_ref()
+        .is_some_and(|(word, tone)| row_status(word, *tone) == Some(Status::AwaitingInput));
     if needs {
         // A warm tint under a row that needs the person.
         let mut tint = chrome.status_color(Status::AwaitingInput);
@@ -58,9 +60,9 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
         true,
     );
     let mut x = label_x + r.label.chars().count() as f32 * 7.6 + 8.0;
-    let chip = r.state.as_ref().map(|(word, tone)| {
-        let status = row_status(word, *tone);
-        (status, crate::app::chrome::status_pill_width(status))
+    let chip = r.state.as_ref().and_then(|(word, tone)| {
+        let status = row_status(word, *tone)?;
+        Some((status, crate::app::chrome::status_pill_width(status)))
     });
     // The kind goes first when the row is too narrow for name, kind and chip before the next column.
     let kind = r.kind.as_deref().filter(|_| r.agent);
@@ -313,5 +315,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         "esc",
         CapSurface::Plain,
         colors.chrome,
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn p10_quit_only_marks_recognised_agent_states() {
+    assert_eq!(row_status("State unknown", Tone::Needs), None);
+    assert_eq!(row_status("Idle", Tone::Plain), None);
+    assert_eq!(
+        row_status("Needs you", Tone::Needs),
+        Some(Status::AwaitingInput)
     );
 }

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn the_title_bar_is_54_points_and_the_grid_starts_right_under_it() {
+fn only_top_tabs_keep_the_full_width_title_bar() {
     // The design system's title bar (`docs/design/design-system.md` §3).
     assert_eq!(scene::TITLE_HEIGHT, 54.0);
     let mut app = app_with_tabs(2);
@@ -13,12 +13,12 @@ fn the_title_bar_is_54_points_and_the_grid_starts_right_under_it() {
         "the workspace dropdown is gone"
     );
     let geometry = app.geometry();
-    // No row of tabs under the title bar: the grid starts right below it.
-    assert_eq!(geometry.workspace[1], scene::TITLE_HEIGHT);
-    assert_eq!(geometry.left_panel.unwrap()[1], scene::TITLE_HEIGHT);
+    assert_eq!(geometry.pane([0.0, 0.0, 1.0, 1.0]).card[1], 8.0);
+    assert!(geometry.left_panel.unwrap()[1] > geometry.workspace[1]);
     // With the tabs in the sidebar the bar has none; in the title bar they are capsules in it.
     assert!(toolbar.tab_slots().is_empty());
     let titlebar = app_with_tabs(2);
+    assert_eq!(titlebar.geometry().workspace[1], scene::TITLE_HEIGHT);
     assert_eq!(Toolbar::new(&titlebar, 1200.0).tab_slots().len(), 2);
     for (rect, _) in Toolbar::new(&titlebar, 1200.0).tab_slots() {
         assert!(rect[1] >= 0.0 && rect[1] + rect[3] <= scene::TITLE_HEIGHT);
@@ -164,7 +164,7 @@ fn seven_tabs_fit_at_1180_in_content_sized_capsules_without_overflow() {
 }
 
 #[test]
-fn the_title_bar_has_the_jump_field_in_either_tab_placement() {
+fn either_tab_placement_has_the_search_icon() {
     for titlebar in [true, false] {
         let mut app = app_with_tabs(3);
         app.panels.tabs_titlebar = titlebar;
@@ -174,9 +174,17 @@ fn the_title_bar_has_the_jump_field_in_either_tab_placement() {
         assert!(toolbar.has_jump(), "titlebar={titlebar}");
         toolbar.draw(&mut scene, &app, width, app.chrome_colors());
         assert!(
-            scene.texts().iter().any(|t| t.text == "Jump to anything"),
+            scene
+                .texts()
+                .iter()
+                .all(|text| text.text != "Jump to anything")
+        );
+        assert!(
+            scene.shapes().iter().any(|shape| {
+                let search = toolbar.control_rect(&Tool::Jump).unwrap();
+                scene::contains(search, [shape.rect[0], shape.rect[1]])
+            }),
             "titlebar={titlebar}"
         );
     }
 }
-

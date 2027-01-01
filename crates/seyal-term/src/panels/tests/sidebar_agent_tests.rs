@@ -344,7 +344,9 @@ fn one_codex_agent_and_eight_processes_use_one_sidebar_row() {
     for word in ["Agents", "1", "Codex"] {
         assert!(words.iter().any(|text| text == word), "{word}: {words:?}");
     }
-    assert!(words.iter().any(|text| text.contains("1 subagent")));
+    let agent = &state.activity.agents[0];
+    let details = state.agent_hover_details(agent, None, None, "Codex");
+    assert!(details.iter().any(|text| text == "Subagents · 1"));
     assert!(
         words
             .iter()
@@ -406,7 +408,7 @@ fn the_sidebar_stays_agent_only_in_both_tab_placements() {
             [0.0, 0.0, 308.0, 700.0],
             [-1.0, -1.0],
         ));
-        assert!(words.iter().any(|w| w.starts_with("Claude")));
+        assert!(words.iter().any(|w| w == "a, Claude"));
         assert!(
             words
                 .iter()
@@ -474,19 +476,24 @@ fn an_agent_row_keeps_its_details_and_has_no_redundant_button_on_hover() {
     let rect = [0.0, 0.0, 308.0, 700.0];
     let layout = state.sidebar_view(rect);
     let (row, _) = layout.agents.rows[0];
-    assert_eq!(row[3], 62.0, "an agent row is three lines tall");
+    assert_eq!(row[3], 44.0, "two lines and room for the mark");
+    let details = state.agent_hover_details(&state.activity.agents[0], None, None, "a");
+    assert!(details.iter().any(|word| word.contains("code/project")));
+    assert!(details.iter().any(|word| word.contains("feat/x")));
     for pointer in [[-1.0, -1.0], [row[0] + 40.0, row[1] + 20.0]] {
-        let words = words_of(&drawn_sidebar(&state, rect, pointer));
-        assert!(
-            words
-                .iter()
-                .any(|w| w == "Claude in Alpha workspace \u{b7} feat/x"),
-            "{pointer:?}: {words:?}"
-        );
-        assert!(
-            words.iter().any(|w| w.contains("code/project")),
-            "{words:?}"
-        );
+        let scene = drawn_sidebar(&state, rect, pointer);
+        let texts: Vec<_> = scene
+            .texts()
+            .into_iter()
+            .filter(|text| {
+                let text_x = row[0] + 8.0 + crate::app::icon_metrics::TILE_ROW + 10.0;
+                text.rect[0] >= text_x && (row[1]..row[1] + row[3]).contains(&text.rect[1])
+            })
+            .collect();
+        assert_eq!(texts.len(), 2);
+        assert!(texts[0].rect[1] + texts[0].rect[3] <= texts[1].rect[1]);
+        assert_eq!(texts[1].text, "a, Claude");
+        let words = words_of(&scene);
         assert!(
             !words
                 .iter()
@@ -547,9 +554,13 @@ fn agent_rows_have_an_accessible_state_and_a_trailing_shape_only_when_reported()
             let title = scene
                 .texts()
                 .into_iter()
-                .find(|text| text.rect[1] == y + 6.0)
+                .find(|text| text.rect[1] == y + 4.0)
                 .expect("the agent title is shown");
-            let reserved = if word.is_empty() { 0.0 } else { 15.0 };
+            let reserved = if matches!(dot, Dot::Unknown | Dot::Idle) {
+                0.0
+            } else {
+                15.0
+            };
             assert_eq!(title.rect[0] + title.rect[2], x + w - 8.0 - reserved);
             let badge = [x + w - 8.0 - 22.0, y + 4.0, 22.0, 22.0];
             assert!(!scene.shapes().iter().any(|shape| shape.rect == badge));
@@ -796,4 +807,54 @@ fn two_agents_in_one_focused_pane_mark_only_the_one_the_pane_names() {
         ["lead", "helper"],
         "an unlisted name falls back to the pane"
     );
+}
+
+#[test]
+fn p10_exact_run_evidence_puts_completion_count_on_the_lead_row() {
+    let mut state = PanelsState::new();
+    state.tabs_titlebar = true;
+    let rows = json!({"rows":[
+        {"pane":"p0","agent_title":"Add refunds","agent":{"agent":"lead","run_id":"lead-run"}},
+        {"pane":"p1","agent_title":"Add refund endpoint","agent":{"agent":"api","run_id":"api-run"}},
+        {"pane":"p2","agent_title":"Write refund tests","agent":{"agent":"tests","run_id":"tests-run"}},
+        {"pane":"p3","agent_title":"Update refund guide","agent":{"agent":"docs","run_id":"docs-run"}}
+    ],"activity":{"agents":[
+        {"agent":"lead","kind":"codex","pane":"p0","tab":"t1","workspace":"w1","state":"working"},
+        {"agent":"api","kind":"codex","pane":"p1","tab":"t1","workspace":"w1","parent":"lead","state":"done"},
+        {"agent":"tests","kind":"codex","pane":"p2","tab":"t1","workspace":"w1","parent":"lead","state":"waiting"},
+        {"agent":"docs","kind":"codex","pane":"p3","tab":"t1","workspace":"w1","parent":"lead","state":"working"}
+    ]}});
+    state.replace_pane_rows(pane_rows(&rows));
+    state.activity = parse_activity(&rows);
+    state.run_evidence = Some(RunEvidence {
+        run_id: "lead-run".into(),
+        task_count: Some(3),
+        tasks: [
+            ("api-run", "done"),
+            ("tests-run", "waiting"),
+            ("docs-run", "running"),
+        ]
+        .into_iter()
+        .map(|(run, status)| RunTask {
+            run_id: Some(run.into()),
+            status: status.into(),
+            ..RunTask::default()
+        })
+        .collect(),
+        ..RunEvidence::default()
+    });
+    let rect = [0.0, 0.0, 260.0, 560.0];
+    let agent_layout = state.sidebar_view(rect).agents;
+    assert_eq!(agent_layout.rows.len(), 4);
+    assert_eq!(state.activity.agents[agent_layout.rows[0].1.0].name, "lead");
+    let draw = |state: &PanelsState| words_of(&drawn_sidebar(state, rect, [-1.0, -1.0]));
+    assert_eq!(
+        draw(&state)
+            .iter()
+            .filter(|text| text.contains("1 of 3 done"))
+            .count(),
+        1
+    );
+    state.run_evidence.as_mut().unwrap().tasks_truncated = true;
+    assert!(!draw(&state).iter().any(|text| text.contains("of 3 done")));
 }

@@ -52,4 +52,3 @@ impl WheelRemainder {
         lines.trunc() as i32
     }
 }
-

@@ -30,10 +30,13 @@ impl App {
         succeeded
     }
     pub(super) fn geometry(&self) -> Geometry {
-        Geometry::new(self.viewport_size, self.scale, self.cell)
-            .with_appearance(self.appearance)
-            .with_window_inset(self.window_inset())
-            .with_panels(self.panel_plan())
+        chrome::window_geometry(
+            self,
+            Geometry::new(self.viewport_size, self.scale, self.cell)
+                .with_appearance(self.appearance)
+                .with_window_inset(self.window_inset())
+                .with_panels(self.panel_plan()),
+        )
     }
 
     /// The grid's side margin: only where the system rounds the window, and not in full screen.

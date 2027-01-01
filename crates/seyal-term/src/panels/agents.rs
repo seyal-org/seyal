@@ -19,9 +19,9 @@ pub(in crate::app) const AGENTS_HEADER: f32 = 34.0;
 /// "automatic": it follows its content. Any other saved height was dragged and is kept.
 pub(in crate::app) const AGENTS_DEFAULT: f32 = 224.0;
 /// The least the open section keeps: an agent row and padding.
-const MIN_BODY: f32 = AGENT_ROW + PAD;
-/// An agent row has a third line (workspace and branch, then the folder), so it is taller.
-const AGENT_ROW: f32 = 62.0;
+const MIN_BODY: f32 = AGENT_ROW + PAD + 4.0;
+/// Two lines, with the full location available from the row card.
+const AGENT_ROW: f32 = 44.0;
 const PAD: f32 = 8.0;
 /// A rail item: a 28 pt tile with room around it.
 const RAIL_ROW: f32 = 44.0;
@@ -74,8 +74,12 @@ impl PanelsState {
             .place
             .as_ref()
             .and_then(|place| self.pane_metadata(&place.pane))
-            .filter(|row| row.titled)
-            .map(|row| row.agent_title.as_deref().unwrap_or(&row.title).trim())
+            .and_then(|row| {
+                row.agent_title
+                    .as_deref()
+                    .or_else(|| row.titled.then_some(row.title.as_str()))
+            })
+            .map(str::trim)
             .filter(|title| !title.is_empty())
             .map_or_else(|| agent.title.clone(), str::to_owned)
     }
@@ -348,7 +352,7 @@ impl PanelsState {
         parts.join(super::SEPARATOR)
     }
 
-    /// The third line of an agent row: the folder it works in, cut in the middle when long.
+    /// The location announced when the agent row is read.
     fn agent_path(&self, agent: &AgentNode) -> String {
         agent
             .place
@@ -396,6 +400,47 @@ impl PanelsState {
         }
     }
 
+    /// The card distinguishes an absent report from a reported Idle state.
+    pub(in crate::app) fn agent_card_state(&self, agent: &AgentNode) -> (String, Status) {
+        let (word, status) = self.agent_state_words(agent);
+        if word.is_empty() {
+            ("Status unreported".into(), Status::Idle)
+        } else {
+            (word, status)
+        }
+    }
+
+    fn run_for_agent(&self, agent: &AgentNode) -> Option<&RunEvidence> {
+        let place = agent.place.as_ref()?;
+        let chip = self.pane_metadata(&place.pane)?.agent.as_ref()?;
+        let run = self.run_evidence.as_ref()?;
+        (chip.name == agent.name
+            && chip.run_id.as_deref() == Some(run.run_id.as_str())
+            && !run.details_loading
+            && !run.stale)
+            .then_some(run)
+    }
+
+    fn task_progress(&self, agent: &AgentNode) -> Option<String> {
+        let run = self.run_for_agent(agent)?;
+        if run.tasks_truncated || run.task_count != Some(run.tasks.len()) {
+            return None;
+        }
+        let mut tasks = run
+            .tasks
+            .iter()
+            .filter(|task| task.run_id.as_ref().is_some_and(|id| id != &run.run_id))
+            .peekable();
+        tasks.peek()?;
+        let mut count = 0;
+        let mut done = 0;
+        for task in tasks {
+            count += 1;
+            done += usize::from(task.status == "done");
+        }
+        Some(format!("{done} of {count} done"))
+    }
+
     pub(in crate::app) fn agent_hover_details(
         &self,
         agent: &AgentNode,
@@ -410,6 +455,16 @@ impl PanelsState {
             Some(kind) => format!("Agent · {kind}"),
             None => format!("Agent · {}", agent.name),
         }];
+        if !self.agent_state_words(agent).0.is_empty()
+            && let Some(seconds) = agent.state_secs
+        {
+            let (amount, unit) = match seconds {
+                0..=59 => (seconds, "sec"),
+                60..=3599 => (seconds / 60, "min"),
+                _ => (seconds / 3600, "hr"),
+            };
+            details.push(format!("In this state for {amount} {unit}"));
+        }
         let pane = agent
             .place
             .as_ref()
@@ -438,8 +493,29 @@ impl PanelsState {
         if !agent.subagents.is_empty() {
             details.push(format!("Subagents · {}", agent.subagents.len()));
         }
-        if let Some(message) = &agent.message {
-            details.push(format!("Last report · {message}"));
+        if let Some(run) = self.run_for_agent(agent) {
+            if let Some((_, asked)) = run.submission_generation.and_then(|generation| {
+                run.prompt_excerpts
+                    .iter()
+                    .find(|(current, _)| *current == generation)
+            }) {
+                details.push(format!("Asked · {asked}"));
+            }
+            if let Some(now) = run.reported_activity.as_ref().or(agent.message.as_ref()) {
+                details.push(format!("Now · {now}"));
+            }
+            if let Some(plan) = &run.reported_plan {
+                details.push(format!("Then · {plan}"));
+            }
+        } else if let Some(message) = &agent.message {
+            details.push(format!("Now · {message}"));
+        }
+        if let Some(question) = pane
+            .and_then(|pane| pane.wait.as_ref())
+            .filter(|wait| wait.kind == WaitKind::Input)
+            .and_then(|wait| wait.detail.as_deref())
+        {
+            details.push(format!("Question · {question}"));
         }
         details
     }
@@ -483,6 +559,9 @@ impl PanelsState {
         &self,
         tab: &super::navigator::TabRow,
     ) -> Option<(Status, String)> {
+        if let Some(status @ (Status::Exited | Status::Succeeded)) = tab.status {
+            return Some((status, status.tag()));
+        }
         if tab.has_projection {
             let status = tab.status?;
             let word = tab
@@ -558,6 +637,21 @@ impl PanelsState {
     }
 
     /// What the agent says its state is: the chip's word and status.
+    fn show_typing_outline(&self, agent: &AgentNode) -> bool {
+        self.focus != Some(PanelFocus::Sidebar)
+            && self.agent_is_in_focused_pane(agent)
+            && self
+                .activity
+                .agents
+                .iter()
+                .filter(|candidate| {
+                    candidate.place == agent.place && self.agent_is_in_focused_pane(candidate)
+                })
+                .take(2)
+                .count()
+                == 1
+    }
+
     pub(in crate::app) fn agent_status(agent: &AgentNode) -> Option<Status> {
         if agent.has_projection {
             agent.projection.as_ref().map(|mark| mark.status)
@@ -860,14 +954,14 @@ fn draw_rail_agent(
     let Some(agent) = state.activity.agents.get(item.0) else {
         return;
     };
-    // Same mark as the full list: the agent in the focused pane sits in the raised card.
-    if state.agent_is_in_focused_pane(agent) {
-        scene.shape(tokens::raised_shape(rect, 12.0, colors.dark));
+    if state.show_typing_outline(agent) {
+        crate::app::kit::row_focus_ring(scene, rect, colors);
     } else if contains(rect, pointer) {
         shape(scene, rect, 12.0, tokens::row_hover(colors.dark), NONE);
     }
     let process = agent_tile(state, agent);
-    let status = PanelsState::agent_status(agent);
+    let status = PanelsState::agent_status(agent)
+        .map(|status| crate::app::kit::lifecycle_mark(status).unwrap_or(status));
     let size = crate::app::icon_metrics::TILE_RAIL;
     let at = [
         rect[0] + (rect[2] - size) * 0.5,
@@ -903,15 +997,14 @@ fn draw_row(
     let Some(agent) = state.activity.agents.get(item.0) else {
         return;
     };
-    // The agent in the focused pane sits in the raised card the selected tab uses, so the list
-    // says which agent the pane in view is.
-    if state.agent_is_in_focused_pane(agent) {
-        scene.shape(tokens::raised_shape(
-            rect,
-            colors.metrics.radius,
-            colors.dark,
-        ));
-    } else if hovered {
+    let focused = state.show_typing_outline(agent);
+    if focused {
+        crate::app::kit::row_focus_ring(scene, rect, colors);
+    } else if hovered
+        || (state.focus == Some(PanelFocus::Sidebar)
+            && state.keyboard_focus
+            && state.agent_keyboard.as_deref() == Some(agent.name.as_str()))
+    {
         shape(
             scene,
             rect,
@@ -921,12 +1014,18 @@ fn draw_row(
         );
     }
     let t2 = tokens::text_secondary(colors.dark);
-    let title = labels.get(item.0).cloned().unwrap_or_default();
-    let detail = state.agent_detail(agent);
-    let path = state.agent_path(agent);
+    let title = labels.get(item.0).map_or("", String::as_str);
+    let mut detail = match agent_kind(agent) {
+        Some(kind) if !kind.eq_ignore_ascii_case(&agent.name) => format!("{}, {kind}", agent.name),
+        Some(kind) => kind,
+        None => agent.name.clone(),
+    };
+    if let Some(progress) = state.task_progress(agent) {
+        detail = format!("{progress} · {detail}");
+    }
     let process = agent_tile(state, agent);
     let tile_size = crate::app::icon_metrics::TILE_ROW;
-    let indent = agent.depth as f32 * INDENT;
+    let indent = (agent.depth as f32 * INDENT).min((w - 114.0).max(0.0));
     let tile_x = x + 8.0 + indent;
     super::draw::tile(
         scene,
@@ -942,29 +1041,25 @@ fn draw_row(
     let right = x + w - 8.0;
     let full_w = (right - text_x).max(0.0);
     let muted = if hovered { t2 } else { colors.sidebar_muted };
-    crate::app::kit::state_row(
+    use crate::app::kit::{self, Weight};
+
+    let status = PanelsState::agent_status(agent).filter(|_| appearance.show_status);
+    let title_size = colors.metrics.text_size.clamp(12.0, 16.0);
+    let subtitle_size = (title_size - 1.5).min(14.0);
+    kit::state_row(
         scene,
-        [text_x, y + 6.0, full_w, 18.0],
-        &title,
-        PanelsState::agent_status(agent).filter(|_| appearance.show_status),
-        13.0,
+        [text_x, y + 4.0, full_w, 19.0],
+        title,
+        status,
+        title_size,
         false,
         colors,
     );
-    // The second line ends in an ellipsis; an agent's third line (the folder) is cut in the middle.
     scene.text(UiText {
-        rect: [text_x, y + 24.0, full_w, 15.0],
-        text: detail,
+        rect: [text_x, y + 23.0, full_w, 17.0],
+        text: kit::fit_end(&detail, subtitle_size, Weight::Regular, full_w),
         color: muted,
-        size: 11.0,
-        ..UiText::default()
-    });
-    scene.text(UiText {
-        rect: [text_x, y + 40.0, full_w, 15.0],
-        text: path,
-        color: muted,
-        size: 11.0,
-        ellipsize_middle: true,
+        size: subtitle_size,
         ..UiText::default()
     });
 }

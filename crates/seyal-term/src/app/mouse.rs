@@ -61,7 +61,18 @@ impl App {
             self.workspace_menu_hover();
         }
         let geometry = self.geometry();
-        let over_toolbar = |point: Point| point[1] < TITLE_HEIGHT;
+        let drag_strip = chrome::window_drag_strip(self, geometry);
+        let over_toolbar = |point: Point| {
+            contains(drag_strip, point)
+                || geometry.left_panel.is_some_and(|left| {
+                    !self.panels.tabs_titlebar
+                        && !self.panels.rail_shown()
+                        && point[0] >= left[0]
+                        && point[0] < left[0] + left[2]
+                        && point[1] >= 0.0
+                        && point[1] < left[1]
+                })
+        };
         let toolbar_changed = if over_toolbar(old) || over_toolbar(new) {
             let toolbar = Toolbar::new(self, geometry.viewport[2]);
             toolbar.hit(old) != toolbar.hit(new)
@@ -145,6 +156,7 @@ impl App {
         self.sync();
     }
     pub(super) fn activate_toolbar_at_pointer(&mut self) -> bool {
+        self.panels.agent_keyboard = None;
         if self.overlay == Overlay::Bell {
             let width = self.geometry().viewport[2];
             let on_toolbar = Toolbar::new(self, width)
@@ -468,7 +480,7 @@ impl App {
             window.set_cursor(winit::window::CursorIcon::Grabbing);
         }
         let geometry = self.geometry();
-        self.drop_preview = if point[1] < TITLE_HEIGHT {
+        self.drop_preview = if contains(chrome::window_drag_strip(self, geometry), point) {
             match Toolbar::new(self, geometry.viewport[2]).hit(point) {
                 Some(Tool::Tab(tab)) => Some((tab.clone(), "tab".into())),
                 // The empty part of the title bar and the new-tab button.
@@ -774,7 +786,7 @@ impl App {
             return;
         }
         let point = self.logical_pointer();
-        if point[1] < TITLE_HEIGHT {
+        if contains(chrome::window_drag_strip(self, self.geometry()), point) {
             if let Some(window) = &self.window {
                 let _ = window.drag_window();
             }

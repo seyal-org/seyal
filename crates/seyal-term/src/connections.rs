@@ -14,10 +14,9 @@ use std::collections::HashSet;
 use serde_json::json;
 
 use super::appearance::{ChromeColors, Status};
-use super::chrome::{self, Icon, LOCAL_HOST};
+use super::chrome::{self, LOCAL_HOST};
 use super::gpu::{UiColor, UiRect, UiScene};
 use super::kit;
-use super::process_tile::TileKind;
 use super::reread::what;
 use super::tokens;
 use super::{App, Overlay};
@@ -59,7 +58,7 @@ impl Link {
     }
 
     /// The status colour the state wears, `None` for a saved host (a hollow ring).
-    fn status(self) -> Option<Status> {
+    pub(super) fn status(self) -> Option<Status> {
         match self {
             Link::Local | Link::Connected => Some(Status::Succeeded),
             Link::Connecting => Some(Status::Working),
@@ -292,54 +291,7 @@ pub(super) fn draw_dot(
     }
 }
 
-/// The sidebar footer's chip (full sidebar) or tile (rail).
-pub(super) fn draw_chip(
-    scene: &mut UiScene,
-    rect: UiRect,
-    chip: &Chip,
-    rail: bool,
-    hot: bool,
-    colors: ChromeColors,
-) {
-    if rect[2] <= 0.0 || rect[3] <= 0.0 {
-        return;
-    }
-    let [x, y, w, h] = rect;
-    if hot {
-        chrome::shape(scene, rect, 9.0, tokens::hover(colors.dark), [0; 4]);
-    }
-    if rail {
-        let size = crate::app::icon_metrics::TILE_RAIL.min(w).min(h);
-        kit::glyph_tile(
-            scene,
-            [x + (w - size) * 0.5, y + (h - size) * 0.5],
-            size,
-            TileKind::Host,
-            chip.link
-                .and_then(Link::status)
-                .filter(|_| chip.link != Some(Link::Local)),
-            colors.sidebar,
-            colors,
-        );
-        return;
-    }
-    draw_dot(scene, [x + 16.0, y + h * 0.5], chip.link, colors);
-    let badge = super::connections_forwards::draw_chip_badge(scene, rect, chip.forwards, colors);
-    chrome::label(
-        scene,
-        [x + 30.0, y, (w - 30.0 - 26.0 - badge).max(0.0), h],
-        &chip.label,
-        12.0,
-        colors.sidebar_text,
-        false,
-    );
-    chrome::icon(
-        scene,
-        [x + w - 14.0, y + h * 0.5],
-        Icon::ChevronDown,
-        colors.sidebar_muted,
-    );
-}
+pub(super) use chrome::draw_connections_footer as draw_chip;
 
 /// The width the location chip wants: its name and state word.
 pub(super) fn location_width(chip: &Chip) -> f32 {
@@ -461,29 +413,32 @@ impl App {
         let chip = self.host_chip();
         super::panels::AccessiblePanel {
             id: A11Y_HOST_CHIP - 1,
-            label: "Host".into(),
-            rows: vec![(
-                A11Y_HOST_CHIP,
-                match chip.forwards {
-                    0 => format!("Host {}. Opens Connections", chip.label),
-                    1 => format!(
-                        "Host {}. 1 forward open on saved hosts. Opens Connections",
-                        chip.label
-                    ),
-                    n => format!(
-                        "Host {}. {n} forwards open on saved hosts. Opens Connections",
-                        chip.label
-                    ),
-                },
-                self.overlay == Overlay::ConnectionsView,
-            )],
+            label: "Window controls".into(),
+            rows: chrome::window_control_rows(self)
+                .into_iter()
+                .chain([(
+                    A11Y_HOST_CHIP,
+                    match chip.forwards {
+                        0 => format!("Connections. {}", chip.label),
+                        1 => format!(
+                            "Connections. {}. 1 forward open on saved hosts.",
+                            chip.label
+                        ),
+                        n => format!(
+                            "Connections. {}. {n} forwards open on saved hosts.",
+                            chip.label
+                        ),
+                    },
+                    self.overlay == Overlay::ConnectionsView,
+                )])
+                .collect(),
         }
     }
 
     /// A screen reader's press on the host chip. True when it was the chip.
     pub(super) fn accessible_chip_click(&mut self, node: accesskit::NodeId) -> bool {
         if node.0 != A11Y_HOST_CHIP {
-            return false;
+            return chrome::activate_window_control(self, node);
         }
         self.open_connections_at_focus();
         self.sync();

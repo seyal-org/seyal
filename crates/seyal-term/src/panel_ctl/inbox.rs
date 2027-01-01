@@ -206,6 +206,7 @@ impl App {
     pub(in crate::app) fn inbox_entries(&self) -> Vec<crate::app::panels::InboxEntry> {
         let mut entries =
             crate::app::panels::inbox_entries(&self.panels.bell, &self.panels.workspace_names);
+        self.panels.keep_attention_entries(&mut entries);
         // An agent's tile is the one its sidebar row shows (its pane's tile token), not a generic
         // run glyph from the kind of agent.
         for entry in &mut entries {

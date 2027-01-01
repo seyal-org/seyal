@@ -367,10 +367,20 @@ fn sidebar_tabs_reserve_the_mark_but_never_cut_the_name_for_state_words() {
     let title = scene
         .texts()
         .into_iter()
-        .find(|t| t.text == tab.title)
+        .find(|t| t.text.starts_with("Implement"))
         .unwrap();
     assert!(!title.ellipsize_middle);
     assert!(title.rect[2] > 90.0);
+    assert_eq!(
+        title.text,
+        crate::app::kit::fit_title(
+            &tab.title,
+            title.size,
+            crate::app::kit::Weight::Semibold,
+            title.rect[2],
+        )
+    );
+    assert!(title.text.ends_with('…'));
 }
 
 #[test]

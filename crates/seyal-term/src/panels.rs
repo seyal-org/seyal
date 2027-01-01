@@ -804,6 +804,7 @@ pub(super) struct PanelsState {
     pub agents_height: f32,
     /// The first entry of the section that is scrolled into view.
     pub agents_first: usize,
+    pub agent_keyboard: Option<String>,
     /// A divider drag: where the pointer pressed and the section's height then.
     pub agents_drag: Option<(f32, f32)>,
     pub tree_depth: TreeDepth,
@@ -900,6 +901,7 @@ impl PanelsState {
             agents_collapsed: false,
             agents_height: AGENTS_DEFAULT,
             agents_first: 0,
+            agent_keyboard: None,
             agents_drag: None,
             tree_depth: TreeDepth::Panes,
             sidebar_width: 255.0,
@@ -958,6 +960,34 @@ impl PanelsState {
             changes_gen: None,
             bell: Vec::new(),
         }
+    }
+
+    pub(in crate::app) fn keep_attention_entries(&self, entries: &mut Vec<InboxEntry>) {
+        let mut requests = std::collections::HashSet::new();
+        let pending = self
+            .bell
+            .iter()
+            .filter(|row| row["type"] == "request")
+            .collect::<Vec<_>>();
+        entries.retain(|entry| {
+            let Some(row) = self.bell.get(entry.source) else {
+                return false;
+            };
+            match row["type"].as_str() {
+                Some("request") => row["request_id"]
+                    .as_str()
+                    .is_some_and(|id| requests.insert(id)),
+                Some("notice") => row["error"] == true,
+                Some("mail") => entry.group == bell::Group::NeedsYou,
+                // An input wait from an older hook may have no request record.
+                None if row["state"] == "blocked" => !pending.iter().any(|request| {
+                    ["pane", "agent"]
+                        .into_iter()
+                        .any(|key| row[key].is_string() && row[key] == request[key])
+                }),
+                _ => false,
+            }
+        });
     }
 
     pub(super) fn navigator_len(&self) -> usize {

@@ -318,6 +318,8 @@ pub(in crate::app) enum ChipTone {
     Run,
     /// An agent turn in progress: the colour of the `Working` status everywhere else.
     Work,
+    Wait,
+    Done,
     Bad,
 }
 
@@ -483,10 +485,37 @@ pub(in crate::app) fn act_hit(
 }
 
 impl PanelsState {
+    fn activity_runs(&self) -> impl Iterator<Item = &super::activity::RunItem> {
+        let sidebar_runs: std::collections::HashSet<_> = self
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let chip = row.agent.as_ref()?;
+                self.activity
+                    .agents
+                    .iter()
+                    .any(|agent| {
+                        agent.name == chip.name
+                            && agent
+                                .place
+                                .as_ref()
+                                .is_some_and(|place| place.pane == row.pane)
+                    })
+                    .then_some(chip.run_id.as_deref())
+                    .flatten()
+            })
+            .collect();
+        self.activity.runs.iter().filter(move |run| {
+            !self.sidebar_on
+                || run.disposition != "live"
+                || !sidebar_runs.contains(run.run_id.as_str())
+        })
+    }
+
     /// The Activity rows as the panel lists them: background work, then agent runs.
     pub(crate) fn act_rows(&self) -> Vec<ActRow> {
         let mut rows: Vec<ActRow> = act_background(self).collect();
-        rows.extend(self.activity.runs.iter().enumerate().map(|(index, run)| {
+        rows.extend(self.activity_runs().enumerate().map(|(index, run)| {
             ActRow {
                 key: None,
                 run_id: Some(run.run_id.clone()),
@@ -497,22 +526,7 @@ impl PanelsState {
                     super::activity::disposition_label(&run.disposition, run.state)
                 ),
                 tile: Some("agent".into()),
-                chip: if run.needs_attention {
-                    Some(("Needs attention".to_owned(), ChipTone::Need))
-                } else if run.state == super::activity::RunState::Unknown
-                    // A finished run already says so after its name.
-                    || (run.state == super::activity::RunState::Completed
-                        && run.disposition != "live")
-                {
-                    None
-                } else {
-                    let tone = if run.state == super::activity::RunState::Failed {
-                        ChipTone::Bad
-                    } else {
-                        ChipTone::Work
-                    };
-                    Some((run.state.label().to_owned(), tone))
-                },
+                chip: run_chip(run.state, run.needs_attention, run.disposition == "live"),
                 age: None,
                 sub: [
                     (!run.activity.is_empty()).then(|| run.activity.clone()),
@@ -584,7 +598,7 @@ impl PanelsState {
     }
 
     fn act_run_row_count(&self) -> usize {
-        self.activity.runs.len()
+        self.activity_runs().count()
             + usize::from(self.activity.runs.is_empty() && self.activity.runs_notice.is_some())
             + usize::from(self.activity.runs_loading || self.activity.runs_more)
     }
@@ -1204,13 +1218,40 @@ fn draw_files(
 
 // ---------------------------------------------------------------- activity
 
-fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
-    let status = match tone {
-        ChipTone::Need => Status::AwaitingInput,
-        ChipTone::Run => Status::Running,
-        ChipTone::Work => Status::Working,
-        ChipTone::Bad => Status::Failed,
+fn run_chip(
+    state: super::activity::RunState,
+    needs_attention: bool,
+    live: bool,
+) -> Option<(String, ChipTone)> {
+    use super::activity::RunState;
+
+    let tone = match state {
+        RunState::Idle | RunState::Cancelled | RunState::Unknown => return None,
+        _ if needs_attention => return Some(("Needs attention".into(), ChipTone::Need)),
+        RunState::Starting | RunState::Running => ChipTone::Work,
+        RunState::Waiting => ChipTone::Wait,
+        RunState::Completed if live => ChipTone::Done,
+        RunState::Completed => return None,
+        RunState::Failed => ChipTone::Bad,
     };
+    Some((state.label().into(), tone))
+}
+
+impl ChipTone {
+    fn status(self) -> Status {
+        match self {
+            Self::Need => Status::AwaitingInput,
+            Self::Run => Status::Running,
+            Self::Work => Status::Working,
+            Self::Wait => Status::Waiting,
+            Self::Done => Status::Completed,
+            Self::Bad => Status::Failed,
+        }
+    }
+}
+
+fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
+    let status = tone.status();
     let base = colors.status_color(status);
     ([base[0], base[1], base[2], 40], colors.status_ink(status))
 }
@@ -1249,16 +1290,10 @@ pub(in crate::app) fn chip(
             ..UiShape::default()
         });
     } else {
-        let status = match tone {
-            ChipTone::Need => Status::AwaitingInput,
-            ChipTone::Work => Status::Working,
-            ChipTone::Bad => Status::Failed,
-            ChipTone::Run => unreachable!(),
-        };
         kit::state_mark(
             scene,
             [rect[0] + 8.5, mid_y],
-            status,
+            tone.status(),
             kit::MarkSize::List,
             colors,
         );

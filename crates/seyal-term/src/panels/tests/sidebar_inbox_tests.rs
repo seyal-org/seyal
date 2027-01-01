@@ -234,3 +234,34 @@ fn a_finished_turn_is_a_done_row_with_show_and_clear() {
     assert_eq!(entries[0].acts, [Act::Show, Act::Clear]);
 }
 
+#[test]
+fn p10_attention_list_keeps_only_one_copy_of_each_pending_request() {
+    let mut state = PanelsState::new();
+    state.bell = inbox_rows();
+    state
+        .bell
+        .iter_mut()
+        .find(|row| row["state"] == "blocked")
+        .unwrap()["pane"] = json!("p1");
+    let repeated = state
+        .bell
+        .iter()
+        .find(|row| row["type"] == "request")
+        .unwrap()
+        .clone();
+    state.bell.push(repeated);
+    let mut entries = inbox_entries(&state.bell, &state.workspace_names);
+    state.keep_attention_entries(&mut entries);
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry.title == "Approval")
+            .count(),
+        1
+    );
+    assert!(
+        entries
+            .iter()
+            .all(|entry| matches!(entry.title.as_str(), "Approval" | "Problem"))
+    );
+}

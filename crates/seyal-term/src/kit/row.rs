@@ -1,6 +1,6 @@
 //! Shared single-line truncation for chrome rows; title and metadata have different cut rules.
 use super::{
-    ChromeColors, MarkSize, Status, UiRect, UiScene, UiText, Weight, fit_end, has_state_mark,
+    ChromeColors, MarkSize, Status, UiRect, UiScene, UiText, Weight, fit_end, lifecycle_mark,
     state_mark_option, text_width_w,
 };
 
@@ -34,21 +34,19 @@ pub(in crate::app) fn state_row(
     selected: bool,
     colors: ChromeColors,
 ) -> f32 {
-    let mut title_w = rect[2].max(0.0);
-    if status.is_some_and(has_state_mark) && title_w > MarkSize::List.points() + 5.0 {
-        let mark = MarkSize::List.points();
-        state_mark_option(
-            scene,
-            [rect[0] + title_w - mark * 0.5, rect[1] + rect[3] * 0.5],
-            status,
-            MarkSize::List,
-            colors,
-        );
-        title_w -= mark + 5.0;
-    }
+    let title_w = trailing_tab_mark(scene, rect, status, colors);
     scene.text(UiText {
         rect: [rect[0], rect[1], title_w, rect[3]],
-        text: title.to_owned(),
+        text: fit_title(
+            title,
+            size,
+            if selected {
+                Weight::Semibold
+            } else {
+                Weight::Medium
+            },
+            title_w,
+        ),
         color: colors.sidebar_text,
         size,
         weight: selected,
@@ -56,6 +54,49 @@ pub(in crate::app) fn state_row(
         ..UiText::default()
     });
     title_w
+}
+
+const MARK_GAP: f32 = 5.0;
+
+/// The space a trailing mark needs at the end of the title, including its margin from the text.
+pub(in crate::app) fn tab_mark_room(status: Option<Status>) -> f32 {
+    if status.is_some_and(|status| lifecycle_mark(status).is_some() || ended(status)) {
+        MarkSize::Tab.points() + MARK_GAP
+    } else {
+        0.0
+    }
+}
+
+fn ended(status: Status) -> bool {
+    matches!(status, Status::Exited | Status::Succeeded)
+}
+
+/// The same trailing geometry and shapes are used in the sidebar and title-bar tabs.
+pub(in crate::app) fn trailing_tab_mark(
+    scene: &mut UiScene,
+    [x, y, w, h]: UiRect,
+    status: Option<Status>,
+    colors: ChromeColors,
+) -> f32 {
+    let width = w.max(0.0);
+    let room = tab_mark_room(status);
+    if room == 0.0 || room > width {
+        return width;
+    }
+    if let Some(status) = status {
+        let center = [x + width - MarkSize::Tab.points() * 0.5, y + h * 0.5];
+        if let Some(mark) = lifecycle_mark(status) {
+            state_mark_option(scene, center, Some(mark), MarkSize::Tab, colors);
+        } else {
+            super::fill_shape(
+                scene,
+                [center[0] - 3.0, center[1] - 3.0, 6.0, 6.0],
+                3.0,
+                colors.status_color(status),
+            );
+        }
+    }
+    width - room
 }
 
 /// Preserve the beginning and end of a directory or branch in `width` logical points.

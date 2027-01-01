@@ -828,7 +828,7 @@ impl App {
 
     /// A key while a panel has the keyboard. True when the panel used it; Escape hands the
     /// keyboard back to the terminal.
-    pub(in crate::app) fn panel_key(&mut self, key: &WinitKey) -> bool {
+    pub(super) fn panel_key_other(&mut self, key: &WinitKey) -> bool {
         let Some(focus) = self.panels.focus else {
             return false;
         };

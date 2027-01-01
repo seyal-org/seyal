@@ -105,7 +105,7 @@ Add **Shift** to a movement to select. On macOS, **Ctrl+A**, **E**, **F**, **B**
 
 ## Use the command palette
 
-Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands.
+Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. The equivalent **Search** icon is **not in release 1.0.0**. Type what you want to do, such as “split”, “new tab” or “find”. **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands.
 
 - Move with the arrow keys and press **Enter** to select a command. Press **Esc** to close.
 - With nothing typed, the palette shows tabs from every workspace under **Tabs**, above the command suggestions. Typing a workspace, folder or program name finds tabs too. Press **Enter** to switch to the selected tab.

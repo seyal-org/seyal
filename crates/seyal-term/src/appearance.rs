@@ -122,7 +122,7 @@ pub(in crate::app) struct StateMark {
 }
 
 impl StateMark {
-    pub fn parse(value: &Value) -> Option<Self> {
+    pub(super) fn parse(value: &Value) -> Option<Self> {
         let status = Status::parse(value["state_id"].as_str()?)?;
         let word = crate::app::text_safe::clean(value["state_word"].as_str()?)
             .chars()
@@ -138,7 +138,7 @@ impl StateMark {
         })
     }
 
-    pub fn rank(&self) -> (bool, u8) {
+    pub(super) fn rank(&self) -> (bool, u8) {
         self.priority
             .map_or((false, self.status.priority()), |priority| (true, priority))
     }

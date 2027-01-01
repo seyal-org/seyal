@@ -63,7 +63,7 @@ pub(super) fn fit_end(text: &str, size: f32, weight: Weight, width: f32) -> Stri
 
 #[path = "kit/row.rs"]
 mod row;
-pub(super) use row::{fit_middle, fit_title, state_row};
+pub(super) use row::{fit_middle, fit_title, state_row, tab_mark_room, trailing_tab_mark};
 
 /// The width of regular-weight `text` at `size`; see [`text_width_w`].
 pub(super) fn text_width(text: &str, size: f32) -> f32 {
@@ -526,20 +526,26 @@ pub(super) fn status_chip(
     scene: &mut UiScene,
     rect: UiRect,
     status: Status,
-    _on_lens: bool,
+    on_lens: bool,
     colors: ChromeColors,
 ) -> f32 {
+    let mark = lifecycle_mark(status);
+    let ended = matches!(status, Status::Exited | Status::Succeeded);
     let width = MarkSize::Menu.points();
-    if width > rect[2] || !has_state_mark(status) {
+    if width > rect[2] || (mark.is_none() && !ended) {
         return 0.0;
     }
-    state_mark(
-        scene,
-        [rect[0] + rect[2] - width * 0.5, rect[1] + rect[3] * 0.5],
-        status,
-        MarkSize::Menu,
-        colors,
-    );
+    let [x, y] = [rect[0] + rect[2] - width * 0.5, rect[1] + rect[3] * 0.5];
+    let ink = if on_lens {
+        tokens::ON_LENS
+    } else {
+        colors.status_color(mark.unwrap_or(status))
+    };
+    if let Some(mark) = mark {
+        state_mark_ink(scene, [x, y], mark, MarkSize::Menu, ink);
+    } else {
+        fill_shape(scene, [x - 3.0, y - 3.0, 6.0, 6.0], 3.0, ink);
+    }
     width
 }
 

@@ -66,10 +66,17 @@ pub(crate) enum WindowChord {
     DismissPopup,
 }
 
+const PALETTE_KEY: &str = "p";
+
+pub(crate) fn palette_shortcut(mac: bool) -> String {
+    let leader = if mac { "cmd+shift" } else { "ctrl+shift" };
+    format!("{leader}+{PALETTE_KEY}")
+}
+
 pub(crate) fn window_chord(mac: bool, mods: Mods, press: Press) -> Option<WindowChord> {
     let letter = |l: &str| matches!(press, Press::Text(t) if t.eq_ignore_ascii_case(l));
     if palette_leader(mac, mods) {
-        if letter("p") {
+        if letter(PALETTE_KEY) {
             return Some(WindowChord::Palette);
         }
         if letter("s") {

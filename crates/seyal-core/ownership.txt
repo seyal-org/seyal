@@ -222,3 +222,17 @@ debt session/tests.rs persistence
 frozen-dirs
 
 # Kernel files that import an adapter (the kernel routes to domains, never to adapters): none.
+
+# Term window chrome and sidebar modules (recorded here for review; the Core checker only scans Core).
+# seyal-term/src/app/mouse/wheel.rs terminal
+# seyal-term/src/chrome/footer.rs terminal
+# seyal-term/src/chrome/frame.rs terminal
+# seyal-term/src/chrome/status.rs terminal
+# seyal-term/src/panel_ctl/agent_keys.rs terminal
+# seyal-term/src/panel_ctl/sidebar_size.rs terminal
+# seyal-term/src/panels/pane_rows.rs terminal
+# seyal-term/src/panels/right/activity_draw.rs terminal
+# seyal-term/src/panels/tests/sidebar_inbox_tests.rs terminal
+# seyal-term/src/app/ui_tests/window_chrome.rs terminal
+# seyal-term/src/app/mouse_tests/window_chrome.rs terminal
+# seyal-term/src/app/panel_tests/bell_legacy.rs terminal

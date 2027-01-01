@@ -33,6 +33,7 @@ pub(in crate::app) struct AgentNode {
     /// indent. Rows stay in the flat list whatever the depth.
     pub depth: usize,
     pub message: Option<String>,
+    pub state_secs: Option<u64>,
     pub dot: Dot,
     pub has_projection: bool,
     pub projection: Option<StateMark>,
@@ -332,6 +333,7 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 title,
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
+                state_secs: x["state_secs"].as_u64(),
                 dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),
                 has_projection: x.get("state_id").is_some(),
                 projection: StateMark::parse(x),

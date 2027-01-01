@@ -152,4 +152,3 @@ pub(in crate::app) fn pane_rows(state: &Value) -> Vec<PaneRow> {
         })
         .collect()
 }
-

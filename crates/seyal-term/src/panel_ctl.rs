@@ -87,6 +87,8 @@ mod run_tasks;
 #[path = "panel_ctl/run_updates.rs"]
 mod run_updates;
 pub(super) use run_io::{RunIoOperation, RunIoReply, RunIoTicket};
+#[path = "panel_ctl/agent_keys.rs"]
+mod agent_keys;
 #[path = "panel_ctl/changes_split.rs"]
 mod changes_split;
 #[path = "panel_ctl/palette_entries.rs"]
@@ -97,10 +99,10 @@ mod preferences;
 pub(in crate::app) mod review;
 #[path = "panel_ctl/right_resize.rs"]
 mod right_resize;
-#[path = "panel_ctl/sidebar_size.rs"]
-mod sidebar_size;
 #[path = "panel_ctl/sidebar_menu.rs"]
 mod sidebar_menu;
+#[path = "panel_ctl/sidebar_size.rs"]
+mod sidebar_size;
 pub(super) use right_resize::RightDrag;
 #[path = "panel_ctl/tree_click.rs"]
 mod tree_click;

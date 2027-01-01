@@ -7,6 +7,21 @@ fn showing_an_agent_without_exact_pane_identity_keeps_the_inbox_open() {
     let focused = app.focused.clone();
     app.overlay = Overlay::Bell;
     app.panels.bell = vec![json!({"agent":"worker","state":"working","pane":"old-pane"})];
+    assert!(
+        app.inbox_entries().is_empty(),
+        "the working agent stays in the sidebar"
+    );
+    app.inbox_act(0, Act::Show);
+    assert_eq!(app.overlay, Overlay::Bell);
+    assert_eq!(app.focused, focused);
+    assert_eq!(app.notices.open_errors(), 0);
+
+    app.panels.bell[0]["state"] = json!("blocked");
+    assert_eq!(
+        app.inbox_entries().len(),
+        1,
+        "legacy input still needs attention"
+    );
     app.inbox_act(0, Act::Show);
     assert_eq!(app.overlay, Overlay::Bell);
     assert_eq!(app.focused, focused);
@@ -61,4 +76,3 @@ fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
         .collect();
     assert_eq!(names, ["waiting", "broken"]);
 }
-

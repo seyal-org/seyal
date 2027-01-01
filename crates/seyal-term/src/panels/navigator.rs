@@ -268,8 +268,13 @@ impl Source<'_> {
             let mut ids = Vec::new();
             tabstrip::collect(&tab["root"], &mut ids);
             // A tab with one pane has nothing to nest: no tree, no disclosure.
-            let tab_expanded =
-                depth == TreeDepth::Panes && ids.len() > 1 && disclosed.unwrap_or(selected);
+            let tab_expanded = depth == TreeDepth::Panes
+                && ids.len() > 1
+                && ids.iter().any(|id| {
+                    live.get(id.as_str())
+                        .is_none_or(|pane| pane.agent.is_none())
+                })
+                && disclosed.unwrap_or(selected);
             let agents = || ids.iter().filter_map(|id| live.get(id.as_str()));
             let status = agents()
                 .filter_map(|row| row.agent_status().map(|status| (*row, status)))
@@ -284,12 +289,16 @@ impl Source<'_> {
             out.push(NavigatorRow::Tab(TabRow {
                 id: tab_id.to_owned(),
                 workspace: id.to_owned(),
-                title: tabstrip::tab_title_in(
+                title: tabstrip::title_with_pane(
                     tab,
                     index,
                     lead.and_then(|id| {
-                        tabstrip::naming_dir(live.get(id)?.project.as_deref(), self.directory(id))
+                        tabstrip::naming_dir(
+                            live.get(id).and_then(|pane| pane.project.as_deref()),
+                            self.directory(id),
+                        )
                     }),
+                    lead.and_then(|id| live.get(id).copied()),
                 ),
                 active: selected,
                 expanded: tab_expanded,
@@ -318,6 +327,9 @@ impl Source<'_> {
                 continue;
             }
             for id in ids {
+                if live.get(id.as_str()).is_some_and(|row| row.agent.is_some()) {
+                    continue;
+                }
                 let Some(pane) = self.layout_panes.get(id.as_str()) else {
                     continue;
                 };

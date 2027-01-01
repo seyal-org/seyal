@@ -57,12 +57,29 @@ pub(in crate::app) fn state_mark(
     size: MarkSize,
     colors: ChromeColors,
 ) {
+    state_mark_ink(scene, [x, y], status, size, colors.status_color(status));
+}
+
+/// Legacy Core reports a count alongside its background wait rather than a Waiting state.
+pub(in crate::app) fn lifecycle_mark(status: Status) -> Option<Status> {
+    match status {
+        Status::Background(_) => Some(Status::Waiting),
+        other => has_state_mark(other).then_some(other),
+    }
+}
+
+pub(in crate::app) fn state_mark_ink(
+    scene: &mut UiScene,
+    [x, y]: [f32; 2],
+    status: Status,
+    size: MarkSize,
+    ink: UiColor,
+) {
     if !has_state_mark(status) {
         return;
     }
     let d = size.points();
     let s = d / 10.0;
-    let ink = colors.status_color(status);
     // Match the existing chrome icons' round-ended 1.5 pt stroke, scaled with the footprint.
     let stroke = 1.5 * s;
     let line = |scene: &mut UiScene, a: (f32, f32), b: (f32, f32)| {

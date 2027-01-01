@@ -5,6 +5,9 @@ description: Find blocked agents, finished work, and recent changes.
 
 ## Check the bell
 
+**Not in release 1.0.0.** The Bell badge counts unanswered requests across tabs. The list shows those requests and problems that need attention. Follow live agents in the sidebar and open Activity for background work or run history.
+
+
 Click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has four groups.
 
 - **Needs you** lists requests, agents waiting for input, problems and [mail that didn’t wake its recipient](/agents/coordination/#read-agent-mail). Use **Review** to open an approval or **Reject** to decline it. A question has **Answer**. **Show** opens the agent’s pane without acknowledging mail.

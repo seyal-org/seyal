@@ -137,5 +137,4 @@ impl App {
         self.panels_resized(before);
         self.sync();
     }
-
 }

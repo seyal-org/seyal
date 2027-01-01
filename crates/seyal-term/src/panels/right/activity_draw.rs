@@ -142,3 +142,21 @@ pub(super) fn draw_activity(
     );
     let _ = selectable_shown;
 }
+
+#[cfg(test)]
+#[test]
+fn p10_activity_does_not_mark_idle_cancelled_or_unreported_runs() {
+    use crate::app::panels::activity::RunState;
+
+    for state in [RunState::Idle, RunState::Cancelled, RunState::Unknown] {
+        assert_eq!(run_chip(state, false, true), None);
+    }
+    assert_eq!(
+        run_chip(RunState::Waiting, false, true),
+        Some(("Waiting".into(), ChipTone::Wait))
+    );
+    assert_eq!(
+        run_chip(RunState::Running, false, true),
+        Some(("Running".into(), ChipTone::Work))
+    );
+}
