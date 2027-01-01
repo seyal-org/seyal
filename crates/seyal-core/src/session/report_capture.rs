@@ -354,7 +354,8 @@ mod tests {
             ("MARK  \r    \r", 6, 7, 0, true),
             ("MARK  \r    \r", 5, 7, 0, false),
             ("MARK  \r    \rlate hook", 6, 6, 0, false),
-            ("MARK  \r    \rstartup hook MARK", 6, 6, 1, true),
+            ("MARK  \r    \rstartup hook MARK", 6, 6, 1, false),
+            ("MARK  \r    \r", 6, 6, 1, false),
             ("MARK  \r    \rMARK  \r    \r", 6, 6, 1, false),
         ] {
             let input = format!("\x1b]7503;{key};P;4;{start_cols};{named};MARK\x07output{suffix}\x1b]7503;{key};Z;{cols}\x07");
@@ -365,7 +366,6 @@ mod tests {
                 let mut emit = |event: Event<'_>| match event {
                     Event::Visible(bytes) => visible.extend_from_slice(bytes),
                     Event::Report("zsh_marker_start") => start = Some(visible.len()),
-                    Event::Report("zsh_marker_snapshot") => (),
                     Event::Report("zsh_marker_end") => end = start,
                     Event::Report(other) => panic!("unexpected report {other}"),
                 };

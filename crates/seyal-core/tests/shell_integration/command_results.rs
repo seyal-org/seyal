@@ -262,7 +262,7 @@ PROMPT_COMMAND='printf "bash-prompt-hook=%s\n" "$?"'
 }
 
 #[test]
-fn command_results_zsh_close_before_precmd_and_keep_blank_lines() {
+fn command_results_zsh_close_before_array_hooks_and_keep_blank_lines() {
     let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fx = Fixture::new("/bin/zsh");
     append_rc(
@@ -272,11 +272,11 @@ fn command_results_zsh_close_before_precmd_and_keep_blank_lines() {
             r#"
 RPROMPT='RIGHT PROMPT'
 PROMPT=$'top line\n{PROMPT_TEXT}'
-setopt PROMPT_SP PROMPT_CR
-PROMPT_EOL_MARK='PARTIAL-LINE-MARKER'
-precmd() {{ printf 'user precmd\n'; }}
+setopt PROMPT_SP PROMPT_CR KSH_ARRAYS SH_WORD_SPLIT GLOB_SUBST NO_UNSET WARN_CREATE_GLOBAL
+PROMPT_EOL_MARK='PARTIAL LINE [MARKER]'
 framework_precmd() {{ printf 'framework precmd\n'; }}
-precmd_functions=(framework_precmd)
+user_precmd() {{ printf 'user precmd\n'; }}
+precmd_functions=(framework_precmd user_precmd)
 "#
         ),
     );
@@ -301,6 +301,53 @@ precmd_functions=(framework_precmd)
         assert_eq!(copied["result"]["exit"], exit);
         previous = copied_id(&copied);
     }
+}
+
+#[test]
+fn command_results_zsh_withhold_without_a_prompt_end_mark() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = Fixture::new("/bin/zsh");
+    append_rc(
+        &fx,
+        ".zshrc",
+        "unsetopt PROMPT_PERCENT; PROMPT_EOL_MARK='PARTIAL-LINE-MARKER'; \
+         line_init() { :; }; zle -N zle-line-init line_init",
+    );
+    let (_, sid) = fx.shell_pane(&fx.base, &[]);
+    wait_text(&fx.rt, &sid, PROMPT_TEXT.trim_end());
+
+    send(&fx.rt, &sid, "printf 'still %s\\n' visible; (exit 7)");
+    wait_text(&fx.rt, &sid, "still visible");
+    until("command completion without a prompt end mark", || {
+        fx.prompts(&sid)["last_exit"] == 7
+    });
+    assert_eq!(
+        ok(&fx.rt, "session.command_results", json!({"session": sid}))["items"],
+        json!([])
+    );
+}
+
+#[test]
+fn command_results_zsh_withhold_when_a_named_precmd_is_present_at_start() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = Fixture::new("/bin/zsh");
+    append_rc(
+        &fx,
+        ".zshrc",
+        "PROMPT_EOL_MARK='PARTIAL-LINE-MARKER'; precmd() { printf 'named hook\n'; }",
+    );
+    let (_, sid) = fx.shell_pane(&fx.base, &[]);
+    wait_text(&fx.rt, &sid, PROMPT_TEXT.trim_end());
+
+    send(&fx.rt, &sid, "printf 'still %s\\n' visible; (exit 7)");
+    wait_text(&fx.rt, &sid, "still visible");
+    until("command completion after the named hook", || {
+        fx.prompts(&sid)["last_exit"] == 7
+    });
+    assert_eq!(
+        ok(&fx.rt, "session.command_results", json!({"session": sid}))["items"],
+        json!([])
+    );
 }
 
 #[test]

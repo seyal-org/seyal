@@ -12,10 +12,9 @@ pub(super) struct PromptEnd {
     marker: Vec<u8>,
     width: u16,
     start_cols: u16,
-    named_hook: bool,
+    named_hook: bool, // Earlier integrations can still send or hand off this case.
     suffix: Suffix,
     matches: u8,
-    first_width: Option<u16>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -59,7 +58,6 @@ impl PromptEnd {
             },
             suffix: Suffix::Start,
             matches: 0,
-            first_width: None,
         };
         end.valid().then_some(end)
     }
@@ -77,7 +75,10 @@ impl PromptEnd {
     }
 
     pub(super) fn emit_visible(&mut self, bytes: &[u8], emit: &mut impl FnMut(Event<'_>)) {
-        let mut from = 0;
+        if self.named_hook {
+            emit(Event::Visible(bytes));
+            return;
+        }
         let mut start = None;
         let mut index = 0;
         while index < bytes.len() {
@@ -95,19 +96,7 @@ impl PromptEnd {
                 index += 1;
             } else if let Some(next) = self.advance(bytes[index]) {
                 self.suffix = next;
-                if let Suffix::Complete(padding) = next {
-                    if self.matches == 0 {
-                        self.first_width = padding.checked_add(self.width);
-                        if self.named_hook && let Some(mark) = start {
-                            emit_marker_start(bytes, mark, emit);
-                            from = mark;
-                        }
-                        if self.named_hook {
-                            emit(Event::Visible(&bytes[from..=index]));
-                            emit(Event::Report("zsh_marker_snapshot"));
-                            from = index + 1;
-                        }
-                    }
+                if matches!(next, Suffix::Complete(_)) {
                     self.matches = self.matches.saturating_add(1);
                 }
                 index += 1;
@@ -116,15 +105,12 @@ impl PromptEnd {
                 start = None;
             }
         }
-        // Before a named hook, keep the first complete candidate pinned and
-        // count later matches as ambiguous. Otherwise only an adjacent suffix
-        // can reach the early confirmation.
-        if let Some(start) = start
-            && (!self.named_hook || self.matches == 0)
-        {
+        let from = if let Some(start) = start {
             emit_marker_start(bytes, start, emit);
-            from = start;
-        }
+            start
+        } else {
+            0
+        };
         if from < bytes.len() {
             emit(Event::Visible(&bytes[from..]));
         }
@@ -155,19 +141,19 @@ impl PromptEnd {
         let Ok(cols) = cols.parse::<u16>() else {
             return false;
         };
-        // zsh can draw the partial-line marker with the pre-command width
-        // even when COLUMNS already reflects a resize at precmd.
-        if self.matches != 1 {
+        // A named hook has already run by confirmation. It could have changed
+        // the prompt options, so a candidate cannot establish the boundary.
+        if self.named_hook || self.matches != 1 {
             return false;
         }
-        let width = if self.named_hook {
-            self.first_width
-        } else if let Suffix::Complete(padding) = self.suffix {
-            padding.checked_add(self.width)
-        } else {
-            None
+        let Suffix::Complete(padding) = self.suffix else {
+            return false;
         };
-        width.is_some_and(|width| width == cols || width == self.start_cols)
+        // zsh can draw the partial-line marker with the pre-command width
+        // even when COLUMNS already reflects a resize at precmd.
+        padding
+            .checked_add(self.width)
+            .is_some_and(|width| width == cols || width == self.start_cols)
     }
 }
 
