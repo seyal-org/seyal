@@ -306,6 +306,11 @@ settings = [".claude", "settings.json"]
 transcript_field = "transcript_path"
 session_field = "session_id"
 
+[integration.hooks.edit]
+event = "PostToolUse"
+path_field = "tool_input.file_path"
+when = { field = "tool_name", values = ["Edit", "MultiEdit", "Write"] }
+
 [integration.hooks.correlation]
 submit_event = "UserPromptSubmit"
 stop_event = "Stop"

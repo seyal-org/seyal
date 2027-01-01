@@ -733,7 +733,10 @@ fn draw_unloaded_changes(
     } else if let Some(error) = &run.git_error {
         error.clone()
     } else if run.worktrees_known && run.worktrees == 0 {
-        "History remains.".into()
+        run.home_path.as_deref().map_or_else(
+            || "History remains.".into(),
+            |home| format!("Home: {home}. History remains."),
+        )
     } else if !run.worktrees_known {
         "Core did not return Git evidence metadata. History and tasks remain available.".into()
     } else {

@@ -283,6 +283,11 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 /// edited; a change that is not additive fails here.
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
+        "pane.report",
+        "needs?:bool, revision?}}",
+        "needs?:bool, revision?, edit_path?}}",
+    ),
+    (
         "layout.template.save",
         "{name, tab}",
         "{name, tab, create_if_absent?:bool}",
@@ -348,7 +353,7 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
         "review.send",
         "checkpoint, agent, ids?}",
-        "checkpoint?, agent, ids?, run_id?:string, holder?:string, message?:string, unsent_only?:bool}",
+        "checkpoint?, agent, ids?, run_id?:string, holder?:string, message?:string, unsent_only?:bool, automatic?:string}",
     ),
     (
         "privacy.delete",
@@ -430,6 +435,11 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "changes.get",
         "{path, baseline?",
         "{path?, agent?, baseline?",
+    ),
+    (
+        "changes.get",
+        "agent?, baseline?",
+        "agent?, run_id?, baseline?",
     ),
     (
         "agent.focus",

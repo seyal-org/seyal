@@ -5459,7 +5459,7 @@
       {
         "name": "hook",
         "required": false,
-        "type": "{kind, event, fields?, needs?:bool, revision?}"
+        "type": "{kind, event, fields?, needs?:bool, revision?, edit_path?}"
       }
     ],
     "pane.resize": [

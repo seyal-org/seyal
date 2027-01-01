@@ -125,6 +125,18 @@ agent agents
 agents_api.rs agents
 agents_api agents
 agents agents
+agents/runs/edits/recipients.rs agents
+agents/runs/edits/tests.rs agents
+agents/acp/edit_reports.rs agents
+agents/acp/managed_prompt.rs agents
+agents/manifest/hook_profile.rs agents
+agents/extension_actions.rs agents
+agents/runs/edit_store.rs agents
+agents/runs/edits.rs agents
+# Term has its own source tree outside this manifest's Core architecture check.
+# ../seyal-term/src/panels/review_attribution.rs adapters
+# ../seyal-term/src/panels/review_file_list.rs adapters
+# ../seyal-term/src/panel_ctl/tests/run/details.rs adapters
 workflows/actions.rs agents
 workflows/child.rs agents
 workflows/execute.rs agents
