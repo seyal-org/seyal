@@ -4,6 +4,7 @@ use super::{
     child,
     fill::{self, Answer, Secret, Shell},
     model::{PromptKind, Workflow},
+    pane::{self, Mode},
     records::{self, Entry, RECORD_LIMIT, Record, Runs, run_view},
     run::{Run, StepStatus},
     target::{Invocation, Protected, Review, Target},
@@ -217,6 +218,17 @@ pub(super) fn start(rt: &Arc<Runtime>, args: Start) -> CallResult {
     }
     let answers = values(&stored.workflow, args.answers, args.secrets)?;
     preflight(&stored.workflow, &answers, invocation.shell)?;
+    let mode = if args.type_only {
+        Mode::Child
+    } else {
+        pane::choose(
+            rt,
+            &args.target,
+            &stored.workflow,
+            &answers,
+            invocation.shell,
+        )?
+    };
     if args.type_only {
         let mut defs = rt.workflows.definitions.locked();
         defs.accept(rt, &stored)?;
@@ -239,6 +251,7 @@ pub(super) fn start(rt: &Arc<Runtime>, args: Start) -> CallResult {
     let mut defs = rt.workflows.definitions.locked();
     defs.accept(rt, &stored)?;
     let mut run = Run::new(stored.revision(), stored.workflow.steps().len()).map_err(failure)?;
+    run.set_mode(mode.name());
     if person(rt, &caller) {
         defs.remember(&stored, &answers);
     }
@@ -550,12 +563,12 @@ pub(super) fn resume(rt: &Arc<Runtime>, args: Resume) -> CallResult {
     Ok(response)
 }
 
-struct Work {
-    stored: Stored,
-    invocation: Invocation,
-    caller: Caller,
-    protected: Vec<Protected>,
-    safe_answers: BTreeMap<String, String>,
+pub(super) struct Work {
+    pub(super) stored: Stored,
+    pub(super) invocation: Invocation,
+    pub(super) caller: Caller,
+    pub(super) protected: Vec<Protected>,
+    pub(super) safe_answers: BTreeMap<String, String>,
 }
 
 fn launch(rt: &Arc<Runtime>, id: String, work: Work, runs: &mut Runs) -> Result<(), ErrorBody> {
@@ -582,13 +595,24 @@ fn launch(rt: &Arc<Runtime>, id: String, work: Work, runs: &mut Runs) -> Result<
 }
 
 fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle::Lifecycle) {
-    let target = {
+    let (target, mode) = {
         let mut runs = rt.workflows.runs.locked();
         let Ok(entry) = runs.find(id) else { return };
-        entry.record.target.clone()
+        let mode = match entry.record.step_run.mode.as_str() {
+            "pane" => Mode::Pane,
+            "joined" => Mode::Joined,
+            _ => Mode::Child,
+        };
+        (entry.record.target.clone(), mode)
     };
     let result = (|| -> Result<(), ErrorBody> {
+        if mode == Mode::Joined {
+            return pane::send_joined(rt, id, &work, &target, life);
+        }
         loop {
+            if mode == Mode::Pane && !pane::await_free(rt, id, &work, &target, life)? {
+                return Ok(());
+            }
             if life.stopping() || !allowed(rt, &work, &target) {
                 return Err(err("denied", "workflow execution is no longer authorized"));
             }
@@ -611,36 +635,29 @@ fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle:
             entry.record.step_run = entry.run.record().clone();
             runs.persist(rt)?;
             drop(runs);
-            let outcome = match child::spawn(rt, &work.invocation, &dispatch) {
-                Ok(mut child) => {
-                    let released = {
-                        let mut runs = rt.workflows.runs.locked();
-                        let pending = runs
-                            .find(id)
-                            .is_ok_and(|entry| !entry.record.step_run.stopped);
-                        if pending && !life.stopping() {
-                            rt.while_granted(work.caller.grant(), || child::release(&mut child))
-                        } else {
-                            None
-                        }
-                    };
-                    rt.emit("workflow.changed", json!({}));
-                    match released {
-                        Some(Ok(())) => wait(rt, id, &work, life, child),
-                        cancelled => {
-                            crate::childenv::kill_group(&mut child);
-                            rt.workflows.children.locked().remove(&(child.id() as i32));
-                            cancelled.map(|_| false)
-                        }
-                    }
+            let begun = std::time::Instant::now();
+            let (outcome, took) = if mode == Mode::Pane && dispatch.prepared.environment.is_empty()
+            {
+                pane::step(rt, id, &work, &target, life, &dispatch.prepared.command)
+            } else {
+                if mode == Mode::Pane {
+                    // A secret is never typed: this step keeps its private child.
+                    rt.workflows
+                        .runs
+                        .locked()
+                        .find(id)?
+                        .run
+                        .set_outside(dispatch.index);
                 }
-                Err(_) => Some(false),
+                (child_step(rt, id, &work, life, &dispatch), None)
             };
+            let took = took.unwrap_or_else(|| begun.elapsed().as_millis() as u64);
             let mut runs = rt.workflows.runs.locked();
             let entry = runs.find(id)?;
             if entry.record.step_run.stopped {
                 return Ok(());
             }
+            entry.run.set_duration(dispatch.index, took);
             entry
                 .run
                 .finish(dispatch.index, &dispatch.attempt_id, outcome)
@@ -654,8 +671,22 @@ fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle:
     })();
     let mut runs = rt.workflows.runs.locked();
     if let Ok(entry) = runs.find(id) {
-        if result.is_err() {
+        if let Err(error) = &result {
+            if entry.record.step_run.ended.is_none() {
+                entry.run.set_ended(&if life.stopping() {
+                    "Seyal restarted during this step".to_owned()
+                } else {
+                    error.message.clone()
+                });
+            }
             entry.run.stop();
+            entry.record.step_run = entry.run.record().clone();
+        }
+        if life.stopping()
+            && entry.record.step_run.ended.is_none()
+            && entry.record.step_run.steps.contains(&StepStatus::Unknown)
+        {
+            entry.run.set_ended("Seyal restarted during this step");
             entry.record.step_run = entry.run.record().clone();
         }
         entry.active = false;
@@ -671,7 +702,41 @@ fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle:
     rt.emit("workflow.changed", json!({"persisted":persisted}));
 }
 
-fn allowed(rt: &Runtime, work: &Work, target: &Target) -> bool {
+fn child_step(
+    rt: &Runtime,
+    id: &str,
+    work: &Work,
+    life: &crate::runtime::lifecycle::Lifecycle,
+    dispatch: &super::run::Dispatch,
+) -> Option<bool> {
+    match child::spawn(rt, &work.invocation, dispatch) {
+        Ok(mut child) => {
+            let released = {
+                let mut runs = rt.workflows.runs.locked();
+                let pending = runs
+                    .find(id)
+                    .is_ok_and(|entry| !entry.record.step_run.stopped);
+                if pending && !life.stopping() {
+                    rt.while_granted(work.caller.grant(), || child::release(&mut child))
+                } else {
+                    None
+                }
+            };
+            rt.emit("workflow.changed", json!({}));
+            match released {
+                Some(Ok(())) => wait(rt, id, work, life, child),
+                cancelled => {
+                    crate::childenv::kill_group(&mut child);
+                    rt.workflows.children.locked().remove(&(child.id() as i32));
+                    cancelled.map(|_| false)
+                }
+            }
+        }
+        Err(_) => Some(false),
+    }
+}
+
+pub(super) fn allowed(rt: &Runtime, work: &Work, target: &Target) -> bool {
     (rt.st.dir.is_none() || rt.owns_state_dir())
         && work.stored.has_current_project_root()
         && (person(rt, &work.caller) || rt.pack_gate("job.start").is_ok())

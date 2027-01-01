@@ -1417,6 +1417,7 @@ mod reap;
 mod rejected;
 mod report_poll;
 mod screen_check;
+pub(crate) mod workflow_step;
 use screen_check::exact_screen;
 mod termination;
 #[cfg(test)]

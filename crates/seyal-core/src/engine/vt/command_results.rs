@@ -24,8 +24,8 @@ pub(crate) enum Part {
 #[derive(Serialize)]
 pub(crate) struct ResultMeta {
     pub(crate) id: u64,
-    exit: i32,
-    elapsed_ms: u64,
+    pub(crate) exit: i32,
+    pub(crate) elapsed_ms: u64,
     first_row: Option<u32>,
     last_row: u32,
     command_row: Option<u32>,
@@ -65,6 +65,8 @@ pub(crate) struct Copied {
 
 pub(crate) enum Query {
     List,
+    /// Answers `List(empty)` when the shell reports its commands, `Unavailable` when not.
+    Enrolled,
     Copy { id: Option<u64>, part: Part },
 }
 
@@ -335,6 +337,8 @@ impl VtEngine {
             .rev()
             .filter(|_| available);
         match query {
+            Query::Enrolled if self.command_results.is_enrolled() => Reply::List(Vec::new()),
+            Query::Enrolled => Reply::Unavailable,
             Query::List => Reply::List(
                 results
                     .filter(|item| item.seal.unchanged(&self.terminal, &item.command))

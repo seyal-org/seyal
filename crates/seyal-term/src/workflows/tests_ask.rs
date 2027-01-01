@@ -704,3 +704,102 @@ fn a_row_names_what_it_asks_for() {
         "Asks for cluster, namespace and pod. 4 steps"
     );
 }
+
+fn shown(json: Value) -> runs::Runs {
+    let mut runs = runs::Runs::default();
+    runs.rows.push(Run::read(&json).expect("a run"));
+    runs.shown = Some("r".into());
+    runs
+}
+
+#[test]
+fn a_step_shows_the_time_it_took_and_a_run_waiting_says_so() {
+    assert_eq!(run_draw::took_word(0), "<1 s");
+    assert_eq!(run_draw::took_word(400), "<1 s");
+    assert_eq!(run_draw::took_word(1_400), "1 s");
+    assert_eq!(run_draw::took_word(36_000), "36 s");
+    assert_eq!(run_draw::took_word(125_000), "2 min 5 s");
+    let waiting = Run::read(&json!({
+        "run_id": "r", "name": "Release", "steps": ["Passed", "Running"], "active": true,
+        "waiting": true, "durations_ms": [1000, null],
+    }))
+    .expect("a run");
+    assert_eq!(
+        waiting.verdict(),
+        ("Waiting for the prompt".to_owned(), Tone::Run)
+    );
+    assert_eq!(waiting.took, [Some(1000), None]);
+}
+
+#[test]
+fn a_joined_run_and_a_run_outside_the_pane_say_what_they_cannot_show() {
+    let joined = Run::read(&json!({
+        "run_id": "r", "name": "Release", "steps": ["Unknown", "Unknown"], "active": false,
+        "mode": "joined",
+    }))
+    .expect("a run");
+    assert_eq!(joined.failed_at(), None);
+    assert_eq!(joined.verdict().0, "Sent as one line");
+    assert!(joined.remark().expect("a remark").contains("cannot see"));
+    let outside = Run::read(&json!({
+        "run_id": "r", "name": "Login", "steps": ["Passed", "Passed"], "active": false,
+        "outside": [false, true],
+    }))
+    .expect("a run");
+    assert!(outside.remark().expect("a remark").contains("Step 2"));
+    let ended = Run::read(&json!({
+        "run_id": "r", "name": "Login", "steps": ["Passed", "Unknown"], "active": false,
+        "ended": "The pane was closed",
+    }))
+    .expect("a run");
+    assert!(ended.remark().expect("a remark").contains("closed"));
+}
+
+#[test]
+fn the_card_sits_inside_its_pane_and_a_full_pane_gets_one_line_in_its_header() {
+    let runs = shown(json!({
+        "run_id": "r", "name": "Release", "steps": ["Passed", "Failed", "NotStarted"],
+        "active": false,
+    }));
+    let pane = [300.0, 20.0, 900.0, 700.0];
+    let layout = run_draw::Layout::within(pane, 300.0, &runs).expect("a card");
+    assert!(!layout.compact);
+    let [x, y, w, h] = layout.card;
+    assert!(
+        x >= pane[0] && x + w <= pane[0] + pane[2],
+        "{:?}",
+        layout.card
+    );
+    assert!(
+        y >= pane[1] && y + h <= pane[1] + pane[3] - 15.0,
+        "{:?}",
+        layout.card
+    );
+    for (rect, _) in &layout.controls {
+        assert!(rect[1] >= y && rect[1] + rect[3] <= y + h);
+    }
+    let header = [300.0, 20.0, 900.0, 40.0];
+    let strip = run_draw::Layout::strip(header, &runs).expect("a line");
+    assert!(strip.compact && strip.rows.is_empty());
+    let [sx, sy, sw, sh] = strip.card;
+    assert!(sx >= header[0] && sx + sw <= header[0] + header[2]);
+    assert!(sy >= header[1] && sy + sh <= header[1] + header[3]);
+    assert_eq!(
+        strip.hit([sx + sw / 2.0, sy + sh / 2.0]),
+        Some(run_draw::Hit::Open)
+    );
+    // A header with no width for it leaves the card to the window.
+    assert!(run_draw::Layout::strip([0.0, 0.0, 400.0, 40.0], &runs).is_none());
+}
+
+#[test]
+fn a_folder_is_shown_as_the_person_knows_it() {
+    let home = std::env::var("HOME").unwrap_or_default();
+    if !home.is_empty() {
+        assert_eq!(runs::short_path(&format!("{home}/shop")), "~/shop");
+    }
+    let long = "/private/var/folders/ab/cdef0123456789/T/workflow-fixture/shop/service";
+    let shown = runs::short_path(long);
+    assert!(shown.ends_with("/shop/service"), "{shown}");
+    assert!(shown.chars().count() < 40, "{shown}");
+}

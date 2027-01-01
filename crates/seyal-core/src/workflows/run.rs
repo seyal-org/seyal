@@ -20,6 +20,25 @@ pub(crate) struct RunRecord {
     pub attempts: Vec<Option<String>>,
     pub run_id: String,
     pub stopped: bool,
+    /// Where the steps run: `child` (private process), `pane` (the person's shell, step by
+    /// step) or `joined` (one line; the shell stops itself at the first failure).
+    #[serde(default = "child_mode")]
+    pub mode: String,
+    /// Milliseconds each finished step took. Never any output.
+    #[serde(default)]
+    pub durations_ms: Vec<Option<u64>>,
+    /// A step that ran in a private child although the run is in a pane (it uses a secret).
+    #[serde(default)]
+    pub outside: Vec<bool>,
+    /// The run waits for the pane's prompt to be free. Not kept across a restart.
+    #[serde(default)]
+    pub waiting: bool,
+    /// Why the run ended early, in plain words, when it was not a failed step.
+    #[serde(default)]
+    pub ended: Option<String>,
+}
+fn child_mode() -> String {
+    "child".into()
 }
 pub(crate) struct Dispatch {
     pub index: usize,
@@ -43,6 +62,11 @@ impl Run {
                 attempts: vec![None; count],
                 run_id: random_id()?,
                 stopped: false,
+                mode: child_mode(),
+                durations_ms: vec![None; count],
+                outside: vec![false; count],
+                waiting: false,
+                ended: None,
             },
             answers: None,
         })
@@ -61,10 +85,12 @@ impl Run {
         {
             return Err(Error::State("invalid run record"));
         }
+        record.waiting = false;
         let mut boundary = false;
         for (status, attempt) in record.steps.iter_mut().zip(&record.attempts) {
             if *status == StepStatus::Running {
                 *status = StepStatus::Unknown;
+                record.ended = Some("Seyal restarted during this step".into());
             }
             if boundary && *status != StepStatus::NotStarted {
                 return Err(Error::State(
@@ -205,7 +231,38 @@ impl Run {
         self.record.steps[index] = StepStatus::NotStarted;
         self.record.attempts[index] = None;
         self.record.stopped = false;
+        self.record.ended = None;
         Ok(index)
+    }
+    pub(super) fn set_mode(&mut self, mode: &str) {
+        self.record.mode = mode.into();
+    }
+    pub(super) fn set_waiting(&mut self, waiting: bool) {
+        self.record.waiting = waiting;
+    }
+    pub(super) fn set_ended(&mut self, why: &str) {
+        self.record.ended = Some(why.into());
+    }
+    pub(super) fn set_duration(&mut self, index: usize, ms: u64) {
+        let count = self.record.steps.len();
+        self.record.durations_ms.resize(count, None);
+        self.record.durations_ms[index] = Some(ms);
+    }
+    pub(super) fn set_outside(&mut self, index: usize) {
+        let count = self.record.steps.len();
+        self.record.outside.resize(count, false);
+        self.record.outside[index] = true;
+    }
+    /// One joined line was sent: the shell decides where it stops, so no step is known.
+    pub(super) fn sent_joined(&mut self) -> Result<(), Error> {
+        for index in 0..self.record.steps.len() {
+            if self.record.steps[index] != StepStatus::NotStarted {
+                return Err(Error::State("run already started"));
+            }
+            self.record.steps[index] = StepStatus::Unknown;
+            self.record.attempts[index] = Some(random_id()?);
+        }
+        Ok(())
     }
     pub(crate) fn stop(&mut self) {
         self.record.stopped = true;

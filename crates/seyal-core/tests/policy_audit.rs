@@ -961,6 +961,12 @@ const SITES: &[Site] = &[
         why: "the stalled-launch test starts a separate outside peer to exercise socket peer classification",
     },
     Site {
+        file: "workflows/pane_tests.rs",
+        spawns: &[],
+        complete: None,
+        why: "real zsh and bash panes in a throwaway state folder for the in-pane run tests; no production action reaches them",
+    },
+    Site {
         file: "gitsafe/runner.rs",
         spawns: &[],
         complete: None,

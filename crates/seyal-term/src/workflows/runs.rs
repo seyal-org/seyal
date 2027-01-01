@@ -44,6 +44,16 @@ pub(in crate::app) struct Run {
     /// Its values are gone (the window or Core restarted): it can only be started again.
     pub(super) needs_answers: bool,
     pub(super) created_ms: u64,
+    /// Milliseconds each step took, once it ended.
+    pub(super) took: Vec<Option<u64>>,
+    /// The run waits for the pane's prompt, because a person is typing or a program runs there.
+    pub(super) waiting: bool,
+    /// All steps went as one line: the shell stops itself, Seyal cannot see the single steps.
+    pub(super) joined: bool,
+    /// Steps that ran outside the pane (they use a secret).
+    pub(super) outside: Vec<bool>,
+    /// Why the run ended, when it was not a failed step.
+    pub(super) ended: Option<String>,
 }
 
 impl Run {
@@ -60,11 +70,29 @@ impl Run {
             stopped: value["stopped"] == true,
             needs_answers: value["needs_answers"] == true,
             created_ms: value["created_ms"].as_u64().unwrap_or(0),
+            took: value["durations_ms"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(Value::as_u64)
+                .collect(),
+            waiting: value["waiting"] == true,
+            joined: value["mode"] == "joined",
+            outside: value["outside"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|v| *v == true)
+                .collect(),
+            ended: value["ended"].as_str().map(text_safe::clean),
         })
     }
 
     /// The step that failed (or whose end is not known), counting from one.
     pub(super) fn failed_at(&self) -> Option<usize> {
+        if self.joined {
+            return None;
+        }
         self.steps
             .iter()
             .position(|s| matches!(s, StepState::Failed | StepState::Unknown))
@@ -86,8 +114,14 @@ impl Run {
     pub(super) fn verdict(&self) -> (String, Tone) {
         let total = self.steps.len();
         if self.active {
+            if self.waiting {
+                return ("Waiting for the prompt".into(), Tone::Run);
+            }
             let at = self.running_at().unwrap_or(1);
             return (format!("Running step {at} of {total}"), Tone::Run);
+        }
+        if self.joined {
+            return ("Sent as one line".into(), Tone::Quiet);
         }
         if let Some(at) = self.failed_at() {
             return (
@@ -108,6 +142,25 @@ impl Run {
             .position(|s| *s == StepState::NotStarted)
             .map_or(total, |at| at + 1);
         (format!("Stopped before step {at}"), Tone::Quiet)
+    }
+
+    /// What the card says below the steps, when the run has something plain to tell.
+    pub(super) fn remark(&self) -> Option<String> {
+        if let Some(why) = &self.ended {
+            return Some(format!("{why}. Nothing was run again."));
+        }
+        if self.joined {
+            return Some(
+                "This shell does not report its commands: Seyal cannot see the single steps, \
+                 but the shell stops at the first one that fails."
+                    .into(),
+            );
+        }
+        let at = self.outside.iter().position(|o| *o)?;
+        Some(format!(
+            "Step {} ran outside the pane, because it uses a secret. Only its result is shown.",
+            at + 1
+        ))
     }
 
     /// The Activity line: the name and how far it got; never output, never a value.
@@ -207,6 +260,8 @@ pub(in crate::app) struct Runs {
     pub(super) token: Option<String>,
     pub(super) protected: Vec<String>,
     pub(super) message: Option<String>,
+    /// The person opened the one line of a pane that had no room: the whole card shows.
+    pub(super) expanded: bool,
     /// Another list was wanted while one was on its way.
     again: bool,
     /// The window was just opened: a run still going is shown once the list is back.
@@ -286,6 +341,7 @@ impl App {
         runs.message = None;
         runs.token = None;
         runs.protected.clear();
+        runs.expanded = false;
         match runs.rows.iter_mut().find(|r| r.id == run.id) {
             Some(row) => *row = run,
             None => runs.rows.insert(0, run),
@@ -449,12 +505,34 @@ impl State {
     }
 }
 
-/// A folder with the home folder written as `~`.
+/// A folder as the person knows it: the home folder written as `~`, and a long one cut in the
+/// middle (never at its end, where the name is) to `~/.../last/two`.
 pub(super) fn short_path(path: &str) -> String {
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() && path.starts_with(&home) => {
-            format!("~{}", &path[home.len()..])
+    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty());
+    let homes = home.iter().flat_map(|h| {
+        let real = std::fs::canonicalize(h)
+            .ok()
+            .and_then(|p| p.to_str().map(str::to_owned));
+        [Some(h.clone()), real].into_iter().flatten()
+    });
+    let mut shown = path.to_owned();
+    for home in homes {
+        let home = home.trim_end_matches('/');
+        if let Some(rest) = path.strip_prefix(home)
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
+            shown = format!("~{rest}");
+            break;
         }
-        _ => path.to_owned(),
     }
+    let parts: Vec<&str> = shown.split('/').filter(|p| !p.is_empty()).collect();
+    if shown.chars().count() > 36 && parts.len() > 3 {
+        let lead = if shown.starts_with('~') { "~" } else { "" };
+        return format!(
+            "{lead}/\u{2026}/{}/{}",
+            parts[parts.len() - 2],
+            parts[parts.len() - 1]
+        );
+    }
+    shown
 }

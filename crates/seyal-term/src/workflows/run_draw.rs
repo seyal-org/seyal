@@ -21,6 +21,8 @@ pub(super) enum Hit {
     Again,
     Stop,
     Close,
+    /// The one line in the pane header: show the whole card.
+    Open,
 }
 
 pub(super) struct Layout {
@@ -30,20 +32,65 @@ pub(super) struct Layout {
     pub(super) hidden: usize,
     pub(super) note: Option<UiRect>,
     pub(super) controls: Vec<(UiRect, Hit)>,
+    /// Only one line, in the pane's header: the pane has no room for the card.
+    pub(super) compact: bool,
 }
 
 impl Layout {
     pub(super) fn for_app(app: &App) -> Option<Self> {
         let [_, _, width, height] = app.geometry().viewport;
-        Self::new(width, height, &app.workflows.runs)
+        let runs = &app.workflows.runs;
+        if runs.expanded {
+            return Self::new(width, height, runs);
+        }
+        let Some(place) = pane_place(app) else {
+            return Self::new(width, height, runs);
+        };
+        let run = runs.shown_run()?;
+        let fixed = fixed_height(run, runs);
+        if place.room >= fixed + ROW {
+            return Self::within(place.area, place.room, runs);
+        }
+        Self::strip(place.header, runs).or_else(|| Self::new(width, height, runs))
     }
 
+    /// The card at the foot of the window: as much as fits in four fifths of its height.
     pub(super) fn new(width: f32, height: f32, runs: &runs::Runs) -> Option<Self> {
+        Self::within([0.0, 0.0, width, height], height * 0.8, runs)
+    }
+
+    /// One line in the header of the pane, when the header has the width for it.
+    pub(super) fn strip(header: UiRect, runs: &runs::Runs) -> Option<Self> {
+        runs.shown_run()?;
+        let w = (header[2] * 0.36).min(300.0);
+        if header[2] < 520.0 || w < 180.0 {
+            return None;
+        }
+        let card = [
+            header[0] + header[2] - 176.0 - w,
+            header[1] + (header[3] - 26.0) * 0.5,
+            w,
+            26.0,
+        ];
+        Some(Self {
+            card,
+            rows: Vec::new(),
+            hidden: 0,
+            note: None,
+            controls: vec![(card, Hit::Open)],
+            compact: true,
+        })
+    }
+
+    /// The card inside `area`, at its bottom, at most `room` high.
+    pub(super) fn within(area: UiRect, room: f32, runs: &runs::Runs) -> Option<Self> {
+        let width = area[2];
+        let height = area[1] + area[3];
         let run = runs.shown_run()?;
         let w = (width - 32.0).clamp(0.0, 880.0);
-        let note = runs.message.is_some() || !runs.protected.is_empty() || run.needs_answers;
-        let fixed = HEAD + FOOT + if note { NOTE } else { 0.0 };
-        let room = (height * 0.8 - fixed).max(ROW);
+        let fixed = fixed_height(run, runs);
+        let note = fixed > HEAD + FOOT;
+        let room = (room - fixed).max(ROW);
         let fit = ((room / ROW) as usize).max(1);
         let count = run.steps.len();
         let listed = count.min(fit);
@@ -57,7 +104,7 @@ impl Layout {
             0
         };
         let total = fixed + listed as f32 * ROW;
-        let card = [(width - w) * 0.5, height - total - 16.0, w, total];
+        let card = [area[0] + (width - w) * 0.5, height - total - 16.0, w, total];
         let mut rows = Vec::new();
         for n in 0..listed {
             rows.push((
@@ -100,6 +147,7 @@ impl Layout {
             hidden: count - listed,
             note: note_rect,
             controls,
+            compact: false,
         })
     }
 
@@ -118,6 +166,39 @@ impl Layout {
     }
 }
 
+fn fixed_height(run: &Run, runs: &runs::Runs) -> f32 {
+    let note = runs.message.is_some()
+        || !runs.protected.is_empty()
+        || run.needs_answers
+        || run.remark().is_some();
+    HEAD + FOOT + if note { NOTE } else { 0.0 }
+}
+
+/// Where the run's pane is and how much of it below the last line is free.
+struct Place {
+    area: UiRect,
+    header: UiRect,
+    room: f32,
+}
+
+fn pane_place(app: &App) -> Option<Place> {
+    let view = app
+        .views
+        .iter()
+        .find(|view| view.pane == app.workflows.pane)?;
+    let geometry = app.geometry().view(view);
+    let (screen, _) = app.rt.screen(&view.session)?;
+    let content = geometry.content;
+    let rows = screen.rows.len().max(1) as f32;
+    let used = screen.cursor.map_or(rows, |c| f32::from(c.y) + 1.0);
+    let room = content[3] - used * (content[3] / rows) - 16.0;
+    Some(Place {
+        area: geometry.card,
+        header: geometry.header,
+        room: room.max(0.0),
+    })
+}
+
 /// "Run Again From Step 3", when there is a failed step that can start again.
 pub(super) fn again_label(run: &Run, runs: &runs::Runs) -> Option<String> {
     if run.active || run.needs_answers {
@@ -130,13 +211,27 @@ pub(super) fn again_label(run: &Run, runs: &runs::Runs) -> Option<String> {
     })
 }
 
-fn step_word(state: StepState) -> &'static str {
-    match state {
-        StepState::NotStarted => "Not started",
-        StepState::Running => "Running",
-        StepState::Passed => "Done",
-        StepState::Failed => "Failed",
-        StepState::Unknown => "Did not report",
+/// "1 s", "36 s", "2 min 5 s": how long a step took.
+pub(super) fn took_word(ms: u64) -> String {
+    let secs = ms / 1000;
+    match secs {
+        0 => "<1 s".to_owned(),
+        1..=119 => format!("{secs} s"),
+        _ => format!("{} min {} s", secs / 60, secs % 60),
+    }
+}
+
+fn step_word(run: &Run, at: usize) -> String {
+    let took = run.took.get(at).copied().flatten().map(took_word);
+    match (run.steps[at], took) {
+        (StepState::Passed | StepState::Failed, Some(time)) => time,
+        (StepState::NotStarted, _) if run.joined => "Sent".to_owned(),
+        (StepState::Unknown, _) if run.joined => "Sent".to_owned(),
+        (StepState::NotStarted, _) => "Not started".to_owned(),
+        (StepState::Running, _) => "Running".to_owned(),
+        (StepState::Passed, _) => "Done".to_owned(),
+        (StepState::Failed, _) => "Failed".to_owned(),
+        (StepState::Unknown, _) => "Did not report".to_owned(),
     }
 }
 
@@ -152,12 +247,35 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let colors = app.chrome_colors();
     let runs = &app.workflows.runs;
     let Some(run) = runs.shown_run() else { return };
-    let Some(layout) = Layout::new(width, height, runs) else {
+    let _ = (width, height);
+    let Some(layout) = Layout::for_app(app) else {
         return;
     };
     scene.start_overlay();
     scene.start_popover();
     kit::popover_surface(scene, layout.card, kit::Radius::Popover, colors);
+    if layout.compact {
+        let [x, y, w, h] = layout.card;
+        let (verdict, tone) = run.verdict();
+        let vw = (kit::text_width_w(&verdict, 12.0, kit::Weight::Medium) + 4.0).min(w * 0.5);
+        words(
+            scene,
+            [x + 10.0, y, (w - vw - 24.0).max(0.0), h],
+            run.name.clone(),
+            colors.text,
+            12.5,
+            true,
+        );
+        words(
+            scene,
+            [x + w - vw - 10.0, y, vw, h],
+            verdict,
+            tone_ink(tone, colors),
+            12.0,
+            true,
+        );
+        return;
+    }
     let [x, y, w, _] = layout.card;
     let muted = tokens::text_secondary(colors.dark);
     let faint = tokens::text_tertiary(colors.dark);
@@ -202,7 +320,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         true,
     );
     for (at, rect) in &layout.rows {
-        let state = run.steps[*at];
+        let state = if run.joined {
+            StepState::NotStarted
+        } else {
+            run.steps[*at]
+        };
         let mid = [rect[0] + 10.0, rect[1] + rect[3] * 0.5];
         mark(scene, mid, state, colors);
         let shown = kit::fit_end(
@@ -224,8 +346,8 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             must_fit: true,
             ..Default::default()
         });
-        let word = step_word(state);
-        let ww = kit::text_width(word, 12.0) + 4.0;
+        let word = step_word(run, *at);
+        let ww = kit::text_width(&word, 12.0) + 4.0;
         words(
             scene,
             [rect[0] + rect[2] - ww, rect[1], ww, rect[3]],
@@ -265,7 +387,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                 "Its values are gone. Start it again from the list.".to_owned(),
                 muted,
             ),
-            _ => (String::new(), muted),
+            _ => (run.remark().unwrap_or_default(), muted),
         };
         words(scene, note, text, color, 12.0, false);
     }
@@ -277,6 +399,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             ),
             Hit::Stop => ("Stop".to_owned(), kit::ButtonKind::Destructive),
             Hit::Close => ("Close".to_owned(), kit::ButtonKind::Secondary),
+            Hit::Open => continue,
         };
         kit::pill_button(
             scene,
@@ -335,14 +458,14 @@ pub(super) fn accessible(app: &App) -> panels::AccessiblePanel {
     let mut rows = Vec::new();
     if let Some(run) = runs.shown_run() {
         rows.push((A11Y, format!("{}. {}", run.name, run.verdict().0), false));
-        for (at, state) in run.steps.iter().enumerate() {
+        for (at, _) in run.steps.iter().enumerate() {
             rows.push((
                 A11Y + 0x10 + at as u64,
                 format!(
                     "Step {}: {}, {}",
                     at + 1,
                     command_of(runs, run, at),
-                    step_word(*state)
+                    step_word(run, at)
                 ),
                 false,
             ));
@@ -381,6 +504,7 @@ impl App {
         self.workflows.runs.token = None;
         self.workflows.runs.protected.clear();
         self.workflows.runs.message = None;
+        self.workflows.runs.expanded = false;
         self.force_dirty = true;
     }
 
@@ -411,6 +535,10 @@ impl App {
             Some(Hit::Again) => self.workflows_run_again(),
             Some(Hit::Stop) => self.workflows_run_stop(),
             Some(Hit::Close) => self.workflows_run_close(),
+            Some(Hit::Open) => {
+                self.workflows.runs.expanded = true;
+                self.force_dirty = true;
+            }
             None if !scene::contains(layout.card, point) => self.workflows_run_close(),
             None => {}
         }

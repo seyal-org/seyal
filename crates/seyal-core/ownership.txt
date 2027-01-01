@@ -44,6 +44,9 @@ engine/vt/command_results.rs terminal
 session.rs terminal
 session terminal
 session/command_results.rs terminal
+session/workflow_step.rs terminal
+workflows/pane.rs agents
+workflows/pane_tests.rs agents
 session/message.rs terminal
 session/report_capture.rs terminal
 session/zsh_prompt_end.rs terminal

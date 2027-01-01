@@ -9,6 +9,7 @@ mod import;
 mod lexer;
 mod library;
 mod model;
+mod pane;
 mod records;
 mod run;
 mod save_approval;
@@ -18,6 +19,8 @@ mod target;
 mod trust;
 mod yaml;
 
+#[cfg(test)]
+mod pane_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
