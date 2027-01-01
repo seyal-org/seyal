@@ -171,6 +171,28 @@ fn keep(app: &App, mut data: Data) -> Rc<Data> {
     data
 }
 
+/// `offered` was refused (taken since it was drawn): it is not offered again, and the next port
+/// nothing holds is found once and kept, so that drawing never looks again.
+pub(super) fn retire_port(app: &App, host: &str, rule: &str, offered: u16) {
+    let mut state = app.cx.pages.0.borrow_mut();
+    let Some(data) = state.data.as_mut().map(Rc::make_mut) else {
+        return;
+    };
+    let other_ports: Vec<u16> = data
+        .forwards
+        .iter()
+        .filter(|(id, _)| id == host)
+        .flat_map(|(_, rows)| rows.iter().filter_map(|row| row.listen_port))
+        .collect();
+    for (key, suggestion) in &mut data.port_suggestions {
+        if key.0 == host && key.1 == rule && *suggestion == Some(offered) {
+            let mut skip = other_ports.clone();
+            skip.push(offered);
+            *suggestion = ports::next_free(offered, &skip, ports::is_free);
+        }
+    }
+}
+
 /// The records as they are now, for a press or an answer that acts on them: what is kept, or
 /// read at once when that is missing, old or being read again. Never used to draw.
 pub(super) fn current(app: &App) -> Rc<Data> {

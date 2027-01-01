@@ -26,6 +26,10 @@ case " $* " in
   *" config view "*)
     cat "$D/view.json";;
   *" get pods "*)
+    if [ -f "$D/pods.error" ]; then
+      cat "$D/pods.error" >&2
+      exit 1
+    fi
     cat "$D/pods.json";;
   *" get namespaces "*)
     if [ -f "$D/namespaces.error" ]; then
@@ -215,6 +219,24 @@ fn namespace_helper_failure_has_a_fixed_message_and_no_stderr() {
     assert_eq!(failed.code, "remote_failed");
     assert_eq!(failed.message, "Could not list namespaces.");
     assert!(!activity(&e)[0].to_string().contains(CANARY));
+    let _ = common::remove_own(&e.dir);
+}
+
+#[test]
+fn a_failed_pod_list_has_a_fixed_message_and_no_stderr() {
+    let e = env("pods-failure");
+    std::fs::write(
+        e.dir.join("pods.error"),
+        format!("credential helper: {CANARY}"),
+    )
+    .unwrap();
+    let failed =
+        e.rt.call("kube.pods", json!({"context": "dev"}))
+            .unwrap_err();
+    assert_eq!(failed.code, "remote_failed");
+    assert_eq!(failed.message, "Could not list pods.");
+    assert!(!failed.message.contains(CANARY));
+    assert!(!activity(&e).iter().any(|a| a.to_string().contains(CANARY)));
     let _ = common::remove_own(&e.dir);
 }
 

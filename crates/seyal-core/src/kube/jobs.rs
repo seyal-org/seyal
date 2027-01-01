@@ -676,13 +676,8 @@ impl Runtime {
             ));
         }
         if ran.code != Some(0) {
-            let text = String::from_utf8_lossy(&ran.stderr);
-            let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-            let first = crate::platform::clip(first.trim(), 300);
-            return Err(err(
-                "remote_failed",
-                format!("{tool} could not list pods: {first}"),
-            ));
+            // Fixed text for a failed list: the tool's own output is not repeated.
+            return Err(err("remote_failed", "Could not list pods."));
         }
         let (pods, omitted) = parse_pods(&ran.stdout, MAX_PODS).ok_or_else(|| {
             err(

@@ -196,10 +196,14 @@ impl Runtime {
                 o.insert("persist_error".into(), why.into());
             }
         }
-        if let Some(revision) = self.record_edit(pending_edit, &r)
-            && let Some(name) = deleted_layout
-        {
-            r = Ok(json!({"deleted_layout": name, "undo_revision": revision}));
+        let host_edit = matches!(method, "host.add" | "host.edit" | "host.remove");
+        if let Some(revision) = self.record_edit(pending_edit, &r) {
+            if let Some(name) = deleted_layout {
+                r = Ok(json!({"deleted_layout": name, "undo_revision": revision}));
+            } else if host_edit && let Ok(Value::Object(o)) = &mut r {
+                // The revision that undoes this very save, so a client never guesses it later.
+                o.insert("undo_revision".into(), revision.into());
+            }
         }
         r
     }

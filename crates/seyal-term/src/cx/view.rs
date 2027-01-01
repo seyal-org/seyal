@@ -942,6 +942,8 @@ fn set_page(app: &mut App, page: Page) {
     view.panel_up = false;
     view.error = None;
     view.cursor = None;
+    // A search carried from a page without hosts is read here, as Return needs it.
+    seek_hosts(app);
     app.cx.view.cursor = list::default_cursor(app);
     if app.cx.view.page == Page::Keys {
         need_keys(app);

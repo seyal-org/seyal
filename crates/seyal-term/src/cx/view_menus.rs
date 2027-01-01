@@ -739,7 +739,7 @@ fn edit_each(app: &mut App, ids: &[String], key: &str, value: &Value) {
         let mut params = json!({"host_id": id});
         params[key] = value.clone();
         match call(app, "host.edit", params) {
-            Ok(_) => panel::saved_edit(app, id),
+            Ok(reply) => panel::saved_edit(app, id, &reply),
             Err(e) => failed.push((id.clone(), e)),
         }
     }

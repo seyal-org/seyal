@@ -358,6 +358,10 @@ fn the_panels_drawn_notes_are_spoken() {
         assert!(said.iter().any(|r| r == note), "{note}: {said:?}");
     }
     assert!(!said.iter().any(|r| r == applies), "{said:?}");
+    app.cx.view.stub.as_mut().unwrap().replies.insert(
+        "host.edit".to_owned(),
+        Ok(json!({"host_id": "h1", "undo_revision": 5})),
+    );
     retype(&mut app, Field::Port, "2200");
     named(&mut app, NamedKey::Enter);
     let said = spoken_rows(&app);
@@ -746,6 +750,10 @@ fn what_scrolls_never_shows_under_the_footer_or_over_the_tabs() {
 /// A typed edit saves by itself and the last one can be undone.
 #[path = "panel_undo_tests.rs"]
 mod undo;
+
+/// The same, against a real Core and two windows.
+#[path = "panel_undo_real_tests.rs"]
+mod undo_real;
 
 /// A host opens on what can be done with it; its settings are the last tab.
 #[path = "panel_overview_tests.rs"]

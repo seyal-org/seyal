@@ -74,13 +74,13 @@ Open [the Connections view](/terminal/connecting-machines/#the-connections-view)
 
 **Not in release 1.0.0.** Under **Settings**, help below **Connect through** explains the order of jump hosts. **Key** is the key SSH uses to sign in, and **Label** follows the group unless you set one on the host.
 
-**Not in release 1.0.0.** When **Settings** offers undo after a save, **Cmd+Z** (**Ctrl+Z** on Linux) restores the previous value. If you enter a port outside 1 to 65535, the field explains why and the host keeps its previous port.
+**Not in release 1.0.0.** When **Settings** offers undo after a save, **Cmd+Z** (**Ctrl+Z** on Linux) restores the previous value, but only while nothing newer has changed, here or in another window; otherwise Seyal says it was not undone. Switching on agent forwarding offers no undo. If you enter a port outside 1 to 65535, the field explains why and the host keeps its previous port.
 
-**Not in release 1.0.0.** **Test Connection** gives a one-sentence result. It says when sign-in succeeded and the host is ready, names the rejected key when known, or names the host that gave no answer. A host-key or system-check failure has its own result.
+**Not in release 1.0.0.** **Test Connection** gives a one-sentence result. It says when sign-in succeeded and the host is ready, or names the host that gave no answer. A host-key or system-check failure has its own result.
 
 #### Kubernetes
 
-**Not in release 1.0.0.** Choose a context on **Kubernetes**, then click the **Namespace** arrow or press **Down** in the field to ask the cluster for namespaces. Use **Up** and **Down** to move through the list and **Return** to choose. If the cluster refuses the list, Seyal says **Not allowed to list namespaces. You can type a namespace.** The field still accepts typing.
+**Not in release 1.0.0.** Choose a context on **Kubernetes**, then click the **Namespace** arrow or press **Down** in the field. Nothing contacts the cluster until you choose **Look Up Namespaces**, which is the only step that asks it for the list. Use **Up** and **Down** to move through the list and **Return** to choose. If the cluster refuses the list, Seyal says **Not allowed to list namespaces. You can type a namespace.** The field still accepts typing.
 
 **Not in release 1.0.0.** The pod list uses **Keeps crashing** for `CrashLoopBackOff`, **Starting** for `ContainerCreating` and **Finished** for `Completed`. **Problems** shows only pods in trouble, and **All** restores the full list.
 

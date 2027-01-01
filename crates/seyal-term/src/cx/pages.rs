@@ -1203,6 +1203,7 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
                     json!({"host_id": host, "rule_id": rule, "listen_port": port}),
                 );
             } else {
+                reads::retire_port(app, &host, &rule, port);
                 app.failed(
                     "Couldn’t change the port",
                     format!("Port {port} is no longer available."),

@@ -32,11 +32,10 @@ fn pane_words(app: &App, pane: &super::hosts::PaneRef) -> String {
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|w| w["tabs"].as_array().into_iter().flatten())
-        .find(|t| t["id"] == pane.tab.as_str())
-        .and_then(|t| t["name"].as_str())
-        .map(str::trim)
-        .filter(|n| !n.is_empty());
+        .flat_map(|w| w["tabs"].as_array().into_iter().flatten().enumerate())
+        .find(|(_, t)| t["id"] == pane.tab.as_str())
+        .map(|(index, t)| crate::app::tab_jump::title_of(app, t, index))
+        .filter(|n| !n.trim().is_empty() && n != title);
     match tab {
         Some(tab) => crate::app::panels::plain(&format!("{title} in {tab}"), 80),
         None => crate::app::panels::plain(title, 80),

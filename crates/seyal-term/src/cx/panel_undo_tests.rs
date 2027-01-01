@@ -18,11 +18,12 @@ fn offers_undo(app: &App) -> bool {
     drawn(app).iter().any(|t| t.ends_with(UNDOES))
 }
 
-fn top_is_a_host_edit(app: &mut App, revision: u64) {
+/// Core's reply to the next `host.edit` carries the revision that undoes that save.
+fn next_save_undoes_at(app: &mut App, revision: u64) {
     let stub = app.cx.view.stub.as_mut().unwrap();
     stub.replies.insert(
-        "edit.history".to_owned(),
-        Ok(json!({"undo": {"label": "Undo Edit Saved Host"}, "revision": revision})),
+        "host.edit".to_owned(),
+        Ok(json!({"host_id": "h1", "undo_revision": revision})),
     );
 }
 
@@ -35,12 +36,12 @@ fn the_undo_chord_runs_cores_shared_undo_at_the_revision_it_saw() {
     let mut app = on(stub(), "h1");
     assert!(says(&app, SAVES), "by itself, and nothing to undo yet");
     assert!(!offers_undo(&app));
+    next_save_undoes_at(&mut app, 7);
     retype(&mut app, Field::Port, "2222");
     named(&mut app, NamedKey::Enter);
     assert_eq!(edits(&app)[0]["port"], json!(2222));
     assert!(offers_undo(&app));
     assert!(spoken_rows(&app).iter().any(|t| t.ends_with(UNDOES)));
-    top_is_a_host_edit(&mut app, 7);
     undo_chord(&mut app);
     assert_eq!(undos(&app), [json!({"expected_revision": 7})]);
     assert_eq!(
@@ -56,6 +57,7 @@ fn the_undo_chord_runs_cores_shared_undo_at_the_revision_it_saw() {
 #[test]
 fn undo_works_for_a_choice_made_in_settings_too() {
     let mut app = on(stub(), "h1");
+    next_save_undoes_at(&mut app, 2);
     super::super::set(
         &mut app,
         "h1",
@@ -63,22 +65,19 @@ fn undo_works_for_a_choice_made_in_settings_too() {
         json!({"identity_file": "/fixture/other"}),
     );
     assert!(offers_undo(&app));
-    top_is_a_host_edit(&mut app, 2);
     undo_chord(&mut app);
     assert_eq!(undos(&app).len(), 1);
 }
 
 #[test]
-fn undo_is_left_to_the_usual_undo_when_the_top_edit_is_not_this_hosts() {
+fn a_save_that_gave_no_revision_offers_no_undo() {
     let mut app = on(stub(), "h1");
     retype(&mut app, Field::Port, "2222");
     named(&mut app, NamedKey::Enter);
-    app.cx.view.stub.as_mut().unwrap().replies.insert(
-        "edit.history".to_owned(),
-        Ok(json!({"undo": {"label": "Undo Rename Tab"}, "revision": 9})),
-    );
+    assert_eq!(edits(&app).len(), 1);
+    assert!(!offers_undo(&app), "Core said it changed nothing");
     undo_chord(&mut app);
-    assert!(undos(&app).is_empty());
+    assert!(undos(&app).is_empty(), "left to the usual undo");
 }
 
 #[test]
@@ -97,11 +96,11 @@ fn a_wrong_port_keeps_the_old_one_and_says_why() {
 #[test]
 fn undo_is_for_the_host_it_was_made_on() {
     let mut app = on(stub(), "h1");
+    next_save_undoes_at(&mut app, 3);
     retype(&mut app, Field::Port, "2222");
     named(&mut app, NamedKey::Enter);
     select_host(&mut app, "h2");
     super::super::switch_tab(&mut app, super::super::SETTINGS);
-    top_is_a_host_edit(&mut app, 3);
     undo_chord(&mut app);
     assert!(undos(&app).is_empty(), "h2 has nothing to undo");
 }
@@ -109,15 +108,15 @@ fn undo_is_for_the_host_it_was_made_on() {
 #[test]
 fn undo_never_overwrites_a_change_another_window_made() {
     let mut app = on(stub(), "h1");
+    next_save_undoes_at(&mut app, 4);
     retype(&mut app, Field::Port, "2222");
     named(&mut app, NamedKey::Enter);
-    top_is_a_host_edit(&mut app, 4);
     // Core refuses by revision: another window saved something newer.
     app.cx.view.stub.as_mut().unwrap().replies.insert(
         "edit.undo".to_owned(),
         Err(seyal_protocol::ErrorBody::new(
-            "edit_conflict",
-            "The saved host changed since this edit.",
+            "conflict",
+            "The next undo has changed. Use the Edit menu to review it.",
         )),
     );
     undo_chord(&mut app);

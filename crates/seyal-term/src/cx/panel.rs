@@ -113,7 +113,7 @@ pub(in crate::app) struct State {
     /// Hosts changed in a way that open panes do not have yet.
     applies: BTreeSet<String>,
     /// The host whose settings this window saved last: its Cmd-Z asks Core's shared undo.
-    saved: Option<String>,
+    saved: Option<(String, u64)>,
 }
 
 // ---------------------------------------------------------------- what is shown
@@ -385,8 +385,8 @@ fn commit(app: &mut App, host: &str, field: Field) {
         Check::Send(mut params) => {
             params["host_id"] = json!(host);
             match view::panel_call(app, "host.edit", params) {
-                Ok(_) => {
-                    saved_edit(app, host);
+                Ok(reply) => {
+                    saved_edit(app, host, &reply);
                     app.cx.panel.drafts.drop(host, field);
                     changed(app, host, field);
                 }
@@ -465,44 +465,41 @@ fn changed(app: &mut App, host: &str, field: Field) {
 }
 
 /// This window saved a change to the host's settings.
-pub(super) fn saved_edit(app: &mut App, host: &str) {
-    app.cx.panel.saved = Some(host.to_owned());
+///
+/// Core's reply carries the revision that undoes exactly this save; without one (the save changed
+/// nothing) no undo is offered, and an older one is no longer this window's last save.
+pub(super) fn saved_edit(app: &mut App, host: &str, reply: &Value) {
+    app.cx.panel.saved = reply["undo_revision"]
+        .as_u64()
+        .map(|revision| (host.to_owned(), revision));
 }
 
-const UNDO_HOST: &str = "Undo Edit Saved Host";
-
-/// Cmd-Z: Core's shared undo, when the edit on top is this host's. Core refuses by revision when
-/// something newer changed, so another window's change is never overwritten. False when it is
-/// not ours to undo, so the usual undo runs.
+/// Cmd-Z: Core's shared undo of this window's last save of the host, at the revision that very
+/// save created. Core refuses when anything newer changed, here or in another window, so nothing
+/// else is ever undone or overwritten. False when this window has no such save for the host, so
+/// the usual undo runs.
 fn undo_last(app: &mut App, host: &str) -> bool {
-    if app.cx.panel.saved.as_deref() != Some(host) {
-        return false;
-    }
-    let top = view::panel_call(app, "edit.history", json!({})).ok();
-    let label = top.as_ref().and_then(|t| t["undo"]["label"].as_str());
-    let Some(revision) = top
-        .as_ref()
-        .filter(|_| label == Some(UNDO_HOST))
-        .map(|t| &t["revision"])
-    else {
-        app.cx.panel.saved = None;
+    let Some((_, revision)) = app.cx.panel.saved.take_if(|(h, _)| h == host) else {
         return false;
     };
     let asked = json!({"expected_revision": revision});
     match view::panel_call(app, "edit.undo", asked) {
         Ok(_) => {
             view::reload(app);
-            app.announce(format!("Undid {}.", UNDO_HOST.trim_start_matches("Undo ")));
+            app.announce("Undid the last change to this host.".to_owned());
         }
+        Err(e) if e.code == "conflict" || e.code == "edit_conflict" => app.announce(
+            "Something else changed since, so this was not undone; use the Edit menu to review."
+                .to_owned(),
+        ),
         Err(e) => app.announce(crate::app::panels::plain(&e.message, 200)),
     }
-    app.cx.panel.saved = None;
     true
 }
 
 /// Whether this window saved the host's last edit, which Cmd-Z can then undo.
 fn can_undo(app: &App, host: &str) -> bool {
-    app.cx.panel.saved.as_deref() == Some(host)
+    app.cx.panel.saved.as_ref().is_some_and(|(h, _)| h == host)
 }
 
 /// `host.edit` of one value chosen or switched, not typed.
@@ -510,8 +507,13 @@ fn set(app: &mut App, host: &str, field: Field, mut params: Value) {
     params["host_id"] = json!(host);
     app.cx.panel.drafts.drop(host, field);
     match view::panel_call(app, "host.edit", params) {
-        Ok(_) => {
-            saved_edit(app, host);
+        Ok(reply) => {
+            // Undoing a switch of agent forwarding could turn it on without its question.
+            if field == Field::ForwardAgent {
+                app.cx.panel.saved = None;
+            } else {
+                saved_edit(app, host, &reply);
+            }
             changed(app, host, field);
         }
         Err(e) => {

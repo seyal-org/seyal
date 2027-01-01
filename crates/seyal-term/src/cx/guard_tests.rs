@@ -858,3 +858,22 @@ fn the_palette_keeps_the_wheel_and_dropped_files_from_the_pane() {
         assert_eq!(rec.received(), SENTINEL, "{pill}");
     }
 }
+
+#[test]
+fn the_view_covers_every_pane_header_with_and_without_a_title_bar() {
+    for titlebar in [false, true] {
+        let (mut app, _) = app_with_real_tabs(2);
+        app.viewport_size = (1280, 760);
+        app.panels.tabs_titlebar = titlebar;
+        app.setup_layout();
+        let view = view_rect(&app, 1280.0, 760.0);
+        for pane in &app.views {
+            let card = app.geometry().view(pane).card;
+            assert!(
+                // As in 1.0.0 the view may start a few points inside the card; a header is ~40 high.
+                view[1] <= card[1] + 4.0 && view[1] + view[3] >= card[1] + card[3] - 4.0,
+                "title bar {titlebar}: {view:?} leaves {card:?} uncovered"
+            );
+        }
+    }
+}

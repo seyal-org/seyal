@@ -1103,3 +1103,37 @@ fn use_port_checks_the_port_that_was_drawn_again_when_pressed() {
         .count();
     assert_eq!(edits, 0, "the port drawn was taken, so nothing is saved");
 }
+
+/// After a refused "Use N", N is no longer offered: one new port is found, and drawing again
+/// does not look again.
+#[test]
+fn a_refused_use_port_is_replaced_by_a_new_suggestion_once() {
+    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
+    let port = held.local_addr().unwrap().port();
+    let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": port,
+        "target_host": "127.0.0.1", "target_port": 3000, "label": "Grafana", "state": "failed",
+        "last_error": format!("local port {port} is already in use by node (pid 4121)")}]);
+    let mut app = app_with(stub().with("forward.rule_list h1", rules));
+    let lines = page(&mut app, Page::Forwards);
+    let next = ports::next_free(port, &[port], ports::is_free).expect("a free port");
+    let _taken = std::net::TcpListener::bind(("127.0.0.1", next)).expect("the port is free");
+    press(&mut app, &lines, &format!("Use {next}: Grafana"));
+    let inside = forward_form::this_machine_inside();
+    let after = words(&page(&mut app, Page::Forwards));
+    assert!(
+        !after.contains(&format!("Port {next} is free on {inside}.")),
+        "{after:?}"
+    );
+    let newer = ports::next_free(next, &[port], ports::is_free).expect("a free port");
+    assert!(
+        after.contains(&format!("Port {newer} is free on {inside}.")),
+        "{after:?}"
+    );
+    // Drawing again reuses it: a listener taking it now changes nothing drawn.
+    let _later = std::net::TcpListener::bind(("127.0.0.1", newer)).expect("the port is free");
+    let again = words(&page(&mut app, Page::Forwards));
+    assert!(
+        again.contains(&format!("Port {newer} is free on {inside}.")),
+        "{again:?}"
+    );
+}
