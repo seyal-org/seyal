@@ -20,17 +20,114 @@ const FOLLOW_MARGIN: f32 = 14.0;
 const EMPTY_TITLE: &str = "No tabs in this workspace";
 const EMPTY_DETAIL: &str = "Open a terminal to start working here.";
 const EMPTY_BUTTON: &str = "New Tab";
+/// A tab that exists but has no running pane (its program ended and the pane is gone).
+const NO_PANE_TITLE: &str = "This tab has no running pane";
+const NO_PANE_DETAIL: &str = "Its program has ended. Start a new terminal in it, or close the tab.";
+const NO_PANE_BUTTON: &str = "New Terminal";
+/// A tab with no pane at all has nothing to start a terminal in: Core has no action that adds a
+/// pane to an empty tab, so the button opens a new tab and the words say so.
+const NO_PANE_EMPTY_DETAIL: &str = "Open a new tab, or close this one.";
+const NO_PANE_EMPTY_BUTTON: &str = "New Tab";
+const CLOSE_TAB_BUTTON: &str = "Close Tab";
 
 impl App {
     /// The terminal area while the active workspace has no tabs, where its empty state stands.
     pub(super) fn empty_workspace_rect(&self) -> Option<Rect> {
         (self.views.is_empty() && !self.workspace.is_empty()).then(|| self.geometry().workspace)
     }
-    /// The empty state's "New Tab" button: the same `tab.create` as the + control.
-    pub(super) fn empty_workspace_button(&self) -> Option<Rect> {
-        self.empty_workspace_rect()
-            .map(|rect| kit::empty_state_button(rect, EMPTY_DETAIL, EMPTY_BUTTON))
+    /// Whether the empty area is a tab with nothing running, and not a workspace without tabs.
+    pub(super) fn empty_is_tab_without_pane(&self) -> bool {
+        self.empty_workspace_rect().is_some()
+            && super::active_workspace_tabs(&self.last_layout)
+                .iter()
+                .any(|tab| tab["id"] == self.tab.as_str())
     }
+
+    /// The pane the layout still names in the shown tab, with the session it last had: the
+    /// place a new terminal can start. None when the tab's last pane was closed (no root).
+    fn empty_tab_pane(&self) -> Option<(String, String)> {
+        let pane = super::active_workspace_tabs(&self.last_layout)
+            .iter()
+            .find(|tab| tab["id"] == self.tab.as_str())
+            .and_then(|tab| first_pane(&tab["root"]))?;
+        let session = self.last_layout["model"]["panes"]
+            .as_array()?
+            .iter()
+            .find(|candidate| candidate["id"] == pane.as_str())?["session"]
+            .as_str()?
+            .to_owned();
+        Some((pane, session))
+    }
+
+    /// What the empty area says: (title, detail, first button).
+    pub(super) fn empty_words(&self) -> (&'static str, &'static str, &'static str) {
+        if self.empty_is_tab_without_pane() {
+            if self.empty_tab_pane().is_some() {
+                (NO_PANE_TITLE, NO_PANE_DETAIL, NO_PANE_BUTTON)
+            } else {
+                (NO_PANE_TITLE, NO_PANE_EMPTY_DETAIL, NO_PANE_EMPTY_BUTTON)
+            }
+        } else {
+            (EMPTY_TITLE, EMPTY_DETAIL, EMPTY_BUTTON)
+        }
+    }
+
+    /// The empty state's first button: "New Tab" without tabs, "New Terminal" in a tab with no pane.
+    pub(super) fn empty_workspace_button(&self) -> Option<Rect> {
+        let (_, detail, label) = self.empty_words();
+        self.empty_workspace_rect()
+            .map(|rect| kit::empty_state_button(rect, detail, label))
+    }
+
+    /// "Close Tab", under the first button, only where the tab exists.
+    pub(super) fn empty_close_tab_button(&self) -> Option<Rect> {
+        let first = self
+            .empty_workspace_button()
+            .filter(|_| self.empty_is_tab_without_pane())?;
+        let width = kit::button_width(CLOSE_TAB_BUTTON, None, false);
+        Some([
+            first[0] + (first[2] - width) * 0.5,
+            first[1] + first[3] + 8.0,
+            width,
+            kit::BUTTON_HEIGHT,
+        ])
+    }
+
+    /// A press at `point` on the empty state's buttons. True when one took it.
+    pub(super) fn press_empty_workspace(&mut self, point: Point) -> bool {
+        if let Some(button) = self.empty_close_tab_button()
+            && contains(button, point)
+        {
+            let tab = self.tab.clone();
+            self.open_confirm("tab.close", json!({ "tab": tab }));
+            return true;
+        }
+        let Some(button) = self
+            .empty_workspace_button()
+            .filter(|b| contains(*b, point))
+        else {
+            return false;
+        };
+        if self.empty_is_tab_without_pane() {
+            // Start a shell where the ended pane was when the layout still names it. Core skips
+            // the restore when that session still exists, so a running program is never ended.
+            match self.empty_tab_pane() {
+                Some((pane, session)) => {
+                    self.call(
+                        "pane.restore",
+                        json!({ "pane": pane, "expected_missing_session": session }),
+                    );
+                    self.refresh_layout();
+                }
+                None => self.new_tab(),
+            }
+        } else {
+            let _ = button;
+            self.new_tab();
+        }
+        true
+    }
+
     /// True while the tab strip slides after a workspace switch. The slide is built into the
     /// scene from the clock, so every frame it runs needs a scene rebuild.
     pub(super) fn ws_sliding(&self, now: Instant) -> bool {
@@ -421,6 +518,7 @@ impl App {
                 zoomed: self.zoomed(&view.pane),
                 title: title.clone(),
                 tab: active_tab_title.clone(),
+                place_menu: self.place_menu_on(&view.pane),
                 process_description: self.with_restore_words(&view.session, {
                     let process = metadata.and_then(|row| {
                         row.process_description(
@@ -632,7 +730,7 @@ impl App {
         if let Some((target, edge)) = &self.drop_preview
             && let Some(view) = self.views.iter().find(|view| &view.pane == target)
         {
-            let rect = pane_drop_indicator(geometry.view(view).card, edge);
+            let rect = move_drop::half_rect(geometry.view(view).card, edge);
             let [r, g, b, _] = colors.accent;
             chrome::shape(&mut chrome, rect, 8.0, [r, g, b, 57], colors.accent);
         }
@@ -797,6 +895,7 @@ impl App {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
             fade_with_width(&mut chrome, start, rect, panel_full[1]);
         }
+        self.draw_move_drop(&mut chrome, colors);
         if let Some(ring) = focus_ring {
             let surfaces = [
                 Some(chrome::toolbar_surface(self, geometry)),
@@ -812,15 +911,27 @@ impl App {
             );
         }
         if let Some(rect) = self.empty_workspace_rect() {
+            let (title, detail, button) = self.empty_words();
             kit::empty_state(
                 &mut chrome,
                 rect,
                 process_tile::TileKind::Process(None),
-                EMPTY_TITLE,
-                EMPTY_DETAIL,
-                Some((EMPTY_BUTTON, kit::ButtonKind::Secondary)),
+                title,
+                detail,
+                Some((button, kit::ButtonKind::Secondary)),
                 colors,
             );
+            if let Some(close) = self.empty_close_tab_button() {
+                kit::pill_button(
+                    &mut chrome,
+                    close,
+                    CLOSE_TAB_BUTTON,
+                    kit::ButtonKind::Plain,
+                    kit::ButtonState::default(),
+                    None,
+                    colors,
+                );
+            }
         }
         agent_ui::draw_cards(
             &mut chrome,
@@ -1110,3 +1221,15 @@ pub(super) fn pane_images(
 pub(super) use super::compose_motion::{
     animation_progress, fade_with_width, rect_transform, resize_terminal,
 };
+
+/// The first pane a tab's layout tree names.
+fn first_pane(node: &Value) -> Option<String> {
+    node["pane"].as_str().map(str::to_owned).or_else(|| {
+        ["a", "b"].iter().find_map(|side| {
+            node[side]
+                .is_object()
+                .then(|| first_pane(&node[side]))
+                .flatten()
+        })
+    })
+}

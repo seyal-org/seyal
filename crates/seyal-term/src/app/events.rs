@@ -335,6 +335,12 @@ impl ApplicationHandler<UserEvent> for App {
                     {
                         let pane = pane.to_owned();
                         self.activate_pane_control(&pane, control);
+                    } else if let Some(pane) = self
+                        .accessibility_ids
+                        .pane_place(request.target_node)
+                        .map(str::to_owned)
+                    {
+                        self.open_place_menu(&pane);
                     }
                 }
                 _ => {}

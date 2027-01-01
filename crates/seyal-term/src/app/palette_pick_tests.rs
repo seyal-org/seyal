@@ -297,14 +297,14 @@ fn settings_dispatch_policy_control_opens_its_choices() {
     app.run_palette_entry(at);
     app.settle_palette();
     assert!(app.pick.is_none() && app.form.is_none());
-    app.open_settings(Some("Set Dispatch Policy"));
+    app.open_settings(Some("Choose Whether Queued Tasks Start by Themselves"));
     let found = app
         .settings_sheet
         .as_ref()
         .unwrap()
         .found
         .iter()
-        .position(|row| row.title == "Set Dispatch Policy")
+        .position(|row| row.title == "Choose Whether Queued Tasks Start by Themselves")
         .unwrap();
     app.settings_activate(settings_sheet::Target::Found(found));
     let (controls, _) = app.settings_tree();

@@ -40,6 +40,7 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
             revision: None,
             digest: None,
             digest_envelope: None,
+            edit: None,
             submit_metadata: None,
             submit_match_digests: false,
             legacy_matched: Vec::new(),
@@ -470,6 +471,7 @@ fn competing_profile() -> HookProfile {
         opt_in_events: None,
         shared_server: None,
         correlation: None,
+        edit: None,
         prompt_submit_events: Vec::new(),
         legacy_omit_field: None,
         settings: vec![".competing".into(), "hooks.json".into()],
@@ -661,6 +663,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         opt_in_events: None,
         shared_server: None,
         correlation: None,
+        edit: None,
         prompt_submit_events: Vec::new(),
         legacy_omit_field: None,
         settings: vec![".largest".into(), "hooks.json".into()],
@@ -728,6 +731,7 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
             revision: None,
             digest: None,
             digest_envelope: None,
+            edit: None,
             submit_metadata: None,
             submit_match_digests: false,
             legacy_matched: Vec::new(),
@@ -919,6 +923,68 @@ fn a_boolean_settlement_marker_and_an_error_reason_survive_the_wire() {
         assert!(observed["background"].is_null(), "{observed}");
     }
     assert!(map_event(&profile, "Stop", &json!({"fullyIdle":"false"})).is_none());
+}
+
+#[test]
+fn a_declared_edit_sends_the_exact_path_and_none_of_the_edit_payload() {
+    let profile = prof(CLAUDE).unwrap();
+    let event = "PostToolUse";
+    let path = "/repo/with spaces/file.txt";
+    let payload = json!({
+        "tool_name":"Edit","session_id":"session-1",
+        "tool_input":{"file_path":path,"new_string":"private edit"},
+        "tool_response":"private content", "prompt":"private prompt"
+    });
+    let mut sent = None;
+    send_hook_report(
+        "p1",
+        CLAUDE,
+        event,
+        &payload,
+        &mut |report| {
+            if report["hook"]["needs"] == true {
+                Ok(needs_answer(&profile, event))
+            } else {
+                sent = Some(report);
+                Ok(json!({}))
+            }
+        },
+        &|| true,
+    )
+    .unwrap();
+    let sent = sent.unwrap();
+    assert_eq!(sent["hook"]["edit_path"], path, "{sent}");
+    // Only what the event's allow-list permits goes with the path, never content or typed text.
+    assert_eq!(
+        sent["hook"]["fields"],
+        json!({"session_id":"session-1","tool_name":"Edit"}),
+        "{sent}"
+    );
+    assert!(!sent.to_string().contains("private"));
+}
+
+#[test]
+fn a_service_that_declares_no_edit_gets_no_edit_path() {
+    let profile = prof(CLAUDE).unwrap();
+    let event = "PostToolUse";
+    let payload = json!({
+        "tool_name":"Edit","tool_input":{"file_path":"/repo/a.txt","new_string":"private edit"},
+        "tool_response":"private content","prompt":"private prompt"
+    });
+    let mut answer = needs_answer(&profile, event);
+    answer.as_object_mut().unwrap().remove("edit");
+    let mut sent = None;
+    send_hook_report("p1", CLAUDE, event, &payload, &mut |report| {
+        if report["hook"]["needs"] == true {
+            Ok(answer.clone())
+        } else {
+            sent = Some(report);
+            Ok(json!({}))
+        }
+    }, &|| true).unwrap();
+    let sent = sent.unwrap();
+    assert!(sent["hook"].get("edit_path").is_none(), "{sent}");
+    assert!(!sent.to_string().contains("private"), "{sent}");
 }
 
 #[test]

@@ -338,6 +338,8 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "host.copy_cancel",
             "host.disconnect",
             "host.edit",
+            "kube.pane_set",
+            "kube.label_context",
             "host.rename_group",
             "connections.show",
             "inbox.dismiss",

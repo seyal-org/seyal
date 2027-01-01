@@ -52,6 +52,9 @@ pub(crate) enum Command {
     /// Quick Connect: open it, or close it.
     ToggleConnections,
     ChooseLayout,
+    /// The picker for moving the focused pane: a new tab, beside a pane, another tab or a new
+    /// workspace.
+    MovePane,
     /// The Connections view: open it, or close it.
     OpenConnections,
     /// Full sidebar and compact rail, one after the other (the sidebar stays on screen).
@@ -166,6 +169,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, true, Key::Char('b')) => Some(ToggleInbox),
             (false, true, Key::Char('k')) => Some(ToggleConnections),
             (false, true, Key::Char('l')) => Some(ChooseLayout),
+            (false, false, Key::Char('i')) => Some(MovePane),
             (true, true, Key::Char('k')) => Some(OpenConnections),
             (false, false, Key::Char('\\')) => Some(CompactSidebar),
             (true, false, Key::Char('\\')) => Some(ToggleSidebar),
@@ -218,6 +222,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             Key::Char('j') => Some(JumpToAttention),
             Key::Char('b') => Some(ToggleInbox),
             Key::Char('k') => Some(ToggleConnections),
+            Key::Char('i') => Some(MovePane),
             Key::Char('\\') => Some(CompactSidebar),
             Key::Char('g') => Some(ToggleChanges),
             Key::Char('o') => Some(ToggleFiles),
@@ -252,7 +257,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
     }
     // Pending picker packages. Install each default when its typed picker is available:
     // Run a Workflow: Shift+Cmd+R (Ctrl+Alt+Shift+R; Ctrl+Shift+R still rotates a split).
-    // Move This Pane: Cmd+I (Ctrl+Shift+I) replaces the existing pane.move form.
+    // Move Pane: Cmd+I (Ctrl+Shift+I) opens the move picker (Command::MovePane).
     None
 }
 
@@ -313,6 +318,7 @@ fn command_action(
         NextPrompt => ("session.prompt_jump", Some(("direction", "next"))),
         ToggleBroadcast => ("tab.broadcast", None),
         ChooseLayout => ("layout.choose", None),
+        MovePane => ("pane.move", None),
         ToggleConnections => ("connections.show", Some(("view", "quick"))),
         OpenConnections => ("connections.show", Some(("view", "manage"))),
         _ => return None,
@@ -437,6 +443,7 @@ pub(crate) fn command_title(command: Command) -> String {
         JumpToAttention => "Go to What Needs You",
         ToggleInbox => "Notifications",
         ChooseLayout => "Choose Layout…",
+        MovePane => "Move Pane\u{2026}",
         ToggleConnections => "Quick Connect",
         OpenConnections => "Connections",
         CompactSidebar => "Sidebar Rail",
@@ -806,8 +813,8 @@ mod tests {
             Some(FocusPane("up"))
         );
         assert_eq!(other(CTRL_ALT, c('2')), Some(WorkspaceSlot(2)));
-        // Ctrl+Shift+I opens the existing move form; Alt distinguishes broadcasting.
-        assert_eq!(other(CTRL_SHIFT, c('i')), None);
+        // Ctrl+Shift+I opens the move picker; Alt distinguishes broadcasting.
+        assert_eq!(other(CTRL_SHIFT, c('i')), Some(MovePane));
         assert_eq!(
             other(
                 Mods {

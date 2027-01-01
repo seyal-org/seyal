@@ -500,6 +500,7 @@ const META: &[Meta] = &[
     m("notify.channel", "notifications", "Alert routing", "Where alerts appear", "For agents that finished or need you.").o(CHANNEL).c(Control::Select),
     m("notify.delay_ms", "notifications", "Alert routing", "Alert delay", "Wait before showing an alert. It is dropped if you saw the pane meanwhile.").u("ms").hidden(),
     m("notify.subagents", "notifications", "Alert routing", "Sub-agent alerts", "Whether sub-agents raise their own alerts.").o(&[("suppress", "Hide"), ("show", "Show")]),
+    m("notify.show_words", "notifications", "Alert routing", "Show the words in notifications", "Turn it off before you share your screen."),
     // notifications: Sounds
     m("notify.sound_done", "notifications", "Sounds", "Sound when an agent finishes", "Sound name. Empty is silent.").c(Control::Select).src("sounds"),
     m("notify.sound_request", "notifications", "Sounds", "Sound when an agent needs you", "Sound name. Empty is silent.").c(Control::Select).src("sounds"),

@@ -971,6 +971,7 @@ impl App {
             let activated = match action {
                 RunControl::Segment(index) => self.click_run_segment(index),
                 RunControl::Needs => self.open_run_attention(),
+                RunControl::Action(_) | RunControl::Button(_) => self.activate_run_control(action),
                 RunControl::View(_) | RunControl::Details if run.view == panels::RunView::Now => {
                     let summary = panels::run_now::now_summary(run, 0);
                     summary

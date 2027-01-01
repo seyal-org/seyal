@@ -4,10 +4,18 @@
 //! the selected channel, the macOS fallback for urgent in-app alerts when nobody can show
 //! them, `notify.delay_ms` (dropped if the alert was seen meanwhile) and the alert's sound.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
+
+#[path = "notify/dock.rs"]
+pub(crate) mod dock;
+#[path = "notify/plan.rs"]
+mod plan;
 
 use super::windows::Windows;
 
@@ -42,10 +50,116 @@ pub(crate) fn alert_note(alert: &Value) -> (String, String, String) {
 }
 
 /// Shows the system notification for `alert` now (a window with its own runtime has no service
-/// to do it).
-pub(crate) fn show_alert(alert: &Value) {
-    let (title, body, sound) = alert_note(alert);
-    show(&title, &body, &sound);
+/// to do it). `words` is `notify.show_words`; `workspace` is the agent's.
+pub(crate) fn show_alert(alert: &Value, workspace: &str, words: bool) {
+    let note = plan::news(alert, workspace, words);
+    show(&note.title, &note.body, &note.sound);
+}
+
+/// What the notifier sends and what it remembers: one notice per open question, many as one.
+struct Hub {
+    rt: Arc<Runtime>,
+    sink: Sink,
+    ledger: Mutex<plan::Ledger>,
+}
+
+impl Hub {
+    fn new(rt: &Arc<Runtime>, sink: &Sink) -> Arc<Self> {
+        Arc::new(Self {
+            rt: rt.clone(),
+            sink: sink.clone(),
+            ledger: Mutex::default(),
+        })
+    }
+
+    /// Forgets the questions that were answered, wherever they were answered.
+    fn purge(&self) {
+        let mut ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
+        if !ledger.alerts().is_empty() {
+            ledger.purge(&open_now(&self.rt));
+        }
+    }
+
+    /// An agent that leaves `blocked` (for working, say) is done with that wait: its next one is
+    /// a new question, even if no poll saw it unblocked.
+    fn saw_state(&self, event: &Value) {
+        if event["kind"] == "agent.state"
+            && event["data"]["state"] != "blocked"
+            && let Some(agent) = event["data"]["agent"].as_str()
+        {
+            self.ledger
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .forget_wait(agent);
+        }
+    }
+
+    /// Sends the notification for `alert` unless it was answered meanwhile or is already on
+    /// screen; with other questions open it is one notice that counts them.
+    fn announce(&self, alert: &Value) {
+        let open = open_now(&self.rt);
+        if !open.holds(alert) {
+            return;
+        }
+        let words = !self
+            .rt
+            .call("settings.get", json!({"key": "notify.show_words"}))
+            .is_ok_and(|v| v["value"] == false);
+        let workspace = workspace_of(&self.rt, alert);
+        let note = if alert["kind"] == "request" {
+            let mut ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
+            ledger.purge(&open);
+            ledger.admit(alert, &workspace, words)
+        } else {
+            Some(plan::news(alert, &workspace, words))
+        };
+        if let Some(note) = note {
+            (self.sink)(&note.title, &note.body, &note.sound);
+        }
+    }
+}
+
+/// The pending requests and blocked agents, as Core counts them.
+fn open_now(rt: &Arc<Runtime>) -> plan::Open {
+    let mut open = plan::Open::default();
+    for item in rt
+        .call("attention.list", json!({}))
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+    {
+        let (list, id) = match item["type"].as_str() {
+            Some("request") => (&mut open.requests, &item["id"]),
+            _ => (&mut open.blocked, &item["agent"]),
+        };
+        if let Some(id) = id.as_str() {
+            list.push(id.to_owned());
+        }
+    }
+    open
+}
+
+/// The name of the workspace the alert's agent is in, or nothing.
+fn workspace_of(rt: &Arc<Runtime>, alert: &Value) -> String {
+    let Some(agent) = alert["agent"].as_str() else {
+        return String::new();
+    };
+    let Some(id) = rt
+        .call("agent.get", json!({"agent": agent}))
+        .ok()
+        .and_then(|a| a["workspace"].as_str().map(str::to_owned))
+    else {
+        return String::new();
+    };
+    rt.call("workspace.list", json!({}))
+        .ok()
+        .and_then(|list| {
+            list.as_array()?
+                .iter()
+                .find(|w| w["id"] == id.as_str())
+                .and_then(|w| w["name"].as_str().map(str::to_owned))
+        })
+        .unwrap_or_default()
 }
 
 /// Starts the notifier thread: follows `alert.new` events of `rt` for as long as it runs.
@@ -53,6 +167,7 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
     // Take the cursor at installation, so an alert that arrives before the new thread starts
     // is still new to this service.
     let mut after = rt.last_seq();
+    let hub = Hub::new(&rt, &sink);
     if let Err(error) = std::thread::Builder::new()
         .name("notifier".into())
         .spawn(move || {
@@ -60,6 +175,7 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
                 // An agent's state is worked out when asked for (reported versus seen on its
                 // screen), and the change is announced then: asking is what keeps it moving.
                 let _ = rt.call("agent.list", json!({}));
+                hub.purge();
                 let batch = rt
                     .call(
                         "events.poll",
@@ -74,20 +190,21 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
                 let quiet = !events.is_empty() && toasts_off(&rt);
                 for e in events {
                     after = after.max(e["seq"].as_u64().unwrap_or(0));
+                    hub.saw_state(e);
                     if e["kind"] != "alert.new" || quiet {
                         continue;
                     }
                     let alert = &e["data"];
                     if alert["channel"] == "system" {
                         if !windows.watching(alert["target"]["session"].as_str()) {
-                            deliver_after_delay(&rt, &sink, alert, || true);
+                            deliver_after_delay(&hub, alert, || true);
                         }
                     } else if super::service::has_notification_fallback(alert)
                         && !windows.has_attached()
                         && let Some(seq) = e["seq"].as_u64()
                     {
                         let (runtime, windows) = (rt.clone(), windows.clone());
-                        deliver_after_delay(&rt, &sink, alert, move || {
+                        deliver_after_delay(&hub, alert, move || {
                             !toasts_off(&runtime) && windows.claim_desktop_alert(seq)
                         });
                     }
@@ -102,24 +219,23 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
 /// Sends the notification for `alert` once its delay has passed, unless the alert was seen in the
 /// meantime (Core marks an alert read when a window looks at its tab).
 fn deliver_after_delay(
-    rt: &Arc<Runtime>,
-    sink: &Sink,
+    hub: &Arc<Hub>,
     alert: &Value,
     claim: impl FnOnce() -> bool + Send + 'static,
 ) {
-    let (title, body, sound) = alert_note(alert);
     let delay = alert["delay_ms"].as_u64().unwrap_or(0).min(30_000);
     if delay == 0 {
         if claim() {
-            sink(&title, &body, &sound);
+            hub.announce(alert);
         }
         return;
     }
-    let (rt, sink) = (rt.clone(), sink.clone());
+    let (hub, alert) = (hub.clone(), alert.clone());
     let id = alert["id"].as_str().unwrap_or("").to_owned();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(delay));
-        let unread = rt
+        let unread = hub
+            .rt
             .call("alert.list", json!({"unread": true, "limit": 100}))
             .ok()
             .is_some_and(|v| {
@@ -130,7 +246,7 @@ fn deliver_after_delay(
                     .any(|a| a["id"] == id.as_str())
             });
         if unread && claim() {
-            sink(&title, &body, &sound);
+            hub.announce(&alert);
         }
     });
 }
@@ -338,8 +454,10 @@ mod tests {
             );
             call("agent.get", json!({"agent":"closed-window"}));
         };
+        // The approval is still open: a second question makes one notification that counts both.
         report("blocked", json!({"kind":"input"}));
-        assert_eq!(note().1, "closed-window needs you");
+        assert_eq!(note().0, "2 questions need you");
+        call("request.cancel", json!({"id": request_event.data["id"]}));
         report("failed", json!({"kind":"error"}));
         assert_eq!(note().1, "closed-window failed");
 
@@ -428,7 +546,7 @@ mod tests {
             .unwrap();
         let seq = alert.seq;
         let (decided, decision) = std::sync::mpsc::channel();
-        deliver_after_delay(&rt, &sink, &alert.data, move || {
+        deliver_after_delay(&Hub::new(&rt, &sink), &alert.data, move || {
             let send = windows.claim_desktop_alert(seq);
             decided.send(send).unwrap();
             send
@@ -440,6 +558,125 @@ mod tests {
         assert_eq!(result["desktop_attempted"], json!([]));
         assert!(!decision.recv_timeout(Duration::from_secs(5)).unwrap());
         assert!(rx.try_recv().is_err());
+    }
+
+    /// The `alert.new` payloads the runtime raised since `after`.
+    fn alerts_since(rt: &Arc<Runtime>, after: u64) -> Vec<Value> {
+        rt.events_after(after, Duration::ZERO)
+            .iter()
+            .filter(|event| event.kind == "alert.new")
+            .map(|event| event.data.clone())
+            .collect()
+    }
+
+    type Log = Arc<Mutex<Vec<(String, String)>>>;
+
+    fn sent() -> (Sink, Log) {
+        let seen: Log = Arc::default();
+        let log = seen.clone();
+        let sink: Sink = Arc::new(move |title, body, _| {
+            log.lock()
+                .unwrap()
+                .push((title.to_owned(), body.to_owned()));
+        });
+        (sink, seen)
+    }
+
+    #[test]
+    fn three_agents_asking_are_one_notification_and_an_answer_anywhere_removes_them() {
+        let rt = Runtime::new();
+        let (sink, seen) = sent();
+        let hub = Hub::new(&rt, &sink);
+        let ask = |agent: &str| {
+            let after = rt.last_seq();
+            let created = rt
+                .call(
+                    "request.create",
+                    json!({"kind":"approve","title":format!("{agent} wants to run it"),"agent":agent}),
+                )
+                .unwrap();
+            (
+                alerts_since(&rt, after),
+                created["id"].as_str().unwrap().to_owned(),
+            )
+        };
+        let (first, id1) = ask("a1");
+        hub.announce(&first[0]);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert_eq!(seen.lock().unwrap()[0].0, "Needs your decision");
+        // The same question never comes twice.
+        hub.announce(&first[0]);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        // Many become one, counting what is open.
+        let (second, _) = ask("a2");
+        hub.announce(&second[0]);
+        let (third, id3) = ask("a3");
+        hub.announce(&third[0]);
+        assert_eq!(seen.lock().unwrap().last().unwrap().0, "3 agents need you");
+        // An answer given anywhere (here the CLI's action) takes it out of the count.
+        rt.call("request.answer", json!({"id": id1, "approve": false}))
+            .unwrap();
+        hub.purge();
+        let (fourth, _) = ask("a4");
+        hub.announce(&fourth[0]);
+        assert_eq!(seen.lock().unwrap().last().unwrap().0, "3 agents need you");
+        // A question answered before its notification goes out is not announced at all.
+        let (fifth, id5) = ask("a5");
+        rt.call("request.answer", json!({"id": id5, "approve": false}))
+            .unwrap();
+        let before = seen.lock().unwrap().len();
+        hub.announce(&fifth[0]);
+        assert_eq!(seen.lock().unwrap().len(), before);
+        // After a restart the answered question may come again; the one still open does not.
+        let restarted = Hub::new(&rt, &sink);
+        restarted.announce(&third[0]);
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            before + 1,
+            "a new service starts from what is open"
+        );
+        drop(id3);
+    }
+
+    #[test]
+    fn with_the_words_off_the_notification_is_the_bare_title_and_the_workspace() {
+        let rt = Runtime::new();
+        rt.call(
+            "settings.set",
+            json!({"key":"notify.show_words","value":false}),
+        )
+        .unwrap();
+        let (sink, seen) = sent();
+        let hub = Hub::new(&rt, &sink);
+        let after = rt.last_seq();
+        rt.call(
+            "request.create",
+            json!({"kind":"approve","title":"drop table users -p hunter2","agent":"db"}),
+        )
+        .unwrap();
+        hub.announce(&alerts_since(&rt, after)[0]);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, plan::BARE_TITLE);
+        assert!(!format!("{seen:?}").contains("hunter2"));
+        assert!(!format!("{seen:?}").contains("drop table"));
+    }
+
+    #[test]
+    fn the_words_setting_is_on_by_default_and_typed() {
+        let rt = Runtime::new();
+        assert_eq!(
+            rt.call("settings.get", json!({"key":"notify.show_words"}))
+                .unwrap()["value"],
+            true
+        );
+        assert!(
+            rt.call(
+                "settings.set",
+                json!({"key":"notify.show_words","value":"maybe"})
+            )
+            .is_err()
+        );
     }
 
     #[test]

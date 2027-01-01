@@ -695,9 +695,9 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
                                 let label = if item["objective_source"] == "assignment" {
                                     "Assignment"
                                 } else if item["objective_historical"] == true {
-                                    "Historical objective"
+                                    "Earlier note"
                                 } else {
-                                    "Objective"
+                                    "What it is for"
                                 };
                                 format!("{label}: {text}")
                             }),

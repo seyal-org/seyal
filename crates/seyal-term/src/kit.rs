@@ -256,6 +256,8 @@ pub(super) const ROW_TWO_LINE: f32 = 46.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Leading<'a> {
     None,
+    /// Empty room of this width, for a picture the caller draws itself.
+    Gap(u16),
     /// A chrome icon drawn at 14 pt and scaled 0.9 about its centre, in the secondary text colour.
     Icon(Icon),
     /// A line glyph from the menu set (pen, folder, copy, trash, title bar), drawn at 14 pt and
@@ -385,6 +387,7 @@ pub(super) fn menu_row(
     let mid = y + h * 0.5;
     match spec.leading {
         Leading::None => {}
+        Leading::Gap(width) => left += f32::from(width),
         Leading::Icon(icon) => {
             chrome::icon(scene, [left + 7.0, mid], icon, ink.icon);
             left += 14.0 + 10.0;

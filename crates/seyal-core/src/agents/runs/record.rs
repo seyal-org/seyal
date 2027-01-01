@@ -97,6 +97,8 @@ pub(super) struct Record {
     pub adapter_health: Option<String>,
     pub home: Value,
     pub repos: Vec<String>,
+    #[serde(skip)]
+    pub evidence: super::edit_store::Evidence,
     /// Owner-authorized roots captured at launch with their original directory identities.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub launch_roots: Vec<super::git::AuthorizedRoot>,
@@ -119,6 +121,10 @@ pub(super) struct Record {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tasks_truncated: bool,
     pub pinned: bool,
+    /// The title of the task this run was given, kept only while run text is kept.
+    /// Kept beside run.json (title_store), never inside it.
+    #[serde(skip)]
+    pub title: Option<String>,
     pub revision: u64,
     pub dropped_events: u64,
     pub events: VecDeque<Event>,
@@ -176,6 +182,7 @@ impl Record {
             adapter_health: None,
             home: Value::Null,
             repos: Vec::new(),
+            evidence: super::edit_store::Evidence::default(),
             launch_roots: Vec::new(),
             worktrees: Vec::new(),
             pending_git: None,
@@ -187,6 +194,7 @@ impl Record {
             tasks: BTreeMap::new(),
             tasks_truncated: false,
             pinned: false,
+            title: None,
             revision: 0,
             dropped_events: 0,
             events: VecDeque::new(),
@@ -221,7 +229,7 @@ impl Record {
         self.revision = self.revision.saturating_add(1);
         if !matches!(
             kind,
-            "pin" | "renamed" | "worktree" | "scanned" | "task" | "approval"
+            "pin" | "renamed" | "worktree" | "scanned" | "task" | "approval" | "checkout_verified"
         ) {
             self.last_activity_ms = now;
         }
@@ -309,7 +317,7 @@ impl Record {
         let stalled = self.is_live()
             && self.state == State::Working
             && quiet >= quiet_secs.saturating_mul(1000);
-        json!({
+        let mut summary = json!({
             "run_id":self.run_id,"root_run_id":self.root_run_id,"parent_run_id":self.parent_run_id,
             "agent":self.agent,"kind":self.kind,"driver":self.driver,"starter":self.starter,
             "session":self.session,"pane":self.pane,"started_ms":self.started_ms,"ended_ms":self.ended_ms,
@@ -323,7 +331,28 @@ impl Record {
             "task_count":self.tasks.len(),"tasks_truncated":self.tasks_truncated,"repo_count":self.repos.len(),"worktree_count":self.worktrees.len(),
             "git_transaction_pending":self.pending_git.is_some(),
             "files_touched":self.worktrees.iter().filter_map(|l|l.anchor.as_ref()).map(|a|a.changes.files.len()).sum::<usize>(),
-        })
+        });
+        if let Some(title) = &self.title {
+            summary["title"] = json!(title);
+        }
+        // What this run's own task receipts prove: that a task was given to it, and that one failed.
+        let own = |data: &&Value| data["run_id"] == self.run_id.as_str();
+        summary["task_given"] = json!(self.tasks.values().any(|data| own(&data)));
+        // Failed is Core's own word for a task: the statuses its state table maps to it.
+        // Only the run's newest own receipt counts, by task number: a failure that a later task
+        // of the same run followed with success is not the run's outcome.
+        summary["task_failed"] = json!(
+            self.tasks
+                .iter()
+                .filter(|(_, data)| own(data))
+                .max_by_key(|(id, _)| super::capture::task_number(id).unwrap_or(0))
+                .is_some_and(|(_, data)| {
+                    data["status"]
+                        .as_str()
+                        .is_some_and(crate::agents::task::is_failed_status)
+                })
+        );
+        summary
     }
 
     pub(super) fn view(&self, quiet_secs: u64) -> Value {

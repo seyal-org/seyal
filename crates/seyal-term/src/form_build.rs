@@ -390,7 +390,7 @@ pub(super) mod catalogue {
                 Field::new(name, "Duration", Control::Pick(durations))
             }
             ("pane.objective.set", "objective") => {
-                let mut field = Field::new(name, "Objective", Control::Text);
+                let mut field = Field::new(name, "What it is for", Control::Text);
                 field.hint = Some("string".into());
                 field.help = Some("A private note kept with this pane.".into());
                 field
@@ -403,7 +403,7 @@ pub(super) mod catalogue {
             }
             ("dispatch.policy", "mode") => Field::new(
                 name,
-                "Dispatch policy",
+                "When queued tasks start",
                 Control::Choice(vec![
                     Choice::new("manual", "Start tasks myself"),
                     Choice::new("pull", "Let agents pull tasks"),
@@ -468,37 +468,20 @@ pub(super) mod catalogue {
         field
     }
 
-    /// Duration to tomorrow's local 09:00, using the platform timezone and the target day's DST.
-    #[cfg(unix)]
+    /// Tomorrow's local 09:00, using the platform timezone and the target day's offset (DST).
     fn tomorrow_morning() -> Option<std::time::SystemTime> {
-        use std::mem::MaybeUninit;
-        use std::time::{Duration, UNIX_EPOCH};
-        // SAFETY: time accepts null and localtime_r writes only to the supplied tm. A successful
-        // localtime_r initializes the tm before mktime normalizes its calendar fields.
-        unsafe {
-            let now = libc::time(std::ptr::null_mut());
-            let mut local = MaybeUninit::<libc::tm>::uninit();
-            if now == -1 || libc::localtime_r(&now, local.as_mut_ptr()).is_null() {
-                return None;
-            }
-            let mut tomorrow = local.assume_init();
-            tomorrow.tm_mday += 1;
-            tomorrow.tm_hour = 9;
-            tomorrow.tm_min = 0;
-            tomorrow.tm_sec = 0;
-            tomorrow.tm_isdst = -1;
-            let deadline = libc::mktime(&mut tomorrow);
-            let delta = deadline.checked_sub(now)?;
-            if !(1..=36 * 3600).contains(&delta) {
-                return None;
-            }
-            UNIX_EPOCH.checked_add(Duration::from_secs(deadline.try_into().ok()?))
+        use crate::app::panels::local_time::zone_offset;
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+        let at =
+            |offset: i64| ((now + offset).div_euclid(86_400) + 1) * 86_400 + 9 * 3_600 - offset;
+        // The offset can differ on tomorrow (a clock change): read it there and recompute.
+        let first = at(zone_offset(now as u64 * 1_000)?);
+        let deadline = at(zone_offset(u64::try_from(first).ok()? * 1_000)?);
+        if !(1..=36 * 3_600).contains(&(deadline - now)) {
+            return None;
         }
-    }
-
-    #[cfg(not(unix))]
-    fn tomorrow_morning() -> Option<std::time::SystemTime> {
-        None
+        UNIX_EPOCH.checked_add(Duration::from_secs(u64::try_from(deadline).ok()?))
     }
 
     /// Converts already fetched Core records into display labels and opaque action values.

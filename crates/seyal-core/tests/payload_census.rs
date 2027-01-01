@@ -700,10 +700,11 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
             "run.takeover",
         ],
     ),
-    // Admission waits for the exact adapter generation. Turn events and permissions
-    // run on the driver thread. Control-only zero-wait cancellation remains available.
+    // Admission waits for the exact adapter generation (the prompt path, moved out of
+    // managed.rs). Turn events and permissions run on the driver thread. Control-only
+    // zero-wait cancellation remains available.
     (
-        "agents/acp/managed.rs",
+        "agents/acp/managed_prompt.rs",
         &[
             "agent.start",
             "agent.task",

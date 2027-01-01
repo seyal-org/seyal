@@ -980,6 +980,12 @@ pub const DEFS: &[Def] = &[
         description: "Corner where in-app alerts appear",
     },
     Def {
+        key: "notify.show_words",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Show agent names and questions in system notifications (off: only the workspace)",
+    },
+    Def {
         key: "notify.sound_done",
         kind: Kind::Text,
         default: || json!("chime"),

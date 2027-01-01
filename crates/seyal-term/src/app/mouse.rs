@@ -218,11 +218,7 @@ impl App {
                 return true;
             }
         }
-        if self.overlay == Overlay::None
-            && let Some(button) = self.empty_workspace_button()
-            && contains(button, point)
-        {
-            self.new_tab();
+        if self.overlay == Overlay::None && self.press_empty_workspace(point) {
             self.sync();
             return true;
         }
@@ -267,8 +263,10 @@ impl App {
                     self.start_inline_rename(&target);
                     return true;
                 }
+                let from = (self.tab != *id).then(|| self.tab.clone());
                 self.activate_tab(id);
                 self.tab_drag = Some(TabDrag {
+                    from,
                     tab: id.clone(),
                     start: point,
                     moved: false,
@@ -436,7 +434,9 @@ impl App {
             return false;
         }
         let pane = view.pane.clone();
-        if self.chip_menu_click(&pane, (point[0], point[1])) {
+        if self.chip_menu_click(&pane, (point[0], point[1]))
+            || self.place_menu_click(&pane, (point[0], point[1]))
+        {
             return true;
         }
         let pop_out = self.pop_out_state(&pane).is_some();
@@ -484,12 +484,13 @@ impl App {
         }
         let geometry = self.geometry();
         self.drop_preview = if contains(chrome::window_drag_strip(self, geometry), point) {
-            match Toolbar::new(self, geometry.viewport[2]).hit(point) {
-                Some(Tool::Tab(tab)) => Some((tab.clone(), "tab".into())),
-                // The empty part of the title bar and the new-tab button.
-                None | Some(Tool::NewTab) => Some((String::new(), "newtab".into())),
-                _ => None,
-            }
+            self.pane_drop_over_tabs(point).or_else(|| {
+                match Toolbar::new(self, geometry.viewport[2]).hit(point) {
+                    // The empty part of the title bar and the new-tab button.
+                    None | Some(Tool::NewTab) => Some((String::new(), "newtab".into())),
+                    _ => None,
+                }
+            })
         } else {
             self.pane_at(point)
                 .filter(|(target, _, _)| target.pane != *source)
@@ -498,6 +499,7 @@ impl App {
                     let edge = drop_edge((point[0] - left) / width, (point[1] - top) / height);
                     (target.pane.clone(), edge.to_owned())
                 })
+                .or_else(|| self.pane_drop_over_tabs(point))
         };
         self.force_dirty = true;
     }
@@ -528,24 +530,15 @@ impl App {
         self.last_header_click = None;
         if let Some((target, edge)) = self.drop_preview.take() {
             if edge == "newtab" {
-                match self.rt.call("pane.break_out", json!({"pane":source})) {
-                    Ok(_) => {}
-                    Err(error) => self.failed("Couldn\u{2019}t move the pane", error.message),
-                }
-            } else if edge == "tab" {
-                if target != self.tab {
-                    let _ = self
-                        .rt
-                        .call("pane.move", json!({"pane":source,"tab":target}));
-                    let _ = self.rt.call("tab.activate", json!({"tab":target}));
+                self.drop_pane_in_new_tab(&source);
+            } else if edge == "tab" || edge == "gap" {
+                if edge == "gap" || target != self.tab {
+                    self.drop_pane_on_tabs(&source, &target, &edge);
                 }
             } else if edge == "center" {
                 let _ = self.rt.call("pane.swap", json!({"a":source,"b":target}));
             } else {
-                let _ = self.rt.call(
-                    "pane.retile",
-                    json!({"pane":source,"target":target,"edge":edge}),
-                );
+                self.drop_pane_beside(&source, &target, &edge);
             }
         }
         let _ = self.rt.call("pane.focus", json!({"pane":source}));
@@ -692,15 +685,6 @@ pub(super) fn should_focus_follows_pointer(
     dragging: bool,
 ) -> bool {
     enabled && overlay == Overlay::None && !selecting && !dragging
-}
-pub(super) fn pane_drop_indicator([x, y, w, h]: Rect, edge: &str) -> Rect {
-    match edge {
-        "left" => [x, y, w * 0.32, h],
-        "right" => [x + w * 0.68, y, w * 0.32, h],
-        "top" => [x, y, w, h * 0.32],
-        "bottom" => [x, y + h * 0.68, w, h * 0.32],
-        _ => [x, y, w, h],
-    }
 }
 pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
     if (0.25..=0.75).contains(&x) && (0.25..=0.75).contains(&y) {

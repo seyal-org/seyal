@@ -188,6 +188,7 @@ const ACP: &[(&str, N)] = &[
     ("takeover", Leaf),
     ("meta", Free),
     ("permissions", A(PERM)),
+    ("edit", T(&[("event", Leaf), ("path_field", Leaf)])),
 ];
 const TOP: &[(&str, N)] = &[
     ("id", Leaf),
@@ -255,6 +256,14 @@ const TOP: &[(&str, N)] = &[
                     ("matcher_events", Leaf),
                     ("legacy_omit_field", Leaf),
                     ("shared_server", T(&[("executable", Leaf), ("argv", Leaf)])),
+                    (
+                        "edit",
+                        T(&[
+                            ("event", Leaf),
+                            ("path_field", Leaf),
+                            ("when", T(&[("field", Leaf), ("values", Leaf)])),
+                        ]),
+                    ),
                     (
                         "correlation",
                         T(&[

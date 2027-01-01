@@ -12,10 +12,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::{
-    now_ms, req_str, sanitize,
-    team::Queued,
-};
+use super::{now_ms, req_str, sanitize, team::Queued};
 use crate::runtime::{CallResult, Runtime, err};
 
 /// The longest waiting message, as `agent.queue_reply` keeps it.
@@ -86,7 +83,9 @@ impl Runtime {
                         "mine": who.owns(q),
                     });
                     // The text is the sender's and the person's, never another agent's.
-                    if who.owns(q) && matches!(q.status, "queued" | "removed" | "dropped" | "sending") {
+                    if who.owns(q)
+                        && matches!(q.status, "queued" | "removed" | "dropped" | "sending")
+                    {
                         row["text"] = json!(q.text);
                     }
                     row
@@ -178,7 +177,11 @@ impl Runtime {
                 if team.waiting() >= super::workflow::QUEUE_CAP {
                     return Err(err("limit", "too many waiting messages"));
                 }
-                if let Some(q) = team.queue.iter_mut().find(|q| q.id == id && q.status == "removed") {
+                if let Some(q) = team
+                    .queue
+                    .iter_mut()
+                    .find(|q| q.id == id && q.status == "removed")
+                {
                     q.status = "queued";
                 }
                 Ok("queued")
@@ -227,6 +230,7 @@ impl Runtime {
             Some(&sid),
             false,
             Self::grant_token().as_deref(),
+            None,
             None,
         );
         let back = |status: &'static str, at: Option<u64>| {
