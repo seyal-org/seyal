@@ -101,6 +101,19 @@ fn lock(scene: &mut UiScene, [x, y]: [f32; 2], color: UiColor) {
     chrome::shape(scene, [x, y + 4.0, LOCK, 7.0], 1.5, color, [0; 4]);
 }
 
+/// A protected tab's smallest possible badge. It stays visible even after its name yields
+/// its space; unprotected labels have no lock and may disappear at this width.
+pub(super) fn draw_tab_lock(
+    scene: &mut UiScene,
+    [x, y]: [f32; 2],
+    tag: &EnvTag,
+    colors: ChromeColors,
+) {
+    if tag.protected {
+        lock(scene, [x, y - 5.5], tag.color.unwrap_or(colors.accent));
+    }
+}
+
 /// Draws the badge at the start of `rect`; returns the width used (0 when it does not fit).
 /// When short of room the "Protected" word goes first; the lock stays.
 pub(super) fn draw(scene: &mut UiScene, rect: UiRect, tag: &EnvTag, colors: ChromeColors) -> f32 {

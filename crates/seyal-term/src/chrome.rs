@@ -540,10 +540,7 @@ pub(super) fn controls_visible(app: &App, view: &PaneView, card: Rect) -> bool {
         && contains(card, app.pane_pointer(view, &pane, app.logical_pointer()))
 }
 
-/// The status pill: a tinted capsule with a dot and the word in the status colour (deepened on
-/// light finishes). Text plus dot, never colour alone. Returns the width used, 0 if it does not
-/// fit.
-/// The width of the chip [`status_pill`] draws for `status`.
+/// The width of a pane's state chip for `status`.
 pub(super) fn status_pill_width(status: Status) -> f32 {
     status_pill_width_for(&status.label())
 }
@@ -560,16 +557,7 @@ pub(super) fn status_pill_width_for(word: &str) -> f32 {
     (PILL_LEAD + drawn + PILL_TRAIL).min(132.0)
 }
 
-pub(super) fn status_pill(
-    scene: &mut UiScene,
-    rect: Rect,
-    status: Status,
-    colors: ChromeColors,
-) -> f32 {
-    status_pill_words(scene, rect, status, &status.label(), colors)
-}
-
-/// [`status_pill`] in `status`'s colour with other words, such as "Failed (exit 2)".
+/// A pane's state chip with words such as "Failed (exit 2)".
 pub(super) fn status_pill_words(
     scene: &mut UiScene,
     [x, y, w, h]: Rect,
@@ -587,12 +575,31 @@ pub(super) fn status_pill_words(
     let mut tint = base;
     tint[3] = if colors.dark { 40 } else { 36 };
     shape(scene, rect, 9.0, tint, NONE);
-    let (dx, dy) = (rect[0] + 10.0, rect[1] + 9.0);
-    if matches!(status, Status::Background(_)) {
-        // A hollow ring says "waiting" without colour.
-        shape(scene, [dx - 3.5, dy - 3.5, 7.0, 7.0], 3.5, NONE, base);
-    } else {
-        shape(scene, [dx - 3.0, dy - 3.0, 6.0, 6.0], 3.0, base, NONE);
+    if super::kit::has_state_mark(status) {
+        super::kit::state_mark(
+            scene,
+            [rect[0] + 7.5, rect[1] + 9.0],
+            status,
+            super::kit::MarkSize::List,
+            colors,
+        );
+    } else if !matches!(status, Status::Idle | Status::Stale) {
+        // A plain process keeps its chip dot; counted background work keeps its hollow ring.
+        shape(
+            scene,
+            [rect[0] + 9.5, rect[1] + 6.0, 6.0, 6.0],
+            3.0,
+            if matches!(status, Status::Background(_)) {
+                NONE
+            } else {
+                base
+            },
+            if matches!(status, Status::Background(_)) {
+                base
+            } else {
+                NONE
+            },
+        );
     }
     let text = colors.status_ink(status);
     label(
@@ -808,7 +815,7 @@ pub(super) fn header(
         size: HEADER_TITLE_SIZE,
         weight: focused,
         medium: !focused,
-        ellipsize_middle: true,
+        ellipsize_middle: false,
         ..UiText::default()
     });
     let mut cursor = title_x + alloc.title + HEADER_GAP;
@@ -1021,15 +1028,28 @@ pub(super) fn allocate_header(avail: f32, want: HeaderWant) -> HeaderAlloc {
     }
 }
 
-/// The status as a coloured dot centred on `at`, for a header too narrow for the chip's word.
-/// A waiting background task stays a hollow ring, so the shape still says something.
+/// The same mark as a full chip, for a header too narrow for its word.
 fn status_dot(scene: &mut UiScene, [x, y]: Point, status: Status, colors: ChromeColors) {
-    let base = colors.status_color(status);
-    let rect = [x, y - STATUS_DOT * 0.5, STATUS_DOT, STATUS_DOT];
-    if matches!(status, Status::Background(_)) {
-        shape(scene, rect, STATUS_DOT * 0.5, NONE, base);
-    } else {
-        shape(scene, rect, STATUS_DOT * 0.5, base, NONE);
+    if super::kit::has_state_mark(status) {
+        super::kit::state_mark(
+            scene,
+            [x + STATUS_DOT * 0.5, y],
+            status,
+            super::kit::MarkSize::Pane,
+            colors,
+        );
+    } else if matches!(
+        status,
+        Status::Running | Status::Exited | Status::Succeeded | Status::Background(_)
+    ) {
+        // Ordinary processes and the counted background chip keep their original dot/ring.
+        let base = colors.status_color(status);
+        let rect = [x, y - STATUS_DOT * 0.5, STATUS_DOT, STATUS_DOT];
+        if matches!(status, Status::Background(_)) {
+            shape(scene, rect, STATUS_DOT * 0.5, NONE, base);
+        } else {
+            shape(scene, rect, STATUS_DOT * 0.5, base, NONE);
+        }
     }
 }
 

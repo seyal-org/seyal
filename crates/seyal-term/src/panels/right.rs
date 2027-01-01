@@ -1239,13 +1239,30 @@ pub(in crate::app) fn chip(
         radii: [9.0; 4],
         ..UiShape::default()
     });
-    scene.shape(UiShape {
-        rect: [rect[0] + 7.0, mid_y - 3.0, 6.0, 6.0],
-        fill: ink,
-        border_width: Some(0.0),
-        radii: [3.0; 4],
-        ..UiShape::default()
-    });
+    if tone == ChipTone::Run {
+        // A plain process retains its original activity dot.
+        scene.shape(UiShape {
+            rect: [rect[0] + 7.0, mid_y - 3.0, 6.0, 6.0],
+            fill: ink,
+            border_width: Some(0.0),
+            radii: [3.0; 4],
+            ..UiShape::default()
+        });
+    } else {
+        let status = match tone {
+            ChipTone::Need => Status::AwaitingInput,
+            ChipTone::Work => Status::Working,
+            ChipTone::Bad => Status::Failed,
+            ChipTone::Run => unreachable!(),
+        };
+        kit::state_mark(
+            scene,
+            [rect[0] + 8.5, mid_y],
+            status,
+            kit::MarkSize::List,
+            colors,
+        );
+    }
     text(
         scene,
         [rect[0] + 18.0, rect[1], width - 18.0, 18.0],
