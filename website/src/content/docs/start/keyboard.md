@@ -35,6 +35,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Open or close [Quick Connect](/terminal/connecting-machines/#see-your-connections) | Cmd+Shift+K |
 | Open or close the [Connections view](/terminal/connecting-machines/#the-connections-view) | Cmd+Option+Shift+K |
 | Open or close the right panel’s Activity view | Cmd+Option+0 |
+| **Not in release 1.0.0.** Step between the views of a run in Activity (Summary, Timeline, Changes, Reply, Tasks) | Left and Right. In Reply and Changes, which use those keys themselves, Option+Left and Option+Right (Alt on Linux). |
 | [Reopen the last closed pane or tab](/terminal/session-state/) | Cmd+Shift+T. Cmd+P is also available in 1.0.0. |
 | [Quit Seyal](/terminal/session-state/). With the default `quit.behavior = "ask"`, idle shells keep running and Seyal asks what to do when work is active. | Cmd+Q |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |

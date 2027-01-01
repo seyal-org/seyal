@@ -163,6 +163,9 @@ pub(in crate::app) fn accessible_panels(
                                 }
                             ),
                             run_now::NowRowKind::Detail => row.value.clone(),
+                            run_now::NowRowKind::Action(_) => {
+                                format!("{}: {}. Press Enter.", row.label, row.value)
+                            }
                             run_now::NowRowKind::Fact => format!(
                                 "{}: {}.{}",
                                 row.label,
@@ -191,9 +194,30 @@ pub(in crate::app) fn accessible_panels(
                         });
                         (id, text, i == state.selected)
                     }));
+                    let story = summary
+                        .story
+                        .iter()
+                        .map(|block| format!("{}: {}", block.heading, block.text))
+                        .chain(summary.story_note.clone())
+                        .collect::<Vec<_>>();
+                    if !story.is_empty() {
+                        rows.insert(0, (A11Y_RIGHT + 14, story.join(" "), false));
+                    }
                     rows.push((
                         A11Y_RIGHT + 15,
-                        format!("Run keys: {}", summary.footer),
+                        format!(
+                            "Buttons: {}. Down Arrow reaches them, Enter presses one.",
+                            summary
+                                .buttons
+                                .iter()
+                                .map(|button| if button.enabled {
+                                    button.label.clone()
+                                } else {
+                                    format!("{} (not possible now)", button.label)
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
                         false,
                     ));
                     (
@@ -220,7 +244,7 @@ pub(in crate::app) fn accessible_panels(
                         .map(|(i, event)| {
                             (
                                 A11Y_RIGHT + 1 + i as u64,
-                                event.clone(),
+                                event.spoken(),
                                 i == state.selected,
                             )
                         })

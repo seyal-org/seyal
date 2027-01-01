@@ -340,7 +340,25 @@ seyal --ctl run.scan '{"run_id":"<run-id>"}'
 seyal --ctl run.changes '{"run_id":"<run-id>","worktree":0}'
 ```
 
-In **Activity**, open a live or retained run. Check the agent name and short run ID above the rows. You can inspect a run while a different pane has focus. The panel also works for ACP and for runs without a Git snapshot.
+In **Activity**, open a live or retained run. You can inspect a run while a different pane has focus. The panel also works for ACP and for runs without a Git snapshot.
+
+**Not in release 1.0.0.** Activity no longer repeats the agents at work. Agents that are working appear in the sidebar's **Agents** list; click one to see its story here. If the sidebar is hidden or its Agents list is folded away, those runs appear here under **Agents at work**. Activity lists:
+
+- **Running without an agent**: jobs and processes that no agent owns, with where they run and for how long, for example `shop, 41 min`. Click one to go to its pane.
+- **Finished today**, **Yesterday** and **Earlier**: finished runs, each group with a count. A row reads the agent's name, then its kind, how many files its Git evidence lists, and the time it finished (for example `Claude, 11 files, 9:40`). Yesterday's rows leave out the time. A part that Core did not record, such as the kind or the file count from an older service, is left out. Nothing is guessed.
+
+A run that failed shows **Failed**, a run that ended without a recorded outcome shows **Ended** or **Ended at restart**, and a finished run that is still open in a pane shows **Done** in the done colour. A run that succeeded carries no word of its own: its group says it finished.
+
+Every view of a run starts with the same header: the agent, its state on the right, then sentences such as `Codex. Given by lead at 10:02. Took 4 min.` Times are your local time. Run and root IDs are not in the header. They are under **Details** in the Summary.
+
+The **Summary** tells the story in words:
+
+- **What it was asked** and **What it answered** appear only when Core kept the words. Saving run text is off by default. Without saved words, the Summary says so and shows no empty heading. An answer is always the answer to the same request, never one borrowed from another turn. While older events are not loaded yet, it names the **first** request instead of guessing the newest.
+- **Changed** shows how many files the run's Git evidence lists and opens **Changes**. Other rows open the tasks, the last reply and the usage the run reported.
+- **Details** (`Ids and times for a bug report`) opens the run and root IDs, the state and driver, and everything the Summary showed before. It also holds **Export**, **Pin** or **Unpin**, and **Prune**.
+- **Review** opens the run's Git changes. **Ask for a Change…** opens a one-line form that sends your request to the same agent through `agent.prompt`. It is available while the agent is running. For a finished run the button is dimmed, and pressing it says why.
+
+Mouse and arrow keys reach every part. Click a view, or press **←** and **→** to step between the views. **Reply** and **Changes** use **←** and **→** themselves (turns and worktrees), so press **Option+←** or **Option+→** there (**Alt** on Linux). In the Summary, **↓** goes through the rows and then to the buttons, and **Enter** opens or presses the one you chose. **Esc** goes back to Activity. The letter keys below keep working and are not needed.
 
 | While the run panel has keyboard focus | What happens |
 | --- | --- |
@@ -350,13 +368,15 @@ In **Activity**, open a live or retained run. Check the agent name and short run
 | **K** | Show task receipts and pending approvals. Select a row with ↑ or ↓. **Enter** expands or collapses a task receipt. Opening an approval leaves the decision pending. |
 | **C** | Show recorded Git changes. Use ← and → to switch between recorded worktrees. |
 | **R** | Refresh Git evidence. A live run scans first. An ended run uses its saved snapshot. |
-| **Space** | Pin or unpin this run. |
-| **E** | Copy a complete Markdown export of this run to the clipboard. If the panel reaches its page limit, use `run.export` to retrieve the pages. |
-| **Delete** | Preview removal of this run’s retained evidence. Review the run ID before confirming. |
+| **Space** | Pin or unpin this run. **Not in release 1.0.0**: **Pin** is also a row under **Details**. |
+| **E** | Copy a complete Markdown export of this run to the clipboard. If the panel reaches its page limit, use `run.export` to retrieve the pages. **Not in release 1.0.0**: **Export** is also a row under **Details**. |
+| **Delete** | Preview removal of this run’s retained evidence. Review the run ID before confirming. **Not in release 1.0.0**: **Prune** is also a row under **Details**. |
 
 An expanded receipt shows the task ID, delivery status, reply source and verification outcome. It also shows the submission number and worker run ID when available and relevant. `verified unknown` means the receipt has no recorded pass or failure. When a new receipt arrives, the selection follows the same task ID. Arrow keys move the highlight. Press **Enter** to open the highlighted receipt or collapse it if it’s already open. If the selected task leaves the list, choose another row before pressing **Enter**.
 
 The timeline marks gaps in retained history. It can show only excerpts kept under the configured privacy policy. It never opens a transcript to fill in missing text.
+
+**Not in release 1.0.0.** The timeline is a list of sentences with the time each happened, such as `10:02 lead gave this task to api`, `Touched checkout.ts` or `Was asked: “…”`. It shows no sequence numbers and no source words. The words of a request or an answer appear only when Core kept them; otherwise the line says `Was given a request` and that its words were not saved. An agent that sends no reports shows only its start, its finish and the files it touched, and the timeline says so. A second, muted part of a line, such as `Seen by Seyal` or `Reported by the agent`, tells who stated the event. An event type this version does not know is named as it is.
 
 In **Reply**, use ← and → to move between adjacent retained ACP turns. A prompt excerpt belongs to the displayed turn. Missing or cancelled replies are marked unavailable. Treat all reply text as untrusted input.
 

@@ -19,7 +19,7 @@ fn run_detail_scroll_uses_activity_geometry_and_keeps_wheel_and_end_offsets() {
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
         run_id: "run-scroll".into(),
         view: crate::app::panels::RunView::Timeline,
-        timeline: (0..40).map(|seq| format!("event {seq}")).collect(),
+        timeline: (0..40).map(|seq| format!("event {seq}").into()).collect(),
         ..Default::default()
     });
     let rect = app.geometry().right_panel.unwrap();
@@ -644,6 +644,7 @@ fn run_updates_refresh_an_open_activity_detail_and_respect_visibility_and_run_id
         root_run_id: Some("run-opened".into()),
         parent_run_id: None,
         depth: 0,
+        ..Default::default()
     });
     app.panels.run_io_tickets.extend([1, 2, 3, 4]);
     app.open_run_changes("run-opened");
@@ -706,6 +707,7 @@ fn opening_a_live_activity_run_receives_its_run_updated_refresh() {
         root_run_id: Some("run-open-flow".into()),
         parent_run_id: None,
         depth: 0,
+        ..Default::default()
     });
     app.panels.run_io_tickets.extend([1, 2, 3, 4]);
     app.open_run_changes("run-open-flow");
@@ -1129,6 +1131,7 @@ fn activity_run_pages_keep_selection_and_resolve_lineage_across_pages() {
                 None
             },
             depth: 0,
+            ..Default::default()
         })
         .collect();
     let cursor = json!({"started_ms":1,"run_id":"run-19"});

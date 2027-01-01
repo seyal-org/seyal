@@ -501,8 +501,8 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
     );
     assert!(timeline.timeline_gap, "dropped older page is called out");
     assert!(
-        timeline.timeline[0].starts_with('#'),
-        "timeline rows carry their Core sequence"
+        !timeline.timeline[0].text.starts_with('#') && timeline.timeline[0].at_ms.is_some(),
+        "timeline rows are sentences with a time, not Core sequence numbers"
     );
     assert!(
         panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids,)[0]
