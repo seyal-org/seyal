@@ -97,6 +97,15 @@ pub(crate) fn snapshot_for_sessions(
     }
 
     let report_dir = rt.st.dir.as_deref().map(|dir| dir.join(super::REPORT_DIR));
+    // An agent hidden from the layout keeps a held id in `pane`, so "has a pane" is asked of
+    // the layout itself (read before the agents lock).
+    let in_layout: std::collections::HashSet<String> = rt
+        .model
+        .locked()
+        .panes
+        .iter()
+        .map(|pane| pane.session.clone())
+        .collect();
     let candidates = {
         let agents = rt.agents.locked();
         let inner = rt.ext.inner.locked();
@@ -134,7 +143,7 @@ pub(crate) fn snapshot_for_sessions(
             let launch_name = report_channel_name(per, directory)
                 .ok_or_else(|| err("handoff_failed", "agent report channel cannot be re-created safely"))?;
             let renamed = per.was_manually_renamed();
-            if launch_name != agent.name && (!renamed || agent.pane.is_none()) {
+            if launch_name != agent.name && (!renamed || !in_layout.contains(&agent.session)) {
                 return Err(err("handoff_failed", "agent report channel cannot be re-created safely"));
             }
             let rename_from = renamed.then(|| launch_name.to_owned());

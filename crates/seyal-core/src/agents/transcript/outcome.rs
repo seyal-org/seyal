@@ -499,11 +499,7 @@ impl Runtime {
                 return;
             }
             let model = self.model.locked();
-            if !model
-                .panes
-                .iter()
-                .any(|pane| pane.id == receipt.pane && pane.session == receipt.session)
-            {
+            if !model.pane_seats(&receipt.pane, &receipt.session) {
                 return;
             }
             let Some(report) = agent.report.as_mut().filter(|r| r.state == State::Working) else {

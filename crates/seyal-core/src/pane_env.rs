@@ -137,11 +137,7 @@ impl Runtime {
             return None;
         }
         let model = self.model.locked();
-        if !model
-            .panes
-            .iter()
-            .any(|p| p.id == pane && p.session == session)
-        {
+        if !model.pane_seats(pane, session) {
             return None;
         }
         let name = add_pane_agent(self, agents, pane, session);
@@ -609,14 +605,33 @@ impl Runtime {
         }
         let mut a: Rep = params(p)?;
         let report_session = || {
-            let session = self
-                .model
-                .locked()
-                .panes
-                .iter()
-                .find(|x| x.id == a.pane)
-                .map(|x| x.session.clone())
-                .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+            let (shown, held) = {
+                let model = self.model.locked();
+                (
+                    model
+                        .panes
+                        .iter()
+                        .find(|x| x.id == a.pane)
+                        .map(|x| x.session.clone()),
+                    model.held_session(&a.pane).map(str::to_owned),
+                )
+            };
+            let unknown = || err("not_found", format!("no pane {}", a.pane));
+            let session = match (shown, held) {
+                (Some(session), _) => session,
+                // A pane that is not in the layout (a hidden agent): only the token of its own
+                // session may speak for it, and only for an agent that exists. Anyone else is
+                // told what they are told of an id nobody holds.
+                (None, Some(session)) => {
+                    if self.caller_pane_token_session().as_deref() != Some(session.as_str())
+                        || !self.agents.locked().values().any(|x| x.session == session)
+                    {
+                        return Err(unknown());
+                    }
+                    session
+                }
+                (None, None) => return Err(unknown()),
+            };
             if let Some(caller) = crate::access::ambient()
                 && let Some(sessions) = caller.sessions
                 && !sessions.contains(&session)
@@ -651,20 +666,20 @@ impl Runtime {
             }
             let (profile, marker, hook_kinds, transcript_anchor) = self
                 .x_inner(|i| {
-                    i.manifest
-                        .active
-                        .kind(&h.kind)
-                        .and_then(|kind| {
-                            let anchor = kind.transcript.as_ref().and_then(|t| t.outcome.as_ref())
-                                .filter(|outcome| outcome.event == h.event)
-                                .map(|outcome| outcome.anchor_field.clone());
-                            Some((
-                                kind.hooks.clone()?,
-                                i.manifest.active_marker.clone(),
-                                i.manifest.active.manifest.hook_profile_kinds(),
-                                anchor,
-                            ))
-                        })
+                    i.manifest.active.kind(&h.kind).and_then(|kind| {
+                        let anchor = kind
+                            .transcript
+                            .as_ref()
+                            .and_then(|t| t.outcome.as_ref())
+                            .filter(|outcome| outcome.event == h.event)
+                            .map(|outcome| outcome.anchor_field.clone());
+                        Some((
+                            kind.hooks.clone()?,
+                            i.manifest.active_marker.clone(),
+                            i.manifest.active.manifest.hook_profile_kinds(),
+                            anchor,
+                        ))
+                    })
                 })
                 .ok_or_else(|| {
                     if h.revision.is_some() {
@@ -701,8 +716,12 @@ impl Runtime {
                     transcript_anchor.as_deref(),
                 ));
             }
-            let (fields, submit_digest, submit) =
-                crate::hooks::intake_fields(&profile, &h.event, &h.fields, transcript_anchor.as_deref());
+            let (fields, submit_digest, submit) = crate::hooks::intake_fields(
+                &profile,
+                &h.event,
+                &h.fields,
+                transcript_anchor.as_deref(),
+            );
             h.fields = fields;
             a.message = None;
             supplied_wait = None;
@@ -795,8 +814,8 @@ impl Runtime {
                 }
                 self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &receipt_fields);
             }
-            if let Some(queued) = self
-                .queue_transcript_outcome(&a.pane, &h.kind, &h.event, fields, &profile)
+            if let Some(queued) =
+                self.queue_transcript_outcome(&a.pane, &h.kind, &h.event, fields, &profile)
             {
                 return queued;
             }

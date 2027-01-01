@@ -202,6 +202,8 @@ appearance presets are generated from the current window.
 | New Agent Task… | Make easy | Default | — | `agent.start` |
 | Stop Agent | Keep | Default | — | `agent.close` |
 | Go to Agent | Agent-only | Hidden | — | `agent.focus` |
+| Show Next Agent | Keep | Search | — | `agent.show` |
+| Show Previous Agent | Keep | Search | — | `agent.show#Show Previous Agent` |
 | Hand Off Work… | Make easy | Search | — | `agent.handover` |
 | Preview Hand-off | Agent-only | Hidden | — | `agent.handover.preview` |
 | Interrupt Agent | Keep | Default | — | `agent.interrupt` |

@@ -299,6 +299,17 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .iter()
         .filter_map(|row| row["session"].as_str().map(str::to_owned))
         .collect::<Vec<_>>();
+    let held_panes: Vec<Value> = {
+        let model = rt.model.locked();
+        offered_ids
+            .iter()
+            .filter_map(|id| {
+                model
+                    .reserved_pane(id)
+                    .map(|pane| json!({"session": id, "pane": pane}))
+            })
+            .collect()
+    };
     let pane_bindings = token_bindings(rt, &offered_ids);
     let pane_grants = rt
         .tokens()
@@ -318,7 +329,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     let mut envelope = json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
         "protocol": crate::proto::VERSION, "pid": std::process::id(),
         "channel": seyal_client::channel::DIR}, "sessions": sessions,
-        "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history,
+        "pane_grants": pane_grants, "held_panes": held_panes, "agent_adoption": agent_adoption, "history": history,
         "socket_rollback": rollback.name()});
     if !grant_work.is_empty() {
         envelope["grant_work"] =
@@ -759,6 +770,19 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
             .ok_or_else(|| fail(&mut conn, "pane grant receipt is missing".into()))?,
     )
     .map_err(|_| fail(&mut conn, "pane grant receipt is invalid".into()))?;
+    // The ids held for hidden agents travel with them (an older predecessor sends none, and
+    // the receipts of their tokens then refuse the handoff as before).
+    if let Some(held) = msg["held_panes"].as_array() {
+        let mut model = rt.model.locked();
+        for row in held.iter().take(adopted.len()) {
+            if let (Some(session), Some(pane)) = (row["session"].as_str(), row["pane"].as_str())
+                && adopted.iter().any(|a| a == session)
+                && pane.len() <= 24
+            {
+                model.adopt_held(session, pane);
+            }
+        }
+    }
     let bindings = token_bindings(rt, &adopted);
     rt.tokens()
         .validate_pane_handoff(&pane_grants, &bindings)
@@ -801,7 +825,9 @@ fn token_bindings(rt: &Runtime, sessions: &[String]) -> Vec<(String, Option<Stri
                 .panes
                 .iter()
                 .find(|pane| pane.session == session.as_str())
-                .map(|pane| pane.id.clone());
+                .map(|pane| pane.id.clone())
+                // A hidden agent keeps the id held for it; its token names that id.
+                .or_else(|| model.reserved_pane(session).map(str::to_owned));
             (session.clone(), pane)
         })
         .collect()

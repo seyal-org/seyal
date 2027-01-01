@@ -329,6 +329,12 @@ impl ApplicationHandler<UserEvent> for App {
                     {
                         self.activate_tab(&id);
                         self.sync();
+                    } else if let Some((pane, forward)) = self
+                        .accessibility_ids
+                        .pager_control(request.target_node)
+                        .map(|(pane, forward)| (pane.to_owned(), forward))
+                    {
+                        self.step_agent_in(&pane, forward);
                     } else if let Some((pane, control)) =
                         self.accessibility_ids.pane_control(request.target_node)
                     {

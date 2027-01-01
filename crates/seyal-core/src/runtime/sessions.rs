@@ -216,6 +216,26 @@ impl Runtime {
         self.new_session_with(argv, cols, rows, cwd, &[])
     }
 
+    /// A session for an agent that is not shown in a pane (yet). It still has a pane identity:
+    /// an id held for it (the one it gets when it is shown) and a token bound to this session,
+    /// so its hooks report as those of a visible agent do.
+    pub(crate) fn new_session_held(
+        &self,
+        argv: &[String],
+        cwd: Option<&Path>,
+    ) -> Result<String, ErrorBody> {
+        self.new_session_in_pane(
+            argv,
+            None,
+            None,
+            cwd,
+            &[],
+            PaneRef::New,
+            None,
+            |_, _| Ok(()),
+        )
+    }
+
     /// Like `new_session_in`, with extra environment variables for the child.
     pub(crate) fn new_session_with(
         &self,

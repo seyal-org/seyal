@@ -23,6 +23,7 @@ pub(super) fn add_panes(
         title,
         tab,
         process_description,
+        pager,
     } in panes
     {
         let base = ids.pane_base(name);
@@ -76,6 +77,22 @@ pub(super) fn add_panes(
             button.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
             pane_children.push(id);
             controls.push((id, button));
+        }
+        if let Some(arrows) = pager {
+            for (rect, offset, label) in [
+                (arrows[0], PAGER_PREVIOUS, "Show previous agent"),
+                (arrows[1], PAGER_NEXT, "Show next agent"),
+            ] {
+                let id = NodeId(base + PANE_CONTROL_ID_OFFSET + offset);
+                let mut button = Node::new(Role::Button);
+                button.set_label(label);
+                button.add_action(Action::Click);
+                let [x, y, w, h] = rect;
+                let px = |coord: f32| f64::from(coord * scale);
+                button.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
+                pane_children.push(id);
+                controls.push((id, button));
+            }
         }
         pane_children.extend(row_ids.iter().copied());
         pane.set_children(pane_children);

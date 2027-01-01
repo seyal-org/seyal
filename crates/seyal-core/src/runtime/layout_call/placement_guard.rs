@@ -24,6 +24,17 @@ pub(crate) struct PlacementGrid {
 }
 
 impl Runtime {
+    /// True when the window reported a tab too narrow for two panes of the smallest readable
+    /// width. Without a report (no window) nothing is narrow.
+    pub(in crate::runtime) fn tab_is_narrow(&self, tab: &str) -> bool {
+        let two = self.setting_u64("agents.min_pane_columns", 50) * 2 + 1;
+        self.st
+            .placement_grids
+            .locked()
+            .get(tab)
+            .is_some_and(|g| u64::from(g.grid.0) < two)
+    }
+
     pub(crate) fn autobalance(&self) -> bool {
         self.settings
             .locked()

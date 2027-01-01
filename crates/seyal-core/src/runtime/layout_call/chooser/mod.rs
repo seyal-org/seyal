@@ -289,7 +289,10 @@ impl Runtime {
                 saved,
                 new_tab,
             } => {
-                let snapshot = self.layout_choices.get(&lease)?;
+                let mut snapshot = self.layout_choices.get(&lease)?;
+                if preset == Some(Preset::LeadAndAllAgents) && !new_tab {
+                    snapshot = self.show_the_whole_request(snapshot)?;
+                }
                 let reply =
                     self.apply_layout_choice(&snapshot, preset, saved.as_deref(), new_tab)?;
                 if reply["tab"].is_string() {
@@ -386,6 +389,41 @@ impl Runtime {
         }))?;
         reply["lease"] = json!(self.layout_choices.open(lease)?);
         Ok(reply)
+    }
+
+    /// "Lead and all agents" gives every agent of the lead's request a column, the agents that
+    /// run without a pane included: the person asked to see them all (`agent.show all:true`).
+    /// The lease is taken again from the tab as it is then.
+    fn show_the_whole_request(&self, lease: Lease) -> Result<Lease, ErrorBody> {
+        if !crate::access::acts_for_person(&crate::access::current()) {
+            return Ok(lease);
+        }
+        let worker = {
+            let agents = self.agents.locked();
+            let root = lease
+                .lead
+                .as_ref()
+                .and_then(|lead| lease.bindings.iter().find(|(pane, _)| pane == lead))
+                .and_then(|(_, session)| agents.values().find(|a| a.session == *session))
+                .map(|lead| lead.run.root.clone());
+            let model = self.model.locked();
+            // One without a pane: the action does nothing for an agent that is already shown.
+            root.and_then(|root| {
+                agents
+                    .values()
+                    .filter(|a| a.run.root == root && a.run.id != root)
+                    .filter(|a| !model.panes.iter().any(|p| p.session == a.session))
+                    .map(|a| a.name.clone())
+                    .min()
+            })
+        };
+        let Some(worker) = worker else {
+            return Ok(lease);
+        };
+        self.show_agent(json!({"agent": worker, "all": true}))?;
+        let agents = self.agents.locked();
+        let model = self.model.locked();
+        Lease::capture(&model, &agents, &lease.tab.id, lease.width)
     }
 
     fn apply_layout_choice(

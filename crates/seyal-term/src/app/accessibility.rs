@@ -19,6 +19,8 @@ pub(super) struct AccessiblePane {
     /// The title of the tab holding the pane.
     pub(super) tab: String,
     pub(super) process_description: Option<String>,
+    /// The previous and next arrows of the agent pager in the header, when it shows one.
+    pub(super) pager: Option<[Rect; 2]>,
 }
 /// The side panels and the tab strip, as a screen reader sees them.
 #[derive(Clone, Copy)]
@@ -1070,6 +1072,9 @@ pub(super) fn text_index_at_cell(row: &[Cell], cell_index: usize) -> usize {
 // Reserve the upper half of a pane's ID range for header controls so that their
 // identities stay fixed when the terminal resizes and the text rows change.
 pub(super) const PANE_CONTROL_ID_OFFSET: u64 = 1 << 31;
+/// The pager arrows sit after the pane controls in the same id range.
+pub(super) const PAGER_PREVIOUS: u64 = 64;
+pub(super) const PAGER_NEXT: u64 = 65;
 
 impl AccessibilityIds {
     pub(super) fn navigation_panel(
@@ -1312,6 +1317,19 @@ impl AccessibilityIds {
             self.next += 1;
             self.next << 32
         })
+    }
+
+    /// The pane and direction (true for next) of a pager arrow node.
+    pub(super) fn pager_control(&self, target: NodeId) -> Option<(&str, bool)> {
+        let base = (target.0 >> 32) << 32;
+        let forward = match target.0.checked_sub(base + PANE_CONTROL_ID_OFFSET)? {
+            PAGER_PREVIOUS => false,
+            PAGER_NEXT => true,
+            _ => return None,
+        };
+        self.panes
+            .iter()
+            .find_map(|(pane, &id)| (id == base).then_some((pane.as_str(), forward)))
     }
 
     pub(super) fn pane_control(&self, target: NodeId) -> Option<(&str, PaneControl)> {

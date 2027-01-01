@@ -9,7 +9,8 @@ fn a_reported_handoff_verification_mismatch_cannot_advance_to_takeover() {
     let id = created["session"].as_str().unwrap();
     let session = rt.session(id).unwrap();
     let (pid, _) = session.pids();
-    let offer = |generation| json!({"sessions": [{"session": id, "pid": pid, "generation": generation}]});
+    let offer =
+        |generation| json!({"sessions": [{"session": id, "pid": pid, "generation": generation}]});
     let before = session.generation();
     let matched = super::super::handoff::verify(&rt, &offer(before), false);
     assert!(check_verification(Some(&matched), false).is_ok());
@@ -482,4 +483,33 @@ fn an_unknown_endpoint_is_not_local_anywhere_core_decides() {
     assert!(reasons.contains("unknown_location") && reasons.contains("multi_host"));
     assert!(w["hosts"].to_string().contains("unknown location"), "{w}");
     let _ = rt.shutdown(std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn the_id_held_for_a_hidden_agent_is_the_pane_its_token_is_bound_to_in_a_handoff() {
+    let rt = Runtime::new();
+    let started = rt
+        .call(
+            "agent.start",
+            json!({"name":"held","kind":"generic","argv":["/bin/sh","-c","sleep 60"]}),
+        )
+        .unwrap();
+    let session = started["session"].as_str().unwrap().to_owned();
+    let held = rt.model.locked().reserved_pane(&session).map(str::to_owned);
+    assert!(held.is_some(), "{started}");
+    assert_eq!(
+        token_bindings(&rt, std::slice::from_ref(&session)),
+        vec![(session.clone(), held.clone())]
+    );
+    // The successor takes the record over for an adopted session that has no pane.
+    let successor = Runtime::new();
+    successor
+        .model
+        .locked()
+        .adopt_held(&session, held.as_deref().unwrap());
+    assert_eq!(
+        token_bindings(&successor, std::slice::from_ref(&session))[0].1,
+        held
+    );
+    let _ = rt.shutdown(Duration::from_secs(1));
 }

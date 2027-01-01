@@ -1,0 +1,341 @@
+//! An agent without a visible pane reports exactly like one with a pane: every agent session
+//! Core starts has a pane identity (id and token) that is held for it while it is not in the
+//! layout, and the hook helper an agent runs reaches Core through it.
+mod common;
+
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use seyal_core::{client::Client, runtime::Runtime, server};
+
+const CTL: &str = env!("CARGO_BIN_EXE_seyalctl");
+
+fn ok(rt: &Arc<Runtime>, action: &str, params: Value) -> Value {
+    rt.call(action, params)
+        .unwrap_or_else(|e| panic!("{action}: {} {}", e.code, e.message))
+}
+
+fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < end {
+        if let Some(v) = f() {
+            return v;
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn serve() -> (Arc<Runtime>, PathBuf) {
+    let rt = Runtime::new();
+    let dir = std::env::temp_dir().join(format!(
+        "hp{}-{:x}",
+        std::process::id(),
+        common::unique_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let sock = dir.join("core.sock");
+    let (r, s) = (rt.clone(), sock.clone());
+    thread::spawn(move || server::serve_with(r, &s, &[]).unwrap());
+    common::wait_ready(&sock);
+    let hooks = json!({
+        "settings": [".zeta-held", "hooks.json"],
+        "events": [
+            {"event": "Begin", "report": "working"},
+            {"event": "Ask", "report": "hook"},
+            {"event": "Done", "report": "hook"},
+            {"event": "Fail", "report": "hook"},
+        ],
+        "rules": [
+            {"event": "Ask", "when": {"field": "ask_type", "values": ["question"]},
+             "out": {"state": "blocked", "wait": "input"}},
+            {"event": "Done", "out": {"state": "idle", "reply": "final"}},
+            {"event": "Fail", "out": {"state": "failed", "fields": ["error"]}},
+        ],
+    });
+    let manifest =
+        json!({"version": 1, "kinds": {"zeta": {"command": ["/bin/sh"], "hooks": hooks}}});
+    ok(
+        &rt,
+        "agent.manifest_load",
+        json!({"json": manifest.to_string()}),
+    );
+    (rt, sock)
+}
+
+fn session_of(rt: &Arc<Runtime>, name: &str) -> String {
+    ok(rt, "agent.describe", json!({"agent": name}))["session"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn screen(rt: &Arc<Runtime>, session: &str) -> String {
+    ok(rt, "session.read", json!({"session": session}))["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Types a command into the stand-in agent's shell and waits for its marker.
+fn run_in(rt: &Arc<Runtime>, session: &str, line: &str, marker: &str) {
+    ok(
+        rt,
+        "session.send_text",
+        json!({"session": session, "text": format!("{line}; echo {marker}\n")}),
+    );
+    until(marker, || {
+        let text = screen(rt, session);
+        // The typed line echoes the marker once; the run prints it at the start of a line.
+        text.lines().any(|l| l.trim() == marker).then_some(())
+    });
+}
+
+/// The real hook helper, run by the agent's own shell with the environment Core gave it.
+fn hook(
+    rt: &Arc<Runtime>,
+    sock: &std::path::Path,
+    session: &str,
+    event: &str,
+    payload: &str,
+    n: u32,
+) {
+    let line = format!(
+        "printf '%s' '{payload}' | SEYAL_SOCKET={} {CTL} agent hook zeta {event}",
+        sock.display()
+    );
+    run_in(rt, session, &line, &format!("HOOKDONE{n}"));
+}
+
+/// `agent report working`, which is what the profile's `report: working` events run.
+fn working(rt: &Arc<Runtime>, sock: &std::path::Path, session: &str, n: u32) {
+    let line = format!("SEYAL_SOCKET={} {CTL} agent report working", sock.display());
+    run_in(rt, session, &line, &format!("HOOKDONE{n}"));
+}
+
+/// (pane id, pane token) the agent was given.
+fn identity(rt: &Arc<Runtime>, session: &str) -> (String, String) {
+    // Through files: a long token would wrap on the screen.
+    let file = std::env::temp_dir().join(format!(
+        "hp-id-{}-{:x}",
+        std::process::id(),
+        common::unique_id()
+    ));
+    let line = format!(
+        "printf '%s %s' \"$SEYAL_PANE\" \"$SEYAL_PANE_TOKEN\" > {}",
+        file.display()
+    );
+    run_in(rt, session, &line, &format!("IDENTDONE{session}"));
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    assert_eq!(
+        text.split_whitespace().count(),
+        2,
+        "identity {text:?}: {}",
+        screen(rt, session)
+    );
+    let _ = std::fs::remove_file(&file);
+    let mut it = text.split_whitespace();
+    (
+        it.next().unwrap_or("").to_owned(),
+        it.next().unwrap_or("").to_owned(),
+    )
+}
+
+fn state_of(rt: &Arc<Runtime>, name: &str) -> (String, Value) {
+    let a = ok(rt, "agent.get", json!({"agent": name}));
+    (a["state"].as_str().unwrap_or("").to_owned(), a)
+}
+
+fn wait_state(rt: &Arc<Runtime>, name: &str, want: &str) -> Value {
+    let mut last = Value::Null;
+    until(want, || {
+        let (s, a) = state_of(rt, name);
+        last = a;
+        (s == want).then_some(())
+    });
+    last
+}
+
+fn layout_panes(rt: &Arc<Runtime>) -> Vec<String> {
+    ok(rt, "layout.get", json!({}))["model"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn client_with(sock: &std::path::Path, token: &str) -> Client {
+    let mut c = Client::connect(sock).unwrap();
+    c.call("core.auth", json!({"token": token})).unwrap();
+    c
+}
+
+fn start(rt: &Arc<Runtime>, name: &str, extra: Value) -> Value {
+    let mut p = json!({"name": name, "kind": "zeta", "argv": ["/bin/sh"]});
+    for (k, v) in extra.as_object().unwrap() {
+        p[k] = v.clone();
+    }
+    ok(rt, "agent.start", p)
+}
+
+/// The whole conversation of one agent, through its hooks.
+fn converse(rt: &Arc<Runtime>, sock: &std::path::Path, name: &str, session: &str) {
+    working(rt, sock, session, 1);
+    wait_state(rt, name, "working");
+    hook(rt, sock, session, "Ask", r#"{"ask_type":"question"}"#, 2);
+    let a = wait_state(rt, name, "blocked");
+    assert_eq!(a["wait"]["kind"], "input", "{a}");
+    // The answer: the agent works again.
+    working(rt, sock, session, 3);
+    wait_state(rt, name, "working");
+    hook(rt, sock, session, "Done", r#"{"final":"all done"}"#, 4);
+    wait_state(rt, name, "idle");
+    hook(rt, sock, session, "Fail", r#"{"error":"it broke"}"#, 5);
+    wait_state(rt, name, "failed");
+}
+
+#[test]
+fn an_agent_started_without_a_pane_has_a_pane_identity_and_reports() {
+    let (rt, sock) = serve();
+    let started = start(&rt, "head", json!({}));
+    assert!(started["pane"].is_null() || started["pane"].as_str().is_some());
+    let session = session_of(&rt, "head");
+    let (pane, token) = identity(&rt, &session);
+    assert!(
+        !pane.is_empty() && !token.is_empty(),
+        "pane {pane:?} token {token:?}: {}",
+        screen(&rt, &session)
+    );
+    assert!(
+        !layout_panes(&rt).contains(&pane),
+        "a held id is not a pane of the layout"
+    );
+    converse(&rt, &sock, "head", &session);
+    // It changed nothing in the layout and registered no second agent.
+    assert!(layout_panes(&rt).is_empty());
+    let agents = ok(&rt, "agent.list", json!({}));
+    let count = agents
+        .as_array()
+        .map_or_else(|| agents["items"].as_array().unwrap().len(), Vec::len);
+    assert_eq!(count, 1, "{agents}");
+    // The bell and the state events of a paneless agent are announced as for any other.
+    run_in(&rt, &session, "printf '\\a'", "BELLDONE");
+    let events = until("its bell and state events", || {
+        let e = rt.events_after(0, Duration::from_millis(1));
+        let bell = e
+            .iter()
+            .any(|e| e.kind == "session.bell" && e.data["session"] == session.as_str());
+        let state = e
+            .iter()
+            .any(|e| e.kind == "agent.state" && e.data["agent"] == "head");
+        (bell && state).then_some(e.len())
+    });
+    assert!(events > 0);
+}
+
+#[test]
+fn only_the_token_of_that_session_may_report_for_a_held_id() {
+    let (rt, sock) = serve();
+    start(&rt, "one", json!({}));
+    start(&rt, "two", json!({}));
+    let (s1, s2) = (session_of(&rt, "one"), session_of(&rt, "two"));
+    let (p1, t1) = identity(&rt, &s1);
+    let (p2, t2) = identity(&rt, &s2);
+    assert_ne!(p1, p2);
+    let report = json!({"pane": p1, "state": "working", "seq": 1});
+    // The owner may.
+    let mut owner = client_with(&sock, &t1);
+    owner.call("pane.report", report.clone()).unwrap();
+    wait_state(&rt, "one", "working");
+    // Another agent's token may not, and learns nothing about the id.
+    let mut other = client_with(&sock, &t2);
+    let refused = other
+        .call("pane.report", report.clone())
+        .unwrap_err()
+        .to_string();
+    let unknown = other
+        .call(
+            "pane.report",
+            json!({"pane": "p99999", "state": "working", "seq": 1}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.starts_with("denied") || refused.starts_with("not_found"),
+        "{refused}"
+    );
+    assert_eq!(state_of(&rt, "two").0, "unknown");
+    let _ = unknown;
+    // A person without the pane's token is refused for a held id as well.
+    assert!(rt.call("pane.report", report).is_err());
+    // It ends with the session: no reuse, no report.
+    ok(&rt, "session.close", json!({"session": s1}));
+    let late = owner
+        .call(
+            "pane.report",
+            json!({"pane": p1, "state": "idle", "seq": 2}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        late.contains("denied") || late.contains("not_found") || late.contains("auth_failed"),
+        "{late}"
+    );
+    let (p3, _) = {
+        start(&rt, "three", json!({}));
+        identity(&rt, &session_of(&rt, "three"))
+    };
+    assert_ne!(p3, p1, "an ended id is not handed to another session");
+}
+
+/// A lead with one agent beside it, and a second agent of the request without a pane.
+fn request(rt: &Arc<Runtime>) {
+    let ws = ok(rt, "workspace.create", json!({"name": "request"}));
+    let lead = start(
+        rt,
+        "lead",
+        json!({"workspace": ws["workspace"], "placement": "tab"}),
+    );
+    start(
+        rt,
+        "w1",
+        json!({"parent": "lead", "placement": "split", "anchor": lead["pane"], "focus": false}),
+    );
+    let w2 = start(rt, "w2", json!({"parent": "lead"}));
+    if let Some(pane) = w2["pane"].as_str() {
+        // No room for it: it runs on without a pane.
+        ok(rt, "pane.detach", json!({"pane": pane}));
+    }
+}
+
+#[test]
+fn a_hidden_agent_reports_and_the_same_id_comes_back_when_it_is_shown() {
+    let (rt, sock) = serve();
+    request(&rt);
+    let (s1, s2) = (session_of(&rt, "w1"), session_of(&rt, "w2"));
+    let (p1, _) = identity(&rt, &s1);
+    // w2 is shown, w1 is hidden.
+    let shown = ok(&rt, "agent.show", json!({"agent": "w2"}));
+    assert_eq!(shown["shown"], true, "{shown}");
+    let before = layout_panes(&rt);
+    assert!(!before.contains(&p1), "{before:?}");
+    converse(&rt, &sock, "w1", &s1);
+    assert_eq!(
+        layout_panes(&rt),
+        before,
+        "a hidden agent's report never touches the layout"
+    );
+    // Shown again, it has its own id back and keeps reporting.
+    ok(&rt, "agent.show", json!({"agent": "w1"}));
+    assert!(layout_panes(&rt).contains(&p1));
+    working(&rt, &sock, &s1, 9);
+    wait_state(&rt, "w1", "working");
+    let _ = s2;
+}

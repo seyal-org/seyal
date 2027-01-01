@@ -216,7 +216,8 @@ fn the_window_reports_a_grid_and_only_the_person_may() {
 fn lead_and_all_agents_is_two_scrolling_columns_of_readable_width() {
     for columns in [130u16, 200] {
         let (rt, lead, _) = request();
-        ok(&rt, "agent.show", json!({"agent":"w4","all":true}));
+        // The chooser shows the hidden agents itself; nothing is asked of agent.show first.
+        assert_eq!(panes(&rt).len(), 2);
         let _ = lead;
         let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
         ok(
@@ -294,4 +295,43 @@ fn six_agents_in_one_window_make_two_readable_panes_and_four_without() {
             assert!(r["rect"][2].as_f64().unwrap() * f64::from(columns) >= 50.0);
         }
     }
+}
+
+#[test]
+fn a_window_too_narrow_for_two_readable_panes_shows_one_pane_and_pages_through_the_request() {
+    let (rt, _, _) = request();
+    let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
+    ok(
+        &rt,
+        "layout.report_grid",
+        json!({"tab":tab,"columns":76,"rows":40}),
+    );
+    // The person picks an agent: one pane, not two of 38 columns.
+    let out = ok(&rt, "agent.show", json!({"agent":"w3"}));
+    assert_eq!(out["shown"], true, "{out}");
+    let now = panes(&rt);
+    assert_eq!(now.len(), 1, "{now:?}");
+    assert_eq!(now[0].1, session_of(&rt, "w3"));
+    // The lead pages in like any other, and nothing restarted.
+    let out = ok(&rt, "agent.show", json!({"agent":"lead"}));
+    assert_eq!(out["shown"], true, "{out}");
+    let now = panes(&rt);
+    assert_eq!(
+        (now.len(), now[0].1.as_str()),
+        (1, session_of(&rt, "lead").as_str())
+    );
+    let kept = ok(
+        &rt,
+        "session.read",
+        json!({"session":session_of(&rt, "w3")}),
+    );
+    assert_eq!(kept["exited"], false);
+    // A wide window again: the lead with one agent beside it.
+    ok(
+        &rt,
+        "layout.report_grid",
+        json!({"tab":tab,"columns":200,"rows":40}),
+    );
+    ok(&rt, "agent.show", json!({"agent":"w2"}));
+    assert_eq!(panes(&rt).len(), 2);
 }

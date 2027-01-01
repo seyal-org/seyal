@@ -1054,12 +1054,9 @@ impl Runtime {
         // Hold the layout mapping through the report commit so the pane cannot be rebound.
         let model = occupant.as_ref().map(|_| self.model.locked());
         if let Some((pane, session, _, _)) = &occupant
-            && !model.as_ref().is_some_and(|model| {
-                model
-                    .panes
-                    .iter()
-                    .any(|p| p.id == *pane && p.session == *session)
-            })
+            && !model
+                .as_ref()
+                .is_some_and(|model| model.pane_seats(pane, session))
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
         }

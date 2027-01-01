@@ -15,6 +15,8 @@ use serde_json::json;
 const MIN_WIDTH: f32 = 300.0;
 const ARROW: f32 = 18.0;
 const SIZE: f32 = 12.0;
+/// Core's default for the smallest readable pane (`agents.min_pane_columns`).
+const MIN_PANE_COLUMNS: u32 = 50;
 
 pub(super) struct Pager {
     pub index: usize,
@@ -52,34 +54,66 @@ impl Pager {
 }
 
 impl App {
-    /// The pager of `pane`, when it is the agent beside its lead in a two-pane tab.
+    /// The pager of `pane`: on the agent beside its lead in a two-pane tab, or, in a window too
+    /// narrow for two readable panes, on the one pane of a request, which pages through the lead
+    /// and its agents.
     pub(super) fn agent_pager(&self, pane: &str, header: Rect) -> Option<Pager> {
-        if header[2] < MIN_WIDTH || self.views.len() != 2 {
+        if header[2] < MIN_WIDTH {
             return None;
         }
         let agents = &self.panels.activity.agents;
         let me = agents
             .iter()
             .find(|a| a.place.as_ref().is_some_and(|place| place.pane == pane))?;
-        let lead = agents
-            .iter()
-            .find(|a| Some(&a.name) == me.parent.as_ref())?;
-        let beside = self.views.iter().find(|view| view.pane != pane)?;
-        if lead.place.as_ref()?.pane != beside.pane {
-            return None;
-        }
-        let siblings: Vec<_> = agents
-            .iter()
-            .filter(|a| a.parent.as_ref() == me.parent.as_ref())
-            .collect();
-        let at = siblings.iter().position(|a| a.name == me.name)?;
-        let n = siblings.len();
+        let members: Vec<_> = match self.views.len() {
+            2 => {
+                let lead = agents
+                    .iter()
+                    .find(|a| Some(&a.name) == me.parent.as_ref())?;
+                let beside = self.views.iter().find(|view| view.pane != pane)?;
+                if lead.place.as_ref()?.pane != beside.pane {
+                    return None;
+                }
+                agents.iter().filter(|a| a.parent == me.parent).collect()
+            }
+            1 if self.tab_is_narrow() => {
+                let lead = match &me.parent {
+                    Some(parent) => agents.iter().find(|a| &a.name == parent)?,
+                    None => me,
+                };
+                std::iter::once(lead)
+                    .chain(
+                        agents
+                            .iter()
+                            .filter(|a| a.parent.as_ref() == Some(&lead.name)),
+                    )
+                    .collect()
+            }
+            _ => return None,
+        };
+        let at = members.iter().position(|a| a.name == me.name)?;
+        let n = members.len();
         (n > 1).then(|| Pager {
             index: at + 1,
             total: n,
-            previous: siblings[(at + n - 1) % n].name.clone(),
-            next: siblings[(at + 1) % n].name.clone(),
+            previous: members[(at + n - 1) % n].name.clone(),
+            next: members[(at + 1) % n].name.clone(),
         })
+    }
+
+    /// Whether the tab has too few columns for two panes of the smallest readable width.
+    pub(super) fn tab_is_narrow(&self) -> bool {
+        (1..2 * MIN_PANE_COLUMNS + 1).contains(&u32::from(self.reported_grid.1))
+    }
+
+    /// The agent the next or previous arrow of the pager in front of the person goes to.
+    pub(super) fn step_agent_in(&mut self, pane: &str, forward: bool) -> bool {
+        let header = [0.0, 0.0, MIN_WIDTH, scene::HEADER_HEIGHT];
+        let Some(pager) = self.agent_pager(pane, header) else {
+            return false;
+        };
+        let name = if forward { pager.next } else { pager.previous };
+        self.show_agent_beside_lead(&name)
     }
 
     /// Tells Core how many cells the tab really has, once each time that changes. Core's
@@ -180,4 +214,207 @@ pub(super) fn draw(
         align_center: true,
         ..UiText::default()
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::dpi::PhysicalPosition;
+
+    fn start(rt: &Arc<Runtime>, name: &str, extra: Value) -> Value {
+        let mut p = json!({"name":name,"kind":"standin","argv":["/bin/cat"]});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        rt.call("agent.start", p).unwrap()
+    }
+
+    /// A lead with one agent beside it and two without a pane, in a window on the service.
+    fn request() -> (Arc<Runtime>, App, Vec<String>) {
+        let rt = Runtime::new();
+        let ws = rt
+            .call("workspace.create", json!({"name":"request"}))
+            .unwrap();
+        let lead = start(
+            &rt,
+            "lead",
+            json!({"workspace":ws["workspace"],"placement":"tab"}),
+        );
+        start(
+            &rt,
+            "w1",
+            json!({"parent":"lead","placement":"split","anchor":lead["pane"],"focus":false}),
+        );
+        for name in ["w2", "w3"] {
+            let hidden = start(&rt, name, json!({"parent":"lead"}));
+            if let Some(pane) = hidden["pane"].as_str() {
+                rt.call("pane.detach", json!({"pane":pane})).unwrap();
+            }
+        }
+        let sessions = ["lead", "w1", "w2", "w3"]
+            .map(|n| {
+                rt.call("agent.describe", json!({"agent":n})).unwrap()["session"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .to_vec();
+        let tab = rt.call("agent.list", json!({})).unwrap()[0]["tab"]["id"].clone();
+        rt.call("tab.activate", json!({"tab":tab})).unwrap();
+        rt.call("pane.focus", json!({"pane":lead["pane"]})).unwrap();
+        let mut app = App::with_runtime(None, rt.clone());
+        app.viewport_size = (1280, 760);
+        app.cell = (8.0, 16.0);
+        app.refresh_layout();
+        app.refresh_panels();
+        (rt, app, sessions)
+    }
+
+    fn point_at(app: &mut App, rect: Rect) {
+        app.cursor_moved(PhysicalPosition::new(
+            f64::from((rect[0] + rect[2] * 0.5) * app.scale),
+            f64::from((rect[1] + rect[3] * 0.5) * app.scale),
+        ));
+    }
+
+    fn shown_sessions(rt: &Arc<Runtime>) -> Vec<String> {
+        rt.call("layout.get", json!({})).unwrap()["model"]["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["session"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn text_of(rt: &Arc<Runtime>, session: &str) -> String {
+        rt.call("session.read", json!({"session":session})).unwrap()["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    fn wait_for(rt: &Arc<Runtime>, session: &str, text: &str) {
+        let got = rt
+            .call(
+                "session.wait",
+                json!({"session":session,"contains":text,"timeout_ms":20000}),
+            )
+            .unwrap();
+        assert_eq!(got["matched"], true, "{text} never reached {session}");
+    }
+
+    #[test]
+    fn typed_letters_reach_only_the_focused_pane_while_agents_ask_and_the_jump_shows_the_hidden_one()
+     {
+        let (rt, mut app, s) = request();
+        // One agent that is shown asks, and one that is hidden asks.
+        for agent in ["w1", "w2"] {
+            rt.call("agent.report", json!({"agent":agent,"state":"blocked"}))
+                .unwrap();
+        }
+        let lead_pane = app.focused.clone();
+        app.ime_commit("kept".into());
+        wait_for(&rt, &s[0], "kept");
+        assert!(!text_of(&rt, &s[1]).contains("kept"));
+        assert!(!text_of(&rt, &s[2]).contains("kept"));
+        assert_eq!(app.focused, lead_pane, "your panes did not move");
+        assert_eq!(shown_sessions(&rt).len(), 2);
+        // The jump brings the hidden one that needs you to the right pane.
+        rt.call("agent.report", json!({"agent":"w1","state":"working"}))
+            .unwrap();
+        app.run_command(crate::app::keys::Command::JumpToAttention);
+        assert_eq!(shown_sessions(&rt), vec![s[0].clone(), s[2].clone()]);
+        app.ime_commit("asked".into());
+        wait_for(&rt, &s[2], "asked");
+        assert!(!text_of(&rt, &s[0]).contains("asked"));
+    }
+
+    #[test]
+    fn clicking_the_arrows_pages_the_agents_and_each_arrow_is_an_accessible_button() {
+        let (rt, mut app, s) = request();
+        let right = app
+            .views
+            .iter()
+            .find(|v| v.session == s[1])
+            .unwrap()
+            .pane
+            .clone();
+        let header = app
+            .geometry()
+            .view(app.views.iter().find(|v| v.pane == right).unwrap())
+            .header;
+        let pager = app
+            .agent_pager(&right, header)
+            .expect("a pager beside the controls");
+        assert_eq!((pager.index, pager.total), (1, 3));
+        let [previous, label, next] = pager.rects(header);
+        assert!(
+            label[0] > previous[0] && next[0] > label[0],
+            "arrows frame the words"
+        );
+        point_at(&mut app, next);
+        app.left_press();
+        app.left_release();
+        assert_eq!(shown_sessions(&rt), vec![s[0].clone(), s[2].clone()]);
+        app.refresh_layout();
+        app.refresh_panels();
+        let right = app
+            .views
+            .iter()
+            .find(|v| v.session == s[2])
+            .unwrap()
+            .pane
+            .clone();
+        let header = app
+            .geometry()
+            .view(app.views.iter().find(|v| v.pane == right).unwrap())
+            .header;
+        let [previous, ..] = app.agent_pager(&right, header).unwrap().rects(header);
+        point_at(&mut app, previous);
+        app.left_press();
+        app.left_release();
+        assert_eq!(shown_sessions(&rt), vec![s[0].clone(), s[1].clone()]);
+        // The keyboard way: the same step through the palette's action, and the window's
+        // accessibility nodes for both arrows.
+        rt.call("agent.show", json!({"step":"next"})).unwrap();
+        assert_eq!(shown_sessions(&rt)[1], s[2]);
+        app.refresh_layout();
+        app.refresh_panels();
+        let right = app
+            .views
+            .iter()
+            .find(|v| v.session == s[2])
+            .unwrap()
+            .pane
+            .clone();
+        assert!(app.step_agent_in(&right, false));
+        assert_eq!(shown_sessions(&rt)[1], s[1]);
+    }
+
+    #[test]
+    fn a_narrow_tab_shows_one_pane_and_the_pager_pages_through_the_lead_and_its_agents() {
+        let (rt, mut app, s) = request();
+        let tab = rt.call("agent.list", json!({})).unwrap()[0]["tab"]["id"].clone();
+        rt.call(
+            "layout.report_grid",
+            json!({"tab":tab,"columns":76,"rows":40}),
+        )
+        .unwrap();
+        app.reported_grid = (tab.as_str().unwrap().to_owned(), 76, 40);
+        assert!(app.tab_is_narrow());
+        rt.call("agent.show", json!({"agent":"w2"})).unwrap();
+        app.refresh_layout();
+        app.refresh_panels();
+        assert_eq!(app.views.len(), 1);
+        let pane = app.views[0].pane.clone();
+        let header = app.geometry().view(&app.views[0]).header;
+        let pager = app
+            .agent_pager(&pane, header)
+            .expect("one pane with the pager");
+        assert_eq!((pager.index, pager.total), (3, 4));
+        assert_eq!(pager.previous, "w1");
+        assert_eq!(pager.next, "w3");
+        assert!(app.step_agent_in(&pane, false));
+        assert_eq!(shown_sessions(&rt), vec![s[1].clone()]);
+    }
 }

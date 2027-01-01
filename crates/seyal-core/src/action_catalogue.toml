@@ -667,6 +667,15 @@ group = "Agents"
 visibility = "automation"
 row = [{ kind = "agent", rank = 1, title = "Go to Agent", description = "Show the pane where the agent runs." }, { kind = "agent", rank = 2, title = "Show Changes", description = "Open the changed files of the agent's folder.", preset = { panel = "changes" } }]
 
+["agent.show"]
+title = "Show Next Agent"
+description = "Show the next agent beside its lead."
+group = "Agents"
+visibility = "advanced"
+preset = { step = "next" }
+form = "run"
+variants = [{ title = "Show Previous Agent", description = "Show the previous agent beside its lead.", preset = { step = "previous" } }]
+
 ["agent.handover"]
 title = "Hand Off Work…"
 description = "Choose an existing recipient for a same-folder hand-off. Use New Agent Task for a person-reviewed cross-folder hand-off."

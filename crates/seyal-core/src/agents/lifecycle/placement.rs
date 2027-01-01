@@ -202,7 +202,7 @@ impl Runtime {
             (None, None) => {
                 // No place asked for: a session of its own, shown nowhere until attached.
                 let cwd = pl.cwd.as_deref().map(std::path::Path::new);
-                let session = self.new_session_in(argv, None, None, cwd)?;
+                let session = self.new_session_held(argv, cwd)?;
                 return Ok(Placed {
                     session,
                     pane: None,
@@ -246,7 +246,7 @@ impl Runtime {
                 .is_some_and(|a| self.request_tab_is_full(a, pl.request_parent.as_deref()))
         {
             let cwd = pl.cwd.as_deref().map(std::path::Path::new);
-            let session = self.new_session_in(argv, None, None, cwd)?;
+            let session = self.new_session_held(argv, cwd)?;
             return Ok(Placed {
                 session,
                 pane: None,
@@ -325,7 +325,7 @@ impl Runtime {
             let mut outcome: PlacementResult = params(made["placement"].clone())?;
             if placement_refused(&made) && made["session"].is_null() {
                 let cwd = pl.cwd.as_deref().map(std::path::Path::new);
-                let session = self.new_session_in(argv, None, None, cwd)?;
+                let session = self.new_session_held(argv, cwd)?;
                 outcome.placed = PlacementWhere::Headless;
                 placement = Some(outcome);
                 json!({"session": session})

@@ -422,6 +422,12 @@ impl App {
                 zoomed: self.zoomed(&view.pane),
                 title: title.clone(),
                 tab: active_tab_title.clone(),
+                pager: self
+                    .agent_pager(&view.pane, pane.header)
+                    .map(|pager| {
+                        let [previous, _, next] = pager.rects(pane.header);
+                        [previous, next]
+                    }),
                 process_description: self.with_restore_words(&view.session, {
                     let process = metadata.and_then(|row| {
                         row.process_description(

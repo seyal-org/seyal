@@ -88,6 +88,10 @@ impl Runtime {
         #[cfg(test)]
         self.checkpoint_agent_start_after_place(&placed.session);
         let (sid, pane) = (placed.session, placed.pane);
+        // Without a pane of the layout, the agent keeps the id held for it: its hooks report
+        // through it, and it is the id the agent gets when it is shown.
+        let held = self.model.locked().reserved_pane(&sid).map(str::to_owned);
+        let agent_pane = pane.clone().or(held);
         let continuation_pane = pane.clone();
         let _starting = self.reserve_agent_start(&sid);
         let now = Instant::now();
@@ -138,7 +142,7 @@ impl Runtime {
                 self.clear_hook_join(&agent.name, &agent.session);
                 agent.kind = a.kind.clone();
             }
-            agent.pane = pane.clone();
+            agent.pane = agent_pane.clone();
             agent.discovered_pgid = None;
             agent.role = a.role.clone();
             agent.lifetime = a.lifetime;
@@ -151,7 +155,7 @@ impl Runtime {
                     }),
                     name: a.name.clone(),
                     kind: a.kind,
-                    pane,
+                    pane: agent_pane,
                     session: sid.clone(),
                     discovered_pgid: None,
                     parent: None,

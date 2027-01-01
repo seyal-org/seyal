@@ -11,6 +11,7 @@ fn accessible_test_pane(screen: Screen) -> AccessiblePane {
         title: "Shell".into(),
         tab: "Terminal".into(),
         process_description: None,
+        pager: None,
     }
 }
 
@@ -1224,5 +1225,45 @@ fn what_a_form_draws_beside_its_fields_is_spoken() {
         "Nothing to choose from.",
     ] {
         assert!(said.contains(drawn), "{drawn}: {said}");
+    }
+}
+
+#[test]
+fn the_agent_pager_arrows_are_labelled_buttons_that_map_back_to_their_pane() {
+    let mut pane = accessible_test_pane(Screen::default());
+    pane.pager = Some([[200.0, 24.0, 18.0, 18.0], [260.0, 24.0, 18.0, 18.0]]);
+    let mut ids = AccessibilityIds::default();
+    let update = accessibility_tree(
+        &mut ids,
+        &[pane],
+        "pane-1",
+        2.0,
+        AccessibleOverlay::None,
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let arrows: Vec<_> = update
+        .nodes
+        .iter()
+        .filter(|(id, _)| ids.pager_control(*id).is_some())
+        .collect();
+    assert_eq!(arrows.len(), 2);
+    for (id, button) in arrows {
+        assert_eq!(button.role(), Role::Button);
+        assert!(button.supports_action(Action::Click));
+        let (pane, forward) = ids.pager_control(*id).unwrap();
+        assert_eq!(pane, "pane-1");
+        let label = button.label().unwrap();
+        assert_eq!(
+            label,
+            if forward {
+                "Show next agent"
+            } else {
+                "Show previous agent"
+            }
+        );
     }
 }

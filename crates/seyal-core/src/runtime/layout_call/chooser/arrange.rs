@@ -3,7 +3,7 @@
 use super::*;
 use crate::layout::{LayoutMode, Node, SavedTemplate, Tab};
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Preset {
     LeadAndOneAgent,

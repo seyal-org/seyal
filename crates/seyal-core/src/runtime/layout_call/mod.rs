@@ -355,6 +355,7 @@ mod coverage_tests {
         ];
         let no_geometry = [
             "layout.get",
+            "layout.report_grid",
             "layout.rects",
             "layout.columns.scroll",
             "layout.scheme.set",
