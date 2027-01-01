@@ -9,6 +9,8 @@ mod input;
 #[cfg(test)]
 #[path = "layout_picker/tests.rs"]
 mod tests;
+#[path = "layout_picker/words.rs"]
+mod words;
 
 pub(super) const ACTION: &str = "layout.choose";
 pub(super) const TITLE: &str = "Choose a layout";
@@ -433,8 +435,21 @@ impl App {
                     self.layout_picker.message =
                         Some("The service returned an incomplete list of layouts.".into());
                 }
-                self.layout_picker.focus = Some(Hit::Preset(0));
-                self.layout_picker.choice = Some(Hit::Preset(0));
+                // Start on the first layout that fits this window, not on a dimmed one.
+                let geometry = self.geometry();
+                let first = self
+                    .layout_picker
+                    .open
+                    .as_ref()
+                    .and_then(|offer| {
+                        offer
+                            .presets
+                            .iter()
+                            .position(|item| item.warning_columns(geometry).is_none())
+                    })
+                    .unwrap_or(0);
+                self.layout_picker.focus = Some(Hit::Preset(first));
+                self.layout_picker.choice = Some(Hit::Preset(first));
                 if self
                     .layout_picker
                     .open
@@ -442,6 +457,9 @@ impl App {
                     .is_some_and(|offer| !offer.matches_bindings(&self.last_layout))
                 {
                     self.mark_layout_picker_stale();
+                } else if first != 0 {
+                    // What is chosen is what the window shows behind the card.
+                    self.preview_layout_picker();
                 }
             }
             Operation::Preview => {

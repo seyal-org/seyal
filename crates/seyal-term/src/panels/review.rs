@@ -631,7 +631,7 @@ impl ReviewState {
     /// The footer's words, shortened until they fit `width`.
     pub(in crate::app) fn summary_fit(&self, width: f32) -> String {
         let whole = self.summary();
-        let fits = |words: &str| kit::text_width(words, 11.5) <= width;
+        let fits = |words: &str| kit::text_width(words, 12.0) <= width;
         if fits(&whole) || self.status.is_some() || self.off || self.sending_here() {
             return whole;
         }

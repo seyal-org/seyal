@@ -376,30 +376,33 @@ pub(super) fn draw_panel(
                     None => rx + rw - 10.0,
                 };
                 let text_left = rx + 28.0;
-                let room = (end - text_left).max(0.0);
+                // The name has the whole line; the buttons of the selected row sit beside the
+                // state line and take room from its detail first.
+                let full = (rx + rw - 10.0 - text_left).max(0.0);
+                let state_room = (end - text_left).max(0.0);
                 words(
                     scene,
-                    [text_left, ry + 7.0, room, 18.0],
-                    &kit::fit_end(&row.name, 13.0, Weight::Medium, room),
+                    [text_left, ry + 6.0, full, 18.0],
+                    &kit::fit_end(&row.name, 13.0, Weight::Medium, full),
                     13.0,
                     colors.text,
                     Weight::Medium,
                 );
-                let status_w = kit::text_width(&row.word, 12.0) + 2.0;
+                let status_w = (kit::text_width(&row.word, 12.0) + 2.0).min(state_room);
                 words(
                     scene,
-                    [text_left, ry + 26.0, status_w.min(room), 16.0],
+                    [text_left, ry + 30.0, status_w, 16.0],
                     &row.word,
                     12.0,
                     tone,
                     Weight::Regular,
                 );
-                if !row.detail.is_empty() && room > status_w {
+                if !row.detail.is_empty() && state_room > status_w {
                     let rest = format!(" {}", row.detail);
-                    let left = room - status_w;
+                    let left = state_room - status_w;
                     words(
                         scene,
-                        [text_left + status_w, ry + 26.0, left, 16.0],
+                        [text_left + status_w, ry + 30.0, left, 16.0],
                         &kit::fit_end(&rest, 12.0, Weight::Regular, left),
                         12.0,
                         second,

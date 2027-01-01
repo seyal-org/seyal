@@ -259,7 +259,7 @@ pub(super) fn list(
                 16.0,
             ],
             &format!("{} \u{b7} {lines}", comment.file),
-            11.0,
+            12.0,
             t3(colors),
             TextStyle {
                 start: true,
@@ -365,7 +365,7 @@ pub(super) fn hint(
         } else {
             "Drag over lines to comment"
         },
-        11.0,
+        12.0,
         t3(colors),
         TextStyle::default(),
     );
@@ -408,7 +408,7 @@ pub(super) fn footer(
         scene,
         words,
         &state.review.summary_fit(words[2]),
-        11.5,
+        12.0,
         if listable && contains(words, pointer) {
             colors.accent
         } else {

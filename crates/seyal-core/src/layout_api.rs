@@ -818,18 +818,19 @@ impl Runtime {
                     clean
                 };
                 let reported = || crate::agents::titles::short_title(&self.scrub_text(clean));
-                let label = agent_title
-                    .assignment
-                    .or_else(|| {
-                        if template == "{title}" {
-                            reported()
-                        } else if template.contains("{title}") {
-                            reported().map(|title| fill_title(&title))
-                        } else {
-                            None
-                        }
-                    })
-                    .or_else(|| agent_title.fallback.filter(|_| template == "{title}"));
+                let task_label = agent_title.assignment.or_else(|| {
+                    if template == "{title}" {
+                        reported()
+                    } else if template.contains("{title}") {
+                        reported().map(|title| fill_title(&title))
+                    } else {
+                        None
+                    }
+                });
+                // True when the label says what the agent works on, not only what runs here.
+                row["agent_title_task"] = json!(task_label.is_some());
+                let label =
+                    task_label.or_else(|| agent_title.fallback.filter(|_| template == "{title}"));
                 row["agent_title"] = json!(label.as_deref().unwrap_or(&text));
                 row["agent_title_source"] = json!("generated");
             }

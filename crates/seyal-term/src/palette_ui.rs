@@ -198,7 +198,7 @@ fn is_recently_closed(app: &App) -> bool {
 
 fn text_scale(app: &App) -> f32 {
     if is_recently_closed(app) {
-        (app.appearance.metrics.text_size / 12.0).clamp(0.85, 2.0)
+        (app.appearance.metrics.text_size / 12.0).clamp(1.0, 2.0)
     } else {
         1.0
     }
@@ -424,12 +424,12 @@ fn hint(
     chrome: ChromeColors,
 ) -> f32 {
     let cap_w = kit::keycap(scene, x, mid, cap, kit::CapSurface::Plain, chrome);
-    let label_w = kit::text_width(label, 11.0) + 4.0;
+    let label_w = kit::text_width(label, 12.0) + 4.0;
     scene.text(UiText {
         rect: [x + cap_w + 6.0, mid - 9.0, label_w, 18.0],
         text: label.to_owned(),
         color: tokens::text_tertiary(chrome.dark),
-        size: 11.0,
+        size: 12.0,
         ..Default::default()
     });
     cap_w + 6.0 + label_w + 14.0

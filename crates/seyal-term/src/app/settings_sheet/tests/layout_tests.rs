@@ -1122,7 +1122,7 @@ const SHEET_PAGE_W: f32 = 680.0 - super::super::draw::NAV_WIDTH - 40.0;
 const NARROWEST_PAGE_W: f32 = 610.0 - super::super::draw::NAV_WIDTH - 40.0;
 
 #[test]
-fn every_setting_description_fits_beside_its_control_in_four_lines_or_stacked_in_two() {
+fn every_setting_description_fits_beside_its_control_in_four_lines_or_stacked_in_three() {
     let app = open();
     let sheet = sheet(&app);
     let data = model::PageData::default();
@@ -1133,7 +1133,7 @@ fn every_setting_description_fits_beside_its_control_in_four_lines_or_stacked_in
             for item in sheet.model.section_items(&sec.id, &data) {
                 if let model::Item::Row(row) = item {
                     let layout = super::super::rows::row_layout(sheet, &row, width, true);
-                    let limit = if layout.inline { 4 } else { 2 };
+                    let limit = if layout.inline { 4 } else { 3 };
                     beside += usize::from(layout.inline);
                     if layout.help_cut || layout.help.len() > limit {
                         cut.push(format!("{width}: {}: {}", row.title, row.help));

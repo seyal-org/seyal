@@ -334,6 +334,9 @@ impl Runtime {
             {
                 row["agent_title"] = json!(title);
                 row["agent_title_source"] = t["agent_title_source"].clone();
+                if let Some(task) = t.get("agent_title_task") {
+                    row["agent_title_task"] = task.clone();
+                }
             }
             if let Some(host) = remote_host {
                 // Where this pane runs: the ssh destination it was opened with.

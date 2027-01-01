@@ -1,5 +1,6 @@
 //! The picker uses the window's popover surface, fields and controls. Its pictures are shapes.
 
+use super::words;
 use super::*;
 use crate::app::{
     appearance::ChromeColors,
@@ -10,12 +11,16 @@ use crate::app::{
 const PADDING: f32 = 14.0;
 const GAP: f32 = 8.0;
 const CLEAR: UiColor = [0; 4];
+/// Room kept between the card and the edges of the workspace.
+const MARGIN: f32 = 8.0;
 
 pub(super) struct Layout {
     pub(super) panel: Rect,
     pub(super) text: f32,
     pub(super) columns: usize,
     pub(super) saved_visible: usize,
+    /// The first shown row of the pictures, how many rows show, and how many there are.
+    pub(super) scroll: (usize, usize, usize),
     header: Rect,
     status: Rect,
     yours: Rect,
@@ -55,20 +60,31 @@ fn spread(controls: &mut Vec<(Rect, Hit)>, row: Rect, hits: impl IntoIterator<It
 impl Layout {
     pub(super) fn for_app(app: &App) -> Self {
         let geometry = app.geometry();
-        let [x, _, workspace, _] = geometry.workspace;
-        let [_, _, w, h] = geometry.viewport;
+        let [x, y, workspace, height] = geometry.workspace;
+        let [_, _, w, _] = geometry.viewport;
+        // The card stays inside the workspace and below the pane headers.
+        let top = y + scene::HEADER_HEIGHT + MARGIN;
+        let bottom = y + height - MARGIN;
         Self::new(
-            [x, workspace, w, h],
+            [x, workspace, w, top],
+            bottom,
             app.appearance.metrics.text_size,
             &app.layout_picker,
         )
     }
 
-    pub(super) fn new([x, workspace, w, h]: [f32; 4], text: f32, state: &State) -> Self {
+    /// `[x, workspace width, window width, top]` and the lowest `bottom` the card may reach.
+    pub(super) fn new(
+        [x, workspace, w, top]: [f32; 4],
+        bottom: f32,
+        text: f32,
+        state: &State,
+    ) -> Self {
+        let h = (bottom - top).max(0.0);
         let anchor = if workspace >= 320.0 { workspace } else { w };
         let width = (anchor - 24.0).clamp(0.0, 756.0);
         let x = if workspace >= 320.0 { x } else { 0.0 };
-        let text = text.max(11.0);
+        let text = text.max(12.0);
         let line = text + 7.0;
         let row = (text + 13.0).max(29.0);
         let content_width = (width - 2.0 * PADDING).max(0.0);
@@ -81,8 +97,10 @@ impl Layout {
         };
         let all_rows = PRESETS.len().div_ceil(columns);
         let fixed = 2.0 * PADDING + 3.0 * line + 3.0 * row + 3.0 * GAP;
-        let wanted_tile = line * 3.0 + 64.0;
-        let available = (h - 24.0 - fixed).max(0.0);
+        let inside_width =
+            (content_width - (columns - 1) as f32 * GAP) / columns as f32 - 2.0 * GAP;
+        let wanted_tile = reserve(inside_width, text) as f32 * (text + 5.0) + 2.0 * GAP + 48.0;
+        let available = (h - fixed).max(0.0);
         let rows = ((available / wanted_tile).floor() as usize).clamp(1, all_rows);
         let tile = (available / rows as f32 - GAP).clamp(0.0, wanted_tile);
         let editing = state.editing.is_some();
@@ -99,7 +117,7 @@ impl Layout {
         };
         let panel = [
             x + (anchor - width) / 2.0,
-            ((h - height) / 2.0).max(0.0),
+            top + ((h - height) / 2.0).max(0.0),
             width,
             height.min(h),
         ];
@@ -108,6 +126,7 @@ impl Layout {
         let status = band(content, line + GAP, 2.0 * line);
         let mut controls = Vec::new();
         let mut saved_visible = 0;
+        let mut scroll = (0, all_rows, all_rows);
         let mut yours = [0.0; 4];
         let mut instruction = [0.0; 4];
 
@@ -126,6 +145,7 @@ impl Layout {
                     _ => 0,
                 };
                 let first = active_row.saturating_sub(rows - 1).min(all_rows - rows);
+                scroll = (first, rows, all_rows);
                 for row_at in 0..rows {
                     let index = (first + row_at) * columns;
                     let band = band(content, grid_top + row_at as f32 * (tile + GAP), tile);
@@ -191,6 +211,7 @@ impl Layout {
             text,
             columns,
             saved_visible,
+            scroll,
             header,
             status,
             yours,
@@ -255,9 +276,45 @@ fn label(
     }
 }
 
+/// The size of a picture's description.
+fn small(text: f32) -> f32 {
+    (text - 1.0).max(12.0)
+}
+
+/// How many text lines every picture keeps under its drawing: the most any title or description
+/// takes at this width, so the pictures in a row stay the same size.
+fn reserve(width: f32, text: f32) -> usize {
+    let title = PRESETS
+        .iter()
+        .map(|(_, title, _)| {
+            words::lines(title, width, text, kit::Weight::Semibold, words::MAX_LINES).len()
+        })
+        .max()
+        .unwrap_or(1);
+    let narrowest = words::too_narrow(100);
+    let overflow = "2 shown, 9 get their own tab".to_owned();
+    let description = PRESETS
+        .iter()
+        .map(|(_, _, words)| words.to_string())
+        .chain([narrowest, overflow])
+        .map(|line| {
+            words::lines(
+                &line,
+                width,
+                small(text),
+                kit::Weight::Regular,
+                words::MAX_LINES,
+            )
+            .len()
+        })
+        .max()
+        .unwrap_or(1);
+    title + description
+}
+
 fn tile_words(item: &Choice, index: usize, narrow: Option<u64>) -> String {
     if let Some(columns) = narrow {
-        format!("Window too narrow, {columns} letters")
+        words::too_narrow(columns)
     } else if matches!(index, 0 | 2) && item.overflow > 0 {
         format!("2 shown, {} get their own tab", item.overflow)
     } else {
@@ -274,7 +331,7 @@ fn draw_tile(
     narrow: Option<u64>,
     colors: ChromeColors,
 ) {
-    let text = colors.metrics.text_size.max(11.0);
+    let text = colors.metrics.text_size.max(12.0);
     let surface = tokens::composite(tokens::field(colors.dark), kit::surface_fill(colors));
     let fill = if selected {
         tokens::accent_tint(surface, colors.accent)
@@ -286,7 +343,8 @@ fn draw_tile(
     chrome::shape(scene, bounds, 10.0, fill, border);
 
     let inside = inset(bounds, GAP);
-    let picture_height = (inside[3] - 3.0 * (text + 5.0)).max(0.0);
+    let line = text + 5.0;
+    let picture_height = (inside[3] - reserve(inside[2], text) as f32 * line).max(0.0);
     let picture_width = inside[2].min(picture_height * 1.9);
     let shadow_ink = tokens::composite(
         [
@@ -325,43 +383,42 @@ fn draw_tile(
             CLEAR,
         );
     }
-    let line = text + 5.0;
-    let y = picture_height + 1.0;
-    label(
-        scene,
-        band(inside, y, line),
+    let mut y = picture_height + 1.0;
+    let title_ink = if narrow.is_some() { muted } else { colors.text };
+    for words_line in words::lines(
         PRESETS[index].1,
-        if narrow.is_some() { muted } else { colors.text },
+        inside[2],
         text,
-        true,
-    );
-    // Put the number on its own line so it can be read even at large UI text sizes.
-    if let Some(columns) = narrow {
+        kit::Weight::Semibold,
+        words::MAX_LINES,
+    ) {
         label(
             scene,
-            band(inside, y + line, line),
-            "Window too narrow",
-            muted,
-            (text - 1.0).max(10.0),
-            false,
+            band(inside, y, line),
+            words_line,
+            title_ink,
+            text,
+            true,
         );
+        y += line;
+    }
+    let description = tile_words(item, index, narrow);
+    for words_line in words::lines(
+        &description,
+        inside[2],
+        small(text),
+        kit::Weight::Regular,
+        words::MAX_LINES,
+    ) {
         label(
             scene,
-            band(inside, y + 2.0 * line, line),
-            format!("{columns} letters"),
+            band(inside, y, line),
+            words_line,
             muted,
-            (text - 1.0).max(10.0),
+            small(text),
             false,
         );
-    } else {
-        label(
-            scene,
-            band(inside, y + line, line),
-            tile_words(item, index, None),
-            muted,
-            (text - 1.0).max(10.0),
-            false,
-        );
+        y += line;
     }
 }
 
@@ -457,14 +514,18 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, layout: Layout) {
         label(
             scene,
             layout.instruction,
-            format!("Window too narrow, {columns} letters"),
+            words::too_narrow(columns),
             muted,
             text,
             false,
         );
         None
     } else {
-        Some("Arrow keys show it behind this card")
+        Some(if layout.scroll.1 < layout.scroll.2 {
+            "Arrow keys or the wheel show more layouts, and one behind this card"
+        } else {
+            "Arrow keys show it behind this card"
+        })
     };
     if let Some(status) = status {
         let bounds = if state.open.is_some() && state.editing.is_none() {
@@ -473,6 +534,44 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, layout: Layout) {
             layout.status
         };
         label(scene, bounds, status, muted, text, false);
+    }
+    let (first, shown, all) = layout.scroll;
+    if shown < all && state.open.is_some() && state.editing.is_none() {
+        // A thin bar at the card's right edge: where the visible rows sit among all of them.
+        let rows: Vec<_> = layout
+            .controls
+            .iter()
+            .filter(|(_, hit)| matches!(hit, Hit::Preset(_)))
+            .map(|(rect, _)| *rect)
+            .collect();
+        if let (Some(top), Some(bottom)) = (rows.first(), rows.last()) {
+            let track = [
+                layout.panel[0] + layout.panel[2] - 9.0,
+                top[1],
+                3.0,
+                bottom[1] + bottom[3] - top[1],
+            ];
+            let thumb_h = track[3] * shown as f32 / all as f32;
+            chrome::shape(
+                scene,
+                track,
+                1.5,
+                tokens::composite([muted[0], muted[1], muted[2], 48], colors.text),
+                CLEAR,
+            );
+            chrome::shape(
+                scene,
+                [
+                    track[0],
+                    track[1] + (track[3] - thumb_h) * first as f32 / (all - shown) as f32,
+                    3.0,
+                    thumb_h,
+                ],
+                1.5,
+                muted,
+                CLEAR,
+            );
+        }
     }
     for (bounds, hit) in &layout.controls {
         match hit {

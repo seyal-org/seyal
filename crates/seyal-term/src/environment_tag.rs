@@ -15,7 +15,7 @@ use super::tokens;
 /// The word a protected target adds after its label.
 pub(super) const PROTECTED: &str = "Protected";
 
-const SIZE: f32 = 11.0;
+const SIZE: f32 = 12.0;
 const PAD: f32 = 8.0;
 const SWATCH: f32 = 8.0;
 const LOCK: f32 = 10.0;

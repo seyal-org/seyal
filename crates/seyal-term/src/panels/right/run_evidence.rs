@@ -54,7 +54,7 @@ pub(super) struct RunHeights {
 fn head_height(run: &RunEvidence, width: f32) -> f32 {
     let summary = now_summary(run, now_ms());
     NAME_ROW
-        + kit::wrap_lines(&summary.context, width, 10.5, 3)
+        + kit::wrap_lines(&summary.context, width, 12.0, 3)
             .len()
             .max(1) as f32
             * FACTS_ROW
@@ -82,7 +82,7 @@ fn story_lines(run: &RunEvidence, width: f32) -> Vec<(StoryLine, String)> {
     }
     for note in summary.story_note.iter().chain(summary.nothing_note.iter()) {
         lines.extend(
-            kit::wrap_lines(note, width, 10.5, 4)
+            kit::wrap_lines(note, width, 12.0, 4)
                 .into_iter()
                 .map(|line| (StoryLine::Note, line)),
         );
@@ -110,7 +110,7 @@ pub(super) fn timeline_footer(run: &RunEvidence, width: f32) -> Vec<String> {
     if note.is_empty() {
         Vec::new()
     } else {
-        kit::wrap_lines(&note, width, 10.5, 4)
+        kit::wrap_lines(&note, width, 12.0, 4)
     }
 }
 
@@ -236,7 +236,7 @@ pub(super) fn draw(
                     CONTEXT_LINE_HEIGHT,
                 ],
                 line,
-                10.5,
+                12.0,
                 t3(colors),
                 TextStyle::default(),
             );
@@ -287,7 +287,7 @@ pub(super) fn draw_segments(
         &items,
         selected,
         kit::SegSize::Standard,
-        11.0,
+        12.0,
         colors,
     );
     for (index, rect) in rects.iter().enumerate() {
@@ -297,7 +297,7 @@ pub(super) fn draw_segments(
                 scene,
                 *rect,
                 &labels[index],
-                11.0,
+                12.0,
                 colors.text,
                 TextStyle::default(),
             );
@@ -353,7 +353,7 @@ fn draw_head(scene: &mut UiScene, layout: &RightLayout, run: &RunEvidence, color
             ..TextStyle::default()
         },
     );
-    for (index, line) in kit::wrap_lines(&summary.context, (head[2] - 16.0).max(0.0), 10.5, 3)
+    for (index, line) in kit::wrap_lines(&summary.context, (head[2] - 16.0).max(0.0), 12.0, 3)
         .iter()
         .enumerate()
     {
@@ -366,7 +366,7 @@ fn draw_head(scene: &mut UiScene, layout: &RightLayout, run: &RunEvidence, color
                 FACTS_ROW,
             ],
             line,
-            10.5,
+            12.0,
             colors.muted,
             TextStyle::default(),
         );
@@ -385,7 +385,7 @@ fn draw_notes(scene: &mut UiScene, layout: &RightLayout, run: &RunEvidence, colo
                 CONTEXT_LINE_HEIGHT,
             ],
             note,
-            10.5,
+            12.0,
             colors.muted,
             TextStyle {
                 middle: true,
@@ -411,7 +411,7 @@ fn context_notes(run: &RunEvidence, width: f32) -> Vec<String> {
         }
         RunView::Tasks => {
             // Leave the heading room for its keyboard hint; let the totals wrap below it.
-            let mut notes = kit::wrap_lines(&tasks_heading(run), width, 10.5, 3);
+            let mut notes = kit::wrap_lines(&tasks_heading(run), width, 12.0, 3);
             notes.push(format!(
                 "Showing {} of {} task receipts",
                 run.tasks.len(),
@@ -450,7 +450,7 @@ fn context_notes(run: &RunEvidence, width: f32) -> Vec<String> {
         notes.extend(kit::wrap_lines(
             &task.display_label(&run.run_id, true),
             width,
-            10.5,
+            12.0,
             16,
         ));
     }
@@ -505,7 +505,7 @@ fn draw_now(
             scene,
             [card[0] + 12.0, card[1] + 6.0, card[2] - 24.0, 16.0],
             "Needs you",
-            10.5,
+            12.0,
             colors.status_ink(Status::AwaitingInput),
             TextStyle {
                 semibold: true,
@@ -516,7 +516,7 @@ fn draw_now(
             scene,
             [card[0] + 12.0, card[1] + 6.0, card[2] - 24.0, 16.0],
             needs.hint.unwrap_or(""),
-            10.5,
+            12.0,
             t2(colors),
             TextStyle {
                 right: true,
@@ -546,9 +546,9 @@ fn draw_now(
     for (kind, line) in story_lines(run, (layout.context[2] - 16.0).max(0.0)) {
         let heading = kind == StoryLine::Heading;
         let (size, color, height) = match kind {
-            StoryLine::Heading => (11.5, colors.text, STORY_LINE + 2.0),
+            StoryLine::Heading => (12.0, colors.text, STORY_LINE + 2.0),
             StoryLine::Body => (12.0, colors.text, CONTEXT_LINE_HEIGHT),
-            StoryLine::Note => (10.5, colors.muted, CONTEXT_LINE_HEIGHT),
+            StoryLine::Note => (12.0, colors.muted, CONTEXT_LINE_HEIGHT),
         };
         text(
             scene,
@@ -597,7 +597,7 @@ fn draw_now(
                     scene,
                     [rect[0] + 8.0, rect[1], label_w, rect[3]],
                     &row.label,
-                    11.5,
+                    12.0,
                     t2(colors),
                     TextStyle {
                         medium: true,
@@ -621,7 +621,7 @@ fn draw_now(
                         rect[3],
                     ],
                     &row.value,
-                    11.5,
+                    12.0,
                     if row.kind == NowRowKind::Fact {
                         colors.text
                     } else {
@@ -652,7 +652,7 @@ fn draw_now(
                 scene,
                 [rect[0] + 20.0, rect[1], rect[2] - 28.0, rect[3]],
                 &row.value,
-                11.0,
+                12.0,
                 t2(colors),
                 TextStyle {
                     medium: selected,
@@ -782,7 +782,7 @@ fn draw_timeline(
             scene,
             [rect[0] + 8.0, rect[1], TIME_COLUMN, rect[3]],
             &clock,
-            11.0,
+            12.0,
             t3(colors),
             TextStyle::default(),
         );
@@ -790,14 +790,14 @@ fn draw_timeline(
         let room = (rect[0] + rect[2] - 8.0 - left).max(0.0);
         // The sentence first; its muted second part follows when there is room for it.
         let sentence_w = match &event.detail {
-            Some(_) => (kit::text_width(&event.text, 11.5) * 1.15 + 6.0).min(room * 0.72),
+            Some(_) => (kit::text_width(&event.text, 12.0) * 1.15 + 6.0).min(room * 0.72),
             None => room,
         };
         text(
             scene,
             [left, rect[1], sentence_w, rect[3]],
             &event.text,
-            11.5,
+            12.0,
             colors.text,
             TextStyle {
                 medium: selected,
@@ -815,7 +815,7 @@ fn draw_timeline(
                     rect[3],
                 ],
                 detail,
-                10.5,
+                12.0,
                 colors.muted,
                 TextStyle {
                     middle: true,
@@ -935,7 +935,7 @@ fn draw_rows(
             scene,
             [rect[0] + 8.0, rect[1], rect[2] - 16.0, rect[3]],
             row,
-            11.5,
+            12.0,
             colors.text,
             TextStyle {
                 medium: is_selected,

@@ -44,12 +44,12 @@ fn draw_act_row(scene: &mut UiScene, rect: Rect, row: &ActRow, lit: bool, colors
         let used = chip(scene, right, line_y + 8.0, label, *tone, colors);
         room -= used + 9.0;
     } else if let Some(age) = &row.age {
-        let age_w = kit::text_width(age, 11.0) + 4.0;
+        let age_w = kit::text_width(age, 12.0) + 4.0;
         text(
             scene,
             [right - age_w, line_y, age_w, 16.0],
             age,
-            11.0,
+            12.0,
             t3(colors),
             TextStyle {
                 right: true,
@@ -74,7 +74,7 @@ fn draw_act_row(scene: &mut UiScene, rect: Rect, row: &ActRow, lit: bool, colors
         scene,
         [left, line_y + 17.0, (right - left).max(0.0), 14.0],
         &row.sub,
-        11.0,
+        12.0,
         t2(colors),
         TextStyle::default(),
     );
@@ -173,7 +173,7 @@ fn draw_footer(
         return;
     };
     let width = (layout.footer[2] - 16.0).max(0.0);
-    for (index, line) in kit::wrap_lines(note, width, 11.0, 3).iter().enumerate() {
+    for (index, line) in kit::wrap_lines(note, width, 12.0, 3).iter().enumerate() {
         text(
             scene,
             [
@@ -183,7 +183,7 @@ fn draw_footer(
                 15.0,
             ],
             line,
-            11.0,
+            12.0,
             t3(colors),
             TextStyle::default(),
         );

@@ -102,6 +102,7 @@ impl App {
 
 /// The settings `settings` reads itself, besides the panels' and the hints'.
 const SETTING_KEYS: &[&str] = &[
+    "ui.zoom_base_font",
     "ui.status_item",
     "ui.process_icons",
     "ui.toasts",
@@ -162,6 +163,7 @@ impl App {
         // One answer for the font: your setting, else your terminal config (Ghostty), else defaults.
         let font = &read.font;
         let font_size = font["size"].as_f64().unwrap_or(14.0).clamp(6.0, 72.0) as f32;
+        self.zoom_base = self.zoom_base_for(value("ui.zoom_base_font"), font_size);
         let cursor_blink = value("term.cursor_blink").as_bool().unwrap_or(true);
         let cursor_style = value("term.cursor_style")
             .as_str()
@@ -234,7 +236,8 @@ impl App {
         self.resolve_terminal_theme(cursor_changed);
         self.toast_mode = super::notices::Mode::parse(value("ui.toasts").as_str());
         self.force_dirty = true;
-        if (font_changed || self.cell == (1.0, 1.0))
+        let zoom_changed = (self.device_scale * self.ui_zoom() - self.scale).abs() > 1e-4;
+        if (font_changed || zoom_changed || self.cell == (1.0, 1.0))
             && let Some(window) = self.window.clone()
         {
             self.resize(window.inner_size(), window.scale_factor() as f32);

@@ -4,7 +4,7 @@ use crate::app::chrome::{Icon, icon};
 /// Tab-row metrics (`docs/design/design-system.md` §3, §4).
 const TILE_SIZE: f32 = crate::app::icon_metrics::TILE_ROW;
 const TITLE_SIZE: f32 = 13.0;
-const SUBTITLE_SIZE: f32 = 11.0;
+const SUBTITLE_SIZE: f32 = 12.0;
 
 fn highlight(
     scene: &mut UiScene,
@@ -254,7 +254,8 @@ fn draw_pane_row(
         .map(|process| crate::app::process_tile::shown_program(process, pane.tile.as_deref()));
     let text_x = x + 8.0 + tile_size + 9.0;
     let info_w = info.as_ref().map_or(0.0, |text| {
-        (text.chars().count() as f32 * (text_size - 1.0) * 0.56 + 6.0).min((x + w - text_x) * 0.45)
+        (text.chars().count() as f32 * (colors.metrics.info_size()) * 0.56 + 6.0)
+            .min((x + w - text_x) * 0.45)
     });
     label(
         scene,
@@ -269,7 +270,7 @@ fn draw_pane_row(
             scene,
             [x + w - info_w - 8.0, y, info_w, h],
             &text,
-            text_size - 1.0,
+            colors.metrics.info_size(),
             crate::app::tokens::text_secondary(colors.dark),
             false,
         );
@@ -401,7 +402,7 @@ fn draw_rail_item(
         } else {
             colors.sidebar_muted
         },
-        size: 10.5,
+        size: 12.0,
         weight: tab.active,
         medium: !tab.active,
         align_center: true,
@@ -457,7 +458,6 @@ pub(in crate::app) fn draw_sidebar_with(
     appearance: &super::super::appearance::Appearance,
     mut glide: Option<LensGlide<'_>>,
 ) {
-    let text_size = colors.metrics.text_size;
     // No edge line: the sidebar's tint and the pane cards' gap separate it from the panes.
     shape(scene, rect, 0.0, colors.sidebar, NONE);
     let layout = state.sidebar_view(rect);
@@ -511,7 +511,7 @@ pub(in crate::app) fn draw_sidebar_with(
             scene,
             layout.label,
             "No tabs yet",
-            text_size - 1.0,
+            colors.metrics.info_size(),
             colors.sidebar_muted,
             false,
         );
@@ -603,6 +603,7 @@ pub(in crate::app) fn draw_sidebar_with(
     draw_agents(scene, &layout.agents, state, pointer, colors, appearance);
 }
 
+#[cfg(test)]
 pub(in crate::app) fn draw_workspace_menu(
     scene: &mut UiScene,
     menu: &SidebarMenu,
@@ -610,6 +611,28 @@ pub(in crate::app) fn draw_workspace_menu(
     height: f32,
     selected: usize,
     colors: ChromeColors,
+) {
+    let shown = |action: SidebarMenuAction| {
+        action
+            .chord()
+            .map(|chord| crate::app::kit::format_chord(chord, crate::app::kit::MAC))
+    };
+    draw_workspace_menu_with(scene, menu, width, height, selected, colors, &shown);
+}
+
+/// The menu with the keys `chords` gives for each action: the person's own keys, not the defaults.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the menu's own inputs plus the keys"
+)]
+pub(in crate::app) fn draw_workspace_menu_with(
+    scene: &mut UiScene,
+    menu: &SidebarMenu,
+    width: f32,
+    height: f32,
+    selected: usize,
+    colors: ChromeColors,
+    chords: &dyn Fn(SidebarMenuAction) -> Option<String>,
 ) {
     use crate::app::kit::{self, HeaderStyle, Leading, Radius, RowSpec, RowState};
     use crate::app::menu_glyphs::Glyph;
@@ -738,9 +761,7 @@ pub(in crate::app) fn draw_workspace_menu(
                 _ => Leading::Icon(Icon::Sidebar),
             }
         };
-        let hint = action
-            .chord()
-            .map(|chord| kit::format_chord(chord, kit::MAC));
+        let hint = chords(action);
         let mut spec = RowSpec::new(action.label());
         spec.leading = leading;
         spec.destructive = action.destructive();

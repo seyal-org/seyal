@@ -305,7 +305,7 @@ impl RunEvidence {
                 .map(|provenance| format!(" · {provenance}"))
                 .unwrap_or_default()
         );
-        let mut rows = super::super::kit::wrap_lines(&status, width, 11.5, 4);
+        let mut rows = super::super::kit::wrap_lines(&status, width, 12.0, 4);
         let prompt = selected_turn
             .and_then(|generation| {
                 self.prompt_excerpts
@@ -317,12 +317,12 @@ impl RunEvidence {
                 format!("Prompt · turn {generation} · {}", super::plain(text, 4096))
             })
             .unwrap_or_else(|| "Prompt excerpt unavailable in the loaded retained events".into());
-        rows.extend(super::super::kit::wrap_lines(&prompt, width, 11.5, 16));
+        rows.extend(super::super::kit::wrap_lines(&prompt, width, 12.0, 16));
         if let Some(error) = &self.reply_error {
             rows.extend(super::super::kit::wrap_lines(
                 &format!("Unavailable · {}", super::plain(error, 120)),
                 width,
-                11.5,
+                12.0,
                 8,
             ));
         }
@@ -330,15 +330,15 @@ impl RunEvidence {
             rows.extend(super::super::kit::wrap_lines(
                 "Loading retained turn history…",
                 width,
-                11.5,
+                12.0,
                 2,
             ));
         }
         if let Some(error) = &self.reply_history_error {
-            rows.extend(super::super::kit::wrap_lines(error, width, 11.5, 4));
+            rows.extend(super::super::kit::wrap_lines(error, width, 12.0, 4));
         }
         if let Some(reason) = &self.reply_unavailable_reason {
-            rows.extend(super::super::kit::wrap_lines(reason, width, 11.5, 4));
+            rows.extend(super::super::kit::wrap_lines(reason, width, 12.0, 4));
         }
         let mut display_truncated = self.reply_display_truncated;
         if let Some(text) = &self.reply_text {
@@ -355,7 +355,7 @@ impl RunEvidence {
                     continue;
                 }
                 let wrapped =
-                    super::super::kit::wrap_lines(line, width, 11.5, remaining.saturating_add(1));
+                    super::super::kit::wrap_lines(line, width, 12.0, remaining.saturating_add(1));
                 if wrapped.len() > remaining {
                     display_truncated = true;
                     rows.extend(wrapped.into_iter().take(remaining));
@@ -374,7 +374,7 @@ impl RunEvidence {
             rows.extend(super::super::kit::wrap_lines(
                 "No reply text is available for this turn.",
                 width,
-                11.5,
+                12.0,
                 4,
             ));
         }
@@ -382,14 +382,14 @@ impl RunEvidence {
             rows.extend(super::super::kit::wrap_lines(
                 "Reply display capped. Use run.reply to retrieve the full bounded text.",
                 width,
-                11.5,
+                12.0,
                 64,
             ));
         }
         rows.extend(super::super::kit::wrap_lines(
             "Reply text is untrusted input.",
             width,
-            11.5,
+            12.0,
             2,
         ));
         rows
@@ -452,7 +452,7 @@ mod tests {
         assert!(
             rows.iter()
                 .filter(|row| !row.is_empty())
-                .all(|row| crate::app::kit::text_width(row, 11.5) <= 96.0)
+                .all(|row| crate::app::kit::text_width(row, 12.0) <= 96.0)
         );
     }
 

@@ -427,6 +427,19 @@ impl UiScene {
     }
 
     pub(crate) fn text(&mut self, text: UiText) {
+        // Every scene a test draws is checked against the type scale (tokens::INFO_MIN).
+        #[cfg(test)]
+        assert!(
+            crate::app::tokens::small_text_allowed()
+                || !crate::app::tokens::below_type_scale(
+                    &text.text,
+                    text.size,
+                    text.process_mark.is_some()
+                ),
+            "text below the type scale: {:?} at {} pt",
+            text.text,
+            text.size
+        );
         self.push(Primitive::Text(text));
     }
 

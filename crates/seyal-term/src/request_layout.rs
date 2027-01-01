@@ -177,7 +177,7 @@ impl Builder {
 
     fn label(&mut self, text: &str) {
         self.y += 6.0;
-        self.text([0.0, self.w, LABEL_ROW], text, 11.0, true, Tone::Muted);
+        self.text([0.0, self.w, LABEL_ROW], text, 12.0, true, Tone::Muted);
         self.y += LABEL_ROW;
     }
 
@@ -290,7 +290,7 @@ fn build(view: &View, refusal: bool) -> Laid {
     if view.position.1 > 1 {
         kicker = format!("{kicker} - {} of {}", view.position.0, view.position.1);
     }
-    b.text([0.0, w, 18.0], &kicker, 11.0, true, Tone::Muted);
+    b.text([0.0, w, 18.0], &kicker, 12.0, true, Tone::Muted);
     b.y += 20.0;
 
     let mut buttons: Vec<(String, Target, bool, bool)> = vec![];
@@ -1044,7 +1044,7 @@ fn options(b: &mut Builder, view: &View, max_h: f32, multi: bool) {
             b.items.push(Item::Text {
                 rect: [mark[0] + 2.0, mark[1] - 1.0, 14.0, 16.0],
                 text: if multi { "x".into() } else { "o".into() },
-                size: 11.0,
+                size: 12.0,
                 bold: true,
                 tone: Tone::OnAccent,
                 caret: false,
@@ -1159,7 +1159,7 @@ pub(super) fn lay_out_simple(s: &Simple) -> Laid {
         y: PAD,
         w,
     };
-    b.text([0.0, w, 18.0], s.kicker, 11.0, true, Tone::Muted);
+    b.text([0.0, w, 18.0], s.kicker, 12.0, true, Tone::Muted);
     b.y += 20.0;
     b.wrapped(s.title, 15.0, true, Tone::Primary, TITLE_ROW);
     for p in s.paragraphs {

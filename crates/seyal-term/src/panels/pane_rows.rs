@@ -95,6 +95,7 @@ pub(in crate::app) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 title,
                 titled,
                 agent_title,
+                agent_title_task: row["agent_title_task"] == true,
                 folder,
                 agent,
                 process: opt(&row["process"], 128),

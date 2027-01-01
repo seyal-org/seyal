@@ -109,8 +109,11 @@ fn a_page_name_is_centred_in_its_tab() {
             else {
                 continue;
             };
-            let word =
-                crate::app::kit::text_width_w(&text.text, 12.5, crate::app::kit::Weight::Medium);
+            let word = crate::app::kit::text_width_w(
+                &text.text,
+                text.size,
+                crate::app::kit::Weight::Medium,
+            );
             checked += 1;
             let mid = text.rect[0] + word * 0.5;
             assert!(

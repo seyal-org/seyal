@@ -11,7 +11,7 @@ use crate::app::tokens;
 /// The height of the row.
 pub(super) const TABS_H: f32 = 40.0;
 const TAB_H: f32 = 28.0;
-const SIZE: f32 = 12.5;
+const SIZE: f32 = 13.0;
 const GAP: f32 = 2.0;
 /// What a screen reader calls the row.
 pub(super) const ROW: &str = "Connections pages";

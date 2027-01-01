@@ -214,7 +214,7 @@ fn a_status_chip_fits_its_words_with_the_same_room_either_side() {
         let chip = scene.shapes()[0].rect;
         let dot = scene.shapes()[1].rect;
         let text = scene.texts()[0].rect;
-        let drawn = super::kit::text_width_w(word, 10.5, super::kit::Weight::Semibold);
+        let drawn = super::kit::text_width_w(word, 12.0, super::kit::Weight::Semibold);
         let after = chip[0] + chip[2] - (text[0] + drawn);
         assert!(text[2] >= drawn, "{word}: the text box holds the words");
         (dot[0] - chip[0], after)

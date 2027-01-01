@@ -149,7 +149,7 @@ pub(super) fn draw_agent(
 ) -> Point {
     const PREFERRED_WIDTH: f32 = 360.0;
     const TEXT_SIZE: f32 = 13.0;
-    const DETAIL_SIZE: f32 = 11.5;
+    const DETAIL_SIZE: f32 = 12.0;
     const LINE: f32 = 18.0;
     const STATUS_GAP: f32 = 8.0;
     const STATUS_HEIGHT: f32 = 18.0;
@@ -311,7 +311,7 @@ pub(super) fn draw(
         scene,
         [x + PAD, y + PAD + HEAD, w - 2.0 * PAD, SUB],
         &card.subtitle,
-        11.5,
+        12.0,
         tokens::text_secondary(dark),
         false,
     );
@@ -349,7 +349,7 @@ pub(super) fn draw(
         };
         let right_w = right
             .as_deref()
-            .map_or(0.0, |s| kit::text_width(s, 11.0) + 6.0)
+            .map_or(0.0, |s| kit::text_width(s, 12.0) + 6.0)
             .min((x + w - PAD - text_x) * 0.55);
         chrome::label(
             scene,
@@ -369,7 +369,7 @@ pub(super) fn draw(
                 rect: [x + w - PAD - right_w, row_y, right_w, ROW - 4.0],
                 text: right,
                 color: tokens::text_secondary(dark),
-                size: 11.0,
+                size: 12.0,
                 align_right: true,
                 ellipsize_middle: true,
                 ..UiText::default()
@@ -382,7 +382,7 @@ pub(super) fn draw(
             scene,
             [x + PAD, row_y, w - 2.0 * PAD, MORE],
             &format!("+{} more", card.panes.len() - MAX_ROWS),
-            11.5,
+            12.0,
             tokens::text_secondary(dark),
             false,
         );

@@ -208,6 +208,33 @@ impl App {
         }
     }
 
+    /// The key written beside a sidebar or pane menu item: the person's own key for the command
+    /// it runs, else the default that item has always shown.
+    pub(super) fn workspace_menu_chord(
+        &self,
+        action: super::panels::SidebarMenuAction,
+    ) -> Option<String> {
+        use super::panels::SidebarMenuAction as A;
+        let command = match action {
+            A::NewTab => Some(Command::NewTab),
+            A::FindInPane => Some(Command::Find),
+            A::SplitPaneRight => Some(Command::SplitRight),
+            A::SplitPaneDown => Some(Command::SplitDown),
+            A::ZoomPane => Some(Command::ZoomPane),
+            A::ClosePane => Some(Command::ClosePane),
+            A::MovePaneToTab | A::MoveTab => Some(Command::MovePane),
+            A::CollapseToRail | A::ExpandSidebar => Some(Command::CompactSidebar),
+            _ => None,
+        };
+        command
+            .and_then(|command| self.command_chord(command))
+            .or_else(|| {
+                action
+                    .chord()
+                    .map(|chord| kit::format_chord(chord, kit::MAC))
+            })
+    }
+
     pub(super) fn command_chord(&self, command: Command) -> Option<String> {
         self.effective_command_key(command, kit::MAC)
             .map(|chord| kit::format_chord(&chord, kit::MAC))

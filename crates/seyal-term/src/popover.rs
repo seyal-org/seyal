@@ -819,13 +819,13 @@ fn footer_keys(scene: &mut UiScene, rect: UiRect, keys: &[(&str, &str)], colors:
             super::kit::CapSurface::Plain,
             colors.chrome,
         ) + 6.0;
-        let w = super::kit::text_width(label, 11.0) + 10.0;
+        let w = super::kit::text_width(label, 12.0) + 10.0;
         text(
             scene,
             [x, rect[1], w, rect[3]],
             *label,
             tokens::text_tertiary(colors.chrome.dark),
-            11.0,
+            12.0,
             false,
         );
         x += w + 12.0;
@@ -864,7 +864,9 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
             } else {
                 usize::MAX
             };
-            super::panels::draw_workspace_menu(scene, menu, width, height, lit, colors);
+            // The person's own keys, else the defaults the menu has always shown.
+            let keys = |action: super::panels::SidebarMenuAction| app.workspace_menu_chord(action);
+            super::panels::draw_workspace_menu_with(scene, menu, width, height, lit, colors, &keys);
         }
         return;
     }

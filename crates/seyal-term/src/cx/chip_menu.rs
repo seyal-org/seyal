@@ -682,7 +682,7 @@ impl App {
             rect: [x + PAD + 12.0, y + PAD + 4.0, w - 2.0 * PAD - 24.0, 18.0],
             text: menu.caption.clone(),
             color: tokens::text_secondary(colors.dark),
-            size: 11.5,
+            size: 12.0,
             weight: true,
             ..UiText::default()
         });

@@ -277,8 +277,8 @@ pub(in crate::app) fn tooltip(
     chord: Option<&str>,
     bounds: UiRect,
 ) -> UiRect {
-    let text_w = text_width(text, 11.5);
-    let chord_w = chord.map_or(0.0, |c| 8.0 + text_width(c, 11.5));
+    let text_w = text_width(text, 12.0);
+    let chord_w = chord.map_or(0.0, |c| 8.0 + text_width(c, 12.0));
     let (w, h) = (text_w + chord_w + 18.0, 11.5 + 10.0 + 4.0);
     let x = anchor[0].min(bounds[0] + bounds[2] - w).max(bounds[0]);
     let y = anchor[1].min(bounds[1] + bounds[3] - h).max(bounds[1]);
@@ -304,7 +304,7 @@ pub(in crate::app) fn tooltip(
         scene,
         [x + 9.0, y, text_w + 2.0, h],
         text,
-        11.5,
+        12.0,
         ink,
         Weight::Regular,
         Align::Left,
@@ -314,7 +314,7 @@ pub(in crate::app) fn tooltip(
             scene,
             [x + 9.0 + text_w + 8.0, y, w - 18.0 - text_w - 8.0, h],
             chord,
-            11.5,
+            12.0,
             with_alpha(ink, 153),
             Weight::Regular,
             Align::Left,

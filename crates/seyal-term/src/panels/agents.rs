@@ -70,7 +70,14 @@ impl PanelsState {
     /// else the title somebody or something set on the pane it runs in, else the name derived
     /// from its kind. A pane with no title (Core's `title_source` is `none`) names nothing.
     fn agent_base_label(&self, agent: &AgentNode) -> String {
-        if agent.named {
+        let works_on = |row: &PaneRow| row.agent_title_task;
+        if agent.named
+            && !agent
+                .place
+                .as_ref()
+                .and_then(|place| self.pane_metadata(&place.pane))
+                .is_some_and(works_on)
+        {
             return agent.title.clone();
         }
         agent
@@ -955,12 +962,12 @@ pub(in crate::app) fn draw_agents(
         );
     }
     let title = "Agents";
-    let title_w = crate::app::kit::text_width_w(title, 11.5, crate::app::kit::Weight::Semibold);
+    let title_w = crate::app::kit::text_width_w(title, 12.0, crate::app::kit::Weight::Semibold);
     label(
         scene,
         [hx + 14.0, hy + 8.0, title_w + 4.0, 18.0],
         title,
-        11.5,
+        12.0,
         t2,
         true,
     );
@@ -970,7 +977,7 @@ pub(in crate::app) fn draw_agents(
             scene,
             [hx + 14.0 + title_w + 10.0, hy + 8.0, 30.0, 18.0],
             &count.to_string(),
-            11.5,
+            12.0,
             t2,
             false,
         );
@@ -998,7 +1005,7 @@ pub(in crate::app) fn draw_agents(
             scene,
             [rect[0] + 6.0, rect[1] + 2.0, rect[2] - 12.0, rect[3] - 2.0],
             &format!("{hidden} more"),
-            11.0,
+            12.0,
             t2,
             false,
         );
@@ -1024,7 +1031,7 @@ pub(in crate::app) fn rail_more_tile(
     scene.text(UiText {
         rect: tile,
         text: format!("+{hidden}"),
-        size: 11.0,
+        size: 12.0,
         color: tokens::text_on_tray(colors.dark),
         weight: true,
         align_center: true,
@@ -1159,8 +1166,8 @@ fn draw_row(
     use crate::app::kit::{self, Weight};
 
     let status = PanelsState::agent_status(agent).filter(|_| appearance.show_status);
-    let title_size = colors.metrics.text_size.clamp(12.0, 16.0);
-    let subtitle_size = (title_size - 1.5).min(14.0);
+    let title_size = colors.metrics.name_size().min(17.0);
+    let subtitle_size = colors.metrics.info_size().min(16.0);
     let full_w = kit::trailing_tab_mark(scene, [text_x, y, full_w, AGENT_ROW], status, colors);
     kit::state_row(
         scene,

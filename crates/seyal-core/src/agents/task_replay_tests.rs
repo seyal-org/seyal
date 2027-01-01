@@ -280,3 +280,34 @@ fn p17_a_workers_run_carries_the_task_title_only_while_run_text_is_kept() {
         let _ = rt.shutdown(Duration::from_secs(2));
     }
 }
+
+/// A tab that only carries its agent's automatic name is not "renamed": the window may show the
+/// task title on it. A name the caller gave stays a typed name.
+#[test]
+fn p04_tab_of_an_unnamed_agent_is_not_a_renamed_tab() {
+    let rt = Runtime::new();
+    let custom = |rt: &std::sync::Arc<Runtime>, name: &str| {
+        let layout = rt.call("layout.get", json!({})).unwrap();
+        layout["model"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|ws| ws["tabs"].as_array().unwrap())
+            .find(|tab| tab["name"] == name)
+            .map(|tab| tab["name_is_custom"] == true)
+    };
+    rt.call(
+        "agent.task",
+        json!({"title":"Add refund endpoint","task":"Implement the refund endpoint","access":"read",
+            "new":{"kind":"generic","argv":["/bin/cat"],"placement":"tab"}}),
+    )
+    .unwrap();
+    assert_eq!(custom(&rt, "generic"), Some(false));
+    rt.call(
+        "agent.start",
+        json!({"name":"reviewer","kind":"generic","argv":["/bin/cat"],"placement":"tab"}),
+    )
+    .unwrap();
+    assert_eq!(custom(&rt, "reviewer"), Some(true));
+    let _ = rt.shutdown(Duration::from_secs(2));
+}

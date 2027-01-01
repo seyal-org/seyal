@@ -24,7 +24,7 @@ fn layout_picker_keeps_warning_and_controls_in_a_narrow_large_text_card() {
         lease: Some("lease".into()),
         ..State::default()
     };
-    let layout = card::Layout::new([0.0, 345.0, 345.0, 415.0], 21.0, &state);
+    let layout = card::Layout::new([0.0, 345.0, 345.0, 12.0], 403.0, 21.0, &state);
     assert!(layout.columns < 4);
     assert!(
         layout
@@ -211,7 +211,7 @@ fn layout_picker_scene_draws_light_tokens_width_and_status() {
     assert!(
         texts
             .iter()
-            .any(|text| text.text == format!("{warning} letters"))
+            .any(|text| text.text.contains(&format!("{warning} letters wide")))
     );
     assert!(
         texts
@@ -367,4 +367,121 @@ fn layout_picker_opens_from_the_palette_menu_and_a_custom_shortcut() {
         };
     press(&mut app, WinitKey::Character("l".into()));
     assert_eq!(app.overlay, Overlay::ChooseLayout);
+}
+
+/// Every text of the open card, in every window and text size, is drawn whole inside its room.
+#[cfg(feature = "embedded")]
+#[test]
+fn layout_picker_cuts_no_words_and_stays_inside_the_workspace_in_small_windows() {
+    for (size, width, height) in [
+        (14, 1280, 760),
+        (20, 1280, 760),
+        (14, 760, 520),
+        (20, 760, 520),
+    ] {
+        let mut app = window();
+        app.viewport_size = (width, height);
+        app.rt
+            .call("settings.set", json!({"key":"ui.text_size","value":size}))
+            .unwrap();
+        app.settings();
+        app.run_command(keys::Command::ChooseLayout);
+        let layout = card::Layout::for_app(&app);
+        let geometry = app.geometry();
+        assert!(
+            layout.panel[1] >= geometry.workspace[1] + scene::HEADER_HEIGHT,
+            "{size} {width}: the card covers the pane headers"
+        );
+        assert!(
+            layout.panel[1] + layout.panel[3] <= geometry.workspace[1] + geometry.workspace[3],
+            "{size} {width}: the card leaves the workspace"
+        );
+        let mut scene = UiScene::default();
+        app.draw_layout_picker(&mut scene);
+        for text in scene.texts() {
+            if text.text.ends_with('\u{2026}')
+                && layout.controls.iter().any(|(r, hit)| {
+                    matches!(hit, Hit::Preset(_))
+                        && scene::contains(*r, [text.rect[0], text.rect[1]])
+                })
+            {
+                panic!("{size} {width}: cut text {:?}", text.text);
+            }
+            // The panes count in the header has its own room; this checks the pictures.
+            if !layout
+                .controls
+                .iter()
+                .any(|(r, _)| scene::contains(*r, [text.rect[0], text.rect[1]]))
+            {
+                continue;
+            }
+            let weight = if text.weight {
+                crate::app::kit::Weight::Semibold
+            } else {
+                crate::app::kit::Weight::Regular
+            };
+            assert!(
+                crate::app::kit::text_width_w(&text.text, text.size, weight) <= text.rect[2] + 1.0,
+                "{size} {width}: {:?} is wider than its room",
+                text.text
+            );
+        }
+        // The text size is process-wide state that other tests measure with: put it back.
+        app.rt
+            .call("settings.set", json!({"key":"ui.text_size","value":12}))
+            .unwrap();
+        app.settings();
+    }
+}
+
+/// At 760 x 520 the last layout can be reached with the keys and the wheel, the chooser starts on
+/// one that fits, and a layout that does not fit says so plainly, in the same words for a screen
+/// reader.
+#[cfg(feature = "embedded")]
+#[test]
+fn layout_picker_reaches_every_layout_in_a_small_window_and_says_why_one_is_dimmed() {
+    let mut app = window();
+    ui_tests::render_until(&mut app, "layout-picker-ready");
+    app.viewport_size = (760, 520);
+    app.run_command(keys::Command::ChooseLayout);
+    assert!(!app.layout_picker.stale, "{:?}", app.layout_picker.message);
+    let geometry = app.geometry();
+    let offer = app.layout_picker.open.as_ref().unwrap();
+    let fits = offer
+        .presets
+        .iter()
+        .position(|item| item.warning_columns(geometry).is_none());
+    if let Some(first) = fits {
+        assert_eq!(app.layout_picker.choice, Some(Hit::Preset(first)));
+    }
+    let dimmed = offer
+        .presets
+        .iter()
+        .position(|item| item.warning_columns(geometry).is_some())
+        .expect("at this size some layout does not fit");
+    let columns = offer.presets[dimmed].warning_columns(geometry).unwrap();
+    let said = words::too_narrow(columns);
+    assert_eq!(said, format!("Panes would be {columns} letters wide"));
+    let tree = app.layout_picker_a11y();
+    assert!(
+        tree.rows.iter().any(|(_, row, _)| row.contains(&said)),
+        "a screen reader hears {said}"
+    );
+    assert!(card::Layout::for_app(&app).scroll.1 < card::Layout::for_app(&app).scroll.2);
+    for _ in 0..8 {
+        if app.layout_picker.focus == Some(Hit::Preset(PRESETS.len() - 1)) {
+            break;
+        }
+        app.layout_picker_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
+    }
+    assert_eq!(
+        app.layout_picker.focus,
+        Some(Hit::Preset(PRESETS.len() - 1))
+    );
+    assert!(
+        card::Layout::for_app(&app)
+            .controls
+            .iter()
+            .any(|(_, hit)| *hit == Hit::Preset(PRESETS.len() - 1))
+    );
 }

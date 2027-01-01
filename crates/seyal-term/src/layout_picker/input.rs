@@ -154,7 +154,8 @@ impl App {
         if dy.abs() < 8.0 {
             return;
         }
-        let key = if dy < 0.0 {
+        // Positive points are a scroll down, as in every other list.
+        let key = if dy > 0.0 {
             NamedKey::ArrowDown
         } else {
             NamedKey::ArrowUp

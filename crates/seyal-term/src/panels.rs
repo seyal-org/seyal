@@ -66,7 +66,9 @@ pub(in crate::app) use self::bell::{
     Act, BELL_MAX_ROWS, Group, InboxBounds, InboxEntry, InboxView, agent_needs_you, draw_inbox,
     draw_popups, entries as inbox_entries, inbox_first, inbox_layout, inbox_wheel, unwoken_mail,
 };
-pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu};
+#[cfg(test)]
+pub(super) use self::draw::draw_workspace_menu;
+pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu_with};
 pub(super) use self::right::draw_right;
 const NONE: UiColor = [0; 4];
 
@@ -192,10 +194,18 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
         if left_min + right_min > room {
             return None;
         }
-        // The sidebar gives first, then the right panel.
-        let left = (room - right_want).clamp(left_min, left_want);
-        let right = (room - left).clamp(right_min, right_want);
-        Some((left, right))
+        // The right panel gives first, then the sidebar (unless the right panel was asked for
+        // last: then the sidebar gives first and the right panel keeps its room).
+        if ask.right_first {
+            let left = (room - right_want).clamp(left_min, left_want);
+            let right = (room - left).clamp(right_min, right_want);
+            return Some((left, right));
+        }
+        // The sidebar keeps the width it was asked for while the panel is shown.
+        if left_want + right_min > room {
+            return None;
+        }
+        Some((left_want, (room - left_want).min(right_want)))
     };
     if let Some((left, right)) = shrunk(left_want, left_min) {
         return PanelPlan {
@@ -203,6 +213,19 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
             right,
             rail: false,
         };
+    }
+    // The right panel gives way before the sidebar does: the full sidebar alone, at whatever
+    // width the terminal leaves, as long as it stays a full sidebar. The panel comes back when
+    // the window grows again (the settings are never rewritten).
+    if ask.sidebar && !ask.rail && !ask.right_first {
+        let room = room_for(true, false);
+        if room >= left_min {
+            return PanelPlan {
+                left: left_want.min(room),
+                right: 0.0,
+                rail: false,
+            };
+        }
     }
     // The full sidebar steps down to the rail (agent tiles stay reachable) when the
     // rail, the right panel at its minimum and the terminal all fit.
@@ -315,6 +338,8 @@ pub(super) struct PaneRow {
     pub titled: bool,
     /// The title to use in an agent row when Core removed a terminal-title spinner.
     pub agent_title: Option<String>,
+    /// `agent_title` says what the agent works on (a task title or the task's words).
+    pub agent_title_task: bool,
     pub folder: String,
     pub cwd: Option<String>,
     pub repo: Option<String>,
@@ -851,6 +876,8 @@ pub(super) struct PanelsState {
     pub slide_spans: [std::cell::Cell<(usize, usize)>; 2],
     /// The right panel was the last panel the person asked for; it wins a squeeze.
     pub right_first: bool,
+    /// `ui.right_panel` has been read once: the first read is the saved choice, not a request.
+    pub pref_read: bool,
     /// `ui.tabs` is `titlebar`.
     pub tabs_titlebar: bool,
     /// The Agents section is folded to its header.
@@ -954,6 +981,7 @@ impl PanelsState {
             sidebar_fits: std::cell::Cell::new(true),
             slide_spans: Default::default(),
             right_first: false,
+            pref_read: false,
             tabs_titlebar: false,
             agents_collapsed: false,
             agents_height: AGENTS_DEFAULT,

@@ -817,6 +817,9 @@ impl Runtime {
                         let v: Vec<_> = DEFS
                             .iter()
                             .filter(|d| d.key.split('.').next() == Some(sec.as_str()))
+                            // Resetting one section keeps the recorded zoom base: the
+                            // interface must not shrink while the terminal font stays large.
+                            .filter(|d| d.key != "ui.zoom_base_font")
                             .map(|d| d.key)
                             .collect();
                         if v.is_empty() {

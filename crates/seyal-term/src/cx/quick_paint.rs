@@ -281,7 +281,7 @@ fn draw_env(
         scene,
         [left + 14.0 + lead, mid - 10.0, width - 14.0 - lead, 20.0],
         tag.display.clone(),
-        11.0,
+        12.0,
         white,
         Weight::Medium,
     );
@@ -408,7 +408,7 @@ pub(in crate::app) fn draw_row(
         right -= draw_env(scene, right, mid, env, lit, colors) + 10.0;
     }
     if let Some(badge) = row.badge.filter(|_| !chosen) {
-        let width = kit::text_width(badge, 11.5) + 14.0;
+        let width = kit::text_width(badge, 12.0) + 14.0;
         right -= width;
         fill(
             scene,
@@ -420,7 +420,7 @@ pub(in crate::app) fn draw_row(
             scene,
             [right + 7.0, mid - 10.0, width - 7.0, 20.0],
             badge,
-            11.5,
+            12.0,
             tokens::text_secondary(colors.dark),
             Weight::Regular,
         );
@@ -538,7 +538,7 @@ pub(super) fn chip_places(chips: &[String], w: f32) -> Vec<[f32; 3]> {
     chips
         .iter()
         .map(|chip| {
-            let width = (kit::text_width(chip, 11.5) + 14.0).min(room);
+            let width = (kit::text_width(chip, 12.0) + 14.0).min(room);
             if left > start && left + width > start + room {
                 (left, top) = (start, top + CHIP_LINE);
             }
@@ -605,8 +605,8 @@ pub(in crate::app) fn draw_line(
                 words(
                     scene,
                     [left + 7.0, top + 6.0, width - 7.0, 20.0],
-                    kit::fit_end(chip, 11.5, Weight::Regular, width - 14.0),
-                    11.5,
+                    kit::fit_end(chip, 12.0, Weight::Regular, width - 14.0),
+                    12.0,
                     second,
                     Weight::Regular,
                 );

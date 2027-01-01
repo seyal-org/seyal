@@ -948,3 +948,30 @@ mod run_story;
 mod run_summary;
 #[path = "tests/run_timing.rs"]
 mod run_timing;
+
+#[test]
+fn after_a_restart_the_right_panel_still_gives_way_before_the_sidebar() {
+    let mut app = sidebar_app();
+    app.viewport_size = (760, 520);
+    // As at a start: nothing read yet.
+    app.panels.pref_read = false;
+    app.panels.right_first = false;
+    app.panels.pref = RightPref::Hidden;
+    let mut values: HashMap<&'static str, Value> = HashMap::new();
+    values.insert("ui.sidebar", json!("full"));
+    values.insert("ui.right_panel", json!("changes"));
+    // The first read after the start is the saved choice.
+    app.apply_panel_settings(&values);
+    assert!(
+        !app.panels.right_first,
+        "a saved panel is not a request of this session"
+    );
+    let plan = app.panel_plan();
+    assert!(plan.left > 0.0 || plan.rail, "the sidebar is kept");
+    // Opening it in this session is a request: it wins.
+    values.insert("ui.right_panel", json!("hidden"));
+    app.apply_panel_settings(&values);
+    values.insert("ui.right_panel", json!("activity"));
+    app.apply_panel_settings(&values);
+    assert!(app.panels.right_first);
+}

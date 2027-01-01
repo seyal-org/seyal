@@ -34,7 +34,7 @@ A finish is a complete token set. The finish for the appearance in force also co
 | `surface.field` | text fields | black 5 % | white 7 % |
 | `surface.menu` | popovers, menus | white 90 % | `#26272c` at 92 % |
 | `line` | hairlines, including the lower edge of the title bar | black 7 % | white 7 % |
-| `text.primary` / `secondary` / `tertiary` | | `#1c1c1f` / `#6a6a72` / `#a6a6ae` | `#ececf0` / `#a8a9b1` / `#5f6068` |
+| `text.primary` / `secondary` / `tertiary` | | `#1c1c1f` / `#4e4e56` / `#606068` | `#ececf0` / `#c8c9d0` / `#aeafb7` |
 | `text.secondary` on a tray fill | the groove or capsule tray under a label (sidebar subtitles, unselected segments, the overflow tile, the jump field) | `#5e5e66` | same as `text.secondary` |
 | `accent` | focus ring, selection check, switch track | `#2f6bff` | `#4b82ff` |
 | `accent.fill` | primary button, menu lens, selected row, behind white text | `accent` darkened (same hue and saturation) only as far as white at 100 % and white at 94 % keep 4.5:1; the keycap plate on it is a black 16 % veil; Porcelain default about `#0a50fb` | about `#0651fb` |

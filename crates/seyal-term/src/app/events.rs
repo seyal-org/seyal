@@ -667,14 +667,14 @@ impl ApplicationHandler<UserEvent> for App {
         }
         match e {
             WindowEvent::CloseRequested => self.window_close_requested(el),
-            WindowEvent::Resized(z) => self.resize(z, self.scale),
+            WindowEvent::Resized(z) => self.resize(z, self.device_scale),
             WindowEvent::HoveredFile(_) => self.drop_hover(),
             WindowEvent::HoveredFileCancelled => self.drop_hover_ended(),
             WindowEvent::DroppedFile(path) => self.dropped_file(&path),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.scale = scale_factor as f32;
+                self.device_scale = scale_factor as f32;
                 if let Some(w) = &self.window {
-                    self.resize(w.inner_size(), self.scale);
+                    self.resize(w.inner_size(), self.device_scale);
                 }
             }
             WindowEvent::ModifiersChanged(m) => {

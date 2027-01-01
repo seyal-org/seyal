@@ -231,6 +231,63 @@ fn reset_settings_group_reverses_and_respects_connection_protection() {
 }
 
 #[test]
+fn the_windows_own_zoom_base_is_never_an_edit_to_undo() {
+    let rt = Runtime::new();
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"ui.zoom_base_font","value":14}),
+    );
+    assert!(
+        history(&rt)["undo"].is_null(),
+        "a fresh profile has nothing to undo"
+    );
+
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"term.font_size","value":24}),
+    );
+    call(&rt, "settings.reset", json!({"all":true,"confirm":true}));
+    // The window records its base again after the reset.
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"ui.zoom_base_font","value":14}),
+    );
+    assert_eq!(history(&rt)["undo"]["label"], "Undo Reset Settings");
+    call(&rt, "edit.undo", json!({"confirm":true}));
+    assert_eq!(
+        call(&rt, "settings.get", json!({"key":"term.font_size"}))["value"],
+        24
+    );
+}
+
+#[test]
+fn resetting_one_section_keeps_the_recorded_zoom_base() {
+    let rt = Runtime::new();
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"ui.zoom_base_font","value":18}),
+    );
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"ui.text_size","value":14}),
+    );
+    call(
+        &rt,
+        "settings.reset",
+        json!({"section":"ui","confirm":true}),
+    );
+    assert_eq!(
+        call(&rt, "settings.get", json!({"key":"ui.zoom_base_font"}))["value"],
+        18
+    );
+}
+
+#[test]
 fn saved_host_history_keeps_checks_and_never_reuses_a_retired_id() {
     let rt = Runtime::new();
     let added = call(

@@ -67,7 +67,7 @@ pub(super) fn list(
             scene,
             [title[0] + used, title[1], room, title[3]],
             branch,
-            11.0,
+            12.0,
             t3(colors),
             TextStyle {
                 right: true,
@@ -99,12 +99,12 @@ pub(super) fn list(
         match &items[i] {
             Item::Folder(folder) => {
                 let (head, rest) = folder.split_once('/').unwrap_or((folder, ""));
-                let w = kit::text_width_w(head, 11.5, kit::Weight::Semibold).min(r[2] - 16.0);
+                let w = kit::text_width_w(head, 12.0, kit::Weight::Semibold).min(r[2] - 16.0);
                 text(
                     scene,
                     [r[0] + 8.0, r[1] + 4.0, w, r[3] - 4.0],
                     head,
-                    11.5,
+                    12.0,
                     colors.text,
                     TextStyle {
                         semibold: true,
@@ -118,7 +118,7 @@ pub(super) fn list(
                         scene,
                         [r[0] + 8.0 + w, r[1] + 4.0, room, r[3] - 4.0],
                         &format!("/{rest}"),
-                        11.0,
+                        12.0,
                         t3(colors),
                         TextStyle {
                             middle: true,
@@ -153,13 +153,13 @@ pub(super) fn list(
                             continue;
                         }
                         let words = format!("{mark}{n}");
-                        let w = kit::text_width(&words, 11.0) + 2.0;
+                        let w = kit::text_width(&words, 12.0) + 2.0;
                         right -= w;
                         text(
                             scene,
                             [right, r[1], w + 2.0, r[3]],
                             &words,
-                            11.0,
+                            12.0,
                             tokens::diff_ink(is_add, colors.dark),
                             TextStyle {
                                 middle: true,
@@ -180,7 +180,7 @@ pub(super) fn list(
                     split::name_room(r[2], counts.get(file.path.as_str()).copied(), comments);
                 let used = (kit::text_width(name, 12.5) + 4.0).min(room);
                 let mark = if comments > 0 {
-                    kit::text_width(&comments.to_string(), 11.0) + 20.0
+                    kit::text_width(&comments.to_string(), 12.0) + 20.0
                 } else {
                     0.0
                 };
@@ -208,7 +208,7 @@ pub(super) fn list(
                         scene,
                         [at + 9.0, r[1], mark, r[3]],
                         &comments.to_string(),
-                        11.0,
+                        12.0,
                         colors.accent,
                         TextStyle {
                             middle: true,
@@ -267,7 +267,7 @@ pub(super) fn head(
             scene,
             head.of,
             &format!("{n} of {}", files.len()),
-            11.5,
+            12.0,
             t2(colors),
             TextStyle {
                 right: true,
@@ -309,7 +309,7 @@ pub(super) fn head(
         scene,
         head.folder,
         folder,
-        11.0,
+        12.0,
         t3(colors),
         TextStyle {
             middle: true,
@@ -399,7 +399,7 @@ pub(super) fn diff(
                 scene,
                 [r[0] + 10.0, r[1], r[2] - 20.0, r[3]],
                 words,
-                11.5,
+                12.0,
                 t3(colors),
                 TextStyle::default(),
             );
@@ -433,7 +433,7 @@ pub(super) fn diff(
             scene,
             [r[0] + left, r[1], r[2] - left - 10.0 - taken, r[3]],
             &words,
-            11.5,
+            12.0,
             diff_text(*kind, colors),
             TextStyle {
                 mono: *kind != DiffKind::Hunk,
@@ -447,7 +447,7 @@ pub(super) fn diff(
             scene,
             [body[0] + 10.0, area[1] + used + 1.0, body[2] - 20.0, 16.0],
             "Diff cut short",
-            11.0,
+            12.0,
             t3(colors),
             TextStyle::default(),
         );
@@ -493,7 +493,7 @@ fn diff_head(
             DIFF_HEAD - 4.0,
         ],
         &file.path,
-        11.5,
+        12.0,
         t2(colors),
         TextStyle {
             medium: true,

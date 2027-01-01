@@ -311,7 +311,7 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
 
 #[path = "chrome/header_row.rs"]
 mod header_row;
-pub(in crate::app) use header_row::location_rect;
+pub(in crate::app) use header_row::{cut_title_rect, location_rect};
 use header_row::{HeaderRow, header_right, header_row, place_chips};
 #[path = "chrome/toolbar.rs"]
 mod toolbar;
@@ -417,7 +417,7 @@ pub(super) fn header_tooltip(
         scene,
         [x + 8.0, y, width - 16.0, 24.0],
         text,
-        11.0,
+        12.0,
         colors.text,
         false,
     );
@@ -551,7 +551,7 @@ use status::{PaneStatusStyle, paint_status_pill, status_dot};
 pub(super) use status::{status_pill_width_for, status_pill_words};
 
 /// Header text size and the process tile beside it (`docs/design/design-system.md` §3, §4).
-const HEADER_TITLE_SIZE: f32 = 12.5;
+const HEADER_TITLE_SIZE: f32 = 13.0;
 const HEADER_PATH_SIZE: f32 = 12.0;
 const HEADER_TILE: f32 = super::icon_metrics::TILE_ROW;
 
@@ -742,7 +742,17 @@ pub(super) fn header(
     } = row;
     scene.text(UiText {
         rect: [title_x, y, alloc.title, first_line],
-        text: title.to_owned(),
+        // Cut at the end of a whole word, with an ellipsis; the full text is the pane's name.
+        text: super::kit::fit_title(
+            title,
+            HEADER_TITLE_SIZE,
+            if focused {
+                super::kit::Weight::Semibold
+            } else {
+                super::kit::Weight::Medium
+            },
+            alloc.title,
+        ),
         color: if focused {
             colors.text
         } else {
@@ -1075,7 +1085,7 @@ pub(super) fn broadcast_badge(scene: &mut UiScene, header: Rect, colors: ChromeC
         scene,
         [rect[0] + 8.0, rect[1], w - 12.0, 18.0],
         "BROADCAST",
-        9.0,
+        12.0,
         colors.accent,
         true,
     );

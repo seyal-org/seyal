@@ -1115,7 +1115,7 @@ fn details(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3]) -> f32 {
     if !add.draft.tags.is_empty() {
         let mut across = x;
         for tag in &add.draft.tags {
-            let width = (kit::text_width(tag, 11.5) + 16.0).min(w);
+            let width = (kit::text_width(tag, 12.0) + 16.0).min(w);
             if across > x && across + width > x + w {
                 across = x;
                 at += 26.0;
@@ -1128,7 +1128,7 @@ fn details(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3]) -> f32 {
             pen.cut(
                 [across + 8.0, at + 3.0, width - 12.0, HELP],
                 tag,
-                11.5,
+                12.0,
                 second,
                 Weight::Regular,
             );

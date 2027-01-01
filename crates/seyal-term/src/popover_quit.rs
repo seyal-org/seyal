@@ -61,7 +61,7 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
     let chip = r.state.as_ref().map(|(word, tone)| {
         let status = row_status(word, *tone);
         let width = status.map_or_else(
-            || crate::app::kit::text_width(word, 10.5) + 12.0,
+            || crate::app::kit::text_width(word, 12.0) + 12.0,
             |_| crate::app::chrome::status_pill_width_for(word),
         );
         (word, status, width)
@@ -97,7 +97,7 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
                 [x + 6.0, mid - 9.0, width - 12.0, 18.0],
                 word,
                 colors.muted,
-                10.5,
+                12.0,
                 false,
             );
         }
@@ -209,7 +209,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             [x, l.head[1], 200.0, l.head[3]],
             label,
             crate::app::tokens::text_secondary(colors.chrome.dark),
-            11.5,
+            12.0,
             false,
         );
     }

@@ -79,7 +79,7 @@ fn note_tokens(before: &str, bold: &str, after: &str, link: &str, width: f32) ->
 }
 
 fn promise_width() -> f32 {
-    kit::text_width(super::PRIVATE, 11.5) + 6.0
+    kit::text_width(super::PRIVATE, 12.0) + 6.0
 }
 
 /// Whether the promise fits between the filter and the button, on their line.
@@ -934,7 +934,7 @@ fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: Chrom
             scene,
             rect,
             super::PRIVATE,
-            11.5,
+            12.0,
             second,
             Weight::Regular,
             false,
@@ -943,7 +943,7 @@ fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: Chrom
         let top = y + drop + if below { 88.0 } else { 50.0 };
         for (i, row) in wrapped(super::PRIVATE, w).iter().enumerate() {
             let rect = [x, top + i as f32 * 18.0, w, 18.0];
-            text(scene, rect, row, 11.5, second, Weight::Regular, false);
+            text(scene, rect, row, 12.0, second, Weight::Regular, false);
         }
     }
 }
@@ -989,8 +989,8 @@ fn popup(app: &App, scene: &mut UiScene, popup: &Popup, area: UiRect, colors: Ch
     text(
         scene,
         [rect[0] + 16.0, rect[1] + 8.0, rect[2] - 32.0, 20.0],
-        &fit(&popup.title, 11.5, Weight::Semibold, rect[2] - 32.0),
-        11.5,
+        &fit(&popup.title, 12.0, Weight::Semibold, rect[2] - 32.0),
+        12.0,
         tokens::text_tertiary(colors.dark),
         Weight::Semibold,
         false,

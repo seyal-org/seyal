@@ -44,12 +44,12 @@ pub(super) fn draw(
             scene,
             [
                 card[0] + 12.0,
-                card[1] + 30.0 + index as f32 * 14.0,
+                card[1] + 30.0 + index as f32 * 16.0,
                 card[2] - 24.0,
-                14.0,
+                16.0,
             ],
             line,
-            10.5,
+            12.0,
             if *quiet { t3(colors) } else { t2(colors) },
             TextStyle::default(),
         );
