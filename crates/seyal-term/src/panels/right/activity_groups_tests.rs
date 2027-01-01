@@ -150,3 +150,15 @@ fn durations_are_plain_words() {
     assert_eq!(duration_words(3 * 3600 + 5), "3 h");
     assert_eq!(duration_words(2 * 86_400), "2 days");
 }
+
+#[test]
+fn a_run_with_a_task_title_is_listed_by_the_title() {
+    let state = state_with(json!([
+        {"run_id":"a","agent":"api","title":"Fix the login test","kind":"claude","state":"done","disposition":"closed","started_ms":NOW-600_000,"ended_ms":NOW-60_000,"files_touched":11},
+        {"run_id":"b","agent":"plain","state":"done","disposition":"closed","started_ms":NOW-700_000,"ended_ms":NOW-90_000}
+    ]));
+    assert_eq!(
+        names(&state.act_rows_at(NOW)),
+        ["Fix the login test", "plain"]
+    );
+}

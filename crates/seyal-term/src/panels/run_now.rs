@@ -235,7 +235,7 @@ fn plural(count: u64, one: &str, many: &str) -> String {
 }
 
 /// The exact live agent's projected state, or a retained run's recorded outcome.
-fn state_pill(run: &RunEvidence, now_ms: u64) -> StatePill {
+fn state_pill(run: &RunEvidence, _now_ms: u64) -> StatePill {
     let pill = |words: &str, status| StatePill {
         words: words.to_owned(),
         status,
@@ -256,19 +256,15 @@ fn state_pill(run: &RunEvidence, now_ms: u64) -> StatePill {
             return pill("Needs you", Status::AwaitingInput);
         }
     }
-    let ago = run
-        .ended_ms
-        .map(|ended| format!(" \u{b7} {} ago", elapsed(now_ms, ended)))
-        .unwrap_or_default();
     match run.disposition.as_str() {
         // Core sets `orphaned` when the service restarted under the run; it does not check tasks.
         "orphaned" => return pill("Ended at restart", Status::Exited),
         "closed" => {
             // A closed run can still have unfinished work, so only a recorded outcome is named.
             return match RunState::parse(state) {
-                RunState::Failed => pill(&format!("Failed{ago}"), Status::Failed),
-                RunState::Completed => pill(&format!("Done{ago}"), Status::Completed),
-                _ => pill(&format!("Ended{ago}"), Status::Exited),
+                RunState::Failed => pill("Failed", Status::Failed),
+                RunState::Completed => pill("Done", Status::Completed),
+                _ => pill("Ended", Status::Exited),
             };
         }
         _ => {}
@@ -297,6 +293,9 @@ fn at_phrase(at_ms: u64, now_ms: u64) -> String {
 /// took. Only what the record holds; a part Core did not record is left out.
 fn context_line(run: &RunEvidence, now_ms: u64) -> String {
     let mut who = Vec::new();
+    if run.title.is_some() && !run.agent.is_empty() {
+        who.push(plain(&run.agent, 24));
+    }
     if known(&run.kind) && !run.kind.eq_ignore_ascii_case(&run.agent) {
         who.push(kind_words(&run.kind));
     }
@@ -322,6 +321,7 @@ fn context_line(run: &RunEvidence, now_ms: u64) -> String {
                 "Took {}",
                 duration_words((ended - started) / 1_000)
             ));
+            sentences.push(format!("Finished {}", at_phrase(ended, now_ms)));
         }
         _ => {
             if let Some(last) = run.last_activity_ms
@@ -833,12 +833,27 @@ pub(in crate::app) fn now_summary(run: &RunEvidence, now_ms: u64) -> NowSummary 
             "Prune",
             "Remove its saved record, after a preview (Delete)",
         ));
+        // Every recorded event as Core kept it: the timeline tells them in sentences.
+        if !run.raw_events.is_empty() {
+            rows.push(NowRow {
+                kind: NowRowKind::Detail,
+                label: String::new(),
+                value: format!("Recorded events \u{b7} {}", run.raw_events.len()),
+                link: None,
+            });
+            rows.extend(run.raw_events.iter().map(|line| NowRow {
+                kind: NowRowKind::Detail,
+                label: String::new(),
+                value: line.clone(),
+                link: None,
+            }));
+        }
     }
     NowSummary {
-        name: if run.agent.is_empty() {
-            "Run".into()
-        } else {
-            plain(&run.agent, 24)
+        name: match (&run.title, run.agent.is_empty()) {
+            (Some(title), _) => plain(title, 48),
+            (None, true) => "Run".into(),
+            (None, false) => plain(&run.agent, 24),
         },
         pill: state_pill(run, now_ms),
         context: context_line(run, now_ms),

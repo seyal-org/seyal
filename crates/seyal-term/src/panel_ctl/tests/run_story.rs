@@ -173,3 +173,29 @@ fn export_pin_and_prune_are_rows_under_details_and_their_keys_still_act() {
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Enter)));
     assert!(app.panel_key(&WinitKey::Character("e".into())));
 }
+
+#[test]
+fn a_screen_reader_presses_the_buttons_and_the_run_actions() {
+    use accesskit::NodeId;
+    let mut app = story_app(live_run());
+    app.panels.run_evidence.as_mut().unwrap().details_open = true;
+    let press = |app: &mut App, label: &str| {
+        let panels =
+            crate::app::panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids);
+        let id = panels
+            .iter()
+            .flat_map(|panel| panel.rows.iter())
+            .find(|row| row.1.starts_with(label))
+            .unwrap_or_else(|| panic!("no row {label}"))
+            .0;
+        app.activate_accessible_activity(NodeId::from(id))
+    };
+    assert!(press(&mut app, "Ask for a Change"));
+    assert_eq!(app.pending_action.as_deref(), Some("agent.prompt"));
+    assert!(
+        press(&mut app, "Export:"),
+        "a run action under Details is a real action"
+    );
+    assert!(press(&mut app, "Review 2 Files"));
+    assert_eq!(view(&app), RunView::Changes);
+}

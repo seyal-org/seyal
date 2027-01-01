@@ -509,8 +509,31 @@ impl Runtime {
             data["handover_unreported"] = json!(true);
         }
         let data = self.redact_value(&data);
+        // The task's short title names the worker's run, only when run text is kept: a title is
+        // made from the words of the task.
+        let title = self
+            .run_setting("runs.save_text")
+            .then(|| {
+                self.x_team(|team| {
+                    team.tasks
+                        .get(id)
+                        .and_then(|t| t.ext.as_ref()?.title.clone())
+                })
+            })
+            .flatten()
+            .map(|title| self.scrub_text(&title));
         let mut book = self.runs.locked();
         let mut changed = Vec::new();
+        if let Some(row) = book
+            .rows
+            .values_mut()
+            .find(|r| receipt["run_id"] == r.run_id && !r.pruning)
+            && title.is_some()
+            && row.title != title
+        {
+            row.title = title;
+            changed.push(row.run_id.clone());
+        }
         for row in book.rows.values_mut().filter(|r| {
             receipt["run_id"] == r.run_id
                 || (r.is_live()

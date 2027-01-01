@@ -248,3 +248,35 @@ fn p04b_panel_reports_who_chose_the_agent_title() {
     assert_eq!(row(&automatic)["agent_title"], "reconciliation");
     let _ = rt.shutdown(Duration::from_secs(2));
 }
+
+#[test]
+fn p17_a_workers_run_carries_the_task_title_only_while_run_text_is_kept() {
+    for keep in [true, false] {
+        let rt = Runtime::new();
+        rt.call("settings.set", json!({"key":"runs.save_text","value":keep}))
+            .unwrap();
+        rt.call(
+            "agent.task",
+            json!({"title":"Add refund endpoint","task":"Implement the refund endpoint","access":"read",
+                "new":{"kind":"generic","argv":["/bin/cat"],"placement":"tab"}}),
+        )
+        .unwrap();
+        let list = rt.call("run.list", json!({"limit":20})).unwrap();
+        let titles: Vec<_> = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|run| run["title"].as_str())
+            .collect();
+        assert_eq!(
+            titles,
+            if keep {
+                vec!["Add refund endpoint"]
+            } else {
+                vec![]
+            },
+            "{list}"
+        );
+        let _ = rt.shutdown(Duration::from_secs(2));
+    }
+}

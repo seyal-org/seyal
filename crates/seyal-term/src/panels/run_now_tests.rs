@@ -357,7 +357,7 @@ fn failed_finished_and_ended_runs_say_so_in_words() {
         ..base()
     };
     let pill = now_summary(&finished, NOW).pill;
-    assert_eq!(pill.words, "Done \u{b7} 4m ago");
+    assert_eq!(pill.words, "Done");
     assert_eq!(pill.status, Status::Completed);
     let closed_failed = RunEvidence {
         disposition: "closed".into(),
@@ -366,7 +366,7 @@ fn failed_finished_and_ended_runs_say_so_in_words() {
         ..base()
     };
     let pill = now_summary(&closed_failed, NOW).pill;
-    assert_eq!(pill.words, "Failed \u{b7} 1m ago");
+    assert_eq!(pill.words, "Failed");
     // A program that merely ended is not called a success.
     for state in ["working", "blocked", "unknown", ""] {
         let ended = RunEvidence {
@@ -376,7 +376,7 @@ fn failed_finished_and_ended_runs_say_so_in_words() {
             ..base()
         };
         let pill = now_summary(&ended, NOW).pill;
-        assert_eq!(pill.words, "Ended \u{b7} 1m ago", "state {state:?}");
+        assert_eq!(pill.words, "Ended", "state {state:?}");
         assert_eq!(pill.status, Status::Exited);
     }
     let orphaned = RunEvidence {
@@ -674,7 +674,10 @@ fn the_header_says_who_gave_the_run_and_how_long_it_took_in_plain_words() {
     let at = local(NOW - 4 * 60_000).clock();
     assert_eq!(
         now_summary(&run, NOW).context,
-        format!("Codex. Given by lead at {at}. Took 4 min.")
+        format!(
+            "Codex. Given by lead at {at}. Took 4 min. Finished at {}.",
+            local(NOW).clock()
+        )
     );
     let unknown = RunEvidence {
         parent_agent: None,
@@ -750,4 +753,32 @@ fn ids_and_run_actions_are_under_details_and_the_keys_are_not_on_the_first_view(
         .map(|row| row.label.as_str())
         .collect();
     assert_eq!(actions, ["Export", "Pin", "Prune"]);
+}
+
+#[test]
+fn a_run_with_a_task_title_is_named_by_it_and_the_sentence_names_the_agent() {
+    let run = RunEvidence {
+        title: Some("Add refund endpoint".into()),
+        agent: "api".into(),
+        kind: "codex".into(),
+        started_ms: Some(NOW - 4 * 60_000),
+        ended_ms: Some(NOW),
+        disposition: "closed".into(),
+        run_state: "done".into(),
+        ..base()
+    };
+    let summary = now_summary(&run, NOW);
+    assert_eq!(summary.name, "Add refund endpoint");
+    assert!(
+        summary.context.starts_with("api, Codex. "),
+        "{}",
+        summary.context
+    );
+    assert_eq!(
+        summary.pill.words, "Done",
+        "the state word is only Done; the time is in the sentence"
+    );
+    assert!(summary.context.contains("Finished at"));
+    let untitled = RunEvidence { title: None, ..run };
+    assert_eq!(now_summary(&untitled, NOW).name, "api");
 }

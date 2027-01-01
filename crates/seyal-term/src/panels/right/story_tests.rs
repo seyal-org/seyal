@@ -31,7 +31,10 @@ fn events_are_told_as_sentences_with_no_sequence_kind_or_source_words() {
         json!({"seq":5,"at_ms":at,"source":"observed","kind":"state","data":{"state":"working"}});
     let line = timeline_line(&state, &who(true)).unwrap();
     assert_eq!(line.text, "Started working");
-    assert_eq!(line.detail.as_deref(), Some("Seen by Seyal"));
+    assert_eq!(
+        line.detail, None,
+        "no source words: the sentence says who stated it"
+    );
     for event in [managed_without_parent(), state, started] {
         let line = timeline_line(&event, &who(true));
         for raw in ["#", "observed", "state \u{b7}", "seyal \u{b7}"] {
@@ -136,4 +139,56 @@ fn reply_excerpts_keep_only_retained_text_by_turn() {
         json!({"kind":"prompt","data":{"generation":4,"text":"No","text_retained":true}}),
     ];
     assert_eq!(retained_reply_excerpts(&items), [(2, "Two".to_owned())]);
+}
+
+#[test]
+fn one_moment_reads_once_and_the_agents_own_words_win() {
+    let at = 1_798_804_800_000u64;
+    let ev = |seq: u64, ms: u64, source: &str, kind: &str, data: serde_json::Value| json!({"seq":seq,"at_ms":at + ms,"source":source,"kind":kind,"data":data});
+    let items = [
+        ev(1, 0, "seyal", "started", json!({})),
+        ev(2, 100, "reported", "report", json!({"state":"working"})),
+        ev(3, 110, "reported", "state", json!({"state":"working"})),
+        ev(4, 60_000, "reported", "report", json!({"state":"done"})),
+        ev(5, 60_010, "reported", "state", json!({"state":"done"})),
+        ev(
+            6,
+            60_020,
+            "reported",
+            "turn_ended",
+            json!({"state":"done","stop_reason":"end","settled":true}),
+        ),
+        ev(
+            7,
+            61_000,
+            "seyal",
+            "closed",
+            json!({"reason":"pane closed"}),
+        ),
+    ];
+    let lines: Vec<_> = tell(&items, &who(true), None)
+        .into_iter()
+        .map(|l| l.text)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "Started",
+            "Started working",
+            "Said it was done",
+            "Finished. Its pane was closed."
+        ]
+    );
+    for line in &lines {
+        assert!(
+            !line.contains("Reported:") && !line.contains("closed\""),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn raw_events_stay_reachable_in_their_recorded_form() {
+    let event = json!({"seq":5,"source":"observed","kind":"state","data":{"state":"idle"}});
+    assert_eq!(raw_line(&event).unwrap(), "#5 \u{b7} state \u{b7} observed");
 }

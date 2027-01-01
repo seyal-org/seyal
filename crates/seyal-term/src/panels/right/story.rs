@@ -16,6 +16,8 @@ pub(in crate::app) struct TimelineLine {
     pub at_ms: Option<u64>,
     pub text: String,
     pub detail: Option<String>,
+    /// What the line is about, so two lines about the same moment read once.
+    pub key: &'static str,
 }
 
 impl From<&str> for TimelineLine {
@@ -55,6 +57,7 @@ impl TimelineLine {
             at_ms: event["at_ms"].as_u64(),
             text: text.into(),
             detail: detail.filter(|detail| !detail.is_empty()),
+            key: "",
         }
     }
 }
@@ -109,12 +112,30 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
     }
     let data = &event["data"];
     let source = event["source"].as_str().unwrap_or("");
-    let said_by = match source {
-        "reported" => Some("Reported by the agent".to_owned()),
-        "observed" => Some("Seen by Seyal".to_owned()),
+    let reported = source == "reported";
+    let line = |text: &str, detail: Option<String>| Some(TimelineLine::new(event, text, detail));
+    let done = |text: &str| {
+        Some(TimelineLine {
+            key: "done",
+            ..TimelineLine::new(event, text, None)
+        })
+    };
+    let keyed = |key: &'static str, text: &str, detail: Option<String>| {
+        Some(TimelineLine {
+            key,
+            ..TimelineLine::new(event, text, detail)
+        })
+    };
+    let said = |state: &str, by_agent: bool| match state {
+        "working" => keyed("working", "Started working", None),
+        "idle" => keyed("idle", "Is ready for the next request", None),
+        "blocked" => keyed("blocked", "Is waiting for you", None),
+        "done" if by_agent => done("Said it was done"),
+        "done" => done("Finished"),
+        "failed" if by_agent => keyed("failed", "Said it failed", None),
+        "failed" => keyed("failed", "Failed", None),
         _ => None,
     };
-    let line = |text: &str, detail: Option<String>| Some(TimelineLine::new(event, text, detail));
     match kind {
         "started" => match source {
             "observed" => line("Seyal saw it at work in a terminal", None),
@@ -136,26 +157,21 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
             )
         }
         "state" => {
-            let wait = data["wait"].as_str().filter(|wait| !wait.is_empty());
-            match data["state"].as_str()? {
-                "working" => line("Started working", said_by),
-                "idle" => line("Finished a turn and is ready for the next request", said_by),
-                "blocked" => line(
-                    "Is waiting for you",
-                    wait.map(|wait| plain(wait, 96)).or(said_by),
-                ),
-                "done" => line("Finished", said_by),
-                "failed" => line("Failed", said_by),
-                _ => None,
+            let state = data["state"].as_str()?;
+            let mut out = said(state, reported)?;
+            if state == "blocked" {
+                out.detail = data["wait"]
+                    .as_str()
+                    .filter(|wait| !wait.is_empty())
+                    .map(|wait| plain(wait, 96));
             }
+            Some(out)
         }
-        "report" => match data["state"].as_str() {
-            Some(state) => line(&format!("Reported: {}", words(state)), None),
-            None => line("Sent a report", None),
-        },
+        // A report states the same thing as the state line beside it; the raw event is under Details.
+        "report" => data["state"].as_str().and_then(|state| said(state, true)),
         "turn_ended" => match data["state"].as_str() {
-            Some("failed") => line("Stopped with an error", said_by),
-            _ => line("Finished a request", said_by),
+            Some("failed") => keyed("failed", "Stopped with an error", None),
+            _ => done("Finished a request"),
         },
         "prompt" => match retained_text(data) {
             Some(text) => line(&format!("Was asked: {}", quote(text)), None),
@@ -171,8 +187,8 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
         "worktree" => {
             let place = data["home"]["path"]
                 .as_str()
-                .map(|path| plain(leaf(path), 48));
-            line("Changed its working folder", place)
+                .map(|path| plain(leaf(path), 48))?;
+            line(&format!("Worked in {place}"), None)
         }
         "git_unavailable" => line(
             "Seyal could not read the Git changes",
@@ -192,7 +208,7 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
             match (paths.as_slice(), data["source"].as_str()) {
                 ([], _) => None,
                 ([one], Some("descendant_process_cwd")) => {
-                    line(&format!("A process ran in {}", plain(leaf(one), 48)), None)
+                    line(&format!("Worked in {}", plain(leaf(one), 48)), None)
                 }
                 ([one], _) => line(&format!("Touched {}", plain(leaf(one), 48)), tool),
                 (many, _) => line(
@@ -212,13 +228,11 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
                 .as_str()
                 .or_else(|| data["status"].as_str())
                 .map_or_else(|| "updated".to_owned(), |word| words(word).to_lowercase());
-            line(
-                &format!("Task {word}"),
-                data["kind"]
-                    .as_str()
-                    .map(words)
-                    .filter(|kind| kind != "unknown"),
-            )
+            let kind = data["kind"]
+                .as_str()
+                .map(words)
+                .filter(|kind| !matches!(kind.as_str(), "unknown" | "task"));
+            keyed("task", &format!("Task {word}"), kind)
         }
         "approval" => {
             let verdict = data["outcome"]
@@ -259,17 +273,74 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
             },
             None,
         ),
-        "closed" => line(
-            "Finished",
-            data["reason"]
-                .as_str()
-                .map(words)
-                .filter(|reason| !reason.is_empty()),
-        ),
+        "closed" => {
+            let reason = data["reason"].as_str().unwrap_or("");
+            line(
+                if reason.contains("close") {
+                    "Finished. Its pane was closed."
+                } else if reason.contains("exit") {
+                    "Finished. Its program exited."
+                } else {
+                    "Finished."
+                },
+                None,
+            )
+        }
         "orphaned" => line("Ended when Seyal restarted", None),
         "scanned" => None,
-        other => line(&kind_words(&words(other)), said_by),
+        other => line(&kind_words(&words(other)), None),
     }
+}
+
+/// The events of a page as sentences. A state, its report and the turn's end that all tell the
+/// same moment read once: the lines of one kind within five seconds of each other merge, the
+/// one that says most (what the agent itself said) is kept. `prev` is the page before's last line.
+pub(in crate::app) fn tell(
+    items: &[Value],
+    who: &Who<'_>,
+    prev: Option<&TimelineLine>,
+) -> Vec<TimelineLine> {
+    let mut out: Vec<TimelineLine> = Vec::new();
+    for line in items.iter().filter_map(|event| timeline_line(event, who)) {
+        let earlier = out.last().or(prev);
+        let same_moment = earlier.is_some_and(|earlier| {
+            !line.key.is_empty()
+                && earlier.key == line.key
+                && (line.key != "task" || earlier.text == line.text)
+                && match (earlier.at_ms, line.at_ms) {
+                    (Some(a), Some(b)) => b.abs_diff(a) < 5_000,
+                    _ => false,
+                }
+        });
+        if same_moment {
+            // Keep the wording of the agent's own statement over Seyal's.
+            if let Some(last) = out.last_mut()
+                && line.text.starts_with("Said")
+            {
+                *last = line;
+            }
+            continue;
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// One event as it was recorded, for the Details: sequence, kind, who stated it and its text.
+pub(in crate::app) fn raw_line(event: &Value) -> Option<String> {
+    let kind = event["kind"].as_str()?;
+    let text = event["data"]["text"]
+        .as_str()
+        .or_else(|| event["data"]["message"].as_str())
+        .map(|text| format!(" \u{b7} {}", plain(text, 112)))
+        .unwrap_or_default();
+    Some(format!(
+        "#{} \u{b7} {} \u{b7} {}{}",
+        event["seq"].as_u64().unwrap_or(0),
+        plain(kind, 48),
+        plain(event["source"].as_str().unwrap_or("unverified"), 24),
+        text
+    ))
 }
 
 fn plain_name(name: &str) -> String {

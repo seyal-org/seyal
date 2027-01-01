@@ -119,6 +119,9 @@ pub(super) struct Record {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tasks_truncated: bool,
     pub pinned: bool,
+    /// The title of the task this run was given, kept only while run text is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub revision: u64,
     pub dropped_events: u64,
     pub events: VecDeque<Event>,
@@ -187,6 +190,7 @@ impl Record {
             tasks: BTreeMap::new(),
             tasks_truncated: false,
             pinned: false,
+            title: None,
             revision: 0,
             dropped_events: 0,
             events: VecDeque::new(),
@@ -309,7 +313,7 @@ impl Record {
         let stalled = self.is_live()
             && self.state == State::Working
             && quiet >= quiet_secs.saturating_mul(1000);
-        json!({
+        let mut summary = json!({
             "run_id":self.run_id,"root_run_id":self.root_run_id,"parent_run_id":self.parent_run_id,
             "agent":self.agent,"kind":self.kind,"driver":self.driver,"starter":self.starter,
             "session":self.session,"pane":self.pane,"started_ms":self.started_ms,"ended_ms":self.ended_ms,
@@ -323,7 +327,11 @@ impl Record {
             "task_count":self.tasks.len(),"tasks_truncated":self.tasks_truncated,"repo_count":self.repos.len(),"worktree_count":self.worktrees.len(),
             "git_transaction_pending":self.pending_git.is_some(),
             "files_touched":self.worktrees.iter().filter_map(|l|l.anchor.as_ref()).map(|a|a.changes.files.len()).sum::<usize>(),
-        })
+        });
+        if let Some(title) = &self.title {
+            summary["title"] = json!(title);
+        }
+        summary
     }
 
     pub(super) fn view(&self, quiet_secs: u64) -> Value {

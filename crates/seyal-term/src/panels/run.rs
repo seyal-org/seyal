@@ -158,6 +158,8 @@ pub(in crate::app) struct RunEvidence {
     pub commits: Vec<String>,
     /// Bounded, source-labelled Core timeline summaries for the selected run.
     pub timeline: Vec<super::right::story::TimelineLine>,
+    /// The recorded events as Core kept them, for Details (bounded like the timeline).
+    pub raw_events: Vec<String>,
     pub timeline_next: u64,
     pub timeline_more: bool,
     pub timeline_new_activity: bool,
@@ -172,6 +174,8 @@ pub(in crate::app) struct RunEvidence {
     pub reply_excerpts: Vec<(u64, String)>,
     /// The agent that gave this run its task, when the run list names it.
     pub parent_agent: Option<String>,
+    /// The title of the task the run was given, when Core kept it.
+    pub title: Option<String>,
     /// Whether the agent itself has stated anything in the events seen so far.
     pub reports_seen: bool,
     /// Reply text is fetched only after the person opens the Reply view.

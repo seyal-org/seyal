@@ -719,6 +719,18 @@ impl App {
         true
     }
 
+    /// A screen reader pressing one of the Summary's buttons or a run action under Details.
+    pub(super) fn activate_run_control(&mut self, control: panels::RunControl) -> bool {
+        match control {
+            panels::RunControl::Button(kind) => self.press_run_button(kind),
+            panels::RunControl::Action(RunAction::Export) => self.export_selected_run(),
+            panels::RunControl::Action(RunAction::Pin) => self.toggle_selected_run_pin(),
+            panels::RunControl::Action(RunAction::Prune) => self.preview_selected_run_prune(),
+            _ => return false,
+        }
+        true
+    }
+
     /// The Summary's buttons: Review opens the run's changes; Ask for a Change writes to the same
     /// agent through `agent.prompt`, and says why it cannot when the agent is not running.
     pub(super) fn press_run_button(&mut self, kind: NowButtonKind) {

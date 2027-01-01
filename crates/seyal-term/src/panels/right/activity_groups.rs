@@ -186,7 +186,7 @@ impl PanelsState {
                     ActRow {
                         key: None,
                         run_id: Some(run.run_id.clone()),
-                        name: format!("{indent}{}", run.agent),
+                        name: format!("{indent}{}", run.title.as_deref().unwrap_or(&run.agent)),
                         tile: Some("agent".into()),
                         chip: run_word(run),
                         age: None,

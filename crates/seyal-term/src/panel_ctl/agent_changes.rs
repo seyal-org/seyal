@@ -674,13 +674,20 @@ impl App {
             parent: run.parent_agent.as_deref(),
             silent: run.source == "observed" && !run.reports_seen,
         };
-        let mut items = result["items"]
+        let page: Vec<Value> = result["items"]
             .as_array()
             .into_iter()
             .flatten()
             .take(64)
-            .filter_map(|event| story::timeline_line(event, &who))
-            .collect::<Vec<_>>();
+            .cloned()
+            .collect();
+        let mut items = story::tell(&page, &who, run.timeline.last());
+        run.raw_events
+            .extend(page.iter().filter_map(story::raw_line));
+        if run.raw_events.len() > 128 {
+            let drop = run.raw_events.len() - 128;
+            run.raw_events.drain(..drop);
+        }
         run.timeline.append(&mut items);
         if run.timeline.len() > 128 {
             let drop = run.timeline.len() - 128;
@@ -769,13 +776,15 @@ impl App {
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
         );
-        let timeline_items: Vec<_> = timeline["items"]
+        let page: Vec<Value> = timeline["items"]
             .as_array()
             .into_iter()
             .flatten()
             .take(64)
-            .filter_map(|event| story::timeline_line(event, &who))
+            .cloned()
             .collect();
+        let timeline_items = story::tell(&page, &who, None);
+        let raw_events: Vec<String> = page.iter().filter_map(story::raw_line).collect();
         let timeline_text_available =
             timeline["items"]
                 .as_array()
@@ -901,7 +910,12 @@ impl App {
                 .to_owned(),
             commits: Vec::new(),
             timeline: timeline_items,
+            raw_events,
             reply_excerpts,
+            title: run["title"]
+                .as_str()
+                .filter(|title| !title.is_empty())
+                .map(|title| super::panels::plain(title, 48)),
             parent_agent: parent_agent.clone(),
             reports_seen,
             timeline_next: timeline["next"].as_u64().unwrap_or(0),

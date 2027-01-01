@@ -51,6 +51,10 @@ pub(in crate::app) enum RunControl {
     Needs,
     View(RunView),
     Details,
+    /// Export, Pin or Prune under Details.
+    Action(run_now::RunAction),
+    /// Review or Ask for a Change under the Summary.
+    Button(run_now::NowButtonKind),
 }
 
 #[derive(Clone, Copy)]
@@ -181,6 +185,7 @@ pub(in crate::app) fn accessible_panels(
                         };
                         let action = match row.kind {
                             run_now::NowRowKind::Toggle => Some(RunControl::Details),
+                            run_now::NowRowKind::Action(act) => Some(RunControl::Action(act)),
                             _ => row.link.map(RunControl::View),
                         };
                         let id = action.map_or(A11Y_RIGHT + 16 + i as u64, |action| {
@@ -203,23 +208,21 @@ pub(in crate::app) fn accessible_panels(
                     if !story.is_empty() {
                         rows.insert(0, (A11Y_RIGHT + 14, story.join(" "), false));
                     }
-                    rows.push((
-                        A11Y_RIGHT + 15,
-                        format!(
-                            "Buttons: {}. Down Arrow reaches them, Enter presses one.",
-                            summary
-                                .buttons
-                                .iter()
-                                .map(|button| if button.enabled {
-                                    button.label.clone()
-                                } else {
-                                    format!("{} (not possible now)", button.label)
-                                })
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ),
-                        false,
-                    ));
+                    for button in &summary.buttons {
+                        let action = RunControl::Button(button.kind);
+                        let id = ids.run_control_id(RunControlState {
+                            action,
+                            disabled: !button.enabled,
+                            selected: None,
+                            expanded: None,
+                        });
+                        let label = if button.enabled {
+                            button.label.clone()
+                        } else {
+                            format!("{}, not possible now", button.label)
+                        };
+                        rows.push((id, label, false));
+                    }
                     (
                         format!(
                             "Run summary for {}. Left and Right, or N, T, C, V and K, change the view.",

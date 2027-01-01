@@ -1072,3 +1072,33 @@ fn p10c_the_focused_pane_keeps_its_outline_in_a_single_agent_tab() {
         card_of(&app, pane)
     );
 }
+
+#[test]
+fn a_tab_with_no_running_pane_says_so_and_offers_a_terminal_and_closing_it() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1220, 1200);
+    app.scale = 2.0;
+    app.views.clear();
+    let rect = app
+        .empty_workspace_rect()
+        .expect("nothing is running in the shown tab");
+    assert!(app.empty_is_tab_without_pane(), "the workspace has a tab");
+    assert_eq!(app.empty_words().0, "This tab has no running pane");
+    let first = app.empty_workspace_button().unwrap();
+    let close = app.empty_close_tab_button().expect("Close Tab is offered");
+    assert!(close[1] >= first[1] + first[3] && contains(rect, [close[0], close[1] + close[3]]));
+    // Close Tab asks before it closes anything.
+    let centre = [close[0] + close[2] * 0.5, close[1] + close[3] * 0.5];
+    assert!(app.press_empty_workspace(centre));
+    assert!(app.confirm.is_some(), "closing a tab is confirmed");
+    // A workspace without tabs still says "No tabs".
+    let mut bare = app_with_real_tabs(1).0;
+    let id = bare.call("workspace.create", json!({"name":"Bare"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    bare.call("workspace.activate", json!({"workspace":id}));
+    bare.refresh_layout();
+    assert_eq!(bare.empty_words().0, "No tabs in this workspace");
+    assert!(bare.empty_close_tab_button().is_none());
+}

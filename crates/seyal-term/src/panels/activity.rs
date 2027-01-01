@@ -157,6 +157,8 @@ pub(in crate::app) struct RunItem {
     pub kind: String,
     /// How many files the run's Git evidence says it changed; absent when Core did not say.
     pub files: Option<u64>,
+    /// The title of the task the run was given, when Core kept it.
+    pub title: Option<String>,
     pub agent: String,
     pub state: RunState,
     pub disposition: String,
@@ -182,6 +184,7 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
                 ended_ms: item["ended_ms"].as_u64(),
                 kind: opt(&item["kind"], 24).unwrap_or_default(),
                 files: item["files_touched"].as_u64(),
+                title: opt(&item["title"], 48),
                 agent: opt(&item["agent"], 48).unwrap_or_else(|| "Run".into()),
                 state: RunState::parse(opt(&item["state"], 32).as_deref().unwrap_or("")),
                 disposition: opt(&item["disposition"], 24).unwrap_or_else(|| "live".into()),

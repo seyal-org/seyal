@@ -55,35 +55,34 @@ pub(in crate::app) fn stamp_at(unix_ms: u64, offset_secs: i64) -> Stamp {
     }
 }
 
-/// The local zone's offset from UTC at `unix_ms`, in seconds; 0 when the zone cannot be read.
+/// The local zone's offset from UTC at `unix_ms`, in seconds; none when the zone cannot be read
+/// (and on platforms without `localtime_r`). The one place the client asks the C library.
 #[cfg(unix)]
-fn zone_offset(unix_ms: u64) -> i64 {
+pub(in crate::app) fn zone_offset(unix_ms: u64) -> Option<i64> {
     use std::mem::MaybeUninit;
-    let Ok(at) = libc::time_t::try_from(unix_ms / 1_000) else {
-        return 0;
-    };
+    let at = libc::time_t::try_from(unix_ms / 1_000).ok()?;
     let mut local = MaybeUninit::<libc::tm>::uninit();
     // SAFETY: `localtime_r` reads the time_t we pass and writes only into the `tm` we pass, and
     // unlike `localtime` keeps no shared static buffer. `tm` is read only after it reports
     // success (a non-null result), when every field has been initialised.
     unsafe {
         if libc::localtime_r(&at, local.as_mut_ptr()).is_null() {
-            return 0;
+            return None;
         }
         // `tm_gmtoff` is a `long`: already 64 bits here, narrower on some targets.
         #[allow(clippy::useless_conversion)]
-        i64::from(local.assume_init().tm_gmtoff)
+        Some(i64::from(local.assume_init().tm_gmtoff))
     }
 }
 
 #[cfg(not(unix))]
-fn zone_offset(_unix_ms: u64) -> i64 {
-    0
+pub(in crate::app) fn zone_offset(_unix_ms: u64) -> Option<i64> {
+    None
 }
 
-/// `unix_ms` on the local clock.
+/// `unix_ms` on the local clock (UTC when the zone cannot be read).
 pub(in crate::app) fn local(unix_ms: u64) -> Stamp {
-    stamp_at(unix_ms, zone_offset(unix_ms))
+    stamp_at(unix_ms, zone_offset(unix_ms).unwrap_or(0))
 }
 
 #[cfg(test)]
@@ -112,5 +111,16 @@ mod tests {
         assert_eq!(feb29.date(), "29 Feb");
         let next = stamp_at(1_709_210_400_000 + 86_400_000, 0);
         assert_eq!((next.date(), next.day - feb29.day), ("1 Mar".to_owned(), 1));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod zone_tests {
+    use super::*;
+
+    #[test]
+    fn the_zone_offset_is_a_plausible_number_of_seconds() {
+        let offset = zone_offset(1_798_804_800_000).expect("the test machine has a zone");
+        assert!((-14 * 3_600..=14 * 3_600).contains(&offset), "{offset}");
     }
 }

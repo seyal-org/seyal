@@ -54,7 +54,7 @@ pub(super) struct RunHeights {
 fn head_height(run: &RunEvidence, width: f32) -> f32 {
     let summary = now_summary(run, now_ms());
     NAME_ROW
-        + kit::wrap_lines(&summary.context, width, 10.5, 2)
+        + kit::wrap_lines(&summary.context, width, 10.5, 3)
             .len()
             .max(1) as f32
             * FACTS_ROW
@@ -351,7 +351,7 @@ fn draw_head(scene: &mut UiScene, layout: &RightLayout, run: &RunEvidence, color
             ..TextStyle::default()
         },
     );
-    for (index, line) in kit::wrap_lines(&summary.context, (head[2] - 16.0).max(0.0), 10.5, 2)
+    for (index, line) in kit::wrap_lines(&summary.context, (head[2] - 16.0).max(0.0), 10.5, 3)
         .iter()
         .enumerate()
     {

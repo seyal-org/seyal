@@ -23,11 +23,11 @@ mod right;
 pub(super) use right::agent_changes::{
     AgentChanges, ChangedFile, Changes, READ_ONLY, parse_changes,
 };
-pub(super) use right::story;
 pub(super) use right::{
     ACT_ROW, ActItem, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_hit, act_keep_visible,
     button_rects, panel_layout, right_hit, right_layout,
 };
+pub(super) use right::{local_time, story};
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
 pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows};
