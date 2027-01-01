@@ -1440,28 +1440,6 @@ pub(super) fn empty_state(
 // K10 toast
 // ---------------------------------------------------------------------------------------------
 
-pub(super) const TOAST_WIDTH: f32 = 330.0;
-pub(super) const TOAST_EDGE: f32 = 22.0;
-const TOAST_PAD: f32 = 13.0;
-const TOAST_GAP: f32 = 8.0;
-const TOAST_TILE: f32 = super::icon_metrics::TILE_PROMINENT;
-const TOAST_CLOSE: f32 = 22.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ToastKind {
-    /// An agent waits: Jump (Primary, with the chord) and Later.
-    Attention,
-    /// An agent finished (its turn or its run): Jump and Later, with the agent's tile and no
-    /// waiting mark.
-    Finished,
-    /// An agent failed: Jump and Later, with the agent's tile and the failure mark.
-    Failed,
-    /// Information: Dismiss, and Details when there is detail.
-    Info,
-    /// A failure: like information, with the alert tile.
-    Problem,
-}
-
 #[path = "kit/toast.rs"]
 mod toast;
 pub(super) use toast::*;
