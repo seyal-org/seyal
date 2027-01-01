@@ -445,7 +445,8 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
         .filter_map(|o| o["pid"].as_i64().filter(|p| *p > 0))
         .map(|p| p as i32)
         .collect();
-    roots.extend(job_roots.into_iter().map(|pid| Root {
+    let workflow_roots = rt.workflows.process_roots();
+    roots.extend(job_roots.into_iter().chain(workflow_roots).map(|pid| Root {
         origin: Origin::Job,
         pid,
         tty: None,

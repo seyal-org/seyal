@@ -767,6 +767,14 @@ impl Runtime {
                 "label": plain(&redact(j["command"].as_str().unwrap_or("")), MAX_LABEL),
                 "secs": j["elapsed_ms"].as_u64().unwrap_or(0) / 1000, "started_by": j["started_by"]}));
         }
+        if let Ok(runs) = self.call("workflow.runs", json!({}))
+            && let Some(runs) = runs.as_array()
+        {
+            bg.extend(runs.iter().map(|run| json!({
+                "kind":"workflow","id":run["run_id"],"label":plain(&redact(run["name"].as_str().unwrap_or_default()), MAX_LABEL),
+                "steps":run["steps"],"stopped":run["stopped"],"active":run["active"],
+            })));
+        }
         if let Some(Some(table)) = table {
             self.background_processes(agents, table, &mut bg);
         }

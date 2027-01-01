@@ -612,6 +612,16 @@
     "work.link": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "work.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "work.search": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "workflow.check": "scope=read effect=observe sens=secret idem=safe cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "workflow.delete": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "workflow.get": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "workflow.import": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "workflow.list": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "workflow.resume": "scope=control effect=execute sens=secret idem=once cancel=cancellable class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "workflow.run": "scope=control effect=execute sens=secret idem=once cancel=cancellable class=targeted targets=[session:session] approvable=false schedulable=false family=-",
+    "workflow.runs": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "workflow.save": "scope=control effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=false family=-",
+    "workflow.stop": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "workspace.activate": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "workspace.activate_slot": "scope=control effect=execute sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "workspace.close": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -627,5 +637,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 33
+  "policy_revision": 34
 }

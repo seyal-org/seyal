@@ -88,6 +88,12 @@ agent agents
 agents_api.rs agents
 agents_api agents
 agents agents
+workflows/actions.rs agents
+workflows/execute.rs agents
+workflows/library.rs agents
+workflows/records.rs agents
+workflows/target.rs agents
+workflows/tests_actions.rs agents
 workflows agents
 usage agents
 activity.rs agents

@@ -297,6 +297,10 @@ impl crate::runtime::Runtime {
     }
 
     /// Whether the label `name` protects its targets now.
+    pub(crate) fn workflow_context_environment(&self, context: &str) -> Option<String> {
+        for_context(&self.labels(), context)
+    }
+
     pub(crate) fn label_protected(&self, name: &str) -> bool {
         self.protection_on() && self.labels().iter().any(|l| l.name == name && l.protected)
     }
@@ -420,6 +424,33 @@ impl crate::runtime::Runtime {
             .iter()
             .filter(|x| names_destination(dest, x))
             .find_map(|x| for_host(&labels, x.environment.as_deref(), x.group.as_deref()))
+    }
+
+    pub(crate) fn workflow_destination_environment(&self, destination: &str) -> Option<String> {
+        if let Some(environment) = self.destination_environment(destination)
+            && self.label_protected(&environment)
+        {
+            return Some(environment);
+        }
+        let labels = self.labels();
+        self.rx()
+            .hosts
+            .locked()
+            .profiles
+            .iter()
+            .filter(|profile| profile.id == destination || profile.label == destination)
+            .filter_map(|profile| {
+                for_host(
+                    &labels,
+                    profile.environment.as_deref(),
+                    profile.group.as_deref(),
+                )
+            })
+            .find(|name| {
+                labels
+                    .iter()
+                    .any(|label| label.name == *name && label.protected)
+            })
     }
 
     /// Refuses input to protected sessions for a caller that may not reach them (CONN-004).

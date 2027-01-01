@@ -5,13 +5,15 @@ pub(crate) struct ImportResult {
     pub workflows: Vec<Workflow>,
     pub errors: Vec<(usize, Error)>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum ImportFormat {
     Toml,
     Yaml,
     Json,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum HistoryShell {
     Zsh,
     Bash,
@@ -56,8 +58,10 @@ fn import_command_list(source: &str) -> Result<Workflow, Error> {
         commands: Option<Vec<String>>,
         steps: Option<Vec<String>>,
     }
-    let list: List = serde_json::from_str(source)
-        .map_err(|_| Error::State("unsupported workflow file format"))?;
+    let list: List = serde_json::from_str(source).map_err(|error| Error::Invalid {
+        line: error.line().max(1),
+        reason: "unsupported JSON workflow file format",
+    })?;
     if list.commands.is_some() && list.steps.is_some() {
         return Err(Error::State("choose commands or steps, not both"));
     }

@@ -53,6 +53,37 @@ pub(crate) fn grant_ended() -> Option<String> {
     GRANT_ENDED.with(|g| g.borrow().clone())
 }
 
+pub(crate) struct WorkflowReservation<'a> {
+    rt: &'a Runtime,
+    token: Option<String>,
+    id: &'a str,
+    worker: &'a str,
+}
+
+impl WorkflowReservation<'_> {
+    pub(crate) fn commit(mut self) {
+        self.token = None;
+    }
+}
+
+impl Drop for WorkflowReservation<'_> {
+    fn drop(&mut self) {
+        if let Some(token) = &self.token {
+            let mut table = self.rt.st.tokens.locked();
+            if let Some(owned) = table.owned.get_mut(token) {
+                owned.retain(|entry| {
+                    !(entry.0 == "workflow"
+                        && entry.1 == self.id
+                        && entry.2.as_deref() == Some(self.worker))
+                });
+                if owned.is_empty() {
+                    table.owned.remove(token);
+                }
+            }
+        }
+    }
+}
+
 impl Runtime {
     fn session_quota_limit(&self) -> usize {
         #[cfg(test)]
@@ -192,6 +223,7 @@ impl Runtime {
                 // A pack that is off stopped its jobs: they are gone.
                 Err(e) => e.code != "not_found" && e.code != "disabled",
             },
+            "workflow" => self.workflow_is_active(&e.1, e.2.as_deref()),
             "session" | "forward" | "host" => self.thing_alive(e),
             _ => {
                 let live_agent = self
@@ -261,7 +293,9 @@ impl Runtime {
         // bounds (`grant_kind_admit`), so none of them uses up the room for the others.
         let live = |me: &Self| {
             me.st.tokens.locked().owned.get(&token).map_or(0, |l| {
-                l.iter().filter(|e| matches!(e.0, "job" | "agent")).count()
+                l.iter()
+                    .filter(|e| matches!(e.0, "job" | "agent" | "workflow"))
+                    .count()
             })
         };
         if live(self) < MAX_LIVE {
@@ -275,6 +309,39 @@ impl Runtime {
             ));
         }
         Ok(())
+    }
+
+    /// Charge before publishing the run, so concurrent workflows cannot both take the
+    /// same last slot. Stale work is pruned by grant_work_admit before the run lock is held.
+    pub(crate) fn reserve_workflow_run<'a>(
+        &'a self,
+        id: &'a str,
+        worker: &'a str,
+    ) -> Result<WorkflowReservation<'a>, ErrorBody> {
+        let mut reservation = WorkflowReservation {
+            rt: self,
+            token: None,
+            id,
+            worker,
+        };
+        if let Some(token) = Self::grant_token() {
+            let mut tokens = self.st.tokens.locked();
+            let owned = tokens.owned.entry(token.clone()).or_default();
+            // The run lock excludes another live worker for this ID. Rotate the
+            // charge so a pending prune for its earlier worker cannot remove it.
+            owned.retain(|entry| !(entry.0 == "workflow" && entry.1 == id));
+            if owned
+                .iter()
+                .filter(|entry| matches!(entry.0, "job" | "agent" | "workflow"))
+                .count()
+                >= MAX_LIVE
+            {
+                return Err(err("busy", "this grant has reached its live work limit"));
+            }
+            owned.push(("workflow", id.to_owned(), Some(worker.to_owned())));
+            reservation.token = Some(token);
+        }
+        Ok(reservation)
     }
 
     /// Like [`Self::grant_work_admit`] for sessions, forwards and host connections, each kind with
@@ -391,7 +458,7 @@ impl Runtime {
         // Jobs and agents first (closing an agent's session under it would race its own close),
         // then sessions, then forwards, and the connections that carried them last.
         let rank = |k: &str| match k {
-            "job" => 0,
+            "job" | "workflow" => 0,
             "agent" => 1,
             "session" => 2,
             "forward" => 3,
@@ -405,6 +472,7 @@ impl Runtime {
             // what authorizes cancelling the revoked caller's job.
             let stopped = access::as_embedding(|| match e.0 {
                 "job" => self.call("job.cancel", json!({"job": e.1})).is_ok(),
+                "workflow" => self.call("workflow.stop", json!({"run_id": e.1})).is_ok(),
                 "session" => {
                     // CONN-012: a pane on a saved host, ssh destination or Kubernetes context stays
                     // unless the person asked for them to close with the grant.
@@ -449,6 +517,7 @@ impl Runtime {
             });
             if stopped {
                 match e.0 {
+                    "workflow" => continue,
                     "job" => &mut jobs,
                     "session" => &mut sessions,
                     "forward" => &mut forwards,

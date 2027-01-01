@@ -41,3 +41,37 @@ By default, closing the window keeps idle shells running in the background servi
 Set `quit.behavior = "keep"` to leave shells running when you close or quit, or choose **Keep running in background and close** if prompted. With `quit.behavior = "stop"`, closing can end shells without asking. A pending request or an agent that is working, blocked or has unknown state still triggers the dialog.
 
 See [session state and restore](/terminal/session-state/) before ending the service or rebooting.
+
+## Save and run a workflow through Core
+
+**Not in release 1.0.0.** These actions are available in builds that include the saved workflow action registry. Run `seyal --ctl help workflow.run` to check your build.
+
+A workflow is a TOML definition with a name, a place and ordered steps. This example asks for one value and passes it to the command as one shell argument.
+
+```toml
+name = "Show a label"
+place = "project"
+pinned = false
+
+[[prompts]]
+name = "label"
+kind = "text"
+
+[[steps]]
+command = "printf '%s\\n' {{label}}"
+```
+
+Project definitions live in `.seyal/workflows/<id>.toml` under the project directory. Edit that file by hand or use `workflow.save` with the project directory and the TOML as `source`. Omit `project` to save in the local Core’s private library. The ID is the filename without `.toml`. Use letters, digits, dashes or underscores. To replace a definition through the action, include its current `revision` from `workflow.get`.
+
+- Use `workflow.list` with `query` to search names and commands. Include `project` to search the project library as well. Use `workflow.get` to read a complete saved definition. If a file is malformed, Core reports the file and its parse diagnostic.
+- Use `workflow.check` with `id` or draft `source` to validate the definition. With the required answers supplied, it returns a shell-specific preview. Secret prompts use variable references in the preview. Supported prompts include text, list, yes or no, file, folder, server, cluster, pod, and secret.
+- To run, pass `id` to `workflow.run`. When supplying prompt values, include the current `revision` from `workflow.get` or `workflow.check`. Send ordinary values in `answers` and secret values in `secrets`, keyed by prompt name. A project workflow asks the person to review the exact definition before first use and after a change or rename. Pass the reviewed revision as `review_revision`. Core asks for a separate, single-use `confirm_target` on a protected target.
+- With `session`, Core uses the verified local pane context. Without `session`, use `cwd` and optionally specify `shell` as bash, zsh or fish. Each step runs in its own Core-owned child and the next starts only after an exit status of zero. Steps have separate shell state. When the Core stays running, reopening a window can read the same run with `workflow.runs`.
+- A run has one Activity entry with step status. `workflow.stop` stops the running step. `workflow.resume` retries the failed step with the original answers while the owner Core still holds them. After a service restart, supply the answers and secrets again. An interrupted step with an unknown result cannot be retried through the failed-step action.
+- `workflow.run` with `type_only: true` inserts one control-free line at a verified empty local shell prompt. Type It requires a session and a workflow without secret prompts.
+- Use a client that sends secret answers directly to Core. Core gives those values to the execution child in its environment and omits answers and command output from run records and Activity. Last non-secret answers are available while the Core stays running.
+- Use `workflow.import` with explicitly identified TOML, JSON or YAML sources, or pass selected shell history lines. It returns definitions for review and save. Delete a saved workflow with `workflow.delete`, then use `edit.undo` with the returned `undo_revision` to restore it.
+
+An agent can propose a definition for you to save. To run a workflow in a separate local child, a grant needs the workflow action and permission to start a local job. A grant limited to terminal input cannot launch a separate child. For a remote pane, the connected Core can identify that the target is unavailable for this executor. Run actions are explicit and never triggered by connecting or starting the Core.
+
+The action registry revision changes with this feature. Reissue grants that were created under the prior revision before using them with this build.

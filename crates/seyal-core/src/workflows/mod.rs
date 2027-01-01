@@ -1,15 +1,22 @@
-//! Standalone workflow domain; stage two connects this to the action registry.
-//! Dispatch is one step per executor-owned child process. An existing pane cannot acquire
-//! secret bindings through PTY input; it must refuse that handoff. There is no joined-step
-//! wrapper: without authenticated shell reports an ambiguous result is Unknown for its attempt.
+//! Saved workflows, their action contract, and Core-owned execution.
+//! Steps run in individual children. Only child exit evidence can complete a step; a lost
+//! child leaves an Unknown attempt. Secret bindings never go to an existing pane.
+pub(crate) mod actions;
+mod execute;
 mod fill;
 mod import;
 mod lexer;
+mod library;
 mod model;
+mod records;
 mod run;
+#[cfg(test)]
 mod store;
+mod target;
 mod trust;
 mod yaml;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_actions;

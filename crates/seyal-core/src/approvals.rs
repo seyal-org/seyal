@@ -221,6 +221,18 @@ impl Runtime {
             return Err(err("busy", "too many open approvals"));
         }
         let mut review = self.approval_review(&a.action, &args, None);
+        if a.action == "workflow.save" {
+            if !args["project"].is_null() {
+                return Err(err(
+                    "denied",
+                    "ask the person to save this definition in the project",
+                ));
+            }
+            review["kind"] = json!("workflow_save");
+            review["consequence"] = json!(
+                "Saves the displayed definition to the local workflow library. No command runs."
+            );
+        }
         let closed_target = if matches!(a.action.as_str(), "closed.reopen" | "closed.reopen_last") {
             let target = self.closed_approval_target(&a.action, &args)?;
             review["kind"] = json!("closed_reopen");
@@ -455,6 +467,12 @@ impl Runtime {
                     let mut args = args;
                     args["confirm"] = Value::Bool(true);
                     self.with_reviewed_close(shown, || self.call(&a.action, args))
+                } else if a.action == "workflow.save" {
+                    let approved =
+                        crate::access::Caller::approved(&caller, &a.action, "control", &args);
+                    crate::access::with_caller(Some(approved), || {
+                        self.with_workflow_save_approval(|| self.call(&a.action, args))
+                    })
                 } else if pane_approval_owner().is_some() {
                     if crate::access::spawn_creates(&a.action, &args) {
                         self.invoke_pane_spawn(&caller, &a.action, args, true)

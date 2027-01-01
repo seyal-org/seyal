@@ -226,6 +226,19 @@ impl crate::runtime::Runtime {
     /// Read from the system with no process started. A pane Seyal opened on a host carries its
     /// own label and is left to it.
     pub(crate) fn typed_ssh_protection(&self, session: &str) -> Option<String> {
+        let destination = self.workflow_ssh_destination_info(session)?;
+        self.protected_destination(&destination)
+    }
+
+    pub(crate) fn workflow_ssh_destination(&self, session: &str) -> Option<String> {
+        let destination = self.workflow_ssh_destination_info(session)?;
+        Some(destination.host)
+    }
+
+    fn workflow_ssh_destination_info(
+        &self,
+        session: &str,
+    ) -> Option<crate::remote::ssh_text::Destination> {
         if self
             .st
             .meta
@@ -241,8 +254,7 @@ impl crate::runtime::Runtime {
         if program.rsplit('/').next() != Some("ssh") {
             return None;
         }
-        let destination = parse(&crate::platform::process::argv(pid)?)?;
-        self.protected_destination(&destination)
+        parse(&crate::platform::process::argv(pid)?)
     }
 }
 

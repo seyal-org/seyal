@@ -23,7 +23,7 @@ use crate::{access, policy_retry, policy_table, runtime::ActionSpec};
 /// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
 /// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
 /// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
-pub const POLICY_REVISION: u32 = 33;
+pub const POLICY_REVISION: u32 = 34;
 
 /// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
 /// request; the effect also says what an approval or schedule would be authorizing.
@@ -170,7 +170,12 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     // The newest closed item can change before redemption, so approval must name a single item.
     // Either reopen can connect to a host, which needs the person to be present.
     let reopen = matches!(name, "closed.reopen" | "closed.reopen_last");
+    // Workflow requests can carry private prompt answers and must never be stored in
+    // a generic approval, schedule, or subscription. An explicitly approved save carries
+    // only its definition, which is what the person sees and approves.
+    let workflow = name.starts_with("workflow.");
     let approvable = !privileged
+        && (!workflow || name == "workflow.save")
         && !name.starts_with("approval.")
         && !owned_by_connection
         && !special_dispatch
@@ -178,6 +183,7 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
         && !personal_history
         && name != "closed.reopen_last";
     let schedulable = (!privileged || brokered)
+        && !workflow
         && !name.starts_with("schedule.")
         && !name.starts_with("script.")
         && !name.starts_with("flow.")

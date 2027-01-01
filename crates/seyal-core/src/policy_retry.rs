@@ -22,6 +22,11 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
     (
         Idempotency::Safe,
         &[
+            "workflow.list",
+            "workflow.get",
+            "workflow.check",
+            "workflow.import",
+            "workflow.runs",
             "actions.describe",
             "actions.list",
             "actions.search",
@@ -355,6 +360,11 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
     (
         Idempotency::Once,
         &[
+            "workflow.save",
+            "workflow.delete",
+            "workflow.run",
+            "workflow.stop",
+            "workflow.resume",
             "adapter.negotiate",
             "agent.handover.preview",
             "agent.answer",
@@ -709,6 +719,7 @@ pub(super) const OBSERVES_ONCE: &[&str] = &[
 /// `(stop, started)`: each action in `started` leaves work running that `stop` ends. This is what
 /// makes an action `Cancellable`: one that nothing can stop cannot claim it.
 pub(super) const STOPPED_BY: &[(&str, &[&str])] = &[
+    ("workflow.stop", &["workflow.run", "workflow.resume"]),
     (
         "agent.close",
         &[
@@ -766,6 +777,9 @@ pub(super) const STOPPED_BY: &[(&str, &[&str])] = &[
 /// Actions with an effect that run to completion once admitted. Observations are not listed: one
 /// without a time limit parameter has nothing to end early.
 pub(super) const RUNS_TO_END: &[&str] = &[
+    "workflow.save",
+    "workflow.delete",
+    "workflow.stop",
     "closed.reopen",
     "closed.reopen_last",
     "edit.undo",

@@ -24,6 +24,12 @@ pub(crate) const INPUT_QUEUE: usize = 64;
 /// the input is dropped, which is what the kernel would have done with it, and nothing else waits.
 enum InputMsg {
     Bytes(Vec<u8>),
+    CheckedLine {
+        bytes: Vec<u8>,
+        foreground: Box<dyn FnOnce() -> bool + Send>,
+        reply: mpsc::Sender<std::io::Result<()>>,
+        claim: Arc<std::sync::atomic::AtomicBool>,
+    },
     DelayedSubmit(Vec<u8>, Vec<u8>, Duration),
     Barrier(mpsc::Sender<()>),
     Park(mpsc::Sender<()>, Arc<std::sync::atomic::AtomicBool>),
@@ -69,6 +75,38 @@ impl InputControl {
         answer
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .map_err(|_| std::io::ErrorKind::TimedOut.into())
+    }
+
+    /// Write a line only if the foreground still matches when the writer reaches it.
+    /// A timeout may cancel queued work; once the writer claimed it, delivery is uncertain.
+    pub(crate) fn checked_line(
+        &self,
+        bytes: Vec<u8>,
+        foreground: impl FnOnce() -> bool + Send + 'static,
+        deadline: Instant,
+    ) -> std::io::Result<()> {
+        use std::io::ErrorKind;
+        if Instant::now() >= deadline {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        let (reply, answer) = mpsc::channel();
+        let claim = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.0
+            .try_send(InputMsg::CheckedLine {
+                bytes,
+                foreground: Box::new(foreground),
+                reply,
+                claim: claim.clone(),
+            })
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => ErrorKind::WouldBlock,
+                mpsc::TrySendError::Disconnected(_) => ErrorKind::BrokenPipe,
+            })?;
+        match answer.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(result) => result,
+            Err(_) if claim.swap(true, Ordering::SeqCst) => Err(ErrorKind::Interrupted.into()),
+            Err(_) => Err(ErrorKind::TimedOut.into()),
+        }
     }
 
     pub(crate) fn activate(&self) {
@@ -246,6 +284,26 @@ pub(crate) fn spawn_input_writer(
                         seen.pending.fetch_sub(1, Ordering::Relaxed);
                         if sink.write_all(&chunk).and_then(|()| sink.flush()).is_err() {
                             break;
+                        }
+                    }
+                    InputMsg::CheckedLine {
+                        bytes,
+                        foreground,
+                        reply,
+                        claim,
+                    } => {
+                        if !claim.swap(true, Ordering::SeqCst) {
+                            if foreground() {
+                                let result = sink.write_all(&bytes).and_then(|()| sink.flush());
+                                let failed = result.is_err();
+                                let _ = reply.send(result);
+                                if failed {
+                                    break;
+                                }
+                            } else {
+                                let _ =
+                                    reply.send(Err(std::io::ErrorKind::PermissionDenied.into()));
+                            }
                         }
                     }
                     InputMsg::DelayedSubmit(paste, enter, delay) => {

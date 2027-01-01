@@ -10,7 +10,6 @@ pub(crate) const MAX_COMMAND: usize = 4096;
 pub(crate) enum Error {
     Invalid { line: usize, reason: &'static str },
     Limit(&'static str),
-    Missing(&'static str),
     Io(std::io::Error),
     State(&'static str),
     SourceReader { line: usize, word: &'static str },
@@ -23,7 +22,7 @@ impl std::fmt::Display for Error {
                 f,
                 "line {line}: {reason}; edit this line and check the workflow again"
             ),
-            Self::Limit(reason) | Self::Missing(reason) | Self::State(reason) => {
+            Self::Limit(reason) | Self::State(reason) => {
                 write!(f, "{reason}; check the workflow and try again")
             }
             Self::Io(error) => write!(
