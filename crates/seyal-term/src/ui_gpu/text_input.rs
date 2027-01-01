@@ -4,7 +4,7 @@ use std::borrow::Cow;
 pub(super) fn text_for_shaping(text: &str, caret: Option<usize>) -> (Cow<'_, str>, Option<usize>) {
     use super::super::super::text_safe::{clean, needs_clean};
 
-    const MAX_CHARS: usize = 2048;
+    use super::super::text_measure::MAX_CHARS;
     let limit = |line: &str| {
         line.char_indices()
             .nth(MAX_CHARS)

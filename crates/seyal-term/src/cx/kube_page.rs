@@ -618,6 +618,7 @@ fn choose(app: &App, name: &str) {
 }
 
 const NAMESPACE_LIMIT: usize = 63;
+const NAMESPACE_LENGTH: &str = "A namespace can have at most 63 characters.";
 const NAMESPACE_FACE: Face = Face {
     size: 13.0,
     mono: true,
@@ -665,13 +666,17 @@ fn focus_on(app: &App, focus: Focus) {
 /// has the keyboard and nothing is asked.
 fn checked_namespace(app: &mut App, context: &Context) -> Option<String> {
     let value = namespace(app, context);
-    let ok = pods::namespace_ok(&value);
-    app.cx.kube.0.borrow_mut().error = (!ok).then_some(NAMESPACE_RULE);
-    if !ok {
+    let error = if value.chars().count() > NAMESPACE_LIMIT {
+        Some(NAMESPACE_LENGTH)
+    } else {
+        (!pods::namespace_ok(&value)).then_some(NAMESPACE_RULE)
+    };
+    app.cx.kube.0.borrow_mut().error = error;
+    if let Some(why) = error {
         focus_on(app, Focus::Namespace);
-        app.announce(NAMESPACE_RULE.to_owned());
+        app.announce(why.to_owned());
     }
-    ok.then_some(value)
+    error.is_none().then_some(value)
 }
 
 /// Whether `value` is another namespace than the one the context uses by itself (its own, or
@@ -1001,7 +1006,7 @@ fn replace_namespace(app: &App, context: &Context, mut value: String, line: &str
         line,
         NAMESPACE_LIMIT,
     );
-    state.error = (!fits).then_some(NAMESPACE_RULE);
+    state.error = (!fits).then_some(NAMESPACE_LENGTH);
     if fits && value != before {
         state.typed = Some((context.name.clone(), value));
     }

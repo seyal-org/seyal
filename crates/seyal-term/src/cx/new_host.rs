@@ -221,7 +221,7 @@ pub(super) fn hide(app: &mut App) {
     if !std::mem::take(&mut app.cx.sheets.add.open) {
         return;
     }
-    app.cx.sheets.add.clear_selection();
+    app.cx.sheets.add.editors.clear();
     app.cx.sheets.focus = None;
     app.cx.sheets.picker = None;
     if let Some(request) = app.cx.request.as_mut() {
@@ -659,7 +659,12 @@ pub(super) fn text(app: &mut App, line: &str) {
         edit.insert_chars(&mut whole, line, FIELD_MAX)
     };
     if !inserted {
-        refuse(app, super::super::NOT_ADDED);
+        let why = if ctl == Ctl::Address {
+            super::super::HOLD_LENGTH.to_owned()
+        } else {
+            fields::field_length()
+        };
+        refuse(app, &why);
         app.force_dirty = true;
         return;
     }
@@ -873,17 +878,7 @@ fn entry(app: &App, pen: &mut Pen<'_>, ctl: Ctl, rect: UiRect, placeholder: &str
             edit: add.editors.get(&ctl).unwrap_or(&fallback),
             preedit: here.then_some(&app.preedit),
         }
-        .draw_face_with_full_selection(
-            scene,
-            line,
-            face,
-            placeholder,
-            pen.colors,
-            Some(tokens::accent_tint(
-                tokens::popover_fill(pen.colors.dark),
-                pen.colors.accent,
-            )),
-        );
+        .draw_face(scene, line, face, placeholder, pen.colors);
     }
 }
 

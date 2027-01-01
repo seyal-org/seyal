@@ -10,6 +10,7 @@ impl App {
         let Some(command) = edit_command(key, self.modifiers, false, Platform::current()) else {
             return false;
         };
+        let before = self.query.clone();
         match command {
             EditCommand::Paste => {
                 if let Some(text) = self.clipboard_text() {
@@ -36,13 +37,28 @@ impl App {
                     .apply(&mut self.query, command, SEARCH_QUERY_BYTES);
             }
         }
-        if self.overlay == Overlay::Palette && self.pending_action.is_none() && self.pick.is_none()
-        {
-            self.refilter();
-        }
+        self.palette_query_edited(&before);
         self.force_dirty = true;
         self.sync();
         true
+    }
+
+    fn palette_query_edited(&mut self, before: &str) {
+        if self.query == before || self.overlay != Overlay::Palette || self.pending_action.is_some()
+        {
+            return;
+        }
+        if self.pick.is_some() {
+            self.show_pick_rows();
+        } else {
+            self.refilter();
+        }
+    }
+
+    pub(in crate::app) fn type_palette_query(&mut self, text: &str) {
+        let before = self.query.clone();
+        self.push_palette_query(text);
+        self.palette_query_edited(&before);
     }
 
     /// Whether Cmd (macOS) or Ctrl (elsewhere) is held: a shortcut, never text.
@@ -209,8 +225,7 @@ impl App {
             if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
                 && let Some(text) = self.clipboard_text()
             {
-                self.push_palette_query(&text);
-                self.refilter();
+                self.type_palette_query(&text);
             }
             return;
         }
@@ -230,18 +245,9 @@ impl App {
                 self.selected = palette_rows::step_selection(&self.filtered, self.selected, -1)
             }
             WinitKey::Named(NamedKey::Tab) => self.palette_tab(),
-            WinitKey::Named(NamedKey::Backspace) => {
-                self.query_edit.apply(
-                    &mut self.query,
-                    EditCommand::Delete(crate::app::text_edit::Motion::CharLeft),
-                    SEARCH_QUERY_BYTES,
-                );
-                self.refilter();
-            }
             // The key after the leader is a shortcut of its own, never text.
             WinitKey::Character(t) if !leader => {
-                self.push_palette_query(t);
-                self.refilter();
+                self.type_palette_query(t);
             }
             _ => {}
         }

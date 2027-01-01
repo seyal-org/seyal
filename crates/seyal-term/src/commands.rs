@@ -632,19 +632,15 @@ impl App {
         let selected = self.find.as_ref().and_then(|f| f.query.line("").selected());
         if let Some(edit) = self.line_key(key, selected) {
             use field_editor::LineKey;
-            if let Some(find) = &mut self.find {
-                match edit {
-                    LineKey::Paste(text) => find.query.insert_line(&text),
-                    LineKey::Edit(command) => {
-                        let query = &mut find.query;
-                        query
-                            .edit
-                            .apply(&mut query.text, command, 4 * FindQuery::LIMIT);
-                    }
-                    LineKey::Consumed => {}
+            self.edit_find_query(|query| match edit {
+                LineKey::Paste(text) => query.insert_line(&text),
+                LineKey::Edit(command) => {
+                    query
+                        .edit
+                        .apply(&mut query.text, command, 4 * FindQuery::LIMIT);
                 }
-            }
-            self.find_run(None);
+                LineKey::Consumed => {}
+            });
         } else {
             match key {
                 WinitKey::Named(NamedKey::Escape) => self.close_find(),
@@ -662,14 +658,11 @@ impl App {
                         && !mods.super_key()
                         && !text_edit::alt_shortcut(mods, text_edit::Platform::current()) =>
                 {
-                    if let Some(find) = &mut self.find {
-                        let text = match key {
-                            WinitKey::Character(text) => text.as_str(),
-                            _ => " ",
-                        };
-                        find.query.insert_line(text);
-                    }
-                    self.find_run(None);
+                    let text = match key {
+                        WinitKey::Character(text) => text.as_str(),
+                        _ => " ",
+                    };
+                    self.edit_find_query(|query| query.insert_line(text));
                 }
                 _ => {}
             }
@@ -678,11 +671,18 @@ impl App {
         self.sync();
     }
 
-    pub(super) fn find_text(&mut self, text: &str) {
+    fn edit_find_query(&mut self, edit: impl FnOnce(&mut FindQuery)) {
         if let Some(find) = &mut self.find {
-            find.query.insert_line(text);
+            let before = find.query.text.clone();
+            edit(&mut find.query);
+            if find.query.text != before {
+                self.find_run(None);
+            }
         }
-        self.find_run(None);
+    }
+
+    pub(super) fn find_text(&mut self, text: &str) {
+        self.edit_find_query(|query| query.insert_line(text));
         self.force_dirty = true;
         self.sync();
     }

@@ -614,12 +614,13 @@ impl App {
         self.force_dirty = true;
     }
     pub(super) fn confirm_key(&mut self, key: &WinitKey) {
-        if let Some(typed) = self
+        let typed = self
             .confirm
             .as_ref()
-            .and_then(|c| c.rich.as_ref()?.typed.as_ref())
-            && let Some(edit) = self.line_key(key, typed.line("").selected())
-        {
+            .and_then(|c| c.rich.as_ref()?.typed.as_ref());
+        let has_typed_input = typed.is_some();
+        let selected = typed.and_then(|typed| typed.line("").selected());
+        if has_typed_input && let Some(edit) = self.line_key(key, selected) {
             if let Some(card) = &mut self.confirm {
                 match edit {
                     field_editor::LineKey::Paste(text) => {
@@ -637,11 +638,17 @@ impl App {
         }
         // A command chord (Cmd+letter, Ctrl+letter) never types its letter into the word field.
         let chord = self.modifiers.super_key() || self.modifiers.control_key();
-        if chord && matches!(key, WinitKey::Character(_)) {
+        let space = matches!(key, WinitKey::Named(NamedKey::Space));
+        if (chord && matches!(key, WinitKey::Character(_)))
+            || (space
+                && has_typed_input
+                && (chord
+                    || text_edit::alt_shortcut(self.modifiers, text_edit::Platform::current())))
+        {
             return;
         }
         if self.confirm_arrived.is_some()
-            && matches!(key, WinitKey::Named(NamedKey::Enter | NamedKey::Space))
+            && (matches!(key, WinitKey::Named(NamedKey::Enter)) || (space && !has_typed_input))
             && !rules::seen_long_enough(self.confirm_arrived, self.typed_before, Instant::now())
         {
             return;

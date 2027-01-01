@@ -460,6 +460,9 @@ pub(super) fn click(app: &mut App, point: [f32; 2]) -> bool {
                 return true;
             }
         }
+        if on == Surface::Page && ctl == Ctl::Name {
+            import::point_name(app, rect, point[0]);
+        }
         app.cx.sheets.focus = Some(ctl);
         activate(app, ctl);
         return true;

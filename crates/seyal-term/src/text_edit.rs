@@ -246,6 +246,7 @@ pub(crate) struct TextEditState {
     history: History,
     text_hash: Option<u64>,
     pub(super) scroll: Cell<f32>,
+    pub(super) scroll_start: Cell<usize>,
 }
 
 impl TextEditState {
@@ -289,6 +290,7 @@ impl TextEditState {
         let current = self.text_hash == Some(hash);
         if !current {
             self.scroll.set(0.0);
+            self.scroll_start.set(0);
         }
         let caret = if current {
             self.caret.unwrap_or(text.len()).min(text.len())
@@ -355,14 +357,12 @@ fn floor(text: &str, at: usize) -> usize {
     if at == text.len() {
         return at;
     }
-    let mut boundary = 0;
-    for (i, _) in text.grapheme_indices(true) {
-        if i > at {
-            break;
-        }
-        boundary = i;
+    let mut cursor = unicode_segmentation::GraphemeCursor::new(at, text.len(), true);
+    if cursor.is_boundary(text, 0) == Ok(false) {
+        cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(at)
+    } else {
+        at
     }
-    boundary
 }
 
 /// The grapheme boundary at or after `at`.
@@ -832,6 +832,8 @@ pub(crate) struct EditLayout {
     lines: Vec<Range<usize>>,
     pub(crate) line_height: f32,
     face: Face,
+    exact_geometry: bool,
+    offset: usize,
     /// Lines a page key moves; the caller sets the rows it shows.
     pub(crate) page_rows: usize,
 }
@@ -850,6 +852,7 @@ pub(crate) struct Draw {
     pub caret: Option<(usize, bool)>,
     pub color: UiColor,
     pub wash: UiColor,
+    pub compact_selection: bool,
 }
 
 // Part of this is the API an inline composer uses; a form field needs less of it.
@@ -871,8 +874,51 @@ impl EditLayout {
             lines,
             line_height,
             face,
+            exact_geometry: false,
+            offset: 0,
             page_rows: PAGE_ROWS,
         }
+    }
+
+    pub(super) fn field_line(
+        text: &str,
+        caret: Option<usize>,
+        line_height: f32,
+        face: Face,
+    ) -> Self {
+        let slice = layout_slice(text, caret.unwrap_or(0));
+        let offset = slice.start;
+        let mut layout = Self::new(&text[slice], None, line_height, face);
+        layout.exact_geometry = true;
+        layout.offset = offset;
+        for line in &mut layout.lines {
+            line.start += offset;
+            line.end += offset;
+        }
+        layout
+    }
+
+    pub(super) fn field_scroll(
+        &self,
+        scroll: &Cell<f32>,
+        start: &Cell<usize>,
+        caret: usize,
+        width: f32,
+    ) -> f32 {
+        let previous = if start.get() == self.offset {
+            scroll.get()
+        } else {
+            // Re-anchor the horizontal scroll when the slice's origin moves.
+            (self.x_of(0, caret) - width * 0.8).max(0.0)
+        };
+        let next = self.scroll_x(previous, caret, width);
+        scroll.set(next);
+        start.set(self.offset);
+        next
+    }
+
+    fn line_text(&self, r: Range<usize>) -> &str {
+        &self.text[r.start - self.offset..r.end - self.offset]
     }
 
     pub(crate) fn line_count(&self) -> usize {
@@ -906,21 +952,60 @@ impl EditLayout {
 
     pub(crate) fn x_of(&self, line: usize, at: usize) -> f32 {
         let r = self.line_range(line);
-        self.face
-            .width(&self.text[r.start..at.clamp(r.start, r.end)])
+        let at = at.clamp(r.start, r.end) - r.start;
+        let text = self.line_text(r);
+        if self.exact_geometry
+            && let Some(x) =
+                text_measure::editor_line(text, self.face.size, self.face.mono, |buffer, scale| {
+                    buffer
+                        .cursor_position(&cosmic_text::Cursor::new(0, at))
+                        .map(|(x, _)| x / scale)
+                })
+                .flatten()
+        {
+            return x;
+        }
+        self.face.width(&text[..at])
     }
 
     pub(crate) fn line_width(&self, line: usize) -> f32 {
-        self.face.width(&self.text[self.line_range(line)])
+        let text = self.line_text(self.line_range(line));
+        if self.exact_geometry
+            && let Some(width) =
+                text_measure::editor_line(text, self.face.size, self.face.mono, |buffer, scale| {
+                    buffer
+                        .layout_runs()
+                        .next()
+                        .map_or(0.0, |run| run.line_w / scale)
+                })
+        {
+            return width;
+        }
+        self.face.width(text)
     }
 
     /// The byte of `line` nearest `x`, and whether it is that line's soft-wrapped end.
     fn byte_in(&self, line: usize, x: f32) -> (usize, bool) {
         let r = self.line_range(line);
-        let text = &self.text[r.clone()];
+        let text = self.line_text(r.clone());
+        if (self.exact_geometry || !self.face.mono)
+            && let Some(byte) =
+                text_measure::editor_line(text, self.face.size, self.face.mono, |buffer, scale| {
+                    buffer
+                        .hit(x * scale, 0.0)
+                        .map_or(text.len(), |cursor| cursor.index)
+                })
+        {
+            return (r.start + byte, byte == text.len() && self.wraps(line));
+        }
         let mut left = 0.0;
         for (i, g) in text.grapheme_indices(true) {
-            let right = self.face.width(&text[..i + g.len()]);
+            let advance = if self.face.mono {
+                self.face.width(g)
+            } else {
+                text_measure::estimate(g, self.face.size)
+            };
+            let right = left + advance;
             if x < (left + right) * 0.5 {
                 return (r.start + i, false);
             }
@@ -933,11 +1018,11 @@ impl EditLayout {
     /// it, the start of the text above the first line and its end below the last.
     pub(crate) fn byte_at(&self, x: f32, y: f32) -> (usize, bool) {
         if y < 0.0 {
-            return (0, false);
+            return (self.offset, false);
         }
         let line = (y / self.line_height) as usize;
         if line >= self.lines.len() {
-            return (self.text.len(), false);
+            return (self.offset + self.text.len(), false);
         }
         self.byte_in(line, x)
     }
@@ -954,10 +1039,10 @@ impl EditLayout {
         let goal = goal.map_or_else(|| self.x_of(line, at), f32::from_bits);
         let keep = Some(goal.to_bits());
         if up && line == 0 {
-            return (0, keep, false);
+            return (self.offset, keep, false);
         }
         if !up && line + 1 == self.lines.len() {
-            return (self.text.len(), keep, false);
+            return (self.offset + self.text.len(), keep, false);
         }
         let to = if up {
             line.saturating_sub(rows)
@@ -979,18 +1064,55 @@ impl EditLayout {
         ]
     }
 
-    /// One rectangle for each line `range` touches; a selected line break shows as a short tail.
+    /// The drawn caret and IME anchor share the trailing gap at the end of a field.
+    pub(super) fn field_caret_rect(&self, at: usize) -> UiRect {
+        let mut rect = self.caret_rect(at, false);
+        let line = self.line_of(at, false);
+        if at == self.line_range(line).end {
+            rect[0] += super::tokens::field_caret_gap(rect[0], self.line_width(line));
+        }
+        rect
+    }
+
+    /// Rectangles for the visual spans `range` touches; a selected line break shows as a short tail.
     pub(crate) fn selection_rects(&self, range: Range<usize>) -> Vec<UiRect> {
         let mut out = Vec::new();
+        if range.is_empty() {
+            return out;
+        }
         for (i, line) in self.lines.iter().enumerate() {
             if range.start > line.end || range.end <= line.start {
                 continue;
             }
+            let y = i as f32 * self.line_height;
+            if self.exact_geometry
+                && let Some(()) = text_measure::editor_line(
+                    self.line_text(line.clone()),
+                    self.face.size,
+                    self.face.mono,
+                    |buffer, scale| {
+                        if let Some(run) = buffer.layout_runs().next() {
+                            let cursor = |at: usize| {
+                                cosmic_text::Cursor::new(
+                                    0,
+                                    at.clamp(line.start, line.end) - line.start,
+                                )
+                            };
+                            out.extend(
+                                run.highlight(cursor(range.start), cursor(range.end)).map(
+                                    |(x, width)| [x / scale, y, width / scale, self.line_height],
+                                ),
+                            );
+                        }
+                    },
+                )
+            {
+                continue;
+            }
             let x = self.x_of(i, range.start);
-            let breaks = range.end > line.end && !self.wraps(i);
+            let breaks = !self.exact_geometry && range.end > line.end && !self.wraps(i);
             let right = self.x_of(i, range.end) + if breaks { 4.0 } else { 0.0 };
             if right > x {
-                let y = i as f32 * self.line_height;
                 out.push([x, y, right - x, self.line_height]);
             }
         }
@@ -1029,9 +1151,16 @@ impl EditLayout {
                 let right = (x + sx + sw - d.scroll_x).min(x + w);
                 if right > left {
                     let top = y + sy - d.first as f32 * self.line_height;
+                    let (inset, height, radius) = if d.compact_selection {
+                        let height = (self.face.size + 4.0).min((sh - 2.0).max(0.0));
+                        ((sh - height) * 0.5, height, 3.0)
+                    } else {
+                        (0.0, sh, 0.0)
+                    };
                     scene.shape(UiShape {
-                        rect: [left, top, right - left, sh],
+                        rect: [left, top + inset, right - left, height],
                         fill: d.wash,
+                        radii: [radius; 4],
                         ..Default::default()
                     });
                 }
@@ -1048,7 +1177,7 @@ impl EditLayout {
             }
             scene.text(UiText {
                 rect: [x - d.scroll_x, top, wide, self.line_height],
-                text: super::text_safe::clean(&self.text[r.clone()]),
+                text: self.line_text(r.clone()).to_owned(),
                 color: d.color,
                 size: self.face.size,
                 mono: self.face.mono,
@@ -1059,6 +1188,41 @@ impl EditLayout {
             });
         }
     }
+}
+
+/// Keep nearby glyphs and their source offset, within the renderer's shaping budget. Anchoring
+/// the slice to byte buckets keeps its origin stable across ordinary caret movement.
+fn layout_slice(text: &str, caret: usize) -> std::ops::Range<usize> {
+    use unicode_segmentation::GraphemeCursor;
+
+    const STEP: usize = 512;
+    let bucket = caret / STEP * STEP;
+    let start = text.ceil_char_boundary(bucket.saturating_sub(STEP));
+    let end = text.floor_char_boundary((bucket + 2 * STEP).min(text.len()));
+    let mut left = GraphemeCursor::new(start, text.len(), true);
+    let mut right = GraphemeCursor::new(end, text.len(), true);
+    // Prefer whole graphemes at the edges. A pathological cluster spanning the caret cannot fit
+    // the shaping budget, so retain its visible, UTF-8-aligned portion.
+    let start = if left.is_boundary(text, 0) == Ok(false) {
+        left.next_boundary(text, 0)
+            .ok()
+            .flatten()
+            .filter(|&i| i <= caret)
+            .unwrap_or(start)
+    } else {
+        start
+    };
+    let end = if right.is_boundary(text, 0) == Ok(false) {
+        right
+            .prev_boundary(text, 0)
+            .ok()
+            .flatten()
+            .filter(|&i| i >= caret)
+            .unwrap_or(end)
+    } else {
+        end
+    };
+    start..end
 }
 
 /// Breaks one logical line starting at byte `offset` into visual lines no wider than `width`:

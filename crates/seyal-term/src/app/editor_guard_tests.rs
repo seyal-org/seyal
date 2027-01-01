@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 // Raw terminal input may still encode and forward the program's keystrokes and committed text.
 // These paths own no editable UI string and must preserve the receiving program's input protocol.
@@ -12,6 +12,12 @@ const TERMINAL_INPUT: &[(&str, &str)] = &[
 
 // Exact statements that build display/export strings or paint placeholders.
 const GENERATED_TEXT: &[(&str, &str)] = &[
+    (
+        "connections.rs",
+        r#"chip.label.push_str(" \u{b7} last saved");"#,
+    ),
+    ("cx/new_host.rs", "last.0.push_str(&word);"),
+    ("cx/scopes.rs", r#"row.spoken.push_str(", your default");"#),
     ("agent_ui.rs", r#"text.push_str(&format!(" ({detail})"));"#),
     (
         "app/accessibility.rs",
@@ -118,9 +124,32 @@ fn check_file(name: &str, source: &str, failures: &mut Vec<String>) {
         "answer",
     ];
     const MUTATIONS: &[&str] = &[
-        "insert", "push", "push_str", "pop", "drain", "remove", "retain", "splice", "truncate",
+        "insert",
+        "insert_str",
+        "extend",
+        "push",
+        "push_str",
+        "pop",
+        "drain",
+        "remove",
+        "retain",
+        "splice",
+        "truncate",
     ];
-
+    // This is a source scan. It recognizes common field names, local String declarations and
+    // simple mutable borrows, including an alias of an alias. It cannot resolve types from
+    // another module, expand macros, follow borrows through function calls or trace control flow.
+    let string_fields: Vec<_> = source
+        .lines()
+        .filter_map(|line| {
+            let (name, ty) = line.trim().split_once(':')?;
+            (ty.trim().trim_end_matches(',') == "String")
+                .then(|| name.split_whitespace().last())
+                .flatten()
+        })
+        .collect();
+    let known = |field: &str| FIELDS.contains(&field);
+    let mut aliases = HashMap::new();
     let mut previous = "";
     for (number, line) in source.lines().enumerate() {
         let line = line.trim();
@@ -135,14 +164,41 @@ fn check_file(name: &str, source: &str, failures: &mut Vec<String>) {
         };
         previous = line;
         let code: String = statement.chars().filter(|c| !c.is_whitespace()).collect();
-        let mutates_field = code
-            .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
-            .any(|part| {
+        if let Some(binding) = line.strip_prefix("let ").and_then(|s| s.split_once('=')) {
+            let alias = binding.0.trim().trim_start_matches("mut ");
+            let borrowed = binding.1.trim().trim_end_matches(';');
+            if let Some(object) = borrowed.strip_prefix("&mut ").map(str::trim) {
+                let field = object.rsplit('.').next().unwrap_or_default();
+                if object.contains('.') || known(field) || aliases.contains_key(field) {
+                    let text = known(field)
+                        || string_fields.contains(&field)
+                        || aliases.get(field).copied().unwrap_or(false);
+                    aliases.insert(alias, text);
+                }
+            } else {
+                aliases.remove(alias);
+            }
+        }
+        let receiver = |object: &str, string_method: bool| {
+            let field = object.rsplit('.').next().unwrap_or_default();
+            known(field)
+                || aliases
+                    .get(field)
+                    .is_some_and(|&text| text || string_method)
+                || (object.contains('.') && (string_method || string_fields.contains(&field)))
+        };
+        let tokens = |c: char| !(c.is_alphanumeric() || c == '_' || c == '.');
+        let mutates_field = code.match_indices('(').any(|(at, _)| {
+            code[..at].rsplit(tokens).next().is_some_and(|part| {
                 part.rsplit_once('.').is_some_and(|(object, method)| {
-                    MUTATIONS.contains(&method)
-                        && FIELDS.contains(&object.rsplit('.').next().unwrap())
+                    MUTATIONS.contains(&method) && receiver(object, method == "push_str")
                 })
-            });
+            })
+        }) || code.split_once("+=").is_some_and(|(left, right)| {
+            left.rsplit(tokens)
+                .find(|p| !p.is_empty())
+                .is_some_and(|object| receiver(object, right.starts_with('"')))
+        });
         let builds_caret = line.starts_with("caret_index:") && line != "caret_index: None,";
         let raw_input = line.contains(r#"self.terminal_input("session.type_text","#)
             || line == "self.send(&p);";
@@ -179,8 +235,8 @@ fn detects_an_editor_in_any_new_path() {
     let mut failures = Vec::new();
     check_file(
         "new/search_box.rs",
-        "self.query\n    .insert(at, key);\nchars.splice(at..at, text.chars());\noutput.push_str(label);",
+        "self.query\n    .insert(at, key);\nchars.splice(at..at, text.chars());\nself.query += key;\nself.input.extend(key.chars());\nself.filter.insert_str(0, key);\nlet alias = &mut self.custom_draft;\nalias.push_str(key);\noutput.push_str(label);",
         &mut failures,
     );
-    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert_eq!(failures.len(), 6, "{failures:?}");
 }

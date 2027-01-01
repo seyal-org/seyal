@@ -131,11 +131,11 @@ fn modified_return_normalization_requires_a_live_primary_prompt_and_no_keyboard_
     };
     assert_eq!(eligible(&e), [false; 3]);
     e.feed(b"\x1b]133;A\x07");
-    assert_eq!(eligible(&e), [true; 3]);
+    assert_eq!(eligible(&e), [true, true, false]);
     e.feed(b"\x1b]133;C\x07");
     assert_eq!(eligible(&e), [false; 3]);
     e.feed(b"\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07");
-    assert_eq!(eligible(&e), [true; 3]);
+    assert_eq!(eligible(&e), [true, true, false]);
     for mode in [
         b"\x1b[>1u".as_slice(),
         b"\x1b[>4;1m",

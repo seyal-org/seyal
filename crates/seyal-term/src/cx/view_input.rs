@@ -293,7 +293,7 @@ pub(in crate::app::cx) fn text(app: &mut App, line: &str) {
         .query_edit
         .insert(&mut view.query, line, super::super::HOLD_MAX)
     {
-        return report(app, super::super::NOT_ADDED.to_owned());
+        return report(app, super::super::HOLD_LENGTH.to_owned());
     }
     app.cx.view.searching = true;
     changed(app);

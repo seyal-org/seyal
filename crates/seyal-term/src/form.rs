@@ -84,6 +84,7 @@ pub(super) struct Field {
     history_of: u64,
     /// How far a long single line is scrolled (read and kept by the drawing, hence the cell).
     pub scroll: std::cell::Cell<f32>,
+    pub scroll_start: std::cell::Cell<usize>,
     pub on: bool,
     /// Selected option of a choice or picker.
     pub index: usize,
@@ -119,6 +120,7 @@ impl Field {
             history: History::default(),
             history_of: 0,
             scroll: std::cell::Cell::new(0.0),
+            scroll_start: std::cell::Cell::new(0),
             on: false,
             index: 0,
             unset: false,

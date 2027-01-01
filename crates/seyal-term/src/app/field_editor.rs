@@ -4,7 +4,7 @@ use super::appearance::ChromeColors;
 use super::text_edit::{self, Draw, EditCommand, EditLayout, Face, Platform, TextEditState};
 use super::{
     App, WinitKey,
-    gpu::{UiColor, UiRect, UiScene, UiShape, UiText},
+    gpu::{UiRect, UiScene, UiText},
     tokens,
 };
 
@@ -56,11 +56,7 @@ impl App {
                 if self.pending_action.is_some() {
                     return self.overlay_query_key(key, None);
                 }
-                if self.pick.is_some() {
-                    self.pick_edit_key(key);
-                } else {
-                    return self.palette_edit_key(key);
-                }
+                return self.palette_edit_key(key);
             }
             super::Overlay::Attention
                 if self.attention_focused
@@ -222,9 +218,10 @@ impl<'a> Line<'a> {
             self.edit.selection(self.text),
             self.preedit.unwrap_or_default(),
         );
-        let layout = EditLayout::new(&shown, None, rect[3].max(1.0), face);
+        let layout =
+            EditLayout::field_line(&shown, self.preedit.map(|_| caret), rect[3].max(1.0), face);
         let scroll = if self.preedit.is_some() {
-            layout.scroll_x(self.edit.scroll.get(), caret, rect[2])
+            layout.field_scroll(&self.edit.scroll, &self.edit.scroll_start, caret, rect[2])
         } else {
             0.0
         };
@@ -250,28 +247,20 @@ impl<'a> Line<'a> {
         hint: &str,
         c: ChromeColors,
     ) {
-        self.draw_face_with_full_selection(scene, rect, face, hint, c, None);
-    }
-
-    pub(super) fn draw_face_with_full_selection(
-        self,
-        scene: &mut UiScene,
-        rect: UiRect,
-        face: Face,
-        hint: &str,
-        c: ChromeColors,
-        full_selection: Option<UiColor>,
-    ) {
         if rect[2] <= 0.0 || rect[3] <= 0.0 {
             return;
         }
         let (layout, caret, scroll_x) = self.layout(rect, face);
         let focused = self.preedit.is_some();
         if focused {
-            self.edit.scroll.set(scroll_x);
             scene.field_hit = Some((rect, face.size));
-            let [x, _, w, h] = layout.caret_rect(caret, false);
-            scene.field_caret = Some([rect[0] + (x - scroll_x).clamp(0.0, rect[2]), rect[1], w, h]);
+            let [x, _, w, h] = layout.field_caret_rect(caret);
+            scene.field_caret = Some([
+                rect[0] + (x - scroll_x).clamp(0.0, (rect[2] - w).max(0.0)),
+                rect[1],
+                w,
+                h,
+            ]);
         }
         let empty = self.text.is_empty() && self.preedit.unwrap_or_default().is_empty();
         if empty && !hint.is_empty() {
@@ -295,25 +284,10 @@ impl<'a> Line<'a> {
             }
             return;
         }
-        let mut selection = self
+        let selection = self
             .preedit
             .filter(|s| s.is_empty())
             .and_then(|_| self.edit.selection(self.text));
-        // A full selection is the active edit target until it collapses or composition starts.
-        let entire_field = selection
-            .as_ref()
-            .is_some_and(|r| r.len() == self.text.len());
-        let show_caret = focused && !entire_field;
-        if entire_field && let Some(fill) = full_selection {
-            scene.shape(UiShape {
-                rect,
-                fill,
-                border_width: Some(0.0),
-                radii: [3.0; 4],
-                ..Default::default()
-            });
-            selection = None;
-        }
         layout.draw(
             scene,
             &Draw {
@@ -323,9 +297,10 @@ impl<'a> Line<'a> {
                 rows: 1,
                 scroll_x,
                 selection,
-                caret: show_caret.then_some((caret, false)),
+                caret: focused.then_some((caret, false)),
                 color: c.text,
-                wash: tokens::line_select(c.accent, c.dark),
+                wash: tokens::field_selection(c.accent, c.dark),
+                compact_selection: true,
             },
         );
     }
@@ -338,17 +313,23 @@ impl<'a> Line<'a> {
     pub(super) fn hit_face(self, rect: UiRect, face: Face, x: f32) -> usize {
         let (layout, _, scroll) = self.layout(rect, face);
         let (byte, _) = layout.byte_at(x - rect[0] + scroll, 0.0);
-        let Some(preedit) = self.preedit.filter(|s| !s.is_empty()) else {
-            return byte;
-        };
-        let caret = self.edit.caret(self.text);
-        let range = self.edit.selection(self.text).unwrap_or(caret..caret);
-        if byte <= range.start {
-            byte
-        } else if byte <= range.start + preedit.len() {
-            range.start
+        if let Some(preedit) = self.preedit.filter(|s| !s.is_empty()) {
+            let caret = self.edit.caret(self.text);
+            let range = self.edit.selection(self.text).unwrap_or(caret..caret);
+            composed_byte(byte, range, preedit.len())
         } else {
-            byte - preedit.len() + range.len()
+            byte
         }
+    }
+}
+
+/// A click within the preedit maps to its insertion point in the committed value.
+pub(super) fn composed_byte(byte: usize, range: std::ops::Range<usize>, size: usize) -> usize {
+    if byte <= range.start {
+        byte
+    } else if byte <= range.start + size {
+        range.start
+    } else {
+        byte - size + range.len()
     }
 }

@@ -97,12 +97,10 @@ pub(super) fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
                 crate::app::palette_rows::step_selection(&app.filtered, app.selected, -1);
         }
         WinitKey::Named(NamedKey::Space) => {
-            app.push_palette_query(" ");
-            app.refilter();
+            app.type_palette_query(" ");
         }
         WinitKey::Character(t) if !leader => {
-            app.push_palette_query(t);
-            app.refilter();
+            app.type_palette_query(t);
         }
         _ => {}
     }

@@ -493,6 +493,10 @@ impl App {
 
 pub(super) const A11Y_HOST_CHIP: u64 = 0x7801_0001;
 
+pub(super) fn group_field_area([x, y, w, h]: UiRect) -> UiRect {
+    [x + 11.0, y, w - 16.0, h]
+}
+
 #[path = "connections_import.rs"]
 mod import;
 

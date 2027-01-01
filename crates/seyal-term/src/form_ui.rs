@@ -497,7 +497,16 @@ pub(in crate::app) fn editing_view(
     };
     let (value, caret) =
         crate::app::field_editor::composed_text(&field.text, field.caret(), selection, preedit);
-    let mut layout = EditLayout::new(&value, area.wrap, area.line_height, area.face);
+    let mut layout = if field.multiline() {
+        EditLayout::new(&value, area.wrap, area.line_height, area.face)
+    } else {
+        EditLayout::field_line(
+            &value,
+            focused.then_some(caret),
+            area.line_height,
+            area.face,
+        )
+    };
     layout.page_rows = area.rows;
     let mut first = field.window.get();
     let mut scroll = 0.0;
@@ -512,9 +521,11 @@ pub(in crate::app) fn editing_view(
     } else {
         first = 0;
         if focused {
-            scroll = layout.scroll_x(field.scroll.get(), caret, area.rect[2]);
+            scroll = layout.field_scroll(&field.scroll, &field.scroll_start, caret, area.rect[2]);
+        } else {
+            field.scroll.set(0.0);
+            field.scroll_start.set(0);
         }
-        field.scroll.set(scroll);
     }
     (layout, first, scroll, caret)
 }
@@ -553,6 +564,7 @@ pub(in crate::app) fn edited_text(
             caret,
             color,
             wash,
+            compact_selection: !field.multiline(),
         },
     );
 }
@@ -591,7 +603,7 @@ fn input_box(
         };
         return scene.caret_and_hint(text, hint, colors.muted);
     }
-    let wash = tokens::accent_tint(colors.inset, colors.chrome.accent);
+    let wash = tokens::field_selection(colors.chrome.accent, colors.chrome.dark);
     edited_text(
         scene,
         area,

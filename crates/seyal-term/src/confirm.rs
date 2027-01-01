@@ -430,6 +430,10 @@ impl Confirm {
                     let _ = self.type_text(s);
                     return Outcome::Pending;
                 }
+                WinitKey::Named(NamedKey::Space) => {
+                    let _ = self.type_text(" ");
+                    return Outcome::Pending;
+                }
                 // Enter does nothing until the word matches (Esc and Tab still reach Cancel).
                 WinitKey::Named(NamedKey::Enter) if !self.accept_enabled() => {
                     return Outcome::Pending;

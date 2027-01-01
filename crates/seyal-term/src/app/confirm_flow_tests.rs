@@ -808,3 +808,18 @@ fn hostile_names_are_clean_in_the_tab_strip_sidebar_quit_dialog_and_settings_ent
     }
     assert!(!dialog.rows.is_empty());
 }
+
+#[test]
+fn typed_confirmation_takes_a_named_space_as_text() {
+    let mut app = app();
+    app.open_confirm("privacy.delete", json!({"what":["history"]}));
+    type_word(&mut app, "de");
+    key(&mut app, WinitKey::Named(NamedKey::Space));
+    type_word(&mut app, "lete");
+    let card = app.confirm.as_ref().unwrap();
+    assert_eq!(
+        card.rich.as_ref().unwrap().typed.as_ref().unwrap().input,
+        "de lete"
+    );
+    assert!(!card.accept_enabled());
+}

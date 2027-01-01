@@ -38,10 +38,10 @@ mod reads;
 mod scrolling;
 #[path = "pages_search.rs"]
 mod search;
-pub(super) use search::text;
-use search::{activity_text, reset_search_row, searching};
 pub(super) use open::turn_on;
 use open::{close_forward, connected, launch_once, open_forward, release};
+pub(super) use search::text;
+use search::{activity_text, reset_search_row, searching};
 #[path = "pages_wait.rs"]
 mod wait;
 pub(super) use popup::{close_popup, popup_wheel};

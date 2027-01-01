@@ -251,6 +251,35 @@ fn a_new_host_draft_survives_closing_the_view() {
 }
 
 #[test]
+fn reopening_new_host_keeps_draft_values_but_discards_their_undo_history() {
+    let mut app = typed(stub(), "web.example.com");
+    press(&mut app, Ctl::Name);
+    press_key(
+        &mut app,
+        primary_mod(),
+        winit::keyboard::Key::Character("a".into()),
+        None,
+    );
+    app.cx_text("primary");
+    app.cx_text(" host");
+    assert!(says(&app, "primary host"));
+    app.cx_close();
+    app.cx_show(Show {
+        new_host: true,
+        refused: None,
+        ..manage()
+    });
+    press(&mut app, Ctl::Name);
+    press_key(
+        &mut app,
+        primary_mod(),
+        winit::keyboard::Key::Character("z".into()),
+        None,
+    );
+    assert!(says(&app, "primary host"));
+}
+
+#[test]
 fn a_prefilled_address_is_read_and_a_typed_entry_is_forgotten_once_saved() {
     let mut all = fleet_hosts();
     all.push(host(
@@ -763,19 +792,18 @@ fn new_host_select_all_replaces_or_clears_the_focused_field() {
         .into_iter()
         .find(|row| row.text == "qa-host")
         .unwrap();
-    assert!(!address.caret, "a selected field does not draw a caret");
+    assert!(address.caret, "the caret marks the edge of the selection");
+    assert_eq!(address.caret_index, Some("qa-host".len()));
     let colors = app.chrome_colors();
-    let color = crate::app::tokens::accent_tint(
-        crate::app::tokens::popover_fill(colors.dark),
-        colors.accent,
-    );
-    assert_eq!(crate::app::tokens::is_dark(color), colors.dark);
-    assert!(
-        scene
-            .shapes()
-            .iter()
-            .any(|shape| shape.rect == address.rect && shape.fill == color)
-    );
+    let color = crate::app::tokens::field_selection(colors.accent, colors.dark);
+    assert!(scene.shapes().iter().any(|shape| {
+        shape.fill == color
+            && shape.rect[0] == address.rect[0]
+            && shape.rect[2] < address.rect[2]
+            && shape.rect[3] > address.size
+            && shape.rect[3] < address.rect[3]
+            && shape.radii[0] > 0.0
+    }));
     press_key(
         &mut app,
         ModifiersState::empty(),
@@ -853,7 +881,11 @@ fn new_host_never_saves_a_cut_line() {
     app.cx_text("web");
     app.cx_text(&"y".repeat(600));
     assert_eq!(super::new_host::value(&app.cx.sheets.add, Ctl::Name), "web");
-    assert!(drawn(&app).iter().any(|t| t.contains("Too long")));
+    assert!(
+        drawn(&app)
+            .iter()
+            .any(|t| t.contains("at most 512 characters"))
+    );
 }
 
 /// The reply of a request this card is not waiting for.

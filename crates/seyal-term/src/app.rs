@@ -61,6 +61,8 @@ mod editor_keys;
 mod events;
 #[path = "failed_marks.rs"]
 mod failed_marks;
+#[path = "app/field_accessibility.rs"]
+mod field_accessibility;
 #[path = "app/field_editor.rs"]
 mod field_editor;
 #[path = "app/folder_picker.rs"]

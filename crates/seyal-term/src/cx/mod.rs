@@ -99,6 +99,7 @@ pub(super) const RUN_MAX: usize = 4096;
 pub(super) const HOLD_MAX: usize = 16 * RUN_MAX;
 pub(super) const TOO_LONG: &str = "Too long: shorten it to 4096 bytes or less to run or save it.";
 /// An insert a field with a limit of its own refused.
+const HOLD_LENGTH: &str = "This field takes at most 65,536 bytes. Nothing was added.";
 pub(super) const NOT_ADDED: &str = "Too long for this field. Nothing was added.";
 
 /// Whether `text` is too long to be run.
@@ -221,7 +222,7 @@ pub(super) struct Show {
 fn exact_line(text: &str) -> Result<String, &'static str> {
     let line = super::form::connection_line(text)?;
     if line.len() > HOLD_MAX {
-        return Err(NOT_ADDED);
+        return Err(HOLD_LENGTH);
     }
     Ok(line)
 }

@@ -53,7 +53,9 @@ impl VtEngine {
             logo,
         } = press.mods;
         press.key == Key::Enter
-            && (shift || ctrl || alt)
+            && (shift || ctrl)
+            // zsh and other prompt editors can bind Option-Return themselves.
+            && !alt
             && !logo
             && !self.kitty_keys()
             && self.other_keys.level() == 0

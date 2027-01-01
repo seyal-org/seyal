@@ -244,6 +244,23 @@ pub(crate) fn hover(dark: bool) -> UiColor {
     }
 }
 
+pub(crate) const FIELD_CARET_END_GAP: f32 = 2.0;
+
+/// The trailing gap applies at a line's right edge. A logical end inside or to the left
+/// of a bidirectional run has glyphs on its right.
+pub(crate) fn field_caret_gap(x: f32, width: f32) -> f32 {
+    if x >= width - 0.01 {
+        FIELD_CARET_END_GAP
+    } else {
+        0.0
+    }
+}
+
+/// The selected text in an input, over a solid field surface.
+pub(crate) fn field_selection(accent: UiColor, dark: bool) -> UiColor {
+    [accent[0], accent[1], accent[2], if dark { 144 } else { 92 }]
+}
+
 /// The wash over diff lines being selected: the accent, translucent, so the added and removed
 /// washes under it still show.
 pub(crate) fn line_select(accent: UiColor, dark: bool) -> UiColor {

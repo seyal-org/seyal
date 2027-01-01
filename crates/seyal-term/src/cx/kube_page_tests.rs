@@ -246,7 +246,12 @@ fn namespace_click_selection_preedit_history_and_length_use_the_shared_editor() 
     app.modifiers = ModifiersState::empty();
     assert!(text(&mut app, &"a".repeat(80)));
     assert_eq!(namespace(&app, &context), "ptaging-blue");
-    assert_eq!(app.cx.kube.0.borrow().error, Some(NAMESPACE_RULE));
+    assert_eq!(app.cx.kube.0.borrow().error, Some(NAMESPACE_LENGTH));
+    assert!(
+        said(&app)
+            .iter()
+            .any(|words| words.contains("at most 63 characters"))
+    );
     assert!(text(&mut app, &"b".repeat(63)));
     assert_eq!(namespace(&app, &context), "b".repeat(63));
     assert!(app.cx.kube.0.borrow().error.is_none());

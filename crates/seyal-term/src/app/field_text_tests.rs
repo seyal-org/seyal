@@ -745,7 +745,7 @@ fn shared_field_draws_and_hits_the_scrolled_caret_and_selection_at_twenty_points
         assert_eq!(drawn.size, 20.0);
         assert_eq!(drawn.clip, Some(rect));
         assert_eq!(drawn.caret_index, Some(text.len() - 1));
-        let wash = tokens::line_select(colors.accent, dark);
+        let wash = tokens::field_selection(colors.accent, dark);
         assert!(
             scene
                 .shapes()
@@ -857,4 +857,197 @@ fn terminal_find_replaces_a_selection_with_composed_text_and_keeps_spaces() {
         ModifiersState::empty(),
     );
     assert_eq!(&*app.find.as_ref().unwrap().query, "ab日本 ");
+}
+
+#[test]
+fn shared_field_long_text_draws_and_hits_original_graphemes() {
+    use crate::app::field_editor::Line;
+    use crate::app::text_edit::{EditCommand, Motion, TextEditState};
+
+    let _ = gpu::text_measure::install_system_ui_for_tests();
+    let colors = app().chrome_colors();
+    let rect = [12.0, 8.0, 180.0, 28.0];
+    for count in [1_500, 3_000, 60_000] {
+        let mut text = format!("{}界e\u{301}終tail", "a".repeat(count - 8));
+        assert_eq!(text.chars().count(), count);
+        let at = text.find('終').unwrap();
+        let mut edit = TextEditState::default();
+        edit.apply(&mut text, EditCommand::SetCaret(at), 65_536);
+        edit.apply(&mut text, EditCommand::Extend(Motion::CharLeft), 65_536);
+        let selected_edge = text.find('e').unwrap();
+        for preedit in ["", "語"] {
+            let line = Line {
+                text: &text,
+                edit: &edit,
+                preedit: Some(preedit),
+            };
+            let mut scene = gpu::UiScene::default();
+            line.draw(&mut scene, rect, 16.0, "", colors);
+            let caret = scene.field_caret.expect("visible caret");
+            assert!(caret[0] > rect[0] && caret[0] + caret[2] <= rect[0] + rect[2]);
+            let drawn = scene.texts().into_iter().find(|t| t.caret).unwrap();
+            assert!(drawn.text.chars().count() <= 2048, "{count}");
+            assert!(drawn.text.contains(if preedit.is_empty() {
+                "界e\u{301}終"
+            } else {
+                "界語終"
+            }));
+            assert_eq!(
+                line.hit(rect, 16.0, caret[0]),
+                selected_edge,
+                "{count} {preedit}"
+            );
+            if preedit.is_empty() {
+                assert!(
+                    scene
+                        .shapes()
+                        .iter()
+                        .any(|s| s.rect[3] > 16.0 && s.rect[3] < rect[3] && s.radii[0] > 0.0)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn find_keeps_the_current_match_while_editing_only_the_selection() {
+    let mut app = app();
+    app.open_find();
+    app.find_text("search me");
+    let find = app.find.as_mut().unwrap();
+    find.index = Some(4);
+    find.matches = 9;
+    let chord = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::ArrowLeft),
+        ModifiersState::SHIFT,
+    );
+    key(&mut app, WinitKey::Character("c".into()), chord);
+    app.find_text("");
+    assert_eq!(app.find.as_ref().unwrap().index, Some(4));
+    app.find_text("new");
+    assert_ne!(app.find.as_ref().unwrap().index, Some(4));
+}
+
+#[test]
+fn focused_single_line_editors_report_value_and_selection_to_accesskit() {
+    use accesskit::Role;
+
+    for overlay in ["palette", "rename", "confirm", "settings", "find"] {
+        let mut app = app();
+        app.viewport_size = (1280, 760);
+        match overlay {
+            "palette" => app.set_overlay(Overlay::Palette),
+            "rename" => app.rename_tab_at(&app.tab.clone()),
+            "confirm" => app.open_confirm("privacy.delete", json!({"what":["history"]})),
+            "settings" => app.open_settings(None),
+            "find" => app.open_find(),
+            _ => unreachable!(),
+        }
+        let text = "ae\u{301}界";
+        let chord = if cfg!(target_os = "macos") {
+            ModifiersState::SUPER
+        } else {
+            ModifiersState::CONTROL
+        };
+        key(&mut app, WinitKey::Character("a".into()), chord);
+        app.ime_commit(text.into());
+        key(
+            &mut app,
+            WinitKey::Named(NamedKey::ArrowLeft),
+            ModifiersState::SHIFT,
+        );
+        let tree = app.accessible_tree(
+            &mut accessibility::AccessibilityIds::default(),
+            &[],
+            &app.geometry(),
+        );
+        let field = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
+        assert_eq!(field.1.role(), Role::TextInput, "{overlay}");
+        assert_eq!(field.1.value(), Some(text), "{overlay}");
+        let range = field
+            .1
+            .text_selection()
+            .unwrap_or_else(|| panic!("{overlay}: no selection"));
+        assert_eq!(range.anchor.character_index, 3, "{overlay}");
+        assert_eq!(range.focus.character_index, 2, "{overlay}");
+        assert_eq!(field.1.children(), &[range.focus.node], "{overlay}");
+    }
+}
+
+#[test]
+fn shared_field_draws_a_right_to_left_selection() {
+    use crate::app::field_editor::Line;
+    use crate::app::text_edit::{EditCommand, Motion, TextEditState};
+    if !gpu::text_measure::install_system_ui_for_tests() {
+        return;
+    }
+
+    let mut text = "שלום".to_owned();
+    let mut edit = TextEditState::default();
+    edit.apply(&mut text, EditCommand::Extend(Motion::CharLeft), 64);
+    let mut scene = gpu::UiScene::default();
+    let colors = app().chrome_colors();
+    Line {
+        text: &text,
+        edit: &edit,
+        preedit: Some(""),
+    }
+    .draw(&mut scene, [10.0, 8.0, 140.0, 30.0], 16.0, "", colors);
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .any(|s| s.fill == tokens::field_selection(colors.accent, colors.dark))
+    );
+
+    let layout = crate::app::text_edit::EditLayout::field_line(
+        &text,
+        Some(text.len()),
+        30.0,
+        crate::app::text_edit::Face {
+            size: 16.0,
+            mono: false,
+        },
+    );
+    assert_eq!(
+        layout.field_caret_rect(text.len()),
+        layout.caret_rect(text.len(), false)
+    );
+}
+
+#[test]
+fn settings_option_filter_reports_the_selection_to_accesskit() {
+    use crate::app::settings_sheet::Target;
+    let mut app = app();
+    app.viewport_size = (1280, 760);
+    app.open_settings_page("terminal");
+    app.settings_activate(Target::Select("term.font_family".into()));
+    app.settings_text("mon");
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::ArrowLeft),
+        ModifiersState::SHIFT,
+    );
+    let tree = app.accessible_tree(
+        &mut accessibility::AccessibilityIds::default(),
+        &[],
+        &app.geometry(),
+    );
+    let node = &tree
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == tree.focus)
+        .unwrap()
+        .1;
+    assert_eq!(node.label(), Some("Search options"));
+    assert_eq!(node.value(), Some("mon"));
+    let selection = node.text_selection().expect("the option search selection");
+    assert_eq!(selection.anchor.character_index, 3);
+    assert_eq!(selection.focus.character_index, 2);
 }

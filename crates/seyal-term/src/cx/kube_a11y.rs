@@ -70,8 +70,8 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
     };
     let value = namespace(app, &context);
     let mut field = format!("Namespace, text field: {value}");
-    if app.cx.kube.0.borrow().error.is_some() {
-        field = format!("Namespace, invalid. {NAMESPACE_RULE}");
+    if let Some(why) = app.cx.kube.0.borrow().error {
+        field = format!("Namespace, invalid. {why}");
     }
     say(Node::Namespace, field, focus == Focus::Namespace);
     say(Node::Open, OPEN_SHELL.to_owned(), focus == Focus::Open);

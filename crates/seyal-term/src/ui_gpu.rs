@@ -861,8 +861,14 @@ impl Raster<'_> {
                 }
             };
         }
+        // The renderer uses the same boundary for adjacent glyphs and an in-text caret.
         let caret_width = scale.min(clip[2]);
-        let caret_gap = 2.0 * scale;
+        let at_end = text.caret_index.is_none_or(|at| at >= text.text.len());
+        let mut caret_gap = if at_end {
+            super::super::tokens::FIELD_CARET_END_GAP * scale
+        } else {
+            0.0
+        };
         let reserve = if text.caret {
             caret_width + caret_gap
         } else {
@@ -949,6 +955,11 @@ impl Raster<'_> {
                     caret_at.unwrap_or(line.len()).min(line.len()),
                 ))
                 .unwrap_or(run.line_w);
+            if at_end {
+                caret_gap =
+                    super::super::tokens::field_caret_gap(caret / scale, run.line_w / scale)
+                        * scale;
+            }
             let origin_x = clip[0]
                 + if text.caret_index.is_some() {
                     -(caret - width * 0.8).clamp(0.0, (run.line_w - width).max(0.0))
@@ -1009,7 +1020,9 @@ impl Raster<'_> {
             let height = size.min(clip[3]);
             let x = (caret_x + caret_gap).min(clip[0] + clip[2] - caret_width);
             let rect = [x, clip[1] + (clip[3] - height) * 0.5, caret_width, height];
-            if let Some(rect) = intersect(rect, clip) {
+            if let Some(rect) = intersect(rect, clip)
+                .and_then(|rect| extra_clip.map_or(Some(rect), |extra| intersect(rect, extra)))
+            {
                 out.push(Instance {
                     rect,
                     fill: color,
@@ -1195,6 +1208,7 @@ impl UiRenderer {
 
     /// Draws `UiText::mono` text with `family` from now on (None: the generic monospace face).
     pub(super) fn set_mono_family(&mut self, family: Option<String>) {
+        super::text_measure::set_mono_family(family.clone());
         if self.mono_family != family {
             self.mono_family = family;
             self.shapes = ShapeCache::default();

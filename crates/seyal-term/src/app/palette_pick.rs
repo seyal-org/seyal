@@ -57,7 +57,7 @@ impl App {
     }
 
     /// The rows for what is typed. With nothing typed the current choice is highlighted.
-    fn show_pick_rows(&mut self) {
+    pub(super) fn show_pick_rows(&mut self) {
         let Some(chosen) = &self.pick else {
             return;
         };
@@ -126,16 +126,7 @@ impl App {
 
     /// Typed or pasted text goes to the filter.
     pub(super) fn pick_text(&mut self, text: &str) {
-        self.push_palette_query(text);
-        self.show_pick_rows();
-    }
-
-    pub(super) fn pick_edit_key(&mut self, key: &WinitKey) -> bool {
-        if !self.palette_edit_key(key) {
-            return false;
-        }
-        self.show_pick_rows();
-        true
+        self.type_palette_query(text);
     }
 
     pub(super) fn pick_key(&mut self, key: &WinitKey, leader: bool) {
@@ -149,7 +140,7 @@ impl App {
             self.force_dirty = true;
             return;
         }
-        if self.pick_edit_key(key) {
+        if self.palette_edit_key(key) {
             return;
         }
         if self.chord_held() {
@@ -168,16 +159,6 @@ impl App {
                 self.selected = (self.selected + 1).min(self.filtered.len().saturating_sub(1));
             }
             WinitKey::Named(NamedKey::ArrowUp) => self.selected = self.selected.saturating_sub(1),
-            WinitKey::Named(NamedKey::Backspace) => {
-                self.query_edit.apply(
-                    &mut self.query,
-                    crate::app::text_edit::EditCommand::Delete(
-                        crate::app::text_edit::Motion::CharLeft,
-                    ),
-                    super::palette_input::SEARCH_QUERY_BYTES,
-                );
-                self.show_pick_rows();
-            }
             // The key after the leader is a shortcut of its own, never text.
             WinitKey::Character(t) if !leader => self.pick_text(t),
             _ => {}

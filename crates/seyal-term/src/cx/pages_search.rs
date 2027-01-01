@@ -25,7 +25,13 @@ pub(in crate::app::cx) fn text(app: &mut App, page: Page, line: &str) -> bool {
         query_edit.insert_chars(query, line, super::super::TEXT_MAX)
     };
     if !changed {
-        app.failed("Not added", super::super::NOT_ADDED);
+        app.failed(
+            "Not added",
+            format!(
+                "Search takes at most {} characters. Nothing was added.",
+                super::super::TEXT_MAX
+            ),
+        );
         return true;
     }
     reset_search_row(app);

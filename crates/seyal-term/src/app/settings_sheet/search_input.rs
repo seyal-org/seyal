@@ -23,6 +23,10 @@ impl Input {
 }
 
 impl SettingsSheet {
+    pub(in crate::app) fn focused_line(&self) -> Option<Line<'_>> {
+        self.input_line(self.input()?)
+    }
+
     fn input(&self) -> Option<Input> {
         if self.recording.is_some() {
             return None;

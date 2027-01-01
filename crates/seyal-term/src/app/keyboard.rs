@@ -1233,8 +1233,7 @@ impl App {
             } else if self.pending_action.is_some() {
                 self.overlay_query_text(&t);
             } else {
-                self.push_palette_query(&t);
-                self.refilter();
+                self.type_palette_query(&t);
             }
             self.force_dirty = true;
             self.sync();

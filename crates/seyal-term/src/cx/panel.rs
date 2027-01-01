@@ -985,7 +985,7 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
     let mut whole = text_of(app, &record, field);
     let panel = &mut app.cx.panel;
     if !panel.edit.insert_chars(&mut whole, line, fields::FIELD_MAX) {
-        view::report(app, crate::app::cx::NOT_ADDED.to_owned());
+        view::report(app, fields::field_length());
         return true;
     }
     if field == Field::Tags && whole.contains(',') {

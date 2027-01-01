@@ -445,6 +445,7 @@ pub(in crate::app) fn draw(
             caret: in_text.then(|| (caret, sheet.message.upstream())),
             color: colors.text,
             wash: tokens::line_select(colors.accent, colors.dark),
+            compact_selection: false,
         },
     );
     if let Some(error) = &sheet.error {

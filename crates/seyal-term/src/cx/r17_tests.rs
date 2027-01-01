@@ -159,7 +159,7 @@ fn a_key_that_was_not_checked_is_not_called_unloaded_and_left_out_keys_are_count
 
 #[test]
 fn a_tag_follows_cores_rule() {
-    use crate::app::cx::panel::fields::{Check, Record, TAG_RULE, check};
+    use crate::app::cx::panel::fields::{Check, Record, TAG_LENGTH, TAG_RULE, check};
     let record = Record::default();
     for tag in ["eu.west", "a:b", "team/db", &"a".repeat(24)] {
         assert!(
@@ -167,10 +167,10 @@ fn a_tag_follows_cores_rule() {
             "{tag}"
         );
     }
-    for tag in ["eu west", &"a".repeat(25)] {
+    for (tag, why) in [("eu west", TAG_RULE), (&"a".repeat(25), TAG_LENGTH)] {
         assert_eq!(
             check(&record, Field::Tags, tag),
-            Check::Invalid(TAG_RULE),
+            Check::Invalid(why),
             "{tag}"
         );
     }

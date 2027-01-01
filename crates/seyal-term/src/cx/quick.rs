@@ -1279,7 +1279,7 @@ pub(super) fn text(app: &mut App, line: &str) {
     }
     let quick = &mut app.cx.quick;
     if !quick.field_edit.insert(&mut quick.field, line, HOLD_MAX) {
-        quick.error = Some(super::NOT_ADDED.to_owned());
+        quick.error = Some(super::HOLD_LENGTH.to_owned());
         return;
     }
     changed(app);
