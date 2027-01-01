@@ -363,7 +363,7 @@ fn a_new_agent_with_the_name_of_an_old_one_is_not_mistaken_for_it() {
         .as_str()
         .unwrap()
         .to_string();
-    ok(&rt, "agent.close", json!({"agent": "same"}));
+    ok(&rt, "agent.close", json!({"agent": "same", "confirm": true}));
     let go2 = common::unique_dir("qm6b").join("go");
     busy_until(&rt, "same", &go2);
     let again = queue(&rt, "same", "for the new one");
