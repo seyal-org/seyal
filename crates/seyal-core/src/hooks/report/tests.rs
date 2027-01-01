@@ -42,6 +42,7 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
             digest_envelope: None,
             submit_metadata: None,
             submit_match_digests: false,
+            legacy_matched: Vec::new(),
             fields: vec!["a".into(), "b".into(), "c".into()],
             matched: Some(Vec::new()),
             background: None,
@@ -470,6 +471,7 @@ fn competing_profile() -> HookProfile {
         shared_server: None,
         correlation: None,
         prompt_submit_events: Vec::new(),
+        legacy_omit_field: None,
         settings: vec![".competing".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -660,6 +662,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         shared_server: None,
         correlation: None,
         prompt_submit_events: Vec::new(),
+        legacy_omit_field: None,
         settings: vec![".largest".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -727,6 +730,7 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
             digest_envelope: None,
             submit_metadata: None,
             submit_match_digests: false,
+            legacy_matched: Vec::new(),
             fields: names.clone(),
             matched: Some(names.clone()),
             background: None,
@@ -1137,15 +1141,55 @@ fn p04c_report_allowlists_recorded_non_submit_events() {
 }
 
 #[test]
+fn p04d_legacy_probe_has_a_redaction_instruction_for_bundled_typed_fields() {
+    for (kind, event, field) in [
+        ("antigravity", "PreInvocation", "lastUserInput"),
+        ("antigravity", "Stop", "lastUserInput"),
+        ("gemini", "AfterAgent", "prompt"),
+    ] {
+        let answer = needs_answer(&prof(kind).unwrap(), event);
+        assert_eq!(answer["digest"], field);
+        assert_eq!(answer["digest_envelope"], "omit");
+    }
+}
+
+#[test]
+fn p04d_legacy_needs_omits_an_unverified_submit_match() {
+    let answer = json!({"needs":["prompt"],"match":["prompt"],"exact":["prompt"]});
+    let report = hook_report(
+        "p1",
+        "fixture",
+        "UserPromptSubmit",
+        &json!({"prompt":"An unverified private sentence"}),
+        || serde_json::from_value(answer).ok(),
+    )
+    .unwrap();
+    assert!(report["hook"]["fields"].get("prompt").is_none());
+}
+
+#[test]
 fn p04c_legacy_needs_preserves_declared_submit_matcher_and_custom_join_keys() {
+    let profile: HookProfile = serde_json::from_value(json!({
+        "events":[{"event":"UserPromptSubmit","report":"hook"}],
+        "rules":[{"event":"UserPromptSubmit","when":{"field":"source","values":["keyboard"]},
+            "out":{"state":"working"}}]
+    }))
+    .unwrap();
     let answer = json!({
+        "revision":profile_revision(&profile),
         "needs":["transcript","identity.session","identity.turn","body.typed","source"],
         "match":["source"],"exact":["transcript"],"digest":"body.typed"
     });
-    let report = hook_report("p1", "fixture", "UserPromptSubmit", &json!({
+    let payload = json!({
         "identity":{"session":"session-a","turn":"turn-a"},"source":"keyboard",
         "body":{"typed":"raw input"},"session_id":"undeclared"
-    }), || serde_json::from_value(answer).ok()).unwrap();
+    });
+    let mut needs = serde_json::from_value(answer).unwrap();
+    submit::verify_legacy_matches(&profile, "UserPromptSubmit", &payload, &mut needs);
+    let report = hook_report("p1", "fixture", "UserPromptSubmit", &payload, || {
+        Some(needs)
+    })
+    .unwrap();
     let fields = &report["hook"]["fields"];
     assert_eq!(fields["source"], "keyboard");
     assert_eq!(fields["identity.session"], "session-a");

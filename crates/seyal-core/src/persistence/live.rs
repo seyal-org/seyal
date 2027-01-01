@@ -465,6 +465,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             "The new service cannot carry the current task receipts or renamed agents. The current service is still running. Read any task results you need, then use a cold restart.".into(),
         ));
     }
+    if agent_adoption.has_task_reply_parents() && hello["task_reply_parents"] != true {
+        return Err(abort(
+            &mut child,
+            "The new service cannot preserve the submitting panes’ access to task replies. The current service is still running.".into(),
+        ));
+    }
     // Exchange identities without any descriptors while the incumbent owns state. Wait for
     // the successor to accept the predecessor's channel before transferring anything.
     write_msg(
@@ -691,7 +697,8 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
         &mut conn,
         &json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR,
             "protocol": crate::proto::VERSION,
-            "grant_work": true, "agent_receipts": true, "managed_service": managed::enabled()}),
+            "grant_work": true, "agent_receipts": true, "task_reply_parents": true,
+            "managed_service": managed::enabled()}),
     )?;
     // This offer carries no descriptors, so a wrong-channel predecessor is refused before
     // the successor accepts custody of any PTY.

@@ -693,17 +693,11 @@ impl Runtime {
                 ));
             }
             if h.needs {
-                let mut answer = crate::hooks::needs_answer(&profile, &h.event);
-                if let Some(anchor) = transcript_anchor {
-                    for key in ["needs", "exact"] {
-                        if let Some(fields) = answer[key].as_array_mut()
-                            && !fields.iter().any(|field| field == &anchor)
-                        {
-                            fields.push(json!(anchor));
-                        }
-                    }
-                }
-                return Ok(answer);
+                return Ok(crate::hooks::needs_answer_with_anchor(
+                    &profile,
+                    &h.event,
+                    transcript_anchor.as_deref(),
+                ));
             }
             let (fields, submit_digest, submit) =
                 crate::hooks::intake_fields(&profile, &h.event, &h.fields, transcript_anchor.as_deref());

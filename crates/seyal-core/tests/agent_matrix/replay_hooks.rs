@@ -166,6 +166,88 @@ fn hook_recordings(kind: &str) -> std::collections::BTreeMap<std::path::PathBuf,
     recordings
 }
 
+// Capture the helper's report on a private test socket before Core can filter it.
+fn capture_hook(
+    work: &std::path::Path,
+    helper: &std::path::Path,
+    kind: &str,
+    event: &str,
+    input: &std::path::Path,
+    needs: Value,
+    config: Option<&std::path::Path>,
+) -> Value {
+    use seyal_core::proto::{Frame, Response, read_frame, write_frame};
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+
+    let socket = work.join("wire.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut command = Command::new(helper);
+    if let Some(config) = config {
+        command.env("SEYAL_CONFIG", config);
+    }
+    let child = command
+        .args(["agent", "hook", kind, event])
+        .env("SEYAL_SOCKET", &socket)
+        .env("SEYAL_PANE", "fixture")
+        .stdin(fs::File::open(input).unwrap())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let child = common::Daemon {
+        child,
+        extra: vec![],
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(10))
+            }
+            result => panic!("{kind}/{event}: helper connection failed: {result:?}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut probed = false;
+    let fields = loop {
+        let frame = read_frame(&mut stream).unwrap_or_else(|error| {
+            panic!("{kind}/{event}: error reading hook frame after probe={probed}: {error}")
+        });
+        let Some(Frame::Request(request)) = frame else {
+            panic!("{kind}/{event}: expected a hook request after probe={probed}");
+        };
+        let answer = match request.method.as_str() {
+            "core.info" => json!({"channel":seyal_client::channel::DIR}),
+            "pane.report" if request.params["hook"]["needs"] == true => {
+                probed = true;
+                needs.clone()
+            }
+            "pane.report" => {
+                assert!(probed);
+                write_frame(
+                    &mut stream,
+                    &Response::success(request.id, json!({"applied":true})),
+                )
+                .unwrap();
+                break request.params["hook"]["fields"].clone();
+            }
+            method => panic!("unexpected hook method {method}"),
+        };
+        write_frame(&mut stream, &Response::success(request.id, answer)).unwrap();
+    };
+    drop(stream);
+    drop(child);
+    fields
+}
+
 #[test]
 fn p04c_released_and_current_hook_helpers_replay_all_recorded_events() {
     let Some(older) = std::env::var_os("SEYAL_TEST_OLDER_SEYAL") else {
@@ -227,6 +309,26 @@ fn p04c_released_and_current_hook_helpers_replay_all_recorded_events() {
                         "argv":["/bin/sh","-c",PANE,"replay",helper,socket,kind,event,input],
                     }),
                 );
+                let private_field = match kind.as_str() {
+                    "antigravity" => Some("lastUserInput"),
+                    "gemini" => Some("prompt"),
+                    _ => None,
+                };
+                if let Some(field) = private_field.filter(|field| payload[*field].is_string()) {
+                    let needs = call(
+                        &mut client,
+                        &kind,
+                        "pane.report",
+                        json!({
+                            "pane":agent["pane"],"hook":{"kind":kind,"event":event,"needs":true}
+                        }),
+                    );
+                    let fields = capture_hook(&work, helper, &kind, &event, &input, needs, None);
+                    assert!(
+                        fields.get(field).is_none(),
+                        "{kind}/{event} {version} sent {field}"
+                    );
+                }
                 fs::write(work.join("hook.ready"), []).unwrap();
                 let deadline = Instant::now() + Duration::from_secs(15);
                 let status = loop {
@@ -292,7 +394,7 @@ fn p04c_released_and_current_hook_helpers_replay_all_recorded_events() {
     }
     assert!(tested > PAYLOADS.len());
     eprintln!(
-        "replayed {tested} recorded hook events with each helper; {legacy_missing_booleans} needed a boolean unavailable from the 1.0.0 helper"
+        "replayed {tested} recorded hook events with each helper; {legacy_missing_booleans} needed a boolean the 1.0.0 helper drops"
     );
     drop(client);
     drop(daemon);
@@ -307,24 +409,36 @@ fn p04c_custom_submit_matchers_work_with_the_released_service_and_helper() {
     };
     let older = std::path::PathBuf::from(older);
     let root = common::unique_dir("custom-hook-versions");
-    let manifest = json!({"version":1,"kinds":{"fixture":{
-        "command":["/bin/sh"],
-        "hooks":{"settings":[".fixture","hooks.json"],
-            "events":[{"event":"UserPromptSubmit","report":"hook"},{"event":"Stop","report":"hook"}],
-            "rules":[
-                {"event":"UserPromptSubmit","when":{"field":"source","values":["keyboard"]},"out":{"state":"working"}},
-                {"event":"Stop","out":{"state":"idle","reply":"answer"}}
-            ],
-            "correlation":{"submit_event":"UserPromptSubmit","stop_event":"Stop",
-                "session_field":"conversation","submit_key_field":"entry","prompt_field":"body","reply_field":"answer"}
-        }
-    }}});
+    let config = root.join("config.toml");
+    fs::create_dir(root.join("agents")).unwrap();
+    fs::write(root.join("agents/fixture.toml"), r#"
+id = "fixture"
+version = "1.0.0"
+engine = 1
+display = "Fixture"
+
+[launch]
+command = ["/bin/sh"]
+
+[integration]
+mechanism = "json-hooks"
+
+[integration.hooks]
+settings = [".fixture", "hooks.json"]
+events = [{event = "UserPromptSubmit", report = "hook"}, {event = "Stop", report = "hook"}]
+rules = [
+    {event = "UserPromptSubmit", when = {field = "source", values = ["keyboard"]}, out = {state = "working"}},
+    {event = "UserPromptSubmit", when = {field = "prompt", values = ["/build"]}, out = {state = "working"}},
+    {event = "Stop", out = {state = "idle", reply = "answer"}},
+]
+correlation = {submit_event = "UserPromptSubmit", stop_event = "Stop", session_field = "conversation", submit_key_field = "entry", prompt_field = "body", reply_field = "answer"}
+"#).unwrap();
     let submit = root.join("submit.json");
     fs::write(
         &submit,
         json!({
             "source":"keyboard","conversation":"synthetic-session","entry":"synthetic-turn",
-            "body":"A person types this sentence","arbitrary":"unused text"
+            "body":"A person types this sentence","prompt":"A private matcher miss"
         })
         .to_string(),
     )
@@ -349,6 +463,7 @@ fn p04c_custom_submit_matchers_work_with_the_released_service_and_helper() {
             child: Command::new(daemon)
                 .arg(&socket)
                 .env("SEYAL_STATE_DIR", work.join("state"))
+                .env("SEYAL_CONFIG", &config)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(fs::File::create(work.join("daemon.log")).unwrap())
@@ -358,12 +473,6 @@ fn p04c_custom_submit_matchers_work_with_the_released_service_and_helper() {
         };
         common::wait_ready(&socket);
         let mut client = Client::connect(&socket).unwrap();
-        call(
-            &mut client,
-            "fixture",
-            "agent.manifest_load",
-            json!({"json":manifest.to_string()}),
-        );
         let agent = call(
             &mut client,
             "fixture",
@@ -373,6 +482,30 @@ fn p04c_custom_submit_matchers_work_with_the_released_service_and_helper() {
                 "argv":["/bin/sh","-c",PANE,"replay",helper,socket,"fixture","UserPromptSubmit",submit]
             }),
         );
+        if index == 0 {
+            let needs = call(
+                &mut client,
+                "fixture",
+                "pane.report",
+                json!({
+                    "pane":agent["pane"],"hook":{"kind":"fixture","event":"UserPromptSubmit","needs":true}
+                }),
+            );
+            let fields = capture_hook(
+                &work,
+                &helper,
+                "fixture",
+                "UserPromptSubmit",
+                &submit,
+                needs,
+                Some(&config),
+            );
+            assert_eq!(fields["source"], "keyboard");
+            assert!(
+                fields.get("prompt").is_none(),
+                "the helper sent a matcher miss"
+            );
+        }
         fs::write(work.join("hook.ready"), []).unwrap();
         let deadline = Instant::now() + Duration::from_secs(15);
         let status = loop {

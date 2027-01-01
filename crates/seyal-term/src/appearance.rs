@@ -124,10 +124,8 @@ pub(in crate::app) struct StateMark {
 impl StateMark {
     pub fn parse(value: &Value) -> Option<Self> {
         let status = Status::parse(value["state_id"].as_str()?)?;
-        let word = crate::app::text_safe::clean(value["state_word"].as_str()?)
-            .chars()
-            .take(32)
-            .collect::<String>();
+        // Core can project sixteen 32-character dependency names with separators.
+        let word = super::panels::plain(value["state_word"].as_str()?, 600);
         let priority = value["state_priority"]
             .as_u64()
             .and_then(|priority| u8::try_from(priority).ok());

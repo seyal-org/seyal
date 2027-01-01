@@ -228,6 +228,7 @@ remove = ["gemini", "mcp", "remove", "--scope", "user", "{name}"]
 mechanism = "json-hooks"
 
 [integration.hooks]
+legacy_omit_field = "prompt"
 settings = [".gemini", "settings.json"]
 transcript_field = "transcript_path"
 session_field = "session_id"

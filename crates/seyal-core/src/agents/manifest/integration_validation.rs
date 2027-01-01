@@ -180,6 +180,14 @@ pub(super) fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
             "{k}: hooks.session_field must be a plain payload field name"
         ));
     }
+    if h.legacy_omit_field
+        .as_deref()
+        .is_some_and(|f| !plain_field(f))
+    {
+        return Some(format!(
+            "{k}: hooks.legacy_omit_field must be a plain payload field name"
+        ));
+    }
     if let Some(c) = &h.correlation {
         let declared = |event: &str| {
             h.events

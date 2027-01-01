@@ -1,6 +1,6 @@
 //! Carry the memory-only part of a task receipt over the private adoption socket.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,6 +19,8 @@ pub(super) struct TaskLiveText {
     id: String,
     created_ms: u64,
     child_session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) parent_session: Option<String>,
     status: String,
     summary: String,
     result: Option<(String, u64)>,
@@ -37,7 +39,10 @@ fn visible_receipt(task: &Task) -> bool {
     is_terminal(&task.status) || matches!(task.status.as_str(), "closed" | "parent_closed")
 }
 
-pub(super) fn snapshot(rt: &Runtime) -> Result<Vec<TaskLiveText>, ErrorBody> {
+pub(super) fn snapshot(
+    rt: &Runtime,
+    offered: &HashSet<&str>,
+) -> Result<Vec<TaskLiveText>, ErrorBody> {
     crate::runs_io::exclusive(|| {
         if !rt.x_team(|team| team.tasks.values().any(visible_receipt)) {
             return Ok(Vec::new());
@@ -93,12 +98,26 @@ pub(super) fn snapshot(rt: &Runtime) -> Result<Vec<TaskLiveText>, ErrorBody> {
                     None if row["inferred"]["text"].is_null() => None,
                     _ => return Err(unavailable()),
                 };
+                let parent_session = offered
+                    .contains(task.parent_session.as_str())
+                    .then(|| task.parent_session.clone());
+                if let Some(parent) = &parent_session
+                    && row["parent_session"].as_str() != Some(parent)
+                {
+                    return Err(unavailable());
+                }
                 let metadata_only = at.is_some() && row["result"]["text"].is_null();
-                if !summary.is_empty() || result.is_some() || inferred.is_some() || metadata_only {
+                if !summary.is_empty()
+                    || result.is_some()
+                    || inferred.is_some()
+                    || metadata_only
+                    || parent_session.is_some()
+                {
                     attachments.push(TaskLiveText {
                         id: id.clone(),
                         created_ms: task.created_ms,
                         child_session: task.child_session.clone(),
+                        parent_session,
                         status: task.status.clone(),
                         summary,
                         result,
@@ -127,7 +146,11 @@ pub(super) fn read_inferred(row: &Value) -> Option<Inferred> {
     })
 }
 
-pub(super) fn restore(rt: &Runtime, receipts: Vec<TaskLiveText>) -> Result<(), ErrorBody> {
+pub(super) fn restore(
+    rt: &Runtime,
+    receipts: Vec<TaskLiveText>,
+    accepted: &HashSet<&str>,
+) -> Result<(), ErrorBody> {
     rt.x_team(|team| {
         for receipt in receipts {
             let task = team.tasks.get_mut(&receipt.id).ok_or_else(unavailable)?;
@@ -137,6 +160,20 @@ pub(super) fn restore(rt: &Runtime, receipts: Vec<TaskLiveText>) -> Result<(), E
                 || !visible_receipt(task)
             {
                 return Err(unavailable());
+            }
+            if let Some(parent) = receipt.parent_session {
+                // Replay alone does not confer reply access. This is the incumbent's live
+                // parent and the successor accepted that exact PTY session.
+                if !accepted.contains(parent.as_str())
+                    || task
+                        .ext
+                        .as_ref()
+                        .and_then(|ext| ext.restart_parent_session.as_ref())
+                        != Some(&parent)
+                {
+                    return Err(unavailable());
+                }
+                task.parent_session = parent;
             }
             if task.summary.is_empty() {
                 task.summary = bounded(&receipt.summary);

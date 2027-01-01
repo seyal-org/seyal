@@ -889,9 +889,14 @@ impl Runtime {
             }
             if !compacted && !bytes.is_empty() && bytes.last() != Some(&b'\n') {
                 let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
-                f.set_len(end as u64).map_err(|error| {
-                    TaskStoreError::new(TaskStoreOperation::RepairTail, Some(error.to_string()))
-                })?;
+                if serde_json::from_slice::<Value>(&bytes[end..]).is_ok_and(|row| row.is_object()) {
+                    // A complete JSON row replays even if its final newline was never written.
+                    line.insert(0, '\n');
+                } else {
+                    f.set_len(end as u64).map_err(|error| {
+                        TaskStoreError::new(TaskStoreOperation::RepairTail, Some(error.to_string()))
+                    })?;
+                }
             }
             f.write_all(line.as_bytes()).map_err(|e| {
                 TaskStoreError::new(TaskStoreOperation::Append, Some(e.to_string()))

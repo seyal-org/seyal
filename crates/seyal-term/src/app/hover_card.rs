@@ -157,12 +157,18 @@ pub(super) fn draw_agent(
     let available = (viewport[2] - 16.0).max(0.0);
     let mut width = PREFERRED_WIDTH.min(available);
     let text_width = |width: f32| (width - 2.0 * PAD).max(0.0);
-    let detail_gap = if details.is_empty() { 0.0 } else { 8.0 };
+    let waiting = (status == Status::Waiting && word != status.word()).then_some(word.as_str());
+    let detail_gap = if details.is_empty() && waiting.is_none() {
+        0.0
+    } else {
+        8.0
+    };
     let chrome_height = 2.0 * PAD + STATUS_GAP + STATUS_HEIGHT + detail_gap;
     let max_lines = ((viewport[3] - 16.0 - chrome_height) / LINE).max(1.0) as usize;
     let details_at = |width| {
-        details
-            .iter()
+        waiting
+            .into_iter()
+            .chain(details.iter().map(String::as_str))
             .flat_map(|line| kit::wrap_lines(line, text_width(width), DETAIL_SIZE, max_lines + 1))
             .take(max_lines + 1)
             .collect::<Vec<_>>()
@@ -176,7 +182,11 @@ pub(super) fn draw_agent(
         detail_lines = details_at(width);
     }
     let inner = text_width(width);
-    let lines = kit::wrap_lines(title, inner, TEXT_SIZE, max_lines);
+    let wait_lines = waiting.map_or(0, |word| {
+        kit::wrap_lines(word, inner, DETAIL_SIZE, max_lines).len()
+    });
+    let title_budget = max_lines.saturating_sub(wait_lines).max(1);
+    let lines = kit::wrap_lines(title, inner, TEXT_SIZE, title_budget);
     detail_lines.truncate(max_lines.saturating_sub(lines.len()));
     let title_height = lines.len() as f32 * LINE;
     let bounds = place(
@@ -201,16 +211,21 @@ pub(super) fn draw_agent(
         );
     }
     let status_y = y + PAD + title_height + STATUS_GAP;
+    let chip_word = if waiting.is_some() {
+        status.word()
+    } else {
+        &word
+    };
     chrome::status_pill_words(
         scene,
         [
             x + PAD,
             status_y,
-            panels::agents::tag_width(&word).min(inner),
+            panels::agents::tag_width(chip_word).min(inner),
             STATUS_HEIGHT,
         ],
         status,
-        &word,
+        chip_word,
         colors,
     );
     for (index, line) in detail_lines.iter().enumerate() {
@@ -377,6 +392,42 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn p04d_agent_hover_keeps_both_dependencies_in_a_long_wait_label() {
+        let label = "Waiting for compile-the-linux-release-build, check-the-website-links";
+        let mark = super::super::appearance::StateMark::parse(&json!({
+            "state_id":"waiting", "state_word":label
+        }))
+        .unwrap();
+        assert_eq!(mark.word, label);
+        let app = App::with_runtime(None, Runtime::new());
+        let mut scene = UiScene::default();
+        draw_agent(
+            &mut scene,
+            [8.0, 120.0, 242.0, 62.0],
+            [0.0, 0.0, 640.0, 178.0],
+            &"A long task title can use up the whole hover card. ".repeat(6),
+            (mark.word, mark.status),
+            &[],
+            app.chrome_colors(),
+        );
+        let text = scene
+            .texts()
+            .iter()
+            .map(|row| row.text.as_str())
+            .collect::<Vec<_>>();
+        let status = text.iter().position(|line| *line == "Waiting").unwrap();
+        assert_eq!(
+            text[status + 1..]
+                .concat()
+                .split_whitespace()
+                .collect::<String>(),
+            label.split_whitespace().collect::<String>(),
+            "{text:?}"
+        );
+    }
 
     #[test]
     fn a_long_agent_title_uses_the_width_available_in_a_short_window() {

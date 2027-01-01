@@ -19,6 +19,9 @@ const FLOOR: usize = 64;
 /// event (64 rules, each with a `when` field and up to 8 `failed` fields, and the transcript field).
 const MAX_NEEDED: usize = 1024;
 
+/// The released helper omits the named field for unrecognized digest envelopes.
+const OMIT_ENVELOPE: &str = "omit";
+
 fn request(
     pane: &str,
     kind: &str,
@@ -142,6 +145,24 @@ fn event_fields(
 /// The daemon's answer to a hook's `needs` question for `event`: every field the event's rules
 /// read (`needs`), those a `when` compares (`match`), and the transcript path field (`exact`).
 pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
+    needs_answer_with_anchor(profile, event, None)
+}
+
+pub(crate) fn needs_answer_with_anchor(
+    profile: &HookProfile,
+    event: &str,
+    transcript_anchor: Option<&str>,
+) -> Value {
+    let mut fields = fields_read(profile, event);
+    let mut exact = exact_fields(profile, event);
+    if let Some(anchor) = transcript_anchor {
+        if !fields.iter().any(|field| field == anchor) {
+            fields.push(anchor.to_owned());
+        }
+        if !exact.contains(&anchor) {
+            exact.push(anchor);
+        }
+    }
     let mut matched: Vec<&str> = Vec::new();
     for rule in profile.rules.iter().filter(|r| r.event == event) {
         if let Some(w) = &rule.when
@@ -153,10 +174,10 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
     let mut answer = json!({
         "applied": false,
         "revision": profile_revision(profile),
-        "needs": fields_read(profile, event),
+        "needs": fields,
         "match": matched,
         "background": background_fields(profile, event),
-        "exact": exact_fields(profile, event),
+        "exact": exact,
         "digest": profile.correlation.as_ref()
             .filter(|c| c.submit_event == event)
             .map(|c| c.prompt_field.as_str()),
@@ -164,6 +185,18 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
             .filter(|c| c.submit_event == event)
             .and_then(|c| c.prompt_envelope.as_deref()),
     });
+    if answer["digest"].is_null()
+        && let Some(field) = profile.legacy_omit_field.as_deref()
+        && !fields.iter().any(|needed| {
+            needed == field
+                || needed
+                    .strip_prefix(field)
+                    .is_some_and(|suffix| suffix.starts_with('.'))
+        })
+    {
+        answer["digest"] = json!(field);
+        answer["digest_envelope"] = json!(OMIT_ENVELOPE);
+    }
     if let Some(metadata) = submit::metadata(profile, event) {
         answer["submit_metadata"] = json!(metadata);
         answer["submit_match_digests"] = json!(true);
@@ -203,6 +236,9 @@ pub struct Needs {
     /// The service can resolve a matcher fingerprint against values in the active profile.
     #[serde(default)]
     pub submit_match_digests: bool,
+    /// Legacy match fields whose payload values equal a rule in the exact local profile.
+    #[serde(skip)]
+    legacy_matched: Vec<String>,
 }
 
 /// Why a hook event was not reported. Nothing is sent rather than a report whose cut fields could
@@ -375,6 +411,10 @@ pub fn hook_report(
     }
     let mut needs = needed().ok_or(NotReported::NeedsUnknown)?;
     needs.fields.truncate(MAX_NEEDED);
+    if needs.digest_envelope.as_deref() == Some(OMIT_ENVELOPE) {
+        // Current helpers already send only the listed fields. This is not turn correlation.
+        needs.digest = None;
+    }
     let mut kept = if submit::is_prompt_submit(event)
         || needs.submit_metadata.is_some()
         || needs.digest.is_some()
@@ -432,8 +472,34 @@ pub fn send_hook_report(
         let answer =
             call(json!({"pane": pane, "hook": {"kind": kind, "event": event, "needs": true}}))
                 .map_err(SendFailure::Call)?;
-        let needs: Needs = serde_json::from_value(answer)
+        let mut needs: Needs = serde_json::from_value(answer)
             .map_err(|_| SendFailure::NotReported(NotReported::NeedsUnknown))?;
+        if needs.background.is_none()
+            && needs.submit_metadata.is_none()
+            && (submit::is_prompt_submit(event) || needs.digest.is_some())
+            && needs
+                .matched
+                .as_ref()
+                .is_some_and(|names| !names.is_empty())
+            && needs.revision.is_some()
+        {
+            let state = crate::runtime::Runtime::check_default_state_channel()
+                .ok()
+                .map(|()| crate::runtime::Runtime::default_state_dir());
+            let config = crate::userconfig::path()
+                .and_then(|path| path.parent().map(|dir| dir.join("agents")));
+            let profiles = crate::agents::manifest::Store::with_read_only_overrides(
+                state.as_deref(),
+                config.as_deref(),
+            );
+            if let Some(profile) = profiles
+                .active
+                .kind(kind)
+                .and_then(|kind| kind.hooks.as_ref())
+            {
+                submit::verify_legacy_matches(profile, event, payload, &mut needs);
+            }
+        }
         let report = hook_report(pane, kind, event, payload, || Some(needs))
             .map_err(SendFailure::NotReported)?;
         match call(report) {

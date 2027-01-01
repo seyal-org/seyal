@@ -673,6 +673,73 @@ fn p04b_a_live_update_with_a_waiting_task_leaves_delivery_with_the_incumbent() {
 }
 
 #[test]
+fn p04d_live_update_keeps_reply_access_with_the_same_pane_token() {
+    let dir = tmp("live-reply");
+    let sock = dir.join("core.sock");
+    let mut daemon = start_daemon(&sock);
+    let mut owner = Client::connect(&sock).unwrap();
+    for name in ["lead", "worker", "sibling"] {
+        start_standin(&mut owner, name);
+    }
+    let token = |owner: &mut Client, agent| printed(owner, agent, "PTOK=");
+    let lead = token(&mut owner, "lead");
+    let worker = token(&mut owner, "worker");
+    let sibling = token(&mut owner, "sibling");
+    let result_token = printed(&mut owner, "worker", "TOK=");
+    let task = owner
+        .call(
+            "agent.task",
+            json!({
+                "from":"lead","to":"worker","task":"Check the synthetic fixture","access":"read"
+            }),
+        )
+        .unwrap();
+    let id = &task["task"];
+    wait_for("the task to be delivered", 30, || {
+        screen(&mut owner, "worker").contains("got: Check the synthetic fixture")
+    });
+    let accepted = owner
+        .call(
+            "agent.result",
+            json!({
+                "task":id,"result":"Fixture checked","token":result_token
+            }),
+        )
+        .unwrap();
+    assert_eq!(accepted["accepted"], true);
+    let reply = |token: &str| {
+        let mut pane = Client::connect(&sock).unwrap();
+        pane.call("core.auth", json!({"token":token})).unwrap();
+        pane.call("agent.reply", json!({"task":id}))
+    };
+    wait_for("the task reply to settle", 30, || {
+        owner
+            .call("agent.await", json!({"tasks":[id],"timeout_ms":0}))
+            .is_ok_and(|row| row["done"][0]["result"]["text"] == "Fixture checked")
+    });
+    assert_eq!(reply(&lead).unwrap()["text"], "Fixture checked");
+    let mail = owner
+        .call("agent.mail_read", json!({"agent":"lead"}))
+        .unwrap();
+    let ids: Vec<_> = mail["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|message| message["id"].as_u64())
+        .collect();
+    owner
+        .call("agent.mail_ack", json!({"agent":"lead","ids":ids}))
+        .unwrap();
+    live_update(&sock, &mut daemon);
+    assert_eq!(reply(&lead).unwrap()["text"], "Fixture checked");
+    for token in [&worker, &sibling] {
+        assert!(reply(token).unwrap_err().to_string().starts_with("denied"));
+    }
+    stop(&sock);
+    common::remove_own(dir).unwrap();
+}
+
+#[test]
 fn p04c_live_update_preserves_a_persons_rename_of_a_generated_pane() {
     let dir = tmp("rename-live");
     let sock = dir.join("core.sock");

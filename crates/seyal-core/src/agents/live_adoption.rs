@@ -31,6 +31,12 @@ impl LiveAgentAdoption {
         !self.task_text.is_empty() || self.agents.iter().any(|agent| agent.rename_from.is_some())
     }
 
+    pub(crate) fn has_task_reply_parents(&self) -> bool {
+        self.task_text
+            .iter()
+            .any(|task| task.parent_session.is_some())
+    }
+
     pub(crate) fn contains(&self, name: &str, session: &str) -> bool {
         self.agents
             .iter()
@@ -289,7 +295,7 @@ pub(crate) fn snapshot_for_sessions(
     }
     Ok(LiveAgentAdoption {
         agents: records,
-        task_text: super::task_live_text::snapshot(rt)?,
+        task_text: super::task_live_text::snapshot(rt, &offered)?,
     })
 }
 
@@ -444,7 +450,7 @@ pub(crate) fn restore_for_accepted_sessions(
     }
     drop(inner);
     drop(agents);
-    super::task_live_text::restore(rt, adoption.task_text)
+    super::task_live_text::restore(rt, adoption.task_text, &accepted)
 }
 
 /// Retire report and control files left by agents that were not adopted. The caller runs this
@@ -711,6 +717,94 @@ mod task_text_tests {
     use serde_json::json;
     use super::*;
     use crate::agents::team::Task;
+
+    #[test]
+    fn p04d_live_adoption_preserves_only_the_submitting_parent_reply_grant() {
+        use crate::access::{self, Caller};
+
+        let dir = crate::test_support::unique_dir("p04d-task-parent");
+        let path = dir.join("state.json");
+        let incumbent = Runtime::try_with_state(Some(path.clone())).unwrap();
+        let caller = |session: &str| {
+            let mut caller = Caller::full();
+            caller.scopes = vec!["read".into(), access::SPAWN_SCOPE.into()];
+            caller.panes = Some(vec!["pane".into()]);
+            caller.sessions = Some(vec![session.into()]);
+            caller
+        };
+        let reply = |rt: &Arc<Runtime>, session, id| {
+            access::with_caller(Some(caller(session)), || {
+                rt.call("agent.reply", json!({"task":id}))
+            })
+        };
+        let ids = [
+            "lead-session".into(),
+            "sibling-session".into(),
+            "worker-session".into(),
+        ];
+        for (id, parent_session) in [("t1", "lead-session"), ("t2", "absent-session")] {
+            incumbent.x_team(|team| {
+                team.tasks.insert(
+                    id.into(),
+                    Task {
+                        parent: "lead".into(),
+                        child: "worker".into(),
+                        parent_session: parent_session.into(),
+                        child_session: "worker-session".into(),
+                        depth: 1,
+                        status: "done".into(),
+                        result: Some(("fixture reply".into(), 42)),
+                        created_ms: 12,
+                        summary: "fixture".into(),
+                        delivery: "delivered".into(),
+                        kind: "task",
+                        ext: Some(Box::default()),
+                    },
+                );
+            });
+        }
+        incumbent
+            .call(
+                "settings.set",
+                json!({"key":"runs.save_text","value":true,"confirm":true}),
+            )
+            .unwrap();
+        incumbent.persist_task_checked("t1").unwrap();
+        incumbent.persist_task_checked("t2").unwrap();
+        assert_eq!(
+            reply(&incumbent, "lead-session", "t1").unwrap()["text"],
+            "fixture reply"
+        );
+        let wire = serde_json::to_vec(&snapshot_for_sessions(&incumbent, &ids).unwrap()).unwrap();
+        drop(incumbent);
+
+        let successor = Runtime::try_with_state_for_adoption(Some(path.clone())).unwrap();
+        assert_eq!(
+            reply(&successor, "lead-session", "t1").unwrap_err().code,
+            "denied"
+        );
+        restore_for_accepted_sessions(&successor, serde_json::from_slice(&wire).unwrap(), &ids)
+            .unwrap();
+        assert_eq!(
+            reply(&successor, "lead-session", "t1").unwrap()["text"],
+            "fixture reply"
+        );
+        for session in ["sibling-session", "worker-session"] {
+            assert_eq!(reply(&successor, session, "t1").unwrap_err().code, "denied");
+        }
+        assert_eq!(
+            reply(&successor, "absent-session", "t2").unwrap_err().code,
+            "denied"
+        );
+        drop(successor);
+        let cold = Runtime::try_with_state(Some(path)).unwrap();
+        assert_eq!(
+            reply(&cold, "lead-session", "t1").unwrap_err().code,
+            "denied"
+        );
+        drop(cold);
+        crate::test_support::remove_own(dir).unwrap();
+    }
 
     #[test]
     fn p04b_live_adoption_restores_text_for_completed_task_receipts_without_saving_it() {

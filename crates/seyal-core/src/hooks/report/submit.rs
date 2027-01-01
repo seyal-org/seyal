@@ -2,7 +2,10 @@
 
 use serde_json::{Map, Value};
 
-use super::{HookProfile, Needs, background_fields, digest_prompt, event_fields, fields_read};
+use super::{
+    HookProfile, Needs, background_fields, digest_prompt, event_fields, fields_read,
+    profile_revision,
+};
 use crate::hooks::lookup;
 
 pub(super) fn is_prompt_submit(event: &str) -> bool {
@@ -64,6 +67,34 @@ fn select(payload: &Value, names: &[String], digest: Option<&str>) -> Map<String
     fields
 }
 
+/// 1.0.0 advertises matcher names, but only a matching local profile can confirm their values.
+pub(super) fn verify_legacy_matches(
+    profile: &HookProfile,
+    event: &str,
+    payload: &Value,
+    needs: &mut Needs,
+) {
+    if needs.revision.as_deref() != Some(profile_revision(profile).as_str()) {
+        return;
+    }
+    needs.legacy_matched = needs
+        .matched
+        .iter()
+        .flatten()
+        .filter(|field| {
+            lookup(payload, field).is_some_and(|claim| {
+                profile
+                    .rules
+                    .iter()
+                    .filter(|rule| rule.event == event)
+                    .filter_map(|rule| rule.when.as_ref())
+                    .any(|matcher| matcher.field == **field && matcher.values.contains(claim))
+            })
+        })
+        .cloned()
+        .collect();
+}
+
 pub(super) fn outgoing(payload: &Value, needs: &Needs) -> Map<String, Value> {
     let digest = needs.digest.as_deref();
     let legacy;
@@ -74,8 +105,19 @@ pub(super) fn outgoing(payload: &Value, needs: &Needs) -> Map<String, Value> {
         // keys and prompt, then the rule fields. Deduplication can move a reused key earlier.
         let keys = digest.and_then(|field| needs.fields.iter().position(|name| name == field))
             .map_or(&[][..], |end| &needs.fields[end.saturating_sub(2)..end]);
-        legacy = needs.exact.iter().chain(keys).chain(needs.matched.iter().flatten())
-            .filter(|name| needs.fields.contains(name)).cloned().collect();
+        legacy = needs
+            .exact
+            .iter()
+            .chain(keys)
+            .chain(&needs.legacy_matched)
+            .filter(|name| needs.fields.contains(name))
+            .filter(|name| {
+                needs.matched.as_ref().is_none_or(|matched| {
+                    !matched.contains(name) || needs.legacy_matched.contains(name)
+                })
+            })
+            .cloned()
+            .collect();
         &legacy
     };
     let mut fields = select(payload, names, digest);

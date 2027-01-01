@@ -210,6 +210,7 @@ remove = ["agy", "mcp", "remove", "{name}"]
 mechanism = "json-hooks"
 
 [integration.hooks]
+legacy_omit_field = "lastUserInput"
 settings = [".gemini", "config", "hooks.json"]
 shape = "named"
 matcher_events = ["PostToolUse"]
