@@ -74,7 +74,8 @@ fn workspace_headers_are_short_their_tabs_keep_full_rows_and_the_lens_is_on_the_
         TreeDepth::Workspaces,
         &mut Default::default(),
     );
-    let layout = state.sidebar_view([0.0, 52.0, 256.0, 640.0]);
+    let sidebar = [0.0, 52.0, 256.0, 640.0];
+    let layout = state.sidebar_view(sidebar);
     assert_eq!(layout.rows.len(), 7);
     let height = |i: usize| layout.rows[i].0[3];
     assert_eq!(height(0), sidebar_layout::GROUP_ROW);
@@ -92,7 +93,7 @@ fn workspace_headers_are_short_their_tabs_keep_full_rows_and_the_lens_is_on_the_
     // The selection lens marks the active workspace's active tab, never a header.
     assert_eq!(state.navigator_focus(), 3);
     assert_eq!(
-        draw::lens_target(&state, &layout.rows),
+        draw::lens_target(&state, sidebar, &layout.rows),
         Some(layout.rows[3].0)
     );
     // A nested tab's owner is its header, so a scrolled list pins the header above it.

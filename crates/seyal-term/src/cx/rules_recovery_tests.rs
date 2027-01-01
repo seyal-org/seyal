@@ -85,6 +85,7 @@ fn every_surface_is_one_a_held_key_cannot_press_on() {
             | Overlay::Quit
             | Overlay::QuickConnect
             | Overlay::ConnectionsView
+            | Overlay::ChooseLayout
             | Overlay::ReviewView
             | Overlay::Keymap
             | Overlay::Search
@@ -98,6 +99,7 @@ fn every_surface_is_one_a_held_key_cannot_press_on() {
     let (mut app, _) = window();
     for overlay in [
         Overlay::Palette,
+        Overlay::ChooseLayout,
         Overlay::Keymap,
         Overlay::Search,
         Overlay::Hints,

@@ -197,8 +197,18 @@ pub struct Model {
     next: u64,
     #[serde(default)]
     pub templates: std::collections::BTreeMap<String, Option<Node>>,
+    /// Keep the 1.0.0 slot-tree map readable in both directions.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    scrolling_templates: std::collections::BTreeMap<String, f32>,
+    #[serde(skip)]
+    template_versions: std::collections::BTreeMap<String, u64>,
+    #[serde(skip)]
+    next_template_version: u64,
     #[serde(default)]
     pub session_names: std::collections::BTreeMap<String, String>,
+    /// A notice suppressed when the initial workspace was created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) initial_suppressed_notice: Option<String>,
     /// Tabs in the order they were shown, for back/forward (not persisted).
     #[serde(skip)]
     tab_history: Vec<String>,
@@ -295,6 +305,9 @@ impl Model {
     /// when their reader could request individual notes with a more specific action.
     pub(crate) fn public_layout(&self) -> serde_json::Value {
         let mut model = serde_json::to_value(self).unwrap_or(serde_json::Value::Null);
+        if let Some(object) = model.as_object_mut() {
+            object.remove("initial_suppressed_notice");
+        }
         if let Some(panes) = model["panes"].as_array_mut() {
             for pane in panes {
                 if let Some(object) = pane.as_object_mut() {
@@ -356,8 +369,11 @@ fn nf<T>(what: &str, id: &str) -> R<T> {
 pub(crate) mod ext;
 mod float;
 mod modes;
+pub(crate) use modes::split_direction;
+mod movement;
 mod ops;
 mod templates;
+pub(crate) use templates::SavedTemplate;
 mod tree;
 mod workspace;
 

@@ -283,6 +283,38 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 /// edited; a change that is not additive fails here.
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
+        "layout.template.save",
+        "{name, tab}",
+        "{name, tab, create_if_absent?:bool}",
+    ),
+    ("layout.template.delete", "{name}", "{name, lease?:string}"),
+    (
+        "keys.list",
+        "{context?, unavailable?}",
+        "{context?, unavailable?, include_disabled?:boolean}",
+    ),
+    ("keys.bind", "repeat?}", "repeat?, move?:object}"),
+    (
+        "keys.unbind",
+        "{chord, context?}",
+        "{chord?, context?, disable_default?:string}",
+    ),
+    (
+        "theme.import",
+        "{text, format?, name?, save?}",
+        "{text, format?, name?, save?, create_if_absent?:bool}",
+    ),
+    (
+        "agent.snooze",
+        "{agent, for_ms}",
+        "{agent, for_ms, until_ms?:integer}",
+    ),
+    (
+        "workspace.create",
+        "unique_name?:bool}",
+        "unique_name?:bool, suppress_initial_notice?:string}",
+    ),
+    (
         "session.send_key",
         "logo?, text?}",
         "logo?, text?, option_as_alt?:bool}",
@@ -374,7 +406,11 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     ),
     ("notice.claim", "notice}", "notice, expected_boot?:string}"),
     ("pane.multifocus", "selected}", "selected, confirm?:bool}"),
-    ("tab.broadcast", "on?}", "on?, confirm?:bool}"),
+    (
+        "tab.broadcast",
+        "on?}",
+        "on?, confirm?:bool, review?:object}",
+    ),
     (
         "layout.scheme.set",
         "scheme}",

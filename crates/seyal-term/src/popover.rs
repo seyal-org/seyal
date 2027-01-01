@@ -890,9 +890,10 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         let entries = app.inbox_entries();
         super::panels::draw_inbox(
             scene,
-            (width, height),
+            app.inbox_bounds(),
             &super::panels::InboxView {
                 entries: &entries,
+                needs_you: app.attention_count(),
                 keyed: app.menu_lens,
                 selected: app.selected,
                 act: app.inbox_act,
@@ -953,6 +954,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         Overlay::Confirm => draw_confirm(app, scene, width, height, &colors),
         Overlay::Quit => quit_draw::draw(app, scene, width, height, &colors),
         Overlay::Paste => card::draw_paste(app, scene, width, height, &colors),
+        Overlay::ChooseLayout => card::draw_layout_picker(app, scene),
         _ => draw_legacy(app, scene, width, height, &colors),
     }
 }

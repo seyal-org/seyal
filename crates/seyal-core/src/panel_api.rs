@@ -552,7 +552,8 @@ impl Runtime {
                 agent.extend(places);
             }
         }
-        let activity = self.activity_view_with_table(&agents, background.then_some(table));
+        let mut activity = self.activity_view_with_table(&agents, background.then_some(table));
+        self.add_panel_tasks(&mut activity, &agents);
         self.remember_typed_ssh(&fronts);
         Ok(json!({"tab": tab, "focused": focused, "rows": rows, "activity": activity}))
     }

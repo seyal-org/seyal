@@ -26,6 +26,7 @@ fn home_target(action: &str, sheet: &SettingsSheet) -> Option<Target> {
         "history.clear" => Target::Config(ConfigAction::ClearHistory),
         "privacy.export" => Target::Config(ConfigAction::ExportData),
         "privacy.delete" => Target::Config(ConfigAction::DeleteData),
+        "dispatch.policy" => Target::Config(ConfigAction::DispatchPolicy),
         "hooks.install" | "hooks.uninstall" => Target::AgentStatus,
         _ => return None,
     })

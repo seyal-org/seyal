@@ -109,7 +109,7 @@ It lists the changed files (and files that only have comments) beside the diff. 
 
 Today only Claude Code reports the files it edits. For every other agent a changed file shows as **You, or not known**, so with several agents you choose who gets a comment. File evidence comes from a supported agent reporting a completed edit. Core records the checkout, HEAD branch and review base, with a bounded content fingerprint, path and time. Evidence is kept in a separate versioned file beside each saved run. Old or damaged evidence and a different checkout, branch or base leave the contributor unknown. Edits through unreported tools or outside the recorded repositories can be missed.
 
-With one live agent in the checkout, **Send** selects that agent when it can receive comments. With several live agents in the checkout, **Send** starts with comments for the selected file’s recipient only when every live run has a complete record and exactly one has current evidence for that file. If the recipient is uncertain, choose an agent in the sheet. Core checks the automatic selection again when you send. If it changed, the sheet asks you to choose and sends nothing. Comments for another recipient stay available for the next send.
+With one live agent in the checkout, **Send** selects that agent when it can receive comments. With several, you choose. Core checks the automatic selection again when you send. If it changed, the sheet asks you to choose and sends nothing.
 
 
 With the keyboard: **Up** and **Down** move the line cursor (**Shift** extends), **Left** and **Right** pick a side, **Return** comments, **E** edits, **Space** resolves or reopens, **Delete** twice deletes, **L** goes to the next comment, **[** and **]** change file, **S** sends, **U** switches Unified and Side by side, **V** switches All changes and New since I sent, **R** undoes the change under the cursor, **Z** puts the last one back.
@@ -121,6 +121,8 @@ With the keyboard: **Up** and **Down** move the line cursor (**Shift** extends),
 Undo is offered only for a modified file. It is refused, and nothing changes, when the file has changed since the diff was read, for binary files and symbolic links, for files git converts when storing them (line-ending settings or filter attributes), and for similar cases where the change cannot be reversed exactly. Added, deleted, renamed and mode-changed files cannot be undone this way; use git or a checkpoint. Scripts use `changes.revert_hunk`, which a person with full access can call; the default agent (MCP) profile cannot.
 
 You cannot comment on a diff cut short beyond the lines shown, in the view of one agent's repositories, or on the recorded changes of a retained run. With agent features off (`agents.mode`), comments are off and the panel says so when you try. With the Review pack off, Changes is unavailable.
+
+**Not in release 1.0.0.** In **Open Diff in Pane**, choose the repository folder. Leave **Changed file** blank for **All changes**, or enter a file path.
 
 ## Checkpoint work in progress
 
@@ -134,6 +136,8 @@ seyal --ctl checkpoint.list '{"path":"/absolute/path/to/checkout"}'
 `checkpoint.list` accepts `offset` and `limit` and then returns one page (`items`, `total`, `more`, `next`). `seyal --ctl` collects every page when you pass neither.
 
 A checkpoint includes tracked and untracked work that Git does not ignore. It leaves the index and current branch in place. Use `checkpoint.diff` to compare the saved state with the current checkout, and `checkpoint.restore` with `preview:true` to see what a restore would change. Seyal creates a safety snapshot before applying a restore.
+
+**Not in release 1.0.0.** **Restore Checkpoint…** accepts the repository folder and the full checkpoint ID.
 
 ## Finish the task
 

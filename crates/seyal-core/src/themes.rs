@@ -2,6 +2,8 @@
 //! and saving them, previewing and reverting, and choosing light or dark from the appearance a
 //! client reports. A client draws; core decides what the colours are and checks them.
 
+mod save_new;
+
 use crate::sync::LockExt;
 use std::{io::Read, path::PathBuf, sync::Arc};
 
@@ -319,6 +321,8 @@ struct A {
     #[serde(default)]
     save: bool,
     #[serde(default)]
+    create_if_absent: bool,
+    #[serde(default)]
     config: bool,
     theme: Option<Value>,
     appearance: Option<String>,
@@ -416,17 +420,19 @@ impl Runtime {
                     let dir = self.themes_dir().ok_or_else(|| {
                         err("invalid_state", "this runtime has no state directory")
                     })?;
-                    let existing = self.saved_themes();
-                    if existing.len() >= MAX_SAVED && !existing.contains(&name) {
-                        return Err(err("busy", format!("at most {MAX_SAVED} saved themes")));
-                    }
-                    std::fs::create_dir_all(&dir).map_err(|e| err("io", e.to_string()))?;
                     let path = dir.join(format!("{name}.json"));
-                    crate::private::write_durable(
-                        &path,
-                        &serde_json::to_vec_pretty(&theme).unwrap_or_default(),
-                    )
-                    .map_err(|e| err("io", e.to_string()))?;
+                    let contents = serde_json::to_vec_pretty(&theme).unwrap_or_default();
+                    if a.create_if_absent {
+                        self.create_theme(&dir, &path, &name, &contents)?;
+                    } else {
+                        let existing = self.saved_themes();
+                        if existing.len() >= MAX_SAVED && !existing.contains(&name) {
+                            return Err(err("busy", format!("at most {MAX_SAVED} saved themes")));
+                        }
+                        std::fs::create_dir_all(&dir).map_err(|e| err("io", e.to_string()))?;
+                        crate::private::write_durable(&path, &contents)
+                            .map_err(|e| err("io", e.to_string()))?;
+                    }
                     self.emit("theme.saved", json!({"name": name}));
                     saved = json!({"name": name, "path": path.to_string_lossy()});
                 }

@@ -338,11 +338,15 @@ fn agent_state_drawing_is_delegated_to_the_kit() {
     // Connection's connected/lost symbols are transport state, not agent lifecycle. The
     // process chips' Run dot is similarly an ordinary program indicator, not an agent state.
     for (surface, source, shared) in [
-        ("pane chip", include_str!("chrome.rs"), "kit::state_mark("),
+        (
+            "pane chip",
+            include_str!("chrome/status.rs"),
+            "kit::state_mark(",
+        ),
         (
             "tab capsule",
             include_str!("chrome/toolbar.rs"),
-            "kit::state_mark_option(",
+            "kit::trailing_tab_mark(",
         ),
         (
             "workspace",
@@ -359,7 +363,7 @@ fn agent_state_drawing_is_delegated_to_the_kit() {
             include_str!("process_tile.rs"),
             "kit::state_mark(",
         ),
-        ("menu", include_str!("kit.rs"), "state_mark("),
+        ("menu", include_str!("kit.rs"), "state_mark_ink("),
     ] {
         assert!(
             source.contains(shared),

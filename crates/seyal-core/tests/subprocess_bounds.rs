@@ -79,6 +79,21 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         3,
         "test-only loopback SSH fixture: tool version, key generation, and local readiness probe",
     ),
+    (
+        "workflows/tests_property.rs",
+        2,
+        "test-only: runs the rendered text in a real local shell",
+    ),
+    (
+        "workflows/tests_pty.rs",
+        1,
+        "test-only: runs the rendered text in a real local shell",
+    ),
+    (
+        "workflows/tests_review.rs",
+        6,
+        "test-only: runs the rendered text in a real local shell",
+    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

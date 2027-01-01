@@ -591,7 +591,7 @@ mod tests {
             80,
             24,
             b"",
-            0,
+            (0, None),
             false,
             crate::runtime::state::SessMeta::default(),
         )

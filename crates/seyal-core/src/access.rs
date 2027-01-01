@@ -108,6 +108,8 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "session.theme"
         | "screen.image"
         | "session.read"
+        | "session.command_results"
+        | "session.copy_command"
         | "session.screen"
         | "session.wait"
         | "session.run"

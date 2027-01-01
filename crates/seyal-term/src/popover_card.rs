@@ -112,6 +112,10 @@ fn paint(
     }
 }
 
+pub(super) fn draw_layout_picker(app: &App, scene: &mut UiScene) {
+    app.draw_layout_picker(scene);
+}
+
 /// The request in front: records that this frame showed it whole (so Allow may answer it).
 pub(super) fn draw_request(
     app: &App,

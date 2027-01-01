@@ -66,7 +66,9 @@ fn automatic_send_uses_checkout_membership_and_requires_live_run_records() {
     assert!(super::super::edit_store::expected(&root, history));
     // A live run without a sidecar, such as one carried over from 1.0.0, is incomplete.
     let mut carried = history.clone();
-    carried.events.retain(|event| event.kind != "checkout_verified");
+    carried
+        .events
+        .retain(|event| event.kind != "checkout_verified");
     carried.disposition = super::super::record::Disposition::Live;
     assert!(carried.is_live());
     assert!(super::super::edit_store::expected(&root, &carried));
@@ -79,27 +81,44 @@ fn automatic_send_uses_checkout_membership_and_requires_live_run_records() {
     assert!(recipient.check_live(&rt).is_ok());
     let elsewhere_session = rt.runs.locked().rows[&elsewhere].session.clone();
     rt.x_per("elsewhere", &elsewhere_session, |p| p.places.more = 1);
-    assert!(auto().is_none(), "another run's repository list is incomplete");
+    assert!(
+        auto().is_none(),
+        "another run's repository list is incomplete"
+    );
     rt.x_per("elsewhere", &elsewhere_session, |p| p.places.more = 0);
 
     // A second live agent, with evidence for the file or without, is never automatic.
     let second = start("second", &checkout);
-    assert!(recipient.check_live(&rt).is_err(), "it appeared after the sheet opened");
+    assert!(
+        recipient.check_live(&rt).is_err(),
+        "it appeared after the sheet opened"
+    );
     let change = ReviewChange::read(&checkout).unwrap();
     std::fs::write(checkout.join("file.txt"), "reported\n").unwrap();
     let mut remaining = MAX_BYTES;
     let recorded = fingerprint(&rt, &checkout, "file.txt", &mut remaining).unwrap();
-    rt.runs.locked().rows.get_mut(&first).unwrap().evidence.edits.push_back(Edit {
-        repo: 0,
-        path: "file.txt".into(),
-        at_ms: 0,
-        fingerprint: recorded,
-        change: change.clone(),
-    });
+    rt.runs
+        .locked()
+        .rows
+        .get_mut(&first)
+        .unwrap()
+        .evidence
+        .edits
+        .push_back(Edit {
+            repo: 0,
+            path: "file.txt".into(),
+            at_ms: 0,
+            fingerprint: recorded,
+            change: change.clone(),
+        });
     assert!(auto().is_none(), "two live agents: the person chooses");
     assert!(rt.prepare_review_recipient(&checkout, &second).is_none());
     let listing = rt.call("changes.get", json!({"path":checkout})).unwrap();
-    assert!(listing["attribution"]["file.txt"].get("recipient_run").is_none());
+    assert!(
+        listing["attribution"]["file.txt"]
+            .get("recipient_run")
+            .is_none()
+    );
     let grant = access::Caller {
         scopes: vec!["read".into()],
         actions: Some(vec!["agent.get".into()]),

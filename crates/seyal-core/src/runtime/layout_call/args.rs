@@ -22,6 +22,7 @@ pub(super) struct NewWs {
     pub(super) env: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub(super) focus: bool,
+    pub(super) suppress_initial_notice: Option<String>,
 }
 #[derive(Deserialize)]
 pub(super) struct ActivateWorkspace {
@@ -95,6 +96,12 @@ pub(super) struct Named {
 pub(super) struct NamedTab {
     pub(super) name: String,
     pub(super) tab: String,
+}
+#[derive(Deserialize)]
+pub(super) struct SaveTemplate {
+    pub(super) name: String,
+    pub(super) tab: String,
+    pub(super) create_if_absent: Option<bool>,
 }
 #[derive(Deserialize)]
 pub(super) struct TabName {

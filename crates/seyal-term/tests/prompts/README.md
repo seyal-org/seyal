@@ -2,7 +2,7 @@
 
 Raw bytes that a terminal receives from a real shell with a real prompt, for offline tests of
 how Seyal draws over a prompt. Only output that the shells and prompts generated is stored: no
-third-party source. Files are named `<prompt>-<size>.vt` (`80x24` and `50x12`), 34 files, about
+third-party source. Files are named `<prompt>-<size>.vt` (`80x24` and `50x12`), 36 files, about
 83 KB in total, each under 5 KB.
 
 | Prompt | Shell | Variants |
@@ -60,6 +60,7 @@ it as `~/shop`.
   mouse, and input methods.
 - Apple-specific files under `/etc` run as for any user of this Mac and may differ elsewhere.
 
-Marks seen: every zsh file has A, B, C and D for each command, except Powerlevel10k, where
-B appears only for the first prompt (later prompts are redrawn without it). The bash files have A,
-B and D but no C.
+Each zsh file has six prompt-start marks (A) and six prompt-end marks (B). Powerlevel10k
+previously had one B per recording. Its four variants at both sizes gained five B marks each,
+including the transient variant. The other 28 recordings are byte-identical. The bash files
+have A, B and D.

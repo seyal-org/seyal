@@ -38,13 +38,14 @@ fn handoff_receipts_bind_pane_grants_to_their_durable_session_and_pane() {
     let file = tmp_state().with_file_name("tokens.json");
     let mut incumbent = Tokens::load(Some(file.clone()));
     let (pane_id, pane_secret) = incumbent
-        .issue_pane(
+        .issue_pane_with_placement(
             "pane p7",
             "pane-session:s7",
             vec!["read".into(), "input".into(), "spawn".into()],
             (Some(vec!["s7".into()]), Some(vec!["p7".into()]), None),
             600,
             "s7",
+            true,
         )
         .unwrap();
     let (_, detached_secret) = incumbent
@@ -85,6 +86,7 @@ fn handoff_receipts_bind_pane_grants_to_their_durable_session_and_pane() {
         ("s8", None, &detached_secret),
     ] {
         let grant = successor.verify(secret).unwrap();
+        assert_eq!(grant.person_opened_pane, pane.is_some());
         assert_eq!(
             grant.sessions.as_deref(),
             Some([session.to_string()].as_slice())
@@ -323,6 +325,7 @@ fn ambiguous_legacy_pane_shape_requires_reissue_and_is_preserved() {
         used: false,
         policy_revision: Some(crate::policy::POLICY_REVISION),
         origin: None,
+        person_opened_pane: false,
         protected: false,
         kube_contexts: None,
         families: None,
@@ -365,6 +368,7 @@ fn legacy_and_policy_mismatched_rows_are_visible_but_do_not_consume_issuance_slo
         used: false,
         policy_revision: Some(crate::policy::POLICY_REVISION),
         origin: None,
+        person_opened_pane: false,
         protected: false,
         kube_contexts: None,
         families: None,
@@ -560,6 +564,7 @@ fn schema_two_migrates_full_legacy_rows_and_old_reader_freezes_without_rewriting
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin: None,
+            person_opened_pane: false,
             protected: false,
             kube_contexts: None,
             families: None,

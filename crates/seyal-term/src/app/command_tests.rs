@@ -284,6 +284,13 @@ fn broadcast_toggles_typing_to_every_pane_of_the_tab() {
     app.refresh_layout();
     assert_eq!(app.input_sessions().len(), 1);
     app.run_command(Command::ToggleBroadcast);
+    assert_eq!(app.confirm.as_ref().map(|c| c.focus), Some(0));
+    assert_eq!(app.input_sessions().len(), 1);
+    app.confirm_key(&WinitKey::Named(NamedKey::Escape));
+    app.run_command(Command::ToggleBroadcast);
+    assert_eq!(app.overlay, Overlay::Confirm);
+    app.confirm_key(&WinitKey::Named(NamedKey::Tab));
+    app.confirm_key(&WinitKey::Named(NamedKey::Enter));
     // The broadcast badge on every pane says so: no notice is raised.
     assert!(app.notices.latest().is_none());
     assert_eq!(app.input_sessions().len(), 2, "typing reaches both panes");
@@ -293,6 +300,44 @@ fn broadcast_toggles_typing_to_every_pane_of_the_tab() {
     assert!(app.notices.latest().is_none());
     assert_eq!(app.input_sessions().len(), 1);
     assert!(!app.broadcasting(&pane));
+}
+
+#[test]
+fn p08b_broadcast_question_is_cancel_first_and_accepts_the_reviewed_tab() {
+    let rt = Runtime::new();
+    let workspace = rt
+        .call("workspace.create", json!({"name":"Broadcast"}))
+        .unwrap();
+    let first = rt
+        .call(
+            "tab.create",
+            json!({
+                "workspace":workspace["workspace"], "argv":["/bin/sh","-c","sleep 30"]
+            }),
+        )
+        .unwrap();
+    rt.call(
+        "pane.split",
+        json!({
+            "pane":first["pane"], "dir":"right", "argv":["/bin/sh","-c","sleep 30"]
+        }),
+    )
+    .unwrap();
+    let mut app = App::with_runtime(None, rt);
+    app.refresh_layout();
+    app.run_command(Command::ToggleBroadcast);
+    assert_eq!(app.confirm.as_ref().map(|c| c.focus), Some(0));
+    app.confirm_key(&WinitKey::Named(NamedKey::Enter));
+    assert_eq!(app.input_sessions().len(), 1);
+    app.run_command(Command::ToggleBroadcast);
+    assert_eq!(app.confirm.as_ref().unwrap().params["tab"], first["tab"]);
+    app.confirm_key(&WinitKey::Named(NamedKey::Tab));
+    app.confirm_key(&WinitKey::Named(NamedKey::Enter));
+    assert_eq!(app.input_sessions().len(), 2);
+    app.run_command(Command::ToggleBroadcast);
+    app.run_command(Command::ToggleBroadcast);
+    assert_eq!(app.input_sessions().len(), 2);
+    assert!(app.confirm.is_none());
 }
 
 #[test]

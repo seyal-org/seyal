@@ -1,6 +1,9 @@
 //! Shell integration and pane environment (real zsh/bash/fish through the runtime).
 mod common;
 
+#[path = "shell_integration/command_results.rs"]
+mod command_results;
+
 use std::{
     path::{Path, PathBuf},
     process::Command,

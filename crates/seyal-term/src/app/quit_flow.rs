@@ -37,10 +37,7 @@ impl App {
     /// `base` is the key as if no modifier were held, so a layout whose Q is on another label
     /// (or a dead-key layout) still reaches it.
     pub(super) fn is_quit_chord(&self, base: Option<super::keys::Key>) -> bool {
-        cfg!(target_os = "macos")
-            && self.modifiers.super_key()
-            && !self.modifiers.shift_key()
-            && base == Some(super::keys::Key::Char('q'))
+        keys::window::quit(kit::MAC, commands::mods_of(self.modifiers), base)
     }
 
     /// The window's close button (or the menu's Quit while it is mapped to closing).

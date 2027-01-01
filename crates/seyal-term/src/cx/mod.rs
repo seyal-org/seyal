@@ -1010,6 +1010,7 @@ impl App {
         self.accessibility_ids.navigation_target(node).is_some()
             || self.accessibility_ids.tab_of_node(node).is_some()
             || node == super::accessibility::A11Y_NEW_TAB
+            || super::chrome::is_window_control(node)
     }
 
     /// The panes' rows were read again: what a list holds may move with them.

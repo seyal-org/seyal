@@ -1254,6 +1254,134 @@ fn task_projection_reads_proven_loss_in_a_retained_run_receipt() {
 }
 
 #[test]
+fn p04_task_text_and_reply_follow_save_text() {
+    const PROMPT: &str = "Inspect the synthetic purple lantern";
+    const REPLY: &str = "The synthetic turquoise compass was found";
+    for save in [false, true] {
+        let dir = crate::test_support::unique_dir("p04-task-text");
+        let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+        assert!(!rt.run_setting("runs.save_text"));
+        if save {
+            rt.call(
+                "settings.set",
+                json!({"key":"runs.save_text","value":true,"confirm":true}),
+            )
+            .unwrap();
+        }
+        let request = rt.call("agent.task", json!({
+            "task": PROMPT, "access":"read",
+            "new":{"name":"worker","kind":"generic","placement":"tab","cwd":dir,
+                "argv":["/bin/sh","-c","stty -echo; printf '> '; while IFS= read -r line; do :; done"]}
+        })).unwrap();
+        let id = request["task"].as_str().unwrap();
+        rt.call(
+            "agent.report",
+            json!({"agent":"worker","state":"idle","seq":1}),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let observed = rt.team_wait_generation();
+            if rt.x_team(|team| team.tasks[id].delivery == "delivered") {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "task was never delivered"
+            );
+            rt.wait_team_change(observed, std::time::Duration::from_millis(100));
+        }
+        // Use the normal result action for the exact task receiver.
+        let token = rt.x_inner(|i| i.per["worker"].token.clone());
+        let reply = rt
+            .call(
+                "agent.result",
+                json!({"task":id,"result":REPLY,"token":token}),
+            )
+            .unwrap();
+        assert_eq!(reply["accepted"], true, "{reply}");
+        assert!(rt.x_team(|team| {
+            team.tasks[id]
+                .result
+                .as_ref()
+                .is_some_and(|(text, _)| text == REPLY)
+        }));
+        rt.persist_task_checked(id).unwrap();
+        let file = rt.tasks_file().unwrap();
+        assert!(file.is_file());
+        let _ = rt.shutdown(std::time::Duration::from_secs(2));
+        assert_eq!(state_contains(&dir, PROMPT), save, "task text");
+        assert_eq!(state_contains(&dir, REPLY), save, "reply text");
+        drop(rt);
+        crate::test_support::remove_own(&dir).unwrap();
+    }
+}
+
+fn state_contains(dir: &std::path::Path, text: &str) -> bool {
+    std::fs::read_dir(dir).unwrap().any(|entry| {
+        let entry = entry.unwrap();
+        match entry.file_type().unwrap() {
+            kind if kind.is_dir() => state_contains(&entry.path(), text),
+            kind if kind.is_file() => std::fs::read(entry.path())
+                .unwrap()
+                .windows(text.len())
+                .any(|bytes| bytes == text.as_bytes()),
+            _ => false,
+        }
+    })
+}
+
+#[test]
+fn p04_correlated_hook_exports_only_a_fingerprint_of_typed_text() {
+    const TYPED: &str = "The synthetic amber telescope points west";
+    let dir = crate::test_support::unique_dir("p04-hook-privacy");
+    let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+    assert!(!rt.run_setting("runs.save_text"));
+    let started = rt
+        .call(
+            "agent.start",
+            json!({
+                "name":"fixture","kind":"claude","argv":["/bin/cat"],"placement":"tab","cwd":dir
+            }),
+        )
+        .unwrap();
+    let mut sent = Vec::new();
+    let reply = crate::hooks::send_hook_report(
+        started["pane"].as_str().unwrap(),
+        "claude",
+        "UserPromptSubmit",
+        &json!({"session_id":"synthetic-session","prompt":TYPED}),
+        &mut |request| {
+            sent.push(request.clone());
+            rt.call("pane.report", request)
+                .map_err(crate::client::ClientError::Service)
+        },
+        &|| true,
+    )
+    .unwrap();
+    assert_eq!(reply["applied"], true, "{reply}");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(
+        sent[1]["hook"]["fields"]["prompt"],
+        crate::work::sha256_hex(TYPED.as_bytes())
+    );
+    assert!(!json!(sent).to_string().contains(TYPED));
+    for (method, args) in [
+        ("agent.get", json!({"agent":"fixture"})),
+        ("agent.list", json!({})),
+        ("events.poll", json!({"after":0,"timeout_ms":0})),
+        ("panel.state", json!({"processes":false})),
+        ("session.read", json!({"session":started["session"]})),
+    ] {
+        let reply = rt.call(method, args).unwrap();
+        assert!(!reply.to_string().contains(TYPED), "{method}");
+    }
+    let _ = rt.shutdown(std::time::Duration::from_secs(2));
+    assert!(!state_contains(&dir, TYPED));
+    drop(rt);
+}
+
+#[test]
 fn task_projection_recovers_a_prelaunch_receipt_for_the_original_parent() {
     let dir = crate::test_support::unique_dir("tasks-prelaunch-restart");
     let state = dir.join("state.json");

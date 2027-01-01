@@ -519,6 +519,7 @@ impl Runtime {
                 session
                     .resize_with_cell_size(a.cols, a.rows, cell)
                     .map_err(|e| err("resize_failed", e.to_string()))?;
+                self.observe_placement_resize(&a.session, (a.cols, a.rows));
                 Ok(Value::Null)
             }
             "session.read" => {
@@ -615,7 +616,6 @@ impl Runtime {
                     s.wait_change(snap.generation, left.min(Duration::from_millis(250)));
                 }
             }
-            "pane.new" => self.pane_new(p),
             "pane.report" => self.pane_report(p),
             "closed.list" => Ok(self.closed_list()),
             "closed.reopen" => {
@@ -629,11 +629,15 @@ impl Runtime {
                 self.closed_reopen_last(p["confirm"].as_bool().unwrap_or(false))
             }
             m if edit_history::handles(m) => self.edit_call(m, p),
+            layout_call::chooser::ACTION => self.layout_choose(p),
             m if layout_call::handles(m) => self.layout_call(m, p),
             m if crate::layout_api::handles(m) => self.layout_ext_call(m, p),
             m if crate::activity::handles(m) => self.activity_call(m, p),
             m if crate::timeline::handles(m) => self.timeline_call(m, p),
             m if crate::panel_api::handles(m) => self.panel_call(m, p),
+            "session.command_results" | "session.copy_command" => {
+                self.command_results_call(method, p)
+            }
             m if crate::termnav::handles(m) => self.termnav_call(m, p),
             m if self.packs.handler(m).is_some() => self.packs.call(self, m, p),
             m if crate::keyactions::handles(m) => self.key_call(m, p),

@@ -367,7 +367,25 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             }
             let mut c = connect(&socket);
             let made = c.call("pane.new", p)?;
-            let session = made["session"].as_str().unwrap_or_default().to_string();
+            if crate::agents::lifecycle::placement_refused(&made) {
+                if json {
+                    println!("{made}");
+                }
+                let placement = &made["placement"];
+                let needed = &placement["needed"];
+                let available = &placement["available"];
+                anyhow::bail!(
+                    "pane placement needs {} columns and {} lines, available {} columns and {} lines",
+                    needed["columns"],
+                    needed["lines"],
+                    available["columns"],
+                    available["lines"]
+                );
+            }
+            let session = made["session"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("pane.new returned no session"))?;
             if json {
                 println!("{made}");
             } else {

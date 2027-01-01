@@ -19,7 +19,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "notice.claim",
-        description: "Record a one-time notice (letters, digits, - or _) after showing it. For service-interruption, pass the expected_boot from core.health to acknowledge that incident. Other notices are kept in state and first is always true without a state directory",
+        description: "Claim a one-time notice (letters, digits, - or _). For service-interruption, pass the expected_boot from core.health to acknowledge that incident. Other notices are kept in state. A notice suppressed with the first workspace returns first:false",
         scope: "control",
         params: "{notice, expected_boot?:string}",
     },
@@ -49,7 +49,7 @@ struct Notice {
     expected_boot: Option<String>,
 }
 
-fn valid_notice(name: &str) -> bool {
+pub(crate) fn valid_notice(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && name
             .bytes()
@@ -84,6 +84,11 @@ impl Runtime {
                         "invalid_params",
                         "expected_boot is for service-interruption",
                     ));
+                }
+                if self.model.locked().initial_suppressed_notice.as_deref()
+                    == Some(a.notice.as_str())
+                {
+                    return Ok(json!({"first": false, "kept": self.state_file.is_some()}));
                 }
                 let Some(dir) = self
                     .state_file

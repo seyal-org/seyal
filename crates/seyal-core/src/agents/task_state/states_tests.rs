@@ -383,3 +383,75 @@ fn live_agent_state_beats_waiting_children_and_old_tasks() {
     rt.add_agent_state_projection(&mut unknown);
     assert!(unknown["state_id"].is_null());
 }
+
+#[test]
+fn p04_three_agent_chain_has_the_same_wait_targets_in_list_and_window() {
+    let rt = Runtime::new();
+    for name in ["lead", "api", "tests"] {
+        rt.call(
+            "agent.start",
+            json!({
+                "name":name,"kind":"generic","argv":["/bin/cat"],"placement":"tab"
+            }),
+        )
+        .unwrap();
+    }
+    let lead_session = rt.x_session("lead").unwrap();
+    // The lead is awaiting the tests. The tests cannot start until the API task finishes.
+    let api = rt
+        .call(
+            "agent.task",
+            json!({"to":"api","task":"Add refund endpoint","access":"read"}),
+        )
+        .unwrap();
+    rt.call(
+        "agent.report",
+        json!({"agent":"api","state":"working","seq":1}),
+    )
+    .unwrap();
+    let tests = rt
+        .call(
+            "agent.task",
+            json!({
+                "to":"tests","task":"Write refund tests","after":[api["task"]],"access":"read"
+            }),
+        )
+        .unwrap();
+    rt.x_team(|team| {
+        team.orch.awaiting.push((
+            1,
+            Some(crate::agents::task::Awaiter {
+                name: "lead".into(),
+                session: Some(lead_session),
+            }),
+            vec![tests["task"].as_str().unwrap().into()],
+        ))
+    });
+    let list = rt.call("agent.list", json!({})).unwrap();
+    let panel = rt.call("panel.state", json!({"processes":false})).unwrap();
+    for (name, word) in [("lead", "Waiting for tests"), ("tests", "Waiting for api")] {
+        let listed = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["agent"] == name)
+            .unwrap();
+        let pane = panel["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["agent"]["agent"] == name)
+            .unwrap();
+        assert_eq!(listed["state_id"], "waiting");
+        assert_eq!(listed["state_word"], word);
+        assert_eq!(pane["agent"]["state_word"], listed["state_word"]);
+    }
+    let api = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["agent"] == "api")
+        .unwrap();
+    assert_eq!(api["state_word"], "Working");
+    let _ = rt.shutdown(std::time::Duration::from_secs(2));
+}

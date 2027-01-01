@@ -165,6 +165,10 @@ impl Runtime {
         self.runs.locked().starting.retain(|_, v| v != id);
     }
 
+    pub(crate) fn has_pending_run_launch(&self, session: &str) -> bool {
+        self.runs.locked().starting.contains_key(session)
+    }
+
     pub(crate) fn provisional_run(&self, session: &str) -> super::Identity {
         let id = self.runs.locked().starting.get(session).cloned();
         id.map_or_else(super::Identity::observed, |id| {

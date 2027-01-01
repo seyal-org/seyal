@@ -14,7 +14,7 @@ Seyal has two surfaces for your hosts.
 | Surface | Open it with | Use it to |
 |---|---|---|
 | **Quick Connect**, a card over the window | **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) | Find a host, or type an address, and connect |
-| **Connections**, a view over the panes | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the host chip at the foot of the sidebar, or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order |
+| **Connections**, a view over the panes | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the sidebar’s **Connections** row (**not in release 1.0.0**, where it shows the host name), or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order |
 
 In the palette, **Connections** opens Quick Connect and **Manage Connections** opens the view. Add, edit or remove a host using its menu and fields. The CLI and agents can still run those actions. Opening, searching and browsing either surface makes no remote connection.
 
@@ -168,6 +168,8 @@ seyal --ctl host.rename_group '{"from":"Production","to":"Prod Web"}'
 ### Open a saved profile from the CLI
 
 `remote.open_session` needs the stable `host_id` from `host.list`, a live pane anchor, and an explicit placement. `split` accepts `dir: right` or `down`; `new_tab` creates a tab in the anchor's workspace and does not take `dir`.
+
+**Not in release 1.0.0.** If the anchor pane closes while SSH is starting, Seyal stops the new session and reports that the placement was cancelled. You can still split and focus panes in another workspace during startup.
 
 The palette does not list `remote.open_session`; choose a saved host in Quick Connect or Connections, which supplies the required host and pane IDs.
 

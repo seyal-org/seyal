@@ -3,6 +3,9 @@
 use super::*;
 use crate::sync::LockExt;
 
+pub(super) mod placement;
+use placement::{ReservedPlacement, commit_pane_placement};
+
 #[derive(Debug)]
 pub(crate) enum PanePlacement {
     Split {
@@ -482,48 +485,6 @@ impl Runtime {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "placement launch carries its child and layout transaction"
-    )]
-    pub(crate) fn spawn_placed_session(
-        &self,
-        id: &str,
-        argv: &[String],
-        placement: PanePlacement,
-        metadata: crate::runtime::state::SessMeta,
-    ) -> Result<PlacedSession, ErrorBody> {
-        // The layout ids first: a launch refused for them never starts ssh.
-        let held = {
-            let mut model = self.model.locked();
-            match &placement {
-                PanePlacement::Split { .. } => model
-                    .issue_pane_id()
-                    .map(|pane| HeldIds { pane, tab: None }),
-                PanePlacement::NewTab { .. } => model.issue_tab_ids().map(|(tab, pane)| HeldIds {
-                    pane,
-                    tab: Some(tab),
-                }),
-            }
-            .map_err(crate::layout::LayoutError::into_error)?
-        };
-        self.spawn_session_transaction(
-            id,
-            argv,
-            None,
-            None,
-            None,
-            &[],
-            PaneRef::Uncredentialed,
-            metadata,
-            None,
-            Some((placement, held)),
-            None,
-            Publish::Created(None),
-        )?
-        .ok_or_else(|| err("internal", "saved-host placement was not committed"))
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
         reason = "transaction carries all child and layout fields"
     )]
     fn spawn_session_transaction(
@@ -537,7 +498,7 @@ impl Runtime {
         pane: PaneRef<'_>,
         metadata: crate::runtime::state::SessMeta,
         incumbent: Option<&Arc<Session>>,
-        placement: Option<(PanePlacement, HeldIds)>,
+        placement: Option<ReservedPlacement>,
         replacing: Option<Replacing<'_>>,
         publish: Publish<'_>,
     ) -> Result<Option<PlacedSession>, ErrorBody> {
@@ -642,6 +603,12 @@ impl Runtime {
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
         let edits_layout = placement.is_some() || rebind.is_some();
+        let placement_gate = placement.as_ref().map(|_| {
+            self.st
+                .gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         let mut credential_sessions = vec![id.to_owned()];
         if let Some((old, ..)) = rebind.as_ref() {
             credential_sessions.push((*old).to_owned());
@@ -665,14 +632,22 @@ impl Runtime {
             crate::runtime::SessionStartCheckpoint::PaneTokenGatesAcquired,
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
-        let _late_dispatch = edits_layout.then(|| self.defer_dispatch());
-        let layout_gate = edits_layout.then(|| {
-            self.st
-                .gate
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        let _late_dispatch = rebind.is_some().then(|| self.defer_dispatch());
+        let layout_gate = placement_gate.or_else(|| {
+            rebind.is_some().then(|| {
+                self.st
+                    .gate
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            })
         });
-        if edits_layout && let Err(error) = self.refuse_layout_if_handed_off() {
+        if edits_layout
+            && let Err(error) = self.refuse_layout_if_handed_off().and_then(|()| {
+                placement
+                    .as_ref()
+                    .map_or(Ok(()), |reserved| reserved.revalidate(self))
+            })
+        {
             drop(layout_gate);
             drop(_pane_effect_guards);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
@@ -823,7 +798,7 @@ impl Runtime {
         };
         let mut model = (edits_layout || attach.is_some()).then(|| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
-            (Some((target, held)), Some(model)) => {
+            (Some(reserved), Some(model)) => {
                 // A pane that only names a host (`remote.open_typed`) is not a saved-host pane.
                 let typed = metadata.pane_origin.is_none() && metadata.host.is_some();
                 let saved = (!typed).then(|| crate::layout::SavedHost {
@@ -840,7 +815,19 @@ impl Runtime {
                     endpoint: metadata.host.clone().unwrap_or_default(),
                 });
                 let environment = metadata.environment.clone();
-                commit_pane_placement(model, id, target, held, saved, environment).map(|result| {
+                commit_pane_placement(
+                    model,
+                    id,
+                    &reserved.target,
+                    &reserved.held,
+                    saved,
+                    environment,
+                )
+                .map_err(|mut error| {
+                    error.message.push_str("; the started session was stopped");
+                    error
+                })
+                .map(|result| {
                     if let Some(before) = shape_before.as_ref() {
                         model.remember_active_tab();
                         model.settle_topology(before, balance.unwrap_or(true));
@@ -1358,9 +1345,7 @@ impl Runtime {
         drop(sessions);
     }
 
-    /// Drops any undo entry whose pane holds `session`, WITHOUT ending the session: used when the
-    /// session has been made visible again (`pane.attach`) so the undo timer cannot reclaim a now
-    /// on-screen session.
+    /// Drops the undo entry for a session being closed or made visible again.
     pub(super) fn forget_undo_for_session(&self, session: &str) {
         self.undo_closed
             .locked()
@@ -1382,61 +1367,5 @@ impl Runtime {
     }
 }
 
-fn commit_pane_placement(
-    model: &mut crate::layout::Model,
-    session: &str,
-    placement: &PanePlacement,
-    held: &HeldIds,
-    saved_host: Option<crate::layout::SavedHost>,
-    environment: Option<String>,
-) -> Result<PlacedSession, ErrorBody> {
-    let (pane, tab) = match placement {
-        PanePlacement::Split { anchor, dir } => {
-            let tab = model
-                .workspaces
-                .iter()
-                .flat_map(|workspace| &workspace.tabs)
-                .find(|tab| {
-                    tab.root.as_ref().is_some_and(|root| {
-                        let mut panes = Vec::new();
-                        root.panes(&mut panes);
-                        panes.iter().any(|id| id == anchor)
-                    })
-                })
-                .map(|tab| tab.id.clone())
-                .ok_or_else(|| err("not_found", format!("no pane {anchor}")))?;
-            // The pane id taken before ssh started (released with the session on failure).
-            model.hold_pane(session, &held.pane);
-            let pane = model
-                .split(anchor, *dir, 0.5, session)
-                .map_err(super::layout_call::le)?;
-            (pane, tab)
-        }
-        PanePlacement::NewTab { anchor } => {
-            let workspace = model
-                .workspace_of_pane(anchor)
-                .ok_or_else(|| err("not_found", format!("no pane {anchor}")))?;
-            let tab = held
-                .tab
-                .clone()
-                .ok_or_else(|| err("internal", "new-tab placement without a tab id"))?;
-            model.hold_pane(session, &held.pane);
-            let (tab, pane) = model
-                .create_tab_held(&workspace, None, "ssh", session, tab)
-                .map_err(super::layout_call::le)?;
-            (pane, tab)
-        }
-    };
-    let record = model
-        .panes
-        .iter_mut()
-        .find(|entry| entry.id == pane)
-        .ok_or_else(|| err("internal", "new saved-host pane was not recorded"))?;
-    record.saved_host = saved_host;
-    record.environment = environment;
-    Ok(PlacedSession { pane, tab })
-}
-
 #[cfg(test)]
-#[path = "sessions_tests.rs"]
 mod tests;

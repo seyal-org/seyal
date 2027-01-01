@@ -520,13 +520,14 @@ impl Runtime {
     }
 
     fn task_record(&self, id: &str) -> Option<Value> {
+        let save_text = self.run_setting("runs.save_text");
         self.x_team(|i| {
             let t = i.tasks.get(id)?;
             let e = t.ext.as_ref()?;
             let mut record = json!({"id": id, "parent": t.parent, "parent_session": t.parent_session,
                 "child": t.child, "child_session": t.child_session, "status": t.status,
-                "depth": t.depth, "created_ms": t.created_ms, "summary": bounded(&t.summary),
-                "result": t.result.as_ref().map(|(r, at)| json!({"text": bounded(r), "at_ms": at})),
+                "depth": t.depth, "created_ms": t.created_ms, "summary": if save_text { bounded(&t.summary) } else { String::new() },
+                "result": t.result.as_ref().map(|(r, at)| json!({"text": save_text.then(|| bounded(r)), "at_ms": at})),
                 "source": e.source, "thread": e.thread, "after": e.after, "verified": e.verified,
                 "cwd": e.cwd, "folder": e.folder,
                 "directory_identity": e.directory_identity.map(|(dev, ino)| json!([dev, ino])),
@@ -546,7 +547,7 @@ impl Runtime {
                 "request_scope": e.request_scope, "requested_target": e.requested_target,
                 "submission": e.submission,
                 "delivery": t.delivery, "verify_requested": e.verify_required || e.verify.is_some(),
-                "inferred": e.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "source": x.source, "at_ms": x.at_ms}))});
+                "inferred": e.inferred.as_ref().map(|x| json!({"text": save_text.then(|| bounded(&x.text)), "source": x.source, "at_ms": x.at_ms}))});
             record["writer_stop_pending"] = e.writer_stop_pending.clone().unwrap_or(Value::Null);
             if t.status == "orphaned" && e.orphaned_at_restart {
                 record["terminal_cause"] = json!(RESTART_CAUSE);

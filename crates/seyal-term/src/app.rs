@@ -101,6 +101,10 @@ mod kit;
 mod launch;
 #[path = "app/layout_boot.rs"]
 mod layout_boot;
+#[path = "layout_picker.rs"]
+mod layout_picker;
+#[path = "app/layout_picker_modal.rs"]
+mod layout_picker_modal;
 #[path = "links.rs"]
 mod links;
 #[path = "macos_menu.rs"]
@@ -449,6 +453,7 @@ enum Overlay {
     Workspaces,
     /// Quick Connect (`cx`).
     QuickConnect,
+    ChooseLayout,
     /// The Connections view, over the pane area (`cx`).
     ConnectionsView,
     /// The wide review view over the panes.
@@ -729,6 +734,8 @@ struct App {
     dismissed_approvals: HashSet<String>,
     pointer: (f64, f64),
     overlay: Overlay,
+    layout_picker: layout_picker::State,
+    layout_picker_keys: layout_picker_modal::HeldKeys,
     attention_focused: bool,
     attention_query: String,
     attention_edit: text_edit::TextEditState,

@@ -142,10 +142,10 @@ fn recently_closed_edit_menu_names_available_changes() {
 
 #[test]
 fn recently_closed_keyboard_confirmation_and_mouse_hit_share_the_same_rows() {
-    use crate::app::{App, Overlay, popover};
+    use crate::app::{Overlay, popover, ui_tests::empty_app};
     use winit::keyboard::{Key, NamedKey};
 
-    let mut app = App::with_runtime(None, seyal_core::runtime::Runtime::new());
+    let mut app = empty_app();
     app.animations = false;
     super::scenes::apply(&mut app, &json!({"state": "ready"})).unwrap();
     let (width, height) = (720.0, 640.0);
@@ -171,10 +171,10 @@ fn recently_closed_keyboard_confirmation_and_mouse_hit_share_the_same_rows() {
 
 #[test]
 fn recently_closed_narrow_large_text_keeps_the_recovery_outcome_and_focus_visible() {
-    use crate::app::{App, gpu::UiScene, popover};
+    use crate::app::{gpu::UiScene, popover, ui_tests::empty_app};
     use winit::keyboard::{Key, NamedKey};
 
-    let mut app = App::with_runtime(None, seyal_core::runtime::Runtime::new());
+    let mut app = empty_app();
     super::scenes::apply(&mut app, &json!({"state": "ready", "text_size": 19})).unwrap();
     for _ in 0..3 {
         app.pick_key(&Key::Named(NamedKey::ArrowDown), false);
@@ -204,7 +204,7 @@ fn recently_closed_narrow_large_text_keeps_the_recovery_outcome_and_focus_visibl
 #[test]
 #[ignore = "writes developer captures to SEYAL_RECENTLY_CLOSED_CAPTURES"]
 fn recently_closed_capture_offscreen_scenes() {
-    use crate::app::{App, gpu::create_headless, snapshot::write_snapshot};
+    use crate::app::{gpu::create_headless, snapshot::write_snapshot, ui_tests::empty_app};
 
     let output: std::path::PathBuf = std::env::var_os("SEYAL_RECENTLY_CLOSED_CAPTURES")
         .expect("name a capture directory")
@@ -229,7 +229,7 @@ fn recently_closed_capture_offscreen_scenes() {
         ("ready", Some("ready"), 960, 620, false),
         ("light-compact", Some("ready"), 360, 480, true),
     ] {
-        let mut app = App::with_runtime(None, seyal_core::runtime::Runtime::new());
+        let mut app = empty_app();
         let scale = 2.0;
         let size = (width * 2, height * 2);
         app.viewport_size = size;
@@ -266,7 +266,7 @@ fn recently_closed_capture_offscreen_scenes() {
 
 #[test]
 fn recently_closed_startup_storage_warning_is_visible_even_when_replayed() {
-    let mut app = crate::app::App::with_runtime(None, seyal_core::runtime::Runtime::new());
+    let mut app = crate::app::ui_tests::empty_app();
     app.apply_events(json!([{
         "seq": 1,
         "kind": "closed.storage_warning",

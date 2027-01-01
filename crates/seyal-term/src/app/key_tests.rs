@@ -66,6 +66,221 @@ fn type_text(app: &mut App, text: &str) {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn p08_configured_keys_keep_their_commands_and_parameters() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let dir = crate::test_support::unique_dir("p08-config");
+    let path = dir.join("config.toml");
+    std::fs::write(
+        &path,
+        "[keys]\nsplit_right = \"cmd+z\"\nsplit_down = \"alt+cmd+i\"\n",
+    )
+    .unwrap();
+    app.rt.call("files.roots", json!({"set":[dir]})).unwrap();
+    let conf = app.rt.call("config.reload", json!({"path":path})).unwrap();
+    assert_eq!(conf["keys_applied"], true, "{conf}");
+    app.reload_user_bindings();
+
+    let before = session_count(&app);
+    press_char(&mut app, ModifiersState::SUPER, "z");
+    assert_eq!(session_count(&app), before + 1);
+    let upper_right = app.focused.clone();
+    app.modifiers = ModifiersState::SUPER | ModifiersState::ALT;
+    app.handle_key(&KeyInput {
+        logical: WinitKey::Character("ˆ".into()),
+        bare: WinitKey::Character("i".into()),
+        text: None,
+        repeat: false,
+    });
+    assert_eq!(session_count(&app), before + 2);
+    assert!(!app.broadcasting(&app.focused));
+    press(
+        &mut app,
+        ModifiersState::SUPER | ModifiersState::ALT,
+        WinitKey::Named(NamedKey::ArrowUp),
+    );
+    app.refresh_layout();
+    assert_eq!(app.focused, upper_right, "the binding split down");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p08c_legacy_zoom_config_toggles_the_focused_pane() {
+    let (mut app, _) = app_with_real_tabs(1);
+    press_chord(&mut app, keys::Command::SplitRight);
+    let pane = app.focused.clone();
+    let dir = crate::test_support::unique_dir("legacy-zoom");
+    let path = dir.join("config.toml");
+    std::fs::write(&path, "version = 1\n[keys]\nzoom_pane = \"cmd+z\"\n").unwrap();
+    app.rt.call("files.roots", json!({"set":[dir]})).unwrap();
+    let reply = app.rt.call("config.reload", json!({"path":path})).unwrap();
+    assert_eq!(reply["keys_applied"], true, "{reply}");
+    app.reload_user_bindings();
+    assert!(!app.zoomed(&pane));
+    for expected in [true, false] {
+        press_char(&mut app, ModifiersState::SUPER, "z");
+        app.refresh_layout();
+        assert_eq!(app.zoomed(&pane), expected);
+    }
+}
+
+#[test]
+fn p08c_changed_keys_are_dropped_until_the_keymap_loads() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.reread.bindings_loaded = false;
+    app.read_fault = Some(("keys.list", "busy"));
+    app.reload_user_bindings();
+    press_chord(&mut app, keys::Command::Undo);
+    assert!(app.notices.latest().is_none());
+    assert!(app.pending_action.is_none());
+
+    let (mods, key) = chord_for(keys::Command::Undo);
+    let chord = keyboard::key_chord(&WinitKey::Character(key.to_string().into()), mods).unwrap();
+    app.rt
+        .call(
+            "keys.bind",
+            json!({"chord": chord, "action": "workspace.create", "replace": true}),
+        )
+        .unwrap();
+    app.read_fault = None;
+    app.reload_user_bindings();
+    assert!(app.reread.bindings_loaded);
+    app.read_fault = Some(("keys.list", "busy"));
+    app.reload_user_bindings();
+    press_chord(&mut app, keys::Command::Undo);
+    assert_eq!(
+        app.call("layout.get", json!({}))["model"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn an_unchanged_tab_shortcut_works_until_the_map_loads_its_removal() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let (mods, key) = chord_for(keys::Command::NewTab);
+    let chord = keyboard::key_chord(&WinitKey::Character(key.to_string().into()), mods).unwrap();
+    app.rt
+        .call("keys.unbind", json!({"disable_default": chord}))
+        .unwrap();
+
+    app.reread.bindings_loaded = false;
+    app.user_bindings.clear();
+    app.read_fault = Some(("keys.list", "busy"));
+    app.reload_user_bindings();
+    press_chord(&mut app, keys::Command::NewTab);
+    app.refresh_layout();
+    assert_eq!(
+        tab_count(&app),
+        2,
+        "the usual shortcut works during startup"
+    );
+
+    app.read_fault = None;
+    app.reload_user_bindings();
+    press_chord(&mut app, keys::Command::NewTab);
+    app.refresh_layout();
+    assert_eq!(tab_count(&app), 2, "the loaded map disables it");
+}
+
+#[test]
+fn window_shortcuts_dispatch_with_an_unread_keymap() {
+    use keys::Command::*;
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.viewport_size = (1300, 820);
+    app.cell = (8.0, 16.0);
+    app.sync();
+    app.reread.bindings_loaded = false;
+    app.read_fault = Some(("keys.list", "busy"));
+    app.user_bindings.clear();
+
+    let mut larger = app.font_size;
+    for command in [
+        ClosePane,
+        FontLarger,
+        FontSmaller,
+        FontLarger,
+        FontReset,
+        NewTab,
+        Find,
+        OpenSettings,
+    ] {
+        let tabs = tab_count(&app);
+        let font = app.font_size;
+        press_chord(&mut app, command);
+        app.refresh_layout();
+        match command {
+            FontLarger => {
+                assert!(app.font_size > font);
+                larger = app.font_size;
+            }
+            FontSmaller => assert!(app.font_size < font),
+            FontReset => assert!(app.font_size < larger),
+            NewTab => assert_eq!(tab_count(&app), tabs + 1),
+            ClosePane => {
+                assert!(
+                    app.strip.is_some(),
+                    "Close Pane asks about the running program"
+                );
+                press_named(&mut app, NamedKey::Escape);
+                assert_eq!(tab_count(&app), tabs);
+            }
+            Find => {
+                assert!(app.overlay == Overlay::Find);
+                app.close_find();
+            }
+            OpenSettings => assert!(app.settings_open()),
+            _ => unreachable!(),
+        }
+        assert!(!app.reread.bindings_loaded);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_n_and_q_work_with_an_unread_keymap() {
+    let (mut app, _) = super::quit_tests::app_with(0, 1, None);
+    app.snapshot_mode = true;
+    app.reread.bindings_loaded = false;
+    app.read_fault = Some(("keys.list", "busy"));
+    app.user_bindings.clear();
+
+    let workspace = app.workspace.clone();
+    press_char(&mut app, ModifiersState::SUPER, "n");
+    assert_ne!(app.workspace, workspace);
+    assert!(!app.reread.bindings_loaded);
+
+    app.rt
+        .call(
+            "settings.set",
+            json!({"key":"quit.behavior","value":"keep"}),
+        )
+        .unwrap();
+    press_char(&mut app, ModifiersState::SUPER, "q");
+    assert!(app.close_window);
+}
+
+#[test]
+fn p08_page_keys_can_be_claimed_by_a_custom_binding() {
+    for (key, suffix) in [
+        (NamedKey::PageUp, "pageup"),
+        (NamedKey::PageDown, "pagedown"),
+    ] {
+        let mut app = App::with_runtime(None, Runtime::new());
+        app.modifiers = ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT;
+        app.user_bindings = vec![json!({
+            "default": false,
+            "chord": format!("ctrl+alt+shift+{suffix}"),
+            "action": "workspace.create"
+        })];
+        assert!(app.user_binding_claims(&WinitKey::Named(key)));
+    }
+}
+
 fn tab_count(app: &App) -> usize {
     active_workspace_tabs(&app.last_layout).len()
 }

@@ -639,11 +639,15 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
 
 fn mover() -> AgentNode {
     AgentNode {
+        session: None,
+        run_id: None,
+        owned_tasks: None,
         name: "fix-login".into(),
         title: "Fix the login test".into(),
         named: true,
         kind: None,
         depth: 0,
+        state_secs: None,
         message: None,
         dot: Dot::Working,
         has_projection: false,
@@ -945,7 +949,7 @@ fn act_items_for(background: usize, runs: usize) -> Vec<right::ActItem> {
 }
 
 #[test]
-fn agent_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
+fn agent_runs_use_plain_words_and_hide_raw_ids_and_state_tokens() {
     let mut state = PanelsState::new();
     state.mode = RightMode::Activity;
     state.activity.runs = super::activity::parse_runs(&serde_json::json!({"items":[
@@ -970,11 +974,18 @@ fn agent_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
         .iter()
         .map(|r| r.chip.as_ref().map(|(label, _)| label.as_str()))
         .collect();
-    assert_eq!(chips, [Some("Running"), None, Some("Failed"), None]);
+    assert_eq!(
+        chips,
+        [Some("Running"), None, Some("Failed"), Some("Unknown")]
+    );
     for row in &rows {
-        assert!(!row.sub.contains("root"), "raw root id shown: {}", row.sub);
-        for raw in ["closed", "orphaned", "unknown"] {
+        for raw in ["run-", "root-", "closed", "orphaned", "mystery"] {
             assert!(!row.name.contains(raw) && !row.sub.contains(raw));
+            assert!(
+                row.chip
+                    .as_ref()
+                    .is_none_or(|(label, _)| !label.contains(raw))
+            );
         }
     }
     assert_eq!(

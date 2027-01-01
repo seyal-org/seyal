@@ -56,3 +56,135 @@ fn keyed_replay_precedes_missing_dependency_but_conflicting_input_does_not_repla
         .unwrap_err();
     assert_eq!(error.code, "request_conflict", "{}", error.message);
 }
+
+#[test]
+fn p04_task_title_is_optional_and_bounded() {
+    let rt = Runtime::new();
+    // The dependency keeps the task observable without sending anything to the PTY.
+    let assign = |title: Option<&str>| {
+        let mut request = json!({"task":"Review the refund endpoint", "after":["t1"], "access":"read",
+            "new":{"kind":"generic","argv":["/bin/cat"],"placement":"tab"}});
+        if let Some(title) = title {
+            request["title"] = json!(title);
+        }
+        rt.call("agent.task", request)
+    };
+    let setup = |child| {
+        rt.call(
+            "agent.start",
+            json!({"name":child,"kind":"generic","argv":["/bin/cat"]}),
+        )
+        .unwrap()
+    };
+    let root = setup("root");
+    rt.x_team(|team| {
+        team.next_task = 1;
+        team.tasks.insert(
+            "t1".into(),
+            Task {
+                parent: "client".into(),
+                child: "root".into(),
+                parent_session: String::new(),
+                child_session: root["session"].as_str().unwrap().into(),
+                depth: 1,
+                status: "running".into(),
+                result: None,
+                created_ms: 1,
+                summary: String::new(),
+                delivery: "delivered".into(),
+                kind: "task",
+                ext: Some(Box::default()),
+            },
+        );
+    });
+    assert_eq!(assign(None).unwrap()["status"], "waiting");
+    assert_eq!(assign(Some(&"é".repeat(40))).unwrap()["status"], "waiting");
+    assert_eq!(
+        assign(Some(&"é".repeat(41))).unwrap_err().code,
+        "invalid_params"
+    );
+    assert_eq!(assign(Some(" \n ")).unwrap_err().code, "invalid_params");
+    let _ = rt.shutdown(Duration::from_secs(2));
+}
+
+#[test]
+fn p04_tabs_started_for_agents_in_the_same_folder_have_different_names() {
+    let rt = Runtime::new();
+    let dir = crate::test_support::unique_dir("p04-agent-tabs");
+    std::fs::create_dir_all(&dir).unwrap();
+    for _ in 0..2 {
+        rt.call(
+            "agent.start",
+            json!({"kind":"generic","argv":["/bin/cat"],"placement":"tab","cwd":dir}),
+        )
+        .unwrap();
+    }
+    let tabs = rt.call("tab.list", json!({})).unwrap();
+    let names: Vec<_> = tabs
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tab| tab["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"generic") && names.contains(&"generic-2"),
+        "{tabs}"
+    );
+    let _ = rt.shutdown(Duration::from_secs(2));
+    crate::test_support::remove_own(&dir).unwrap();
+}
+
+#[test]
+fn p04_window_uses_task_title_then_task_words_for_unnamed_agents() {
+    let rt = Runtime::new();
+    rt.call(
+        "privacy.config",
+        json!({"redact":["synthetic private blueberry lighthouse password"]}),
+    )
+    .unwrap();
+    for (title, text, expected) in [
+        (
+            Some("Add refund endpoint"),
+            "Implement the refund endpoint",
+            "Add refund endpoint",
+        ),
+        (
+            None,
+            "Implement the refund endpoint with validation, idempotency keys and error handling for partial refunds in the checkout service.",
+            "Implement the refund endpoint with…",
+        ),
+        (
+            None,
+            "Compare synthetic private blueberry lighthouse password for refunds",
+            "Compare *** for refunds",
+        ),
+    ] {
+        let task = rt
+            .call(
+                "agent.task",
+                json!({"title":title,"task":text,"access":"read",
+            "new":{"kind":"generic","argv":["/bin/cat"],"placement":"tab"}}),
+            )
+            .unwrap();
+        let titles = rt.panel_titles().unwrap();
+        let pane = titles
+            .iter()
+            .find(|t| t["pane"] == task["placement"]["pane"])
+            .unwrap();
+        assert_eq!(pane["agent_title"], expected, "{pane}");
+        // A manual pane name still takes precedence over the task text.
+        rt.call(
+            "pane.title",
+            json!({"pane":pane["pane"],"title":"Refund API"}),
+        )
+        .unwrap();
+        let titles = rt.panel_titles().unwrap();
+        let pane = titles
+            .iter()
+            .find(|t| t["pane"] == task["placement"]["pane"])
+            .unwrap();
+        assert_eq!(pane["title"], "Refund API");
+        assert!(pane.get("agent_title").is_none(), "{pane}");
+    }
+    let _ = rt.shutdown(Duration::from_secs(2));
+}

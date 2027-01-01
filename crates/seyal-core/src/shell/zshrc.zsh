@@ -32,6 +32,10 @@ _seyal_uzd=${ZDOTDIR-}
 if [[ -n $_seyal_uzd ]]; then export ZDOTDIR=$_seyal_uzd; else unset ZDOTDIR; fi
 unset SEYAL_USER_ZDOTDIR
 if [[ -o interactive && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
-  builtin source -- "$_seyal_priv/seyal-integration.zsh"
+  () {
+    # Keep tracing the user profile and commands without tracing hook setup.
+    { builtin setopt localoptions; builtin unsetopt xtrace; } 2>/dev/null
+    builtin source -- "$_seyal_priv/seyal-integration.zsh"
+  }
 fi
 unset _seyal_priv _seyal_uzd

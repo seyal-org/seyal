@@ -1018,12 +1018,18 @@ impl Runtime {
         let (_handoff, session) = self.placed_session_ready(&a.pane)?;
         let endpoint = ssh::destination(&prof);
         // census: remote.open_session
-        let result = self.spawn_placed_session(
+        let attempt = self.attempt_placed_session(
             &session,
             &ssh::pane_argv(&prof),
             placement,
             self.saved_host_meta(&prof),
         )?;
+        let (result, placement_check) = match attempt {
+            crate::runtime::PlacementAttempt::Placed(result, check) => (result, check),
+            crate::runtime::PlacementAttempt::Refused(result) => {
+                return Ok(json!({"placement": result}));
+            }
+        };
         self.stamp_opened(&prof.id);
         self.emit(
             "remote.session_opened",
@@ -1031,11 +1037,12 @@ impl Runtime {
                 "host_id": prof.id, "label": prof.label, "endpoint": endpoint,
                 "placement": a.placement}),
         );
-        Ok(
-            json!({"session": session, "pane": result.pane, "tab": result.tab,
-            "host_id": prof.id, "label": prof.label, "endpoint": endpoint,
-            "placement": a.placement}),
-        )
+        let mut out = json!({"session": session, "pane": result.pane, "tab": result.tab,
+            "host_id": prof.id, "label": prof.label, "endpoint": endpoint, "placement": a.placement});
+        if let Some(placement_check) = placement_check {
+            out["placement_check"] = json!(placement_check);
+        }
+        Ok(out)
     }
 
     /// Records that a pane was opened from this profile (the Recent section, CONN-003).

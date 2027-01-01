@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "closed_tabs_tests/joined_reopen_tests.rs"]
+mod joined_reopen_tests;
+
 const SLEEP: [&str; 3] = ["/bin/sh", "-c", "sleep 30"];
 
 fn rt_with_pane() -> (Arc<Runtime>, Value) {

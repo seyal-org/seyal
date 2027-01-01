@@ -8,6 +8,11 @@ impl App {
     pub(super) fn setup_layout(&mut self) {
         self.warm_param_cache();
         let result = self.take_bootstrap();
+        if self.proxy.is_some()
+            && matches!(&result, layout_boot::Bootstrap::Ready { created: None })
+        {
+            self.begin_whats_new();
+        }
         self.apply_bootstrap(result);
         self.refresh_hosts();
         #[cfg(target_os = "macos")]
@@ -23,6 +28,11 @@ impl App {
                 self.layout_notice = Some(format!(
                     "Could not read the layout ({reason}) · restart Seyal; if it persists, move layout.json aside in the state directory"
                 ));
+                return;
+            }
+            layout_boot::Bootstrap::CreateFailed(reason) => {
+                self.layout_notice =
+                    Some(format!("Could not create the first workspace ({reason})"));
                 return;
             }
             layout_boot::Bootstrap::Slow => {
@@ -83,6 +93,7 @@ impl App {
     }
 
     pub(super) fn apply_layout(&mut self, l: Value) {
+        self.layout_picker_check_source(&l);
         self.layout_serial = self.layout_serial.wrapping_add(1);
         let old: HashMap<_, _> = self
             .views

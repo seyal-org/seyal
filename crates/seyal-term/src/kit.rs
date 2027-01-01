@@ -63,7 +63,7 @@ pub(super) fn fit_end(text: &str, size: f32, weight: Weight, width: f32) -> Stri
 
 #[path = "kit/row.rs"]
 mod row;
-pub(super) use row::{fit_middle, fit_title, state_row};
+pub(super) use row::{fit_middle, fit_title, state_row, tab_mark_room, trailing_tab_mark};
 
 /// The width of regular-weight `text` at `size`; see [`text_width_w`].
 pub(super) fn text_width(text: &str, size: f32) -> f32 {
@@ -526,20 +526,26 @@ pub(super) fn status_chip(
     scene: &mut UiScene,
     rect: UiRect,
     status: Status,
-    _on_lens: bool,
+    on_lens: bool,
     colors: ChromeColors,
 ) -> f32 {
+    let mark = lifecycle_mark(status);
+    let ended = matches!(status, Status::Exited | Status::Succeeded);
     let width = MarkSize::Menu.points();
-    if width > rect[2] || !has_state_mark(status) {
+    if width > rect[2] || (mark.is_none() && !ended) {
         return 0.0;
     }
-    state_mark(
-        scene,
-        [rect[0] + rect[2] - width * 0.5, rect[1] + rect[3] * 0.5],
-        status,
-        MarkSize::Menu,
-        colors,
-    );
+    let [x, y] = [rect[0] + rect[2] - width * 0.5, rect[1] + rect[3] * 0.5];
+    let ink = if on_lens {
+        tokens::ON_LENS
+    } else {
+        colors.status_color(mark.unwrap_or(status))
+    };
+    if let Some(mark) = mark {
+        state_mark_ink(scene, [x, y], mark, MarkSize::Menu, ink);
+    } else {
+        fill_shape(scene, [x - 3.0, y - 3.0, 6.0, 6.0], 3.0, ink);
+    }
     width
 }
 
@@ -1031,13 +1037,11 @@ pub(super) fn row_focus_ring(scene: &mut UiScene, rect: UiRect, colors: ChromeCo
 // K6 segmented control
 // ---------------------------------------------------------------------------------------------
 
-/// The tray metrics: the standard control, or the sidebar's larger one.
+/// The tray metrics of the standard control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SegSize {
     /// Padding 2, tray radius 9, item radius 7.
     Standard,
-    /// Padding 3, tray radius 11, item radius 8, gap 2.
-    Sidebar,
 }
 
 /// Draws the tray in `rect` with one item per label and the selected one raised. Returns the item
@@ -1106,7 +1110,6 @@ fn draw_segments<'a>(
 ) -> Vec<UiRect> {
     let (pad, tray_radius, radius, gap) = match size {
         SegSize::Standard => (2.0, 9.0, 7.0, 0.0),
-        SegSize::Sidebar => (3.0, 11.0, 8.0, 2.0),
     };
     fill_shape(scene, rect, tray_radius, tokens::tray(colors.dark));
     let inner = [
@@ -1343,28 +1346,6 @@ pub(super) use empty::*;
 // ---------------------------------------------------------------------------------------------
 // K10 toast
 // ---------------------------------------------------------------------------------------------
-
-pub(super) const TOAST_WIDTH: f32 = 330.0;
-pub(super) const TOAST_EDGE: f32 = 22.0;
-const TOAST_PAD: f32 = 13.0;
-const TOAST_GAP: f32 = 8.0;
-const TOAST_TILE: f32 = super::icon_metrics::TILE_PROMINENT;
-const TOAST_CLOSE: f32 = 22.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ToastKind {
-    /// An agent waits: Jump (Primary, with the chord) and Later.
-    Attention,
-    /// An agent finished (its turn or its run): Jump and Later, with the agent's tile and no
-    /// waiting mark.
-    Finished,
-    /// An agent failed: Jump and Later, with the agent's tile and the failure mark.
-    Failed,
-    /// Information: Dismiss, and Details when there is detail.
-    Info,
-    /// A failure: like information, with the alert tile.
-    Problem,
-}
 
 #[path = "kit/toast.rs"]
 mod toast;
