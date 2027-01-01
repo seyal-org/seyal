@@ -353,6 +353,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     if !app.composer_press()
                         && !app.cx_press()
                         && !app.activate_toolbar_at_pointer()
+                        && !app.panel_click_at_pointer()
                         && !app.begin_float_drag()
                         && !app.begin_divider_drag()
                         && !app.begin_pane_drag_at_pointer()

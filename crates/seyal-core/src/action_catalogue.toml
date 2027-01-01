@@ -149,8 +149,8 @@ group = "Panes"
 visibility = "advanced"
 
 ["pane.move"]
-title = "Move Pane to Tab…"
-description = "Move this pane into another tab."
+title = "Move Pane…"
+description = "Move this pane to a new tab, beside a pane, into another tab or to a new workspace."
 group = "Panes"
 visibility = "advanced"
 labels = { tab = "Destination tab" }

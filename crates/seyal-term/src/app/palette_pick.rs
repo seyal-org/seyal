@@ -160,6 +160,9 @@ impl App {
             self.pick = None;
             return self.open_settings(Some(&query));
         }
+        if let Some(mover) = self.pick.as_ref().and_then(|pick| pick.mover.clone()) {
+            return self.choose_move(&mover, index);
+        }
         if let Some(closed) = self.pick.as_ref().and_then(|pick| pick.closed.clone()) {
             if let Some(row) = self.filtered.get(index).cloned() {
                 self.activate_recently_closed(&closed, &row);
@@ -280,6 +283,18 @@ impl App {
         if matches!(key, WinitKey::Named(NamedKey::Backspace)) && self.query.is_empty() {
             self.pick_back();
             self.force_dirty = true;
+            return;
+        }
+        if let WinitKey::Named(named @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) = key
+            && self.query.is_empty()
+            && self.pick.as_ref().is_some_and(|p| p.mover.is_some())
+        {
+            let edge = if *named == NamedKey::ArrowLeft {
+                "left"
+            } else {
+                "right"
+            };
+            self.move_beside_reference(edge);
             return;
         }
         if self.is_actions_key(key) {

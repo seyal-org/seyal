@@ -22,7 +22,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Focus the pane above / below (**Not in release 1.0.0**) | Cmd+Option+Up / Cmd+Option+Down |
 | Zoom the pane, or restore the split | Cmd+Z in 1.0.0. Cmd+Shift+Return (**Not in release 1.0.0**) |
 | Undo / redo a Seyal edit (**Not in release 1.0.0**) | Cmd+Z / Cmd+Shift+Z |
-| Move the pane to another tab | Cmd+I |
+| Move the pane: new tab, beside a pane, another tab or a new workspace (**Not in release 1.0.0**) | Cmd+I |
 | [Choose Layout…](/terminal/layout/#choose-a-layout-scheme) (**Not in release 1.0.0**) | Cmd+Shift+L |
 | Close the pane | Cmd+W |
 | Full screen | Ctrl+Cmd+F or F11 |
@@ -45,7 +45,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 
 **Not in release 1.0.0**. A shortcut you set stays bound to your chosen action when a default changes. Outside a text field, **Cmd+Z** undoes the latest Seyal edit, which can include closing a pane or tab. Use **Cmd+Shift+T** to go straight to the most recently closed item.
 
-On Linux, undo and redo use **Ctrl+Shift+Z** and **Ctrl+Alt+Shift+Z**. **Ctrl+Shift+Enter** goes to the terminal program. Choose **Zoom Pane** from the palette or assign it a shortcut. Reopen with **Ctrl+Alt+Shift+T** and toggle **Type in All Panes** with **Ctrl+Alt+Shift+I**. Focus the pane above or below with **Ctrl+Alt+Shift+Up/Down** and jump between prompts with **Ctrl+Alt+Shift+Page Up/Page Down**. **Ctrl+Shift+T** opens a tab, **Ctrl+Shift+I** opens the move form and **Ctrl+Shift+Up/Down** scroll a line.
+On Linux, undo and redo use **Ctrl+Shift+Z** and **Ctrl+Alt+Shift+Z**. **Ctrl+Shift+Enter** goes to the terminal program. Choose **Zoom Pane** from the palette or assign it a shortcut. Reopen with **Ctrl+Alt+Shift+T** and toggle **Type in All Panes** with **Ctrl+Alt+Shift+I**. Focus the pane above or below with **Ctrl+Alt+Shift+Up/Down** and jump between prompts with **Ctrl+Alt+Shift+Page Up/Page Down**. **Ctrl+Shift+T** opens a tab, **Ctrl+Shift+I** opens the move list (**Not in release 1.0.0**) and **Ctrl+Shift+Up/Down** scroll a line.
 
 **Not in release 1.0.0.** On Linux, **Ctrl+Alt+Shift+L** opens the layout chooser. Use the arrow keys to preview, **Enter** to keep, **Option+Enter** or **Alt+Enter** to open in a new tab, and **Esc** to cancel.
 

@@ -759,8 +759,10 @@ impl Runtime {
         if let Some(o) = out.as_object_mut() {
             o.insert("revision".into(), json!(rev));
         }
-        if m == "layout.move" {
-            self.record_layout_move(&out);
+        if m == "layout.move"
+            && let (Some(edit), Some(o)) = (self.record_layout_move(&out), out.as_object_mut())
+        {
+            o.insert("edit_revision".into(), json!(edit));
         }
         Ok(out)
     }
