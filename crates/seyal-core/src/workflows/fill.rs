@@ -26,6 +26,8 @@ pub(crate) enum Shell {
 pub(crate) struct Prepared {
     pub command: String,
     pub environment: Vec<(String, Secret)>,
+    /// Non-secret checks to show before dispatching the prepared command.
+    pub notes: Vec<String>,
 }
 pub(super) fn random_id() -> Result<String, Error> {
     let mut bytes = [0u8; 16];
@@ -102,13 +104,16 @@ pub(super) fn prepare_with_id(
         .map(|p| (p.name.as_str(), p))
         .collect();
     super::lexer::render(&source.command, &prompts, answers, shell, run_id).map_err(|error| {
-        if let Error::State(reason) = error {
-            Error::Invalid {
+        match error {
+            Error::State(reason) => Error::Invalid {
                 line: source.line,
                 reason,
-            }
-        } else {
-            error
+            },
+            Error::SourceReader { word, .. } => Error::SourceReader {
+                line: source.line,
+                word,
+            },
+            other => other,
         }
     })
 }

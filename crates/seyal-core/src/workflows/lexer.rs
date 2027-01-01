@@ -2,15 +2,50 @@ use super::{
     fill::{Answer, Prepared, Secret, Shell},
     model::{Error, MAX_COMMAND, Prompt},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const REFUSAL: &str = "declared value is not in a simple command argument; move it to a plain argument word or use a host action";
 // These commands can reinterpret arguments as shell source (including remote commands).
 // Extend this documented list when adding an executor or supporting another shell.
 const SOURCE_READERS: &[&str] = &[
-    "eval", "sh", "bash", "zsh", "fish", "dash", "ksh", "ash", "csh", "tcsh", "pwsh", "busybox",
-    "ssh", "su", "xargs", "command", "builtin", "exec", "env", "sudo", "nohup", "nice", "find",
-    "awk", "perl", "python", "python3", "node",
+    "eval",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "dash",
+    "ksh",
+    "ash",
+    "csh",
+    "tcsh",
+    "pwsh",
+    "busybox",
+    "ssh",
+    "su",
+    "xargs",
+    "command",
+    "builtin",
+    "exec",
+    "env",
+    "sudo",
+    "nohup",
+    "nice",
+    "find",
+    "awk",
+    "perl",
+    "python",
+    "python3",
+    "node",
+    "watch",
+    "parallel",
+    "doas",
+    "timeout",
+    "gtimeout",
+    "ruby",
+    "php",
+    "osascript",
+    "tmux",
+    "screen",
 ];
 
 fn refusal() -> Error {
@@ -87,10 +122,10 @@ fn finish_word(
     end: usize,
     pieces: &mut Vec<Piece>,
     word: (bool, bool),
-    command: (&mut Option<String>, &mut bool),
+    command: (&mut Option<String>, &mut Option<&'static str>),
     rendered: (Shell, &mut String),
 ) -> Result<(), Error> {
-    let (command_name, forbidden) = command;
+    let (command_name, source_reader) = command;
     let (shell, output) = rendered;
     let (has_value, unsafe_word) = word;
     if start == end {
@@ -132,13 +167,24 @@ fn finish_word(
         if name.contains('=') || name.is_empty() {
             return Err(refusal());
         }
-        let basename = name.rsplit('/').next().unwrap_or(&name);
-        *forbidden = SOURCE_READERS.contains(&basename);
         *command_name = Some(name);
-    } else if *forbidden && has_value {
-        return Err(Error::State(
-            "shell-source command cannot receive a declared value; use a host action",
-        ));
+    } else if has_value && let Some(word) = *source_reader {
+        return Err(Error::SourceReader { line: 0, word });
+    }
+    // A wrapper may invoke a shell later in the same simple command. Once a source reader
+    // appears, no subsequent declared argument can safely be treated as data.
+    if !has_value {
+        let name = pieces
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Literal(text) => Some(text.as_str()),
+                Piece::Secret(_) => None,
+            })
+            .collect::<String>();
+        let basename = name.rsplit('/').next().unwrap_or(&name);
+        if let Some(word) = SOURCE_READERS.iter().find(|word| **word == basename) {
+            *source_reader = Some(word);
+        }
     }
     if has_value {
         output.push_str(&encode(pieces, shell));
@@ -162,11 +208,14 @@ pub(super) fn render(
         return Ok(Prepared {
             command: source.to_owned(),
             environment: Vec::new(),
+            notes: Vec::new(),
         });
     }
     let mut out = String::new();
     let mut environment = Vec::new();
     let mut bindings = BTreeMap::<String, String>::new();
+    let mut notes = Vec::new();
+    let mut noted = BTreeSet::new();
     let mut pieces = Vec::new();
     let mut literal = String::new();
     let mut i = 0;
@@ -174,7 +223,7 @@ pub(super) fn render(
     let mut quote = None;
     let mut has_value = false;
     let mut command_name = None;
-    let mut forbidden = false;
+    let mut source_reader = None;
     let mut comment = false;
     let mut unsafe_word = false;
     while i < source.len() {
@@ -189,6 +238,7 @@ pub(super) fn render(
             if c == '\n' {
                 comment = false;
                 command_name = None;
+                source_reader = None;
             }
             continue;
         }
@@ -201,7 +251,24 @@ pub(super) fn render(
                 add_literal(&mut pieces, std::mem::take(&mut literal));
             }
             match answer {
-                Answer::Plain(value) => add_literal(&mut pieces, value.clone()),
+                Answer::Plain(value) => {
+                    let kind = prompts.get(name).ok_or_else(refusal)?.kind;
+                    if value.starts_with('-') {
+                        if matches!(
+                            kind,
+                            super::model::PromptKind::File | super::model::PromptKind::Folder
+                        ) {
+                            add_literal(&mut pieces, format!("./{value}"));
+                        } else {
+                            if noted.insert(name) {
+                                notes.push(format!("{name} looks like an option"));
+                            }
+                            add_literal(&mut pieces, value.clone());
+                        }
+                    } else {
+                        add_literal(&mut pieces, value.clone());
+                    }
+                }
                 Answer::Secret(_) => {
                     let index = prompts
                         .keys()
@@ -262,7 +329,7 @@ pub(super) fn render(
                         i,
                         &mut pieces,
                         (has_value, unsafe_word),
-                        (&mut command_name, &mut forbidden),
+                        (&mut command_name, &mut source_reader),
                         (shell, &mut out),
                     )?;
                     has_value = false;
@@ -280,6 +347,7 @@ pub(super) fn render(
                     }
                     if matches!(c, '\n' | ';' | '|' | '&') {
                         command_name = None;
+                        source_reader = None;
                     }
                     start = i;
                     continue;
@@ -312,13 +380,20 @@ pub(super) fn render(
                     return Err(refusal());
                 }
                 '$' | '`' | '(' | ')' | '{' | '}' | '<' | '>' | '[' | ']' | '*' | '?' | '~'
-                | '=' => {
+                | '=' | '^' => {
                     if matches!(c, '$' | '`' | '(' | ')' | '<' | '>' | '[' | ']')
                         || c == '{' && start == i && matches!(next, Some(b' ' | b'\n'))
                     {
                         return Err(refusal());
                     }
-                    unsafe_word = true;
+                    if c == '^' && start == i
+                        || c == '=' && (start == i || command_name.is_none())
+                        || c == '~'
+                            && (start == i || matches!(source[..i].chars().last(), Some(':' | '=')))
+                        || matches!(c, '*' | '?' | '{' | '}')
+                    {
+                        unsafe_word = true;
+                    }
                     literal.push(c);
                 }
                 _ => literal.push(c),
@@ -336,7 +411,7 @@ pub(super) fn render(
         i,
         &mut pieces,
         (has_value, unsafe_word),
-        (&mut command_name, &mut forbidden),
+        (&mut command_name, &mut source_reader),
         (shell, &mut out),
     )?;
     if out.len() > MAX_COMMAND {
@@ -356,5 +431,6 @@ pub(super) fn render(
     Ok(Prepared {
         command: out,
         environment,
+        notes,
     })
 }

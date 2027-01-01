@@ -13,6 +13,7 @@ pub(crate) enum Error {
     Missing(&'static str),
     Io(std::io::Error),
     State(&'static str),
+    SourceReader { line: usize, word: &'static str },
 }
 
 impl std::fmt::Display for Error {
@@ -28,6 +29,10 @@ impl std::fmt::Display for Error {
             Self::Io(error) => write!(
                 f,
                 "workflow I/O: {error}; check the file and its permissions, then try again"
+            ),
+            Self::SourceReader { line, word } => write!(
+                f,
+                "line {line}: {word} may read shell source from an argument; move the declared value to a host action"
             ),
         }
     }
@@ -390,6 +395,12 @@ pub(crate) fn parse(source: &str) -> Result<Workflow, Error> {
                     return Err(Error::Invalid {
                         line: step.line,
                         reason,
+                    });
+                }
+                Err(Error::SourceReader { word, .. }) => {
+                    return Err(Error::SourceReader {
+                        line: step.line,
+                        word,
                     });
                 }
                 Err(error) => return Err(error),

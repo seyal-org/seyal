@@ -42,6 +42,203 @@ fn declared_references_refuse_non_argument_positions() {
 }
 
 #[test]
+fn argument_punctuation_and_wrapped_source_readers() {
+    for source in [
+        "printf '%s' --tag={{v}}",
+        "printf '%s' key={{v}}",
+        "printf '%s' {{v}}={{v}}",
+        "printf '%s' a:{{v}}",
+        "printf '%s' a,{{v}}",
+        "printf '%s' a@{{v}}",
+        "printf '%s' a%{{v}}",
+        "printf '%s' a+{{v}}",
+        "printf '%s' a/{{v}}",
+        "printf '%s' a.{{v}}",
+        "printf '%s' a^{{v}}",
+        "printf '%s' a={{v}}",
+    ] {
+        assert!(parse(&single_source(source, "text")).is_ok(), "{source}");
+    }
+    for source in [
+        "printf '%s' ={{v}}",
+        "A={{v}} printf x",
+        "printf '%s' ~{{v}}",
+        "printf '%s' a:~{{v}}",
+        "printf '%s' a=~{{v}}",
+        "printf '%s' ^{{v}}",
+        "printf '%s' #{{v}}",
+    ] {
+        assert!(parse(&single_source(source, "text")).is_err(), "{source}");
+    }
+    for word in [
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "eval",
+        "watch",
+        "parallel",
+        "doas",
+        "timeout",
+        "ruby",
+        "php",
+        "osascript",
+        "tmux",
+        "screen",
+    ] {
+        for prefix in [
+            "timeout 5",
+            "docker exec c",
+            "kubectl exec p --",
+            "doas",
+            "watch",
+        ] {
+            let source = format!("{prefix} /usr/bin/{word} -c {{v}}").replace("{v}", "{{v}}");
+            let error = parse(&single_source(&source, "text")).unwrap_err();
+            assert!(error.to_string().contains(word), "{source}: {error}");
+        }
+    }
+    assert!(parse(&single_source("printf '%s' sh {{v}}", "text")).is_err());
+    assert!(parse(&single_source("docker exec c s\\h -c {{v}}", "text")).is_err());
+    assert!(parse(&single_source("printf '%s' sh; printf '%s' {{v}}", "text")).is_ok());
+    assert!(parse(&single_source("sh # a comment\nprintf '%s' {{v}}", "text")).is_ok());
+}
+
+#[test]
+fn option_like_answers_are_prepared_with_kind_specific_handling() {
+    for kind in ["file", "folder"] {
+        let prepared = prepare(
+            &single("printf '%s' {{v}}", kind),
+            0,
+            &answer("-input"),
+            Shell::Bash,
+        )
+        .unwrap();
+        assert!(prepared.command.contains("./-input"));
+        assert!(prepared.notes.is_empty());
+    }
+    for kind in ["text", "server", "cluster", "pod"] {
+        let prepared = prepare(
+            &single("printf '%s' {{v}}", kind),
+            0,
+            &answer("-input"),
+            Shell::Bash,
+        )
+        .unwrap();
+        assert!(prepared.command.contains("'-input'"));
+        assert!(
+            prepared
+                .notes
+                .iter()
+                .any(|note| note.contains("looks like an option"))
+        );
+    }
+    let prepared = prepare(
+        &single("printf '%s' {{v}}", "file"),
+        0,
+        &answer("normal"),
+        Shell::Bash,
+    )
+    .unwrap();
+    assert!(prepared.notes.is_empty());
+    assert!(prepared.command.contains("'normal'"));
+    for (name, shell) in [
+        ("bash", Shell::Bash),
+        ("zsh", Shell::Zsh),
+        ("fish", Shell::Fish),
+    ] {
+        if std::process::Command::new(name)
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            crate::test_support::skipped(&format!("{name} is not installed"));
+            continue;
+        }
+        let prepared = prepare(
+            &single("printf '%s' {{v}}", "folder"),
+            0,
+            &answer("-input"),
+            shell,
+        )
+        .unwrap();
+        let output = std::process::Command::new(name)
+            .arg("-c")
+            .arg(prepared.command)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"./-input");
+    }
+}
+
+#[test]
+fn argument_punctuation_survives_real_shell_options() {
+    let templates = [
+        "--tag={{v}}",
+        "key={{v}}",
+        "{{v}}={{v}}",
+        "a:{{v}}",
+        "a,{{v}}",
+        "a@{{v}}",
+        "a%{{v}}",
+        "a+{{v}}",
+        "a/{{v}}",
+        "a.{{v}}",
+        "a^{{v}}",
+    ];
+    for (name, shell) in [
+        ("bash", Shell::Bash),
+        ("zsh", Shell::Zsh),
+        ("fish", Shell::Fish),
+    ] {
+        if std::process::Command::new(name)
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            crate::test_support::skipped(&format!("{name} is not installed"));
+            continue;
+        }
+        let options: &[&str] = if name == "zsh" {
+            &[
+                "setopt RC_QUOTES EXTENDED_GLOB MAGIC_EQUAL_SUBST",
+                "unsetopt RC_QUOTES EXTENDED_GLOB MAGIC_EQUAL_SUBST",
+            ]
+        } else {
+            &[""]
+        };
+        for option in options {
+            for template in templates {
+                let value = "a b'~#";
+                let source = format!("printf '%s' {template}");
+                let prepared = prepare(&single(&source, "text"), 0, &answer(value), shell).unwrap();
+                let expected = template.replace("{{v}}", value);
+                let output = std::process::Command::new(name)
+                    .arg("-c")
+                    .arg(format!("{option}\n{}", prepared.command))
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{name}: {template}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert_eq!(
+                    output.stdout,
+                    expected.as_bytes(),
+                    "{name}: {option}: {template}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn unrelated_braces_do_not_swallow_reference_and_rc_quotes_is_stable() {
     let source = "printf '<%s>\\n' '{{' 'pre{{v}}post'";
     let workflow = single(source, "text");
