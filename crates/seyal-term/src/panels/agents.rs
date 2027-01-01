@@ -22,6 +22,8 @@ pub(in crate::app) const AGENTS_DEFAULT: f32 = 224.0;
 const MIN_BODY: f32 = AGENT_ROW + PAD + 4.0;
 /// Two lines, with the full location available from the row card.
 const AGENT_ROW: f32 = 44.0;
+/// An agent working away from its home folder takes one more line.
+const AGENT_AWAY_ROW: f32 = 60.0;
 const PAD: f32 = 8.0;
 pub(super) const ROW_INSET: f32 = 8.0;
 /// A rail item: a 28 pt tile with room around it.
@@ -181,7 +183,14 @@ impl PanelsState {
         if self.rail_shown() {
             return count.max(1) as f32 * RAIL_ROW + 14.0;
         }
-        AGENTS_HEADER + count as f32 * AGENT_ROW + PAD
+        AGENTS_HEADER
+            + self
+                .activity
+                .tree
+                .iter()
+                .map(|&index| self.agent_row_height(index))
+                .sum::<f32>()
+            + PAD
     }
 
     pub(in crate::app) fn agents_count(&self) -> usize {
@@ -304,23 +313,80 @@ impl PanelsState {
         let mut cursor = body_top;
         let room = body_bottom - body_top;
         let total = agents.len();
-        let overflow = total as f32 * AGENT_ROW > room;
+        let heights: Vec<f32> = agents.iter().map(|&i| self.agent_row_height(i)).collect();
+        let overflow = heights.iter().sum::<f32>() > room;
         let cue = if overflow && room >= AGENT_ROW + MORE_CUE {
             MORE_CUE
         } else {
             0.0
         };
-        let shown = (((room - cue) / AGENT_ROW).floor() as usize).min(total);
-        let first = self.agents_first.min(total.saturating_sub(shown));
-        for &index in agents.iter().skip(first).take(shown) {
-            layout.rows.push((row_rect(cursor, AGENT_ROW), Item(index)));
-            cursor += AGENT_ROW;
+        // How many rows from `first` fit; rows differ in height.
+        let fit = |first: usize| {
+            let mut used = 0.0;
+            let mut count = 0;
+            for height in &heights[first..] {
+                if used + height > room - cue {
+                    break;
+                }
+                used += height;
+                count += 1;
+            }
+            count
+        };
+        let mut first = self.agents_first.min(total.saturating_sub(1));
+        let mut shown = fit(first);
+        while first > 0 && first + shown == total && first - 1 + fit(first - 1) == total {
+            first -= 1;
+            shown = fit(first);
+        }
+        for (&index, &height) in agents.iter().zip(&heights).skip(first).take(shown) {
+            layout.rows.push((row_rect(cursor, height), Item(index)));
+            cursor += height;
         }
         layout.visible = layout.rows.len();
         if cue > 0.0 {
             layout.more = Some((row_rect(cursor, cue), total - layout.visible));
         }
         layout
+    }
+
+    /// The row's height: the agent's own two lines, plus one while it works away.
+    fn agent_row_height(&self, index: usize) -> f32 {
+        if self
+            .activity
+            .agents
+            .get(index)
+            .is_some_and(|agent| self.agent_away(agent).is_some())
+        {
+            AGENT_AWAY_ROW
+        } else {
+            AGENT_ROW
+        }
+    }
+
+    /// A verified process location while away; afterwards only the repositories Core saw.
+    fn agent_away(&self, agent: &AgentNode) -> Option<String> {
+        let home = agent.home.as_deref()?;
+        if !agent.exited {
+            return agent
+                .current_dir
+                .as_deref()
+                .filter(|dir| *dir != home)
+                .map(|dir| format!("Working in {}", tabstrip::tilde_path(dir)));
+        }
+        agent
+            .repos
+            .iter()
+            .rev()
+            .find(|repo| Some(repo.as_str()) != agent.home_repo.as_deref())
+            .map(|repo| format!("also worked in {}", tabstrip::tilde_path(repo)))
+    }
+
+    /// The extra line of an away row. The home folder and branch are in the hover card and
+    /// the spoken row, so the line never repeats them.
+    fn agent_away_line(&self, agent: &AgentNode) -> Option<String> {
+        let away = self.agent_away(agent)?;
+        Some(away[..1].to_uppercase() + &away[1..])
     }
 
     /// The agent kind and its workspace, then its branch and claimed subagent count.
@@ -334,10 +400,21 @@ impl PanelsState {
             (None, Some(workspace)) => Some(format!("In {workspace}")),
             (kind, None) => kind,
         };
-        let mut parts: Vec<String> = [identity, row.and_then(|row| row.branch.clone())]
-            .into_iter()
-            .flatten()
-            .collect();
+        let mut parts: Vec<String> = [
+            identity,
+            agent.home_branch.clone().or_else(|| {
+                row.filter(|pane| {
+                    agent
+                        .home
+                        .as_deref()
+                        .is_none_or(|home| !agent.exited && pane.cwd.as_deref() == Some(home))
+                })
+                .and_then(|pane| pane.branch.clone())
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         match agent.subagents.len() {
             0 => {}
             1 => parts.push("1 subagent".into()),
@@ -346,13 +423,19 @@ impl PanelsState {
         parts.join(super::SEPARATOR)
     }
 
-    /// The location announced when the agent row is read.
+    /// The location announced when the agent row is read: its fixed home, not the pane's
+    /// changing directory.
     fn agent_path(&self, agent: &AgentNode) -> String {
         agent
-            .place
-            .as_ref()
-            .and_then(|place| self.pane_metadata(&place.pane))
-            .and_then(|row| row.cwd.as_deref())
+            .home
+            .as_deref()
+            .or_else(|| {
+                agent
+                    .place
+                    .as_ref()
+                    .and_then(|place| self.pane_metadata(&place.pane))
+                    .and_then(|row| row.cwd.as_deref())
+            })
             .map(tabstrip::tilde_path)
             .unwrap_or_default()
     }
@@ -486,6 +569,15 @@ impl PanelsState {
         }
         if let Some(pane) = pane {
             append_agent_location(&mut details, pane, agent.kind.as_deref());
+        }
+        if let Some(home) = agent.home.as_deref() {
+            details.push(match agent.home_branch.as_deref() {
+                Some(branch) => format!("Home · {}, branch {branch}", tabstrip::tilde_path(home)),
+                None => format!("Home · {}", tabstrip::tilde_path(home)),
+            });
+        }
+        if let Some(away) = self.agent_away(agent) {
+            details.push(away[..1].to_uppercase() + &away[1..]);
         }
         if !agent.subagents.is_empty() {
             details.push(format!("Subagents · {}", agent.subagents.len()));
@@ -695,6 +787,7 @@ impl PanelsState {
         let (state, _) = self.agent_state_words(agent);
         let detail = self.agent_detail(agent);
         let path = self.agent_path(agent);
+        let away = self.agent_away(agent).unwrap_or_default();
         let parent = agent
             .parent
             .as_deref()
@@ -708,6 +801,7 @@ impl PanelsState {
                 state.as_str(),
                 detail.as_str(),
                 path.as_str(),
+                away.as_str(),
             ]
             .into_iter()
             .filter(|part| !part.is_empty())
@@ -989,7 +1083,7 @@ fn draw_row(
     appearance: &super::super::appearance::Appearance,
 ) {
     use crate::app::tokens;
-    let [x, y, w, h] = rect;
+    let [x, y, w, _] = rect;
     let hovered = contains(rect, pointer);
     let Some(agent) = state.activity.agents.get(item.0) else {
         return;
@@ -1050,7 +1144,7 @@ fn draw_row(
     let tile_x = x + 8.0 + indent;
     super::draw::tile(
         scene,
-        [tile_x, y + (h - tile_size) * 0.5],
+        [tile_x, y + (AGENT_ROW - tile_size) * 0.5],
         tile_size,
         Some(&process),
         None,
@@ -1067,7 +1161,7 @@ fn draw_row(
     let status = PanelsState::agent_status(agent).filter(|_| appearance.show_status);
     let title_size = colors.metrics.text_size.clamp(12.0, 16.0);
     let subtitle_size = (title_size - 1.5).min(14.0);
-    let full_w = kit::trailing_tab_mark(scene, [text_x, y, full_w, h], status, colors);
+    let full_w = kit::trailing_tab_mark(scene, [text_x, y, full_w, AGENT_ROW], status, colors);
     kit::state_row(
         scene,
         [text_x, y + 4.0, full_w, 19.0],
@@ -1093,7 +1187,22 @@ fn draw_row(
         size: subtitle_size,
         ..UiText::default()
     });
-    super::owned_tasks::draw_segments(scene, agent, [text_x, y + h - 5.0, full_w, 2.0], colors);
+    if let Some(away) = state.agent_away_line(agent) {
+        scene.text(UiText {
+            rect: [text_x, y + 41.0, full_w, 15.0],
+            text: away,
+            color: muted,
+            size: subtitle_size,
+            ellipsize_middle: true,
+            ..UiText::default()
+        });
+    }
+    super::owned_tasks::draw_segments(
+        scene,
+        agent,
+        [text_x, y + AGENT_ROW - 5.0, full_w, 2.0],
+        colors,
+    );
 }
 
 /// The tile token of an agent kind: the kind's own name when `manifest` has an entry for it, else

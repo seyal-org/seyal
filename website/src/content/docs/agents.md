@@ -21,6 +21,10 @@ For a task queued at launch, run `seyal --ctl agent.get '{"agent":"review"}'` wi
 
 When one agent is ready for a second opinion, [hand off a review](/agents/coordination/) with the relevant notes and track its reply. For changes in parallel, put each writer in its own [Git worktree](/terminal/git-review/).
 
+**Not in release 1.0.0.** With **Save run history** enabled, you can reopen a run’s recorded home folder and branch from **Activity** after restarting the service. [Show Changes](/terminal/git-review/#review-changes-beside-the-terminal) lists changes in the home checkout first, then the other recorded repositories.
+
+**Not in release 1.0.0.** Today only Claude Code reports the files it edits. For every other agent a changed file shows as **You, or not known** in Review. With several agents in one checkout, Seyal never picks who gets a review comment: you choose.
+
 ## Supported agents
 
 | How you use Seyal | Agents |

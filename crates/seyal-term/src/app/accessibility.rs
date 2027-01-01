@@ -21,6 +21,9 @@ pub(super) struct AccessiblePane {
     pub(super) process_description: Option<String>,
     /// The previous and next arrows of the agent pager in the header, when it shows one.
     pub(super) pager: Option<[Rect; 2]>,
+    /// Whether the header's place opens the cluster and namespace menu (`place_menu.rs`): it is
+    /// then a button of its own for a screen reader, with a Click that opens that menu.
+    pub(super) place_menu: bool,
 }
 /// The side panels and the tab strip, as a screen reader sees them.
 #[derive(Clone, Copy)]
@@ -1075,6 +1078,8 @@ pub(super) const PANE_CONTROL_ID_OFFSET: u64 = 1 << 31;
 /// The pager arrows sit after the pane controls in the same id range.
 pub(super) const PAGER_PREVIOUS: u64 = 64;
 pub(super) const PAGER_NEXT: u64 = 65;
+/// The node of a pane's place button, above every header control's id.
+pub(super) const PANE_PLACE_ID_OFFSET: u64 = PANE_CONTROL_ID_OFFSET + 1024;
 
 impl AccessibilityIds {
     pub(super) fn navigation_panel(
@@ -1330,6 +1335,18 @@ impl AccessibilityIds {
         self.panes
             .iter()
             .find_map(|(pane, &id)| (id == base).then_some((pane.as_str(), forward)))
+    }
+
+    /// The pane whose place button `target` is.
+    pub(super) fn pane_place(&self, target: NodeId) -> Option<&str> {
+        let base = (target.0 >> 32) << 32;
+        (target.0 == base + PANE_PLACE_ID_OFFSET)
+            .then(|| {
+                self.panes
+                    .iter()
+                    .find_map(|(pane, &id)| (id == base).then_some(pane.as_str()))
+            })
+            .flatten()
     }
 
     pub(super) fn pane_control(&self, target: NodeId) -> Option<(&str, PaneControl)> {

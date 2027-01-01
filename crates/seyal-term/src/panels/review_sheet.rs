@@ -34,6 +34,7 @@ pub(in crate::app) struct SendSheet {
     pub here: Vec<bool>,
     /// Never chosen for the person unless it is unmistakable.
     pub picked: Option<usize>,
+    pub automatic_context: Option<String>,
     /// The agents are listed; the row the keys are on.
     pub listing: Option<usize>,
     pub message: TextEdit,
@@ -74,6 +75,7 @@ impl SendSheet {
             choices,
             here,
             picked,
+            automatic_context: None,
             listing: None,
             message: TextEdit::new("", true, super::review::MAX_COMMENT_BYTES),
             focus: if picked.is_some() {

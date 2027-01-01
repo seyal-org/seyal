@@ -76,7 +76,15 @@ impl App {
             // service-only build always has the service send them.
             #[cfg(feature = "embedded")]
             Some("system") if !self.rt.is_remote() => {
-                notify::show_alert(alert);
+                let agent = self.call("agent.get", json!({"agent": alert["agent"]}));
+                let workspace = agent["workspace"]
+                    .as_str()
+                    .and_then(|id| self.panels.workspace_names.get(id))
+                    .cloned()
+                    .unwrap_or_default();
+                let words = self.call("settings.get", json!({"key": "notify.show_words"}))["value"]
+                    != false;
+                notify::show_alert(alert, &workspace, words);
             }
             _ => {}
         }

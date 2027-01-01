@@ -545,10 +545,31 @@ impl App {
         let ticket = self.panels.review.next_ticket();
         self.panels.review.agents_ticket = ticket;
         let repo = self.panels.review.repo.clone();
-        self.review_call("agent.list", json!({}), move |value| Reply::Agents {
-            ticket,
-            repo,
-            value,
+        // The diff may still be opening. Check the service capability before falling back
+        // to the prior recipient behavior without a successful Changes response.
+        let describe = self
+            .panels
+            .changes
+            .attribution_context
+            .is_none()
+            .then(|| self.rt.clone());
+        self.review_call("agent.list", json!({}), move |value| {
+            let value = if let Some(rt) = describe.filter(|_| value.is_array()) {
+                let support = rt
+                    .call_background("actions.describe", json!({"action":"review.send"}))
+                    .ok()
+                    .and_then(|action| {
+                        Some(action["params"].as_str()?.contains("automatic?:string"))
+                    });
+                json!({"agents":value, "attribution_support":support})
+            } else {
+                value
+            };
+            Reply::Agents {
+                ticket,
+                repo,
+                value,
+            }
         });
     }
 

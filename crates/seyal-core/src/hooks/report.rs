@@ -103,7 +103,11 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
         }
     }
     // Only a declared event may carry structured path and tool receipts.
-    if profile.events.iter().any(|declared| declared.event == event) {
+    if profile
+        .events
+        .iter()
+        .any(|declared| declared.event == event)
+    {
         names.extend(RECEIPT_FIELDS.iter().copied().map(str::to_owned));
     }
     let mut seen = std::collections::HashSet::new();
@@ -112,8 +116,12 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
 }
 
 fn exact_fields<'a>(profile: &'a HookProfile, event: &str) -> Vec<&'a str> {
-    let mut keys: Vec<_> = profile.transcript_field.iter().chain(&profile.session_field)
-        .map(String::as_str).collect();
+    let mut keys: Vec<_> = profile
+        .transcript_field
+        .iter()
+        .chain(&profile.session_field)
+        .map(String::as_str)
+        .collect();
     if let Some(c) = &profile.correlation
         && (event == c.submit_event || event == c.stop_event)
     {
@@ -127,9 +135,18 @@ fn exact_fields<'a>(profile: &'a HookProfile, event: &str) -> Vec<&'a str> {
 }
 
 fn background_fields(profile: &HookProfile, event: &str) -> Vec<String> {
-    profile.rules.iter().filter(|rule| rule.event == event).filter_map(|rule| {
-        if let super::HookOut::Idle { background, .. } = &rule.out { background.clone() } else { None }
-    }).collect()
+    profile
+        .rules
+        .iter()
+        .filter(|rule| rule.event == event)
+        .filter_map(|rule| {
+            if let super::HookOut::Idle { background, .. } = &rule.out {
+                background.clone()
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 fn event_fields(
@@ -185,6 +202,9 @@ pub(crate) fn needs_answer_with_anchor(
             .filter(|c| c.submit_event == event)
             .and_then(|c| c.prompt_envelope.as_deref()),
     });
+    if let Some(edit) = profile.edit.as_ref().filter(|edit| edit.event == event) {
+        answer["edit"] = json!(edit);
+    }
     if answer["digest"].is_null()
         && let Some(field) = profile.legacy_omit_field.as_deref()
         && !fields.iter().any(|needed| {
@@ -230,6 +250,9 @@ pub struct Needs {
     /// Optional strict wrapper parser for the digest field.
     #[serde(default)]
     pub digest_envelope: Option<String>,
+    /// A successful edit event can send only its declared path.
+    #[serde(default)]
+    pub edit: Option<crate::agents::manifest::EditReport>,
     /// The session, turn and path fields allowed on a prompt submission.
     #[serde(default)]
     pub submit_metadata: Option<Vec<String>>,
@@ -423,9 +446,11 @@ pub fn hook_report(
     } else {
         let mut fields = event_fields(payload, &needs.fields, |name| {
             needs.background.as_ref().map_or_else(
-                || !RECEIPT_FIELDS.contains(&name)
-                    && !needs.exact.iter().any(|field| field == name)
-                    && !needs.matched.iter().flatten().any(|field| field == name),
+                || {
+                    !RECEIPT_FIELDS.contains(&name)
+                        && !needs.exact.iter().any(|field| field == name)
+                        && !needs.matched.iter().flatten().any(|field| field == name)
+                },
                 |names| names.iter().any(|field| field == name),
             )
         });
@@ -441,10 +466,25 @@ pub fn hook_report(
         fields
     };
     let revision = needs.revision.as_deref().filter(|r| r.len() <= 64);
-    if !fit(&mut kept, &needs, |fields| fits(&request(pane, kind, event, fields, revision))) {
+    if !fit(&mut kept, &needs, |fields| {
+        fits(&request(pane, kind, event, fields, revision))
+    }) {
         return Err(NotReported::Oversize);
     }
     Ok(request(pane, kind, event, &kept, revision))
+}
+
+/// The one path a declared edit event may report: never file content or typed text.
+fn edit_path<'a>(payload: &'a Value, needs: &Needs, event: &str) -> Option<&'a str> {
+    let edit = needs.edit.as_ref().filter(|edit| edit.event == event)?;
+    if let Some(when) = &edit.when
+        && !super::lookup(payload, &when.field).is_some_and(|value| when.values.contains(value))
+    {
+        return None;
+    }
+    super::lookup(payload, &edit.path_field)
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty() && p.len() <= 2048 && !p.chars().any(char::is_control))
 }
 
 /// Why `send_hook_report` did not deliver a report.
@@ -492,8 +532,21 @@ pub fn send_hook_report(
                 submit::verify_legacy_matches(profile, event, payload, &mut needs);
             }
         }
-        let report = hook_report(pane, kind, event, payload, || Some(needs))
+        // The allow-list decides what leaves the helper for every event. An edit event adds
+        // only its one declared path, and only when the service's answer declares it (a 1.0.0
+        // service does not, so no path is sent then).
+        let edit_path = edit_path(payload, &needs, event);
+        let mut report = hook_report(pane, kind, event, payload, || Some(needs))
             .map_err(SendFailure::NotReported)?;
+        if let Some(path) = edit_path {
+            report["hook"]["edit_path"] = json!(path);
+            // The state this event reports matters more than the path: never lose both.
+            if !fits(&report)
+                && let Some(hook) = report["hook"].as_object_mut()
+            {
+                hook.remove("edit_path");
+            }
+        }
         match call(report) {
             Err(ClientError::Service(e))
                 if e.code == PROFILE_CHANGED && attempt < PROFILE_ATTEMPTS && more_time() => {}

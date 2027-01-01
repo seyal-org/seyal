@@ -30,7 +30,7 @@ const PRESETS: [(&str, &str, &str); 8] = [
     ("side_by_side", "Side by side", "Two panes side by side"),
     (
         "main_and_stack",
-        "Main and stack",
+        "One big pane, others stacked",
         "One large pane, others beside it",
     ),
     ("two_by_two", "Two by two", "Four equal panes"),

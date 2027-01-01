@@ -972,6 +972,7 @@ impl App {
             let activated = match action {
                 RunControl::Segment(index) => self.click_run_segment(index),
                 RunControl::Needs => self.open_run_attention(),
+                RunControl::Action(_) | RunControl::Button(_) => self.activate_run_control(action),
                 RunControl::View(_) | RunControl::Details if run.view == panels::RunView::Now => {
                     let summary = panels::run_now::now_summary(run, 0);
                     summary
@@ -1057,7 +1058,13 @@ impl App {
             return;
         }
         // An agent without a pane is shown beside its lead first (Core decides, see agent.show).
-        if let Some(name) = self.panels.activity.agents.get(item.0).map(|a| a.name.clone()) {
+        if let Some(name) = self
+            .panels
+            .activity
+            .agents
+            .get(item.0)
+            .map(|a| a.name.clone())
+        {
             self.show_agent_beside_lead(&name);
         }
         if let Some(place) = self.panels.item_place(item).cloned() {

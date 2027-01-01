@@ -16,7 +16,7 @@ pub(crate) use await_registry::{Awaiter, OrchState};
 
 #[path = "task_state.rs"]
 mod task_state;
-pub(crate) use self::task_state::{add_task_state_fields, bounded, is_terminal};
+pub(crate) use self::task_state::{add_task_state_fields, bounded, is_failed_status, is_terminal};
 #[path = "task/completion.rs"]
 mod completion;
 #[path = "task/status_mutation.rs"]

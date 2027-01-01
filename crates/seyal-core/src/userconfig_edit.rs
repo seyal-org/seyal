@@ -117,6 +117,8 @@ pub(crate) struct Edit {
     pub(crate) parsed: config::Parsed,
     pub(crate) before: Option<Stamp>,
     pub(crate) after: Option<Stamp>,
+    /// Whether the file's text differs from what was read (nothing is written otherwise).
+    pub(crate) changed: bool,
 }
 
 /// The edit lock. It removes its file on release so none is left beside the config; a writer that
@@ -176,6 +178,24 @@ pub(crate) fn write(
     section: &str,
     updates: &[(&str, Option<Item>)],
 ) -> Result<Edit, ErrorBody> {
+    let sets = updates.iter().any(|(_, update)| update.is_some());
+    write_doc(path, sets, |document, _| {
+        for (key, update) in updates {
+            update_entry(document, section, key, update.clone())?;
+        }
+        Ok(())
+    })
+}
+
+/// One edit of the file as it is on disk right now, under the file's lock: `edit` is given the
+/// parsed document and what the file's own text says, and changes the document in place. The file
+/// is written once, and only when the text changed; `adds` says whether `edit` may add content, so
+/// an empty file gets its `version` line first.
+pub(crate) fn write_doc(
+    path: &Path,
+    adds: bool,
+    edit: impl FnOnce(&mut DocumentMut, &config::Parsed) -> Result<(), ErrorBody>,
+) -> Result<Edit, ErrorBody> {
     let io_error = |e: io::Error| err("io", format!("{}: {e}", path.display()));
     let target = resolve(path).map_err(io_error)?;
     // The separate lock stays on the same inode when the TOML file is replaced. Distinct state
@@ -200,17 +220,17 @@ pub(crate) fn write(
             "the TOML file contains a syntax or version error",
         ));
     }
-    if source.is_empty() && updates.iter().any(|(_, update)| update.is_some()) {
+    if source.is_empty() && adds {
         document["version"] = value(config::VERSION);
     }
-    for (key, update) in updates {
-        update_entry(&mut document, section, key, update.clone())?;
-    }
+    edit(&mut document, &previous)?;
+    let changed = document.to_string() != source;
     let parsed = commit(path, &target, &source, mode, document)?;
     Ok(Edit {
         parsed,
         before,
         after: stamp(path),
+        changed,
     })
 }
 
@@ -220,6 +240,12 @@ fn update_entry(
     key: &str,
     update: Option<Item>,
 ) -> Result<(), ErrorBody> {
+    if let Some(label) = section
+        .strip_prefix(crate::userconfig::ENVIRONMENTS)
+        .and_then(|rest| rest.strip_prefix('.'))
+    {
+        return update_label(document, label, key, update);
+    }
     if section != WORKSPACE_COLORS {
         // A literal dotted key at the top level is already understood by the config reader.
         let dotted = format!("{section}.{key}");
@@ -247,6 +273,41 @@ fn update_entry(
             .ok_or_else(|| err("invalid_params", format!("{section} must be a TOML table")))?;
         replace(table, key, update);
     }
+    Ok(())
+}
+
+/// `[environments.<label>] key`: the label's own table inside the `environments` table, each
+/// made when a value is written and neither when one is removed from a table that is not there.
+pub(crate) fn update_label(
+    document: &mut DocumentMut,
+    label: &str,
+    key: &str,
+    update: Option<Item>,
+) -> Result<(), ErrorBody> {
+    let top = crate::userconfig::ENVIRONMENTS;
+    let not_table = |what: &str| err("invalid_params", format!("{what} must be a TOML table"));
+    if !document.contains_key(top) {
+        if update.is_none() {
+            return Ok(());
+        }
+        let mut table = toml_edit::Table::new();
+        table.set_implicit(true);
+        document[top] = Item::Table(table);
+    }
+    let all = document[top]
+        .as_table_like_mut()
+        .ok_or_else(|| not_table(top))?;
+    if !all.contains_key(label) {
+        if update.is_none() {
+            return Ok(());
+        }
+        all.insert(label, Item::Table(toml_edit::Table::new()));
+    }
+    let table = all
+        .get_mut(label)
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| not_table(&format!("{top}.{label}")))?;
+    replace(table, key, update);
     Ok(())
 }
 

@@ -832,6 +832,19 @@ impl App {
                 {
                     values["config"] = json!(true);
                 }
+                // A request written for one run is sent only while that run is still the agent's.
+                if name == "agent.prompt"
+                    && let Some(expected) = values
+                        .as_object_mut()
+                        .and_then(|map| map.remove("expected_run"))
+                    && let (Some(agent), Some(expected)) =
+                        (values["agent"].as_str(), expected.as_str())
+                    && let Err(reason) = self.agent_runs_this(agent, expected)
+                {
+                    self.failed("Not sent", reason);
+                    self.set_overlay(Overlay::None);
+                    return;
+                }
                 let values = agent_ui::shape_params(&name, values);
                 self.launch_action(name, values);
             }

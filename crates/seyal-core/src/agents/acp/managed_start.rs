@@ -121,6 +121,7 @@ mod tests {
             takeover: None,
             meta: HashMap::new(),
             permissions: vec![],
+            edit: None,
         };
         let driver = Arc::new(Driver::spawn(&profile, "/", &HashMap::new(), &[]).unwrap());
         let deadline = std::time::Instant::now() + Duration::from_secs(2);

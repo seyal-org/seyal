@@ -134,6 +134,16 @@ pub(crate) fn recorded_baseline(path: &Path) -> Option<String> {
     .or_else(|| rec["baseline"].as_str().map(String::from))
 }
 
+/// `recorded_baseline` for a checkout root, read from files only: no program is started, so a
+/// report that arrives from an agent never runs Git. `None` when a value cannot be read that way.
+pub(crate) fn recorded_baseline_files(root: &Path) -> Option<String> {
+    let common = super::meta_files::common_git_dir(&super::checkout_git_dir(root)?)?;
+    let rec = provenance_by_path(&common).remove(&resolved_or_literal(root))?;
+    let name = rec["name"].as_str()?;
+    super::meta_files::resolve_ref(&common, &super::private_ref(format_args!("base/{name}")))
+        .or_else(|| rec["baseline"].as_str().map(String::from))
+}
+
 fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
     if !repo.is_dir() {
         return Err(format!(

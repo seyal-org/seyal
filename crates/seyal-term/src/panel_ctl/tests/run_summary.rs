@@ -212,6 +212,7 @@ fn accessible_run_controls_activate_and_reject_disabled_and_stale_targets() {
         tab: "Terminal".into(),
         process_description: None,
         pager: None,
+        place_menu: false,
     });
     let tree = |app: &mut App| {
         let mut ids = std::mem::take(&mut app.accessibility_ids);

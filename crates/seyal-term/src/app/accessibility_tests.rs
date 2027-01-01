@@ -12,6 +12,7 @@ fn accessible_test_pane(screen: Screen) -> AccessiblePane {
         tab: "Terminal".into(),
         process_description: None,
         pager: None,
+        place_menu: false,
     }
 }
 
@@ -1266,4 +1267,45 @@ fn the_agent_pager_arrows_are_labelled_buttons_that_map_back_to_their_pane() {
             }
         );
     }
+}
+
+#[test]
+fn a_panes_place_is_a_button_a_screen_reader_can_press_to_open_its_menu() {
+    let mut ids = AccessibilityIds::default();
+    let mut pane = accessible_test_pane(Screen::default());
+    let build = |ids: &mut AccessibilityIds, pane: AccessiblePane| {
+        accessibility_tree(
+            ids,
+            &[pane],
+            "pane-1",
+            2.0,
+            AccessibleOverlay::None,
+            "",
+            AccessibleLists {
+                panels: &[],
+                tabs: &[],
+            },
+        )
+    };
+    let none = build(&mut ids, accessible_test_pane(Screen::default()));
+    assert!(
+        none.nodes
+            .iter()
+            .all(|(id, _)| ids.pane_place(*id).is_none()),
+        "a pane without a place menu has no such button"
+    );
+    pane.place_menu = true;
+    let tree = build(&mut ids, pane);
+    let (id, button) = tree
+        .nodes
+        .iter()
+        .find(|(id, _)| ids.pane_place(*id).is_some())
+        .expect("the place button");
+    assert_eq!(ids.pane_place(*id), Some("pane-1"));
+    assert_eq!(button.role(), Role::Button);
+    assert_eq!(button.label(), Some("Change cluster or namespace"));
+    assert!(button.supports_action(Action::Click));
+    // It is not taken for one of the header's controls, and is a child of its pane.
+    assert_eq!(ids.pane_control(*id), None);
+    assert!(tree.nodes[1].1.children().contains(id));
 }

@@ -3,10 +3,14 @@ use super::*;
 fn pane_environment(row: &Value) -> Option<crate::app::environment_tag::EnvTag> {
     let own = crate::app::environment_tag::parse(&row["environment"]);
     let typed = crate::app::environment_tag::parse(&row["identity"]["typed"]["environment"]);
-    match (own, typed) {
+    let shown = match (own, typed) {
         (Some(own), Some(typed)) if typed.protected && !own.protected => Some(typed),
         (own, typed) => own.or(typed),
-    }
+    };
+    // A Kubernetes pane whose place is not known counts as protected until it is.
+    shown.or_else(|| {
+        (row["protected_until_known"] == true).then(crate::app::environment_tag::unknown_place)
+    })
 }
 
 pub(in crate::app) fn pane_rows(state: &Value) -> Vec<PaneRow> {
@@ -143,7 +147,7 @@ pub(in crate::app) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                         label: opt(&row["saved_host"]["label"], 64)?,
                     })
                 }),
-                kube: crate::app::connections_kube::row_place(&row["kube"]),
+                kube: crate::app::connections_kube::row_kube(row),
                 typed_ssh: TypedSsh::parse(&row["identity"]["typed"]),
                 exited: row["exited"] == true,
                 ended: Ended::parse(&row["ended"]),
