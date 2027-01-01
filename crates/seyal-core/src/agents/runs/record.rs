@@ -19,6 +19,8 @@ pub(super) const MAX_FILE_BYTES: usize = 512 << 10;
 #[derive(Default)]
 pub(crate) struct Book {
     pub(super) rows: BTreeMap<String, Record>,
+    /// Task IDs and their exact run and submission, carried from task recovery until archive open.
+    pub(super) interrupted_tasks: BTreeMap<String, (String, Option<u64>)>,
     /// Run ids whose bounded projection changed since the last owner event cycle.
     pub(super) pending_updates: std::collections::BTreeSet<String>,
     /// Core-issued, scoped to the launch guard. Never copied from extra_env or a report.
@@ -343,6 +345,11 @@ impl Record {
         v["git_final"] = json!(self.git_final);
         v["subagents"] = json!(self.subagents);
         v["tasks"] = json!(self.tasks);
+        if let Some(rows) = v["tasks"].as_object_mut() {
+            for receipt in rows.values_mut() {
+                super::task_projection::project_task_receipt(receipt);
+            }
+        }
         v["usage"] = json!(self.usage);
         v["plan"] = json!(self.plan);
         v

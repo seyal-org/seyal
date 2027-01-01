@@ -403,6 +403,13 @@ impl TeamState {
         if let Some(v) = self.mail_summary.remove(from) {
             self.mail_summary.insert(to.to_string(), v);
         }
+        for (_, waiter, _) in &mut self.orch.awaiting {
+            if let Some(waiter) = waiter
+                && waiter.name == from
+            {
+                waiter.name = to.into();
+            }
+        }
         for t in self.tasks.values_mut() {
             if t.parent == from {
                 t.parent = to.into();

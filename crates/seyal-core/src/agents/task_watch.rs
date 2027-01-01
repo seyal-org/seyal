@@ -4,7 +4,7 @@
 //! A handover's mail can arrive while the worker is still busy. The mailbox exposes the
 //! claim immediately, and the driver settles its turn before callers can rely on it.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use serde_json::{Value, json};
 
@@ -12,10 +12,31 @@ use super::{
     now_ms,
     task::{Attention, Inferred, TaskExt, bounded, is_terminal},
 };
-use crate::runtime::Runtime;
 use crate::sync::LockExt;
+use crate::{agents_api::StateEvidence, proto::ErrorBody, runtime::Runtime};
+
+#[path = "task_watch/failure.rs"]
+mod failure;
+pub(super) use failure::FailedTurn;
+#[cfg(test)]
+#[path = "task_watch/failure_tests.rs"]
+mod failure_tests;
 
 impl Runtime {
+    pub(super) fn sample_task_turn(
+        self: &Arc<Self>,
+        child: &str,
+        session: &str,
+    ) -> Result<(Value, Option<StateEvidence>), ErrorBody> {
+        if self.is_acp(child) {
+            self.x_state_in_session(child, Some(session))
+                .map(|(view, _)| (view, None))
+        } else {
+            self.x_state_with_evidence(child, Some(session))
+                .map(|(view, _, evidence)| (view, Some(evidence)))
+        }
+    }
+
     /// An explicit result proves the worker participated. Only the current driver's
     /// correlated settlement can turn it into a completed task or release verification.
     pub(super) fn resolve_task_turn(
@@ -25,6 +46,7 @@ impl Runtime {
         view: &Value,
         has_result: bool,
         status: &str,
+        evidence: Option<StateEvidence>,
     ) -> bool {
         let Some(generation) = ext.submission else {
             return false;
@@ -40,20 +62,18 @@ impl Runtime {
             return true;
         }
         if view["driver"] != "acp" {
+            if let Some(evidence) = evidence
+                && self.resolve_pty_failure_at(id, ext, view, evidence, Instant::now())
+            {
+                return true;
+            }
             if !has_result {
                 return false;
             }
             if view["submission_settled"] == true
-                && matches!(
-                    view["lifecycle_state"].as_str(),
-                    Some("done" | "idle" | "failed")
-                )
+                && matches!(view["lifecycle_state"].as_str(), Some("done" | "idle"))
             {
-                if view["lifecycle_state"] == "failed" {
-                    self.set_status(id, "failed", Some("the worker reported a failed turn"));
-                } else {
-                    self.complete(id, "done", "result");
-                }
+                self.complete(id, "done", "result");
                 return true;
             }
             return false;
@@ -131,8 +151,8 @@ impl Runtime {
         if !matches!(status.as_str(), "running" | "blocked" | "result_ready") {
             return false;
         }
-        let view = match self.x_state_in_session(&child, Some(&session)) {
-            Ok((view, _)) => view,
+        let (view, evidence) = match self.sample_task_turn(&child, &session) {
+            Ok(sample) => sample,
             Err(e) if super::transient_state_error(&e) => return false,
             Err(_) => {
                 self.set_status(id, "orphaned", Some("the recipient is gone"));
@@ -152,7 +172,7 @@ impl Runtime {
                 "submission_settled": true,
                 "lifecycle_state": "idle"
             });
-            if self.resolve_task_turn(id, &ext, &receipt, true, &status) {
+            if self.resolve_task_turn(id, &ext, &receipt, true, &status, None) {
                 return self.x_team(|i| {
                     let Some(task) = i.tasks.get_mut(id) else {
                         return true;
@@ -171,7 +191,7 @@ impl Runtime {
             // the later live view to resolve it while that verification is pending.
             return false;
         }
-        if self.resolve_task_turn(id, &ext, &view, reported, &status) {
+        if self.resolve_task_turn(id, &ext, &view, reported, &status, evidence) {
             if self.x_team(|i| {
                 let Some(t) = i.tasks.get_mut(id) else {
                     return true;

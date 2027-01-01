@@ -700,7 +700,20 @@ fn revoking_pane_authority_during_acp_initialize_stops_the_unpublished_child() {
 fn an_active_permission_cannot_be_answered_by_typing_or_replayed_after_a_decision() {
     let (rt, dir) = fixture();
     let started = start(&rt, &dir);
+    let after = rt.last_seq();
     submit(&rt, "permission-fixture");
+    deadline("projected approval event before any agent read", || {
+        call(&rt, "events.poll", json!({"after":after}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| {
+                event["kind"] == "agent.state"
+                    && event["data"]["run_id"] == started["run_id"]
+                    && event["data"]["state"] == "blocked"
+                    && event["data"]["state_word"] == "Needs you"
+            })
+    });
     let view = wait(&rt, "blocked");
     assert_eq!(view["wait"]["kind"], "approval");
     assert!(

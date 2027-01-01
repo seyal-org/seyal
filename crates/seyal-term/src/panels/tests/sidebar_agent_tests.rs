@@ -1,7 +1,7 @@
 //! The agents section of the sidebar: agent rows, lineage, icons and state words.
 use super::sidebar_tests::{drawn_sidebar, plain_tab, words_of};
 use super::*;
-use crate::app::panels::agents::chip_word;
+use crate::app::panels::agents::dot_word;
 
 /// Four agents of several kinds in two tabs: one top-level, one started from a pane (it has a
 /// `parent`), one observed with a generated name, one exited. Pane titles differ from the tabs'.
@@ -508,13 +508,13 @@ fn agent_rows_have_an_accessible_state_without_a_trailing_icon() {
     let rect = [0.0, 0.0, 210.0, 700.0];
     let cases = [
         (Dot::Approval, "Approval"),
-        (Dot::Blocked, "Needs input"),
+        (Dot::Blocked, "Needs you"),
         (Dot::Working, "Working"),
         (Dot::Background, "Waiting on background"),
         (Dot::Failed, "Failed"),
         (Dot::Unseen, "Done"),
         (Dot::Idle, "Idle"),
-        (Dot::Unknown, "Unknown"),
+        (Dot::Unknown, ""),
     ];
     for (dot, word) in cases {
         for agent in &mut state.activity.agents {
@@ -529,15 +529,20 @@ fn agent_rows_have_an_accessible_state_without_a_trailing_icon() {
             .find(|(_, item)| *item == super::agents::Item(state.activity.tree[3]))
             .expect("the deepest agent is listed");
         let accessible = state.item_description(item).unwrap();
-        assert!(accessible.contains(word), "{accessible:?}");
+        if word.is_empty() {
+            assert!(!accessible.contains("Unknown"), "{accessible:?}");
+        } else {
+            assert!(accessible.contains(word), "{accessible:?}");
+        }
         for pointer in [[-1.0, -1.0], [deepest[0] + 60.0, deepest[1] + 10.0]] {
             let scene = drawn_sidebar(&state, rect, pointer);
             let [x, y, w, h] = deepest;
             assert!(
-                !scene
-                    .texts()
-                    .iter()
-                    .any(|text| { (y..y + h).contains(&text.rect[1]) && text.text == word })
+                word.is_empty()
+                    || !scene
+                        .texts()
+                        .iter()
+                        .any(|text| { (y..y + h).contains(&text.rect[1]) && text.text == word })
             );
             let title = scene
                 .texts()
@@ -572,7 +577,12 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
             id: "t1".into(),
             ..plain_tab(1, None)
         };
-        let row = state.activity.agents.first().map(chip_word).unwrap();
+        let row = state
+            .activity
+            .agents
+            .first()
+            .map(|agent| dot_word(agent.dot))
+            .unwrap();
         let (_, tab_word) = state.tab_word(&tab).expect("an agent's tab has a word");
         assert_eq!(row.0, word, "the agent row for {agent_state}");
         assert_eq!(tab_word, row.0, "the tab for {agent_state}");
@@ -698,7 +708,7 @@ fn a_tab_is_spoken_with_its_full_background_wording_and_count() {
     assert_eq!(Status::Approval.tag(), "Needs you");
     assert_eq!(
         state.tab_spoken_word(&tab(Some(Status::AwaitingInput))),
-        Some("Needs input".to_owned())
+        Some("Needs you".to_owned())
     );
     assert_eq!(Status::AwaitingInput.tag(), "Needs you");
     // The short tag is for the visible pill only.
@@ -757,6 +767,8 @@ fn two_agents_in_one_focused_pane_mark_only_the_one_the_pane_names() {
         "an unnamed pane marks the pane's agents"
     );
     rows[0].agent = Some(AgentChip {
+        has_projection: false,
+        projection: None,
         name: "helper".into(),
         kind: None,
         state: "working".into(),

@@ -38,11 +38,11 @@ test.describe('home sections without JavaScript', () => {
     await expect(page.getByRole('radio', { name: 'Before' })).toBeHidden();
     await expect(page.getByRole('button', { name: /Play sample/ })).toBeHidden();
     // The board: a status only on agents, as text, in its final state.
-    await expect(row(page, 'refactor').locator('.sr-only')).toHaveText('Needs input');
-    await expect(row(page, 'docs').locator('.sr-only')).toHaveText('Succeeded');
+    await expect(row(page, 'refactor').locator('.sr-only')).toHaveText('Needs you');
+    await expect(row(page, 'docs').locator('.sr-only')).toHaveText('Done');
     await expect(row(page, 'build')).toContainText('Running');
     await expect(row(page, 'refactor')).toContainText('status observed');
-    expect(await agentWord(page)).toBe('Needs input');
+    expect(await agentWord(page)).toBe('Needs you');
     await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs');
     await page.getByRole('link', { name: 'See the difference' }).click();
     await expect(page).toHaveURL(/#compare$/);
@@ -149,9 +149,9 @@ test.describe('needs-you board', () => {
     await expect(page.getByRole('button', { name: 'Play sample' })).toBeVisible();
     await bring(page, 'needs-you');
     await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs', { timeout: 10_000 });
-    await expect.poll(() => agentWord(page), { timeout: 15_000 }).toBe('Needs input');
-    await expect(page.getByRole('status')).toContainText('refactor: Needs input, observed', { timeout: 15_000 });
-    await expect(page.getByRole('status')).toContainText('docs: Succeeded, claimed');
+    await expect.poll(() => agentWord(page), { timeout: 15_000 }).toBe('Needs you');
+    await expect(page.getByRole('status')).toContainText('refactor: Needs you, observed', { timeout: 15_000 });
+    await expect(page.getByRole('status')).toContainText('docs: Done, claimed');
     await expect(row(page, 'docs')).toHaveAttribute('data-state', 'done');
     const replay = page.getByRole('button', { name: 'Replay sample' });
     await expect(replay).toHaveAttribute('aria-disabled', 'false');
@@ -161,7 +161,7 @@ test.describe('needs-you board', () => {
     await bring(page, 'needs-you');
     await page.waitForTimeout(800);
     await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs');
-    expect(await agentWord(page)).toBe('Needs input');
+    expect(await agentWord(page)).toBe('Needs you');
 
     // The button keeps focus while a play runs, and a second press is ignored.
     await replay.focus();
@@ -169,11 +169,11 @@ test.describe('needs-you board', () => {
     await expect(replay).toHaveAttribute('aria-disabled', 'true');
     await expect(replay).toBeFocused();
     await replay.click();
-    await expect.poll(() => agentWord(page), { timeout: 15_000 }).toBe('Needs input');
+    await expect.poll(() => agentWord(page), { timeout: 15_000 }).toBe('Needs you');
     await expect(replay).toHaveAttribute('aria-disabled', 'false', { timeout: 15_000 });
     await expect(replay).toBeFocused();
     await expect(row(page, 'refactor').locator('[aria-hidden="true"] [data-fl]').first()).toBeAttached();
-    await expect(row(page, 'refactor').locator('.sr-only')).toHaveText('Needs input');
+    await expect(row(page, 'refactor').locator('.sr-only')).toHaveText('Needs you');
   });
 
   test('narrow screen: no autoplay, the final state shows, and Play runs it', async ({ page }) => {
@@ -182,7 +182,7 @@ test.describe('needs-you board', () => {
     await bring(page, 'needs-you');
     await page.waitForTimeout(1500);
     await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs');
-    expect(await agentWord(page)).toBe('Needs input');
+    expect(await agentWord(page)).toBe('Needs you');
     await expect(page.getByRole('status')).toHaveText('');
     const play = page.getByRole('button', { name: 'Play sample' });
     const hb = (await play.boundingBox())!;
@@ -191,8 +191,8 @@ test.describe('needs-you board', () => {
     await expect(row(page, 'refactor'))
       .toHaveAttribute('data-state', 'working', { timeout: 2000 })
       .catch(() => undefined);
-    await expect(page.getByRole('status')).toContainText('docs: Succeeded, claimed', { timeout: 20_000 });
-    expect(await agentWord(page)).toBe('Needs input');
+    await expect(page.getByRole('status')).toContainText('docs: Done, claimed', { timeout: 20_000 });
+    expect(await agentWord(page)).toBe('Needs you');
     await expect(page.getByRole('button', { name: 'Replay sample' })).toBeVisible();
   });
 
@@ -202,7 +202,7 @@ test.describe('needs-you board', () => {
     await gotoReady(page, '/');
     await bring(page, 'needs-you');
     await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs');
-    expect(await agentWord(page)).toBe('Needs input');
+    expect(await agentWord(page)).toBe('Needs you');
     await expect(page.getByRole('button', { name: /Play sample|Replay sample/ })).toBeHidden();
     await expect(page.locator('#needs-you [data-row]')).toHaveCount(5);
     await ctx.close();
@@ -281,7 +281,7 @@ test.describe('home sections: CSP, idle frames, axe', () => {
     await gotoReady(page, '/');
     await page.locator('[data-hero-state="idle"]').waitFor({ state: 'attached', timeout: 20_000 });
     await bring(page, 'needs-you');
-    await expect(page.getByRole('status')).toContainText('docs: Succeeded, claimed', { timeout: 20_000 });
+    await expect(page.getByRole('status')).toContainText('docs: Done, claimed', { timeout: 20_000 });
     await page.waitForTimeout(1500);
     await page.evaluate(() => ((window as unknown as { __raf: number }).__raf = 0));
     await page.waitForTimeout(3000);
@@ -299,7 +299,7 @@ test.describe('home sections: CSP, idle frames, axe', () => {
         await bring(page, 'needs-you');
         // Wide screens autoplay: wait for the last flap. Narrow ones show the final state at once.
         if (width > 820)
-          await expect(page.getByRole('status')).toContainText('docs: Succeeded, claimed', { timeout: 20_000 });
+          await expect(page.getByRole('status')).toContainText('docs: Done, claimed', { timeout: 20_000 });
         const results = await new AxeBuilder({ page })
           .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
           .analyze();

@@ -10,9 +10,15 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
+#[path = "task/await_registry.rs"]
+mod await_registry;
+pub(crate) use await_registry::{Awaiter, OrchState};
+
 #[path = "task_state.rs"]
 mod task_state;
-pub(crate) use self::task_state::{bounded, is_terminal};
+pub(crate) use self::task_state::{add_task_state_fields, bounded, is_terminal};
+#[path = "task/status_mutation.rs"]
+mod status_mutation;
 pub(crate) use super::task_model::{Attention, ExpectedSourceIdentity, Inferred, TaskExt};
 use super::{
     now_ms, req_str, sanitize,
@@ -34,16 +40,6 @@ pub(super) const TASK_WAIT_SECS: u64 = 600;
 /// How long a cancel request may stay unconfirmed before the task reads `cancelled` unconfirmed.
 const CANCEL_CONFIRM_MS: u64 = 15_000;
 pub(super) const MAX_TASK_FILE: u64 = 1 << 20;
-
-/// Who awaits what, for the deadlock refusal. Approval grants, routes and decisions (AGT-069)
-/// are core's (`Inner.approvals`), not here.
-#[derive(Default)]
-pub(crate) struct OrchState {
-    /// (await id, optional agent waiter, which tasks). Owner waits are recorded too so eviction
-    /// cannot remove a task while its rows are being assembled.
-    pub awaiting: Vec<(u64, Option<String>, Vec<String>)>,
-    pub next_await: u64,
-}
 
 impl Runtime {
     /// A structured driver that is successfully started by a pane-authorized task is still a
@@ -1000,6 +996,7 @@ impl Runtime {
             )
         })();
         let res = res.map(|mut v| {
+            task_state::add_state_fields(&mut v);
             if shape != Shape::Handover
                 && let Some(o) = v.as_object_mut()
             {
@@ -1263,9 +1260,9 @@ impl Runtime {
             return false;
         }
         // delivered: running, blocked, result_ready or cancel_requested
-        let sample = self.x_state_in_session(&child, Some(&child_session));
-        let view = match sample {
-            Ok((v, _)) => v,
+        let sample = self.sample_task_turn(&child, &child_session);
+        let (view, evidence) = match sample {
+            Ok(sample) => sample,
             Err(ref e) if super::transient_state_error(e) => return false,
             Err(_) => {
                 if status == "cancel_requested" {
@@ -1300,7 +1297,7 @@ impl Runtime {
             }
             return false;
         }
-        if self.resolve_task_turn(id, &ext, &view, result.is_some(), &status) {
+        if self.resolve_task_turn(id, &ext, &view, result.is_some(), &status, evidence) {
             return false;
         }
         // A settled `done` turn ends before the normal idle inference path below. Consume only
@@ -1361,31 +1358,6 @@ impl Runtime {
             }
         }
         false
-    }
-
-    pub(super) fn set_status(&self, id: &str, status: &str, why: Option<&str>) {
-        self.x_team(|i| {
-            if let Some(t) = i.tasks.get_mut(id)
-                && !is_terminal(&t.status)
-                && !t
-                    .ext
-                    .as_ref()
-                    .is_some_and(|ext| ext.close_pending.is_some())
-            {
-                t.status = status.into();
-                if let Some(e) = t.ext.as_mut() {
-                    if let Some(w) = why {
-                        e.close_note = Some(json!({"why": w}));
-                    }
-                    // A borrowed worker has no owned-pane closing steps. Its watcher can stop
-                    // on this transition, so persist both terminal status and eligibility.
-                    if t.kind != "task" && is_terminal(status) {
-                        e.finished = true;
-                    }
-                }
-            }
-        });
-        self.persist_task(id);
     }
 
     /// Settles a completed child through the verification module's deadline and cancellation gate.
@@ -1467,7 +1439,7 @@ impl Runtime {
         // very task (it is about to be told), and the delivery waits for idle and no typing.
         let awaited = self.x_team(|i| {
             i.orch.awaiting.iter().any(|(_, who, ts)| {
-                who.as_deref() == Some(parent.as_str()) && ts.iter().any(|t| t == id)
+                who.as_ref().is_some_and(|waiter| waiter.session.as_deref() == Some(parent_session.as_str())) && ts.iter().any(|t| t == id)
             })
         });
         if ext.wake

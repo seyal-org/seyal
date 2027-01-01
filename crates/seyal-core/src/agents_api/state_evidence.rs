@@ -384,6 +384,7 @@ impl Runtime {
             rule,
             evidence,
             submission_settled,
+            approval_guarded,
             ..
         } = self.sample_agent_state(name, expected)?;
         // Read the composer once for the draft and interrupted submission indicators.
@@ -430,6 +431,7 @@ impl Runtime {
             v["blocked_prompt"] = prompt;
         }
         v["submission_settled"] = json!(submission_settled);
+        v["approval_pending"] = json!(approval_guarded);
         if !exited
             && !submission_settled
             && !matches!(st, State::Failed | State::Blocked)
@@ -554,11 +556,13 @@ impl Runtime {
             .map(|wait| wait.to_json(0));
         agent.completion_emitted = true;
         self.project_run_state(agent, state, source, true, true);
-        Some(json!({
+        let mut event = json!({
             "agent": agent.name, "session": agent.session, "run_id": agent.run.id, "state": state, "wait": wait,
             "turn_finished": true,
             "submission": {"session": agent.session, "generation": agent.submission_generation},
-        }))
+        });
+        self.project_agent_state_event(&mut event, None);
+        Some(event)
     }
 }
 
@@ -577,9 +581,9 @@ impl Runtime {
         self.check_agent_session(name, &sid, expected)?;
         let current_dir = self.observe_agent_dir(name, &sid);
         if self.is_acp(name) {
-            return self
-                .structured_view_for_list(name, Some(&sid))
-                .map(|view| (view, current_dir));
+            let mut view = self.structured_view_for_list(name, Some(&sid))?;
+            self.add_agent_state_projection(&mut view);
+            return Ok((view, current_dir));
         }
         let result = self.retry_agent_sample(name, Some(&sid), |sid| {
             self.agent_json_with_evidence_projection(name, false, Some(sid), false)
@@ -591,6 +595,8 @@ impl Runtime {
             }
             result => result?,
         };
+        let mut view = view;
+        self.add_agent_state_projection(&mut view);
         Ok((view, current_dir))
     }
 
