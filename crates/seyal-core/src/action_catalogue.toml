@@ -155,6 +155,7 @@ group = "Panes"
 visibility = "advanced"
 labels = { tab = "Destination tab" }
 submit = "Move Pane"
+form = "ask"
 row = [{ kind = "pane", rank = 1, title = "Move Pane…", description = "Move the pane to a new tab, beside a pane or into another tab." }]
 
 ["pane.break_out"]
@@ -408,6 +409,7 @@ description = "Move this tab into another workspace."
 group = "Tabs"
 visibility = "advanced"
 submit = "Move Tab"
+form = "ask"
 row = [{ kind = "tab", rank = 2, title = "Move into Another Tab…", description = "Move the tab beside a pane, into another tab or to a workspace." }]
 
 ["tab.broadcast"]

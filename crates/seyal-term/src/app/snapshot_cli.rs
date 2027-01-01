@@ -503,6 +503,13 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.window_focused = focused;
             app.hints_tick(Instant::now() + Duration::from_secs(3600));
             app.sync();
+        } else if step["palette_over_view"].as_bool() == Some(true) {
+            // The palette opened from a dialog of the Connections view, which stays under it.
+            app.cx_keep_under();
+            app.set_overlay(Overlay::Palette);
+            app.query.clear();
+            app.reset_palette_items();
+            app.settle_palette();
         } else if let Some(wait) = step["wait_ms"].as_u64() {
             std::thread::sleep(Duration::from_millis(wait.min(30_000)));
             let batch = events.poll(&mut events_after);

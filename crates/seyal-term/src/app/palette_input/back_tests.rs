@@ -304,3 +304,46 @@ fn p20_a_cluster_pane_and_a_server_pane_lead_with_their_own_commands() {
             || headings(&server).iter().any(|h| h.starts_with("For "))
     );
 }
+
+fn tried(app: &mut App) {
+    for _ in 0..8 {
+        arrow(app, NamedKey::ArrowDown);
+        if !previewing(app).is_null() {
+            return;
+        }
+    }
+    panic!("no theme was tried");
+}
+
+#[test]
+fn p20s3_quitting_or_closing_reverts_a_tried_theme() {
+    let mut app = open_themes();
+    tried(&mut app);
+    app.request_quit(crate::app::quit::Verb::Close);
+    assert!(
+        previewing(&app).is_null(),
+        "a tried theme is not left in force"
+    );
+}
+
+#[test]
+fn p20s3_opening_the_palette_again_reverts_a_tried_theme() {
+    let mut app = open_themes();
+    tried(&mut app);
+    app.reset_palette_items();
+    assert!(previewing(&app).is_null());
+    assert!(app.pick.is_none());
+}
+
+#[test]
+fn p20s3_a_failed_apply_reverts_a_tried_theme() {
+    let mut app = open_themes();
+    tried(&mut app);
+    app.pick = None;
+    app.launch_action(
+        "theme.apply".into(),
+        json!({"name": "no-such-theme-at-all"}),
+    );
+    app.settle_palette();
+    assert!(previewing(&app).is_null(), "{:?}", previewing(&app));
+}

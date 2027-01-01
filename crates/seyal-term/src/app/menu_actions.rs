@@ -129,7 +129,10 @@ impl App {
             MenuAction::CloseWindow => self.window_close_requested(el),
             MenuAction::HideApp => el.hide_application(),
             MenuAction::HideOthers => el.hide_other_applications(),
-            MenuAction::Quit => el.exit(),
+            MenuAction::Quit => {
+                self.revert_open_preview();
+                el.exit();
+            }
             other => self.apply_menu_action(other),
         }
         self.force_dirty = true;

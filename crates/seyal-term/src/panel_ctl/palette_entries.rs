@@ -79,6 +79,7 @@ impl App {
     pub(in crate::app) fn reset_palette_items(&mut self) {
         self.scopes_reset();
         self.form = None;
+        self.revert_open_preview();
         self.pick = None;
         self.probing = false;
         self.pending_action = None;

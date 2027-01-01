@@ -398,6 +398,10 @@ impl App {
                 macos_menu::update_edit_labels(self.rt.restarts(), value);
                 return;
             }
+            if name == "theme.apply" {
+                // The colours that were tried stay in Core until something ends them.
+                self.call("theme.revert", json!({}));
+            }
             let message = error["message"].as_str().or_else(|| error.as_str());
             let (text, detail) = super::notices::failure(
                 name,

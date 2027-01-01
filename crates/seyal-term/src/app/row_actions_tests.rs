@@ -425,3 +425,114 @@ fn recovery_form_saves_the_choice_for_the_pane_it_targets() {
     assert_eq!(choice(&app, &pane)["mode"], "program");
     rt.shutdown(Duration::from_secs(5));
 }
+
+/// The tab menu of the second tab in the palette's list, with the item titled `title` chosen.
+fn choose_tab_item(app: &mut App, title: &str) -> String {
+    app.set_overlay(Overlay::Palette);
+    app.query.clear();
+    app.refilter_now();
+    let row = app
+        .filtered
+        .iter()
+        .rposition(|r| r["tab"].is_object())
+        .expect("a tab is listed");
+    let tab = app.filtered[row]["tab"]["id"].as_str().unwrap().to_owned();
+    app.selected = row;
+    press_actions_key(app);
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == title)
+        .unwrap_or_else(|| panic!("{title} is in the menu: {:?}", titles(app)));
+    named(app, NamedKey::Enter);
+    tab
+}
+
+#[test]
+fn move_into_another_tab_from_a_tab_menu_asks_where_and_moves_nothing_yet() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.refresh_layout();
+    let before = app.call("layout.get", json!({}))["model"].clone();
+    let tab = choose_tab_item(&mut app, "Move into Another Tab\u{2026}");
+    let mover = app
+        .pick
+        .as_ref()
+        .and_then(|p| p.mover.clone())
+        .expect("the move picker is open");
+    assert_eq!(mover.source, move_pick::Source::Tab(tab));
+    assert!(app.form.is_none() && app.confirm.is_none());
+    assert_eq!(
+        app.call("layout.get", json!({}))["model"],
+        before,
+        "nothing moved"
+    );
+}
+
+#[test]
+fn move_pane_from_a_pane_menu_asks_where_and_moves_nothing_yet() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.action("pane.split", json!({"dir": "right"}));
+    app.refresh_layout();
+    let before = app.call("layout.get", json!({}))["model"].clone();
+    let pane = app.focused.clone();
+    let asked = json!({"row":"pane","context":app.palette_scope(),"limit":20});
+    let reply = app.call("actions.search", asked);
+    let menu = row_actions::Menu::from_reply(
+        row_actions::Subject {
+            kind: "pane".into(),
+            id: pane.clone(),
+            label: "Shell".into(),
+        },
+        &reply,
+    );
+    let index = menu
+        .items
+        .iter()
+        .position(|item| item.action == "pane.move")
+        .expect("Move Pane is in the pane menu");
+    assert_eq!(menu.items[index].unavailable, None);
+    app.set_overlay(Overlay::Palette);
+    app.run_row_item(&menu, index);
+    let mover = app
+        .pick
+        .as_ref()
+        .and_then(|p| p.mover.clone())
+        .expect("the move picker is open");
+    assert_eq!(mover.source, move_pick::Source::Pane(pane));
+    assert!(app.form.is_none() && app.confirm.is_none());
+    assert_eq!(
+        app.call("layout.get", json!({}))["model"],
+        before,
+        "nothing moved"
+    );
+}
+
+#[test]
+fn an_older_window_is_asked_where_the_tab_or_pane_goes() {
+    let rt = seyal_core::runtime::Runtime::new();
+    for (kind, action) in [("tab", "tab.move"), ("pane", "pane.move")] {
+        let reply = rt
+            .call("actions.search", json!({"row": kind, "limit": 20}))
+            .unwrap();
+        let entry = reply["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == action)
+            .unwrap_or_else(|| panic!("{action} is in the {kind} menu"));
+        assert_eq!(entry["presentation"]["form"], "ask", "{action}");
+    }
+}
+
+#[test]
+fn only_a_service_with_edit_history_lets_delete_layout_skip_the_question() {
+    let known = json!({"results": [{"id": "edit.undo"}, {"id": "edit.history"}]});
+    use super::row_actions_flow::undo_is_known;
+    assert!(undo_is_known(&known));
+    assert!(!undo_is_known(&json!({"results": [{"id": "pane.split"}]})));
+    assert!(!undo_is_known(&Value::Null));
+}

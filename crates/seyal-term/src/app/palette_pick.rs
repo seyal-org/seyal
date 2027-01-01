@@ -261,6 +261,17 @@ impl App {
         }
     }
 
+    /// A tried theme still showing while its picker is being dropped (the palette opened again,
+    /// the window closing or the app quitting) is put back; Core keeps a preview otherwise.
+    pub(super) fn revert_open_preview(&mut self) {
+        if let Some(chosen) = self.pick.clone() {
+            self.revert_theme_preview(&chosen);
+            if let Some(open) = self.pick.as_mut() {
+                open.previewing = None;
+            }
+        }
+    }
+
     /// Esc (or closing) puts back exactly the colours that were in force.
     pub(super) fn revert_theme_preview(&mut self, chosen: &pick::Pick) {
         if chosen.previewing.is_some() {

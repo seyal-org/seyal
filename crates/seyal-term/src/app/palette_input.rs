@@ -21,6 +21,10 @@ mod forms_audit_tests;
 mod back_tests;
 
 #[cfg(test)]
+#[path = "palette_input/here_tests.rs"]
+mod here_tests;
+
+#[cfg(test)]
 #[path = "palette_input/search_order_tests.rs"]
 mod search_order_tests;
 
@@ -91,6 +95,38 @@ impl App {
         }
     }
 
+    /// What the focused pane, or the host selected on the Connections page, gives the place's
+    /// commands (`palette_here`): a saved host, a Kubernetes context.
+    fn palette_target(&self) -> palette_here::Target {
+        let mut target = palette_here::Target::default();
+        let label_of = |id: &str| {
+            self.conn
+                .hosts
+                .iter()
+                .find(|host| host.id == id)
+                .map(|host| panels::plain(&host.label, 40))
+        };
+        if self.cx_is_under() {
+            if let Some(id) = self.cx_selected_host() {
+                target.host_label = label_of(&id);
+                target.host_id = Some(id);
+            }
+            return target;
+        }
+        let Some(row) = self.panels.pane_metadata(&self.focused) else {
+            return target;
+        };
+        if let (Some(saved), Some(_)) = (&row.saved_host, &row.host) {
+            target.host_label = Some(panels::plain(&saved.label, 40));
+            target.host_id = Some(saved.id.clone());
+        }
+        if let Some(Some(place)) = &row.kube {
+            target.context = Some(place.context.clone());
+            target.namespace = place.namespace.clone();
+        }
+        target
+    }
+
     /// Rows only this window can run, matching `query`.
     fn local_palette_rows(&self, query: &str) -> Vec<Value> {
         let lowered = form::fold(query);
@@ -137,8 +173,13 @@ impl App {
             .chars()
             .take(SEARCH_QUERY_CHARS)
             .collect();
+        let mut scope = self.palette_scope();
+        // A saved host the place acts on: Core lists its host commands as available only then.
+        if browsing && let Some(host) = self.palette_target().host_id {
+            scope["host_id"] = json!(host);
+        }
         let request = json!({"query": asked, "visibility": visibility,
-            "catalogued": true, "context": self.palette_scope(), "limit": SEARCH_LIMIT,
+            "catalogued": true, "context": scope, "limit": SEARCH_LIMIT,
             "offset": offset, "brief": true});
         if self.palette_dispatch.is_none() {
             self.palette_dispatch = Dispatch::start(self.rt.clone(), "palette-search");
@@ -156,7 +197,7 @@ impl App {
         let hook = self.palette_hook.clone();
         // The place's own commands are asked for by id: Core's first page may not hold them.
         let here_ids: Vec<&'static str> = if browsing {
-            self.palette_place().commands().to_vec()
+            self.palette_place().commands()
         } else {
             Vec::new()
         };
@@ -203,7 +244,14 @@ impl App {
                         favorites["value"].as_str().unwrap_or(""),
                     );
                     let saved_rows = if browsing {
-                        saved_rows::fetch(worker, &search, &wanted, &recent, &request["context"])
+                        saved_rows::fetch(
+                            worker,
+                            &search,
+                            &wanted,
+                            &recent,
+                            &here_ids,
+                            &request["context"],
+                        )
                     } else {
                         Value::Null
                     };
@@ -223,27 +271,8 @@ impl App {
                             ).ok()?;
                             lookup["results"].as_array()?.iter().find(|row| row["id"] == id).cloned()
                         });
-                    let here: Vec<Value> = here_ids
-                        .iter()
-                        .filter_map(|id| {
-                            let found = worker
-                                .call(
-                                    "actions.search",
-                                    json!({"query": id, "catalogued": true,
-                                        "visibility": ["primary", "advanced"],
-                                        "context": request["context"], "limit": 10,
-                                        "brief": true}),
-                                )
-                                .ok()?;
-                            found["results"]
-                                .as_array()?
-                                .iter()
-                                .find(|row| row["id"] == *id)
-                                .cloned()
-                        })
-                        .collect();
                     json!({
-                        "here": here,
+                        "here": saved_rows["results"].clone(),
                         "params": unknown.iter().map(|m| {
                             (m.clone(), worker
                                 .call("actions.search", json!({"query": m, "limit": 30}))
@@ -519,7 +548,8 @@ impl App {
                     }
                 }
             }
-            let here = palette_here::rows(&self.palette_place(), &pool, &taken);
+            let here =
+                palette_here::rows(&self.palette_place(), &pool, &taken, &self.palette_target());
             rows.retain(|row| {
                 matches!(row["section"].as_str(), Some("Favorites" | "Recent"))
                     || !here
@@ -553,7 +583,12 @@ impl App {
         if let Some(at) = reselect {
             self.selected = at;
         } else if !keep {
-            self.selected = palette_rows::first_selectable(&rows);
+            // With nothing typed Return by habit opens something; it never does a thing at once.
+            self.selected = query
+                .is_empty()
+                .then(|| palette_here::first_to_open(&rows, palette_rows::JUMP_SECTION))
+                .flatten()
+                .unwrap_or_else(|| palette_rows::first_selectable(&rows));
         }
         // Nothing is picked for a search cut short, nor for one that cleaning would change.
         if [&self.scopes.unselected, &self.scopes.untold]

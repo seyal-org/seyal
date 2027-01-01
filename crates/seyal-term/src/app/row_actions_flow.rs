@@ -4,10 +4,18 @@
 //! its lists and the workspace navigator. It is never handled by this flow in a terminal pane.
 
 use super::*;
-use super::{form_build, pick, row_actions};
+use super::{form_build, move_pick, pick, row_actions};
 
 /// Menu items whose result `edit.undo` reverses in Core, and whose notice offers Undo.
 const UNDOABLE: &[&str] = &["layout.template.delete"];
+
+/// Whether an `actions.search` reply lists `edit.undo`: the service keeps the edit history that
+/// brings a deletion back. An older service does not, so nothing there may skip the question.
+pub(super) fn undo_is_known(reply: &Value) -> bool {
+    reply["results"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["id"] == "edit.undo"))
+}
 
 impl App {
     /// The palette's favorite and actions chords are the lists' too; reads the live settings.
@@ -77,6 +85,16 @@ impl App {
         }
     }
 
+    /// Asks the service once whether it lists `edit.undo` (an older one does not).
+    fn service_keeps_undo(&self) -> bool {
+        self.rt
+            .call(
+                "actions.search",
+                json!({"query": "edit.undo", "limit": 10, "brief": true}),
+            )
+            .is_ok_and(|reply| undo_is_known(&reply))
+    }
+
     /// Runs item `option` of the open menu: its action with the row and the item's values
     /// filled in, asking only for what is still open. Destructive or confirmable actions ask first.
     pub(super) fn run_row_item(&mut self, menu: &row_actions::Menu, option: usize) {
@@ -87,6 +105,17 @@ impl App {
             && crate::app::cx::panel::runs_on_host(&item.action)
             && !crate::app::cx::panel::settle(self, &menu.subject.id)
         {
+            return;
+        }
+        // Moving asks where to: the row's own tab or pane, never the current one.
+        let moving = match (menu.subject.kind.as_str(), item.action.as_str()) {
+            ("tab", "tab.move") => Some(move_pick::Source::Tab(menu.subject.id.clone())),
+            ("pane", "pane.move") => Some(move_pick::Source::Pane(menu.subject.id.clone())),
+            _ => None,
+        };
+        if let Some(source) = moving {
+            self.pick = None;
+            self.open_move_picker(source);
             return;
         }
         self.pick = None;
@@ -101,7 +130,7 @@ impl App {
         let mut form = form_build::generic(&row, &context);
         // What Core can put back (`edit.undo`) does not ask: the notice offers Undo. Everything
         // else that destroys asks first, as before.
-        let undoable = UNDOABLE.contains(&item.action.as_str());
+        let undoable = UNDOABLE.contains(&item.action.as_str()) && self.service_keeps_undo();
         form.confirm = !undoable && (item.destructive || form_build::asks_confirmation(&row));
         if form.fields.is_empty() && form.blocked.is_none() {
             self.run_form(form);
