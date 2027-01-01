@@ -2,8 +2,8 @@ name: Deploy website
 # Builds the full static website for a published release tag and deploys it to
 # Cloudflare Pages project seyal-prod when release clearance and readiness are set.
 # The release workflow calls it. Run it by hand from main to publish docs merged after a release,
-# such as its version and checksum: the site is built from main and needs the newest
-# published tag, beta or stable.
+# such as its version and checksum: the site is built from main. Use the latest stable
+# tag, or a beta tag that no later release has replaced.
 # The old GitHub Pages address retains its last deployment as a historical snapshot.
 on:
   workflow_call:
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Newest published beta or stable tag, for example v1.1.0-beta.1
+        description: Latest stable tag, for example v1.0.0, or a newer beta tag
         required: true
         type: string
 

@@ -25,7 +25,7 @@ export type GitReader = {
 export function buildReleasesData(
   git: GitReader,
   rawTable: StateTable = RELEASE_TABLE,
-  options: { allowShallow?: boolean; allowUnlisted?: boolean } = {},
+  options: { allowShallow?: boolean; allowUnlisted?: boolean; deployTag?: string } = {},
 ): ReleasesData {
   const table = parseStateTable(rawTable);
   const gitTags = new Set(git.tags().filter((t) => TAG_PATTERN.test(t)));
@@ -57,5 +57,10 @@ export function buildReleasesData(
     });
   }
   releases.sort((a, b) => compareReleaseOrder(b, a));
-  return parseReleases({ schema: 1, buildCommit: git.head(), releases });
+  return parseReleases({
+    schema: 1,
+    buildCommit: git.head(),
+    ...(options.deployTag ? { deployTag: options.deployTag } : {}),
+    releases,
+  });
 }

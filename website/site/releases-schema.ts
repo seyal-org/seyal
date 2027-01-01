@@ -56,12 +56,17 @@ export const releasesSchema = z
     schema: z.literal(1),
     /** The commit this site was built from, or null when Git was not available. */
     buildCommit: z.string().regex(hex).nullable(),
+    /** The public release this deployment was made for. Only set by a deployment. */
+    deployTag: z.string().regex(TAG_PATTERN).optional(),
     /** Newest tag first. */
     releases: z.array(releaseSchema),
   })
   .refine((d) => new Set(d.releases.map((r) => r.tag)).size === d.releases.length, { message: 'duplicate tag' })
   .refine((d) => d.releases.every((r, i, a) => i === 0 || compareReleaseOrder(a[i - 1] as Release, r) > 0), {
     message: 'releases must be sorted newest first',
+  })
+  .refine((d) => d.deployTag === undefined || d.releases.some((r) => r.tag === d.deployTag && isPublic(r)), {
+    message: 'deployTag must be a listed public release',
   });
 
 export type ReleasesData = z.infer<typeof releasesSchema>;
@@ -89,9 +94,9 @@ export function deriveDownloadState(releases: readonly Release[]): DownloadState
 
 export type BuildDescription = { readonly label: string; readonly note: string };
 
-/** The footer's "Describes build: ..." value. A public release names its tag; otherwise it is the development build. */
+/** The footer's "Describes build: ..." value: the deployed release, else the newest public one; otherwise it is the development build. */
 export function describeBuild(data: ReleasesData): BuildDescription {
-  const pub = data.releases.find(isPublic);
+  const pub = data.releases.find((r) => r.tag === data.deployTag) ?? data.releases.find(isPublic);
   if (pub) return { label: pub.tag, note: 'public release' };
   const note = 'development build, not a public release';
   return { label: data.buildCommit ? `main @ ${data.buildCommit}` : 'main', note };
