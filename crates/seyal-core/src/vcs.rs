@@ -2,6 +2,7 @@
 //! Checkpoints never touch the real index or branches: they are commits in the channel’s private Git refs.
 
 pub(crate) mod hunk;
+pub(crate) mod meta_files;
 pub(crate) mod run_refs;
 pub mod worktree;
 

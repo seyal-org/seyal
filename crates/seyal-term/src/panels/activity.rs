@@ -386,8 +386,10 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                     .as_str()
                     .map(path)
                     .filter(|s| !s.is_empty()),
+                // Core leaves the repository out when it is the home folder itself.
                 home_repo: x["home"]["repo"]
                     .as_str()
+                    .or_else(|| x["home"]["path"].as_str())
                     .map(path)
                     .filter(|s| !s.is_empty()),
                 home_branch: opt(&x["home"]["worktree"]["branch"], 160)

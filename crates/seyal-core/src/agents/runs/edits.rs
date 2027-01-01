@@ -105,8 +105,10 @@ impl ReviewChange {
     fn read(root: &Path) -> Option<Self> {
         let checkout = Checkout::read(root)?;
         let branch = vcs::checkout_head(root)?.trim_end().to_owned();
-        let head = vcs::git(root, &["rev-parse", "--verify", "HEAD"], None).ok()?;
-        let base = vcs::baseline_of(root, None).ok()?;
+        // Read from the repository's files: this runs when an agent reports, which never
+        // starts a program.
+        let head = vcs::meta_files::head_oid(root)?;
+        let base = vcs::meta_files::baseline(root)?;
         let change = Self {
             checkout,
             head,
