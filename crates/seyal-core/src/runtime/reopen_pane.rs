@@ -650,15 +650,10 @@ mod tests {
 
         /// What a screen holds once `word` is on it.
         fn screen_with(r: &Arc<Runtime>, session: &str, word: &str) -> String {
-            screen_until(r, session, word, |text| text.contains(word))
+            screen_until(r, session, |text| text.contains(word))
         }
 
-        fn screen_until(
-            r: &Arc<Runtime>,
-            session: &str,
-            expected: &str,
-            ready: impl Fn(&str) -> bool,
-        ) -> String {
+        fn screen_until(r: &Arc<Runtime>, session: &str, ready: impl Fn(&str) -> bool) -> String {
             let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
             loop {
                 let read = ok(r, "session.read", json!({"session": session}));
@@ -668,7 +663,7 @@ mod tests {
                 }
                 assert!(
                     std::time::Instant::now() < end,
-                    "expected fixture text never appeared: {expected}"
+                    "expected fixture text never appeared"
                 );
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
@@ -838,7 +833,7 @@ mod tests {
             }
             e.type_line(&other, "own-last");
             // The PTY can echo the final input before cat has written its output.
-            screen_until(&e.r, &other, "both copies of own-last", |text| {
+            screen_until(&e.r, &other, |text| {
                 text.lines()
                     .filter(|line| line.trim_end() == "own-last")
                     .count()

@@ -70,6 +70,7 @@ mod damage;
 #[path = "diagnostics.rs"]
 mod diagnostics;
 mod dispatch;
+#[cfg(target_os = "macos")]
 #[path = "notify/dock.rs"]
 mod dock;
 #[path = "dragpos.rs"]
