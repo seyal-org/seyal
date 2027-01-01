@@ -39,6 +39,12 @@ const NEAR: usize = 5;
 /// Every one is an explicit person's action except `host.status`, which runs no remote command.
 const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
+        "form_build.rs",
+        "forward.open",
+        1,
+        "a saved rule asks for no direction or ports in the forward form (calls nothing itself)",
+    ),
+    (
         "form.rs",
         "forward.open",
         1,
