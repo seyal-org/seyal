@@ -1,0 +1,310 @@
+//! Second set of pins: what reaches the program, the order against a person's own bindings and
+//! key repeat, and the named action behind each chord (not only the mode it leaves on). The
+//! clipboard is the test stand-in, so nothing here touches the person's clipboard.
+
+use super::*;
+
+/// Waits until the focused shell answers, so no key races its start-up.
+fn ready(app: &mut App) {
+    type_text(app, "echo RDY-$((1+1))");
+    app.handle_key(&input(WinitKey::Named(NamedKey::Enter), Some("\r")));
+    render_until(app, "RDY-2\n");
+}
+
+fn two() -> App {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    press_chord(&mut app, keys::Command::SplitRight);
+    app.refresh_layout();
+    ready(&mut app);
+    app
+}
+
+/// The line the program's terminal shows after `act`, with `cat -v` making every byte visible.
+fn line_after(app: &mut App, act: impl FnOnce(&mut App)) -> String {
+    type_text(app, "cat -v");
+    app.handle_key(&input(WinitKey::Named(NamedKey::Enter), Some("\r")));
+    type_text(app, "READY");
+    app.handle_key(&input(WinitKey::Named(NamedKey::Enter), Some("\r")));
+    render_until(app, "READY\nREADY");
+    act(app);
+    type_text(app, "END9");
+    render_until(app, "END9");
+    let screen = screen_text_of(app);
+    screen
+        .lines()
+        .find(|line| line.contains("END9"))
+        .unwrap_or_default()
+        .trim_end()
+        .to_owned()
+}
+
+fn fresh() -> App {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    ready(&mut app);
+    app
+}
+
+#[cfg(target_os = "macos")]
+const CMD: ModifiersState = ModifiersState::SUPER;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_right_reaches_the_program_as_end_of_line() {
+    let mut app = fresh();
+    let line = line_after(&mut app, |a| {
+        press(a, CMD, WinitKey::Named(NamedKey::ArrowRight));
+    });
+    assert_eq!(line, "^EEND9");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_popup_chord_with_no_popup_reaches_the_program_unchanged() {
+    let mut app = fresh();
+    assert!(app.popup_layout().is_empty());
+    // The chord's Backspace is delivered: it removes the last typed character.
+    let line = line_after(&mut app, |a| {
+        type_text(a, "xyz");
+        press(
+            a,
+            CMD | ModifiersState::SHIFT,
+            WinitKey::Named(NamedKey::Backspace),
+        );
+    });
+    assert_eq!(line, "xyEND9");
+    assert!(app.popup_layout().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn without_the_chord_the_same_typed_text_stays_on_the_line() {
+    // The control for the test above: the text is there when the chord is not pressed.
+    let mut app = fresh();
+    let line = line_after(&mut app, |a| type_text(a, "xyz"));
+    assert_eq!(line, "xyzEND9");
+}
+
+fn bound_workspace(app: &mut App, chord: &str) {
+    app.user_bindings = vec![json!({
+        "default":false,"chord":chord,"action":"workspace.create",
+        "params":{"name":"Bound","focus":true}
+    })];
+}
+
+fn press_with(app: &mut App, mods: ModifiersState, c: &str, repeat: bool) {
+    app.modifiers = mods;
+    let mut event = input(WinitKey::Character(c.into()), None);
+    event.repeat = repeat;
+    app.handle_key(&event);
+    app.modifiers = ModifiersState::empty();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_palette_leader_is_ahead_of_a_persons_own_binding() {
+    let mut app = fresh();
+    bound_workspace(&mut app, "cmd+shift+p");
+    press_with(&mut app, CMD | ModifiersState::SHIFT, "p", false);
+    app.refresh_layout();
+    assert!(app.overlay == Overlay::Palette);
+    assert_ne!(app.active_workspace_name(), "Bound");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_persons_binding_is_ahead_of_the_leader_pane_focus_and_a_held_key_skips_it() {
+    let mut app = two();
+    bound_workspace(&mut app, "cmd+h");
+    let right = app.focused.clone();
+    press_with(&mut app, CMD, "h", false);
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "Bound", "the binding ran");
+    // A held key never runs a binding, and reaches the leader's pane focus instead.
+    let mut app = two();
+    bound_workspace(&mut app, "cmd+h");
+    let right = if app.focused.is_empty() {
+        right
+    } else {
+        app.focused.clone()
+    };
+    press_with(&mut app, CMD, "h", true);
+    app.refresh_layout();
+    assert_ne!(
+        app.active_workspace_name(),
+        "Bound",
+        "a held key ran the binding"
+    );
+    assert_ne!(app.focused, right, "a held key moved the focus left");
+}
+
+fn copy_state(app: &App, session: &str) -> Value {
+    app.call("copymode.state", json!({"session":session}))
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn copy_mode_keys_run_the_actions_they_name() {
+    let mut app = two();
+    let session = app.active_session().unwrap().to_owned();
+    press_char(&mut app, CMD, "y");
+    assert!(app.copy_mode);
+    assert_eq!(copy_state(&app, &session)["selection"], "none");
+    let top = copy_state(&app, &session)["row"].as_u64().unwrap();
+    press_char(&mut app, ModifiersState::empty(), "j");
+    assert_eq!(copy_state(&app, &session)["row"], top + 1, "j moves down");
+    press_char(&mut app, ModifiersState::empty(), "K");
+    assert_eq!(
+        copy_state(&app, &session)["row"],
+        top,
+        "k moves up, any case"
+    );
+    press_char(&mut app, ModifiersState::empty(), "v");
+    assert_eq!(copy_state(&app, &session)["selection"], "char");
+    press_char(&mut app, ModifiersState::empty(), "j");
+    let state = copy_state(&app, &session);
+    assert_eq!(state["row"], top + 1);
+    assert!(state["text"].as_str().is_some_and(|t| t.ends_with('\n')));
+    press_char(&mut app, ModifiersState::empty(), "V");
+    assert_eq!(copy_state(&app, &session)["selection"], "char", "V is v");
+    press_char(&mut app, ModifiersState::CONTROL, "v");
+    assert_eq!(copy_state(&app, &session)["selection"], "rect", "Ctrl+V");
+    press_char(&mut app, ModifiersState::SHIFT, "v");
+    assert_eq!(copy_state(&app, &session)["selection"], "line", "Shift+V");
+    press_char(
+        &mut app,
+        ModifiersState::CONTROL | ModifiersState::SHIFT,
+        "v",
+    );
+    assert_eq!(
+        copy_state(&app, &session)["selection"],
+        "rect",
+        "Ctrl beats Shift"
+    );
+    // Yank copies the selection and leaves copy mode.
+    press_char(&mut app, ModifiersState::empty(), "j");
+    let selected = copy_state(&app, &session)["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(selected.ends_with('\n'));
+    crate::clipboard::RealClipboard::reset();
+    press_char(&mut app, ModifiersState::empty(), "y");
+    assert!(!app.copy_mode);
+    assert!(
+        copy_state(&app, &session)["error"].is_string(),
+        "left copy mode"
+    );
+    assert_eq!(
+        crate::clipboard::RealClipboard::peek(),
+        Some(selected),
+        "y copied the selection"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_plus_enlarges_the_font_and_command_q_asks_to_quit() {
+    let mut app = fresh();
+    let before = app.font_size;
+    press_char(&mut app, CMD, "+");
+    assert!(app.font_size > before, "Command+plus is the larger font");
+    assert!(app.overlay == Overlay::None);
+    // Only idle shells are open, so quitting closes the window without asking.
+    press_char(&mut app, CMD | ModifiersState::SHIFT, "q");
+    assert!(!app.close_window, "Command+Shift+Q is not the quit chord");
+    press_char(&mut app, CMD, "q");
+    assert!(app.close_window, "Command+Q quits");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_c_copies_the_selection_and_command_v_pastes_through_the_clipboard() {
+    use crate::clipboard::{Clipboard, RealClipboard};
+    let mut app = fresh();
+    let session = app.active_session().unwrap().to_owned();
+    type_text(&mut app, "echo SELME");
+    render_until(&mut app, "SELME");
+    let row = (0..30)
+        .find(|y| {
+            app.call(
+                "session.select",
+                json!({"session":session,"select":{"Start":{"x":0,"y":y,"unit":"Line"}}}),
+            );
+            let text = app.call("session.selection", json!({"session":session}));
+            text["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("echo SELME"))
+        })
+        .expect("the typed line is on a terminal row");
+    app.call(
+        "session.select",
+        json!({"session":session,"select":{"Start":{"x":0,"y":row,"unit":"Line"}}}),
+    );
+    RealClipboard::reset();
+    press_char(&mut app, CMD | ModifiersState::SHIFT, "c");
+    let copied = RealClipboard::peek().expect("Command+Shift+C copied: Shift is ignored");
+    assert!(copied.contains("SELME"), "{copied:?}");
+    RealClipboard::reset();
+    press_char(&mut app, CMD, "c");
+    assert!(RealClipboard::peek().is_some_and(|t| t.contains("SELME")));
+    // Paste: the clipboard's text is typed into the program.
+    RealClipboard.set_text("PASTED-1").unwrap();
+    press_char(&mut app, CMD, "v");
+    render_until(&mut app, "PASTED-1");
+    // Command+Option+C is not the copy chord on macOS? It is: only Command is read.
+    RealClipboard::reset();
+    press_char(&mut app, CMD | ModifiersState::ALT, "c");
+    assert!(RealClipboard::peek().is_some(), "Option does not matter");
+    RealClipboard::reset();
+    press_char(&mut app, ModifiersState::SHIFT, "c");
+    assert!(
+        RealClipboard::peek().is_none(),
+        "Shift alone is not the chord"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_chords_that_act_and_go_on_send_nothing_to_the_program_on_macos() {
+    for (key, overlay) in [("/", Overlay::Search), ("?", Overlay::Keymap)] {
+        let mut app = fresh();
+        let line = line_after(&mut app, |a| {
+            press_char(a, CMD, key);
+            assert!(a.overlay == overlay, "{key}");
+            a.overlay = Overlay::None;
+            a.popover_transition = None;
+        });
+        assert_eq!(line, "END9", "Command+{key} is dropped after it acts");
+    }
+}
+
+#[test]
+fn in_settings_command_or_ctrl_without_alt_make_a_character_a_shortcut() {
+    let mut seen = Vec::new();
+    for (label, mods) in [
+        ("plain", ModifiersState::empty()),
+        ("super", ModifiersState::SUPER),
+        ("ctrl", ModifiersState::CONTROL),
+        ("ctrl+alt", ModifiersState::CONTROL | ModifiersState::ALT),
+        ("alt", ModifiersState::ALT),
+    ] {
+        let mut app = fresh();
+        app.open_settings(None);
+        assert!(app.settings_open());
+        press_char(&mut app, mods, "w");
+        seen.push((label, app.settings_open()));
+    }
+    assert_eq!(
+        seen,
+        [
+            ("plain", true),
+            ("super", false),
+            ("ctrl", false),
+            ("ctrl+alt", true),
+            ("alt", true)
+        ],
+        "W closes Settings with Command, or Ctrl without Alt, and is typed otherwise"
+    );
+}

@@ -27,7 +27,7 @@ When title-bar tabs overflow and there is room for **⋯**, click it to open the
 
 ## Place the tabs
 
-When tabs are placed in the sidebar, the default view lists the active workspace’s tabs under a **Tabs** header. Each row has a coloured tile with a glyph for the program running in the tab, the tab name, `program · branch · folder` (the branch and folder when known; **Not in release 0.0.1-beta.6**, which shows `path · program`), and the agent state in words when Seyal has verified one. The tab you are in is raised. When there are more tabs than fit, the list scrolls with the wheel and shows a thin scroll cue at the edge that has more; it uses all the room down to **Agents**. In the default **Tabs and panes** view, use the arrow beside any multi-pane tab to see its panes, even when that tab is inactive. Click **+** in the header for a new tab. Right-click a pane row to rename it. When the pane shows that it failed, exited or finished, the same menu (also on a right-click of the pane's header) has **Clear Status** and **Snooze Status**, or **Show Status Again** after you hide it (see [Check the bell](/terminal/notifications/#check-the-bell)). Workspaces are in the dropdown at the left of the title bar; right-click a workspace there to rename, recolour, or close it. A workspace made without a name (**Cmd+Shift+N** or the dropdown) gets a generated name such as `quiet-harbor`; change the word lists with `workspace.name_adjectives` and `workspace.name_nouns`.
+When tabs are placed in the sidebar, the default view lists the active workspace’s tabs under a **Tabs** header. Each row has a coloured tile with a glyph for the program running in the tab, the tab name, `program · branch · folder` (the branch and folder when known; **Not in release 1.0.0**, which shows `path · program`), and the agent state in words when Seyal has verified one. The tab you are in is raised. When there are more tabs than fit, the list scrolls with the wheel and shows a thin scroll cue at the edge that has more; it uses all the room down to **Agents**. In the default **Tabs and panes** view, use the arrow beside any multi-pane tab to see its panes, even when that tab is inactive. Click **+** in the header for a new tab. Right-click a pane row to rename it. When the pane shows that it failed, exited or finished, the same menu (also on a right-click of the pane's header) has **Clear Status** and **Snooze Status**, or **Show Status Again** after you hide it (see [Check the bell](/terminal/notifications/#check-the-bell)). Workspaces are in the dropdown at the left of the title bar; right-click a workspace there to rename, recolour, or close it. A workspace made without a name (**Cmd+Shift+N** or the dropdown) gets a generated name such as `quiet-harbor`; change the word lists with `workspace.name_adjectives` and `workspace.name_nouns`.
 
 When tabs are placed in the sidebar, **Sidebar depth** (Settings, Interface) chooses what the sidebar lists: **Tabs only**, **Tabs and panes** (the default), or **Workspaces & tabs**. The palette has the same three as **Sidebar: Tabs Only**, **Sidebar: Tabs and Panes** and **Sidebar: Workspaces and Tabs**. With **Workspaces & tabs** the header reads **Workspaces** and every workspace is listed with its colour, name, tab count and an orange count of the tabs that need you, and its tabs are nested under it (panes are not). The workspace you are in is open, with your tab raised. Click a workspace to switch to it, or click a tab to go to it. Click the arrow at the right of a workspace, or the workspace you are in, to fold or open its tabs; with the sidebar focused, Left and Right do the same. The dropdown in the title bar stays. Sidebar depth controls the full sidebar’s list. The rail shows the active workspace’s tabs when tabs are placed in the sidebar.
 
@@ -35,17 +35,17 @@ Choose **Tabs: In the Title Bar** in the action palette to put the tabs in the t
 
 **Agents** lists tracked agents across workspaces and tabs, with those needing attention first. Each tracked agent has one row named for the agent or its pane. When Seyal records that one agent started another tracked agent, the child is indented under its parent and has its own row. Subagents reported by an agent’s hooks appear as a count on that agent’s row. Select a row with a pane to jump there. The list shows up to `activity.max_items` agents (100 by default).
 
-**Not in release 0.0.1-beta.6.** The agent in the pane you are working in sits in a raised card, in the list and on the rail, so you can tell which agent you are in. When a pane lists several agents, only the one that pane names is raised.
+**Not in release 1.0.0.** The agent in the pane you are working in sits in a raised card, in the list and on the rail, so you can tell which agent you are in. When a pane lists several agents, only the one that pane names is raised.
 
 In the full sidebar, rest the pointer on an agent row to read the full title, state, agent, workspace, tab, pane and working location. The card also shows the program, branch, subagent count and reported details when available. Click the row to open its tab and pane. The compact lines below the title show the agent, workspace, branch and folder when known.
 
 Hover over a tab row to read the states of its panes.
 
-**Not in release 0.0.1-beta.6.** Agent rows have no status icon at the end; read the state in the hover card or the screen-reader description. The sidebar has no Activity link. In beta.6, each row ends with a state icon, and **View activity** below the list opens Activity.
+**Not in release 1.0.0.** Agent rows have no status icon at the end; read the state in the hover card or the screen-reader description. The sidebar has no Activity link. In 1.0.0, each row ends with a state icon, and **View activity** below the list opens Activity.
 
 Press **Cmd+Option+0** on macOS or **Ctrl+Alt+0** on Linux. The right-hand **Activity** panel lists terminal programs and managed jobs under **Processes & jobs**. Select a row with a pane to jump there. The two-second age filter (`activity.min_age_secs`) applies to foreground programs. Background programs skip that filter. Use `activity.ignore` to hide matching foreground and background programs from Activity. The [quit and pane-close checks](/terminal/session-state/) still account for background work hidden from Activity.
 
-**Not in release 0.0.1-beta.6.** Live agents are listed in the sidebar only. The right panel lists processes, jobs and agent runs. The process row shows its owner or pane first. The default `activity.ignore` hides standalone language-server binaries by name. A value you set replaces that list.
+**Not in release 1.0.0.** Live agents are listed in the sidebar only. The right panel lists processes, jobs and agent runs. The process row shows its owner or pane first. The default `activity.ignore` hides standalone language-server binaries by name. A value you set replaces that list.
 
 With tabs in the full sidebar, drag the divider to resize **Agents** or click its header to fold it. With tabs in the title bar, the section fills the sidebar. On the rail, agents appear as tiles and **+N** counts agents that do not fit. In a narrow window, the sidebar can shrink to the rail to let the right panel fit. If both still cannot fit, the panel opened last takes precedence.
 
@@ -90,13 +90,13 @@ Open the palette and choose a command below. When a command asks for values, its
 | Palette command | What it does |
 | --- | --- |
 | **Layout: Columns** | Arranges the panes as columns. Give a column width from `0.2` to `1.0`, as a fraction of the available width. |
-| **Layout: Main and Stack** | One large pane with the others stacked beside it. Give a main-pane ratio from `0.2` to `0.8`. **Not in release 0.0.1-beta.6.** The lead agent in the tab gets the large pane, or the first pane if there is no lead in the tab. With automatic balancing on, the rest share the stack equally after you split or close a pane. |
+| **Layout: Main and Stack** | One large pane with the others stacked beside it. Give a main-pane ratio from `0.2` to `0.8`. **Not in release 1.0.0.** The lead agent in the tab gets the large pane, or the first pane if there is no lead in the tab. With automatic balancing on, the rest share the stack equally after you split or close a pane. |
 | **Balance Panes** | Makes all panes in the tab the same size. |
 | **Rotate Split** | Switches a split between side by side and stacked. |
 
 Drag a divider to resize panes, or search the palette for **Resize Pane…**.
 
-**Not in release 0.0.1-beta.6.** A pane layout can nest at most 56 levels of splits. If an action would exceed that depth, rearrange panes across tabs or close some splits before trying again.
+**Not in release 1.0.0.** A pane layout can nest at most 56 levels of splits. If an action would exceed that depth, rearrange panes across tabs or close some splits before trying again.
 
 ## Restore or reuse a layout
 
