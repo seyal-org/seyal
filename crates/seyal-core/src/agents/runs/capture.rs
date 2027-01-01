@@ -302,7 +302,7 @@ impl Runtime {
 
     pub(crate) fn run_prompt(&self, ag: &Agent, text: Option<&str>) {
         self.register_run(ag, "observed");
-        let excerpt = self.run_excerpt(text);
+        let excerpt = self.run_excerpt(&ag.run.id, text);
         self.update_run(&ag.run.id, |row| {
             if row.session != ag.session
                 || row.submission_generation == Some(ag.submission_generation)
@@ -322,8 +322,21 @@ impl Runtime {
         });
     }
 
-    pub(super) fn run_excerpt(&self, text: Option<&str>) -> Option<String> {
-        if !self.run_setting("runs.save_text") {
+    /// Whether the agent of this run is marked private: its words are never kept in a run.
+    pub(super) fn run_is_private(&self, run_id: &str) -> bool {
+        let who = self
+            .runs
+            .locked()
+            .rows
+            .get(run_id)
+            .map(|row| (row.agent.clone(), row.session.clone()));
+        who.is_some_and(|(agent, session)| {
+            self.x_per_of(&agent, &session, |per| per.private) == Some(true)
+        })
+    }
+
+    pub(super) fn run_excerpt(&self, run_id: &str, text: Option<&str>) -> Option<String> {
+        if !self.run_setting("runs.save_text") || self.run_is_private(run_id) {
             return None;
         }
         // Scrub before taking a prefix: truncation must not make a secret unrecognizable.
@@ -337,7 +350,7 @@ impl Runtime {
         self.register_run(ag, "reported");
         let provider = ag.provider_session.as_ref().map(|id| self.scrub_text(id));
         let reply = if correlated {
-            self.run_excerpt(report.reply.as_deref())
+            self.run_excerpt(&ag.run.id, report.reply.as_deref())
         } else {
             None
         };
@@ -526,14 +539,16 @@ impl Runtime {
         // made from the words of the task.
         let title = self
             .run_setting("runs.save_text")
-            .then(|| {
+            .then(|| receipt["run_id"].as_str())
+            .flatten()
+            .filter(|run_id| !self.run_is_private(run_id))
+            .and_then(|_| {
                 self.x_team(|team| {
                     team.tasks
                         .get(id)
                         .and_then(|t| t.ext.as_ref()?.title.clone())
                 })
             })
-            .flatten()
             .map(|title| self.scrub_text(&title));
         let mut book = self.runs.locked();
         let mut changed = Vec::new();

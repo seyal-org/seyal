@@ -305,3 +305,46 @@ fn p17_a_live_run_keeps_its_title_and_failed_task_through_refresh_and_close() {
     assert_eq!(closed.pill.words, "Failed");
     assert!(app.panels.run_evidence.as_ref().unwrap().task_given);
 }
+
+#[test]
+fn a_closed_open_run_is_read_again_and_a_pruned_one_leaves_no_word_on_screen() {
+    let mut app = story_app(RunEvidence {
+        disposition: "closed".into(),
+        title: Some("Secret refund plan".into()),
+        ..live_run()
+    });
+    app.panels.activity.runs = vec![crate::app::panels::RunItem {
+        run_id: "run-story".into(),
+        ..Default::default()
+    }];
+    app.panels.run_io_tickets.extend([1, 2, 3, 4]);
+    app.run_updated_event("run-story");
+    assert_eq!(
+        app.panels.run_update_pending.as_deref(),
+        Some("run-story"),
+        "a closed run is asked about again"
+    );
+    app.refresh_live_run_finished(json!({"run":{"error":"not_found","message":"no run"}}));
+    assert!(
+        app.panels.run_evidence.is_none(),
+        "title and replies are dropped"
+    );
+    assert!(app.panels.activity.runs.is_empty(), "the list row is gone");
+}
+
+#[test]
+fn a_task_failing_after_its_run_closed_reaches_the_open_header() {
+    let mut app = story_app(RunEvidence {
+        disposition: "closed".into(),
+        session: "s1".into(),
+        ..live_run()
+    });
+    app.refresh_live_run_finished(
+        json!({"run":{"run_id":"run-story","session":"s1","agent":"api",
+        "state":"done","disposition":"closed","task_given":true,"task_failed":true},
+        "agent":null,"requests":null}),
+    );
+    let summary =
+        crate::app::panels::run_now::now_summary(app.panels.run_evidence.as_ref().unwrap(), 0);
+    assert_eq!(summary.pill.words, "Failed");
+}

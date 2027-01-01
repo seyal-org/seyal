@@ -275,3 +275,67 @@ fn p10c_a_working_inbox_recipient_can_become_idle_without_losing_its_mail() {
     assert_eq!(app.attention_count(), 1);
     assert!(app.accessible_inbox().label.contains("1 need you"));
 }
+
+#[test]
+fn agent_highlight_is_never_a_tab_action_on_any_key() {
+    use crate::app::accessibility::NavigationTarget;
+    let (mut app, _) = app_with_real_tabs(2);
+    app.viewport_size = (1000, 600);
+    app.panels.focus = Some(PanelFocus::Sidebar);
+    let last = app.panels.navigator_len() - 1;
+    app.panels.sidebar_sel = last;
+    let select = |app: &mut App| {
+        app.panels.activity = super::panels::parse_activity(&json!({"activity":{"agents":[
+            {"agent":"lead","session":"s1","run_id":"r1","state":"working","pane":"p1"}
+        ]}}));
+        app.panels.agent_keyboard = Some(super::panels::AgentSelection::new(
+            &app.panels.activity.agents[0],
+        ));
+    };
+    // The actions chord opens the agent's menu.
+    select(&mut app);
+    app.modifiers = winit::keyboard::ModifiersState::SUPER;
+    app.palette_actions_key =
+        keyboard::key_chord(&WinitKey::Character("k".into()), app.modifiers).unwrap();
+    let k = WinitKey::Character("k".into());
+    assert!(app.open_sidebar_row_actions(&k));
+    let menu = app.panels.workspace_menu.as_ref().unwrap();
+    assert_eq!(menu.target, NavigationTarget::Agent("agent:lead".into()));
+    app.finish_workspace_menu(None);
+    // Gone agent: the chord is consumed and no menu opens.
+    app.panels.activity.agents[0].run_id = Some("reused".into());
+    assert!(app.open_sidebar_row_actions(&k));
+    assert!(app.panels.workspace_menu.is_none());
+    app.modifiers = winit::keyboard::ModifiersState::empty();
+    // Every other key leaves the tab selection and the tabs alone.
+    let tabs = app.panels.navigator_len();
+    for named in [
+        NamedKey::ArrowLeft,
+        NamedKey::ArrowRight,
+        NamedKey::Delete,
+        NamedKey::Space,
+        NamedKey::F2,
+        NamedKey::ContextMenu,
+        NamedKey::Enter,
+    ] {
+        select(&mut app);
+        app.panels.workspace_menu = None;
+        let focused = app.focused.clone();
+        app.panel_key(&WinitKey::Named(named));
+        assert_eq!(app.panels.sidebar_sel, last, "{named:?}");
+        assert_eq!(app.focused, focused, "{named:?}");
+        assert_eq!(app.panels.navigator_len(), tabs, "{named:?}");
+        if let Some(menu) = &app.panels.workspace_menu {
+            assert!(
+                matches!(menu.target, NavigationTarget::Agent(_)),
+                "{named:?}"
+            );
+        }
+        app.finish_workspace_menu(None);
+    }
+    // A movement key with the agent gone returns to the tab selection.
+    select(&mut app);
+    app.panels.activity.agents[0].run_id = Some("reused".into());
+    app.panel_key(&WinitKey::Named(NamedKey::ArrowUp));
+    assert!(app.panels.agent_keyboard.is_none());
+}

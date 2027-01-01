@@ -43,6 +43,21 @@ impl App {
         {
             return false;
         }
+        if let Some(selected) = &self.panels.agent_keyboard {
+            // An agent is highlighted: its menu, or nothing when it is gone, never a tab's.
+            let activity = &self.panels.activity;
+            if let Some(&at) = activity
+                .tree
+                .iter()
+                .find(|&&i| selected.matches(&activity.agents[i]))
+            {
+                let name = activity.agents[at].name.clone();
+                self.sidebar_menu_for_target(accessibility::NavigationTarget::Agent(format!(
+                    "agent:{name}"
+                )));
+            }
+            return true;
+        }
         let Some(row) = self.panels.navigator.get(self.panels.sidebar_sel) else {
             return false;
         };

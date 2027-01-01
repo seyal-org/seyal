@@ -4,7 +4,30 @@ use winit::keyboard::{Key, NamedKey};
 
 impl App {
     pub(in crate::app) fn panel_key(&mut self, key: &Key) -> bool {
-        self.agent_row_key(key) || self.panel_key_other(key)
+        if self.agent_row_key(key) {
+            return true;
+        }
+        if self.panels.focus == Some(PanelFocus::Sidebar)
+            && self.panels.agent_keyboard.is_some()
+            && let Key::Named(named) = key
+        {
+            if matches!(
+                named,
+                NamedKey::ArrowUp
+                    | NamedKey::ArrowDown
+                    | NamedKey::Home
+                    | NamedKey::End
+                    | NamedKey::PageUp
+                    | NamedKey::PageDown
+            ) {
+                // The agent is gone or no longer a row: the tab selection is shown again.
+                self.panels.agent_keyboard = None;
+            } else if !matches!(named, NamedKey::Escape | NamedKey::Tab) {
+                // Nothing may act on the tab selection while an agent is highlighted.
+                return true;
+            }
+        }
+        self.panel_key_other(key)
     }
 
     fn agent_row_key(&mut self, key: &Key) -> bool {

@@ -290,11 +290,19 @@ impl Runtime {
                 new_tab,
             } => {
                 let mut snapshot = self.layout_choices.get(&lease)?;
+                // Undo goes back to the arrangement the person saw, before any agent is shown.
+                let mut undo_base = None;
                 if preset == Some(Preset::LeadAndAllAgents) && !new_tab {
+                    undo_base = Some(self.check_layout_choice(&snapshot)?);
                     snapshot = self.show_the_whole_request(snapshot)?;
                 }
-                let reply =
-                    self.apply_layout_choice(&snapshot, preset, saved.as_deref(), new_tab)?;
+                let reply = self.apply_layout_choice(
+                    &snapshot,
+                    preset,
+                    saved.as_deref(),
+                    new_tab,
+                    undo_base.as_ref(),
+                )?;
                 if reply["tab"].is_string() {
                     self.layout_choices.remove(&lease);
                 }
@@ -398,6 +406,7 @@ impl Runtime {
         if !crate::access::acts_for_person(&crate::access::current()) {
             return Ok(lease);
         }
+        self.check_layout_choice(&lease)?;
         let worker = {
             let agents = self.agents.locked();
             let root = lease
@@ -432,6 +441,7 @@ impl Runtime {
         preset: Option<Preset>,
         saved: Option<&str>,
         new_tab: bool,
+        undo_base: Option<&Model>,
     ) -> CallResult {
         let original = self.check_layout_choice(lease)?;
         if new_tab {
@@ -475,7 +485,7 @@ impl Runtime {
                 &lease.workspace,
                 &lease.tab.id,
                 &overflow_tabs,
-                &original,
+                undo_base.unwrap_or(&original),
                 &next,
             );
             self.emit("layout.changed", json!({"action": ACTION}));

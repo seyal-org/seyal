@@ -176,6 +176,40 @@ fn a_tool_cannot_open_what_the_person_closed_or_moved() {
 }
 
 #[test]
+fn undoing_the_move_of_an_agents_pane_takes_the_closed_by_person_mark_back() {
+    let (rt, _, _) = request();
+    let pane = panes(&rt)[1].0.clone();
+    let ws = ok(&rt, "workspace.list", json!({}))[0]["workspace"].clone();
+    let other = ok(&rt, "tab.create", json!({"workspace":ws,"argv":ARGV}));
+    // Creating the tab brought it to the front; the person's move is what is undone.
+    access::with_caller(Some(Caller::full()), || {
+        ok(&rt, "pane.move", json!({"pane":pane,"tab":other["tab"]}))
+    });
+    let grant = ok(
+        &rt,
+        "token.issue",
+        json!({"label":"show","kind":"agent","subject":"show","scopes":["read","control"],"ttl_secs":300}),
+    );
+    let tool = Caller {
+        token: Some(grant["token_id"].as_str().unwrap().to_owned()),
+        scopes: ["read", "control"].map(str::to_owned).into(),
+        ..Caller::full()
+    };
+    let by_tool = access::with_caller(Some(tool.clone()), || {
+        ok(&rt, "agent.show", json!({"agent":"w1"}))
+    });
+    assert_eq!(by_tool["reason"], "closed_by_person", "{by_tool}");
+    access::with_caller(Some(Caller::full()), || ok(&rt, "edit.undo", json!({})));
+    let again = access::with_caller(Some(tool), || rt.call("agent.show", json!({"agent":"w1"})));
+    assert!(
+        again
+            .as_ref()
+            .map_or(true, |v| v["reason"] != "closed_by_person"),
+        "{again:?}"
+    );
+}
+
+#[test]
 fn a_tab_the_person_arranged_is_left_alone() {
     let (rt, _, _) = request();
     let pane = panes(&rt)[0].0.clone();
@@ -298,6 +332,71 @@ fn lead_and_all_agents_is_two_scrolling_columns_of_readable_width() {
             assert!(cells >= 50.0, "{cells} columns at {columns}");
         }
     }
+}
+
+#[test]
+fn undo_of_lead_and_all_agents_hides_the_agents_it_showed_and_keeps_them_running() {
+    let (rt, _, _) = request();
+    let before = panes(&rt);
+    assert_eq!(before.len(), 2);
+    let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
+    ok(
+        &rt,
+        "layout.report_grid",
+        json!({"tab":tab,"columns":200,"rows":40}),
+    );
+    let open = access::with_caller(Some(Caller::full()), || {
+        ok(
+            &rt,
+            "layout.choose",
+            json!({"operation":"open","tab":tab,"columns":200}),
+        )
+    });
+    access::with_caller(Some(Caller::full()), || {
+        ok(
+            &rt,
+            "layout.choose",
+            json!({"operation":"apply","lease":open["lease"],"preset":"lead_and_all_agents"}),
+        )
+    });
+    assert_eq!(panes(&rt).len(), 6);
+    access::with_caller(Some(Caller::full()), || ok(&rt, "edit.undo", json!({})));
+    assert_eq!(panes(&rt), before, "undo gives the arrangement from before");
+    let listed = ok(&rt, "agent.list", json!({}));
+    assert_eq!(
+        listed.as_array().unwrap().len(),
+        6,
+        "every agent still runs"
+    );
+}
+
+#[test]
+fn an_old_lease_cannot_show_agents_after_the_tab_changed() {
+    let (rt, _, _) = request();
+    let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
+    ok(
+        &rt,
+        "layout.report_grid",
+        json!({"tab":tab,"columns":200,"rows":40}),
+    );
+    let open = ok(
+        &rt,
+        "layout.choose",
+        json!({"operation":"open","tab":tab,"columns":200}),
+    );
+    let lead_pane = panes(&rt)[0].0.clone();
+    ok(
+        &rt,
+        "pane.split",
+        json!({"pane":lead_pane,"dir":"down","argv":ARGV}),
+    );
+    let before = panes(&rt).len();
+    let refused = rt.call(
+        "layout.choose",
+        json!({"operation":"apply","lease":open["lease"],"preset":"lead_and_all_agents"}),
+    );
+    assert!(refused.is_err());
+    assert_eq!(panes(&rt).len(), before, "nothing was shown");
 }
 
 #[test]

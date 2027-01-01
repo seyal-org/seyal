@@ -10,6 +10,8 @@ pub(super) struct ChosenLayout {
     expected: Vec<Tab>,
     restore: Vec<Tab>,
     bindings: Vec<(String, String)>,
+    /// Panes the choice itself showed (hidden agents): Undo hides them again, holding their ids.
+    shown: Vec<(String, String)>,
 }
 
 impl ChosenLayout {
@@ -28,6 +30,16 @@ impl ChosenLayout {
                 .any(|spill| model.tab_ref(&spill.id).is_ok())
             {
                 return Err(stale("The layout"));
+            }
+            if !self.shown.is_empty() {
+                // Undo hides them; a redo would have to show them again, which it cannot.
+                if self
+                    .shown
+                    .iter()
+                    .any(|(id, session)| !model.panes.iter().any(|p| &p.id == id && &p.session == session))
+                {
+                    return Err(stale("The layout"));
+                }
             }
             let workspace = model
                 .ws_mut(&self.workspace)
@@ -66,6 +78,10 @@ impl ChosenLayout {
                 .and_then(|id| workspace.tabs.iter().position(|tab| tab.id == id))
                 .or_else(|| workspace.tabs.iter().position(|tab| tab.id == source.id))
                 .unwrap_or_default();
+            for (id, session) in &self.shown {
+                model.panes.retain(|pane| &pane.id != id);
+                model.hold_pane(session, id);
+            }
             Ok(())
         })?;
         std::mem::swap(&mut self.expected, &mut self.restore);
@@ -108,6 +124,12 @@ impl Runtime {
                 expected,
                 restore: vec![tab.clone()],
                 bindings,
+                shown: after
+                    .panes
+                    .iter()
+                    .filter(|pane| !before.panes.iter().any(|old| old.id == pane.id))
+                    .map(|pane| (pane.id.clone(), pane.session.clone()))
+                    .collect(),
             }));
         }
     }

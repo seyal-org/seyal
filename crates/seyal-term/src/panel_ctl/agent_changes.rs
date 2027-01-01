@@ -383,10 +383,11 @@ impl App {
             if is_update
                 && reply.ticket.connection_epoch == self.rt.restarts()
                 && self.run_detail_is_visible()
-                && let Some(run) =
-                    self.panels.run_evidence.as_ref().filter(|run| {
-                        run.run_id == reply.ticket.run_id && run.disposition == "live"
-                    })
+                && let Some(run) = self
+                    .panels
+                    .run_evidence
+                    .as_ref()
+                    .filter(|run| run.run_id == reply.ticket.run_id)
                 && (reply.ticket.tab != self.tab
                     || reply.ticket.pane != self.focused
                     || reply.ticket.view_generation != self.panels.run_view_generation)

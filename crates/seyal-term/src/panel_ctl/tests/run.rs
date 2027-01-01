@@ -673,11 +673,13 @@ fn run_updates_refresh_an_open_activity_detail_and_respect_visibility_and_run_id
         "kind": "run.updated",
         "data": {"run_id":"run-opened"}
     }]));
-    assert!(
-        app.panels.run_update_pending.is_none(),
-        "closed detail does not refresh"
+    assert_eq!(
+        app.panels.run_update_pending.as_deref(),
+        Some("run-opened"),
+        "a closed detail is read again: a task can fail after it closed, a prune erases it"
     );
 
+    app.panels.run_update_pending = None;
     app.panels.run_evidence.as_mut().unwrap().disposition = "live".into();
     app.set_panel("activity", false, true);
     app.apply_events(json!([{

@@ -286,7 +286,7 @@ impl Runtime {
     }
 
     pub(crate) fn record_acp_prompt(&self, id: &str, generation: u64, text: &str) {
-        let excerpt = self.run_excerpt(Some(text));
+        let excerpt = self.run_excerpt(id, Some(text));
         self.update_run(id, |row| {
             if row.driver != "acp" || row.submission_generation == Some(generation) {
                 return;
@@ -392,7 +392,7 @@ impl Runtime {
         stop_reason: &str,
         reply: &str,
     ) {
-        let excerpt = self.run_excerpt(Some(reply));
+        let excerpt = self.run_excerpt(id, Some(reply));
         let reason = crate::agents::sanitize(&self.scrub_text(stop_reason), 80, false);
         self.update_run(id,|row|{
             if row.driver!="acp" || row.submission_generation!=Some(generation)||row.submission_settled{return;}

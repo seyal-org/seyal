@@ -435,7 +435,10 @@ impl Runtime {
         let mut durability_warning = None;
         let applied = match edit {
             Edit::Rename(rename) => rename.apply(self).map(Edit::Rename),
-            Edit::Move(movement) => movement.replay(self).map(Edit::Move),
+            Edit::Move(movement) => movement.replay(self).map(|edit| {
+                self.forget_dismissed_shown();
+                Edit::Move(edit)
+            }),
             Edit::ChosenLayout(layout) => layout.replay(self).map(Edit::ChosenLayout),
             Edit::DeleteLayout(template) => template.apply(self).map(Edit::DeleteLayout),
             Edit::Close(close) => close.apply(self, confirm).map(Edit::Close),

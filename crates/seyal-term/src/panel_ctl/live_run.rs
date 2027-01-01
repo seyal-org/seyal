@@ -21,6 +21,20 @@ impl App {
     pub(in crate::app) fn refresh_live_run_finished(&mut self, result: Value) {
         let row = &result["run"];
         if row.get("error").is_some() {
+            if row["error"] == "not_found" && self.panels.run_evidence.is_some() {
+                // The run was pruned or erased: nothing of it stays on screen.
+                let gone = self
+                    .panels
+                    .run_evidence
+                    .as_ref()
+                    .map(|run| run.run_id.clone());
+                self.clear_run_detail_for_context_change();
+                if let Some(gone) = gone {
+                    self.panels.activity.runs.retain(|item| item.run_id != gone);
+                }
+                self.force_dirty = true;
+                return;
+            }
             if let Some(run) = self.panels.run_evidence.as_mut() {
                 let message = Some("Live run update unavailable; retry by reopening".into());
                 if run.timeline_error != message {

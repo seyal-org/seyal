@@ -65,9 +65,11 @@ impl App {
             return;
         }
         if let Some(pending_run_id) = self.panels.run_update_pending.clone()
-            && let Some(run) = self.panels.run_evidence.as_ref().filter(|run| {
-                run.disposition == "live" && run.run_id == pending_run_id && !run.details_loading
-            })
+            && let Some(run) = self
+                .panels
+                .run_evidence
+                .as_ref()
+                .filter(|run| run.run_id == pending_run_id && !run.details_loading)
         {
             let (run_id, path) = (run.run_id.clone(), run.path.clone());
             self.panels.run_update_pending = None;
@@ -89,7 +91,9 @@ impl App {
         let Some(run) = self.panels.run_evidence.as_ref() else {
             return;
         };
-        if run.run_id != run_id || run.disposition != "live" {
+        // A closed run is read again too: a task can fail after it closed, and a prune or a
+        // privacy deletion must take its words off the screen.
+        if run.run_id != run_id {
             return;
         }
         if run.details_loading {
