@@ -718,6 +718,7 @@ impl App {
         }
         self.list_before = pick::Saved {
             query: self.query.clone(),
+            query_edit: self.query_edit.clone(),
             rows: self.filtered.clone(),
             selected: self.selected,
         };

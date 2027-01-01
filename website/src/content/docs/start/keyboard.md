@@ -40,6 +40,10 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Dismiss the newest pop-up | Cmd+Shift+Backspace |
 | Open pending requests | Cmd+Shift+A |
 
+## Search and text fields
+
+**Not in release 1.0.0.** Click in a field or use the arrow keys to place the caret. Hold **Shift** while moving to select text. Use **Cmd+Z** to undo an edit and **Cmd+Shift+Z** to redo it (**Ctrl+Z** and **Ctrl+Shift+Z** on Linux). With a terminal pane focused, **Cmd+Z** zooms the pane or restores the split.
+
 ## Terminal
 
 | Task | macOS default |

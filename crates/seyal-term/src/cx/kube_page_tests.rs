@@ -189,8 +189,68 @@ fn the_heading_says_when_it_was_asked() {
 
 fn text_in_namespace(app: &mut App, value: &str) {
     focus_on(app, Focus::Namespace);
-    app.cx.kube.0.borrow_mut().typed = None;
+    app.modifiers = super::super::view::tests::primary_mod();
+    assert!(key(app, Page::Kubernetes, &WinitKey::Character("a".into())));
+    app.modifiers = ModifiersState::empty();
     assert!(text(app, value));
+}
+
+#[test]
+fn namespace_click_selection_preedit_history_and_length_use_the_shared_editor() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    let context = selected(&app).unwrap();
+    app.overlay = Overlay::ConnectionsView;
+    focus_on(&app, Focus::Namespace);
+    assert!(text(&mut app, "staging-blue"));
+    let field = places(&app, AREA).field;
+    let [x, y, _, h] = namespace_area(field);
+    assert!(click(&mut app, Page::Kubernetes, [x, y + h / 2.0]));
+    // Clicking opens suggestions. Escape dismisses them without losing the point.
+    assert!(press(&mut app, NamedKey::Escape));
+    app.modifiers = ModifiersState::SHIFT;
+    assert!(press(&mut app, NamedKey::ArrowRight));
+    app.modifiers = ModifiersState::empty();
+    app.preedit = "p".into();
+    let mut scene = UiScene::default();
+    draw(&app, &mut scene, Page::Kubernetes, AREA, None);
+    assert!(scene.texts().iter().any(|text| text.text == "ptaging-blue"));
+    assert!(scene.field_caret.unwrap()[0] > x);
+    app.ime_commit("p".into());
+    assert_eq!(namespace(&app, &context), "ptaging-blue");
+    let primary = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    app.modifiers = primary;
+    assert!(key(
+        &mut app,
+        Page::Kubernetes,
+        &WinitKey::Character("z".into())
+    ));
+    assert_eq!(namespace(&app, &context), "staging-blue");
+    app.modifiers |= ModifiersState::SHIFT;
+    assert!(key(
+        &mut app,
+        Page::Kubernetes,
+        &WinitKey::Character("z".into())
+    ));
+    assert_eq!(namespace(&app, &context), "ptaging-blue");
+    app.modifiers = primary;
+    assert!(key(
+        &mut app,
+        Page::Kubernetes,
+        &WinitKey::Character("a".into())
+    ));
+    app.modifiers = ModifiersState::empty();
+    assert!(text(&mut app, &"a".repeat(80)));
+    assert_eq!(namespace(&app, &context), "ptaging-blue");
+    assert_eq!(app.cx.kube.0.borrow().error, Some(NAMESPACE_RULE));
+    assert!(text(&mut app, &"b".repeat(63)));
+    assert_eq!(namespace(&app, &context), "b".repeat(63));
+    assert!(app.cx.kube.0.borrow().error.is_none());
+    assert!(launched(&app).is_empty());
 }
 
 #[test]

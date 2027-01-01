@@ -97,6 +97,32 @@ pub(crate) fn window_chord(mac: bool, mods: Mods, press: Press) -> Option<Window
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineHistory {
+    Undo,
+    Redo,
+}
+
+/// The history chords of an active text field.
+pub(crate) fn line_history(mac: bool, mods: Mods, text: &str) -> Option<LineHistory> {
+    let primary = if mac {
+        mods.logo
+    } else {
+        mods.ctrl || mods.logo
+    };
+    if !primary || mods.alt {
+        return None;
+    }
+    if text.eq_ignore_ascii_case("z") {
+        return Some(if mods.shift {
+            LineHistory::Redo
+        } else {
+            LineHistory::Undo
+        });
+    }
+    (!mac && text.eq_ignore_ascii_case("y")).then_some(LineHistory::Redo)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Clip {
     Copy,
     Paste,

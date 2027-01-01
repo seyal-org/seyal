@@ -127,49 +127,172 @@ fn palette_search_edits_at_the_caret_and_keeps_spaces() {
 }
 
 #[test]
-fn search_fields_use_the_shared_editor() {
-    // These entry points used to append, delete or shift characters outside the shared editor.
-    for (name, source) in [
-        ("Find", include_str!("../commands.rs")),
-        ("request answer", include_str!("request_ui.rs")),
-        ("Connections Activity", include_str!("../cx/pages.rs")),
-        ("Connections search", include_str!("../cx/view.rs")),
-        (
-            "Connections search keys",
-            include_str!("../cx/view_input.rs"),
-        ),
-        ("Quick Connect", include_str!("../cx/quick.rs")),
-        ("New Host", include_str!("../cx/new_host.rs")),
-        ("Host details", include_str!("../cx/panel.rs")),
-        ("Sidebar rename", include_str!("overlays.rs")),
-        ("typed confirmation", include_str!("../confirm.rs")),
-        (
-            "Settings input",
-            include_str!("settings_sheet/search_input.rs"),
-        ),
-        ("Settings keys", include_str!("settings_sheet/input.rs")),
+fn field_history_precedes_window_zoom() {
+    let chord = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    for overlay in [
+        Overlay::Palette,
+        Overlay::Search,
+        Overlay::Sessions,
+        Overlay::Workspaces,
     ] {
-        for operation in ["chars.splice(caret", "chars.remove(caret"] {
-            assert!(!source.contains(operation), "{name}: {operation}");
-        }
-        for field in [
-            "query",
-            "attention_query",
-            "input",
-            "binding_filter",
-            "filter",
-            "buffer",
-            "field",
-        ] {
-            for operation in [".push(", ".push_str(", ".pop(", ".drain(", ".insert_str("] {
-                assert!(
-                    !source.contains(&format!(" {field}{operation}"))
-                        && !source.contains(&format!(".{field}{operation}")),
-                    "{name}: {field}{operation}"
-                );
-            }
-        }
+        let mut app = if overlay == Overlay::Palette {
+            palette()
+        } else {
+            app()
+        };
+        app.set_overlay(overlay);
+        app.ime_commit("one two".into());
+        key(
+            &mut app,
+            WinitKey::Named(NamedKey::ArrowLeft),
+            ModifiersState::SHIFT,
+        );
+        app.ime_commit("X".into());
+        assert_eq!(app.query, "one twX", "{overlay:?}");
+        key(&mut app, WinitKey::Character("z".into()), chord);
+        assert_eq!(app.query, "one two", "{overlay:?}");
+        assert!(!app.zoomed(&app.focused));
+        key(
+            &mut app,
+            WinitKey::Character("Z".into()),
+            chord | ModifiersState::SHIFT,
+        );
+        assert_eq!(app.query, "one twX", "{overlay:?}");
+        assert!(!app.zoomed(&app.focused));
     }
+
+    let (mut terminal, tabs) = app_with_real_tabs(1);
+    super::ui_tests::split_tabs(&mut terminal, &tabs);
+    let zoom = if cfg!(target_os = "macos") {
+        chord
+    } else {
+        chord | ModifiersState::SHIFT
+    };
+    key(&mut terminal, WinitKey::Character("z".into()), zoom);
+    assert!(terminal.zoomed(&terminal.focused));
+    key(&mut terminal, WinitKey::Character("z".into()), zoom);
+    assert!(!terminal.zoomed(&terminal.focused));
+}
+
+#[path = "editor_guard_tests.rs"]
+mod editor_guard_tests;
+
+#[test]
+fn local_history_stays_with_its_field_when_the_rows_or_overlay_change() {
+    let chord = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    let mut app = palette();
+    app.ime_commit("split pane".into());
+    app.cx.quick.moved.by_itself(Some("old"), Some("new"));
+    key(&mut app, WinitKey::Character("z".into()), chord);
+    assert!(app.query.is_empty());
+    key(
+        &mut app,
+        WinitKey::Character("z".into()),
+        chord | ModifiersState::SHIFT,
+    );
+    assert_eq!(app.query, "split pane");
+    key(&mut app, WinitKey::Character("a".into()), chord);
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Backspace),
+        ModifiersState::empty(),
+    );
+    app.open_pane_search();
+    key(&mut app, WinitKey::Character("z".into()), chord);
+    assert!(
+        app.query.is_empty(),
+        "the previous field's text must stay there"
+    );
+
+    app.set_overlay(Overlay::QuickConnect);
+    app.ime_commit("staging look-up".into());
+    assert_eq!(app.cx.quick.field, "staging look-up");
+    app.cx.quick.moved.by_itself(Some("old"), Some("new"));
+    key(&mut app, WinitKey::Character("z".into()), chord);
+    assert!(app.cx.quick.field.is_empty());
+}
+
+#[test]
+fn a_focused_non_text_attention_card_does_not_send_commits_to_the_pane() {
+    let mut app = app();
+    app.pending_requests =
+        vec![json!({"id": "r3", "kind": "approve", "title": "Run it", "detail": "d"})];
+    app.set_overlay(Overlay::Attention);
+    app.attention_focused = true;
+    app.last_typed_at = None;
+    app.ime_commit("é".into());
+    assert!(app.last_typed_at.is_none());
+    assert!(app.attention_query.is_empty());
+    app.attention_focused = false;
+    app.ime_commit("é".into());
+    assert!(app.last_typed_at.is_some());
+}
+
+#[test]
+fn pending_parameter_and_attention_answers_keep_local_history() {
+    let chord = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    let mut prompt = palette();
+    prompt.pending_action = Some("tab.rename".into());
+    let mut attention = app();
+    attention.pending_requests =
+        vec![json!({"id": "r2", "kind": "prompt", "title": "Name it", "detail": "d"})];
+    attention.set_overlay(Overlay::Attention);
+    attention.attention_focused = true;
+    for app in [&mut prompt, &mut attention] {
+        let value = |app: &App| {
+            if app.overlay == Overlay::Attention {
+                app.attention_query.clone()
+            } else {
+                app.query.clone()
+            }
+        };
+        app.ime_commit("ab".into());
+        key(
+            app,
+            WinitKey::Named(NamedKey::ArrowLeft),
+            ModifiersState::empty(),
+        );
+        app.ime_commit("日本".into());
+        assert_eq!(value(app), "a日本b");
+        key(app, WinitKey::Character("z".into()), chord);
+        assert_eq!(value(app), "ab");
+        key(
+            app,
+            WinitKey::Character("z".into()),
+            chord | ModifiersState::SHIFT,
+        );
+        assert_eq!(value(app), "a日本b");
+    }
+}
+
+#[test]
+fn find_can_replace_a_selection_at_the_character_limit() {
+    let mut app = app();
+    app.open_find();
+    app.ime_commit("a".repeat(256));
+    key(
+        &mut app,
+        WinitKey::Character("a".into()),
+        if cfg!(target_os = "macos") {
+            ModifiersState::SUPER
+        } else {
+            ModifiersState::CONTROL
+        },
+    );
+    app.ime_commit("日本".into());
+    assert_eq!(&*app.find.as_ref().unwrap().query, "日本");
 }
 
 #[test]

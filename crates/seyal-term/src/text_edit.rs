@@ -180,15 +180,19 @@ pub(crate) fn edit_command(
             if !chord || alt {
                 return None;
             }
+            use super::keys::window::{LineHistory, line_history};
+            if let Some(history) = line_history(mac, super::commands::mods_of(modifiers), &c) {
+                return Some(match history {
+                    LineHistory::Undo => C::Undo,
+                    LineHistory::Redo => C::Redo,
+                });
+            }
             // With Shift these letters are the window's own shortcuts (the inbox is one).
             match c.as_str() {
                 "a" if !shift => Some(C::SelectAll),
                 "c" if !shift => Some(C::Copy),
                 "x" if !shift => Some(C::Cut),
                 "v" => Some(C::Paste),
-                "z" if shift => Some(C::Redo),
-                "z" => Some(C::Undo),
-                "y" if !mac => Some(C::Redo),
                 _ => None,
             }
         }

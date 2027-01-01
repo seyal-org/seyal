@@ -23,6 +23,12 @@ impl App {
             self.palette_closed();
         }
         let next = self.cx_leaving(next);
+        if matches!(
+            next,
+            Overlay::Search | Overlay::Workspaces | Overlay::Sessions | Overlay::Palette
+        ) {
+            self.query_edit = Default::default();
+        }
         self.preedit.clear();
         self.lit_list = Default::default();
         if next != Overlay::Confirm {
@@ -794,7 +800,7 @@ impl App {
             let value = parse_param_value(&self.query, field.hint.as_deref());
             self.param_values.insert(field.name, value);
         }
-        self.query.clear();
+        self.clear_overlay_query();
         self.param_index += 1;
         if self.confirm_if_next_is_confirm() {
             return;

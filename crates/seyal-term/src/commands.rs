@@ -35,11 +35,7 @@ impl std::ops::Deref for FindQuery {
 impl FindQuery {
     const LIMIT: usize = 256;
 
-    pub(super) fn push_str(&mut self, value: &str) {
-        self.insert(value);
-    }
-
-    fn insert(&mut self, value: &str) {
+    fn insert_line(&mut self, value: &str) {
         if let Ok(line) = form::field_line(value)
             && !line.is_empty()
         {
@@ -638,7 +634,7 @@ impl App {
             use field_editor::LineKey;
             if let Some(find) = &mut self.find {
                 match edit {
-                    LineKey::Paste(text) => find.query.insert(&text),
+                    LineKey::Paste(text) => find.query.insert_line(&text),
                     LineKey::Edit(command) => {
                         let query = &mut find.query;
                         query
@@ -671,7 +667,7 @@ impl App {
                             WinitKey::Character(text) => text.as_str(),
                             _ => " ",
                         };
-                        find.query.insert(text);
+                        find.query.insert_line(text);
                     }
                     self.find_run(None);
                 }
@@ -684,7 +680,7 @@ impl App {
 
     pub(super) fn find_text(&mut self, text: &str) {
         if let Some(find) = &mut self.find {
-            find.query.insert(text);
+            find.query.insert_line(text);
         }
         self.find_run(None);
         self.force_dirty = true;

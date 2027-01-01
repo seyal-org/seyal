@@ -107,7 +107,7 @@ impl App {
             .unwrap_or(0);
         self.param_fields = fields;
         self.pending_action = Some(name.to_owned());
-        self.query.clear();
+        self.clear_overlay_query();
         self.force_dirty = true;
     }
 

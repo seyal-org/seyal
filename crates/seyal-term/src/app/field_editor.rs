@@ -34,6 +34,55 @@ impl App {
             _ => LineKey::Edit(command),
         })
     }
+
+    pub(super) fn field_history_chord(&self, key: &WinitKey) -> bool {
+        self.chord_held()
+            && matches!(
+                text_edit::edit_command(key, self.modifiers, false, Platform::current()),
+                Some(EditCommand::Undo | EditCommand::Redo)
+            )
+    }
+
+    /// Local history owns Undo and Redo before the window can act on the same chord.
+    pub(super) fn field_history_key(&mut self, key: &WinitKey, leader: bool) -> bool {
+        if !self.field_history_chord(key) {
+            return false;
+        }
+        match self.overlay {
+            super::Overlay::Search | super::Overlay::Sessions | super::Overlay::Workspaces => {
+                return self.overlay_query_key(key, None);
+            }
+            super::Overlay::Palette if self.form.is_none() && self.form_prep.is_none() => {
+                if self.pending_action.is_some() {
+                    return self.overlay_query_key(key, None);
+                }
+                if self.pick.is_some() {
+                    self.pick_edit_key(key);
+                } else {
+                    return self.palette_edit_key(key);
+                }
+            }
+            super::Overlay::Attention
+                if self.attention_focused
+                    && self
+                        .eligible_request()
+                        .is_some_and(|r| r["kind"] == "prompt") =>
+            {
+                self.attention_key(key, false, leader);
+            }
+            _ => return false,
+        }
+        self.force_dirty = true;
+        self.sync();
+        true
+    }
+
+    /// A new query owns its own selection, scroll and history.
+    pub(super) fn clear_overlay_query(&mut self) {
+        self.query.clear();
+        self.query_edit = TextEditState::default();
+    }
+
     pub(super) fn query_line(&self, focused: bool) -> Line<'_> {
         Line {
             text: &self.query,
@@ -77,6 +126,7 @@ impl App {
         } else {
             return false;
         }
+        self.list_is_mine();
         self.force_dirty = true;
         self.sync();
         true

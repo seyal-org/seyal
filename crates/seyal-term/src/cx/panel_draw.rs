@@ -55,6 +55,7 @@ const TAB_NAMES: [&str; 4] = ["Details", "Forwards", "Activity", "Agents"];
 struct Hit {
     stop: Stop,
     rect: UiRect,
+    text: Option<(UiRect, crate::app::text_edit::Face)>,
     /// The tab, for the tab list.
     tab: usize,
     /// It scrolls with the fields.
@@ -66,6 +67,7 @@ struct Pen<'a> {
     colors: ChromeColors,
     hits: Vec<Hit>,
     body: bool,
+    body_clip: UiRect,
     /// The control with the keyboard ring.
     ring: Stop,
     pointer: [f32; 2],
@@ -76,6 +78,7 @@ impl Pen<'_> {
         self.hits.push(Hit {
             stop,
             rect,
+            text: None,
             tab: 0,
             body: self.body,
         });
@@ -397,6 +400,7 @@ fn tabs(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
         pen.hits.push(Hit {
             stop: Stop::Tabs,
             rect: item,
+            text: None,
             tab: i,
             body: false,
         });
@@ -497,16 +501,17 @@ fn layout(app: &App, scene: Option<&mut UiScene>, rect: UiRect) -> (Vec<Hit>, f3
     } else {
         app.logical_pointer()
     };
+    let body = body_area(app, rect);
     let mut pen = Pen {
         scene,
         colors: app.chrome_colors(),
         hits: Vec::new(),
         body: true,
+        body_clip: body,
         ring,
         pointer,
     };
     let [x, _, w, _] = rect;
-    let body = body_area(app, rect);
     let mut height = 0.0;
     let start = pen.scene.as_ref().map_or(0, |s| s.len());
     if app.cx.panel.tab == 0 {
@@ -538,6 +543,13 @@ pub(super) fn rect_of(app: &App, stop: Stop) -> Option<UiRect> {
     hits.iter()
         .find(|h| h.stop == stop && (stop != Stop::Tabs || h.tab == app.cx.panel.tab))
         .map(|h| h.rect)
+}
+
+/// The text area of a field, after allowing room for its insets, notes and chips.
+pub(super) fn text_area(app: &App, stop: Stop) -> Option<(UiRect, crate::app::text_edit::Face)> {
+    let area = view::panel_rect(app)?;
+    let (hits, _) = layout(app, None, area);
+    hits.iter().find(|hit| hit.stop == stop)?.text
 }
 
 /// The control under `point`, and the tab when it is one.

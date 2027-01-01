@@ -5,40 +5,7 @@
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::{App, KeyInput, keys};
-use crate::app::backend::EventSource;
-
-fn chord(name: &str) -> Option<(ModifiersState, WinitKey)> {
-    let mac = cfg!(target_os = "macos");
-    let mut parts: Vec<&str> = name.split('+').collect();
-    let last = parts.pop()?;
-    let mut mods = ModifiersState::empty();
-    for part in parts {
-        mods |= match part {
-            "Cmd" | "Ctrl" if mac => ModifiersState::SUPER,
-            "Cmd" | "Ctrl" => ModifiersState::CONTROL,
-            "Alt" => ModifiersState::ALT,
-            "Shift" => ModifiersState::SHIFT,
-            _ => return None,
-        };
-    }
-    let named = |key| Some(WinitKey::Named(key));
-    let key = match last {
-        "Enter" => named(NamedKey::Enter),
-        "Escape" => named(NamedKey::Escape),
-        "Tab" => named(NamedKey::Tab),
-        "Up" => named(NamedKey::ArrowUp),
-        "Down" => named(NamedKey::ArrowDown),
-        "Left" => named(NamedKey::ArrowLeft),
-        "Right" => named(NamedKey::ArrowRight),
-        "Backspace" => named(NamedKey::Backspace),
-        "Space" => named(NamedKey::Space),
-        one if one.chars().count() == 1 => {
-            Some(WinitKey::Character(one.to_ascii_lowercase().into()))
-        }
-        _ => None,
-    }?;
-    Some((mods, key))
-}
+use crate::app::{backend::EventSource, snapshot_cli::chord};
 
 impl App {
     /// Applies what Core has said so far, as a live window does at once: a script then sees the

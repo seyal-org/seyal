@@ -481,7 +481,7 @@ pub(super) fn window_mode_action(key: &WinitKey) -> Option<&'static str> {
 impl App {
     /// Opens the pane search overlay with an empty query.
     pub(super) fn open_pane_search(&mut self) {
-        self.query.clear();
+        self.clear_overlay_query();
         self.selected = 0;
         self.set_overlay(Overlay::Search);
         self.refresh_search_results();
@@ -670,12 +670,15 @@ impl App {
         let mac = keys::window::MAC;
         let mods = commands::mods_of(self.modifiers);
         let leader = keys::window::leader(mac, mods);
+        if self.field_history_key(&key, leader) {
+            return;
+        }
         use keys::window::{Clip, WindowChord};
         match keys::window::window_chord(mac, mods, press_of(&key)) {
             Some(WindowChord::Palette) => {
                 self.set_overlay(Overlay::Palette);
                 self.force_dirty = true;
-                self.query.clear();
+                self.clear_overlay_query();
                 self.reset_palette_items();
                 self.selected = 0;
                 self.sync();
@@ -695,7 +698,7 @@ impl App {
                 return;
             }
             Some(WindowChord::Sessions) => {
-                self.query.clear();
+                self.clear_overlay_query();
                 self.selected = 0;
                 self.overflow_first = 0;
                 self.set_overlay(Overlay::Sessions);
@@ -706,6 +709,7 @@ impl App {
                 self.attention_focused = true;
                 self.selected = 0;
                 self.attention_query.clear();
+                self.attention_edit = Default::default();
                 self.set_overlay(Overlay::Attention);
                 self.reload_pending(true);
                 self.force_dirty = true;
@@ -803,6 +807,9 @@ impl App {
             }
         }
         if self.overlay == Overlay::Search {
+            if self.overlay_query_key(&key, input.text.as_deref()) {
+                return;
+            }
             match key {
                 WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
                 WinitKey::Named(NamedKey::ArrowDown) => {
@@ -811,11 +818,6 @@ impl App {
                 }
                 WinitKey::Named(NamedKey::ArrowUp) => {
                     self.selected = self.selected.saturating_sub(1)
-                }
-                WinitKey::Named(NamedKey::Backspace) => {
-                    self.query.pop();
-                    self.selected = 0;
-                    self.refresh_search_results();
                 }
                 WinitKey::Named(NamedKey::Enter) => {
                     if let Some(result) = self.search_results.get(self.selected).cloned() {
@@ -833,13 +835,6 @@ impl App {
                         }
                         self.refresh_layout();
                         self.set_overlay(Overlay::None);
-                    }
-                }
-                WinitKey::Character(ref text) if !leader => {
-                    if let Some(line) = self.field_text(text) {
-                        self.query.push_str(&line);
-                        self.selected = 0;
-                        self.refresh_search_results();
                     }
                 }
                 _ => {}
@@ -895,6 +890,9 @@ impl App {
             return;
         }
         if self.overlay == Overlay::Workspaces {
+            if self.overlay_query_key(&key, input.text.as_deref()) {
+                return;
+            }
             let count = self.workspace_row_count();
             match key {
                 WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
@@ -909,28 +907,6 @@ impl App {
                         self.run_workspace_target(target);
                     }
                 }
-                WinitKey::Named(NamedKey::Backspace) => {
-                    self.query.pop();
-                    self.selected = 0;
-                }
-                // A plain key press reaches the window as a key event carrying its text (the
-                // platform sends a commit only for composed text), so the filter takes it here.
-                WinitKey::Character(_)
-                    if !self.modifiers.control_key()
-                        && !self.modifiers.super_key()
-                        && !self.modifiers.alt_key() =>
-                {
-                    if let Some(text) = input.text.as_deref().filter(|t| !t.is_empty())
-                        && let Some(line) = self.field_text(text)
-                    {
-                        self.query.push_str(&line);
-                        self.selected = 0;
-                    }
-                }
-                WinitKey::Named(NamedKey::Space) if input.text.is_some() => {
-                    self.query.push(' ');
-                    self.selected = 0;
-                }
                 _ => {}
             }
             self.force_dirty = true;
@@ -940,6 +916,11 @@ impl App {
         // A row that came or went under Return by itself waits (`rules`).
         if matches!(self.overlay, Overlay::Sessions | Overlay::Bell) {
             self.watch_list();
+            if self.overlay == Overlay::Sessions
+                && self.overlay_query_key(&key, input.text.as_deref())
+            {
+                return;
+            }
             if !self.lit_list.moved.key(&key, self.modifiers) {
                 self.force_dirty = true;
                 return;
@@ -962,11 +943,6 @@ impl App {
                         self.activate_tab(&tab.id);
                     }
                 }
-                WinitKey::Named(NamedKey::Backspace) => {
-                    self.query.pop();
-                    self.selected = 0;
-                    self.overflow_first = 0;
-                }
                 WinitKey::Character(ref text) if keys::window::session_modifier(mac, mods) => {
                     match keys::window::session_chord(mac, mods, text) {
                         Some(keys::window::SessionChord::NewTab) => self.new_tab(),
@@ -976,13 +952,6 @@ impl App {
                             }
                         }
                         None => {}
-                    }
-                }
-                WinitKey::Character(ref text) if !self.modifiers.control_key() => {
-                    if let Some(line) = self.field_text(text) {
-                        self.query.push_str(&line);
-                        self.selected = 0;
-                        self.overflow_first = 0;
                     }
                 }
                 _ => {}
@@ -1037,7 +1006,7 @@ impl App {
             if self.form.is_some() {
                 self.form_key(&key);
             } else if self.pending_action.is_some() {
-                self.param_prompt_key(&key, leader);
+                self.param_prompt_key(&key, input.text.as_deref());
             } else {
                 self.palette_list_key(&key, leader);
             }
@@ -1232,29 +1201,22 @@ impl App {
             self.force_dirty = true;
             self.sync();
         } else if self.overlay == Overlay::Find {
-            if let Some(find) = &mut self.find
-                && find.query.chars().count() < 256
-            {
-                find.query.push_str(&t);
-            }
-            self.find_run(None);
+            self.find_text(&t);
+        } else if matches!(
+            self.overlay,
+            Overlay::Search | Overlay::Sessions | Overlay::Workspaces
+        ) {
+            self.overlay_query_text(&t);
+            self.list_is_mine();
             self.force_dirty = true;
             self.sync();
-        } else if self.overlay == Overlay::Search {
-            if let Some(line) = self.field_text(&t) {
-                self.query.push_str(&line);
-                self.selected = 0;
-                self.refresh_search_results();
-            }
-            self.force_dirty = true;
-            self.sync();
-        } else if self.overlay == Overlay::Attention
-            && self.attention_focused
-            && self
+        } else if self.overlay == Overlay::Attention && self.attention_focused {
+            if self
                 .eligible_request()
                 .is_some_and(|r| r["kind"] == "prompt")
-        {
-            self.answer_text(&t);
+            {
+                self.answer_text(&t);
+            }
             self.force_dirty = true;
             self.sync();
         } else if self.renaming_sidebar_item() {
@@ -1268,19 +1230,11 @@ impl App {
                 self.pick_text(&t);
             } else if self.form_prep.is_some() {
                 // Loading a form: the hidden search is not edited.
+            } else if self.pending_action.is_some() {
+                self.overlay_query_text(&t);
             } else {
                 self.push_palette_query(&t);
-                if self.pending_action.is_none() {
-                    self.refilter();
-                }
-            }
-            self.force_dirty = true;
-            self.sync();
-        } else if matches!(self.overlay, Overlay::Sessions | Overlay::Workspaces) {
-            if let Some(line) = self.field_text(&t) {
-                self.query.push_str(&line);
-                self.selected = 0;
-                self.overflow_first = 0;
+                self.refilter();
             }
             self.force_dirty = true;
             self.sync();

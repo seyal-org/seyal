@@ -19,8 +19,10 @@ use crate::app::chrome;
 use crate::app::connections_kube::{Context, State as Listing};
 use crate::app::connections_pods::{self as pods, Act, PageRow};
 use crate::app::environment_tag::{self, EnvTag};
+use crate::app::field_editor::{Line, LineKey};
 use crate::app::gpu::{UiShape, UiText};
 use crate::app::kit::{self, ButtonKind, ButtonState, Weight};
+use crate::app::text_edit::{EditCommand, Face, TextEditState};
 use crate::app::tokens;
 
 #[path = "kube_a11y.rs"]
@@ -131,6 +133,7 @@ struct Inner {
     /// What is typed in the namespace field, when it is not the context's own, with the
     /// context it was typed for: it is never used for another one.
     typed: Option<(String, String)>,
+    namespace_edit: Option<(String, TextEditState)>,
     error: Option<&'static str>,
     /// The lit namespace of the open suggestions, by name.
     suggesting: Option<String>,
@@ -605,6 +608,7 @@ fn choose(app: &App, name: &str) {
     if state.selected.as_deref() != Some(name) {
         state.selected = Some(name.to_owned());
         state.typed = None;
+        state.namespace_edit = None;
         state.error = None;
         state.pod = 0;
         state.kept_pod = None;
@@ -613,7 +617,45 @@ fn choose(app: &App, name: &str) {
     state.suggesting = None;
 }
 
+const NAMESPACE_LIMIT: usize = 63;
+const NAMESPACE_FACE: Face = Face {
+    size: 13.0,
+    mono: true,
+};
+
+fn namespace_area([x, y, w, h]: UiRect) -> UiRect {
+    [x + 11.0, y, (w - 18.0).max(0.0), h]
+}
+
+fn namespace_editor<'a>(
+    state: &'a mut Inner,
+    context: &Context,
+    value: &mut String,
+) -> &'a mut TextEditState {
+    let (name, edit) = state.namespace_edit.get_or_insert_with(Default::default);
+    if *name != context.name {
+        name.clone_from(&context.name);
+        *edit = TextEditState::default();
+        edit.apply(value, EditCommand::SelectAll, 4 * NAMESPACE_LIMIT);
+    }
+    edit
+}
+
+pub(super) fn namespace_focused(app: &App) -> bool {
+    app.cx.kube.0.borrow().focus == Focus::Namespace
+}
+
+pub(super) fn focus_search(app: &App) {
+    focus_on(app, Focus::List);
+}
+
 fn focus_on(app: &App, focus: Focus) {
+    if focus == Focus::Namespace
+        && let Some(context) = selected(app)
+    {
+        let mut value = namespace(app, &context);
+        namespace_editor(&mut app.cx.kube.0.borrow_mut(), &context, &mut value);
+    }
     let mut state = app.cx.kube.0.borrow_mut();
     state.focus = focus;
     state.suggesting = None;
@@ -832,14 +874,18 @@ fn suggest_key(app: &mut App, key: &WinitKey) -> bool {
 }
 
 fn pick(app: &mut App, name: Option<String>) {
-    let context = selected(app).map(|c| c.name);
-    {
+    if let Some((context, name)) = selected(app).zip(name) {
+        let mut value = namespace(app, &context);
+        namespace_editor(&mut app.cx.kube.0.borrow_mut(), &context, &mut value).apply(
+            &mut value,
+            EditCommand::SelectAll,
+            4 * NAMESPACE_LIMIT,
+        );
+        replace_namespace(app, &context, value, &name);
+    } else {
         let mut state = app.cx.kube.0.borrow_mut();
         state.suggesting = None;
         state.error = None;
-        if let Some(picked) = context.zip(name) {
-            state.typed = Some(picked);
-        }
     }
     redraw(app);
 }
@@ -852,12 +898,48 @@ fn activate(app: &mut App, focus: Focus, split: bool) {
     }
 }
 
+fn namespace_key(app: &mut App, key: &WinitKey) -> bool {
+    let Some(context) = selected(app) else {
+        return false;
+    };
+    let mut value = namespace(app, &context);
+    let selected = namespace_editor(&mut app.cx.kube.0.borrow_mut(), &context, &mut value)
+        .selection(&value)
+        .map(|range| value[range].to_owned());
+    let Some(edit) = app.line_key(key, selected) else {
+        return false;
+    };
+    match edit {
+        LineKey::Edit(command) => {
+            let before = value.clone();
+            let mut state = app.cx.kube.0.borrow_mut();
+            namespace_editor(&mut state, &context, &mut value).apply(
+                &mut value,
+                command,
+                4 * NAMESPACE_LIMIT,
+            );
+            if value != before {
+                state.typed = Some((context.name, value));
+                state.error = None;
+                state.suggesting = None;
+            }
+        }
+        LineKey::Paste(text) => app.cx_text(&text),
+        LineKey::Consumed => {}
+    }
+    redraw(app);
+    true
+}
+
 pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
     follow_search(app);
     if suggest_key(app, key) {
         return true;
     }
     let focus = app.cx.kube.0.borrow().focus;
+    if focus == Focus::Namespace && namespace_key(app, key) {
+        return true;
+    }
     let shift = app.modifiers.shift_key();
     let split = app.modifiers.alt_key();
     match key {
@@ -899,16 +981,6 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
         {
             activate(app, focus, split);
         }
-        WinitKey::Named(NamedKey::Backspace) if focus == Focus::Namespace => {
-            let Some(context) = selected(app) else {
-                return true;
-            };
-            let mut value = namespace(app, &context);
-            value.pop();
-            let mut state = app.cx.kube.0.borrow_mut();
-            state.typed = Some((context.name, value));
-            state.error = None;
-        }
         WinitKey::Named(NamedKey::Escape) if focus != Focus::List => {
             focus_on(app, Focus::List);
         }
@@ -918,41 +990,53 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
     true
 }
 
+fn replace_namespace(app: &App, context: &Context, mut value: String, line: &str) {
+    if line.is_empty() {
+        return;
+    }
+    let before = value.clone();
+    let mut state = app.cx.kube.0.borrow_mut();
+    let fits = namespace_editor(&mut state, context, &mut value).insert_chars(
+        &mut value,
+        line,
+        NAMESPACE_LIMIT,
+    );
+    state.error = (!fits).then_some(NAMESPACE_RULE);
+    if fits && value != before {
+        state.typed = Some((context.name.clone(), value));
+    }
+    state.suggesting = None;
+}
+
 /// Typed or pasted text, for the namespace field. False leaves it to the header's search.
 pub(super) fn text(app: &mut App, line: &str) -> bool {
-    if app.cx.kube.0.borrow().focus != Focus::Namespace {
+    if !namespace_focused(app) {
         return false;
     }
     let Some(context) = selected(app) else {
         return false;
     };
-    // The first key replaces the value the field started with.
-    let typed_here = app
-        .cx
-        .kube
-        .0
-        .borrow()
-        .typed
-        .as_ref()
-        .is_some_and(|t| t.0 == context.name);
-    let fresh = !typed_here;
-    let mut value = if fresh {
-        String::new()
-    } else {
-        namespace(app, &context)
-    };
-    // All of an insert or none of it: a cut namespace would name another one.
-    let fits = value.chars().count() + line.chars().count() <= 63;
-    if fits {
-        value.push_str(line);
-    }
-    let mut state = app.cx.kube.0.borrow_mut();
-    state.typed = Some((context.name, value));
-    state.error = (!fits).then_some(NAMESPACE_RULE);
-    state.suggesting = None;
-    drop(state);
+    replace_namespace(app, &context, namespace(app, &context), line);
     redraw(app);
     true
+}
+
+fn point_namespace(app: &mut App, rect: UiRect, x: f32) {
+    let Some(context) = selected(app) else {
+        return;
+    };
+    let mut value = namespace(app, &context);
+    let mut state = app.cx.kube.0.borrow_mut();
+    let edit = namespace_editor(&mut state, &context, &mut value);
+    let at = Line {
+        text: &value,
+        edit,
+        preedit: Some(&app.preedit),
+    }
+    .hit_face(namespace_area(rect), NAMESPACE_FACE, x);
+    edit.with_editor(&mut value, false, 4 * NAMESPACE_LIMIT, |editor| {
+        editor.point(at, false, app.modifiers.shift_key());
+    });
 }
 
 pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
@@ -989,6 +1073,7 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
         }
     } else if inside(at.field) {
         focus_on(app, Focus::Namespace);
+        point_namespace(app, at.field, point[0]);
         open_suggestions(app);
     } else if inside(at.open) {
         focus_on(app, Focus::Open);

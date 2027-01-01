@@ -36,7 +36,8 @@ impl App {
                     .apply(&mut self.query, command, SEARCH_QUERY_BYTES);
             }
         }
-        if self.overlay == Overlay::Palette && self.pending_action.is_none() {
+        if self.overlay == Overlay::Palette && self.pending_action.is_none() && self.pick.is_none()
+        {
             self.refilter();
         }
         self.force_dirty = true;
@@ -190,9 +191,6 @@ impl App {
             }
             return;
         }
-        if self.palette_edit_key(key) {
-            return;
-        }
         if self.is_actions_key(key) {
             self.open_row_actions();
             return;
@@ -201,6 +199,9 @@ impl App {
             == Some(self.palette_favorite_key.as_str())
         {
             self.toggle_palette_favorite();
+            return;
+        }
+        if self.palette_edit_key(key) {
             return;
         }
         if self.chord_held() {
@@ -247,7 +248,7 @@ impl App {
     }
 
     /// Keys for the one-line name prompt that renaming a workspace, tab or pane still uses.
-    pub(crate) fn param_prompt_key(&mut self, key: &WinitKey, leader: bool) {
+    pub(crate) fn param_prompt_key(&mut self, key: &WinitKey, typed: Option<&str>) {
         match key {
             WinitKey::Named(NamedKey::Escape) => {
                 self.pending_action = None;
@@ -255,9 +256,8 @@ impl App {
                 self.set_overlay(Overlay::None);
             }
             WinitKey::Named(NamedKey::Enter) => self.accept_param_field(),
-            WinitKey::Character(_) if leader && !self.chord_held() => {}
             _ => {
-                self.overlay_query_key(key, None);
+                self.overlay_query_key(key, typed);
             }
         }
     }

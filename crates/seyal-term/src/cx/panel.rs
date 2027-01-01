@@ -15,7 +15,7 @@ use super::view::{self, Column, How};
 use super::{App, Overlay, Show, UiRect, UiScene, contains, pages};
 use crate::app::confirm::{Confirm, Rich};
 use crate::app::field_editor::{Line, LineKey};
-use crate::app::text_edit::{EditCommand, Face, TextEditState};
+use crate::app::text_edit::{EditCommand, TextEditState};
 
 #[path = "panel_draw.rs"]
 mod draw;
@@ -80,7 +80,6 @@ pub(in crate::app) struct State {
     active: Option<(String, Field)>,
     /// The host shown when input was last handled.
     shown: Option<String>,
-    caret: usize,
     edit: TextEditState,
     /// Typed and not saved; kept while the view is closed and another host is shown.
     pub(in crate::app) drafts: Drafts,
@@ -222,10 +221,6 @@ fn text_of(app: &App, record: &Record, field: Field) -> String {
 // ---------------------------------------------------------------- after any input
 
 impl State {
-    fn update_caret(&mut self, text: &str) {
-        self.caret = text[..self.edit.caret(text)].chars().count();
-    }
-
     fn reset_editor(&mut self, text: &str, chars: usize) {
         let mut text = text.to_owned();
         let byte = text
@@ -238,7 +233,6 @@ impl State {
             EditCommand::SetCaret(byte),
             4 * fields::FIELD_MAX,
         );
-        self.update_caret(&text);
     }
 }
 
@@ -355,7 +349,8 @@ fn commit(app: &mut App, host: &str, field: Field) {
     // Tags typed with commas are each their own, however they got there.
     if field == Field::Tags && text.contains(',') {
         let parts: Vec<&str> = text.split(',').collect();
-        add_tags(app, host, &parts, "");
+        let caret = text[..app.cx.panel.edit.caret(&text)].chars().count();
+        add_tags(app, host, &parts, "", caret);
         return;
     }
     let Some(record) = view::record(app, host).cloned() else {
@@ -847,7 +842,6 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
                     let before = value.clone();
                     let panel = &mut app.cx.panel;
                     panel.edit.apply(&mut value, command, 4 * fields::FIELD_MAX);
-                    panel.update_caret(&value);
                     if before != value {
                         typed(app, &record, field, value);
                         if menu::filters(app) {
@@ -994,12 +988,12 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
         view::report(app, crate::app::cx::NOT_ADDED.to_owned());
         return true;
     }
-    panel.update_caret(&whole);
     if field == Field::Tags && whole.contains(',') {
         // A comma adds what is before it, as Return does.
         let mut parts: Vec<&str> = whole.split(',').collect();
         let rest = parts.pop().unwrap_or("");
-        add_tags(app, &host, &parts, rest);
+        let caret = whole[..panel.edit.caret(&whole)].chars().count();
+        add_tags(app, &host, &parts, rest, caret);
     } else {
         typed(app, &record, field, whole);
         if field == Field::Through {
@@ -1012,10 +1006,9 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
 
 /// Adds `parts` as tags one by one, then keeps `rest` as typed. At the first one that is not
 /// added, it and all after it stay typed, with why.
-fn add_tags(app: &mut App, host: &str, parts: &[&str], rest: &str) {
+fn add_tags(app: &mut App, host: &str, parts: &[&str], rest: &str, caret: usize) {
     let field = Field::Tags;
     // Where the caret was in the whole line: it stays on the same text.
-    let caret = app.cx.panel.caret;
     let before = |at: usize| -> usize { parts[..at].iter().map(|p| p.chars().count() + 1).sum() };
     for (at, part) in parts.iter().enumerate() {
         let Some(record) = view::record(app, host).cloned() else {
@@ -1081,9 +1074,10 @@ pub(super) fn click(app: &mut App, point: [f32; 2]) {
     }
     match stop {
         // A press in a typed field only places the keyboard there.
-        Stop::Field(field) if field.typed() && field != Field::Through => {
+        Stop::Field(field) if field.typed() => {
+            let through = field == Field::Through;
             if let Some((_, record)) = shown(app)
-                && let Some([x, y, w, _]) = draw::rect_of(app, stop)
+                && let Some((rect, face)) = draw::text_area(app, stop)
             {
                 let mut value = text_of(app, &record, field);
                 let active = app
@@ -1096,29 +1090,22 @@ pub(super) fn click(app: &mut App, point: [f32; 2]) {
                     sync(app);
                 }
                 let panel = &mut app.cx.panel;
-                let mono = matches!(field, Field::Address | Field::Port | Field::User);
-                let face = Face {
-                    size: if mono { 12.5 } else { 13.0 },
-                    mono,
-                };
                 let line = Line {
                     text: &value,
                     edit: &panel.edit,
                     preedit: active.then_some(&app.preedit),
                 };
-                let at = line.hit_face(
-                    [x + 11.0, y + 8.0, (w - 22.0).max(0.0), 18.0],
-                    face,
-                    point[0],
-                );
+                let at = line.hit_face(rect, face, point[0]);
                 let extend = active && app.modifiers.shift_key();
                 panel
                     .edit
                     .with_editor(&mut value, false, 4 * fields::FIELD_MAX, |e| {
                         e.point(at, false, extend)
                     });
-                panel.update_caret(&value);
                 app.force_dirty = true;
+            }
+            if through {
+                activate(app, stop);
             }
         }
         _ => activate(app, stop),

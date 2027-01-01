@@ -56,6 +56,41 @@ pub(super) fn default_pane(app: &App, action: &str, params: &mut Value) {
     }
 }
 
+pub(super) fn chord(name: &str) -> Option<(ModifiersState, WinitKey)> {
+    let mac = cfg!(target_os = "macos");
+    let mut parts: Vec<&str> = name.split('+').collect();
+    let last = parts.pop()?;
+    let mut mods = ModifiersState::empty();
+    for part in parts {
+        mods |= match part {
+            "Cmd" | "Ctrl" if mac => ModifiersState::SUPER,
+            "Cmd" | "Ctrl" => ModifiersState::CONTROL,
+            "Alt" => ModifiersState::ALT,
+            "Shift" => ModifiersState::SHIFT,
+            _ => return None,
+        };
+    }
+    let named = |key| Some(WinitKey::Named(key));
+    let key = match last {
+        "Enter" => named(NamedKey::Enter),
+        "Escape" => named(NamedKey::Escape),
+        "Tab" => named(NamedKey::Tab),
+        "Up" => named(NamedKey::ArrowUp),
+        "Down" => named(NamedKey::ArrowDown),
+        "Left" => named(NamedKey::ArrowLeft),
+        "Right" => named(NamedKey::ArrowRight),
+        "Backspace" => named(NamedKey::Backspace),
+        "Home" => named(NamedKey::Home),
+        "End" => named(NamedKey::End),
+        "Space" => named(NamedKey::Space),
+        one if one.chars().count() == 1 => {
+            Some(WinitKey::Character(one.to_ascii_lowercase().into()))
+        }
+        _ => None,
+    }?;
+    Some((mods, key))
+}
+
 pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     let mut output = None;
     let mut logical_size = (1280u32, 800u32);
@@ -545,6 +580,17 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     )
                     .map_err(|e| e.message)?;
             }
+        } else if let Some(key) = step["edit_key"].as_str() {
+            // Field scenes take the same focus, modifier and editor dispatch as the window.
+            let (mods, logical) = chord(key).ok_or_else(|| format!("unknown edit key: {key}"))?;
+            app.modifiers = mods;
+            app.handle_key(&KeyInput {
+                bare: logical.clone(),
+                logical,
+                text: None,
+                repeat: false,
+            });
+            app.modifiers = ModifiersState::empty();
         } else if let Some(key) = step["key"].as_str() {
             if app.cx_script_key(key) {
                 app.cx_hear(&mut events, &mut events_after);

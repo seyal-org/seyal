@@ -1065,12 +1065,18 @@ pub(super) fn import_alias(app: &mut App, alias: &str, file: &str) {
     app.ssh_import_only(alias);
 }
 
+pub(super) fn menu_closed(app: &App) -> bool {
+    app.cx.view.menu.is_none()
+}
+
 fn view_line(app: &App) -> crate::app::field_editor::Line<'_> {
     crate::app::field_editor::Line {
         text: &app.cx.view.query,
         edit: &app.cx.view.query_edit,
-        preedit: (app.cx.view.focus == Column::List && app.cx.view.menu.is_none())
-            .then_some(&app.preedit),
+        preedit: (app.cx.view.focus == Column::List
+            && menu_closed(app)
+            && !(app.cx.view.page == Page::Kubernetes && kube_page::namespace_focused(app)))
+        .then_some(&app.preedit),
     }
 }
 
@@ -1112,6 +1118,9 @@ fn press(app: &mut App, hit: Hit) {
         Hit::PageMenu => menus::open(app, MenuKind::Pages, None),
         Hit::Back => back_to_list(app),
         Hit::Search => {
+            if app.cx.view.page == Page::Kubernetes {
+                kube_page::focus_search(app);
+            }
             app.cx.view.focus = Column::List;
             app.cx.view.searching = true;
             if let Some(rect) = rail::head(app, &frame(app)).search {
@@ -1124,7 +1133,12 @@ fn press(app: &mut App, hit: Hit) {
                     });
             }
         }
-        Hit::SearchIcon => app.cx.view.searching = !app.cx.view.searching,
+        Hit::SearchIcon => {
+            if app.cx.view.page == Page::Kubernetes {
+                kube_page::focus_search(app);
+            }
+            app.cx.view.searching = !app.cx.view.searching;
+        }
         Hit::Rail(page) => {
             // A press leaves the rail where it is.
             let kept = frame(app).rail.map(|r| rail::first(app, r));

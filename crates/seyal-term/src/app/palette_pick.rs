@@ -50,7 +50,7 @@ impl App {
     }
 
     pub(super) fn enter_pick(&mut self, chosen: pick::Pick) {
-        self.query.clear();
+        self.clear_overlay_query();
         self.preedit.clear();
         self.pick = Some(chosen);
         self.show_pick_rows();
@@ -109,6 +109,7 @@ impl App {
         }
         let saved = chosen.saved;
         self.query = saved.query;
+        self.query_edit = saved.query_edit;
         self.filtered = saved.rows;
         self.selected = saved.selected;
         // A menu opened from a pick list returns to that list, as it was.
@@ -129,20 +130,26 @@ impl App {
         self.show_pick_rows();
     }
 
+    pub(super) fn pick_edit_key(&mut self, key: &WinitKey) -> bool {
+        if !self.palette_edit_key(key) {
+            return false;
+        }
+        self.show_pick_rows();
+        true
+    }
+
     pub(super) fn pick_key(&mut self, key: &WinitKey, leader: bool) {
         if matches!(key, WinitKey::Named(NamedKey::Backspace)) && self.query.is_empty() {
             self.pick_back();
             self.force_dirty = true;
             return;
         }
-        if self.palette_edit_key(key) {
-            self.show_pick_rows();
-            self.force_dirty = true;
-            return;
-        }
         if self.is_actions_key(key) {
             self.open_row_actions();
             self.force_dirty = true;
+            return;
+        }
+        if self.pick_edit_key(key) {
             return;
         }
         if self.chord_held() {

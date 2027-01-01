@@ -1195,7 +1195,7 @@ fn chord_on_host(app: &mut App, key: &WinitKey) -> bool {
 
 /// A key. False leaves it to the shared keys (Esc closes).
 pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
-    if !app.cx.quick.moved.key(key, app.modifiers) {
+    if !app.field_history_chord(key) && !app.cx.quick.moved.key(key, app.modifiers) {
         return true;
     }
     if app.cx.quick.link.is_some()
