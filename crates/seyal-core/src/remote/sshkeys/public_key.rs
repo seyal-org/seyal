@@ -1,6 +1,6 @@
 //! Copy and fingerprint the public half of a listed SSH key.
 
-use std::path::Path;
+use std::{os::unix::fs::MetadataExt, path::Path};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,6 +10,7 @@ use super::{KeyLine, expand, key_pairs, run_with_input};
 use crate::runtime::{CallResult, Runtime, err, params};
 
 const LINK: &str = "The public key file is a symbolic link.";
+const HARD_LINK: &str = "The public key file has more than one hard link.";
 const UNREADABLE: &str = "The public key must be a readable regular file.";
 const TOO_LARGE: &str = "The public key file is larger than 16 KiB.";
 
@@ -21,6 +22,8 @@ pub(super) fn copy_unavailable(path: &Path) -> Option<&'static str> {
         Some(LINK)
     } else if !meta.is_file() {
         Some(UNREADABLE)
+    } else if meta.nlink() > 1 {
+        Some(HARD_LINK)
     } else if meta.len() > MAX_KEY_FILE {
         Some(TOO_LARGE)
     } else {
@@ -51,12 +54,10 @@ impl Runtime {
         if let Some(reason) = copy_unavailable(&public) {
             return Err(err("invalid_params", reason));
         }
-        let bytes = crate::private::read_regular(&public, MAX_KEY_FILE + 1).ok_or_else(|| {
-            err(
-                "invalid_params",
-                "The public key must be a readable regular file without a symbolic link.",
-            )
-        })?;
+        let bytes = crate::private::read_regular_if(&public, MAX_KEY_FILE + 1, |meta| {
+            meta.nlink() <= 1
+        })
+        .map_err(|_| err("invalid_params", UNREADABLE))?;
         if bytes.len() as u64 > MAX_KEY_FILE {
             return Err(err("invalid_params", TOO_LARGE));
         }

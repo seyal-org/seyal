@@ -146,9 +146,24 @@ fn assemble(
     data
 }
 
-fn keep(app: &App, data: Data) -> Rc<Data> {
-    let data = Rc::new(data);
+fn keep(app: &App, mut data: Data) -> Rc<Data> {
     let mut state = app.cx.pages.0.borrow_mut();
+    for (host, rows) in &data.forwards {
+        let other_ports: Vec<_> = rows.iter().filter_map(|row| row.listen_port).collect();
+        for row in rows {
+            let (Some(rule), Some((taken, _))) = (&row.rule_id, forwards::port_in_use(row)) else {
+                continue;
+            };
+            let key = (host.clone(), rule.clone(), taken);
+            let suggestion = state
+                .data
+                .as_ref()
+                .and_then(|previous| previous.port_suggestions.get(&key).copied())
+                .unwrap_or_else(|| ports::next_free(taken, &other_ports, ports::is_free));
+            data.port_suggestions.insert(key, suggestion);
+        }
+    }
+    let data = Rc::new(data);
     if data.hosts_problem.is_some() || data.grants_problem.is_some() || data.labels_unread {
         state.retry = Some(Instant::now() + super::super::READ_RETRY);
     }

@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::{A11Y_RECOVERY, App, Overlay, UiRect, UiScene, a11y_ids, contains, panels};
-use crate::app::backend::CallResult;
 use crate::app::gpu::{UiShape, UiText};
 use crate::app::kit::{self, ButtonKind, ButtonState};
 use crate::app::rules;
@@ -201,6 +200,7 @@ pub(in crate::app) struct State {
     picking: Option<(u64, String, UiRect)>,
     /// The known-hosts path was asked for.
     finding_path: Option<u64>,
+    copying_key: Option<u64>,
     /// The Retry or Reconnect each pane waits for: its request number and the end it is for.
     reopening: HashMap<String, (u64, u64)>,
 }
@@ -216,15 +216,6 @@ impl App {
         let stub = self.cx.recovery.stub.as_mut()?;
         stub.asked.push((name.to_owned(), params.clone()));
         Some(stub.replies.get(name).cloned().unwrap_or(Value::Null))
-    }
-
-    /// A call that answers at once.
-    pub(super) fn hook_call(&mut self, name: &str, params: Value) -> CallResult {
-        #[cfg(test)]
-        if let Some(reply) = self.stubbed(name, &params) {
-            return Ok(reply);
-        }
-        super::from_service(name, self.rt.call(name, params))
     }
 
     /// An action that changes the window, with the usual notice when it fails.
@@ -726,16 +717,37 @@ impl App {
 
     /// Core reads the public file; this window only copies what it answers.
     pub(in crate::app) fn copy_public_key(&mut self, file: &str) {
-        match self.hook_call("sshkey.public_key", json!({"file": file})) {
-            Ok(value) => {
-                let key = value["public_key"].as_str().unwrap_or("");
-                let mut clipboard = crate::clipboard::RealClipboard;
-                if !key.is_empty() && self.copy_text(&mut clipboard, "The public key", key) {
-                    self.confirm("Public key copied");
-                }
+        let n = super::requests::next();
+        self.cx.recovery.copying_key = Some(n);
+        self.hook_launch_asked(
+            "sshkey.public_key",
+            json!({"file": file}),
+            super::requests::tag("copy-public-key", n),
+        );
+    }
+
+    fn copied_public_key(&mut self, value: &Value) -> bool {
+        let Some(_) = self
+            .cx
+            .recovery
+            .copying_key
+            .take_if(|n| super::requests::answers(value, "copy-public-key", *n))
+        else {
+            return false;
+        };
+        if let Some(error) = value.get("error") {
+            self.fail(
+                "sshkey.public_key",
+                error["code"].as_str().unwrap_or(""),
+                &panels::plain(error["message"].as_str().unwrap_or(""), 200),
+            );
+        } else if let Some(key) = value["public_key"].as_str().filter(|k| !k.is_empty()) {
+            let mut clipboard = crate::clipboard::RealClipboard;
+            if self.copy_text(&mut clipboard, "The public key", key) {
+                self.confirm("Public key copied");
             }
-            Err(e) => self.fail("sshkey.public_key", &e.code, &e.message),
         }
+        true
     }
 
     /// A press in `pane`'s body, before a selection starts; `point` is in the pane's coordinates.
@@ -955,6 +967,7 @@ impl App {
             return true;
         }
         match name {
+            "sshkey.public_key" => self.copied_public_key(value),
             "remote.reopen_session" => self.reopened(value),
             "host.list" => self.host_key_read(value),
             "sshkey.list" => {

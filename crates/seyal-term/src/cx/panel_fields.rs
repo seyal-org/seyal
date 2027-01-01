@@ -395,7 +395,7 @@ pub(in crate::app) fn effective(reply: &Value, alias: &str) -> Option<Effective>
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct KeyRow {
     pub path: String,
-    /// `Loaded`, `Not loaded`, or `Not checked` when not every agent could be asked.
+    /// `Loaded`, `Not loaded`, or `Not known` when not every agent could be asked.
     pub state: &'static str,
 }
 
@@ -411,7 +411,7 @@ pub(in crate::app) fn keys(reply: &Value) -> (Vec<KeyRow>, usize) {
         state: if key.in_agent {
             "Loaded"
         } else if key.agents_unread {
-            "Not checked"
+            "Not known"
         } else {
             "Not loaded"
         },

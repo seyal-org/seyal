@@ -94,7 +94,7 @@ Open [the Connections view](/terminal/connecting-machines/#the-connections-view)
 
 #### Keys
 
-**Not in release 1.0.0.** Choose a key to see whether your SSH agent has it. Select **Show Hosts Using These Keys** to check which saved hosts use each key. The details also show when no hosts use it. **Copy Public Key** uses only the key’s public file, including for keys protected by a passphrase. If Seyal cannot copy it, the details explain why. Your SSH tools handle private keys and passphrases.
+**Not in release 1.0.0.** Choose a key to see whether your SSH agent has it. Select **Check Server Settings** to see which saved servers may be offered each key, from what your SSH configuration names. The details also show when none does. **Copy Public Key** uses only the key’s public file, including for keys protected by a passphrase. If Seyal cannot copy it, the details explain why. Your SSH tools handle private keys and passphrases.
 
 ## Planned
 

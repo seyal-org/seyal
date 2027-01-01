@@ -132,8 +132,9 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
     // An incomplete listing may have left an agent unasked: one that did not answer in time, or
     // one only an unread host's settings name.
     let incomplete = reply["incomplete"] == true;
-    let agents_unread =
-        any("agents", |agent| agent["state"] == "not_checked") || incomplete && hosts_unread;
+    let agents_unread = any("agents", |agent| {
+        matches!(agent["state"].as_str(), Some("not_checked" | "unreachable"))
+    }) || incomplete && hosts_unread;
     let keys = reply["keys"]
         .as_array()
         .into_iter()
@@ -169,7 +170,7 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
                     .map(|label| panels::plain(label, 40))
                     .collect(),
                 // Without the key's own line no agent's keys can be matched against it.
-                agents_unread: agents_unread || incomplete && key["fingerprint"].is_null(),
+                agents_unread: agents_unread || key["fingerprint"].is_null(),
                 hosts_unread,
                 usage_unasked: reply["usage"] == false,
             })
@@ -216,7 +217,7 @@ pub(super) fn state_word(key: &KeyRow) -> &'static str {
     match (key.in_agent, key.passphrase) {
         (true, _) => "Loaded",
         (false, Passphrase::None) => "No passphrase",
-        (false, _) if key.agents_unread => "Not checked",
+        (false, _) if key.agents_unread => "Not known",
         (false, _) => "Not loaded",
     }
 }
@@ -235,16 +236,16 @@ pub(super) fn servers_words(key: &KeyRow) -> String {
     }
 }
 
-/// What the key agent does with a key, in one sentence. Empty when the agent was not asked.
+/// What is known about whether a key is in the agent.
 pub(super) fn agent_words(key: &KeyRow) -> &'static str {
     match (key.in_agent, key.agents_unread) {
         (true, _) => "Your key agent has it.",
-        (false, true) => "",
+        (false, true) => "Key agent: Not known.",
         (false, false) => "Your key agent does not have it.",
     }
 }
 
-/// `Used by 8 hosts \u{b7} has a passphrase`; the second part only when there is one.
+/// Which servers may be offered the key, and whether it has a passphrase when known.
 pub(super) fn used_by(key: &KeyRow) -> String {
     if key.usage_unasked {
         return match key.passphrase {
@@ -254,9 +255,9 @@ pub(super) fn used_by(key: &KeyRow) -> String {
     }
     let used = match key.hosts {
         0 if key.hosts_unread => "Hosts not checked".to_owned(),
-        0 => "Used by no host".to_owned(),
-        1 => "Used by 1 host".to_owned(),
-        n => format!("Used by {n} hosts"),
+        0 => "No matching server settings".to_owned(),
+        1 => "May be offered to 1 server".to_owned(),
+        n => format!("May be offered to {n} servers"),
     };
     match key.passphrase {
         Passphrase::Set => format!("{used} \u{b7} has a passphrase"),

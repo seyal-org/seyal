@@ -449,16 +449,24 @@ fn copy_public_key_asks_core_and_never_reads_a_file() {
         "Check the user name, or put your key id_ed25519 on the host."
     );
     RealClipboard::reset();
-    answers(
-        &mut app,
-        "sshkey.public_key",
-        json!({"public_key": "ssh-ed25519 AAAA scene"}),
-    );
     press(&mut app, Act::CopyPublicKey);
     assert_eq!(
         asked(&app),
         [("sshkey.public_key".to_owned(), json!({"file": file}))]
     );
+    assert!(RealClipboard::peek().is_none());
+    let n = app
+        .cx
+        .recovery
+        .copying_key
+        .expect("copy waits for its worker");
+    assert!(app.cx_answered(
+        "sshkey.public_key",
+        &json!({
+            "public_key": "ssh-ed25519 AAAA scene",
+            "cx_asked": super::super::requests::tag("copy-public-key", n)
+        })
+    ));
     assert_eq!(
         RealClipboard::peek().as_deref(),
         Some("ssh-ed25519 AAAA scene")
@@ -498,6 +506,18 @@ fn without_a_set_key_copy_public_key_picks_one_first() {
             json!({"file": "/k/legacy_rsa"})
         ))
     );
+    let n = app
+        .cx
+        .recovery
+        .copying_key
+        .expect("copy waits for its worker");
+    assert!(app.cx_answered(
+        "sshkey.public_key",
+        &json!({
+            "public_key": "ssh-rsa BBBB",
+            "cx_asked": super::super::requests::tag("copy-public-key", n)
+        })
+    ));
     assert_eq!(RealClipboard::peek().as_deref(), Some("ssh-rsa BBBB"));
 }
 

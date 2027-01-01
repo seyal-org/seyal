@@ -161,8 +161,7 @@ pub(in crate::app::cx) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
         if app.overlay == Overlay::ConnectionsView || app.cx_is_under() {
             read_records(app);
             // A Return that waited for one of these reads acts on the search as it is now.
-            super::list::seek(app);
-            super::exact_read(app);
+            super::seek_again(app);
             panel::sync(app);
             app.force_dirty = true;
         }

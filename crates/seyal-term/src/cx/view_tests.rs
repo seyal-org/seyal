@@ -1391,3 +1391,35 @@ fn leaving_the_connections_search_cancels_its_held_return() {
     app.cx_answered("host.import_ssh_config", &json!({"candidates": []}));
     assert!(sent_named(&app, "remote.open_session").is_empty());
 }
+
+#[test]
+fn collapsing_open_now_drops_its_hosts_from_the_selection() {
+    let mut app = opened_with(stub());
+    let rows = json!({"rows": [
+        {"pane": "p8", "session": "p8", "title": "t", "tab": "t1", "host": "ops@a.example",
+         "saved_host": {"id": "h1", "label": "orders-db", "endpoint": "ops@a.example"}},
+        {"pane": "p9", "session": "p9", "title": "t", "tab": "t1", "host": "ops@b.example",
+         "saved_host": {"id": "h2", "label": "orders-api", "endpoint": "ops@b.example"}}]});
+    app.panels
+        .rows
+        .append(&mut crate::app::panels::pane_rows(&rows));
+    app.cx.view.marked = vec!["h1".to_owned(), "h2".to_owned(), "h4".to_owned()];
+    app.cx.view.cursor = Some(Cursor::Header(list::OPEN_NOW.to_owned()));
+    app.cx.view.focus = Column::List;
+    named(&mut app, NamedKey::ArrowLeft);
+    assert!(app.cx.view.collapsed.contains(list::OPEN_NOW));
+    assert_eq!(app.cx.view.marked, ["h4"], "hidden hosts are not acted on");
+}
+
+#[test]
+fn a_search_on_the_keys_page_resolves_no_host() {
+    let mut app = opened_with(stub());
+    set_page(&mut app, Page::Keys);
+    let read = |app: &App| sent_named(app, "host.read_address").len();
+    let before = read(&app);
+    app.cx_text("orders");
+    assert_eq!(read(&app), before, "Keys is not a page of hosts");
+    set_page(&mut app, Page::All);
+    app.cx_text("x");
+    assert!(read(&app) > before, "a host page still resolves the text");
+}

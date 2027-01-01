@@ -776,6 +776,9 @@ fn edit_each(app: &mut App, ids: &[String], key: &str, value: &Value, undo: Opti
     }
     read_hosts(app);
     read_labels(app);
+    for id in ids {
+        panel::seal_undo(app, id);
+    }
     app.cx.view.error = None;
     if failed.is_empty() {
         return;

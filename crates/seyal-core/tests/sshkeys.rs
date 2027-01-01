@@ -48,11 +48,29 @@ fn keygen(file: &Path, passphrase: &str, comment: &str) {
 
 #[test]
 fn copy_public_key_refuses_a_public_symlink_before_running_keygen() {
+    copy_public_key_refuses_a_public_link(
+        |private, public| std::os::unix::fs::symlink(private, public),
+        "symbolic link",
+    );
+}
+
+#[test]
+fn copy_public_key_refuses_a_public_hard_link_before_running_keygen() {
+    copy_public_key_refuses_a_public_link(
+        |private, public| std::fs::hard_link(private, public),
+        "more than one hard link",
+    );
+}
+
+fn copy_public_key_refuses_a_public_link(
+    link: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    why: &str,
+) {
     let dir = common::unique_dir("sshkeys-public-link");
     let private = dir.join("id_only_fixture");
     let public = private.with_extension("pub");
     std::fs::write(&private, "ssh-ed25519 AAAA mock-key\n").unwrap();
-    std::os::unix::fs::symlink(&private, &public).unwrap();
+    link(&private, &public).unwrap();
     let fake = dir.join("keygen");
     common::write_program(
         &fake,
@@ -74,7 +92,7 @@ fn copy_public_key_refuses_a_public_symlink_before_running_keygen() {
         refusal.is_err(),
         "copy must refuse a .pub link to the private half"
     );
-    assert!(refusal.unwrap_err().message.contains("symbolic link"));
+    assert!(refusal.unwrap_err().message.contains(why));
     assert!(!dir.join("keygen-ran").exists());
     let _ = common::remove_own(&dir);
 }

@@ -202,6 +202,23 @@ fn namespaces_denial_has_a_clear_message_and_no_stderr() {
 }
 
 #[test]
+fn namespace_helper_failure_has_a_fixed_message_and_no_stderr() {
+    let e = env("namespace-helper-failure");
+    std::fs::write(
+        e.dir.join("namespaces.error"),
+        format!("credential helper: {CANARY}"),
+    )
+    .unwrap();
+    let failed =
+        e.rt.call("kube.namespaces", json!({"context": "dev"}))
+            .unwrap_err();
+    assert_eq!(failed.code, "remote_failed");
+    assert_eq!(failed.message, "Could not list namespaces.");
+    assert!(!activity(&e)[0].to_string().contains(CANARY));
+    let _ = common::remove_own(&e.dir);
+}
+
+#[test]
 fn namespaces_cannot_bypass_context_family_or_protection_limits() {
     use seyal_core::access::{Caller, with_caller};
 

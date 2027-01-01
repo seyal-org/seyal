@@ -150,7 +150,7 @@ pub(super) struct PageRow {
     pub rest: String,
     /// The state in plain words (`Keeps crashing`); [`Self::status`] stays Kubernetes' own.
     pub word: String,
-    /// What goes with the plain word (`14 restarts in 3 hours`).
+    /// What goes with the plain word (`14 restarts, Started 3 hours ago`).
     pub detail: String,
     /// The pod is in trouble: its state is one of the failing ones.
     pub problem: bool,
@@ -171,46 +171,30 @@ fn plain_state(
     };
     let join =
         |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>().join(", ");
-    let since = |prefix: &str| age.map(|a| format!("{prefix}{a}"));
+    let started = || age.map(|a| format!("Started {a} ago"));
+    let restarts_and_age = || join(vec![restarts_words.clone(), started()]);
     let (word, detail) = match status {
         "Running" => (
             "Running",
             join(vec![
                 ready.map(|r| format!("{} ready", r.replace('/', " of "))),
-                restarts_words,
-                age.map(str::to_owned),
+                restarts_words.clone(),
+                started(),
             ]),
         ),
-        "Completed" | "Succeeded" => ("Finished", join(vec![age.map(|a| format!("{a} ago"))])),
-        "CrashLoopBackOff" => (
-            "Keeps crashing",
-            match (restarts_words, age) {
-                (Some(r), Some(a)) => format!("{r} in {a}"),
-                (Some(r), None) => r,
-                (None, Some(a)) => format!("for {a}"),
-                (None, None) => String::new(),
-            },
-        ),
+        "Completed" | "Succeeded" => ("Finished", started().unwrap_or_default()),
+        "CrashLoopBackOff" => ("Keeps crashing", restarts_and_age()),
         "Pending" | "ContainerCreating" | "PodInitializing" => {
-            ("Starting", join(vec![since("for ")]))
+            ("Starting", started().unwrap_or_default())
         }
         w if w.starts_with("Init:") && !w.contains("Error") && !w.contains("BackOff") => {
-            ("Starting", join(vec![since("for ")]))
+            ("Starting", started().unwrap_or_default())
         }
-        "Terminating" => ("Stopping", join(vec![since("for ")])),
-        "ImagePullBackOff" | "ErrImagePull" => (
-            "Cannot get its image",
-            join(vec![restarts_words, age.map(str::to_owned)]),
-        ),
-        "OOMKilled" => (
-            "Ran out of memory",
-            join(vec![restarts_words, age.map(str::to_owned)]),
-        ),
-        "Error" | "Failed" => (
-            "Stopped with an error",
-            join(vec![restarts_words, age.map(|a| format!("{a} ago"))]),
-        ),
-        other => (other, join(vec![restarts_words, age.map(str::to_owned)])),
+        "Terminating" => ("Stopping", started().unwrap_or_default()),
+        "ImagePullBackOff" | "ErrImagePull" => ("Cannot get its image", restarts_and_age()),
+        "OOMKilled" => ("Ran out of memory", restarts_and_age()),
+        "Error" | "Failed" => ("Stopped with an error", restarts_and_age()),
+        other => (other, restarts_and_age()),
     };
     (word.to_owned(), detail)
 }
@@ -219,6 +203,8 @@ fn plain_state(
 pub(super) fn state_line(row: &PageRow) -> String {
     if row.detail.is_empty() {
         row.word.clone()
+    } else if row.detail.starts_with("Started") {
+        format!("{}, {}", row.word, row.detail)
     } else {
         format!("{} {}", row.word, row.detail)
     }

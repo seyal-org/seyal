@@ -12,6 +12,22 @@ const MAX_LISTED: usize = 300;
 const READING: &str = "Reading namespaces…";
 const FORBIDDEN: &str = "Not allowed to list namespaces. You can type a namespace.";
 const FAILED: &str = "Couldn’t list namespaces. You can type a namespace.";
+pub(super) const LOOKUP: &str = "Look Up Namespaces";
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Choice {
+    Namespace(String),
+    Lookup,
+}
+
+impl Choice {
+    pub(super) fn label(&self) -> &str {
+        match self {
+            Self::Namespace(name) => name,
+            Self::Lookup => LOOKUP,
+        }
+    }
+}
 
 pub(super) enum Read {
     Waiting(u64),
@@ -75,6 +91,17 @@ pub(super) fn suggestions(app: &App, context: &Context) -> Vec<(String, String)>
     out
 }
 
+pub(super) fn choices(app: &App, context: &Context) -> Vec<(Choice, String)> {
+    let mut rows: Vec<_> = suggestions(app, context)
+        .into_iter()
+        .map(|(name, note)| (Choice::Namespace(name), note))
+        .collect();
+    if !requested(&app.cx.kube.0.borrow(), context) {
+        rows.push((Choice::Lookup, String::new()));
+    }
+    rows
+}
+
 pub(super) fn answered(app: &mut App, value: &Value) -> bool {
     let Some(context) = selected(app) else {
         return true;
@@ -121,35 +148,21 @@ pub(super) fn answered(app: &mut App, value: &Value) -> bool {
     true
 }
 
-/// A field click places the text caret and offers local choices. The chevron or Down
-/// explicitly asks the cluster if its choices have not already been listed.
-pub(super) fn open_suggestions(app: &mut App, fetch: bool) {
+/// A field click or Down offers choices. Only activating the lookup row can start a read.
+pub(super) fn open_suggestions(app: &App) {
     let Some(context) = selected(app) else {
         return;
     };
-    let first = suggestions(app, &context)
-        .into_iter()
-        .next()
-        .map(|row| row.0);
-    let mut state = app.cx.kube.0.borrow_mut();
-    state.suggesting = first;
-    drop(state);
-    if fetch {
-        request(app, &context);
-    }
+    app.cx.kube.0.borrow_mut().suggesting =
+        Some(Choice::Namespace(own_namespace(&context).to_owned()));
 }
 
 pub(super) fn toggle(app: &mut App) {
-    let Some(context) = selected(app) else {
-        return;
-    };
-    let mut state = app.cx.kube.0.borrow_mut();
-    if requested(&state, &context) && state.suggesting.take().is_some() {
+    if app.cx.kube.0.borrow_mut().suggesting.take().is_some() {
         return;
     }
-    drop(state);
     focus_on(app, Focus::Namespace);
-    open_suggestions(app, true);
+    open_suggestions(app);
 }
 
 fn requested(state: &Inner, context: &Context) -> bool {
@@ -166,6 +179,7 @@ fn request(app: &mut App, context: &Context) {
     }
     let n = super::super::requests::next();
     state.namespace_read = Some((context.name.clone(), Read::Waiting(n)));
+    state.suggesting = Some(Choice::Namespace(own_namespace(context).to_owned()));
     drop(state);
     launch_asked(
         app,
@@ -175,7 +189,7 @@ fn request(app: &mut App, context: &Context) {
     );
 }
 
-pub(super) fn move_selection(app: &App, all: &[(String, String)], step: isize) {
+pub(super) fn move_selection(app: &App, all: &[(Choice, String)], step: isize) {
     let mut state = app.cx.kube.0.borrow_mut();
     let at = all
         .iter()
@@ -189,7 +203,7 @@ pub(super) fn move_selection(app: &App, all: &[(String, String)], step: isize) {
 }
 
 pub(super) fn visible_choices(app: &App, context: &Context, room: f32) -> std::ops::Range<usize> {
-    let all = suggestions(app, context);
+    let all = choices(app, context);
     let cap = ((room / ROW_HEIGHT).floor() as usize).min(MAX_VISIBLE);
     let state = app.cx.kube.0.borrow();
     let lit = all
@@ -206,21 +220,31 @@ pub(super) fn suggest_key(app: &mut App, key: &WinitKey) -> bool {
     let Some(context) = selected(app) else {
         return false;
     };
-    let all = suggestions(app, &context);
+    let all = choices(app, &context);
     match key {
-        WinitKey::Named(NamedKey::ArrowDown) => {
-            request(app, &context);
-            move_selection(app, &all, 1);
-        }
+        WinitKey::Named(NamedKey::ArrowDown) => move_selection(app, &all, 1),
         WinitKey::Named(NamedKey::ArrowUp) => move_selection(app, &all, -1),
         WinitKey::Named(NamedKey::Enter) => {
-            pick(app, all.into_iter().find(|s| s.0 == lit).map(|s| s.0));
+            activate(app, all.into_iter().find(|s| s.0 == lit).map(|s| s.0));
         }
         WinitKey::Named(NamedKey::Escape) => app.cx.kube.0.borrow_mut().suggesting = None,
         _ => return false,
     }
     redraw(app);
     true
+}
+
+pub(super) fn activate(app: &mut App, choice: Option<Choice>) {
+    match choice {
+        Some(Choice::Lookup) => {
+            if let Some(context) = selected(app) {
+                request(app, &context);
+            }
+            redraw(app);
+        }
+        Some(Choice::Namespace(name)) => pick(app, Some(name)),
+        None => pick(app, None),
+    }
 }
 
 pub(super) fn pick(app: &mut App, name: Option<String>) {

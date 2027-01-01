@@ -9,7 +9,7 @@ enum Node {
     Context(String),
     Namespace,
     NamespaceChoices,
-    NamespaceOption(String),
+    NamespaceOption(namespaces::Choice),
     Open,
     Load,
     Filter(bool),
@@ -96,14 +96,17 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
         say(Node::None, status, false);
     }
     if let Some(lit) = lit {
-        for (name, hint) in suggestions(app, &context) {
-            let words = if hint.is_empty() {
-                format!("{name}, namespace option")
+        for (choice, hint) in namespaces::choices(app, &context) {
+            let label = choice.label();
+            let words = if choice == namespaces::Choice::Lookup {
+                format!("{label}, button")
+            } else if hint.is_empty() {
+                format!("{label}, namespace option")
             } else {
-                format!("{name}, namespace option, {hint}")
+                format!("{label}, namespace option, {hint}")
             };
-            let on = lit == name;
-            say(Node::NamespaceOption(name), words, on);
+            let on = lit == choice;
+            say(Node::NamespaceOption(choice), words, on);
         }
     }
     say(Node::Open, OPEN_SHELL.to_owned(), focus == Focus::Open);
@@ -136,12 +139,11 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
         Shown::Failed(why) => say(Node::None, why.clone(), false),
         Shown::NotAsked => say(Node::None, LOOK.to_owned(), false),
         Shown::Listed(p) if p.rows.is_empty() => {
-            let words = if app.cx.kube.0.borrow().problems_only {
-                no_problems(&p.namespace)
-            } else {
-                no_pods(&p.namespace)
-            };
-            say(Node::None, words, false);
+            say(
+                Node::None,
+                empty_list(p, app.cx.kube.0.borrow().problems_only),
+                false,
+            );
         }
         Shown::Listed(_) => {}
     }
@@ -212,7 +214,7 @@ pub(in crate::app) fn accessible_click(app: &mut App, at: usize) -> bool {
         }
         Node::Namespace => focus_on(app, Focus::Namespace),
         Node::NamespaceChoices => namespaces::toggle(app),
-        Node::NamespaceOption(name) => pick(app, Some(name)),
+        Node::NamespaceOption(choice) => namespaces::activate(app, Some(choice)),
         Node::Open => open_shell(app, false),
         Node::Load => load(app),
         Node::Filter(only) => {

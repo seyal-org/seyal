@@ -36,11 +36,14 @@ fn a_pod_state_is_told_in_plain_words() {
         let row = rows.iter().find(|r| r.name == name).unwrap();
         pods::state_line(row)
     };
-    assert_eq!(line("api-1"), "Running 2 of 2 ready, 5 days");
-    assert_eq!(line("cache-0"), "Keeps crashing 14 restarts in 3 hours");
-    assert_eq!(line("web-2"), "Starting for 12 min");
-    assert_eq!(line("job-9"), "Finished 2 days ago");
-    assert_eq!(line("db-0"), "Cannot get its image 30 min");
+    assert_eq!(line("api-1"), "Running 2 of 2 ready, Started 5 days ago");
+    assert_eq!(
+        line("cache-0"),
+        "Keeps crashing 14 restarts, Started 3 hours ago"
+    );
+    assert_eq!(line("web-2"), "Starting, Started 12 min ago");
+    assert_eq!(line("job-9"), "Finished, Started 2 days ago");
+    assert_eq!(line("db-0"), "Cannot get its image, Started 30 min ago");
     // Kubernetes' own word is kept beside the plain one.
     let crashing = rows.iter().find(|r| r.name == "cache-0").unwrap();
     assert_eq!(crashing.status, "CrashLoopBackOff");
@@ -142,4 +145,23 @@ fn the_selected_pods_buttons_say_their_keys() {
     for want in ["Shell S", "Logs L", "Forward\u{2026} F"] {
         assert!(texts.contains(&want.to_owned()), "{want}: {texts:?}");
     }
+}
+
+#[test]
+fn a_capped_read_never_says_no_pod_has_a_problem() {
+    let pods = Pods {
+        context: "staging-eu".into(),
+        namespace: "web".into(),
+        rows: Vec::new(),
+        omitted: 40,
+        problem: None,
+        at: "14:20".into(),
+    };
+    assert_eq!(empty_list(&pods, true), "No problems among the pods shown.");
+    assert_eq!(empty_list(&pods, false), "No pods to show from this read.");
+    let whole = Pods { omitted: 0, ..pods };
+    assert_eq!(
+        empty_list(&whole, true),
+        "No pod has a problem in namespace web."
+    );
 }

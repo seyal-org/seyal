@@ -195,7 +195,6 @@ fn steps(app: &App) -> (Vec<Step>, Option<usize>) {
     };
     let via = words(&reply["reached"]["via"], 512);
     let user = words(&reply["user"], 255);
-    let key = words(&reply["identity_file"], 1024);
     let check = |name: &str| {
         reply["checks"]
             .as_array()
@@ -259,18 +258,7 @@ fn steps(app: &App) -> (Vec<Step>, Option<usize>) {
                 ),
                 (2, Mark::Ok) if user.is_empty() => ("Signed in".to_owned(), None),
                 (2, Mark::Ok) => (format!("Signed in as {user}"), None),
-                (2, Mark::Failed) => (
-                    "Sign-in refused".to_owned(),
-                    Some(if key.is_empty() {
-                        "The host answered but did not accept your keys.".to_owned()
-                    } else {
-                        format!(
-                            "The host answered but did not accept {}, the key this host is set \
-                             to use.",
-                            super::super::panel::fields::leaf(&key)
-                        )
-                    }),
-                ),
+                (2, Mark::Failed) => ("Sign-in refused".to_owned(), detail),
                 (2, _) => ("Sign-in not tried".to_owned(), None),
                 (_, Mark::Ok) => (ready(&detail.unwrap_or_default()), Some(RAN.to_owned())),
                 (_, Mark::Failed) => ("System check failed".to_owned(), detail),
@@ -299,19 +287,17 @@ pub(super) fn verdict(app: &App) -> Option<(String, bool)> {
         h if h.is_empty() => test.label.clone(),
         h => h,
     };
-    let key = words(&reply["identity_file"], 1024);
     let said = match failed {
+        None if passed(&steps) && reply["reused"] == true => {
+            "Good. The existing connection is ready.".to_owned()
+        }
         None if passed(&steps) => "Good. Seyal signed in and the host is ready.".to_owned(),
         None => return None,
         Some(0) => format!("No answer from {host}."),
         Some(1) => {
             "The host key is not the one you know. Seyal never accepts it for you.".to_owned()
         }
-        Some(2) if key.is_empty() => "Wrong key: the host did not accept your keys.".to_owned(),
-        Some(2) => format!(
-            "Wrong key: the host did not accept {}.",
-            super::super::panel::fields::leaf(&key)
-        ),
+        Some(2) => "SSH sign-in was refused.".to_owned(),
         Some(_) => "Signed in, but the system check did not pass.".to_owned(),
     };
     Some((said, failed.is_none()))

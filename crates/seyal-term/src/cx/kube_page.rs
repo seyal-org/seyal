@@ -43,7 +43,9 @@ use choice::{chosen_is_gone, own_namespace, selected, shown};
 use env_labels::{labels, take_labels};
 pub(super) use env_labels::{refresh, tick};
 use layout::{Places, places};
-use namespaces::{open_suggestions, pick, suggest_key, suggestions};
+#[cfg(test)]
+use namespaces::suggestions;
+use namespaces::{open_suggestions, suggest_key};
 use paint::{draw_list, draw_panel};
 #[cfg(test)]
 #[path = "kube_page_tests.rs"]
@@ -140,7 +142,7 @@ struct Inner {
     namespace_read: Option<(String, namespaces::Read)>,
     error: Option<&'static str>,
     /// The lit namespace of the open suggestions, by name.
-    suggesting: Option<String>,
+    suggesting: Option<namespaces::Choice>,
     pods: Option<Pods>,
     /// The context, namespace and request number a read is on its way for.
     loading: Option<(String, String, u64)>,
@@ -422,8 +424,13 @@ fn filter_words(all: usize, problems: usize) -> [String; 2] {
 }
 
 /// What is said when the filter leaves no pod.
-fn no_problems(namespace: &str) -> String {
-    format!("No pod has a problem in namespace {namespace}.")
+fn empty_list(pods: &Pods, problems_only: bool) -> String {
+    match (problems_only, pods.omitted > 0) {
+        (true, true) => "No problems among the pods shown.".to_owned(),
+        (true, false) => format!("No pod has a problem in namespace {}.", pods.namespace),
+        (false, true) => "No pods to show from this read.".to_owned(),
+        (false, false) => no_pods(&pods.namespace),
+    }
 }
 
 /// Shows all the pods, or only those in trouble. The pod chosen stays chosen when it is still
@@ -969,7 +976,7 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
             match focus {
                 Focus::List => move_context(app, down),
                 Focus::Pods(_) => move_pod(app, down),
-                Focus::Namespace if down => open_suggestions(app, true),
+                Focus::Namespace if down => open_suggestions(app),
                 // With no pod chosen, an arrow from the buttons above the list chooses one.
                 Focus::Open | Focus::Load | Focus::Filter
                     if app.cx.kube.0.borrow().pod == NO_POD =>
@@ -1082,12 +1089,14 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
     let suggesting = app.cx.kube.0.borrow().suggesting.is_some();
     if suggesting {
         let picked = at.suggest.iter().find(|(_, r)| contains(*r, point));
-        let name = picked.and_then(|(i, _)| {
+        let choice = picked.and_then(|(i, _)| {
             let context = selected(app)?;
-            suggestions(app, &context).get(*i).map(|s| s.0.clone())
+            namespaces::choices(app, &context)
+                .get(*i)
+                .map(|s| s.0.clone())
         });
-        let used = name.is_some();
-        pick(app, name);
+        let used = choice.is_some();
+        namespaces::activate(app, choice);
         if used {
             return true;
         }
@@ -1109,7 +1118,7 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
     } else if inside(at.field) {
         focus_on(app, Focus::Namespace);
         point_namespace(app, at.field, point[0]);
-        open_suggestions(app, false);
+        open_suggestions(app);
     } else if inside(at.open) {
         focus_on(app, Focus::Open);
         open_shell(app, app.modifiers.alt_key());
@@ -1188,7 +1197,7 @@ pub(super) fn wheel(app: &mut App, _page: Page, delta: MouseScrollDelta) -> bool
         if let Some(context) = selected(app) {
             namespaces::move_selection(
                 app,
-                &suggestions(app, &context),
+                &namespaces::choices(app, &context),
                 (travel.abs() / namespaces::ROW_HEIGHT)
                     .ceil()
                     .copysign(travel) as isize,

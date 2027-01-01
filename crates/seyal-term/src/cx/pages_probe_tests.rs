@@ -46,15 +46,15 @@ fn the_keys_page_asks_which_hosts_use_them_only_on_a_press() {
     let mut app = app_with(stub().with("sshkey.list", listed(true)));
     reads::keys_answered(&mut app, &listed(false));
     let said = words(&page(&mut app, Page::Keys)).join("\n");
-    assert!(!said.contains("Used by"), "{said}");
+    assert!(!said.contains("May be offered"), "{said}");
     assert!(said.contains("Match exec"), "{said}");
     let lines = page(&mut app, Page::Keys);
-    press(&mut app, &lines, "Show Hosts Using These Keys");
+    press(&mut app, &lines, "Check Server Settings");
     assert_eq!(launched(&app), [("sshkey.list".to_owned(), json!({}))]);
     reads::keys_answered(&mut app, &listed(true));
     let said = words(&page(&mut app, Page::Keys)).join("\n");
-    assert!(said.contains("Used by 1 host"), "{said}");
-    assert!(!said.contains("Show Hosts Using"), "{said}");
+    assert!(said.contains("May be offered to 1 server"), "{said}");
+    assert!(!said.contains("Check Server Settings"), "{said}");
     // A service from before `usage: false` says so in words, not in its parameter error.
     let refused = json!({"error": {"code": "invalid_params",
         "message": "sshkey.list has no parameter \"usage\"; it takes none"}});
@@ -64,7 +64,7 @@ fn the_keys_page_asks_which_hosts_use_them_only_on_a_press() {
     assert!(!said.contains("no parameter"), "{said}");
     // The full list still works there, so the button stays.
     let lines = page(&mut app, Page::Keys);
-    press(&mut app, &lines, "Show Hosts Using These Keys");
+    press(&mut app, &lines, "Check Server Settings");
 }
 
 fn many(n: usize, f: impl Fn(String, usize) -> Value) -> Value {

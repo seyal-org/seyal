@@ -605,8 +605,8 @@ fn keys_list_shows_loaded_and_not_loaded_without_reading_key_files() {
     app.cx_answered(
         "sshkey.list",
         &json!({"keys": [
-            {"file": "/home/x/.ssh/id_ed25519", "in_agent": true},
-            {"file": "/home/x/.ssh/deploy_ed25519", "in_agent": false}]}),
+            {"file": "/home/x/.ssh/id_ed25519", "in_agent": true, "fingerprint": "SHA256:a"},
+            {"file": "/home/x/.ssh/deploy_ed25519", "in_agent": false, "fingerprint": "SHA256:b"}]}),
     );
     assert!(says(&app, "Loaded"));
     press(&mut app, Stop::Field(Field::Key));

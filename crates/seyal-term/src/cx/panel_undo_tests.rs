@@ -107,3 +107,28 @@ fn undo_restores_a_group_choice_through_the_group_action() {
     assert_eq!(sent[1]["group"], json!(original));
     assert!(!offers_undo(&app));
 }
+
+#[test]
+fn undo_never_overwrites_a_change_another_window_made() {
+    let mut app = on(stub(), "h1");
+    retype(&mut app, Field::Port, "2222");
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(edits(&app).len(), 1);
+    // Another window saves its own port for the host meanwhile.
+    let mut hosts = fleet();
+    hosts[0]["port"] = json!(3333);
+    app.cx
+        .view
+        .stub
+        .as_mut()
+        .unwrap()
+        .replies
+        .insert("host.list".to_owned(), Ok(json!(hosts)));
+    undo_chord(&mut app);
+    assert_eq!(
+        edits(&app).len(),
+        1,
+        "undo sent nothing over the other change"
+    );
+    assert!(!offers_undo(&app));
+}

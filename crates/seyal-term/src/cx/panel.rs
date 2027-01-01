@@ -86,6 +86,9 @@ pub(super) enum Stop {
 #[derive(Default)]
 pub(in crate::app) struct State {
     pub(super) stop: Stop,
+    /// The primary button was last told to a screen reader as Go to Pane: a press queued on it
+    /// goes to a pane or says it is gone, and never connects.
+    pub(super) spoke_go: std::cell::Cell<bool>,
     /// The text field that had the keyboard when input was last handled, by host.
     active: Option<(String, Field)>,
     /// The host shown when input was last handled.
@@ -109,8 +112,10 @@ pub(in crate::app) struct State {
     scroll: f32,
     /// Hosts changed in a way that open panes do not have yet.
     applies: BTreeSet<String>,
-    /// The last edit that was saved, and what undoes it: `(host, field, params)`.
-    undo: Option<(String, Field, Value)>,
+    /// The last edit that was saved, and what undoes it: `(host, field, params, saved)`.
+    /// `saved` is what the field held right after that edit, read back; undo only goes on while
+    /// the field still holds it, so that another window's change is never overwritten.
+    undo: Option<(String, Field, Value, Option<Value>)>,
 }
 
 // ---------------------------------------------------------------- what is shown
@@ -384,7 +389,7 @@ fn commit(app: &mut App, host: &str, field: Field) {
             let before = fields::undo_of(&record, field);
             match view::panel_call(app, "host.edit", params) {
                 Ok(_) => {
-                    app.cx.panel.undo = before.map(|p| (host.to_owned(), field, p));
+                    app.cx.panel.undo = before.map(|p| (host.to_owned(), field, p, None));
                     app.cx.panel.drafts.drop(host, field);
                     changed(app, host, field);
                 }
@@ -452,6 +457,7 @@ fn refuse(app: &mut App, host: &str, field: Field, why: String) {
 /// A value was saved: read it back.
 fn changed(app: &mut App, host: &str, field: Field) {
     view::reload(app);
+    seal_undo(app, host);
     if field.of_the_connection()
         && view::hosts(app)
             .iter()
@@ -463,22 +469,56 @@ fn changed(app: &mut App, host: &str, field: Field) {
 }
 
 pub(super) fn remember_choice(app: &mut App, host: &str, field: Field, before: Value) {
-    app.cx.panel.undo = Some((host.to_owned(), field, before));
+    app.cx.panel.undo = Some((host.to_owned(), field, before, None));
+}
+
+/// What the field holds now, in one shape whoever saved it.
+fn held(app: &App, host: &str, field: Field) -> Option<Value> {
+    match field {
+        Field::Group => view::hosts(app)
+            .iter()
+            .find(|h| h.id == host)
+            .map(|h| json!(h.group)),
+        Field::Environment => Some(json!(view::own_label(app, host))),
+        _ => view::record(app, host).and_then(|record| fields::undo_of(record, field)),
+    }
+}
+
+/// The hosts were read back after a save: the field's value now is what undo may overwrite.
+pub(super) fn seal_undo(app: &mut App, host: &str) {
+    let Some((_, field, ..)) = app.cx.panel.undo.clone().filter(|u| u.0 == host) else {
+        return;
+    };
+    let now = held(app, host, field);
+    if let Some(undo) = app.cx.panel.undo.as_mut() {
+        undo.3 = now;
+    }
 }
 
 pub(super) fn choice_undone(app: &mut App, host: &str, field: Field) {
     app.cx
         .panel
         .undo
-        .take_if(|(id, saved, _)| id == host && *saved == field);
+        .take_if(|(id, saved, ..)| id == host && *saved == field);
     app.announce(format!("Undid the change to {}.", field.label()));
 }
 
 /// Puts back what the last saved edit of this host replaced. False when there is none.
 fn undo_last(app: &mut App, host: &str) -> bool {
-    let Some((_, field, mut params)) = app.cx.panel.undo.clone().filter(|(h, ..)| h == host) else {
+    let Some((_, field, mut params, saved)) = app.cx.panel.undo.clone().filter(|(h, ..)| h == host)
+    else {
         return false;
     };
+    view::reload(app);
+    if saved.is_none() || held(app, host, field) != saved {
+        app.cx.panel.undo = None;
+        app.announce(format!(
+            "{} changed since, so it was not undone.",
+            field.label()
+        ));
+        app.force_dirty = true;
+        return true;
+    }
     if matches!(field, Field::Group | Field::Environment) {
         view::undo_choice(app, host, field, &params);
         return true;
@@ -773,12 +813,25 @@ fn activate(app: &mut App, stop: Stop) {
     match stop {
         Stop::Star => view::toggle_favorite(app, &host.id),
         Stop::Primary => {
-            read_settings(app, &record);
-            connect(app, &host.id, How::Return);
+            // Go to Pane names one open pane and reads no settings; only Connect does.
+            if !host.panes.is_empty() {
+                view::go_to_host_pane(app, &host.id);
+            } else {
+                read_settings(app, &record);
+                connect(app, &host.id, How::Return);
+            }
         }
         Stop::NewPane => {
             read_settings(app, &record);
-            connect(app, &host.id, How::Return);
+            connect(
+                app,
+                &host.id,
+                if host.panes.is_empty() {
+                    How::Return
+                } else {
+                    How::NewTab
+                },
+            );
         }
         Stop::NewSplit => connect(app, &host.id, How::SplitRight),
         Stop::CopyFiles => upload(app, &host),

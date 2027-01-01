@@ -339,7 +339,7 @@ Seyal has no key store, and it never stores a private key or a passphrase. Your 
 
 A key whose path is too long to hold is not listed, and the page says so.
 
-The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer in time shows **Not checked**. **Show Hosts Using These Keys** runs `ssh -G` for every saved host and gives the count for each key. An identity path through a symlink counts toward the same key.
+The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer, or whose fingerprint could not be read, shows **Not known**. **Check Server Settings** runs `ssh -G` for every saved host and says how many servers may be offered each key, from what your SSH configuration names. An identity path through a symlink counts toward the same key.
 
 **Not in release 1.0.0.** See [key details and public-key copy](/help/release-status/#keys).
 

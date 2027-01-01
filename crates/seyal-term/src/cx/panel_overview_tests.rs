@@ -108,8 +108,17 @@ fn an_open_host_names_its_panes_its_forwards_and_its_agents() {
     let mut app = fresh("h1");
     give_pane(&mut app, "h1", "orders-db");
     let spoken = spoken_rows(&app);
+    // One Go to Pane, the header's; the tab's first button opens a new pane.
+    assert_eq!(
+        spoken
+            .iter()
+            .filter(|r| r.starts_with("Go to Pane"))
+            .count(),
+        1,
+        "{spoken:#?}"
+    );
     assert!(
-        spoken.iter().any(|r| r.starts_with("Go to Pane ")),
+        spoken.contains(&"New Pane, button".to_owned()),
         "{spoken:#?}"
     );
     assert!(spoken.contains(&"1 pane open".to_owned()), "{spoken:#?}");
@@ -201,4 +210,78 @@ fn the_compact_host_header_keeps_its_title_and_primary_label() {
             .iter()
             .any(|t| t.text == host.label && t.size == 16.0)
     );
+}
+
+#[test]
+fn open_now_names_a_pane_by_its_tab_never_by_an_id() {
+    let mut app = fresh("h1");
+    give_pane(&mut app, "h1", "orders-db");
+    app.last_layout = json!({"model": {"workspaces": [
+        {"id": "w1", "name": "shop", "tabs": [{"id": "t1", "name": "orders"}]}]}});
+    let spoken = spoken_rows(&app);
+    assert!(spoken.contains(&"t in orders".to_owned()), "{spoken:#?}");
+    assert!(
+        !spoken
+            .iter()
+            .any(|r| r.contains(" in w1") || r.contains("t1 in")),
+        "{spoken:#?}"
+    );
+    app.last_layout = json!({});
+    let spoken = spoken_rows(&app);
+    assert!(spoken.contains(&"t".to_owned()), "{spoken:#?}");
+}
+
+fn alias_host_with_pane() -> App {
+    let mut all = fleet();
+    all[0]["ssh_alias"] = json!("prod-db");
+    all[0]["source"] = json!("/srv/cfg");
+    let mut app = opened_with(stub_with(all));
+    select_host(&mut app, "h1");
+    give_pane(&mut app, "h1", "orders-db");
+    app
+}
+
+#[test]
+fn go_to_pane_reads_no_ssh_settings_and_names_the_open_pane() {
+    let mut app = alias_host_with_pane();
+    let before = crate::app::cx::view::tests::launched(&app).len();
+    press(&mut app, Stop::Primary);
+    assert_eq!(
+        crate::app::cx::view::tests::launched(&app).len(),
+        before,
+        "{:?}",
+        crate::app::cx::view::tests::launched(&app)
+    );
+    assert_eq!(sent_named(&app, "pane.focus").len(), 1);
+    assert!(sent_named(&app, "remote.open_session").is_empty());
+}
+
+#[test]
+fn a_queued_go_to_pane_press_after_the_last_pane_closed_opens_nothing() {
+    let mut app = alias_host_with_pane();
+    let told = draw::accessible(&app);
+    let at = told
+        .iter()
+        .position(|(_, words, _)| words == "Go to Pane, button")
+        .expect("told as Go to Pane") as u64;
+    let before = crate::app::cx::view::tests::launched(&app).len();
+    app.panels.rows.clear();
+    draw::accessible_click(&mut app, told[at as usize].0);
+    assert!(sent_named(&app, "pane.focus").is_empty());
+    assert!(sent_named(&app, "remote.open_session").is_empty());
+    assert_eq!(crate::app::cx::view::tests::launched(&app).len(), before);
+    assert!(says(&app, "That pane is closed. Nothing was opened."));
+}
+
+#[test]
+fn the_overview_has_one_primary_button_when_a_pane_is_open() {
+    let mut app = fresh("h1");
+    give_pane(&mut app, "h1", "orders-db");
+    let drawn = drawn(&app);
+    assert_eq!(
+        drawn.iter().filter(|t| t.starts_with("Go to Pane")).count(),
+        1,
+        "{drawn:?}"
+    );
+    assert!(drawn.iter().any(|t| t == "New Pane"));
 }

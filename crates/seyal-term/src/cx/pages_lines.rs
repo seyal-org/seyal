@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn forward_lines(host: &Host, rows: &[Forward]) -> Vec<Line> {
+fn forward_lines(data: &Data, host: &Host, rows: &[Forward]) -> Vec<Line> {
     let mut lines = Vec::new();
     for row in rows {
         let open = row.state == forwards::State::Open;
@@ -73,19 +73,15 @@ fn forward_lines(host: &Host, rows: &[Forward]) -> Vec<Line> {
                 .with(Control::new(cmd, "use another port", Look::Link)),
             );
             // The next port nothing holds here, when the rule is a saved one to move.
-            let others: Vec<u16> = rows
-                .iter()
-                .filter_map(|r| r.listen_port)
-                .chain(std::iter::once(port))
-                .collect();
-            if let (Some(rule), Some(next)) = (
-                &row.rule_id,
-                ports::next_free(port, &others, ports::is_free),
-            ) {
+            if let Some(rule) = &row.rule_id
+                && let Some(Some(next)) =
+                    data.port_suggestions
+                        .get(&(host.id.clone(), rule.clone(), port))
+            {
                 let cmd = Cmd::UsePort {
                     host: host.id.clone(),
                     rule: rule.clone(),
-                    port: next,
+                    port: *next,
                 };
                 let label = format!("Use {next}");
                 let spoken = format!("{label}: {}", row.title);
@@ -142,7 +138,7 @@ fn forwards_lines(data: &Data, only: Option<&str>, query: &str) -> Vec<Line> {
         if only.is_none() {
             lines.push(Line::new(Body::Group(host.label.clone())));
         }
-        lines.extend(forward_lines(host, &rows));
+        lines.extend(forward_lines(data, host, &rows));
     }
     let new =
         only.map(|host| Control::new(Cmd::NewForward(host.to_owned()), NEW_FORWARD, Look::Button));

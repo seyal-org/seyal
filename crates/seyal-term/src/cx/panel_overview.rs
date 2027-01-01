@@ -13,12 +13,33 @@ pub(super) const COPY_FILES: &str = "Copy Files\u{2026}";
 pub(super) const PROTECTED_SENTENCE: &str =
     "This is a protected server. Seyal asks before pasting several lines.";
 
-/// The first button: a new pane when none is open, else the way to the one that is.
-pub(super) fn pane_label(host: &Host) -> &'static str {
-    if host.panes.is_empty() {
-        "New Pane"
-    } else {
-        GO_TO_PANE
+/// The first button always opens a pane; the header's button is the one that goes to an open one.
+pub(super) fn pane_label(_host: &Host) -> &'static str {
+    "New Pane"
+}
+
+/// A pane by the names a person sees (its title and its tab's name), never by an id.
+fn pane_words(app: &App, pane: &super::hosts::PaneRef) -> String {
+    let title = app
+        .panels
+        .rows
+        .iter()
+        .find(|row| row.pane == pane.pane)
+        .map(|row| row.title.trim())
+        .filter(|t| !t.is_empty())
+        .unwrap_or("A pane");
+    let tab = app.last_layout["model"]["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|w| w["tabs"].as_array().into_iter().flatten())
+        .find(|t| t["id"] == pane.tab.as_str())
+        .and_then(|t| t["name"].as_str())
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
+    match tab {
+        Some(tab) => crate::app::panels::plain(&format!("{title} in {tab}"), 80),
+        None => crate::app::panels::plain(title, 80),
     }
 }
 
@@ -34,18 +55,7 @@ pub(super) fn facts(app: &App, host: &Host) -> Vec<String> {
             if n == 1 { "pane" } else { "panes" }
         ));
         for pane in host.panes.iter().take(PANES_SHOWN) {
-            let name = |s: &str, default: &str| {
-                if s.is_empty() {
-                    default.to_owned()
-                } else {
-                    s.to_owned()
-                }
-            };
-            out.push(format!(
-                "{} in {}",
-                name(&pane.tab, "A pane"),
-                name(&pane.workspace, "this workspace")
-            ));
+            out.push(pane_words(app, pane));
         }
         if n > PANES_SHOWN {
             out.push(format!("and {} more", n - PANES_SHOWN));
@@ -82,14 +92,13 @@ pub(super) fn overview(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3], host: 
     let mut at = y;
     label(pen, [x, at], w, "What you can do");
     at += CAP;
-    let first = format!("{} {enter}", pane_label(host));
-    pen.button(
-        Stop::NewPane,
-        [x, at, w, ROW],
-        &first,
-        ButtonKind::Primary,
-        false,
-    );
+    // With a pane open the header holds the one primary button, Go to Pane.
+    let (first, kind) = if open {
+        (pane_label(host).to_owned(), ButtonKind::Secondary)
+    } else {
+        (format!("{} {enter}", pane_label(host)), ButtonKind::Primary)
+    };
+    pen.button(Stop::NewPane, [x, at, w, ROW], &first, kind, false);
     at += ROW + 8.0;
     let split = format!("{NEW_SPLIT} {alt}");
     pen.button(

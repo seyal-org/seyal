@@ -149,7 +149,7 @@ fn a_key_that_was_not_checked_is_not_called_unloaded_and_left_out_keys_are_count
                 "fingerprint": "SHA256:x", "passphrase": "set"}]}),
     );
     let text = drawn(&app).join(" ");
-    assert!(text.contains("Not checked"), "{text}");
+    assert!(text.contains("Not known"), "{text}");
     assert!(!text.contains("Not loaded"), "{text}");
     let (keys, left) = crate::app::cx::panel::fields::keys(&json!({"omitted": 3, "keys": []}));
     assert!(keys.is_empty());

@@ -9,6 +9,7 @@
 //! built here, laid out and drawn in `pages_draw.rs`, and worded by the four sub-views.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -387,6 +388,7 @@ pub(super) struct Host {
 pub(super) struct Data {
     pub hosts: Vec<Host>,
     pub forwards: Vec<(String, Vec<Forward>)>,
+    port_suggestions: HashMap<(String, String, u16), Option<u16>>,
     pub grants: Value,
     /// The protected targets, once the labels were read.
     pub protection: Option<agents::Protection>,
@@ -432,7 +434,7 @@ struct Inner {
     forward: inline::Draft,
     keys: Option<Result<KeyList, String>>,
     selected_key: Option<String>,
-    /// `Show Hosts Using These Keys` was pressed and its answer is out.
+    /// `Check Server Settings` was pressed and its answer is out.
     keys_asking: bool,
     keys_moved: crate::app::rules::Moved,
     shown: Option<Scope>,
@@ -1192,12 +1194,21 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
             &format!("{host} {rule}"),
             json!({"host_id": host, "rule_id": rule}),
         ),
-        Cmd::UsePort { host, rule, port } => launch_once(
-            app,
-            "forward.rule_edit",
-            &format!("{host} {rule}"),
-            json!({"host_id": host, "rule_id": rule, "listen_port": port}),
-        ),
+        Cmd::UsePort { host, rule, port } => {
+            if ports::is_free(port) {
+                launch_once(
+                    app,
+                    "forward.rule_edit",
+                    &format!("{host} {rule}"),
+                    json!({"host_id": host, "rule_id": rule, "listen_port": port}),
+                );
+            } else {
+                app.failed(
+                    "Couldn’t change the port",
+                    format!("Port {port} is no longer available."),
+                );
+            }
+        }
         Cmd::Browser(port) => {
             if let Err(e) = crate::app::links::open_web(&format!("http://127.0.0.1:{port}/")) {
                 app.failed("Couldn\u{2019}t open the browser", e);

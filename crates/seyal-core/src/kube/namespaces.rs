@@ -82,15 +82,7 @@ impl Runtime {
                     "Not allowed to list namespaces.",
                 ));
             }
-            let first = text
-                .lines()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or("");
-            let first = crate::platform::clip(first.trim(), 300);
-            return Err(err(
-                "remote_failed",
-                format!("{tool} could not list namespaces: {first}"),
-            ));
+            return Err(err("remote_failed", "Could not list namespaces."));
         }
         let list: List = serde_json::from_slice(&ran.stdout).map_err(|_| {
             err(

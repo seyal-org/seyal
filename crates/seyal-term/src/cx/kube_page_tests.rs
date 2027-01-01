@@ -311,14 +311,7 @@ fn recent_namespaces_are_suggested_newest_first() {
     press(&mut app, NamedKey::ArrowDown);
     press(&mut app, NamedKey::Enter);
     assert_eq!(namespace(&app, &context), "web");
-    assert_eq!(
-        launched(&app),
-        [(
-            "kube.namespaces".to_owned(),
-            json!({"context": "staging-eu"})
-        )],
-        "picking does not open a pane"
-    );
+    assert!(launched(&app).is_empty(), "local choices run no command");
 }
 
 #[test]
@@ -418,7 +411,7 @@ fn rows_are_announced() {
         .find(|w| w.starts_with("cache-0, "))
         .expect("pod");
     assert!(
-        cache.starts_with("cache-0, Keeps crashing 14 restarts in "),
+        cache.starts_with("cache-0, Keeps crashing 14 restarts, Started "),
         "{cache}"
     );
     for button in ["Shell: api-x7k2p", "Logs: api-x7k2p", "Forward: api-x7k2p"] {
@@ -1257,6 +1250,8 @@ fn the_namespace_picker_lists_and_selects_a_namespace_from_core() {
     pick_context(&mut app, "staging-eu");
     focus_on(&app, Focus::Namespace);
     assert!(press(&mut app, NamedKey::ArrowDown));
+    assert!(launched(&app).is_empty());
+    look_up_with_keys(&mut app);
     assert_eq!(
         launched(&app),
         [(
@@ -1284,12 +1279,24 @@ fn the_namespace_picker_lists_and_selects_a_namespace_from_core() {
     );
 }
 
+fn look_up_with_keys(app: &mut App) {
+    let local = suggestions(app, &selected(app).unwrap()).len();
+    let before = launched(app).len();
+    for _ in 0..local {
+        assert!(press(app, NamedKey::ArrowDown));
+    }
+    assert_eq!(launched(app).len(), before);
+    assert!(said(app).iter().any(|s| s == "Look Up Namespaces, button"));
+    assert!(press(app, NamedKey::Enter));
+}
+
 #[test]
 fn a_namespace_list_refusal_leaves_the_typed_field_usable() {
     let mut app = app();
     pick_context(&mut app, "staging-eu");
     text_in_namespace(&mut app, "manual");
     assert!(press(&mut app, NamedKey::ArrowDown));
+    look_up_with_keys(&mut app);
     assert!(answered(
         &mut app,
         "kube.namespaces",
@@ -1327,6 +1334,7 @@ fn a_late_namespace_reply_does_not_replace_the_current_contexts_list() {
     pick_context(&mut app, "prod-eu");
     focus_on(&app, Focus::Namespace);
     press(&mut app, NamedKey::ArrowDown);
+    look_up_with_keys(&mut app);
     let previous = pending(&app);
     pick_context(&mut app, "staging-eu");
     focus_on(&app, Focus::Namespace);
@@ -1335,6 +1343,15 @@ fn a_late_namespace_reply_does_not_replace_the_current_contexts_list() {
     click_at(&mut app, namespace_area(field));
     assert_eq!(launched(&app).len(), 1);
     click_at(&mut app, namespaces::chevron_area(field));
+    click_at(&mut app, namespaces::chevron_area(field));
+    assert_eq!(launched(&app).len(), 1);
+    let lookup = suggestions(&app, &selected(&app).unwrap()).len();
+    let row = places(&app, AREA)
+        .suggest
+        .into_iter()
+        .find(|(i, _)| *i == lookup)
+        .unwrap();
+    click_at(&mut app, row.1);
     let current = pending(&app);
     assert_ne!(previous, current);
     assert!(app.cx_answered("kube.namespaces", &reply(previous, "prod-eu", "prod-only")));
@@ -1356,6 +1373,7 @@ fn the_namespace_picker_reaches_the_last_option_in_a_compact_panel() {
     let compact = [8.0, 70.0, 480.0, 290.0];
     app.cx.kube.0.borrow_mut().area = compact;
     press(&mut app, NamedKey::ArrowDown);
+    look_up_with_keys(&mut app);
     let names: Vec<_> = (0..16).map(|i| format!("team-{i:02}")).collect();
     assert!(answered(
         &mut app,

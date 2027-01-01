@@ -218,7 +218,9 @@ fn key_details_list_four_servers_then_explain_an_unused_unverified_key() {
     assert!(placed[detail].rect[0] > placed[1].rect[0]);
     press(&mut app, &lines, "Select legacy_rsa");
     let unused = page(&mut app, Page::Keys);
-    assert!(words(&unused).contains(&"No saved server uses this key.".to_owned()));
+    assert!(
+        words(&unused).contains(&"No saved server\u{2019}s settings name this key.".to_owned())
+    );
     assert!(
         words(&unused)
             .iter()

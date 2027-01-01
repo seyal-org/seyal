@@ -817,9 +817,14 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
                 format!("{words}, button")
             }
         };
+        let chord = if open {
+            String::new()
+        } else {
+            format!(" {enter}")
+        };
         out.push((
             Press::Stop(Stop::NewPane),
-            format!("{} {enter}, button", overview::pane_label(&host)),
+            format!("{}{chord}, button", overview::pane_label(&host)),
             on(Stop::NewPane),
         ));
         out.push((
@@ -960,8 +965,12 @@ fn spoken_field(app: &App, host: &Host, record: &Record, field: Field) -> String
 
 /// What a screen reader is told of the panel and its menu: `(id offset, words, selected)`.
 pub(in super::super) fn accessible(app: &App) -> Vec<(u64, String, bool)> {
-    lines(app)
-        .into_iter()
+    let told = lines(app);
+    let go = told.iter().any(|(press, words, _)| {
+        matches!(press, Press::Stop(Stop::Primary)) && words.starts_with(GO_TO_PANE)
+    });
+    app.cx.panel.spoke_go.set(go);
+    told.into_iter()
         .enumerate()
         .map(|(i, (_, words, on))| (i as u64, words, on))
         .collect()
@@ -1000,8 +1009,17 @@ pub(in super::super) fn keys(app: &App) -> Vec<(u64, String)> {
 }
 
 pub(in super::super) fn accessible_click(app: &mut App, offset: u64) {
+    let was_go = app.cx.panel.spoke_go.get();
     let press = lines(app).into_iter().nth(offset as usize).map(|l| l.0);
     match press {
+        Some(Press::Stop(Stop::Primary)) if was_go => {
+            app.cx.panel.menu = None;
+            view::set_focus(app, Column::Panel);
+            app.cx.panel.stop = Stop::Primary;
+            if let Some((host, _)) = shown(app) {
+                view::go_to_host_pane(app, &host.id);
+            }
+        }
         Some(Press::Row(at)) => menu::run(app, at),
         Some(Press::Tab(tab)) => switch_tab(app, tab),
         Some(Press::Content(at)) => {

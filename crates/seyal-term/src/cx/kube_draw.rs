@@ -346,12 +346,17 @@ pub(super) fn draw_panel(
         Shown::NotAsked => line_at(scene, at.below, LOOK, second),
         Shown::Failed(why) => line_at(scene, at.below, why, colors.danger),
         Shown::Listed(p) if p.rows.is_empty() => {
-            let words = if app.cx.kube.0.borrow().problems_only {
-                no_problems(&p.namespace)
-            } else {
-                no_pods(&p.namespace)
-            };
+            let words = empty_list(p, app.cx.kube.0.borrow().problems_only);
             line_at(scene, at.below, &words, second);
+            if p.omitted > 0 {
+                let rows = kit::wrap_lines(&words, pw - 28.0, 12.0, 6).len();
+                line_at(
+                    scene,
+                    at.below + rows as f32 * 18.0,
+                    &omitted_words(p.omitted),
+                    second,
+                );
+            }
         }
         Shown::Listed(p) => {
             let start = scene.len();
@@ -440,15 +445,15 @@ pub(super) fn draw_panel(
             last.1[1] + last.1[3] - first.1[1] + 8.0,
         ];
         kit::popover_surface(scene, surface, kit::Radius::Popover, colors);
-        let choices = suggestions(app, &context);
+        let choices = namespaces::choices(app, &context);
         for (i, rect) in &at.suggest {
-            let (name, note) = &choices[*i];
+            let (choice, note) = &choices[*i];
             let row = [rect[0] + 4.0, rect[1], rect[2] - 8.0, rect[3]];
             let spec = kit::RowSpec {
                 hint: (!note.is_empty()).then_some(note.as_str()),
-                ..kit::RowSpec::new(name)
+                ..kit::RowSpec::new(choice.label())
             };
-            let state = if *name == lit || contains(row, app.logical_pointer()) {
+            let state = if *choice == lit || contains(row, app.logical_pointer()) {
                 kit::RowState::Selected
             } else {
                 kit::RowState::Normal

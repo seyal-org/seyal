@@ -19,15 +19,24 @@ fn a_good_test_says_so() {
 }
 
 #[test]
-fn a_wrong_key_names_the_key() {
+fn an_authentication_refusal_does_not_blame_a_configured_key() {
     let mut app = testing();
     app.cx_answered("host.check", &check_reply(Some(2), "Permission denied"));
     assert!(
-        said(&app).contains(&"Wrong key: the host did not accept id_ed25519.".to_owned()),
+        said(&app).contains(&"SSH sign-in was refused.".to_owned()),
         "{:?}",
         said(&app)
     );
-    assert!(page(&app).contains("Wrong key: the host did not accept id_ed25519."));
+    assert!(!page(&app).contains("id_ed25519"));
+}
+
+#[test]
+fn an_existing_connection_does_not_claim_a_new_sign_in() {
+    let mut app = testing();
+    let mut reply = check_reply(None, "fine");
+    reply["reused"] = json!(true);
+    app.cx_answered("host.check", &reply);
+    assert!(page(&app).contains("Good. The existing connection is ready."));
 }
 
 #[test]

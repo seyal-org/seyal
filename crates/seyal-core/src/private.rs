@@ -424,7 +424,7 @@ pub(crate) fn read_owned_regular(path: &Path, cap: u64) -> std::io::Result<Vec<u
     })
 }
 
-fn read_regular_if(
+pub(crate) fn read_regular_if(
     path: &Path,
     cap: u64,
     allowed: impl FnOnce(&std::fs::Metadata) -> bool,

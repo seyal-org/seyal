@@ -545,9 +545,9 @@ fn save_and_turn_on_adds_then_opens() {
 
 fn key_list() -> Value {
     json!({"dir": "/nowhere/.ssh", "keys": [
-        {"file": "/nowhere/.ssh/id_ed25519", "type": "ed25519", "in_agent": true,
+        {"file": "/nowhere/.ssh/id_ed25519", "type": "ed25519", "in_agent": true, "fingerprint": "SHA256:fixture-a",
          "passphrase": "set", "hosts": [1, 2, 3, 4, 5, 6, 7, 8]},
-        {"file": "/nowhere/.ssh/deploy_ed25519", "type": "ed25519", "in_agent": false,
+        {"file": "/nowhere/.ssh/deploy_ed25519", "type": "ed25519", "in_agent": false, "fingerprint": "SHA256:fixture-b",
          "passphrase": "set", "hosts": [1]},
         {"file": "/nowhere/.ssh/legacy_rsa", "public_file": "/nowhere/.ssh/legacy_rsa.pub",
          "fingerprint": "SHA256:public-fixture", "type": "rsa", "in_agent": false,
@@ -583,13 +583,13 @@ fn used_by_counts_are_worded() {
     reads::keys_answered(&mut app, &key_list());
     let all = words(&page(&mut app, Page::Keys));
     // What the key agent does with the key is said after the count.
-    assert!(
-        all[1].contains("Used by 8 hosts \u{b7} has a passphrase \u{b7} Your key agent has it.")
-    );
-    assert!(all[2].contains(
-        "Used by 1 host \u{b7} has a passphrase \u{b7} Your key agent does not have it."
+    assert!(all[1].contains(
+        "May be offered to 8 servers \u{b7} has a passphrase \u{b7} Your key agent has it."
     ));
-    assert!(all[3].contains("Used by no host \u{b7} Your key agent does not have it."));
+    assert!(all[2].contains(
+        "May be offered to 1 server \u{b7} has a passphrase \u{b7} Your key agent does not have it."
+    ));
+    assert!(all[3].contains("No matching server settings \u{b7} Your key agent does not have it."));
 }
 
 #[test]
@@ -1075,4 +1075,31 @@ fn a_forward_whose_connection_was_lost_says_so() {
     // The switch asks for the sign-in again, as for any host that is not connected.
     press(&mut app, &lines, "Orders database, switch, off");
     assert_eq!(launched(&app)[0].0, "host.connect");
+}
+
+/// The suggested port is the one drawn; a port taken since is refused, never swapped for another.
+#[test]
+fn use_port_checks_the_port_that_was_drawn_again_when_pressed() {
+    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
+    let port = held.local_addr().unwrap().port();
+    let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": port,
+        "target_host": "127.0.0.1", "target_port": 3000, "label": "Grafana", "state": "failed",
+        "last_error": format!("local port {port} is already in use by node (pid 4121)")}]);
+    let mut app = app_with(stub().with("forward.rule_list h1", rules));
+    let lines = page(&mut app, Page::Forwards);
+    let next = ports::next_free(port, &[port], ports::is_free).expect("a free port");
+    // Drawing again does not look for another port.
+    let again = words(&page(&mut app, Page::Forwards));
+    assert!(again.contains(&format!(
+        "Port {next} is free on {}.",
+        forward_form::this_machine_inside()
+    )));
+    // Something takes that port before the press.
+    let _taken = std::net::TcpListener::bind(("127.0.0.1", next)).expect("the port is free");
+    press(&mut app, &lines, &format!("Use {next}: Grafana"));
+    let edits = launched(&app)
+        .into_iter()
+        .filter(|(n, _)| n == "forward.rule_edit")
+        .count();
+    assert_eq!(edits, 0, "the port drawn was taken, so nothing is saved");
 }

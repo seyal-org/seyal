@@ -2,7 +2,7 @@
 
 use super::*;
 
-const SHOW_USAGE: &str = "Show Hosts Using These Keys";
+const SHOW_USAGE: &str = "Check Server Settings";
 const USAGE_RUNS: &str =
     "Runs ssh -G for each saved host, and with it any Match exec line of your SSH config.";
 const USAGE_ASKING: &str = "Asking ssh about your saved hosts\u{2026}";
@@ -173,14 +173,16 @@ fn details(key: &KeyRow) -> Vec<Line> {
             "Copy unavailable. {reason}"
         ))));
     }
-    lines.push(Line::new(Body::Group("Servers that use it".into())));
+    lines.push(Line::new(Body::Group(
+        "Servers that may be offered this key".into(),
+    )));
     if key.hosts == 0 {
         let reason = if key.usage_unasked {
-            "Use Show Hosts Using These Keys to check."
+            "Use Check Server Settings to look for this key."
         } else if key.hosts_unread {
             "Some servers could not be checked."
         } else {
-            "No saved server uses this key."
+            "No saved server’s settings name this key."
         };
         lines.push(Line::new(Body::Quiet(reason.into())));
     } else {
@@ -202,14 +204,8 @@ fn details(key: &KeyRow) -> Vec<Line> {
             )));
         }
     }
-    lines.push(Line::new(Body::Group("Ready to use".into())));
-    let agent = keys::agent_words(key);
-    let agent = if agent.is_empty() {
-        "Could not check every key agent."
-    } else {
-        agent
-    };
-    lines.push(Line::new(Body::Quiet(agent.into())));
+    lines.push(Line::new(Body::Group("Key Agent".into())));
+    lines.push(Line::new(Body::Quiet(keys::agent_words(key).into())));
     lines
 }
 

@@ -441,7 +441,7 @@ pub(super) fn opened(app: &mut App) {
     if app.cx.view.page == Page::Keys {
         need_keys(app);
     }
-    list::seek(app);
+    seek_hosts(app);
     if app.cx.view.cursor.is_none() {
         app.cx.view.cursor = list::default_cursor(app);
     }
@@ -586,6 +586,10 @@ pub(super) fn selected_host(app: &App) -> Option<hosts::Host> {
 
 pub(super) fn record<'a>(app: &'a App, id: &str) -> Option<&'a panel::fields::Record> {
     app.cx.view.data.records.iter().find(|r| r.id == id)
+}
+
+pub(super) fn own_label(app: &App, id: &str) -> Option<String> {
+    app.cx.view.data.own_label.get(id).cloned()
 }
 
 pub(super) fn labels(app: &App) -> &[Label] {
@@ -790,6 +794,28 @@ fn pane_opened(app: &mut App, name: &str, value: &Value) {
 }
 
 /// Leaves the view for a pane that is there.
+/// Go to Pane: one pane that is open on the host now. When it is gone, it says so and opens
+/// nothing, and no setting of the host is read.
+pub(super) fn go_to_host_pane(app: &mut App, id: &str) {
+    app.cx.view.error = None;
+    if !panel::settle(app, id) {
+        return;
+    }
+    let panes: Vec<String> = current_hosts(app)
+        .into_iter()
+        .find(|h| h.id == id)
+        .map(|h| h.panes.into_iter().map(|p| p.pane).collect())
+        .unwrap_or_default();
+    match recent_pane(app, &panes) {
+        Some(pane) => go_to(app, &pane),
+        None => {
+            let said = "That pane is closed. Nothing was opened.".to_owned();
+            app.announce(said.clone());
+            app.cx.view.error = Some(said);
+        }
+    }
+}
+
 fn go_to(app: &mut App, pane: &str) {
     app.cx_close();
     #[cfg(test)]
@@ -870,17 +896,7 @@ fn toggle(app: &mut App, key: &str, open: Option<bool>) {
         return;
     }
     app.cx.view.collapsed.insert(key.to_owned());
-    // A hidden row is not acted on.
-    let gone: BTreeSet<String> = app
-        .cx
-        .view
-        .data
-        .hosts
-        .iter()
-        .filter(|h| list::group_key(h.group.as_deref()) == key)
-        .map(|h| h.id.clone())
-        .collect();
-    app.cx.view.marked.retain(|id| !gone.contains(id));
+    trim_marks(app);
 }
 
 /// What the person was on is gone: nothing is chosen, and the keyboard goes to the list. What
@@ -947,14 +963,20 @@ fn changed(app: &mut App) {
     view.cursor = None;
     view.focus = Column::List;
     view.held = None;
-    list::seek(app);
+    seek_hosts(app);
     app.cx.view.cursor = list::default_cursor(app);
 }
 
 /// Another config file is named: the search's reads start again, so that a held Return ends.
 pub(super) fn seek_again(app: &mut App) {
-    list::seek(app);
+    seek_hosts(app);
     exact_read(app);
+}
+
+fn seek_hosts(app: &mut App) {
+    if app.cx.view.page.lists_hosts() {
+        list::seek(app);
+    }
 }
 
 /// A read a near name waited for answered: a Return pressed meanwhile, on the same text, acts.

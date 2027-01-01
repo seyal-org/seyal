@@ -519,7 +519,7 @@ pub(super) fn run(app: &mut App, at: usize) {
         return;
     };
     match chosen.act {
-        Act::GoToPane => connect(app, &host.id, How::Return),
+        Act::GoToPane => view::go_to_host_pane(app, &host.id),
         Act::Connect(how) => connect(app, &host.id, how),
         Act::Tab(tab) => show_tab(app, &host.id, tab),
         Act::Details => show_tab(app, &host.id, super::SETTINGS),
