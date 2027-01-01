@@ -27,6 +27,7 @@ mod call;
 mod call_path_tests;
 pub mod capability;
 mod closed_tabs;
+use closed_tabs::{ClosedPane, ClosedTab};
 mod cwd_save;
 mod discovery;
 pub(crate) mod embedder;
@@ -279,30 +280,6 @@ pub(crate) enum SessionStartCheckpoint {
     /// The session is in the table and the publication's locks are released.
     Published,
 }
-
-#[derive(Clone)]
-struct ClosedPane {
-    pane: Pane,
-    tab: String,
-    before: Tab,
-    after: Tab,
-    expires: Instant,
-    /// Set when the whole tab was closed: one entry per pane shares it, so one reopen brings the
-    /// tab back with all of them.
-    tab_info: Option<ClosedTab>,
-}
-
-/// Where a closed tab sat, and what is left of it when it stayed as the workspace's empty tab.
-#[derive(Clone)]
-struct ClosedTab {
-    workspace: String,
-    index: usize,
-    /// `Some` when the tab stayed behind empty (`mux.last_tab_behavior`): reopening fills it again.
-    kept_empty: Option<Tab>,
-    /// One id per close, shared by the group's entries: two closes of one tab stay two groups.
-    group: u64,
-}
-const MAX_UNDO_CLOSED: usize = 16;
 
 thread_local! {
     /// Events this thread emitted while dispatch was deferred (`Runtime::defer_dispatch`).

@@ -4,6 +4,31 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[derive(Clone)]
+pub(super) struct ClosedPane {
+    pub(super) pane: Pane,
+    pub(super) tab: String,
+    pub(super) before: Tab,
+    pub(super) after: Tab,
+    pub(super) expires: Instant,
+    /// Set when the whole tab was closed: one entry per pane shares it, so one reopen brings the
+    /// tab back with all of them.
+    pub(super) tab_info: Option<ClosedTab>,
+}
+
+/// Where a closed tab sat, and what is left of it when it stayed as the workspace's empty tab.
+#[derive(Clone)]
+pub(super) struct ClosedTab {
+    pub(super) workspace: String,
+    pub(super) index: usize,
+    /// `Some` when the tab stayed behind empty (`mux.last_tab_behavior`): reopening fills it again.
+    pub(super) kept_empty: Option<Tab>,
+    /// One id per close, shared by the group's entries: two closes of one tab stay two groups.
+    pub(super) group: u64,
+}
+
+const MAX_UNDO_CLOSED: usize = 16;
+
 static NEXT_GROUP: AtomicU64 = AtomicU64::new(1);
 
 /// A fresh id for one closed-tab group, so two closes of the same tab never merge.
