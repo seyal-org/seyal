@@ -16,12 +16,20 @@ use crate::app::{kit, tokens};
 #[path = "agent_changes.rs"]
 pub(super) mod agent_changes;
 use agent_changes::draw_agent_changes;
+pub(in crate::app) use run_evidence::button_rects;
+#[path = "right/activity_groups.rs"]
+pub(in crate::app) mod activity_groups;
+pub(in crate::app) use activity_groups::ActGroup;
 #[path = "right/changes_draw.rs"]
 mod changes_draw;
+#[path = "right/local_time.rs"]
+pub(in crate::app) mod local_time;
 #[path = "right/review_draw.rs"]
 mod review_draw;
 #[path = "right/run_evidence.rs"]
 mod run_evidence;
+#[path = "right/story.rs"]
+pub(in crate::app) mod story;
 
 /// A list row in Changes and Files (the design's file row).
 pub(crate) const LIST_ROW: f32 = 30.0;
@@ -246,6 +254,15 @@ pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayo
             }
             RightMode::Files => {}
         }
+    } else if layout.mode == RightMode::Activity
+        && let Some(note) = state.act_footer()
+    {
+        // The list keeps its room above a short note: where to find the agents at work.
+        let lines = kit::wrap_lines(note, (layout.list[2] - 16.0).max(0.0), 11.0, 3).len();
+        let height = (lines as f32 * 15.0 + 12.0).min(layout.list[3]);
+        let bottom = layout.list[1] + layout.list[3];
+        layout.footer = [layout.list[0], bottom - height, layout.list[2], height];
+        layout.list[3] -= height;
     }
     super::changes_split::arrange(&mut layout, state);
     super::review::reserve(&mut layout, rect, state);
@@ -360,7 +377,7 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
             job.label.clone()
         };
         // A job that has just started has no age to show yet.
-        let age = (job.secs >= 5).then(|| super::bell::age_text(job.secs));
+        let age = (job.secs >= 5).then(|| activity_groups::duration_words(job.secs));
         // Who runs it comes first, then where (workspace, tab and pane), then for how long.
         let trail = job
             .place
@@ -374,7 +391,8 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
                 .filter(|p| !p.is_empty())
                 .or_else(|| label.split_whitespace().next().map(str::to_owned)),
             name: label,
-            chip: Some(("Running".into(), ChipTone::Run)),
+            // The group is called "Running without an agent", so the row needs no chip.
+            chip: None,
             age: None,
             sub: Some(
                 [owner, trail, age]
@@ -383,7 +401,7 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
                     .collect::<Vec<_>>(),
             )
             .filter(|parts| !parts.is_empty())
-            .map_or_else(|| "Just started".to_owned(), |parts| parts.join(" \u{b7} ")),
+            .map_or_else(|| "Just started".to_owned(), |parts| parts.join(", ")),
             place: job.place.clone(),
         }
     })
@@ -391,29 +409,29 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum ActItem {
-    Caption(&'static str),
-    /// Row `n` of the selectable rows (background work first, then agent runs).
+    /// A group's heading and how many rows it holds.
+    Caption(ActGroup, usize),
+    /// Row `n` of the selectable rows, in group order.
     Row(usize),
 }
 
 /// The Activity list top to bottom: a caption, then its rows, for each group that has rows.
-/// Agents are not listed here: the sidebar shows them.
-pub(in crate::app) fn act_items(background: usize, runs: usize) -> Vec<ActItem> {
+/// `groups` are the groups in list order with their row counts. Working agents are not listed
+/// here when the sidebar shows them.
+pub(in crate::app) fn act_items(groups: &[(ActGroup, usize)]) -> Vec<ActItem> {
     let mut items = Vec::new();
-    if background > 0 {
-        items.push(ActItem::Caption("Processes & jobs"));
-        items.extend((0..background).map(ActItem::Row));
-    }
-    if runs > 0 {
-        items.push(ActItem::Caption("Agent runs · E exports"));
-        items.extend((background..background + runs).map(ActItem::Row));
+    let mut next = 0;
+    for &(group, count) in groups.iter().filter(|(_, count)| *count > 0) {
+        items.push(ActItem::Caption(group, count));
+        items.extend((next..next + count).map(ActItem::Row));
+        next += count;
     }
     items
 }
 
 fn act_height(item: ActItem) -> f32 {
     match item {
-        ActItem::Caption(_) => kit::CAPTION_HEIGHT,
+        ActItem::Caption(..) => kit::GROUP_HEIGHT,
         ActItem::Row(_) => ACT_ROW,
     }
 }
@@ -451,7 +469,7 @@ pub(in crate::app) fn act_keep_visible(
         return first.min(items.len().saturating_sub(1));
     };
     // The caption above the first row of a group comes with it.
-    let top = if at > 0 && matches!(items[at - 1], ActItem::Caption(_)) {
+    let top = if at > 0 && matches!(items[at - 1], ActItem::Caption(..)) {
         at - 1
     } else {
         at
@@ -486,126 +504,34 @@ pub(in crate::app) fn act_hit(
 }
 
 impl PanelsState {
-    fn activity_runs(&self) -> impl Iterator<Item = &super::activity::RunItem> {
-        let visible_sidebar = self.sidebar_on
-            && self.sidebar_fits.get()
-            && !self.rail_shown()
-            && (self.tabs_titlebar || !self.agents_collapsed);
-        let sidebar_runs: std::collections::HashSet<_> = self
-            .activity
-            .agents
-            .iter()
-            .filter_map(|agent| agent.run_id.as_deref())
-            .collect();
-        self.activity.runs.iter().filter(move |run| {
-            !visible_sidebar
-                || run.disposition != "live"
-                || !sidebar_runs.contains(run.run_id.as_str())
-                || self
-                    .run_evidence
-                    .as_ref()
-                    .is_some_and(|selected| selected.run_id == run.run_id)
-        })
-    }
-
-    /// The Activity rows as the panel lists them: background work, then agent runs.
+    /// The Activity rows as the panel lists them: jobs without an agent, then runs by day.
     pub(crate) fn act_rows(&self) -> Vec<ActRow> {
-        let mut rows: Vec<ActRow> = act_background(self).collect();
-        rows.extend(self.activity_runs().map(|run| {
-            ActRow {
-                key: None,
-                run_id: Some(run.run_id.clone()),
-                name: format!(
-                    "{}{} · {}",
-                    "  ".repeat(run.depth),
-                    run.agent,
-                    super::activity::disposition_label(&run.disposition, run.state)
-                ),
-                tile: Some("agent".into()),
-                chip: run_chip(run.state, run.needs_attention, run.disposition == "live"),
-                age: None,
-                sub: [
-                    (!run.activity.is_empty()).then(|| run.activity.clone()),
-                    run.parent_run_id.as_ref().map(|id| {
-                        let shown = id.chars().take(12).collect::<String>();
-                        if self.activity.runs.iter().any(|candidate| {
-                            &candidate.run_id == id && candidate.root_run_id == run.root_run_id
-                        }) {
-                            format!("child of {shown}")
-                        } else if self
-                            .activity
-                            .runs
-                            .iter()
-                            .any(|candidate| &candidate.run_id == id)
-                        {
-                            format!("parent in another root {shown}")
-                        } else {
-                            format!("parent not loaded {shown}")
-                        }
-                    }),
-                    Some(run.source.clone()),
-                    run.pinned.then(|| "Pinned".into()),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · "),
-                place: None,
-            }
-        }));
-        if let Some(notice) = &self.activity.runs_notice {
-            rows.push(ActRow {
-                key: None,
-                run_id: None,
-                name: "Run history unavailable".into(),
-                tile: Some("command".into()),
-                chip: None,
-                age: None,
-                sub: notice.clone(),
-                place: None,
-            });
-        }
-        if self.activity.runs_loading || self.activity.runs_more {
-            rows.push(ActRow {
-                key: Some("activity:more-runs".into()),
-                run_id: None,
-                name: if self.activity.runs_loading {
-                    "Loading more runs…".into()
-                } else {
-                    "More run history".into()
-                },
-                tile: Some("agent".into()),
-                chip: None,
-                age: None,
-                sub: if self.activity.runs_loading {
-                    "Please wait".into()
-                } else {
-                    "Load the next stable page".into()
-                },
-                place: None,
-            });
-        }
-        rows
+        self.act_rows_at(super::run_now::now_ms())
     }
 
-    fn act_run_row_count(&self) -> usize {
-        self.activity_runs().count()
-            + usize::from(self.activity.runs_notice.is_some())
-            + usize::from(self.activity.runs_loading || self.activity.runs_more)
+    pub(crate) fn act_rows_at(&self, now_ms: u64) -> Vec<ActRow> {
+        self.act_grouped_at(now_ms)
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect()
     }
 
     pub(crate) fn act_row_count(&self) -> usize {
-        self.activity.background.len() + self.act_run_row_count()
+        self.activity.background.len() + self.run_rows(super::run_now::now_ms()).len()
     }
 
     pub(crate) fn act_item_count(&self) -> usize {
-        let background = self.activity.background.len();
-        let runs = self.act_run_row_count();
-        background + runs + usize::from(background > 0) + usize::from(runs > 0)
+        self.act_items().len()
     }
 
     pub(crate) fn act_items(&self) -> Vec<ActItem> {
-        act_items(self.activity.background.len(), self.act_run_row_count())
+        self.act_items_at(super::run_now::now_ms())
+    }
+
+    pub(crate) fn act_items_at(&self, now_ms: u64) -> Vec<ActItem> {
+        act_items(&activity_groups::group_counts(
+            self.act_grouped_at(now_ms).into_iter().map(|(g, _)| g),
+        ))
     }
 }
 
@@ -959,7 +885,7 @@ fn draw_changes(
         let id = run.run_id.chars().take(12).collect::<String>();
         let timeline = run.timeline.last().map_or_else(
             || "no timeline events".to_owned(),
-            |event| format!("latest: {}", plain(event, 96)),
+            |event| format!("latest: {}", plain(&event.text, 96)),
         );
         let worktree = if run.worktrees == 0 {
             "no linked Git worktree".to_owned()
@@ -1225,7 +1151,13 @@ fn run_chip(
         RunState::Completed => return None,
         RunState::Failed => ChipTone::Bad,
     };
-    Some((state.label().into(), tone))
+    // One word for a finished run: the Summary's own `Done`, in the done colour.
+    let word = if state == RunState::Completed {
+        "Done"
+    } else {
+        state.label()
+    };
+    Some((word.into(), tone))
 }
 
 impl ChipTone {

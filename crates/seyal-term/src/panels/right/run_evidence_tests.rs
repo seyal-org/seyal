@@ -47,10 +47,14 @@ fn timeline_context_and_critical_notes_have_reserved_nonselectable_geometry() {
         let mut scene = UiScene::default();
         draw_right(&mut scene, rect, &state, [0.0, 0.0], colors());
         let text = texts(&scene);
-        for expected in ["Timeline", "worker · be636bb347b6"] {
+        for expected in ["Timeline", "worker"] {
             assert!(text.contains(&expected), "missing {expected:?}: {text:?}");
         }
-        for expected in ["Earlier events omitted", "Metadata only", "New activity"] {
+        assert!(
+            !text.iter().any(|line| line.contains("be636bb347b6")),
+            "ids stay under Details: {text:?}"
+        );
+        for expected in ["Earlier events omitted", "New activity"] {
             assert!(
                 text.iter().any(|line| line.contains(expected)),
                 "missing {expected:?}: {text:?}"
@@ -92,9 +96,8 @@ fn task_view_keeps_omission_and_approval_failures_visible_beside_rows() {
     for expected in [
         "Tasks 4",
         "42 tasks \u{b7} 4 open",
-        "lead · run-01234567",
         "Showing 1 of 42 task receipts",
-        "t9 · running · delivered · reply unavailable",
+        "Task, running, delivered, its reply is not available",
     ] {
         assert!(text.contains(&expected), "missing {expected:?}: {text:?}");
     }
@@ -104,6 +107,12 @@ fn task_view_keeps_omission_and_approval_failures_visible_beside_rows() {
             "missing {expected:?}: {text:?}"
         );
     }
+    assert!(
+        !text
+            .iter()
+            .any(|line| line.contains("run-01234567") || line.starts_with("t9")),
+        "ids and receipt words stay out of the list: {text:?}"
+    );
 }
 
 #[test]
@@ -137,7 +146,8 @@ fn short_context_only_reserves_lines_it_draws_and_shortens_no_git_copy() {
         "Changes",
         "Reply",
         "Tasks",
-        "\u{25b8} Details",
+        "Details",
+        "Ids and times for a bug report",
     ] {
         assert!(text.contains(&expected), "missing {expected:?}: {text:?}");
     }
@@ -146,8 +156,8 @@ fn short_context_only_reserves_lines_it_draws_and_shortens_no_git_copy() {
         "the grey key hint is replaced by the segment row: {text:?}"
     );
     assert!(
-        text.iter()
-            .any(|line| line.contains("E export \u{b7} Space pin \u{b7} Delete prune"))
+        !text.iter().any(|line| line.contains("E export")),
+        "the key list leaves the first view; the keys still work: {text:?}"
     );
     // Low-level lines live behind Details.
     assert!(text.join(" ").contains("nothing more to show"));

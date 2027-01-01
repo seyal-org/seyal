@@ -491,8 +491,13 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         panels::RunView::Timeline
     );
     assert!(app.panels.run_evidence.as_ref().unwrap().timeline_more);
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::PageDown)));
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::PageDown)));
+    // Events of one moment read once now, so it takes more pages to pass the bound.
+    for _ in 0..12 {
+        if !app.panels.run_evidence.as_ref().unwrap().timeline_more {
+            break;
+        }
+        assert!(app.panel_key(&WinitKey::Named(NamedKey::PageDown)));
+    }
     let timeline = app.panels.run_evidence.as_ref().unwrap();
     assert_eq!(
         timeline.timeline.len(),
@@ -501,8 +506,8 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
     );
     assert!(timeline.timeline_gap, "dropped older page is called out");
     assert!(
-        timeline.timeline[0].starts_with('#'),
-        "timeline rows carry their Core sequence"
+        !timeline.timeline[0].text.starts_with('#') && timeline.timeline[0].at_ms.is_some(),
+        "timeline rows are sentences with a time, not Core sequence numbers"
     );
     assert!(
         panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids,)[0]

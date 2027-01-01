@@ -301,6 +301,12 @@ frozen-dirs
 # seyal-term/src/panel_ctl/sidebar_size.rs terminal
 # seyal-term/src/panels/pane_rows.rs terminal
 # seyal-term/src/panels/right/activity_draw.rs terminal
+# seyal-term/src/panels/right/activity_groups.rs terminal
+# seyal-term/src/panels/right/activity_groups_tests.rs terminal
+# seyal-term/src/panels/right/local_time.rs terminal
+# seyal-term/src/panels/right/story.rs terminal
+# seyal-term/src/panels/right/story_tests.rs terminal
+# seyal-term/src/panel_ctl/tests/run_story.rs terminal
 # seyal-term/src/panels/tests/sidebar_inbox_tests.rs terminal
 # seyal-term/src/app/ui_tests/window_chrome.rs terminal
 # seyal-term/src/app/mouse_tests/window_chrome.rs terminal

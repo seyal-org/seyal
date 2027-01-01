@@ -218,11 +218,7 @@ impl App {
                 return true;
             }
         }
-        if self.overlay == Overlay::None
-            && let Some(button) = self.empty_workspace_button()
-            && contains(button, point)
-        {
-            self.new_tab();
+        if self.overlay == Overlay::None && self.press_empty_workspace(point) {
             self.sync();
             return true;
         }

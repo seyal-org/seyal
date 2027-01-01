@@ -86,6 +86,9 @@ fn read(root: &Path, id: &str) -> io::Result<(Record, u64)> {
         return Err(io::ErrorKind::InvalidData.into());
     }
     row.persistent = true;
+    if let Some(dir) = path.parent() {
+        super::title_store::read(dir, &mut row);
+    }
     let evidence_bytes = path
         .parent()
         .and_then(|dir| super::edit_store::read(dir, &mut row));
@@ -95,6 +98,11 @@ fn read(root: &Path, id: &str) -> io::Result<(Record, u64)> {
         row.evidence.incomplete = super::edit_store::expected(dir, &row);
     }
     Ok((row, bytes.len() as u64 + evidence_bytes.unwrap_or_default()))
+}
+
+#[cfg(test)]
+pub(super) fn read_for_test(root: &Path, id: &str) -> io::Result<(Record, u64)> {
+    read(root, id)
 }
 
 pub(super) fn save(root: &Path, row: &Record) -> io::Result<()> {
@@ -108,7 +116,12 @@ pub(super) fn save(root: &Path, row: &Record) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         let _ = super::edit_store::save(dir, row);
     }
-    private::write_durable(&path, &bytes)
+    private::write_durable(&path, &bytes)?;
+    // A title that cannot be saved only loses the title, never the run.
+    if let Some(dir) = path.parent() {
+        let _ = super::title_store::save(dir, row);
+    }
+    Ok(())
 }
 
 impl Runtime {
@@ -151,7 +164,14 @@ impl Runtime {
                             total += bytes;
                             book.rows.insert(id, record);
                         }
-                        Err(_) => book.unreadable += 1,
+                        Err(error) => {
+                            // A title without its run.json is words of a run that is gone.
+                            if error.kind() == io::ErrorKind::NotFound {
+                                let _ = super::title_store::remove(&root.join(&id));
+                                let _ = super::edit_store::remove(&root.join(&id));
+                            }
+                            book.unreadable += 1;
+                        }
                     }
                 }
             } else {

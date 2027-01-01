@@ -1,4 +1,4 @@
-use super::panels::run_now::{NowRowKind, now_summary, run_segments};
+use super::panels::run_now::{NowButtonKind, NowRowKind, RunAction, now_summary, run_segments};
 use super::*;
 
 impl App {
@@ -624,6 +624,11 @@ impl App {
             if self.changes_click(&layout, point) || self.review_click(&layout, point) {
                 return true;
             }
+            if self.click_run_button(&layout, point) {
+                self.force_dirty = true;
+                self.sync();
+                return true;
+            }
             match right_hit(&layout, point, self.panels.run_evidence.is_some()) {
                 Some(RightHit::Tab(RightMode::Changes)) => {
                     self.clear_run_detail_for_context_change();
@@ -664,6 +669,31 @@ impl App {
             self.force_dirty = true;
         }
         false
+    }
+
+    /// A press on one of the Summary's buttons.
+    fn click_run_button(&mut self, layout: &RightLayout, point: super::super::Point) -> bool {
+        let Some(run) = self
+            .panels
+            .run_evidence
+            .as_ref()
+            .filter(|run| run.view == panels::RunView::Now)
+        else {
+            return false;
+        };
+        let summary = now_summary(run, 0);
+        let hit = panels::button_rects(layout.footer, &summary.buttons)
+            .iter()
+            .position(|rect| contains(*rect, point));
+        let Some(hit) = hit else {
+            return false;
+        };
+        if summary.buttons[hit].enabled {
+            self.panels.selected =
+                summary.rows.len() + summary.buttons[..hit].iter().filter(|b| b.enabled).count();
+        }
+        self.press_run_button(summary.buttons[hit].kind);
+        true
     }
 
     /// Takes the person to the pane of the selected Activity row.
@@ -735,7 +765,8 @@ impl App {
         }
     }
 
-    /// Enter or a click on a Summary row: a linked fact opens its view, Details opens or closes.
+    /// Enter or a click on a Summary row: a linked fact opens its view, Details opens or closes,
+    /// an action of the run acts, and the rows after the last one are its buttons.
     pub(super) fn activate_now_row(&mut self, index: usize) -> bool {
         let Some(run) = self
             .panels
@@ -745,15 +776,87 @@ impl App {
         else {
             return false;
         };
-        let Some(row) = now_summary(run, 0).rows.get(index).cloned() else {
+        let summary = now_summary(run, 0);
+        if let Some(button) = summary.button_at(index).map(|at| &summary.buttons[at]) {
+            self.press_run_button(button.kind);
+            return true;
+        }
+        let Some(row) = summary.rows.get(index).cloned() else {
             return false;
         };
         match (row.kind, row.link) {
             (NowRowKind::Toggle, _) => run.details_open = !run.details_open,
+            (NowRowKind::Action(action), _) => match action {
+                RunAction::Export => self.export_selected_run(),
+                RunAction::Pin => self.toggle_selected_run_pin(),
+                RunAction::Prune => self.preview_selected_run_prune(),
+            },
             (_, Some(view)) => self.show_run_view(view),
             _ => return false,
         }
         true
+    }
+
+    /// A screen reader pressing one of the Summary's buttons or a run action under Details.
+    pub(super) fn activate_run_control(&mut self, control: panels::RunControl) -> bool {
+        match control {
+            panels::RunControl::Button(kind) => self.press_run_button(kind),
+            panels::RunControl::Action(RunAction::Export) => self.export_selected_run(),
+            panels::RunControl::Action(RunAction::Pin) => self.toggle_selected_run_pin(),
+            panels::RunControl::Action(RunAction::Prune) => self.preview_selected_run_prune(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The Summary's buttons: Review opens the run's changes; Ask for a Change writes to the same
+    /// agent through `agent.prompt`, and says why it cannot when the agent is not running.
+    pub(super) fn press_run_button(&mut self, kind: NowButtonKind) {
+        let Some(run) = self.panels.run_evidence.as_ref() else {
+            return;
+        };
+        match kind {
+            NowButtonKind::Review => self.show_run_view(panels::RunView::Changes),
+            NowButtonKind::Ask if run.disposition == "live" && !run.agent.is_empty() => {
+                let (agent, run_id) = (run.agent.clone(), run.run_id.clone());
+                if let Err(reason) = self.agent_runs_this(&agent, &run_id) {
+                    self.failed("Ask for a Change is not possible now", reason);
+                    return;
+                }
+                // `expected_run` is checked when the text is sent and never reaches Core.
+                self.ask_sidebar_name(
+                    "agent.prompt",
+                    "text",
+                    json!({ "agent": agent, "expected_run": run_id }),
+                    String::new(),
+                );
+            }
+            NowButtonKind::Ask => self.failed(
+                "Ask for a Change is not possible now",
+                "The agent is not running. Start it again to ask it for a change.",
+            ),
+        }
+    }
+
+    /// Whether the agent named `agent` is now working on run `run_id`: a later run of the same
+    /// name is another piece of work, and a request meant for this one must not reach it.
+    pub(in crate::app) fn agent_runs_this(&self, agent: &str, run_id: &str) -> Result<(), String> {
+        let current = self
+            .panels
+            .activity
+            .agents
+            .iter()
+            .find(|node| node.name == agent)
+            .and_then(|node| node.run_id.as_deref());
+        match current {
+            Some(current) if current == run_id => Ok(()),
+            Some(_) => Err(format!(
+                "{agent} is now working on another run. Open that run to ask it for a change."
+            )),
+            None => Err(format!(
+                "{agent} is not running this work now. Start it again to ask it for a change."
+            )),
+        }
     }
 
     /// A click on a list row selects it; a second click on the selected row opens it.
@@ -961,6 +1064,19 @@ impl App {
         }
         if !self.panel_unobstructed() {
             return false;
+        }
+        // Reply and Changes use Left and Right themselves; with Alt they step the run's views.
+        if focus == PanelFocus::Right
+            && self.modifiers.alt_key()
+            && self.panels.run_evidence.is_some()
+            && let WinitKey::Named(named @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) = key
+        {
+            self.step_run_segment(if *named == NamedKey::ArrowRight {
+                1
+            } else {
+                -1
+            });
+            return true;
         }
         if focus == PanelFocus::Right && (self.review_key(key) || self.changes_key(key)) {
             return true;

@@ -941,6 +941,8 @@ fn a_confirmed_folder_is_carried_for_a_pane_that_is_not_trusted() {
 #[path = "tests/run.rs"]
 mod run;
 
+#[path = "tests/run_story.rs"]
+mod run_story;
 #[path = "tests/run_summary.rs"]
 mod run_summary;
 #[path = "tests/run_timing.rs"]
