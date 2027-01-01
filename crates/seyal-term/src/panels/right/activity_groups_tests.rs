@@ -162,3 +162,18 @@ fn a_run_with_a_task_title_is_listed_by_the_title() {
         ["Fix the login test", "plain"]
     );
 }
+
+#[test]
+fn p17_the_list_row_shows_the_worst_proven_outcome_and_who_only_started_it() {
+    let state = state_with(json!([
+        {"run_id":"lead","agent":"lead","state":"done","disposition":"closed","started_ms":NOW-900_000,"ended_ms":NOW-100_000},
+        {"run_id":"a","agent":"api","state":"done","disposition":"closed","parent_run_id":"lead","task_given":true,"task_failed":true,"started_ms":NOW-500_000,"ended_ms":NOW-60_000},
+        {"run_id":"b","agent":"docs","state":"done","disposition":"closed","parent_run_id":"lead","started_ms":NOW-400_000,"ended_ms":NOW-50_000}
+    ]));
+    let rows = state.act_rows_at(NOW);
+    let row = |name: &str| rows.iter().find(|r| r.name.trim() == name).unwrap();
+    assert_eq!(row("api").chip.as_ref().map(|c| c.0.as_str()), Some("Failed"));
+    assert!(row("api").sub.contains("given by lead"), "{}", row("api").sub);
+    assert_eq!(row("docs").chip, None, "a clean exit with no failed task");
+    assert!(row("docs").sub.contains("started by lead"), "{}", row("docs").sub);
+}

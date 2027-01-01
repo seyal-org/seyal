@@ -532,6 +532,7 @@ impl Runtime {
             && row.title != title
         {
             row.title = title;
+            row.dirty = true;
             changed.push(row.run_id.clone());
         }
         for row in book.rows.values_mut().filter(|r| {

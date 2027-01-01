@@ -18,6 +18,8 @@ pub(in crate::app) struct TimelineLine {
     pub detail: Option<String>,
     /// What the line is about, so two lines about the same moment read once.
     pub key: &'static str,
+    /// The task a task line is about: two task lines merge only for the same task.
+    pub id: Option<String>,
 }
 
 impl From<&str> for TimelineLine {
@@ -58,6 +60,7 @@ impl TimelineLine {
             text: text.into(),
             detail: detail.filter(|detail| !detail.is_empty()),
             key: "",
+            id: None,
         }
     }
 }
@@ -72,14 +75,37 @@ pub(in crate::app) struct Who<'a> {
     /// been seen. It then shows only what Seyal itself saw: its start, its finish and the files
     /// it touched. A run whose source is unknown (older service data) shows every event.
     pub silent: bool,
+    /// Whether a task receipt names this run as the one the task was given to. Only then was the
+    /// run "given" a task; otherwise the parent only started it.
+    pub tasked: bool,
 }
 
 fn words(value: &str) -> String {
     plain(&value.replace(['_', '-'], " "), 48)
 }
 
+/// `text` cut at the end of a word, with an ellipsis, when it is longer than `max` characters.
+pub(in crate::app) fn cut_at_word(text: &str, max: usize) -> String {
+    let text = plain(text.trim(), 4096);
+    if text.chars().count() <= max {
+        return text;
+    }
+    let head: String = text.chars().take(max).collect();
+    // The cut falls inside a word unless the next character is a space.
+    let next_is_space = text.chars().nth(max).is_some_and(char::is_whitespace);
+    let kept = if next_is_space {
+        head.as_str()
+    } else {
+        match head.rfind(char::is_whitespace) {
+            Some(at) if at > 0 => &head[..at],
+            _ => head.as_str(),
+        }
+    };
+    format!("{}\u{2026}", kept.trim_end())
+}
+
 fn quote(text: &str) -> String {
-    format!("\u{201c}{}\u{201d}", plain(text.trim(), 112))
+    format!("\u{201c}{}\u{201d}", cut_at_word(text, 112))
 }
 
 fn leaf(path: &str) -> &str {
@@ -152,7 +178,11 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
             data["parent_run_id"].as_str()?;
             let giver = who.parent.map_or("Another agent".to_owned(), plain_name);
             line(
-                &format!("{giver} gave this task to {}", plain_name(who.agent)),
+                &if who.tasked {
+                    format!("{giver} gave this task to {}", plain_name(who.agent))
+                } else {
+                    format!("{giver} started {}", plain_name(who.agent))
+                },
                 None,
             )
         }
@@ -169,10 +199,21 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
         }
         // A report states the same thing as the state line beside it; the raw event is under Details.
         "report" => data["state"].as_str().and_then(|state| said(state, true)),
-        "turn_ended" => match data["state"].as_str() {
-            Some("failed") => keyed("failed", "Stopped with an error", None),
-            _ => done("Finished a request"),
-        },
+        "turn_ended" => {
+            let stop = data["stop_reason"].as_str().unwrap_or("");
+            match (data["state"].as_str(), stop) {
+                (Some("failed"), _) => keyed("failed", "Stopped with an error", None),
+                (_, "cancelled") => keyed("turn", "Was cancelled", None),
+                (_, "max_tokens" | "max_turn_requests") => {
+                    keyed("turn", "Stopped at a limit", None)
+                }
+                (_, "adapter_error") => keyed("turn", "Lost its connection", None),
+                _ if data["settled"] == false => keyed("turn", "Lost its connection", None),
+                (_, "end_turn") => done("Finished a request"),
+                _ if data["settled"] == true => done("Finished a request"),
+                _ => keyed("turn", "A request ended", None),
+            }
+        }
         "prompt" => match retained_text(data) {
             Some(text) => line(&format!("Was asked: {}", quote(text)), None),
             None => line(
@@ -232,7 +273,9 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
                 .as_str()
                 .map(words)
                 .filter(|kind| !matches!(kind.as_str(), "unknown" | "task"));
-            keyed("task", &format!("Task {word}"), kind)
+            let mut out = keyed("task", &format!("Task {word}"), kind)?;
+            out.id = data["id"].as_str().map(|id| plain(id, 64));
+            Some(out)
         }
         "approval" => {
             let verdict = data["outcome"]
@@ -251,11 +294,15 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
             )
         }
         "subagent" => line(
-            "Started a helper agent",
-            data["agent"]
+            if data["active"] == false {
+                "A helper agent ended"
+            } else {
+                "Started a helper agent"
+            },
+            data["kind"]
                 .as_str()
-                .or_else(|| data["name"].as_str())
-                .map(|n| plain(n, 48)),
+                .filter(|kind| !kind.is_empty())
+                .map(|kind| plain(kind, 48)),
         ),
         "renamed" => line(
             &format!(
@@ -276,12 +323,14 @@ pub(in crate::app) fn timeline_line(event: &Value, who: &Who<'_>) -> Option<Time
         "closed" => {
             let reason = data["reason"].as_str().unwrap_or("");
             line(
-                if reason.contains("close") {
-                    "Finished. Its pane was closed."
+                if reason.contains("detach") {
+                    "Seyal stopped following it. Its program kept running."
+                } else if reason.contains("close") {
+                    "Ended. Its pane was closed."
                 } else if reason.contains("exit") {
-                    "Finished. Its program exited."
+                    "Ended. Its program exited."
                 } else {
-                    "Finished."
+                    "Ended."
                 },
                 None,
             )
@@ -301,25 +350,41 @@ pub(in crate::app) fn tell(
     prev: Option<&TimelineLine>,
 ) -> Vec<TimelineLine> {
     let mut out: Vec<TimelineLine> = Vec::new();
+    let mut finished = prev.is_some_and(|line| line.text.starts_with("Finished"));
     for line in items.iter().filter_map(|event| timeline_line(event, who)) {
         let earlier = out.last().or(prev);
         let same_moment = earlier.is_some_and(|earlier| {
             !line.key.is_empty()
                 && earlier.key == line.key
+                && earlier.id == line.id
                 && (line.key != "task" || earlier.text == line.text)
+                // Two different reasons are two facts: neither is lost.
+                && match (&earlier.detail, &line.detail) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                }
                 && match (earlier.at_ms, line.at_ms) {
                     (Some(a), Some(b)) => b.abs_diff(a) < 5_000,
                     _ => false,
                 }
         });
         if same_moment {
-            // Keep the wording of the agent's own statement over Seyal's.
-            if let Some(last) = out.last_mut()
-                && line.text.starts_with("Said")
-            {
-                *last = line;
+            // Keep the wording of the agent's own statement over Seyal's, and the later reason.
+            if let Some(last) = out.last_mut() {
+                let detail = line.detail.clone().or_else(|| last.detail.clone());
+                if line.text.starts_with("Said") {
+                    *last = line;
+                }
+                last.detail = detail;
             }
             continue;
+        }
+        // "Finished" stands once per run.
+        if line.text.starts_with("Finished") {
+            if finished {
+                continue;
+            }
+            finished = true;
         }
         out.push(line);
     }

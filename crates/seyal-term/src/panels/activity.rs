@@ -159,6 +159,10 @@ pub(in crate::app) struct RunItem {
     pub files: Option<u64>,
     /// The title of the task the run was given, when Core kept it.
     pub title: Option<String>,
+    /// Whether a task receipt names this run as the one a task was given to.
+    pub task_given: bool,
+    /// Whether a task given to this run is recorded as failed.
+    pub task_failed: bool,
     pub agent: String,
     pub state: RunState,
     pub disposition: String,
@@ -185,6 +189,8 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
                 kind: opt(&item["kind"], 24).unwrap_or_default(),
                 files: item["files_touched"].as_u64(),
                 title: opt(&item["title"], 48),
+                task_given: item["task_given"] == true,
+                task_failed: item["task_failed"] == true,
                 agent: opt(&item["agent"], 48).unwrap_or_else(|| "Run".into()),
                 state: RunState::parse(opt(&item["state"], 32).as_deref().unwrap_or("")),
                 disposition: opt(&item["disposition"], 24).unwrap_or_else(|| "live".into()),

@@ -2,7 +2,7 @@
 //! the screen and in the chrome for a real window.
 
 use super::compose::{NEEDS_PULSE, animation_progress, rect_transform};
-use super::ui_tests::{app_with_real_tabs, render_until, serve_for_window_tests, window_on};
+use super::ui_tests::{app_with_real_tabs, pane_of_tab, render_until, serve_for_window_tests, window_on};
 use super::*;
 
 fn chrome_text(app: &App) -> String {
@@ -1101,4 +1101,45 @@ fn a_tab_with_no_running_pane_says_so_and_offers_a_terminal_and_closing_it() {
     bare.refresh_layout();
     assert_eq!(bare.empty_words().0, "No tabs in this workspace");
     assert!(bare.empty_close_tab_button().is_none());
+}
+
+fn centre_of(rect: Rect) -> [f32; 2] {
+    [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5]
+}
+
+#[test]
+fn an_empty_tab_offers_a_new_tab_and_a_pane_that_still_runs_is_never_ended() {
+    // A tab whose only pane is still named by the layout: its program runs, the button must
+    // not replace it.
+    let (mut app, tabs) = app_with_real_tabs(1);
+    app.viewport_size = (1220, 1200);
+    app.scale = 2.0;
+    app.views.clear();
+    let pane = pane_of_tab(&app, &tabs[0]).expect("a pane");
+    let session_of = |app: &App| {
+        app.last_layout["model"]["panes"]
+            .as_array()
+            .and_then(|panes| panes.iter().find(|p| p["id"] == pane.as_str()))
+            .map(|p| p["session"].clone())
+    };
+    let before = session_of(&app);
+    let button = app.empty_workspace_button().unwrap();
+    assert!(app.press_empty_workspace(centre_of(button)));
+    assert_eq!(session_of(&app), before, "a running session is not ended");
+    // A tab whose last pane was closed has no root: there is nowhere to start a terminal in it.
+    app.call("pane.close", json!({"pane":pane,"confirm":true}));
+    app.refresh_layout();
+    app.views.clear();
+    let tab_exists = active_workspace_tabs(&app.last_layout)
+        .iter()
+        .any(|tab| tab["id"] == app.tab.as_str());
+    assert!(tab_exists, "the emptied tab stays, with no root");
+    {
+        assert_eq!(app.empty_words().2, "New Tab", "the button says what it does");
+        assert_eq!(app.empty_words().1, "Open a new tab, or close this one.");
+        let tabs_before = active_workspace_tabs(&app.last_layout).len();
+        let button = app.empty_workspace_button().unwrap();
+        assert!(app.press_empty_workspace(centre_of(button)));
+        assert_eq!(active_workspace_tabs(&app.last_layout).len(), tabs_before + 1);
+    }
 }

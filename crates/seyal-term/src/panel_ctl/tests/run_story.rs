@@ -53,6 +53,7 @@ fn view(app: &App) -> RunView {
 #[test]
 fn ask_for_a_change_asks_the_same_agent_through_agent_prompt() {
     let mut app = story_app(live_run());
+    app.panels.activity.agents.push(agent_of("api", "run-story"));
     click_button(&mut app, 1);
     assert_eq!(app.pending_action.as_deref(), Some("agent.prompt"));
     assert_eq!(app.param_values.get("agent"), Some(&json!("api")));
@@ -178,6 +179,7 @@ fn export_pin_and_prune_are_rows_under_details_and_their_keys_still_act() {
 fn a_screen_reader_presses_the_buttons_and_the_run_actions() {
     use accesskit::NodeId;
     let mut app = story_app(live_run());
+    app.panels.activity.agents.push(agent_of("api", "run-story"));
     app.panels.run_evidence.as_mut().unwrap().details_open = true;
     let press = |app: &mut App, label: &str| {
         let panels =
@@ -198,4 +200,62 @@ fn a_screen_reader_presses_the_buttons_and_the_run_actions() {
     );
     assert!(press(&mut app, "Review 2 Files"));
     assert_eq!(view(&app), RunView::Changes);
+}
+
+fn agent_of(name: &str, run_id: &str) -> crate::app::panels::AgentNode {
+    crate::app::panels::AgentNode {
+        session: None,
+        run_id: Some(run_id.into()),
+        owned_tasks: None,
+        name: name.into(),
+        title: name.into(),
+        named: true,
+        kind: None,
+        depth: 0,
+        state_secs: None,
+        message: None,
+        dot: crate::app::agent_ui::Dot::Working,
+        has_projection: false,
+        projection: None,
+        parent: None,
+        place: None,
+        subagents: vec![],
+        unseen: false,
+    }
+}
+
+fn notice_text(app: &App) -> String {
+    app.notices
+        .latest()
+        .map(|n| n.text.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn p17_ask_for_a_change_reaches_the_agent_only_while_this_run_is_its_own() {
+    use crate::app::panels::run_now::NowButtonKind;
+    // Press: the agent of that name works on another run now.
+    let mut app = story_app(live_run());
+    app.panels.activity.agents.push(agent_of("api", "run-later"));
+    app.press_run_button(NowButtonKind::Ask);
+    assert_eq!(app.pending_action, None, "refused, no text field opened");
+    assert!(
+        notice_text(&app).contains("another run"),
+        "{}",
+        notice_text(&app)
+    );
+    // Submit: the run changed between the press and the text being sent.
+    let mut app = story_app(live_run());
+    app.panels.activity.agents.push(agent_of("api", "run-story"));
+    app.press_run_button(NowButtonKind::Ask);
+    assert_eq!(app.pending_action.as_deref(), Some("agent.prompt"));
+    app.panels.activity.agents[0].run_id = Some("run-later".into());
+    app.query = "please add a test".into();
+    app.accept_param_field();
+    assert_eq!(app.pending_action, None);
+    assert!(
+        notice_text(&app).contains("another run"),
+        "the request was refused: {}",
+        notice_text(&app)
+    );
 }

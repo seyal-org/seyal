@@ -176,6 +176,10 @@ pub(in crate::app) struct RunEvidence {
     pub parent_agent: Option<String>,
     /// The title of the task the run was given, when Core kept it.
     pub title: Option<String>,
+    /// Whether a task receipt names this run as the one a task was given to.
+    pub task_given: bool,
+    /// Whether a task given to this run is recorded as failed.
+    pub task_failed: bool,
     /// Whether the agent itself has stated anything in the events seen so far.
     pub reports_seen: bool,
     /// Reply text is fetched only after the person opens the Reply view.

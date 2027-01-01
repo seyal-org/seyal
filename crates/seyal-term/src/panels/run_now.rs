@@ -256,6 +256,10 @@ fn state_pill(run: &RunEvidence, _now_ms: u64) -> StatePill {
             return pill("Needs you", Status::AwaitingInput);
         }
     }
+    // The worst proven outcome wins: a failed task of this run outranks a clean process exit.
+    if ended && run.task_failed {
+        return pill("Failed", Status::Failed);
+    }
     match run.disposition.as_str() {
         // Core sets `orphaned` when the service restarted under the run; it does not check tasks.
         "orphaned" => return pill("Ended at restart", Status::Exited),
@@ -310,8 +314,14 @@ fn context_line(run: &RunEvidence, now_ms: u64) -> String {
     if let Some(started) = run.started_ms {
         let when = at_phrase(started, now_ms);
         sentences.push(match (&run.parent_agent, &run.parent_run_id) {
-            (Some(parent), _) => format!("Given by {} {when}", plain(parent, 32)),
-            (None, Some(id)) if !id.is_empty() => format!("Given by another agent {when}"),
+            (Some(parent), _) if run.task_given => {
+                format!("Given by {} {when}", plain(parent, 32))
+            }
+            (Some(parent), _) => format!("Started by {} {when}", plain(parent, 32)),
+            (None, Some(id)) if !id.is_empty() && run.task_given => {
+                format!("Given by another agent {when}")
+            }
+            (None, Some(id)) if !id.is_empty() => format!("Started by another agent {when}"),
             _ => format!("Started {when}"),
         });
     }
@@ -321,7 +331,16 @@ fn context_line(run: &RunEvidence, now_ms: u64) -> String {
                 "Took {}",
                 duration_words((ended - started) / 1_000)
             ));
-            sentences.push(format!("Finished {}", at_phrase(ended, now_ms)));
+            // "Finished" only for a run that recorded it finished; an unknown or failed outcome
+            // says only when it ended.
+            let finished = RunState::parse(&run.run_state) == RunState::Completed
+                && !run.task_failed
+                && run.disposition != "orphaned";
+            sentences.push(format!(
+                "{} {}",
+                if finished { "Finished" } else { "Ended" },
+                at_phrase(ended, now_ms)
+            ));
         }
         _ => {
             if let Some(last) = run.last_activity_ms
@@ -740,7 +759,7 @@ fn story_blocks(run: &RunEvidence) -> Vec<StoryBlock> {
         .find(|(g, _)| *g == generation)
         .map(|(_, text)| text.clone())
         .or_else(|| {
-            (complete && reply_is_latest(run))
+            (complete && reply_is_latest(run) && run.reply_generation == Some(generation))
                 .then_some(run.reply_text.as_deref())
                 .flatten()
                 .and_then(|text| text.lines().map(str::trim).find(|line| !line.is_empty()))
@@ -756,7 +775,7 @@ fn story_blocks(run: &RunEvidence) -> Vec<StoryBlock> {
 }
 
 fn quoted(text: &str) -> String {
-    let text = plain(text.trim(), 400);
+    let text = super::right::story::cut_at_word(text, 400);
     format!("\u{201c}{text}\u{201d}")
 }
 

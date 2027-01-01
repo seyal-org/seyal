@@ -120,7 +120,8 @@ pub(super) struct Record {
     pub tasks_truncated: bool,
     pub pinned: bool,
     /// The title of the task this run was given, kept only while run text is kept.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Kept beside run.json (title_store), never inside it.
+    #[serde(skip)]
     pub title: Option<String>,
     pub revision: u64,
     pub dropped_events: u64,
@@ -331,6 +332,16 @@ impl Record {
         if let Some(title) = &self.title {
             summary["title"] = json!(title);
         }
+        // What this run's own task receipts prove: that a task was given to it, and that one failed.
+        let own = |data: &&Value| data["run_id"] == self.run_id.as_str();
+        summary["task_given"] = json!(self.tasks.values().any(|data| own(&data)));
+        // Failed is Core's own word for a task: the statuses its state table maps to it.
+        summary["task_failed"] = json!(self.tasks.values().any(|data| {
+            own(&data)
+                && data["status"]
+                    .as_str()
+                    .is_some_and(crate::agents::task::is_failed_status)
+        }));
         summary
     }
 

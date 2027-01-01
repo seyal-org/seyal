@@ -275,6 +275,7 @@ impl Runtime {
             .map_err(|_| err("stale_plan", "private Git refs changed or need recovery"))?;
         fs::remove_file(&path).map_err(|_| err("io", "could not remove the run record"))?;
         if let Some(dir) = path.parent() {
+            let _ = super::title_store::remove(dir);
             fs::File::open(dir)
                 .and_then(|file| file.sync_all())
                 .map_err(|_| err("io", "run cleanup directory durability is uncertain"))?;

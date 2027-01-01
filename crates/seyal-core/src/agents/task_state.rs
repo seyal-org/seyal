@@ -20,6 +20,11 @@ const TERMINAL: &[&str] = &[
     "suspended",
 ];
 
+/// Whether a raw task status is the one Core words as Failed.
+pub(crate) fn is_failed_status(status: &str) -> bool {
+    states::state(status).is_some_and(|state| state.id == "failed")
+}
+
 pub(crate) fn is_terminal(status: &str) -> bool {
     TERMINAL.contains(&status)
 }

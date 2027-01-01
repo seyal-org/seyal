@@ -6,6 +6,7 @@ fn who(reports: bool) -> Who<'static> {
         agent: "api",
         parent: Some("lead"),
         silent: !reports,
+        tasked: true,
     }
 }
 
@@ -176,7 +177,7 @@ fn one_moment_reads_once_and_the_agents_own_words_win() {
             "Started",
             "Started working",
             "Said it was done",
-            "Finished. Its pane was closed."
+            "Ended. Its pane was closed."
         ]
     );
     for line in &lines {
@@ -191,4 +192,118 @@ fn one_moment_reads_once_and_the_agents_own_words_win() {
 fn raw_events_stay_reachable_in_their_recorded_form() {
     let event = json!({"seq":5,"source":"observed","kind":"state","data":{"state":"idle"}});
     assert_eq!(raw_line(&event).unwrap(), "#5 \u{b7} state \u{b7} observed");
+}
+
+fn ev(kind: &str, data: serde_json::Value) -> serde_json::Value {
+    json!({"seq":1,"at_ms":1_798_804_800_000u64,"source":"reported","kind":kind,"data":data})
+}
+
+#[test]
+fn p17_a_turn_that_did_not_finish_is_not_told_as_finished() {
+    for (data, want) in [
+        (json!({"stop_reason":"end_turn","state":"idle","settled":true}), "Finished a request"),
+        (json!({"stop_reason":"cancelled","state":"idle","settled":true}), "Was cancelled"),
+        (json!({"stop_reason":"max_tokens","state":"idle","settled":true}), "Stopped at a limit"),
+        (json!({"stop_reason":"max_turn_requests","state":"idle","settled":true}), "Stopped at a limit"),
+        (json!({"stop_reason":"adapter_error","state":"unknown","settled":false}), "Lost its connection"),
+        (json!({"stop_reason":"refusal","state":"failed","settled":true}), "Stopped with an error"),
+        (json!({"stop_reason":"odd","state":"idle"}), "A request ended"),
+    ] {
+        assert_eq!(say(ev("turn_ended", data.clone()), true).unwrap(), want, "{data}");
+    }
+}
+
+#[test]
+fn p17_a_closed_run_is_ended_not_finished() {
+    for (reason, want) in [
+        ("pane closed", "Ended. Its pane was closed."),
+        ("detached", "Seyal stopped following it. Its program kept running."),
+        ("program exited", "Ended. Its program exited."),
+        ("", "Ended."),
+    ] {
+        let got = say(ev("closed", json!({"reason":reason})), true).unwrap();
+        assert_eq!(got, want);
+        assert!(!got.contains("Finished"));
+    }
+}
+
+#[test]
+fn p17_given_only_with_a_task_receipt_otherwise_started() {
+    let managed = json!({"source":"seyal","kind":"managed","data":{"parent_run_id":"r-lead"}});
+    let untasked = Who { tasked: false, ..who(true) };
+    assert_eq!(timeline_line(&managed, &untasked).unwrap().text, "lead started api");
+    assert_eq!(say(managed, true).unwrap(), "lead gave this task to api");
+}
+
+#[test]
+fn p17_a_helper_that_ended_is_told_as_ended_with_its_kind() {
+    let ended = say(ev("subagent", json!({"id":"s1","kind":"explorer","active":false})), true);
+    assert_eq!(ended.unwrap(), "A helper agent ended");
+    let line = timeline_line(&ev("subagent", json!({"id":"s1","kind":"explorer","active":true})), &who(true)).unwrap();
+    assert_eq!((line.text.as_str(), line.detail.as_deref()), ("Started a helper agent", Some("explorer")));
+}
+
+#[test]
+fn p17_merging_keeps_the_later_reason_and_never_mixes_tasks_or_details() {
+    let at = 1_798_804_800_000u64;
+    let e = |ms: u64, kind: &str, data: serde_json::Value| json!({"seq":ms,"at_ms":at + ms,"source":"reported","kind":kind,"data":data});
+    let lines = tell(
+        &[
+            e(0, "report", json!({"state":"blocked"})),
+            e(10, "state", json!({"state":"blocked","wait":"Which database version?"})),
+        ],
+        &who(true),
+        None,
+    );
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].detail.as_deref(), Some("Which database version?"));
+    let two_reasons = tell(
+        &[
+            e(0, "state", json!({"state":"blocked","wait":"First question"})),
+            e(10, "state", json!({"state":"blocked","wait":"Second question"})),
+        ],
+        &who(true),
+        None,
+    );
+    assert_eq!(two_reasons.len(), 2, "different details are different facts");
+    let tasks = tell(
+        &[
+            e(0, "task", json!({"id":"t1","status":"failed","state_word":"failed"})),
+            e(10, "task", json!({"id":"t2","status":"failed","state_word":"failed"})),
+        ],
+        &who(true),
+        None,
+    );
+    assert_eq!(tasks.len(), 2, "two tasks are not one moment");
+}
+
+#[test]
+fn p17_finished_stands_once() {
+    let at = 1_798_804_800_000u64;
+    let e = |ms: u64, kind: &str, data: serde_json::Value| json!({"seq":ms,"at_ms":at + ms,"source":"seyal","kind":kind,"data":data});
+    let lines = tell(
+        &[
+            e(0, "turn_ended", json!({"stop_reason":"end_turn","state":"idle","settled":true})),
+            e(60_000, "turn_ended", json!({"stop_reason":"end_turn","state":"idle","settled":true})),
+            e(120_000, "state", json!({"state":"done"})),
+        ],
+        &who(true),
+        None,
+    );
+    assert_eq!(
+        lines.iter().filter(|l| l.text.contains("Finished")).count(),
+        1,
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn p17_a_long_question_is_cut_at_the_end_of_a_word() {
+    let text = "Please add a refund endpoint that validates the amount and records every attempt in the audit log before anything is sent to the payment provider";
+    let said = say(json!({"source":"seyal","kind":"prompt","data":{"text":text,"text_retained":true}}), true).unwrap();
+    assert!(said.ends_with("\u{2026}\u{201d}"), "{said}");
+    let body = said.trim_start_matches("Was asked: \u{201c}").trim_end_matches("\u{201d}").trim_end_matches('\u{2026}');
+    assert!(text.starts_with(body), "{body}");
+    assert!(text[body.len()..].starts_with(' '), "not in the middle of a word: {body}");
+    assert_eq!(cut_at_word("short", 112), "short");
 }

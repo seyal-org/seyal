@@ -665,6 +665,7 @@ fn the_header_says_who_gave_the_run_and_how_long_it_took_in_plain_words() {
         agent: "api".into(),
         parent_run_id: Some("run-lead".into()),
         parent_agent: Some("lead".into()),
+        task_given: true,
         started_ms: Some(NOW - 4 * 60_000),
         ended_ms: Some(NOW),
         disposition: "closed".into(),
@@ -781,4 +782,53 @@ fn a_run_with_a_task_title_is_named_by_it_and_the_sentence_names_the_agent() {
     assert!(summary.context.contains("Finished at"));
     let untitled = RunEvidence { title: None, ..run };
     assert_eq!(now_summary(&untitled, NOW).name, "api");
+}
+
+#[test]
+fn p17_a_failed_task_outranks_a_clean_exit_and_unknown_stays_ended() {
+    let closed = |task_failed: bool, run_state: &str| RunEvidence {
+        disposition: "closed".into(),
+        run_state: run_state.into(),
+        started_ms: Some(NOW - 60_000),
+        ended_ms: Some(NOW),
+        task_failed,
+        ..base()
+    };
+    assert_eq!(now_summary(&closed(false, "done"), NOW).pill.words, "Done");
+    let failed = now_summary(&closed(true, "done"), NOW);
+    assert_eq!(failed.pill.words, "Failed");
+    assert!(!failed.context.contains("Finished"), "{}", failed.context);
+    assert_eq!(now_summary(&closed(false, "idle"), NOW).pill.words, "Ended");
+    let unknown = now_summary(&closed(false, "idle"), NOW);
+    assert!(unknown.context.contains("Ended at"), "{}", unknown.context);
+    assert!(!unknown.context.contains("Finished"));
+}
+
+#[test]
+fn p17_started_by_unless_a_task_receipt_gave_it() {
+    let run = RunEvidence {
+        parent_agent: Some("lead".into()),
+        parent_run_id: Some("run-lead".into()),
+        started_ms: Some(NOW - 60_000),
+        ..base()
+    };
+    let context = now_summary(&run, NOW).context;
+    assert!(context.contains("Started by lead at"), "{context}");
+    assert!(!context.contains("Given by"));
+}
+
+#[test]
+fn p17_an_answer_is_shown_only_with_the_question_of_its_own_turn() {
+    let run = RunEvidence {
+        prompt_excerpts: vec![(2, "Second question".into())],
+        reply_generation: Some(1),
+        reply_text: Some("Answer of turn one".into()),
+        reply_follow_latest: true,
+        reply_text_turns: Some(2),
+        turns: Some(2),
+        reply_turns: vec![crate::app::panels::ReplyTurn { generation: 1, ..Default::default() }],
+        ..base()
+    };
+    let blocks = now_summary(&run, NOW).story;
+    assert!(blocks.iter().all(|b| !b.text.contains("turn one")), "{blocks:?}");
 }

@@ -24,6 +24,10 @@ const EMPTY_BUTTON: &str = "New Tab";
 const NO_PANE_TITLE: &str = "This tab has no running pane";
 const NO_PANE_DETAIL: &str = "Its program has ended. Start a new terminal in it, or close the tab.";
 const NO_PANE_BUTTON: &str = "New Terminal";
+/// A tab with no pane at all has nothing to start a terminal in: Core has no action that adds a
+/// pane to an empty tab, so the button opens a new tab and the words say so.
+const NO_PANE_EMPTY_DETAIL: &str = "Open a new tab, or close this one.";
+const NO_PANE_EMPTY_BUTTON: &str = "New Tab";
 const CLOSE_TAB_BUTTON: &str = "Close Tab";
 
 impl App {
@@ -39,10 +43,30 @@ impl App {
                 .any(|tab| tab["id"] == self.tab.as_str())
     }
 
+    /// The pane the layout still names in the shown tab, with the session it last had: the
+    /// place a new terminal can start. None when the tab's last pane was closed (no root).
+    fn empty_tab_pane(&self) -> Option<(String, String)> {
+        let pane = super::active_workspace_tabs(&self.last_layout)
+            .iter()
+            .find(|tab| tab["id"] == self.tab.as_str())
+            .and_then(|tab| first_pane(&tab["root"]))?;
+        let session = self.last_layout["model"]["panes"]
+            .as_array()?
+            .iter()
+            .find(|candidate| candidate["id"] == pane.as_str())?["session"]
+            .as_str()?
+            .to_owned();
+        Some((pane, session))
+    }
+
     /// What the empty area says: (title, detail, first button).
     pub(super) fn empty_words(&self) -> (&'static str, &'static str, &'static str) {
         if self.empty_is_tab_without_pane() {
-            (NO_PANE_TITLE, NO_PANE_DETAIL, NO_PANE_BUTTON)
+            if self.empty_tab_pane().is_some() {
+                (NO_PANE_TITLE, NO_PANE_DETAIL, NO_PANE_BUTTON)
+            } else {
+                (NO_PANE_TITLE, NO_PANE_EMPTY_DETAIL, NO_PANE_EMPTY_BUTTON)
+            }
         } else {
             (EMPTY_TITLE, EMPTY_DETAIL, EMPTY_BUTTON)
         }
@@ -85,14 +109,14 @@ impl App {
             return false;
         };
         if self.empty_is_tab_without_pane() {
-            // Start a shell where the ended pane was when the layout still names it.
-            let pane = super::active_workspace_tabs(&self.last_layout)
-                .iter()
-                .find(|tab| tab["id"] == self.tab.as_str())
-                .and_then(|tab| first_pane(&tab["root"]));
-            match pane {
-                Some(pane) => {
-                    self.call("pane.restore", json!({ "pane": pane }));
+            // Start a shell where the ended pane was when the layout still names it. Core skips
+            // the restore when that session still exists, so a running program is never ended.
+            match self.empty_tab_pane() {
+                Some((pane, session)) => {
+                    self.call(
+                        "pane.restore",
+                        json!({ "pane": pane, "expected_missing_session": session }),
+                    );
                     self.refresh_layout();
                 }
                 None => self.new_tab(),

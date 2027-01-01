@@ -27,7 +27,7 @@ fn require_dir(path: &Path, create: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn private_file(path: &Path, create: bool) -> io::Result<()> {
+pub(super) fn private_file(path: &Path, create: bool) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta)
             if meta.is_file()
@@ -67,7 +67,15 @@ fn read(root: &Path, id: &str) -> io::Result<(Record, u64)> {
         return Err(io::ErrorKind::InvalidData.into());
     }
     row.persistent = true;
+    if let Some(dir) = path.parent() {
+        super::title_store::read(dir, &mut row);
+    }
     Ok((row, bytes.len() as u64))
+}
+
+#[cfg(test)]
+pub(super) fn read_for_test(root: &Path, id: &str) -> io::Result<(Record, u64)> {
+    read(root, id)
 }
 
 pub(super) fn save(root: &Path, row: &Record) -> io::Result<()> {
@@ -76,7 +84,12 @@ pub(super) fn save(root: &Path, row: &Record) -> io::Result<()> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    private::write_durable(&path, &bytes)
+    private::write_durable(&path, &bytes)?;
+    // A title that cannot be saved only loses the title, never the run.
+    if let Some(dir) = path.parent() {
+        let _ = super::title_store::save(dir, row);
+    }
+    Ok(())
 }
 
 impl Runtime {

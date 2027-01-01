@@ -91,6 +91,10 @@ pub(in crate::app) fn run_word(run: &RunItem) -> Option<(String, ChipTone)> {
     if live {
         return run_chip(run.state, run.needs_attention, true);
     }
+    // A failed task of this run outranks a clean exit of its process.
+    if run.task_failed {
+        return Some(("Failed".into(), ChipTone::Bad));
+    }
     match run.state {
         RunState::Completed => None,
         RunState::Failed => Some(("Failed".into(), ChipTone::Bad)),
@@ -150,11 +154,18 @@ impl PanelsState {
 
     /// One line under a run's name: who gave it, what kind, how many files and when.
     fn run_sub(&self, group: ActGroup, run: &RunItem) -> String {
+        // "Given" only when a task receipt says so; otherwise the parent only started it.
         let given_by = run
             .parent_run_id
             .as_ref()
             .and_then(|id| self.activity.runs.iter().find(|other| &other.run_id == id))
-            .map(|parent| format!("given by {}", parent.agent));
+            .map(|parent| {
+                format!(
+                    "{} by {}",
+                    if run.task_given { "given" } else { "started" },
+                    parent.agent
+                )
+            });
         let when = match group {
             ActGroup::Today => Some(local(run.ended_ms.unwrap_or(run.started_ms)).clock()),
             ActGroup::Earlier => Some(local(run.ended_ms.unwrap_or(run.started_ms)).date()),

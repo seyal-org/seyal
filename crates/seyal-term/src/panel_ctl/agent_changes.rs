@@ -673,6 +673,7 @@ impl App {
             agent: &run.agent,
             parent: run.parent_agent.as_deref(),
             silent: run.source == "observed" && !run.reports_seen,
+            tasked: run.task_given,
         };
         let page: Vec<Value> = result["items"]
             .as_array()
@@ -769,6 +770,7 @@ impl App {
             agent: run["agent"].as_str().unwrap_or(""),
             parent: parent_agent.as_deref(),
             silent: run["source"] == "observed" && !reports_seen,
+            tasked: run["task_given"] == true,
         };
         let reply_excerpts = story::retained_reply_excerpts(
             timeline["items"]
@@ -917,6 +919,8 @@ impl App {
                 .filter(|title| !title.is_empty())
                 .map(|title| super::panels::plain(title, 48)),
             parent_agent: parent_agent.clone(),
+            task_given: run["task_given"] == true,
+            task_failed: run["task_failed"] == true,
             reports_seen,
             timeline_next: timeline["next"].as_u64().unwrap_or(0),
             timeline_more: timeline["more"] == true,
