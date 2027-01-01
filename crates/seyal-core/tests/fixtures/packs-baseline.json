@@ -3765,6 +3765,11 @@
    }
   },
   {
+   "default": true,
+   "key": "notify.show_words",
+   "type": "bool"
+  },
+  {
    "default": "chime",
    "key": "notify.sound_done",
    "type": "text"

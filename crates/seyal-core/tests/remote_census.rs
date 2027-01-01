@@ -633,7 +633,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         "target and scope tables, and the forward's own host (HNC-08)",
     ),
     (
-        "src/agents/mod.rs",
+        "src/agents/extension_actions.rs",
         2,
         "delegates: agent.list/agent.get with host_id",
     ),
@@ -707,11 +707,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         2,
         "availability and approval checks",
     ),
-    (
-        "src/runtime/closed_restore.rs",
-        2,
-        "layout events",
-    ),
+    ("src/runtime/closed_restore.rs", 2, "layout events"),
     (
         "src/runtime/edit_history/layout.rs",
         1,

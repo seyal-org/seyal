@@ -7,12 +7,16 @@ mod accessibility;
 mod accessibility_tests;
 #[path = "agent_form.rs"]
 mod agent_form;
+#[path = "app/agent_reports.rs"]
+mod agent_reports;
 #[path = "agent_ui.rs"]
 mod agent_ui;
 #[path = "appearance.rs"]
 mod appearance;
 #[path = "approval.rs"]
 mod approval;
+#[path = "app/away.rs"]
+mod away;
 #[path = "backend.rs"]
 mod backend;
 #[cfg(feature = "embedded")]
@@ -61,10 +65,14 @@ mod editor_keys;
 mod events;
 #[path = "failed_marks.rs"]
 mod failed_marks;
+#[path = "app/failed_task.rs"]
+mod failed_task;
 #[path = "app/field_accessibility.rs"]
 mod field_accessibility;
 #[path = "app/field_editor.rs"]
 mod field_editor;
+#[path = "app/first_steps.rs"]
+mod first_steps;
 #[path = "app/folder_picker.rs"]
 mod folder_picker;
 #[path = "form.rs"]
@@ -99,14 +107,6 @@ mod keys;
 mod kit;
 #[path = "app/launch.rs"]
 mod launch;
-#[path = "app/agent_reports.rs"]
-mod agent_reports;
-#[path = "app/first_steps.rs"]
-mod first_steps;
-#[path = "app/failed_task.rs"]
-mod failed_task;
-#[path = "app/away.rs"]
-mod away;
 #[path = "app/layout_boot.rs"]
 mod layout_boot;
 #[path = "layout_picker.rs"]
@@ -177,6 +177,14 @@ mod mouse;
 #[cfg(test)]
 #[path = "app/mouse_tests.rs"]
 mod mouse_tests;
+#[path = "app/move_drop.rs"]
+mod move_drop;
+#[path = "app/move_flow.rs"]
+mod move_flow;
+#[path = "move_pick.rs"]
+mod move_pick;
+#[path = "move_pick_draw.rs"]
+mod move_pick_draw;
 #[cfg(test)]
 #[path = "app/notice_flow_tests.rs"]
 mod notice_flow_tests;
@@ -228,6 +236,8 @@ mod paste_card;
 mod pick;
 #[path = "place.rs"]
 mod place;
+#[path = "place_menu.rs"]
+mod place_menu;
 #[path = "popover.rs"]
 mod popover;
 #[path = "process_glyph.rs"]
@@ -333,6 +343,7 @@ use self::commands::{FindState, HoverLink, TabDrag};
 use self::dispatch::{DeferredInput, Dispatch, FocusTarget, InputTransition};
 use self::keyboard::*;
 pub(crate) use self::launch::run;
+#[cfg(test)]
 use self::mouse::*;
 use self::overlays::*;
 use self::palette::{action_matches, rank_actions};

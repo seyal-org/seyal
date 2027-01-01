@@ -28,6 +28,46 @@ pub(in crate::app) struct RunTask {
 }
 
 impl RunTask {
+    /// The receipt in plain words, for the list: what kind of task, where it stands and whether
+    /// its message arrived. Receipts keep no task text, so none is shown; ids and the rest are
+    /// in [`Self::display_label`], which the expanded row shows.
+    pub(in crate::app) fn words(&self, selected_run_id: &str) -> String {
+        let kind = if self.kind.is_empty() || self.kind == "unknown" {
+            "Task".to_owned()
+        } else {
+            format!(
+                "{} task",
+                super::right::activity_groups::kind_words(&self.kind.replace(['_', '-'], " "))
+            )
+        };
+        let state = if self.state_word.is_empty() {
+            &self.status
+        } else {
+            &self.state_word
+        };
+        let mut parts = vec![kind];
+        if !state.is_empty() && state != "unknown" {
+            parts.push(state.to_lowercase());
+        }
+        match self.delivery.as_str() {
+            "" | "unknown" => {}
+            "delivered" => parts.push("delivered".into()),
+            "delivering" => parts.push("being delivered".into()),
+            other => parts.push(other.replace(['_', '-'], " ")),
+        }
+        if self.source == "unavailable" {
+            parts.push("its reply is not available".into());
+        }
+        if self
+            .run_id
+            .as_deref()
+            .is_some_and(|run_id| !run_id.is_empty() && run_id != selected_run_id)
+        {
+            parts.push("done by another agent".into());
+        }
+        parts.join(", ")
+    }
+
     pub(in crate::app) fn display_label(&self, selected_run_id: &str, expanded: bool) -> String {
         let mut parts = vec![self.id.clone()];
         if !self.kind.is_empty() && self.kind != "unknown" {
@@ -117,7 +157,9 @@ pub(in crate::app) struct RunEvidence {
     pub end: String,
     pub commits: Vec<String>,
     /// Bounded, source-labelled Core timeline summaries for the selected run.
-    pub timeline: Vec<String>,
+    pub timeline: Vec<super::right::story::TimelineLine>,
+    /// The recorded events as Core kept them, for Details (bounded like the timeline).
+    pub raw_events: Vec<String>,
     pub timeline_next: u64,
     pub timeline_more: bool,
     pub timeline_new_activity: bool,
@@ -128,6 +170,18 @@ pub(in crate::app) struct RunEvidence {
     pub timeline_error: Option<String>,
     /// Opt-in, bounded prompt excerpts keyed to the exact retained turn generation.
     pub prompt_excerpts: Vec<(u64, String)>,
+    /// The answer text Core kept for each turn (only when saving run text is on).
+    pub reply_excerpts: Vec<(u64, String)>,
+    /// The agent that gave this run its task, when the run list names it.
+    pub parent_agent: Option<String>,
+    /// The title of the task the run was given, when Core kept it.
+    pub title: Option<String>,
+    /// Whether a task receipt names this run as the one a task was given to.
+    pub task_given: bool,
+    /// Whether a task given to this run is recorded as failed.
+    pub task_failed: bool,
+    /// Whether the agent itself has stated anything in the events seen so far.
+    pub reports_seen: bool,
     /// Reply text is fetched only after the person opens the Reply view.
     pub reply_loaded: bool,
     /// The run's turn count when the reply request was queued.
@@ -340,7 +394,8 @@ impl RunEvidence {
 
     /// How many lines the Summary's list has.
     pub(super) fn now_rows(&self) -> usize {
-        super::run_now::now_summary(self, 0).rows.len()
+        let summary = super::run_now::now_summary(self, 0);
+        summary.selectable()
     }
 }
 

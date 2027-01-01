@@ -27,6 +27,19 @@ The default `notify.channel = "in_app"` shows agent pop-ups at the bottom right 
 
 When an open Seyal window is behind another app or minimized, a new alert asking for input or approval can bounce the Dock icon once on macOS or mark the window as urgent on Linux. On Wayland this depends on compositor support for `xdg_activation_v1`. The cue is immediate and leaves focus where it is. Set `notify.channel = "off"` or `ui.toasts = "off"` to silence the cue.
 
+## Notifications that take you there, and go away
+
+**Not in release 1.0.0.** System notifications and the Dock number come from the same place as the bell, so they never disagree.
+
+- A notification is sent only when Seyal is not in front and an agent needs you or failed. Finished agents stay off until you turn them on.
+- The same question never notifies twice, also after you close and reopen the window or the service restarts.
+- Answer a question anywhere (in the window, with the command line or in the agent) and it no longer counts. Several open questions become one notification, such as “3 agents need you”.
+- On macOS the Dock icon shows how many need you. It is the same number as the bell.
+- A notification for an approval offers **Review**, which opens the card in Seyal. A server command is never allowed from a notification.
+- Turn off **Show the words in notifications** in Settings (`notify.show_words`) before you share your screen. A notification then says only “An agent needs you” and the workspace. It never carries what you typed, secrets or a command line either way.
+
+Seyal asks macOS for permission to send notifications only as before. Clicking a notification to open the exact agent and question needs the system notification centre and is not part of this change.
+
 ## Answer a request or approval
 
 Press **Cmd+Shift+A** to open pending requests. A card hangs below the toolbar and says who asked, what will change, which pane or item it touches, how risky it is, and how long is left. What the agent wrote is shown separately and is not checked by Seyal. If the card is taller than the window, scroll it with the arrow keys, **Page Up** and **Page Down**, or the wheel.

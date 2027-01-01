@@ -6,7 +6,7 @@ use super::*;
 use crate::app::panels::review_composer::LINE;
 use crate::app::panels::review_sheet::{self as sheet, At, Focus, Parts, SendSheet, SheetHit};
 use crate::app::panels::{Comment, SENDING, Sending, panel_layout};
-use crate::app::review_flow::{AgentRow, Reply, agent_rows};
+use crate::app::review_flow::{AgentRow, MAX_AGENTS, Reply, agent_rows};
 use crate::app::scene::contains;
 use crate::app::text_edit::{EditCommand, EditLayout};
 use winit::event::MouseScrollDelta;
@@ -21,15 +21,63 @@ impl App {
             self.review_status(SENDING);
             return;
         }
+        let support = agents.get("attribution_support");
+        let agents = agents.get("agents").unwrap_or(agents);
+        let clipped = agents
+            .as_array()
+            .is_some_and(|agents| agents.len() > MAX_AGENTS);
+        let rows = agent_rows(agents, &self.panels.review.repo);
+        let changes = &self.panels.changes;
+        let context = changes
+            .attribution_context
+            .clone()
+            .or_else(|| (support == Some(&Value::Bool(true))).then(String::new));
+        let supported = context.is_some() || changes.has_file_attribution();
+        let local = |row: &AgentRow| !row.exited && !row.other_checkout;
+        let multiple = rows.iter().filter(|row| local(row)).nth(1).is_some();
         let ids = self.sendable_ids();
         if ids.is_empty() {
             self.review_status("Nothing new to send");
             return;
         }
-        let rows = agent_rows(agents, &self.panels.review.repo);
-        let picked = picked(&self.panels.review.comments, &rows);
+        // With two or more agents in this checkout the person always chooses. What the
+        // agents reported only puts the reporter first and says so.
+        let mut rows = rows;
+        if multiple {
+            let reported = self.reported_runs();
+            let is_reported = |row: &AgentRow| {
+                let value: Value = serde_json::from_str(&row.choice.value).unwrap_or_default();
+                reported.iter().any(|(agent, run)| {
+                    value["agent"] == agent.as_str() && value["run_id"] == run.as_str()
+                })
+            };
+            for row in rows.iter_mut().filter(|row| is_reported(row)) {
+                let detail = row.choice.detail.take().unwrap_or_default();
+                row.choice.detail = Some(if detail.is_empty() {
+                    "Reported this file".to_owned()
+                } else {
+                    format!("Reported this file · {detail}")
+                });
+            }
+            rows.sort_by_key(|row| !is_reported(row));
+        }
+        let picked =
+            if support == Some(&Value::Null) || (supported && clipped) || multiple && supported {
+                None
+            } else if !supported {
+                picked(&self.panels.review.comments, &rows)
+            } else {
+                rows.iter()
+                    .enumerate()
+                    .find(|(_, row)| local(row))
+                    .filter(|(_, row)| row.here && !row.choice.disabled)
+                    .map(|(index, _)| index)
+            };
         let rows = rows.into_iter().map(|a| (a.here, a.choice)).collect();
         let mut sheet = SendSheet::new(ids, rows, picked);
+        if picked.is_some() {
+            sheet.automatic_context = context;
+        }
         sheet.repo = self.panels.review.repo.clone();
         sheet.stale = self.panels.review.unconfirmed(&sheet.repo);
         // What was written and cancelled is still there.
@@ -63,6 +111,32 @@ impl App {
             .filter(|c| c.sendable())
             .map(|c| c.id)
             .collect()
+    }
+
+    /// The agents that reported the file the person is on, or the first file with a
+    /// comment to send, and whose report still matches it.
+    fn reported_runs(&self) -> Vec<(String, String)> {
+        let comments = self.panels.review.comments.iter().filter(|c| c.sendable());
+        let selected = self
+            .panels
+            .review
+            .view
+            .orphan
+            .as_deref()
+            .or_else(|| self.panels.selected_file().map(|file| file.path.as_str()));
+        comments
+            .clone()
+            .find(|c| Some(c.file.as_str()) == selected)
+            .or_else(|| comments.clone().next())
+            .filter(|c| !c.elsewhere)
+            .and_then(|c| self.panels.changes.attribution.get(&c.file))
+            .map(|file| {
+                file.current()
+                    .iter()
+                    .map(|c| (c.agent.clone(), c.run_id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The comments were read again: the sheet sends only what still waits to be sent.
@@ -161,6 +235,7 @@ impl App {
         }
         let name = choice.label.clone();
         held.picked = Some(index);
+        held.automatic_context = None;
         held.listing = None;
         held.error = None;
         held.focus = Focus::Message;
@@ -207,6 +282,9 @@ impl App {
         if picked["run_id"].is_string() {
             params["run_id"] = picked["run_id"].clone();
         }
+        if let Some(context) = &held.automatic_context {
+            params["automatic"] = json!(context);
+        }
         if !held.message.text().trim().is_empty() {
             params["message"] = json!(held.message.text());
         }
@@ -226,7 +304,7 @@ impl App {
     pub(in crate::app) fn sheet_answered(
         &mut self,
         ticket: u64,
-        failure: Option<String>,
+        failure: Option<(String, String)>,
         summary: String,
     ) {
         let sending = &mut self.panels.review.sending;
@@ -234,7 +312,10 @@ impl App {
             return;
         };
         let sent = sending.remove(at);
-        if failure.is_some() {
+        let choose_again = failure
+            .as_ref()
+            .is_some_and(|(code, _)| code == "review_recipient_changed");
+        if failure.is_some() && !choose_again {
             // Part of it may have been typed, and Core may still be at it.
             let after = self.panels.review.ticket;
             let unconfirmed = &mut self.panels.review.unconfirmed;
@@ -249,17 +330,22 @@ impl App {
             .as_ref()
             .is_some_and(|s| s.ticket == Some(ticket));
         match failure {
-            Some(message) if own => {
+            Some((_, message)) if own => {
                 if let Some(held) = self.panels.review.sheet.as_mut() {
                     held.busy = false;
                     held.ticket = None;
                     // Part of it may have been typed: read what was sent before another try.
-                    held.stale = true;
+                    held.stale = !choose_again;
+                    if choose_again {
+                        held.picked = None;
+                        held.automatic_context = None;
+                        held.focus = Focus::To;
+                    }
                     held.error = Some(message.clone());
                 }
                 self.announce(format!("Error. {message}"));
             }
-            Some(message) => self.failed("Comments not sent", &message),
+            Some((_, message)) => self.failed("Comments not sent", &message),
             None => {
                 if own {
                     self.panels.review.sheet = None;

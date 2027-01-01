@@ -189,25 +189,21 @@ impl Runtime {
         MoveKind::legacy(method).filter(|_| CALL_DEPTH.with(Cell::get) == 1 && self.edit_person())
     }
 
-    pub(in crate::runtime) fn record_movement(&self, movement: Movement) {
-        if movement.expected != movement.restore {
-            self.push_edit(Edit::Move(movement));
-        }
+    pub(in crate::runtime) fn record_movement(&self, movement: Movement) -> Option<u64> {
+        (movement.expected != movement.restore).then(|| self.push_edit(Edit::Move(movement)))
     }
 
     /// Called while both the edit and layout gates order the move with other history entries
     /// and keep its receipt and layout current. Refused moves never reach this point.
-    pub(in crate::runtime) fn record_layout_move(&self, reply: &Value) {
+    /// Returns the history revision of the edit it recorded, none when nothing changed.
+    pub(in crate::runtime) fn record_layout_move(&self, reply: &Value) -> Option<u64> {
         if CALL_DEPTH.with(Cell::get) != 1 || !self.edit_person() {
-            return;
+            return None;
         }
-        let Some(revision) = reply["undo"].as_u64() else {
-            return;
-        };
+        let revision = reply["undo"].as_u64()?;
         let receipt = self.layout_move_undo.locked();
-        if let Some(receipt) = receipt.as_ref().filter(|r| r.revision == revision) {
-            self.record_movement(receipt.movement.clone());
-        }
+        let receipt = receipt.as_ref().filter(|r| r.revision == revision)?;
+        self.record_movement(receipt.movement.clone())
     }
 
     pub(in crate::runtime) fn record_move_receipt_restore(

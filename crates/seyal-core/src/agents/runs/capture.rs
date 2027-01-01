@@ -14,7 +14,7 @@ use std::path::Path;
 
 const MAX_TASK_RECEIPTS: usize = 64;
 
-fn task_number(id: &str) -> Option<u64> {
+pub(super) fn task_number(id: &str) -> Option<u64> {
     id.strip_prefix('t')?.parse().ok()
 }
 
@@ -391,7 +391,7 @@ impl Runtime {
     /// A place comes from an approved launch root or a verified process, never a string
     /// interpolated into the terminal. A path in this display projection carries no authority.
     pub(crate) fn run_places(&self, name: &str, session: &str) {
-        let places = self.redact_value(&self.agent_places(name, session));
+        let mut places = self.redact_value(&self.agent_places(name, session));
         let mut book = self.runs.locked();
         let Some(row) = book
             .rows
@@ -408,11 +408,24 @@ impl Runtime {
             .take(super::super::places::MAX_REPOS)
             .map(String::from)
             .collect::<Vec<_>>();
-        if row.home == places["home"] && row.repos == repos {
+        let home = if row.home.is_null() {
+            places["home"].clone()
+        } else {
+            row.home.clone()
+        };
+        let mut retained = row.repos.clone();
+        for repo in repos {
+            if retained.len() < super::super::places::MAX_REPOS && !retained.contains(&repo) {
+                retained.push(repo);
+            }
+        }
+        if row.home == home && row.repos == retained {
             return;
         }
-        row.home = places["home"].clone();
-        row.repos = repos;
+        row.home = home;
+        row.repos = retained;
+        places["home"] = row.home.clone();
+        places["repos"] = json!(row.repos);
         row.append(Source::Observed, "worktree", places);
         let id = row.run_id.clone();
         drop(book);
@@ -509,8 +522,32 @@ impl Runtime {
             data["handover_unreported"] = json!(true);
         }
         let data = self.redact_value(&data);
+        // The task's short title names the worker's run, only when run text is kept: a title is
+        // made from the words of the task.
+        let title = self
+            .run_setting("runs.save_text")
+            .then(|| {
+                self.x_team(|team| {
+                    team.tasks
+                        .get(id)
+                        .and_then(|t| t.ext.as_ref()?.title.clone())
+                })
+            })
+            .flatten()
+            .map(|title| self.scrub_text(&title));
         let mut book = self.runs.locked();
         let mut changed = Vec::new();
+        if let Some(row) = book
+            .rows
+            .values_mut()
+            .find(|r| receipt["run_id"] == r.run_id && !r.pruning)
+            && title.is_some()
+            && row.title != title
+        {
+            row.title = title;
+            row.dirty = true;
+            changed.push(row.run_id.clone());
+        }
         for row in book.rows.values_mut().filter(|r| {
             receipt["run_id"] == r.run_id
                 || (r.is_live()

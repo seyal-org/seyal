@@ -34,6 +34,12 @@ impl App {
         if self.first_steps_shown() {
             out.push(crate::app::first_steps::palette_row());
         }
+        out.push(palette_rows::local_row(
+            super::super::move_flow::TAB_ROW,
+            "Put this tab beside a pane, into another tab or into its own workspace.",
+            "Tabs",
+            json!({"action": super::super::move_flow::TAB_ROW_ACTION, "params": {}}),
+        ));
         out.extend(self.transfer_rows());
         out.extend(self.review_palette_rows());
         out.push(palette_rows::settings_row());

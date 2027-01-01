@@ -32,6 +32,14 @@ pub(super) const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "a context name of at most 253 bytes and a namespace of at most 63: control frame",
     ),
     (
+        "kube.pane_set",
+        "a pane id, a context name of at most 253 bytes and a namespace of at most 63: control frame",
+    ),
+    (
+        "kube.label_context",
+        "a context name of at most 253 bytes and a label name of at most 32: control frame",
+    ),
+    (
         "kube.namespaces",
         "names only: at most 300 namespace names of at most 63 bytes, in a control frame",
     ),

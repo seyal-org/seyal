@@ -372,6 +372,8 @@ version = 1
 # delay_ms = 0
 # Corner where in-app alerts appear (one of top_right, top_left, bottom_right, bottom_left)
 # position = "top_right"
+# Show agent names and questions in system notifications (off: only the workspace) (true or false)
+# show_words = true
 # Sound name for a finished agent (empty: silent) (text)
 # sound_done = "chime"
 # Sound name for an agent waiting for a decision (empty: silent) (text)

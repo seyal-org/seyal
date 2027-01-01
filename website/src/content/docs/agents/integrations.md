@@ -28,6 +28,8 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 
 **Not in release 1.0.0.** 1.0.0 installs hooks for `claude`, `codex` and `bob` only. Later builds install all the hooks below. Substitute the listed kind in `seyal --ctl hook install <kind>` or `seyalctl hook install <kind>`. Post-tool events marked opt-in require `agent.hook_post_tool` to be enabled.
 
+**Not in release 1.0.0.** Of these, only Claude Code reports the files it edits, which Review uses to mark who changed a file. For every other agent the change shows as **You, or not known**, and with several agents you choose who gets a comment.
+
 | Agent | Kind | File written | Events |
 |---|---|---|---|
 | Claude Code | `claude` | `~/.claude/settings.json` | `UserPromptSubmit`, `Notification`, `PermissionRequest`, `Stop`, `Interrupt`, `SessionEnd`, `PostToolUse` (opt-in), `StopFailure`, `PermissionDenied`, `SubagentStart`, `SubagentStop` |
@@ -230,3 +232,19 @@ For `run.resume`, the adapter must advertise ACP `session/resume`. Support for `
 A changed profile or checkout, a consumed continuation or an uncertain stop can prevent recovery. Check the receipt and the new session before issuing more work. A successful terminal launch alone cannot prove that the provider restored its conversation.
 
 A worker started with a pane’s grant cannot switch to a terminal while that grant owns the live adapter. Wait for the current turn to end and close the worker first. Once the stop is confirmed, the local owner can take over a compatible saved session. The terminal keeps the run ID and gets a new session under the owner’s control. Revoking the original pane’s grant leaves that terminal running.
+
+
+### Report completed file edits
+
+**Not in release 1.0.0.** A hook profile can declare an edit event and the field holding its path. The helper sends the path only for a matched edit, without the file content, tool input or typed text. For example, a profile with a declared `PostToolUse` hook can select its successful edit tools with a filter.
+
+```toml
+[integration.hooks.edit]
+event = "PostToolUse"
+path_field = "tool_input.file_path"
+when = { field = "tool_name", values = ["Edit", "Write"] }
+```
+
+An ACP profile can declare `[drivers.acp.edit]` with `event = "tool_call"` and `path_field = "/content/*/path"`. Seyal records explicit diff paths from completed edit, delete or move calls. Tool locations can include files the agent only read. Until Seyal knows the tool kind, the update carries only routing information. A profile without an edit declaration contributes no per-file evidence.
+
+Hooks installed by 1.0.0 continue reporting the events already installed. Seyal offers to update managed hooks through the existing install flow. If the profile puts the edit event behind `agent.hook_post_tool`, enable that setting to install the event.

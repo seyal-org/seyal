@@ -4,7 +4,7 @@
 use super::*;
 use crate::app::confirm::{Confirm, Rich};
 use crate::app::panels::{
-    AgentChanges, ChangedFile, Changes, RunApproval, RunEvidence, RunTargetKey, RunView,
+    AgentChanges, ChangedFile, Changes, RunApproval, RunEvidence, RunTargetKey, RunView, story,
 };
 
 #[path = "live_run.rs"]
@@ -654,28 +654,41 @@ impl App {
                 run.prompt_excerpts.push((generation, text));
             }
         }
-        let mut items = result["items"]
+        for (generation, text) in story::retained_reply_excerpts(
+            result["items"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+        ) {
+            if let Some(existing) = run
+                .reply_excerpts
+                .iter_mut()
+                .find(|(old, _)| *old == generation)
+            {
+                existing.1 = text;
+            } else if run.reply_excerpts.len() < 64 {
+                run.reply_excerpts.push((generation, text));
+            }
+        }
+        run.reports_seen |=
+            story::has_reports(result["items"].as_array().map(Vec::as_slice).unwrap_or(&[]));
+        let who = story::Who {
+            agent: &run.agent,
+            parent: run.parent_agent.as_deref(),
+            silent: run.source == "observed" && !run.reports_seen,
+            tasked: run.task_given,
+        };
+        let page: Vec<Value> = result["items"]
             .as_array()
             .into_iter()
             .flatten()
             .take(64)
-            .filter_map(|event| {
-                let kind = event["kind"].as_str()?;
-                let source = event["source"].as_str().unwrap_or("unverified");
-                let text = event["data"]["text"]
-                    .as_str()
-                    .or_else(|| event["data"]["message"].as_str())
-                    .map(|text| format!(" · {}", super::panels::plain(text, 112)))
-                    .unwrap_or_default();
-                Some(format!(
-                    "#{} · {} · {}{}",
-                    event["seq"].as_u64().unwrap_or(0),
-                    super::panels::plain(kind, 48),
-                    super::panels::plain(source, 24),
-                    text
-                ))
-            })
-            .collect::<Vec<_>>();
+            .cloned()
+            .collect();
+        let mut items = story::tell(&page, &who, run.timeline.last());
+        run.raw_events
+            .extend(page.iter().filter_map(story::raw_line));
+        if run.raw_events.len() > 128 {
+            let drop = run.raw_events.len() - 128;
+            run.raw_events.drain(..drop);
+        }
         run.timeline.append(&mut items);
         if run.timeline.len() > 128 {
             let drop = run.timeline.len() - 128;
@@ -740,28 +753,40 @@ impl App {
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
         );
-        let timeline_items = timeline["items"]
+        let parent_agent = run["parent_run_id"].as_str().and_then(|id| {
+            self.panels
+                .activity
+                .runs
+                .iter()
+                .find(|other| other.run_id == id)
+                .map(|other| other.agent.clone())
+        });
+        let first_page = timeline["items"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let reports_seen = run["source"] == "reported" || story::has_reports(first_page);
+        let who = story::Who {
+            agent: run["agent"].as_str().unwrap_or(""),
+            parent: parent_agent.as_deref(),
+            silent: run["source"] == "observed" && !reports_seen,
+            tasked: run["task_given"] == true,
+        };
+        let reply_excerpts = story::retained_reply_excerpts(
+            timeline["items"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
+        let page: Vec<Value> = timeline["items"]
             .as_array()
             .into_iter()
             .flatten()
             .take(64)
-            .filter_map(|event| {
-                let kind = event["kind"].as_str()?;
-                let source = event["source"].as_str().unwrap_or("unverified");
-                let text = event["data"]["text"]
-                    .as_str()
-                    .or_else(|| event["data"]["message"].as_str())
-                    .map(|text| format!(" · {}", super::panels::plain(text, 112)))
-                    .unwrap_or_default();
-                Some(format!(
-                    "#{} · {} · {}{}",
-                    event["seq"].as_u64().unwrap_or(0),
-                    super::panels::plain(kind, 48),
-                    super::panels::plain(source, 24),
-                    text
-                ))
-            })
+            .cloned()
             .collect();
+        let timeline_items = story::tell(&page, &who, None);
+        let raw_events: Vec<String> = page.iter().filter_map(story::raw_line).collect();
         let timeline_text_available =
             timeline["items"]
                 .as_array()
@@ -887,6 +912,16 @@ impl App {
                 .to_owned(),
             commits: Vec::new(),
             timeline: timeline_items,
+            raw_events,
+            reply_excerpts,
+            title: run["title"]
+                .as_str()
+                .filter(|title| !title.is_empty())
+                .map(|title| super::panels::plain(title, 48)),
+            parent_agent: parent_agent.clone(),
+            task_given: run["task_given"] == true,
+            task_failed: run["task_failed"] == true,
+            reports_seen,
             timeline_next: timeline["next"].as_u64().unwrap_or(0),
             timeline_more: timeline["more"] == true,
             timeline_new_activity: false,
@@ -1129,6 +1164,9 @@ impl App {
             truncated: changes["truncated"] == true,
             error: None,
             unusable: Vec::new(),
+            attribution: Default::default(),
+            attribution_truncated: false,
+            attribution_context: None,
         };
         if let Some(run) = self
             .panels

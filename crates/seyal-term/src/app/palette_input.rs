@@ -761,6 +761,12 @@ impl App {
                 return self.hide_first_steps();
             }
             layout_picker::ACTION => return self.open_layout_picker(),
+            "pane.move" => {
+                return match row["preset"]["pane"].as_str() {
+                    Some(pane) => self.open_move_picker(move_pick::Source::Pane(pane.to_owned())),
+                    None => self.open_move_picker_for_focus(),
+                };
+            }
             "workspace.create" => return self.new_workspace(),
             "workspace.rename" | "tab.rename" | "pane.title" => {
                 self.rename_focused(&name, &Value::Null);
@@ -783,6 +789,9 @@ impl App {
             let run = row["run"].clone();
             self.set_overlay(Overlay::None);
             let method = run["action"].as_str().unwrap_or("").to_owned();
+            if method == move_flow::TAB_ROW_ACTION {
+                return self.open_move_picker(move_pick::Source::Tab(self.tab.clone()));
+            }
             if self.review_action(&method, &run["params"]) {
             } else if self.proxy.is_some() {
                 self.launch_action(method, run["params"].clone());
@@ -1000,7 +1009,7 @@ impl App {
         ));
         self.form = None;
         self.confirm = Some(super::confirm::Confirm {
-            title: "Hand off work to another folder?".into(),
+            title: "Pass this task to another folder?".into(),
             subject: canonical_cwd,
             detail:
                 "Review the destination, kind, brief and selected content before creating the task."
@@ -1038,7 +1047,7 @@ impl App {
             || run_id.is_empty()
         {
             self.failed(
-                "Couldn’t hand off work",
+                "Couldn’t pass the task on",
                 "The source pane changed. Open the form again.",
             );
             return;
@@ -1049,7 +1058,7 @@ impl App {
         );
         if preview["preview_id"].as_str().is_none() {
             self.failed(
-                "Couldn’t hand off work",
+                "Couldn’t pass the task on",
                 "A person with full local access must open this hand-off preview.",
             );
             return;
@@ -1068,7 +1077,7 @@ impl App {
             })
             .collect::<Vec<_>>();
         if choices.is_empty() {
-            self.failed("Couldn’t hand off work", "No agent kinds are available.");
+            self.failed("Couldn’t pass the task on", "No agent kinds are available.");
             return;
         }
         let mut agent = form::Field::new("kind", "Agent kind", form::Control::Pick(choices));
@@ -1115,7 +1124,7 @@ impl App {
         );
         let mut form = form::Form::new(
             "agent.handover",
-            "Hand Off Work…",
+            "Pass This Task to Another Agent…",
             "Review Handoff",
             vec![agent, folder, task, notes],
         );

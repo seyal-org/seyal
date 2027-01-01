@@ -5,6 +5,10 @@
 
 use super::*;
 
+#[path = "review_attribution.rs"]
+mod attribution;
+use attribution::FileAttribution;
+
 /// What the view says at its foot: the limit of what Seyal can see.
 pub(in crate::app) const LIMIT_NOTE: &str = "Changes made by path outside these folders are not tracked. Other repositories show all their uncommitted changes, which may include work that is not this agent's.";
 /// Rows of one section shown, so one huge repository cannot crowd out the rest.
@@ -25,6 +29,9 @@ pub(in crate::app) struct Changes {
     pub files: Vec<ChangedFile>,
     /// The listed names that cannot be given back to Core as they are: shown, never acted on.
     pub unusable: Vec<String>,
+    pub attribution: std::collections::BTreeMap<String, FileAttribution>,
+    pub attribution_truncated: bool,
+    pub attribution_context: Option<String>,
     pub diff: std::sync::Arc<str>,
     pub truncated: bool,
     pub error: Option<String>,
@@ -38,6 +45,10 @@ impl Changes {
     /// Whether the listed `path` can be given to Core: to comment on, undo in or open.
     pub(in crate::app) fn usable(&self, path: &str) -> bool {
         !self.unusable.iter().any(|held| held == path)
+    }
+
+    pub(in crate::app) fn has_file_attribution(&self) -> bool {
+        self.attribution_truncated || !self.attribution.is_empty()
     }
 }
 
@@ -164,6 +175,15 @@ pub(in crate::app) fn parse_changes(repo: &str, value: &Value) -> Changes {
         truncated: value["truncated"] == true,
         error,
         unusable: Vec::new(),
+        attribution: attribution::read(&value["attribution"]),
+        attribution_truncated: value["attribution_truncated"] == true,
+        attribution_context: (value["attribution_available"] == true).then(|| {
+            value["attribution_context"]
+                .as_str()
+                .filter(|v| v.len() <= 64)
+                .unwrap_or_default()
+                .to_owned()
+        }),
     };
     changes.unusable = unusable;
     changes

@@ -268,6 +268,11 @@ impl crate::runtime::Runtime {
     /// The label a session carries: the one it was opened with, else its pane's (a pane brought
     /// back by a cold restore keeps the label in the layout).
     pub(crate) fn session_environment(&self, session: &str) -> Option<String> {
+        // A pane on a Kubernetes context carries the label its context has now: one given since,
+        // and the one of the context it was switched to.
+        if let Some(Some(context)) = self.kube_live_context(session) {
+            return for_context(&self.labels(), &context);
+        }
         let own = self
             .st
             .meta
@@ -294,6 +299,17 @@ impl crate::runtime::Runtime {
             .filter(|name| self.label_protected(name))
             .or_else(|| self.typed_ssh_protection(session))
             .map(|name| self.label_view(&name))
+            .or_else(|| self.unknown_place_protection(session))
+    }
+
+    /// A pane on a Kubernetes context whose shell left the kubeconfig Seyal gave it, or whose
+    /// file cannot be read, is somewhere Seyal cannot name: it counts as protected until its place
+    /// is known again, so no switch in the shell drops a lock.
+    pub(crate) fn unknown_place_protection(&self, session: &str) -> Option<Value> {
+        (self.kube_live_context(session) == Some(None)).then(|| {
+            json!({"name": "unknown", "display": "unknown place", "color": null,
+                "protected": true})
+        })
     }
 
     /// Whether the label `name` protects its targets now.
@@ -366,6 +382,7 @@ const CONTEXT_COMMANDS: &[&str] = &[
     "kube.exec_pane",
     "kube.logs_pane",
     "kube.port_forward",
+    "kube.pane_set",
 ];
 
 impl crate::runtime::Runtime {
@@ -476,6 +493,25 @@ impl crate::runtime::Runtime {
             }
         }
         Ok(())
+    }
+
+    /// Refuses a grant without protected targets a call that moves the pane of `session` away
+    /// from the place that protects it (`kube.pane_set`): that would drop the protection and then
+    /// open the pane to input. Unlike input, a pane's own credential does not pass: an agent
+    /// never takes its own pane off a protected place. A person is never refused here.
+    pub(crate) fn refuse_leaving_protected(
+        &self,
+        caller: &crate::access::Caller,
+        method: &str,
+        session: &str,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        if !caller.is_grant() || self.reaches_protected(caller, None) {
+            return Ok(());
+        }
+        match self.session_protection(session) {
+            Some(label) => Err(Self::protected_refusal(method, session, &label)),
+            None => Ok(()),
+        }
     }
 
     /// The protected-target check of one call, after the gate (`Runtime::call`): input to a
