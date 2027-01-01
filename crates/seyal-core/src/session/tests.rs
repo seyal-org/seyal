@@ -1266,3 +1266,66 @@ fn live_handoff_refuses_a_running_terminal_without_a_master_before_launch() {
     assert!(!launched);
     assert_eq!(state, "held");
 }
+
+/// A person's typed letters wait their turn while an agent's text holds the input gate; none is
+/// refused as busy, and their order is kept.
+#[test]
+fn typed_letters_all_arrive_in_order_while_an_agent_sends_text_in_a_loop() {
+    let dir = crate::test_support::unique_dir("typed-while-agent");
+    let out = dir.join("received");
+    let session = Arc::new(
+        Session::spawn(
+            &[
+                "/bin/sh".into(),
+                "-c".into(),
+                format!(
+                    "stty raw -echo; cat > {}",
+                    crate::remote::quote(out.to_str().unwrap())
+                ),
+            ],
+            80,
+            24,
+            || {},
+        )
+        .unwrap(),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let agent = {
+        let (session, stop) = (session.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut sent = 0;
+            while !stop.load(Ordering::Relaxed) {
+                if session.try_write_text("X".into(), false).is_ok() {
+                    sent += 1;
+                }
+            }
+            sent
+        })
+    };
+    let letters: String = (0..200u8).map(|i| char::from(b'a' + i % 26)).collect();
+    for letter in letters.chars() {
+        let mut tries = 0;
+        while let Err(error) = session.try_write_text(letter.to_string(), true) {
+            // A full queue is backpressure, never a lost letter; a busy gate is not allowed.
+            assert_ne!(error.message, "terminal input is busy", "{letter}");
+            tries += 1;
+            assert!(tries < 5000, "{error:?}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let agent_sent = agent.join().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut got = String::new();
+    while Instant::now() < deadline {
+        got = std::fs::read_to_string(&out).unwrap_or_default();
+        if got.len() >= letters.len() + agent_sent {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let typed: String = got.chars().filter(|c| *c != 'X').collect();
+    assert_eq!(typed, letters, "{agent_sent} agent bytes interleaved");
+    assert_eq!(got.len(), letters.len() + agent_sent);
+}

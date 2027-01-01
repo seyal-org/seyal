@@ -173,11 +173,12 @@ impl App {
     /// The focused pane holds an agent: its screen is not a shell to start from, so the panel
     /// does not lie over it (it stays for the next shell pane).
     fn focused_pane_has_agent(&self) -> bool {
-        self.panels
-            .activity
-            .agents
-            .iter()
-            .any(|agent| agent.place.as_ref().is_some_and(|place| place.pane == self.focused))
+        self.panels.activity.agents.iter().any(|agent| {
+            agent
+                .place
+                .as_ref()
+                .is_some_and(|place| place.pane == self.focused)
+        })
     }
 
     fn first_steps_laid(&self) -> Option<Laid> {
@@ -185,8 +186,8 @@ impl App {
             && !self.window_mode
             && !self.first_steps.cleared.get()
             && !self.focused_pane_has_agent())
-            .then(|| lay_out(self.geometry().workspace))
-            .flatten()
+        .then(|| lay_out(self.geometry().workspace))
+        .flatten()
     }
 
     /// The shortcut the card shows: the person's own key where they set one, else the default.
@@ -211,11 +212,10 @@ impl App {
         colors: chrome::ChromeColors,
         cursor_bottom: Option<f32>,
     ) {
-        let Some(laid) = (self.first_steps.visible
-            && !self.window_mode
-            && !self.focused_pane_has_agent())
-        .then(|| lay_out(self.geometry().workspace))
-            .flatten()
+        let Some(laid) =
+            (self.first_steps.visible && !self.window_mode && !self.focused_pane_has_agent())
+                .then(|| lay_out(self.geometry().workspace))
+                .flatten()
         else {
             return;
         };

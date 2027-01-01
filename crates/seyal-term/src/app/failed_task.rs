@@ -6,8 +6,13 @@ use crate::app::panels::failed_task::{self, Choice};
 
 /// What to tell the person when tasks waiting on the retried one could not start again.
 pub(super) fn still_held_text(done: &Value) -> Option<String> {
-    let held = done["still_held"].as_array().filter(|held| !held.is_empty())?;
-    let why = panels::plain(held[0]["why"].as_str().unwrap_or("it may not start yet"), 160);
+    let held = done["still_held"]
+        .as_array()
+        .filter(|held| !held.is_empty())?;
+    let why = panels::plain(
+        held[0]["why"].as_str().unwrap_or("it may not start yet"),
+        160,
+    );
     Some(match held.len() {
         1 => format!("1 waiting task stays stopped: {why}"),
         n => format!("{n} waiting tasks stay stopped: {why}"),
@@ -47,7 +52,10 @@ pub(super) fn read_failed_card(
             retried,
         };
     }
-    FailedRead { card: None, retried }
+    FailedRead {
+        card: None,
+        retried,
+    }
 }
 
 impl App {
@@ -77,7 +85,8 @@ impl App {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
                 let read = read_failed_card(&tasks, handled, &|task| {
-                    rt.call("agent.delegation", json!({"task": task})).unwrap_or(Value::Null)
+                    rt.call("agent.delegation", json!({"task": task}))
+                        .unwrap_or(Value::Null)
                 });
                 let _ = proxy.send_event(UserEvent::FailedCard(run_id, key, read));
             });
@@ -90,8 +99,17 @@ impl App {
     }
 
     /// The card that was read off the window thread arrives.
-    pub(super) fn failed_card_read(&mut self, run_id: &str, key: Vec<(String, String)>, read: FailedRead) {
-        let Some(run) = self.panels.run_evidence.as_mut().filter(|run| run.run_id == run_id)
+    pub(super) fn failed_card_read(
+        &mut self,
+        run_id: &str,
+        key: Vec<(String, String)>,
+        read: FailedRead,
+    ) {
+        let Some(run) = self
+            .panels
+            .run_evidence
+            .as_mut()
+            .filter(|run| run.run_id == run_id)
         else {
             return;
         };

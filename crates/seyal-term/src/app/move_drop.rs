@@ -598,6 +598,12 @@ impl App {
             .find(|w| w["id"] == self.workspace.as_str())
             .and_then(|w| w["tabs"].as_array())
             .map_or(0, Vec::len);
+        // A tab's only pane is the tab: it goes to the end as the tab it is.
+        if let Some(tab) = self.tab_of_only_pane(source) {
+            let workspace = self.workspace.clone();
+            self.move_tab_to_gap(&tab, &workspace, count, &name);
+            return;
+        }
         self.move_layout(
             &Source::Pane(source.to_owned()),
             json!({"kind":"new_tab","workspace":self.workspace,"index":count}),

@@ -114,6 +114,24 @@ impl Runtime {
         self.layout_dismissed.1.locked().contains(session)
     }
 
+    /// Undo of a move put the pane back: what the person took away is given back, so the mark
+    /// no longer keeps tools from showing an agent that is on screen again.
+    pub(in crate::runtime) fn forget_dismissed_shown(&self) {
+        let shown: Vec<(String, String)> = {
+            let agents = self.agents.locked();
+            let model = self.model.locked();
+            agents
+                .values()
+                .filter(|a| model.panes.iter().any(|p| p.session == a.session))
+                .map(|a| (a.run.root.clone(), a.session.clone()))
+                .collect()
+        };
+        self.layout_dismissed
+            .0
+            .locked()
+            .retain(|key| !shown.contains(key));
+    }
+
     pub(super) fn remember_dismissed(&self, key: (String, String)) {
         self.layout_dismissed.0.locked().insert(key);
     }

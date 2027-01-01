@@ -121,7 +121,7 @@ impl Runtime {
         }
     }
 
-    fn running_items(
+    pub(crate) fn running_items(
         self: &Arc<Self>,
         only_pane: Option<&str>,
         include_ignored: bool,

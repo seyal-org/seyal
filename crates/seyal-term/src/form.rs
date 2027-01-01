@@ -166,13 +166,13 @@ impl Field {
     pub(super) fn accepts_text(&self) -> bool {
         !self.read_only
             && matches!(
-            self.control,
-            Control::Text
-                | Control::Multiline { .. }
-                | Control::Number { .. }
-                | Control::Folder
-                | Control::Repository(_)
-        )
+                self.control,
+                Control::Text
+                    | Control::Multiline { .. }
+                    | Control::Number { .. }
+                    | Control::Folder
+                    | Control::Repository(_)
+            )
     }
 
     pub(super) fn caret(&self) -> usize {

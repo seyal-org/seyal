@@ -168,12 +168,7 @@ fn minutes(secs: u64) -> String {
 
 /// The rows for what happened in the `away` span. What needs you counts whenever it began;
 /// failed and finished count when they happened inside the span; running counts what still runs.
-pub(super) fn rows(
-    away: Duration,
-    agents: &[AgentNode],
-    jobs: &[BgItem],
-    now_ms: u64,
-) -> Vec<Row> {
+pub(super) fn rows(away: Duration, agents: &[AgentNode], jobs: &[BgItem], now_ms: u64) -> Vec<Row> {
     let since = away.as_secs();
     // How long the state has lasted: on the wall clock when Core sent its start (the seconds it
     // counts stop while the Mac sleeps), else the seconds.
@@ -579,7 +574,9 @@ impl App {
                     .kind
                     .button()
                     .filter(|_| row.place.is_some())
-                    .map_or(String::new(), |label| format!(" Press to {}.", label.to_lowercase()));
+                    .map_or(String::new(), |label| {
+                        format!(" Press to {}.", label.to_lowercase())
+                    });
                 (
                     A11Y_AWAY + 1 + i as u64,
                     format!("{}: {}. {}.{press}", row.kind.word(), row.title, row.sub),

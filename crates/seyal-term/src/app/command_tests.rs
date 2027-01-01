@@ -549,3 +549,65 @@ fn the_automatic_check_stays_off_until_the_setting_is_on() {
         "nothing ran, so no day was recorded"
     );
 }
+
+#[test]
+fn redo_of_a_close_asks_when_an_agent_started_in_the_pane_after_the_undo() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.run_command(Command::SplitRight);
+    app.refresh_layout();
+    let panes = |app: &App| -> Vec<String> {
+        app.last_layout["model"]["panes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["id"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let before = panes(&app);
+    app.run_command(Command::ClosePane);
+    app.run_command(Command::Undo);
+    app.refresh_layout();
+    assert_eq!(panes(&app).len(), before.len());
+    let pane = app.focused.clone();
+    app.call("pane.report", json!({"pane":pane,"state":"working"}));
+    app.run_command(Command::Redo);
+    let card = app
+        .confirm
+        .as_ref()
+        .expect("redo asks before ending the agent");
+    assert_eq!(card.action, "edit.redo");
+    assert_eq!(
+        (card.title.as_str(), card.label.as_str()),
+        ("Redo Close Pane?", "Redo Close Pane")
+    );
+    assert!(card.detail.contains("agent"), "{}", card.detail);
+    assert!(app.overlay == Overlay::Confirm);
+    app.refresh_layout();
+    assert_eq!(panes(&app).len(), before.len(), "nothing closed yet");
+    // The button does what it says.
+    app.confirm_key(&WinitKey::Named(NamedKey::Tab));
+    app.confirm_key(&WinitKey::Named(NamedKey::Enter));
+    app.refresh_layout();
+    assert_eq!(panes(&app).len(), before.len() - 1);
+}
+
+#[test]
+fn redo_of_a_settings_reset_asks_with_its_own_name_not_as_a_close() {
+    let (mut app, _) = app_with_real_tabs(1);
+    for (key, value) in [
+        ("ui.text_size", json!(14)),
+        ("mux.undo_close_secs", json!(25)),
+    ] {
+        let set = app.call("settings.set", json!({"key": key, "value": value}));
+        assert!(set["error"].is_null(), "{set}");
+    }
+    let reset = app.call("settings.reset", json!({"all": true, "confirm": true}));
+    assert!(reset["error"].is_null(), "{reset}");
+    app.run_command(Command::Undo);
+    app.run_command(Command::Redo);
+    let card = app.confirm.as_ref().expect("resetting again asks");
+    assert_eq!(
+        (card.title.as_str(), card.label.as_str()),
+        ("Redo Reset Settings?", "Redo Reset Settings")
+    );
+}

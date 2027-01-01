@@ -164,7 +164,10 @@ fn a_task_held_by_a_failed_one_waits_for_its_retry() {
     assert_eq!(await_one(&mut c, &b, 8000)["status"], "dependency_failed");
     let again = call(&mut c, "agent.task_retry", json!({"task": a, "run": run}));
     let new = again["task"].as_str().unwrap().to_string();
-    assert_eq!(again["from"], call(&mut c, "agent.delegation", json!({"task": a}))["parent"]);
+    assert_eq!(
+        again["from"],
+        call(&mut c, "agent.delegation", json!({"task": a}))["parent"]
+    );
     let held = call(&mut c, "agent.delegation", json!({"task": b}));
     assert_eq!(held["status"], "waiting", "{held}");
     assert_eq!(held["waits_for"], json!(["sh1"]), "{held}");
@@ -177,7 +180,11 @@ fn a_replaced_agent_is_not_given_the_task_again() {
     let sock = tmp_sock(rt.clone());
     let mut c = orchestrator(&rt, &sock);
     let (t, run) = failed_task(&mut c, "sp");
-    call(&mut c, "agent.close", json!({"agent": "sp", "confirm": true}));
+    call(
+        &mut c,
+        "agent.close",
+        json!({"agent": "sp", "confirm": true}),
+    );
     call(&mut c, "agent.start", new_child("sp"));
     let e = c
         .call("agent.task_retry", json!({"task": t, "run": run}))

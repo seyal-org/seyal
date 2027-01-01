@@ -768,3 +768,63 @@ fn a_partly_ended_closed_tab_keeps_the_session_that_is_still_running() {
     );
     rt.shutdown(Duration::from_secs(5));
 }
+
+/// `privacy.delete` of the layout also erases Recently Closed: names, folders and host labels of
+/// closed items, its set-aside copies, and the edit history entries that hold them.
+#[test]
+fn privacy_delete_of_the_layout_erases_recently_closed_and_its_undo() {
+    let dir = crate::test_support::unique_dir("closed-privacy");
+    let state = dir.join("terminal-runtime.json");
+    let rt = Runtime::with_state(Some(state.clone()));
+    let pane = rt.call("pane.new", json!({"argv": SLEEP})).unwrap();
+    rt.call(
+        "pane.title",
+        json!({"pane": pane["pane"], "title": "secret-project"}),
+    )
+    .unwrap();
+    crate::access::with_caller(Some(crate::access::Caller::full()), || {
+        close_pane(&rt, &pane["pane"])
+    });
+    let person = |m: &str| {
+        crate::access::with_caller(Some(crate::access::Caller::full()), || {
+            rt.call(m, json!({}))
+        })
+        .unwrap()
+    };
+    assert!(!person("edit.history")["undo"].is_null());
+    rt.maintain_closed_store();
+    let file = state.with_file_name("closed-items.json");
+    let copy = state.with_file_name("closed-items.json.corrupt-1700000000");
+    std::fs::write(&copy, "secret-project").unwrap();
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("secret-project")
+    );
+    assert_eq!(
+        rt.call("closed.list", json!({})).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let reply = rt
+        .call(
+            "privacy.delete",
+            json!({"what":["layout"],"confirm":"delete"}),
+        )
+        .unwrap();
+    assert_eq!(reply["complete"], true, "{reply}");
+    assert!(!file.exists() && !copy.exists());
+    assert!(
+        rt.call("closed.list", json!({})).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(person("edit.history")["undo"].is_null());
+    rt.maintain_closed_store();
+    assert!(!file.exists(), "nothing is written back after the erase");
+    let _ = rt.shutdown(Duration::from_secs(5));
+}

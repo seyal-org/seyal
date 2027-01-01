@@ -10,10 +10,22 @@ pub(super) struct ChosenLayout {
     expected: Vec<Tab>,
     restore: Vec<Tab>,
     bindings: Vec<(String, String)>,
+    /// Panes the choice itself showed (hidden agents): Undo hides them again, holding their ids.
+    shown: Vec<(String, String)>,
 }
 
 impl ChosenLayout {
     pub(super) fn replay(mut self, rt: &Runtime) -> Result<Self, ErrorBody> {
+        // A shown pane whose agent ended (its terminal stays) has no owner to hide it for.
+        let ownerless = {
+            let agents = rt.agents.locked();
+            self.shown
+                .iter()
+                .any(|(_, session)| !agents.values().any(|a| &a.session == session))
+        };
+        if ownerless {
+            return Err(stale("The layout"));
+        }
         rt.apply_history_layout("layout.changed", "layout.choose", |model| {
             if self.bindings.iter().any(|(id, session)| {
                 !model
@@ -28,6 +40,16 @@ impl ChosenLayout {
                 .any(|spill| model.tab_ref(&spill.id).is_ok())
             {
                 return Err(stale("The layout"));
+            }
+            if !self.shown.is_empty() {
+                // Undo hides them; a redo would have to show them again, which it cannot.
+                if self
+                    .shown
+                    .iter()
+                    .any(|(id, session)| !model.panes.iter().any(|p| &p.id == id && &p.session == session))
+                {
+                    return Err(stale("The layout"));
+                }
             }
             let workspace = model
                 .ws_mut(&self.workspace)
@@ -66,6 +88,10 @@ impl ChosenLayout {
                 .and_then(|id| workspace.tabs.iter().position(|tab| tab.id == id))
                 .or_else(|| workspace.tabs.iter().position(|tab| tab.id == source.id))
                 .unwrap_or_default();
+            for (id, session) in &self.shown {
+                model.panes.retain(|pane| &pane.id != id);
+                model.hold_pane(session, id);
+            }
             Ok(())
         })?;
         std::mem::swap(&mut self.expected, &mut self.restore);
@@ -108,6 +134,12 @@ impl Runtime {
                 expected,
                 restore: vec![tab.clone()],
                 bindings,
+                shown: after
+                    .panes
+                    .iter()
+                    .filter(|pane| !before.panes.iter().any(|old| old.id == pane.id))
+                    .map(|pane| (pane.id.clone(), pane.session.clone()))
+                    .collect(),
             }));
         }
     }

@@ -65,9 +65,11 @@ impl App {
             return;
         }
         if let Some(pending_run_id) = self.panels.run_update_pending.clone()
-            && let Some(run) = self.panels.run_evidence.as_ref().filter(|run| {
-                run.disposition == "live" && run.run_id == pending_run_id && !run.details_loading
-            })
+            && let Some(run) = self
+                .panels
+                .run_evidence
+                .as_ref()
+                .filter(|run| run.run_id == pending_run_id && !run.details_loading)
         {
             let (run_id, path) = (run.run_id.clone(), run.path.clone());
             self.panels.run_update_pending = None;
@@ -84,12 +86,26 @@ impl App {
 
     pub(in crate::app) fn run_updated_event(&mut self, run_id: &str) {
         if !self.run_detail_is_visible() {
+            // A run that changes while its detail is hidden (it may have ended and been erased) is
+            // never shown again from memory. One that was live is read anew with the panel.
+            if let Some(run) = self
+                .panels
+                .run_evidence
+                .as_ref()
+                .filter(|run| run.run_id == run_id)
+            {
+                let live = run.disposition == "live";
+                self.clear_run_detail_for_context_change();
+                self.panels.run_reopen = live.then(|| run_id.to_owned());
+            }
             return;
         }
         let Some(run) = self.panels.run_evidence.as_ref() else {
             return;
         };
-        if run.run_id != run_id || run.disposition != "live" {
+        // A closed run is read again too: a task can fail after it closed, and a prune or a
+        // privacy deletion must take its words off the screen.
+        if run.run_id != run_id {
             return;
         }
         if run.details_loading {

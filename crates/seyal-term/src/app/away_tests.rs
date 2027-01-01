@@ -202,7 +202,10 @@ fn esc_is_used_up_only_by_a_card_that_was_drawn() {
     app.away_event_at(&WindowEvent::Focused(true), t0);
     app.away_event_at(&WindowEvent::Focused(true), t0 + 40 * MIN);
     assert!(app.away.card.is_some());
-    assert!(!app.away_key_closes(true, t0 + 41 * MIN), "no frame drew it yet");
+    assert!(
+        !app.away_key_closes(true, t0 + 41 * MIN),
+        "no frame drew it yet"
+    );
     assert!(app.away.card.is_none());
     app.away_event_at(&WindowEvent::Focused(true), t0 + 90 * MIN);
     let mut scene = gpu::UiScene::default();
@@ -239,7 +242,9 @@ fn a_screen_reader_reads_the_card_and_presses_its_rows() {
     app.draw_away(&mut scene, app.chrome_colors(), None);
     let panel = app.accessible_away().expect("the card");
     assert_eq!(panel.rows.len(), 5, "four rows and Close");
-    assert!(panel.rows[0].1.starts_with("Needs you:") && panel.rows[0].1.contains("Press to answer"));
+    assert!(
+        panel.rows[0].1.starts_with("Needs you:") && panel.rows[0].1.contains("Press to answer")
+    );
     assert!(app.away_access_click(panel.rows[4].0));
     assert!(app.away.card.is_none());
 }
@@ -258,12 +263,19 @@ fn a_wall_clock_start_counts_the_sleep_that_the_seconds_do_not() {
         json!([]),
     );
     let listed = rows(120 * MIN, &a.agents, &a.background, now_ms);
-    assert_eq!(listed.len(), 1, "a failure from a day ago is not news: {listed:?}");
+    assert_eq!(
+        listed.len(),
+        1,
+        "a failure from a day ago is not news: {listed:?}"
+    );
     assert_eq!(listed[0].sub, "Waiting for 60 min");
     // A 1.0.0 service sends no start time: the seconds are used.
     let old = activity(
         json!([{"agent": "docs", "state": "blocked", "wait": {"kind": "input"}, "state_secs": 120, "pane": "p1", "tab": "t1", "workspace": "w1"}]),
         json!([]),
     );
-    assert_eq!(rows(120 * MIN, &old.agents, &old.background, now_ms)[0].sub, "Waiting for 2 min");
+    assert_eq!(
+        rows(120 * MIN, &old.agents, &old.background, now_ms)[0].sub,
+        "Waiting for 2 min"
+    );
 }

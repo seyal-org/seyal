@@ -176,11 +176,9 @@ impl App {
             let unsure = self.views.clone().iter().any(|v| {
                 self.rt.screen(&v.session).is_some_and(|(screen, _)| {
                     self.command_pane_ok(&v.pane, &screen)
-                        && self
-                            .commands
-                            .cache
-                            .get(&v.session)
-                            .is_none_or(|(have, _)| *have != super::command_results::cache_key(&screen))
+                        && self.commands.cache.get(&v.session).is_none_or(|(have, _)| {
+                            *have != super::command_results::cache_key(&screen)
+                        })
                 })
             });
             if !unsure {

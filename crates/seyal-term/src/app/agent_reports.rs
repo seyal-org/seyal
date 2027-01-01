@@ -51,7 +51,8 @@ pub(super) fn card(kind: &str) -> Confirm {
     let detail = format!(
         "Let {kind} tell Seyal what it is doing, so the sidebar, the bell and task states are right without guessing. This adds Seyal's status hook to {kind}'s own settings file."
     );
-    let lead = format!("Let {kind} tell Seyal what it is doing, so the sidebar and bell are right.");
+    let lead =
+        format!("Let {kind} tell Seyal what it is doing, so the sidebar and bell are right.");
     Confirm {
         title: "Show what agents report?".to_owned(),
         subject: kind.clone(),
@@ -69,8 +70,7 @@ pub(super) fn card(kind: &str) -> Confirm {
             rows: vec![
                 (
                     "Seyal reads".to_owned(),
-                    "State, approvals, tool and files it reports"
-                        .to_owned(),
+                    "State, approvals, tool and files it reports".to_owned(),
                 ),
                 (
                     "Also reads".to_owned(),
@@ -85,10 +85,7 @@ pub(super) fn card(kind: &str) -> Confirm {
                     "What an agent says to its AI service".to_owned(),
                 ),
             ],
-            note: Some(
-                "No asks nothing more. Settings, Agents changes this."
-                    .to_owned(),
-            ),
+            note: Some("No asks nothing more. Settings, Agents changes this.".to_owned()),
             typed: None,
             review: None,
         }),
@@ -167,7 +164,10 @@ mod tests {
         assert_eq!(c.cancel_label(), "No");
         let rich = c.rich.as_ref().unwrap();
         let labels: Vec<_> = rich.rows.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(labels, ["Seyal reads", "Also reads", "Never read", "Never touched"]);
+        assert_eq!(
+            labels,
+            ["Seyal reads", "Also reads", "Never read", "Never touched"]
+        );
         assert!(rich.rows[1].1.contains("last reply") && rich.rows[1].1.contains("transcript"));
         assert_eq!(
             c.accepted_params(),

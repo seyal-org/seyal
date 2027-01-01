@@ -105,10 +105,20 @@ fn the_card_is_read_again_only_when_task_ids_or_statuses_change() {
     // Marked as not read: an unchanged list must not read (and so not mark) it again.
     app.panels.run_evidence.as_mut().unwrap().failure_read = vec![("t1".into(), "seen".into())];
     app.panels.run_evidence.as_mut().unwrap().failure_read = vec![("t1".into(), "running".into())];
-    app.panels.run_evidence.as_mut().unwrap().failure_handled.push("marker".into());
+    app.panels
+        .run_evidence
+        .as_mut()
+        .unwrap()
+        .failure_handled
+        .push("marker".into());
     app.refresh_failed_card(false);
     assert!(
-        app.panels.run_evidence.as_ref().unwrap().failure_reading.is_empty(),
+        app.panels
+            .run_evidence
+            .as_ref()
+            .unwrap()
+            .failure_reading
+            .is_empty(),
         "nothing was asked for an unchanged list"
     );
 }

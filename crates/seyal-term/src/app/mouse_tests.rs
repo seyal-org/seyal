@@ -540,6 +540,23 @@ fn dropping_a_header_on_the_empty_title_bar_moves_the_pane_to_a_new_tab() {
 }
 
 #[test]
+fn a_tabs_only_pane_dropped_on_the_empty_title_bar_is_not_refused() {
+    let mut app = window();
+    let tabs = tab_ids(&app).len();
+    let only = app.focused.clone();
+    app.refresh_layout();
+    app.drop_pane_in_new_tab(&only);
+    app.refresh_layout();
+    assert_eq!(tab_ids(&app).len(), tabs, "the tab stays one tab");
+    let note = app
+        .notices
+        .latest()
+        .map(|n| n.text.clone())
+        .unwrap_or_default();
+    assert!(!note.contains("out of range"), "{note}");
+}
+
+#[test]
 fn a_header_click_without_movement_only_focuses() {
     let mut app = window();
     let (left, right) = two_panes(&mut app);

@@ -214,8 +214,7 @@ pub(in crate::app) fn cut_title_rect(
     } else {
         crate::app::kit::Weight::Medium
     };
-    let shown =
-        crate::app::kit::fit_title(text.title, HEADER_TITLE_SIZE, weight, row.alloc.title);
+    let shown = crate::app::kit::fit_title(text.title, HEADER_TITLE_SIZE, weight, row.alloc.title);
     let first_line = HEADER_HEIGHT
         .max(app.chrome_colors().metrics.text_size + 5.0)
         .min(h);

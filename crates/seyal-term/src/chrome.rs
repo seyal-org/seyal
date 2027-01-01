@@ -311,8 +311,8 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
 
 #[path = "chrome/header_row.rs"]
 mod header_row;
-pub(in crate::app) use header_row::{cut_title_rect, location_rect};
 use header_row::{HeaderRow, header_right, header_row, place_chips};
+pub(in crate::app) use header_row::{cut_title_rect, location_rect};
 #[path = "chrome/toolbar.rs"]
 mod toolbar;
 pub(super) use toolbar::{PaneControl, Tool, Toolbar, bell_badge_rect, tabs_in_titlebar};

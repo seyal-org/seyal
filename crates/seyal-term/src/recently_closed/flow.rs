@@ -115,6 +115,15 @@ impl App {
         }
     }
 
+    /// `privacy.delete` erased Recently Closed: a list on screen is read again, so the names it
+    /// showed are gone at once.
+    pub(in crate::app) fn recently_closed_cleared(&mut self) {
+        if self.form_prep.is_none() && self.pick.as_ref().is_some_and(|pick| pick.closed.is_some())
+        {
+            self.fetch_recently_closed();
+        }
+    }
+
     fn recently_closed_deadline(&self) -> Option<Instant> {
         if self.overlay != Overlay::Palette || self.form_prep.is_some() {
             return None;

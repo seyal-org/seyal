@@ -332,6 +332,58 @@ fn saved_host_undo_cannot_remove_current_protection() {
 }
 
 #[test]
+fn saved_host_undo_and_redo_never_turn_agent_forwarding_on() {
+    let rt = Runtime::new();
+    let id = call(
+        &rt,
+        "host.add",
+        json!({"label":"orders-db","host":"orders.example","managed_control":false,"forward_agent":true}),
+    )["host_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    call(
+        &rt,
+        "host.edit",
+        json!({"host_id":id,"forward_agent":false}),
+    );
+    // Undo would turn forwarding back on, which asks first when a person does it.
+    let e = person(|| rt.call("edit.undo", json!({"confirm": true}))).unwrap_err();
+    assert_eq!(e.code, "denied");
+    assert!(e.message.contains("agent forwarding"), "{}", e.message);
+    assert!(!rt.host(&id).unwrap().forward_agent);
+    // The same for redo: turn it on with the ordinary edit, undo that, then redo is refused.
+    call(&rt, "host.edit", json!({"host_id":id,"forward_agent":true}));
+    call(&rt, "edit.undo", json!({"confirm": true}));
+    assert!(!rt.host(&id).unwrap().forward_agent);
+    let e = person(|| rt.call("edit.redo", json!({"confirm": true}))).unwrap_err();
+    assert_eq!(e.code, "denied");
+    assert!(!rt.host(&id).unwrap().forward_agent);
+}
+
+#[test]
+fn settings_undo_and_redo_never_raise_a_consent_setting() {
+    let rt = Runtime::new();
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"runs.enabled","value":true,"confirm":true}),
+    );
+    call(
+        &rt,
+        "settings.set",
+        json!({"key":"runs.enabled","value":false}),
+    );
+    // Undo would turn it back on without the question a person is asked.
+    let e = person(|| rt.call("edit.undo", json!({"confirm": true}))).unwrap_err();
+    assert_eq!(e.code, "denied", "{e:?}");
+    assert_eq!(
+        call(&rt, "settings.get", json!({"key":"runs.enabled"}))["value"],
+        false
+    );
+}
+
+#[test]
 fn close_pane_and_tab_undo_and_redo_follow_their_own_records() {
     let rt = Runtime::new();
     let ws = call(&rt, "workspace.create", json!({"name":"Work"}));
@@ -359,7 +411,7 @@ fn close_pane_and_tab_undo_and_redo_follow_their_own_records() {
             .iter()
             .any(|p| p.id == extra["pane"])
     );
-    call(&rt, "edit.redo", json!({}));
+    call(&rt, "edit.redo", json!({"confirm": true}));
     assert!(
         !rt.model
             .locked()
@@ -381,11 +433,167 @@ fn close_pane_and_tab_undo_and_redo_follow_their_own_records() {
             .tab_ref(tab2["tab"].as_str().unwrap())
             .is_ok()
     );
-    call(&rt, "edit.redo", json!({}));
+    call(&rt, "edit.redo", json!({"confirm": true}));
     assert!(
         rt.model
             .locked()
             .tab_ref(tab2["tab"].as_str().unwrap())
+            .is_err()
+    );
+}
+
+fn running_in(rt: &Arc<Runtime>, pane: &str) -> bool {
+    !call(
+        rt,
+        "session.running",
+        json!({"pane":pane,"include_ignored":true}),
+    )["items"]
+        .as_array()
+        .unwrap()
+        .is_empty()
+}
+
+/// A pane closed and reopened by undo, with a program started in it afterwards.
+fn closed_undone_and_busy(retention: Option<u64>) -> (Arc<Runtime>, Value, String) {
+    let rt = Runtime::new();
+    if let Some(secs) = retention {
+        call(
+            &rt,
+            "settings.set",
+            json!({"key":"mux.undo_close_secs","value":secs}),
+        );
+    }
+    let ws = call(&rt, "workspace.create", json!({"name":"Work"}));
+    let tab = call(&rt, "tab.create", json!({"workspace":ws["workspace"]}));
+    let extra = call(&rt, "pane.split", json!({"pane":tab["pane"],"dir":"right"}));
+    call(
+        &rt,
+        "pane.close",
+        json!({"pane":extra["pane"],"confirm":true}),
+    );
+    let base = tab["pane"].as_str().unwrap().to_owned();
+    (rt, extra, base)
+}
+
+#[test]
+fn redo_close_pane_asks_only_when_something_runs_there() {
+    redo_close_pane_asks(None);
+}
+
+#[test]
+fn redo_close_pane_asks_with_undo_off_too() {
+    redo_close_pane_asks(Some(0));
+}
+
+fn redo_close_pane_asks(retention: Option<u64>) {
+    let (rt, _, base) = closed_undone_and_busy(retention);
+    let other = |rt: &Arc<Runtime>| {
+        rt.model
+            .locked()
+            .panes
+            .iter()
+            .find(|p| p.id != base)
+            .map(|p| p.id.clone())
+    };
+    call(&rt, "edit.undo", json!({}));
+    let pane = other(&rt).unwrap();
+    let pane = pane.as_str();
+    // Idle shell: redo closes as before, with no question.
+    call(&rt, "edit.redo", json!({}));
+    assert!(!rt.model.locked().panes.iter().any(|p| p.id == pane));
+    call(&rt, "edit.undo", json!({}));
+    let pane = other(&rt).unwrap();
+    let pane = pane.as_str();
+    // A program started after the undo: redo asks and changes nothing.
+    let session = rt
+        .model
+        .locked()
+        .panes
+        .iter()
+        .find(|p| p.id == pane)
+        .unwrap()
+        .session
+        .clone();
+    call(
+        &rt,
+        "session.send_text",
+        json!({"session":session,"text":"sleep 60\r"}),
+    );
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !running_in(&rt, pane) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(running_in(&rt, pane), "the program never showed as running");
+    let e = person(|| rt.call("edit.redo", json!({}))).unwrap_err();
+    assert_eq!(e.code, "confirmation_required");
+    assert!(e.message.contains("sleep"), "{}", e.message);
+    assert!(rt.model.locked().panes.iter().any(|p| p.id == pane));
+    // The same redo, confirmed, closes it.
+    call(&rt, "edit.redo", json!({"confirm":true}));
+    assert!(!rt.model.locked().panes.iter().any(|p| p.id == pane));
+}
+
+#[test]
+fn redo_close_pane_asks_when_an_agent_is_working_there() {
+    let (rt, _e, base) = closed_undone_and_busy(None);
+    call(&rt, "edit.undo", json!({}));
+    let pane = rt
+        .model
+        .locked()
+        .panes
+        .iter()
+        .find(|p| p.id != base)
+        .unwrap()
+        .id
+        .clone();
+    call(&rt, "pane.report", json!({"pane":pane,"state":"working"}));
+    let e = person(|| rt.call("edit.redo", json!({}))).unwrap_err();
+    assert_eq!(e.code, "confirmation_required");
+    assert!(e.message.contains("agent"), "{}", e.message);
+    assert!(rt.model.locked().panes.iter().any(|p| p.id == pane));
+}
+
+#[test]
+fn redo_close_tab_asks_when_a_program_started_after_the_undo() {
+    let rt = Runtime::new();
+    let ws = call(&rt, "workspace.create", json!({"name":"Work"}));
+    let keep = call(&rt, "tab.create", json!({"workspace":ws["workspace"]}));
+    let tab = call(&rt, "tab.create", json!({"workspace":ws["workspace"]}));
+    let _ = keep;
+    call(&rt, "tab.close", json!({"tab":tab["tab"],"confirm":true}));
+    call(&rt, "edit.undo", json!({}));
+    let pane = tab["pane"].as_str().unwrap();
+    let session = rt
+        .model
+        .locked()
+        .panes
+        .iter()
+        .find(|p| p.id == pane)
+        .unwrap()
+        .session
+        .clone();
+    call(
+        &rt,
+        "session.send_text",
+        json!({"session":session,"text":"sleep 60\r"}),
+    );
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !running_in(&rt, pane) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let e = person(|| rt.call("edit.redo", json!({}))).unwrap_err();
+    assert_eq!(e.code, "confirmation_required");
+    assert!(
+        rt.model
+            .locked()
+            .tab_ref(tab["tab"].as_str().unwrap())
+            .is_ok()
+    );
+    call(&rt, "edit.redo", json!({"confirm":true}));
+    assert!(
+        rt.model
+            .locked()
+            .tab_ref(tab["tab"].as_str().unwrap())
             .is_err()
     );
 }
@@ -418,7 +626,7 @@ fn closing_the_empty_tab_keeps_undo_and_reopening_elsewhere_clears_it() {
 
     call(&rt, "edit.undo", json!({}));
     assert_eq!(history(&rt)["redo"]["label"], "Redo Close Pane");
-    call(&rt, "edit.redo", json!({}));
+    call(&rt, "edit.redo", json!({"confirm": true}));
     call(&rt, "closed.reopen_last", json!({}));
     assert_eq!(history(&rt)["undo"]["label"], "Undo Rename Workspace");
 }

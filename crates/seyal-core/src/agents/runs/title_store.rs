@@ -76,6 +76,51 @@ mod tests {
     use std::{fs, time::Duration};
 
     #[test]
+    fn a_private_agents_run_keeps_no_excerpt() {
+        let rt = crate::runtime::Runtime::new();
+        rt.call("settings.set", json!({"key":"runs.save_text","value":true}))
+            .unwrap();
+        let started = rt
+            .call(
+                "agent.start",
+                json!({"name":"quiet","kind":"generic","argv":["/bin/cat"],"placement":"tab"}),
+            )
+            .unwrap();
+        let run = started["run_id"].as_str().unwrap().to_owned();
+        assert!(rt.run_excerpt(&run, Some("plain words")).is_some());
+        rt.call("agent.label", json!({"agent":"quiet","private":true}))
+            .unwrap();
+        assert!(rt.run_excerpt(&run, Some("secret words")).is_none());
+        let _ = rt.shutdown(Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_private_agent_closed_with_a_task_keeps_no_title() {
+        let rt = crate::runtime::Runtime::new();
+        rt.call("settings.set", json!({"key":"runs.save_text","value":true}))
+            .unwrap();
+        rt.call(
+            "agent.start",
+            json!({"name":"hush","kind":"generic","argv":["/bin/cat"],"placement":"tab"}),
+        )
+        .unwrap();
+        rt.call("agent.label", json!({"agent":"hush","private":true}))
+            .unwrap();
+        rt.call(
+            "agent.task",
+            json!({"title":"Secret plan","task":"Do it","access":"read","to":"hush"}),
+        )
+        .unwrap();
+        rt.call("agent.close", json!({"agent":"hush","confirm":true}))
+            .unwrap();
+        assert!(
+            rt.runs.locked().rows.values().all(|row| row.title.is_none()),
+            "no title is kept for a private agent"
+        );
+        let _ = rt.shutdown(Duration::from_secs(2));
+    }
+
+    #[test]
     fn titles_p17_the_title_lives_beside_run_json_and_a_damaged_file_means_no_title() {
         let rt = crate::runtime::Runtime::new();
         rt.call("settings.set", json!({"key":"runs.save_text","value":true}))

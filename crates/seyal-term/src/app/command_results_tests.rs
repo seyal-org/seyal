@@ -562,5 +562,7 @@ fn a_frame_makes_no_core_call_for_the_list_and_draws_nothing_it_is_unsure_of() {
 }
 
 fn finished_in_window(app: &mut App, session: &str) -> u64 {
-    app.rt.screen(session).map_or(0, |(s, _)| s.commands_finished)
+    app.rt
+        .screen(session)
+        .map_or(0, |(s, _)| s.commands_finished)
 }

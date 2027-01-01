@@ -28,14 +28,6 @@ mod bench;
 mod chrome;
 #[path = "app/clipboard_flow.rs"]
 mod clipboard_flow;
-#[cfg(test)]
-#[path = "app/command_tests.rs"]
-mod command_tests;
-#[path = "commands.rs"]
-mod commands;
-#[cfg(test)]
-#[path = "app/compat_tests.rs"]
-mod compat_tests;
 #[path = "app/command_place.rs"]
 mod command_place;
 #[path = "app/command_results.rs"]
@@ -49,30 +41,21 @@ mod command_results_sync;
 #[cfg(test)]
 #[path = "app/command_results_tests.rs"]
 mod command_results_tests;
-#[path = "app/waiting.rs"]
-mod waiting;
-#[path = "app/waiting_a11y.rs"]
-mod waiting_a11y;
-#[path = "app/waiting_draw.rs"]
-mod waiting_draw;
 #[cfg(test)]
-#[path = "app/waiting_tests.rs"]
-mod waiting_tests;
+#[path = "app/command_tests.rs"]
+mod command_tests;
+#[path = "commands.rs"]
+mod commands;
+#[cfg(test)]
+#[path = "app/compat_tests.rs"]
+mod compat_tests;
 #[path = "app/compose.rs"]
 mod compose;
-#[path = "app/give_agent.rs"]
-mod give_agent;
 #[path = "app/compose_motion.rs"]
 mod compose_motion;
 #[cfg(test)]
 #[path = "app/compose_tests.rs"]
 mod compose_tests;
-#[cfg(test)]
-#[path = "app/motion_idle_tests.rs"]
-mod motion_idle_tests;
-#[cfg(test)]
-#[path = "app/title_words_tests.rs"]
-mod title_words_tests;
 #[path = "confirm.rs"]
 mod confirm;
 #[path = "app/confirm_flow.rs"]
@@ -116,6 +99,8 @@ mod form_build;
 mod form_edit_tests;
 #[path = "app/form_pointer.rs"]
 mod form_pointer;
+#[path = "app/give_agent.rs"]
+mod give_agent;
 #[path = "gpu.rs"]
 mod gpu;
 #[path = "health_banner.rs"]
@@ -149,8 +134,23 @@ mod layout_picker_modal;
 mod links;
 #[path = "macos_menu.rs"]
 mod macos_menu;
+#[cfg(test)]
+#[path = "app/motion_idle_tests.rs"]
+mod motion_idle_tests;
 #[path = "text_edit.rs"]
 mod text_edit;
+#[cfg(test)]
+#[path = "app/title_words_tests.rs"]
+mod title_words_tests;
+#[path = "app/waiting.rs"]
+mod waiting;
+#[path = "app/waiting_a11y.rs"]
+mod waiting_a11y;
+#[path = "app/waiting_draw.rs"]
+mod waiting_draw;
+#[cfg(test)]
+#[path = "app/waiting_tests.rs"]
+mod waiting_tests;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
 #[cfg(test)]
@@ -332,8 +332,6 @@ mod snapshot;
 #[cfg(feature = "embedded")]
 #[path = "app/snapshot_cli.rs"]
 mod snapshot_cli;
-#[path = "app/ui_zoom.rs"]
-mod ui_zoom;
 #[path = "tab_jump.rs"]
 mod tab_jump;
 #[path = "tabstrip.rs"]
@@ -355,6 +353,8 @@ mod transfer_tests;
 #[cfg(test)]
 #[path = "app/ui_tests.rs"]
 mod ui_tests;
+#[path = "app/ui_zoom.rs"]
+mod ui_zoom;
 #[path = "update.rs"]
 mod update;
 #[path = "wake.rs"]

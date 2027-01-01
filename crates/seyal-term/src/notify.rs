@@ -101,10 +101,11 @@ impl Hub {
         if !open.holds(alert) {
             return;
         }
-        let words = !self
-            .rt
-            .call("settings.get", json!({"key": "notify.show_words"}))
-            .is_ok_and(|v| v["value"] == false);
+        let words = words_allowed(
+            self.rt
+                .call("settings.get", json!({"key": "notify.show_words"}))
+                .ok(),
+        );
         let workspace = workspace_of(&self.rt, alert);
         let note = if alert["kind"] == "request" {
             let mut ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
@@ -116,6 +117,24 @@ impl Hub {
         if let Some(note) = note {
             (self.sink)(&note.title, &note.body, &note.sound);
         }
+    }
+}
+
+/// Whether a notification may carry the words of a request: only when the setting was read and
+/// is not off. A setting that cannot be read hides them.
+fn words_allowed(reply: Option<Value>) -> bool {
+    reply.is_some_and(|v| v["value"] != false)
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_setting_hides_the_words() {
+        assert!(!words_allowed(None));
+        assert!(!words_allowed(Some(json!({"value": false}))));
+        assert!(words_allowed(Some(json!({"value": true}))));
     }
 }
 

@@ -184,6 +184,9 @@ impl Runtime {
             if old.is_some_and(protected) && !protected(new) {
                 return Err(err("denied", "This edit would remove the saved host's protection. Review the host in Connections and change its environment directly."));
             }
+            if old.is_some_and(|old| !old.forward_agent) && new.forward_agent {
+                return Err(err("denied", "This edit would turn on agent forwarding, which always asks first. Turn it on in the saved host's More options."));
+            }
             if old.is_none() {
                 // Restore the logical profile, including imported SSH metadata and saved forward
                 // rules. Keep the new short id allocated by host.add so old grants cannot revive.
