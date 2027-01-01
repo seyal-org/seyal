@@ -333,6 +333,22 @@ impl Refusal {
 /// Splits a line into words as a shell does, expanding nothing. Anything a shell would read as
 /// more than one command, or would expand with `$` or a backtick, is refused.
 fn split(line: &str) -> Result<Vec<String>, Refusal> {
+    split_words(line, false)
+}
+
+/// Split literal command words, allowing shell comments before and after the command.
+pub(crate) fn split_command(mut line: &str) -> Result<Vec<String>, Refusal> {
+    line = line.trim_start();
+    while line.starts_with('#') {
+        let Some((_, rest)) = line.split_once('\n') else {
+            return Ok(Vec::new());
+        };
+        line = rest.trim_start();
+    }
+    split_words(line.trim_end(), true)
+}
+
+fn split_words(line: &str, shell_comments: bool) -> Result<Vec<String>, Refusal> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut chars = line.chars();
@@ -340,6 +356,7 @@ fn split(line: &str) -> Result<Vec<String>, Refusal> {
     while let Some(c) = chars.next() {
         match c {
             ' ' => words.extend(word.take()),
+            '#' if shell_comments && word.is_none() => break,
             '\'' => {
                 let w = word.get_or_insert_default();
                 loop {

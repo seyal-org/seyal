@@ -185,17 +185,28 @@ impl Target {
                 PromptKind::Cluster => rt.workflow_context_environment(answer),
                 _ => None,
             };
-            if let Some(environment) = environment.filter(|name| rt.label_protected(name)) {
-                let target = Protected {
-                    target: answer.clone(),
-                    environment: json!({"name":environment}),
-                };
-                if !protected.contains(&target) {
-                    protected.push(target);
-                }
+            if let Some(environment) = environment {
+                add_named(rt, &mut protected, answer.clone(), environment);
+            }
+        }
+        for step in workflow.steps() {
+            for (target, environment) in rt.workflow_step_targets(&step.command) {
+                add_named(rt, &mut protected, target, environment);
             }
         }
         Ok(protected)
+    }
+}
+
+fn add_named(rt: &Runtime, protected: &mut Vec<Protected>, target: String, environment: String) {
+    if rt.label_protected(&environment) {
+        let target = Protected {
+            target,
+            environment: json!({"name":environment}),
+        };
+        if !protected.contains(&target) {
+            protected.push(target);
+        }
     }
 }
 

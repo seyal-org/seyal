@@ -61,6 +61,10 @@ pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
     })
 }
 
+pub(crate) fn effective_hostname(destination: &Destination) -> Option<String> {
+    host_name(destination.hostname.as_deref()?, &destination.host)
+}
+
 /// A `HostName` value as ssh reads it for the typed `host`: outer quotes are not part of it,
 /// `%h` is the typed name and `%%` a percent sign. `None` for any other `%` token: what it
 /// stands for is not known here.
@@ -177,13 +181,7 @@ impl crate::runtime::Runtime {
             .locked()
             .profiles
             .iter()
-            .filter(|p| {
-                names(p, &d.host)
-                    || d.hostname
-                        .as_deref()
-                        .and_then(|h| host_name(h, &d.host))
-                        .is_some_and(|h| names(p, &h))
-            })
+            .filter(|p| names(p, &d.host) || effective_hostname(d).is_some_and(|h| names(p, &h)))
             .filter_map(|p| {
                 crate::remote::environments::for_host(
                     &labels,

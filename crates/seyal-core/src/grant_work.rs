@@ -34,6 +34,13 @@ pub(crate) const MAX_LIVE_KIND: usize = 64;
 
 type Entry = (&'static str, String, Option<String>);
 
+fn count_live_work(entries: &[Entry]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| matches!(entry.0, "job" | "agent" | "workflow"))
+        .count()
+}
+
 thread_local! {
     /// Set while Seyal itself closes work because the grant that started it ended.
     static GRANT_ENDED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -289,20 +296,11 @@ impl Runtime {
         let Some(token) = Self::grant_token() else {
             return Ok(());
         };
-        // Only jobs and agents count here: sessions, forwards and connections have their own
-        // bounds (`grant_kind_admit`), so none of them uses up the room for the others.
-        let live = |me: &Self| {
-            me.st.tokens.locked().owned.get(&token).map_or(0, |l| {
-                l.iter()
-                    .filter(|e| matches!(e.0, "job" | "agent" | "workflow"))
-                    .count()
-            })
-        };
-        if live(self) < MAX_LIVE {
+        if self.grant_live_work(&token) < MAX_LIVE {
             return Ok(());
         }
         self.prune_grant_work(&token);
-        if live(self) >= MAX_LIVE {
+        if self.grant_live_work(&token) >= MAX_LIVE {
             return Err(err(
                 "busy",
                 format!("this grant already has {MAX_LIVE} live jobs and agents; stop some first"),
@@ -311,8 +309,26 @@ impl Runtime {
         Ok(())
     }
 
-    /// Charge before publishing the run, so concurrent workflows cannot both take the
-    /// same last slot. Stale work is pruned by grant_work_admit before the run lock is held.
+    fn grant_live_work(&self, token: &str) -> usize {
+        self.st
+            .tokens
+            .locked()
+            .owned
+            .get(token)
+            .map_or(0, |entries| count_live_work(entries))
+    }
+
+    /// Pruning can inspect workflow runs, so it must happen before taking the run lock.
+    /// The reservation below makes the capacity decision.
+    pub(crate) fn prune_workflow_grant_work(self: &Arc<Self>) {
+        if let Some(token) = Self::grant_token()
+            && self.grant_live_work(&token) >= MAX_LIVE
+        {
+            self.prune_grant_work(&token);
+        }
+    }
+
+    /// Take one slot before publishing a run or starting its worker.
     pub(crate) fn reserve_workflow_run<'a>(
         &'a self,
         id: &'a str,
@@ -325,17 +341,20 @@ impl Runtime {
             worker,
         };
         if let Some(token) = Self::grant_token() {
+            let opt_in = is_opt_in(&token);
+            let ended = || err("denied", "the workflow caller's grant has ended");
+            if opt_in && !self.grant_alive(&token) {
+                return Err(ended());
+            }
             let mut tokens = self.st.tokens.locked();
+            if !opt_in && !Self::token_stands(&tokens, &token) {
+                return Err(ended());
+            }
             let owned = tokens.owned.entry(token.clone()).or_default();
             // The run lock excludes another live worker for this ID. Rotate the
             // charge so a pending prune for its earlier worker cannot remove it.
             owned.retain(|entry| !(entry.0 == "workflow" && entry.1 == id));
-            if owned
-                .iter()
-                .filter(|entry| matches!(entry.0, "job" | "agent" | "workflow"))
-                .count()
-                >= MAX_LIVE
-            {
+            if count_live_work(owned) >= MAX_LIVE {
                 return Err(err("busy", "this grant has reached its live work limit"));
             }
             owned.push(("workflow", id.to_owned(), Some(worker.to_owned())));
@@ -581,6 +600,63 @@ mod tests {
         c.scopes = vec!["read".into(), "task".into(), "control".into()];
         c.token = Some(id.clone());
         (c, id)
+    }
+
+    #[test]
+    fn workflows_competing_for_the_last_grant_slot_admit_one_owner() {
+        let rt = Runtime::new();
+        let (caller, token) = token_caller(&rt);
+        let dir = crate::test_support::unique_dir("workflow-grant-slot");
+        rt.call("files.roots", json!({"set":[dir]})).unwrap();
+        rt.call(
+            "workflow.save",
+            json!({
+                "id":"sample",
+                "source":"name = 'Sample'\nplace = 'mac'\n[[steps]]\ncommand = 'exec sleep 30'"
+            }),
+        )
+        .unwrap();
+        let job = rt
+            .call("job.start", json!({"argv":["sleep","30"]}))
+            .unwrap();
+        let job_id = job["job"].as_str().unwrap().to_owned();
+        // Use one real live process as the quota fixture so pruning preserves these slots.
+        rt.st
+            .tokens
+            .locked()
+            .owned
+            .insert(token.clone(), vec![("job", job_id, None); MAX_LIVE - 1]);
+        let barrier = std::sync::Barrier::new(2);
+        let (first, second) = std::thread::scope(|threads| {
+            let start = || {
+                barrier.wait();
+                access::with_caller(Some(caller.clone()), || {
+                    rt.call(
+                        "workflow.run",
+                        json!({"id":"sample","cwd":dir,"shell":"bash"}),
+                    )
+                })
+            };
+            let first = threads.spawn(start);
+            let second = threads.spawn(start);
+            (first.join().unwrap(), second.join().unwrap())
+        });
+        let run = match (first, second) {
+            (Ok(run), Err(error)) | (Err(error), Ok(run)) => {
+                assert_eq!(error.code, "busy");
+                run
+            }
+            other => panic!("expected one available slot: {other:?}"),
+        };
+        let listed =
+            access::with_caller(Some(caller), || rt.call("workflow.runs", json!({}))).unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["run_id"], run["run_id"]);
+        assert_eq!(rt.grant_live_work(&token), MAX_LIVE);
+        let closed = rt.shutdown(std::time::Duration::from_secs(5));
+        assert_eq!(closed.abandoned_threads, 0);
+        drop(rt);
+        crate::test_support::remove_own(dir).unwrap();
     }
 
     struct StartGate {

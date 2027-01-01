@@ -106,6 +106,8 @@ pub(crate) struct Workflows {
     pub(super) definitions: Mutex<Definitions>,
     pub(super) runs: Mutex<Runs>,
     pub(super) children: Mutex<BTreeSet<i32>>,
+    #[cfg(test)]
+    pub(super) test_exec_gate: Mutex<Option<std::os::unix::net::UnixStream>>,
     pub(super) confirmations: Mutex<Confirmations>,
 }
 
@@ -197,6 +199,12 @@ pub(super) fn failure(error: Error) -> ErrorBody {
     }
 }
 
+pub(crate) const INVALID_PROMPT_INPUT: &str = "invalid workflow request or prompt values";
+
+fn prompt_params<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, ErrorBody> {
+    serde_json::from_value(args).map_err(|_| err("invalid_params", INVALID_PROMPT_INPUT))
+}
+
 pub(super) fn person(rt: &Runtime, caller: &Caller) -> bool {
     !rt.automated_edit_call() && access::acts_for_person(caller)
 }
@@ -247,7 +255,7 @@ impl Selector {
         defs: &mut Definitions,
         source: Option<&Workflow>,
         create_only: bool,
-    ) -> Result<(), ErrorBody> {
+    ) -> Result<Option<String>, ErrorBody> {
         if self.project.is_none() && rt.st.dir.is_none() {
             if let Some(source) = source {
                 if !defs.memory.contains_key(&self.id) && defs.memory.len() >= library::MAX_ITEMS {
@@ -257,7 +265,7 @@ impl Selector {
             } else {
                 defs.memory.remove(&self.id);
             }
-            return Ok(());
+            return Ok(None);
         }
         crate::runs_io::exclusive(|| {
             if rt.st.dir.is_some() && !rt.owns_state_dir() {
@@ -267,8 +275,19 @@ impl Selector {
             let library = self
                 .library(rt, project.as_deref(), source.is_some())?
                 .ok_or_else(missing)?;
+            if create_only && library.ids().map_err(failure)?.full() {
+                return Err(err(
+                    "busy",
+                    "the workflow library is full or could not be fully scanned",
+                ));
+            }
             library
                 .replace(&self.id, source.map(Workflow::source), create_only)
+                .map(|warning| {
+                    warning.map(|error| {
+                        format!("could not sync the workflow directory after deletion: {error}")
+                    })
+                })
                 .map_err(failure)
         })
     }
@@ -459,6 +478,7 @@ fn search(rt: &Runtime, args: Search) -> CallResult {
     defs.load_trust(rt)?;
     let mut items = Vec::new();
     let mut errors = Vec::new();
+    let mut library_errors = Vec::new();
     let query = args.query.unwrap_or_default().to_lowercase();
     let mut push = |id: String,
                     project: Option<&Path>,
@@ -491,8 +511,12 @@ fn search(rt: &Runtime, args: Search) -> CallResult {
     };
     if let Some(dir) = &rt.st.dir {
         if let Some(library) = Library::mac(dir, false).map_err(failure)? {
-            for id in library.ids().map_err(failure)? {
+            let listing = library.ids().map_err(failure)?;
+            for id in listing.ids {
                 push(id.clone(), None, read_library(&library, &id, None));
+            }
+            if let Some(message) = listing.warning {
+                library_errors.push(json!({"id":null,"project":null,"message":message}));
             }
         }
     } else {
@@ -511,15 +535,20 @@ fn search(rt: &Runtime, args: Search) -> CallResult {
     if let Some(project) = args.project {
         let project = library::project(rt, &project)?;
         if let Some(library) = Library::project(&project, false).map_err(failure)? {
-            for id in library.ids().map_err(failure)? {
+            let listing = library.ids().map_err(failure)?;
+            for id in listing.ids {
                 push(
                     id.clone(),
                     Some(&project),
                     read_library(&library, &id, Some(project.clone())),
                 );
             }
+            if let Some(message) = listing.warning {
+                library_errors.push(json!({"id":null,"project":project,"message":message}));
+            }
         }
     }
+    errors.extend(library_errors);
     items.sort_by_key(|item| {
         (
             item["pinned"] != true,
@@ -626,7 +655,7 @@ pub(crate) struct Deleted {
 }
 
 impl Deleted {
-    pub(crate) fn apply(&self, rt: &Runtime, undo: bool) -> Result<(), ErrorBody> {
+    pub(crate) fn apply(&self, rt: &Runtime, undo: bool) -> Result<Option<String>, ErrorBody> {
         let mut defs = rt.workflows.definitions.locked();
         let current = self.selector.read(rt, &defs)?;
         match (undo, current) {
@@ -649,7 +678,7 @@ fn delete(rt: &Runtime, args: Delete) -> CallResult {
         return Err(err("denied", "workflow deletion requires a person"));
     }
     // Keep deleting and publishing the inverse ordered with save, Undo and Redo.
-    let (deleted, change) = {
+    let (deleted, change, durability_warning) = {
         let mut defs = rt.workflows.definitions.locked();
         let stored = defs.get(rt, &args.selector)?;
         let revision = stored.revision();
@@ -661,7 +690,7 @@ fn delete(rt: &Runtime, args: Delete) -> CallResult {
         }
         let mut selector = args.selector;
         selector.project = stored.project.clone();
-        selector.replace(rt, &mut defs, None, false)?;
+        let durability_warning = selector.replace(rt, &mut defs, None, false)?;
         (
             selector.id.clone(),
             Deleted {
@@ -669,10 +698,15 @@ fn delete(rt: &Runtime, args: Delete) -> CallResult {
                 stored_source: stored.workflow.source().into(),
                 revision,
             },
+            durability_warning,
         )
     };
     let revision = rt.record_workflow_delete(change);
-    Ok(json!({"deleted":deleted,"undo_revision":revision}))
+    let mut reply = json!({"deleted":deleted,"undo_revision":revision});
+    if let Some(warning) = durability_warning {
+        reply["durability_warning"] = json!(warning);
+    }
+    Ok(reply)
 }
 
 fn imported(result: ImportResult) -> Value {
@@ -747,13 +781,13 @@ impl Runtime {
                 let stored = defs.get(self, &selector)?;
                 Ok(saved_view(&selector, &stored, &defs, true))
             }
-            "workflow.check" => check(self, params(args)?),
+            "workflow.check" => check(self, prompt_params(args)?),
             "workflow.save" => save(self, params(args)?),
             "workflow.delete" => delete(self, params(args)?),
             "workflow.import" => batch(params(args)?),
-            "workflow.run" => execute::start(self, params(args)?),
+            "workflow.run" => execute::start(self, prompt_params(args)?),
             "workflow.stop" => execute::stop(self, params(args)?),
-            "workflow.resume" => execute::resume(self, params(args)?),
+            "workflow.resume" => execute::resume(self, prompt_params(args)?),
             "workflow.runs" => execute::list(self),
             _ => Err(err("unknown_method", "unknown workflow action")),
         }?;

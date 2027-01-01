@@ -376,6 +376,12 @@ fn list_setting(raw: &str) -> Vec<String> {
         .collect()
 }
 
+impl Runtime {
+    pub(crate) fn is_kube_tool(&self, program: &str) -> bool {
+        pane::is_tool(program, &list_setting(&self.setting_str("kube.tools")))
+    }
+}
+
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())

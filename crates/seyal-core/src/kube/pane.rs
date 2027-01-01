@@ -35,6 +35,10 @@ pub(super) fn base(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
 }
 
+pub(super) fn is_tool(program: &str, tools: &[String]) -> bool {
+    tools.iter().any(|tool| base(tool) == base(program))
+}
+
 /// Whether what a pane's shell last reported about KUBECONFIG still says where a command typed
 /// now would go. It does only if the shell said "unchanged", and either that shell holds the
 /// terminal at its prompt or a `kube.tools` program does. Anything else in front (another shell,
@@ -52,7 +56,7 @@ pub(super) fn report_holds(session: &Session, tools: &[String]) -> bool {
         return false;
     };
     if group != child {
-        return tools.iter().any(|t| base(t) == base(&program));
+        return is_tool(&program, tools);
     }
     // A command the shell is still running (also one that replaced it, or one that stopped its
     // prompt hooks) has not been followed by a new report. A shell that took this one's place
@@ -106,7 +110,7 @@ pub(super) fn pane_context(rt: &Arc<Runtime>, p: Value) -> CallResult {
         .and_then(|g| Some((g, crate::platform::process::foreground_executable(g, g)?)));
     let tools = list_setting(&rt.setting_str("kube.tools"));
     let launched = launched.filter(|_| report_holds(&s, &tools));
-    let tool = program.filter(|(_, name)| tools.iter().any(|t| base(t) == base(name)));
+    let tool = program.filter(|(_, name)| is_tool(name, &tools));
     let Some((pid, name)) = tool else {
         return Ok(match &launched {
             Some(k) => from_launch(k, None),

@@ -415,6 +415,7 @@ impl Runtime {
         }
 
         let confirm = params["confirm"] == true;
+        let mut durability_warning = None;
         let applied = match edit {
             Edit::Rename(rename) => rename.apply(self).map(Edit::Rename),
             Edit::DeleteLayout(template) => template.apply(self).map(Edit::DeleteLayout),
@@ -423,14 +424,15 @@ impl Runtime {
                 .apply(self, confirm)
                 .map(|edit| Edit::Setting(Box::new(edit))),
             Edit::Host(host) => host.apply(self).map(|edit| Edit::Host(Box::new(edit))),
-            Edit::DeleteWorkflow(change) => change
-                .apply(self, undo)
-                .map(|()| Edit::DeleteWorkflow(change)),
+            Edit::DeleteWorkflow(change) => change.apply(self, undo).map(|warning| {
+                durability_warning = warning;
+                Edit::DeleteWorkflow(change)
+            }),
         };
         if reopen.is_some() {
             gate = self.edit_guard(method);
         }
-        let (labels, emit) = {
+        let (mut labels, emit) = {
             let mut entries = self.edit_history.entries.locked();
             entries.reopening = false;
             let inverse = match applied {
@@ -485,6 +487,9 @@ impl Runtime {
             self.emit("edit.history", labels.clone());
         }
         drop(gate);
+        if let Some(warning) = durability_warning {
+            labels["durability_warning"] = json!(warning);
+        }
         Ok(labels)
     }
 }

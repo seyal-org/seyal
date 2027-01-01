@@ -184,6 +184,9 @@ impl Runtime {
         if !args.is_object() || args.to_string().len() > MAX_PARAMS_BYTES {
             return Err(err("invalid_params", "params: an object of at most 16 KiB"));
         }
+        if a.action == "workflow.save" {
+            Self::validate_workflow_save_approval(&args)?;
+        }
         let ttl = a.ttl_ms.unwrap_or(DEFAULT_TTL_MS).clamp(1, MAX_TTL_MS);
         let who = a
             .requested_by
@@ -222,12 +225,6 @@ impl Runtime {
         }
         let mut review = self.approval_review(&a.action, &args, None);
         if a.action == "workflow.save" {
-            if !args["project"].is_null() {
-                return Err(err(
-                    "denied",
-                    "ask the person to save this definition in the project",
-                ));
-            }
             review["kind"] = json!("workflow_save");
             review["consequence"] = json!(
                 "Saves the displayed definition to the local workflow library. No command runs."

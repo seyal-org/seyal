@@ -2,6 +2,7 @@
 //! Steps run in individual children. Only child exit evidence can complete a step; a lost
 //! child leaves an Unknown attempt. Secret bindings never go to an existing pane.
 pub(crate) mod actions;
+mod child;
 mod execute;
 mod fill;
 mod import;
@@ -10,6 +11,7 @@ mod library;
 mod model;
 mod records;
 mod run;
+mod save_approval;
 #[cfg(test)]
 mod store;
 mod target;
@@ -20,3 +22,5 @@ mod yaml;
 mod tests;
 #[cfg(test)]
 mod tests_actions;
+#[cfg(test)]
+mod tests_p27;

@@ -1,10 +1,11 @@
 //! A run belongs to Core, independently of the window and of the requesting connection.
 use super::{
     actions::{Selector, Stored, failure, person},
+    child,
     fill::{self, Answer, Secret, Shell},
     model::{PromptKind, Workflow},
-    records::{Entry, RECORD_LIMIT, Record, Runs, run_view},
-    run::{Dispatch, Run, StepStatus},
+    records::{self, Entry, RECORD_LIMIT, Record, Runs, run_view},
+    run::{Run, StepStatus},
     target::{Invocation, Protected, Review, Target},
 };
 use crate::{
@@ -15,13 +16,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::{
-    collections::BTreeMap,
-    os::unix::process::CommandExt,
-    process::{Command, Stdio},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 const ACTIVE_LIMIT: usize = 8;
 const POLL: Duration = Duration::from_millis(25);
@@ -76,7 +71,7 @@ fn values(
         let answer = answer.ok_or_else(|| {
             err(
                 "invalid_params",
-                "provide each value in its matching answers or secrets object",
+                "provide each prompt value in its matching input object",
             )
         })?;
         answers.insert(field.name.clone(), answer);
@@ -159,13 +154,18 @@ fn can_run(
         if !person(rt, caller) {
             rt.pack_gate("job.start")?;
         }
-        rt.grant_work_admit()?;
+        rt.prune_workflow_grant_work();
     }
     Ok(())
 }
 
 pub(super) fn start(rt: &Arc<Runtime>, args: Start) -> CallResult {
     let caller = access::current();
+    let owner = if args.type_only {
+        None
+    } else {
+        records::owner(rt, &caller)?
+    };
     can_run(rt, &caller, &args.target, args.type_only)?;
     let stored = {
         let mut defs = rt.workflows.definitions.locked();
@@ -251,7 +251,7 @@ pub(super) fn start(rt: &Arc<Runtime>, args: Start) -> CallResult {
         cwd: invocation.cwd.clone(),
         cwd_identity: invocation.identity,
         shell: invocation.program.clone(),
-        owner: caller.grant().map(str::to_owned),
+        owner,
         created_ms: crate::platform::now_ms(),
     };
     let id = record.step_run.run_id.clone();
@@ -430,6 +430,7 @@ pub(super) fn resume(rt: &Arc<Runtime>, args: Resume) -> CallResult {
     };
     let target = &record.target;
     can_run(rt, &caller, target, false)?;
+    records::owner(rt, &caller)?;
     let stored = rt
         .workflows
         .definitions
@@ -609,12 +610,30 @@ fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle:
             };
             entry.record.step_run = entry.run.record().clone();
             runs.persist(rt)?;
-            let child = spawn(rt, &work, &dispatch);
             drop(runs);
-            rt.emit("workflow.changed", json!({}));
-            let outcome = match child {
-                Ok(Some(child)) => wait(rt, id, &work, life, child),
-                Ok(None) => None,
+            let outcome = match child::spawn(rt, &work.invocation, &dispatch) {
+                Ok(mut child) => {
+                    let released = {
+                        let mut runs = rt.workflows.runs.locked();
+                        let pending = runs
+                            .find(id)
+                            .is_ok_and(|entry| !entry.record.step_run.stopped);
+                        if pending && !life.stopping() {
+                            rt.while_granted(work.caller.grant(), || child::release(&mut child))
+                        } else {
+                            None
+                        }
+                    };
+                    rt.emit("workflow.changed", json!({}));
+                    match released {
+                        Some(Ok(())) => wait(rt, id, &work, life, child),
+                        cancelled => {
+                            crate::childenv::kill_group(&mut child);
+                            rt.workflows.children.locked().remove(&(child.id() as i32));
+                            cancelled.map(|_| false)
+                        }
+                    }
+                }
                 Err(_) => Some(false),
             };
             let mut runs = rt.workflows.runs.locked();
@@ -667,56 +686,6 @@ fn allowed(rt: &Runtime, work: &Work, target: &Target) -> bool {
                     && now.cwd == work.invocation.cwd
                     && now.identity == work.invocation.identity
             })
-}
-
-fn spawn(
-    rt: &Runtime,
-    work: &Work,
-    dispatch: &Dispatch,
-) -> std::io::Result<Option<std::process::Child>> {
-    let mut cmd = Command::new(&work.invocation.program);
-    match work.invocation.shell {
-        Shell::Bash => {
-            cmd.args(["--noprofile", "--norc"]);
-        }
-        Shell::Zsh => {
-            cmd.arg("-f");
-        }
-        Shell::Fish => {
-            cmd.arg("--no-config");
-        }
-    }
-    cmd.env_clear();
-    for name in [
-        "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR",
-    ] {
-        if let Some(value) = std::env::var_os(name) {
-            cmd.env(name, value);
-        }
-    }
-    cmd.arg("-c")
-        .arg(&dispatch.prepared.command)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    for (name, secret) in &dispatch.prepared.environment {
-        cmd.env(name, secret.expose_for_environment());
-    }
-    let directory = work.invocation.directory.try_clone()?;
-    // SAFETY: pre_exec runs in the forked child. This closure only invokes the
-    // async-signal-safe fchdir with a live descriptor owned by the closure.
-    unsafe {
-        cmd.pre_exec(move || rustix::process::fchdir(&directory).map_err(Into::into));
-    }
-    crate::childenv::own_group(&mut cmd);
-    let _starting = rt.starting.begin();
-    let child = rt
-        .while_granted(work.caller.grant(), || cmd.spawn())
-        .transpose()?;
-    if let Some(child) = &child {
-        rt.workflows.children.locked().insert(child.id() as i32);
-    }
-    Ok(child)
 }
 
 fn wait(

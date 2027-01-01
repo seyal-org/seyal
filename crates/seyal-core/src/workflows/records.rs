@@ -5,7 +5,7 @@ use super::{
     target::Target,
 };
 use crate::{
-    access,
+    access::{self, Caller},
     proto::ErrorBody,
     runtime::{Runtime, err},
 };
@@ -53,6 +53,21 @@ pub(super) fn run_view(entry: &Entry) -> Value {
     value["needs_answers"] =
         json!(!entry.has_answers && entry.record.step_run.steps.contains(&StepStatus::Failed));
     value
+}
+
+pub(super) fn owner(rt: &Runtime, caller: &Caller) -> Result<Option<String>, ErrorBody> {
+    if person(rt, caller) {
+        return Ok(None);
+    }
+    if let Some(grant) = caller.grant()
+        && rt.gate(caller, "workflow.runs", &json!({})).is_ok()
+    {
+        return Ok(Some(grant.to_owned()));
+    }
+    Err(err(
+        "denied",
+        "start a workflow as the person or with a grant that can list its runs",
+    ))
 }
 
 impl Entry {

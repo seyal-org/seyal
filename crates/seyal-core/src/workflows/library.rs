@@ -13,8 +13,25 @@ const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
+#[cfg(test)]
+thread_local! {
+    pub(super) static FAIL_DELETE_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 const SUFFIX: &str = ".toml";
 pub(super) const MAX_ITEMS: usize = 128;
+const MAX_SCAN: usize = 4096;
+
+pub(super) struct Listing {
+    pub(super) ids: Vec<String>,
+    pub(super) warning: Option<String>,
+}
+
+impl Listing {
+    pub(super) fn full(&self) -> bool {
+        self.ids.len() >= MAX_ITEMS || self.warning.is_some()
+    }
+}
 
 pub(super) fn id(value: &str) -> Result<(), crate::proto::ErrorBody> {
     if value.is_empty()
@@ -130,11 +147,18 @@ impl Library {
         Ok(Some(parse(source)?.loaded_at(self.place)))
     }
 
-    pub(super) fn ids(&self) -> Result<Vec<String>, Error> {
+    pub(super) fn ids(&self) -> Result<Listing, Error> {
         let mut ids = Vec::new();
         let entries = rustix::fs::Dir::read_from(&self.dir).map_err(std::io::Error::from)?;
-        // Bound the directory scan too, including directories full of non-workflow entries.
-        for entry in entries.take(4096) {
+        let mut warning = None;
+        // Bound the scan even when unrelated files fill the directory.
+        for (index, entry) in entries.enumerate() {
+            if index == MAX_SCAN {
+                warning = Some(format!(
+                    "workflow library scan exceeded {MAX_SCAN} directory entries"
+                ));
+                break;
+            }
             let entry = entry.map_err(std::io::Error::from)?;
             if let Ok(name) = entry.file_name().to_str()
                 && let Some(name) = name.strip_suffix(SUFFIX)
@@ -143,9 +167,14 @@ impl Library {
                 ids.push(name.to_owned());
             }
         }
+        if ids.len() > MAX_ITEMS {
+            warning = Some(format!(
+                "workflow library contains more than {MAX_ITEMS} definitions"
+            ));
+        }
         ids.sort_unstable();
         ids.truncate(MAX_ITEMS);
-        Ok(ids)
+        Ok(Listing { ids, warning })
     }
 
     pub(super) fn replace(
@@ -153,12 +182,18 @@ impl Library {
         id: &str,
         source: Option<&str>,
         create_only: bool,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<std::io::Error>, Error> {
         use rustix::fs::{AtFlags, linkat, renameat, unlinkat};
         let name = format!("{id}{SUFFIX}");
         let Some(source) = source else {
             unlinkat(&self.dir, name, AtFlags::empty()).map_err(std::io::Error::from)?;
-            return Ok(self.dir.sync_all()?);
+            #[cfg(test)]
+            if FAIL_DELETE_SYNC.get() {
+                return Ok(Some(std::io::Error::other(
+                    "injected directory sync failure",
+                )));
+            }
+            return Ok(self.dir.sync_all().err());
         };
         let temp = format!(".{}.tmp", super::fill::random_id()?);
         let file = openat(
@@ -185,6 +220,7 @@ impl Library {
         })();
         let _ = unlinkat(&self.dir, &temp, AtFlags::empty());
         result?;
-        Ok(self.dir.sync_all()?)
+        self.dir.sync_all()?;
+        Ok(None)
     }
 }
