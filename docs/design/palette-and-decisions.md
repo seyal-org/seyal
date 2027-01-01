@@ -309,6 +309,7 @@ appearance presets are generated from the current window.
 | Create SSH Key… | Agent-only | Hidden | — | `sshkey.generate` |
 | Add SSH Key to Agent | Agent-only | Hidden | — | `sshkey.add_to_agent` |
 | Install SSH Key on Host | Agent-only | Hidden | — | `host.install_key` |
+| List Namespaces… | Agent-only | Hidden | — | `kube.namespaces` |
 | List Pods… | Agent-only | Hidden | — | `kube.pods` |
 | Shell in Pod… | Agent-only | Hidden | — | `kube.exec_pane` |
 | Pod Logs… | Agent-only | Hidden | — | `kube.logs_pane` |

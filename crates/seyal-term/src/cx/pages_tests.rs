@@ -230,14 +230,13 @@ fn a_page_lists_every_host_and_a_tab_only_its_own() {
 fn forward_rows_read_as_sentences_for_local_reverse_and_socks() {
     let mut app = app();
     let all = words(&page(&mut app, Page::Forwards));
-    let me = forward_form::this_machine();
     let inside = forward_form::this_machine_inside();
     for line in [
-        format!("Orders database, {me} 5432 \u{2192} orders-db 5432, Open"),
-        format!("Admin page, {me} 8080 \u{2192} 10.0.4.50 port 80, by way of orders-db, Off"),
-        format!("Metrics, {me} 3000 \u{2192} orders-db 3000, Port in use"),
-        format!("Remote port 9000, staging-web 9000 \u{2192} {inside} 3000, Off"),
-        format!("SOCKS 1080, SOCKS proxy on {inside} 1080, through staging-web, Off"),
+        "Orders database, localhost:5432 opens port 5432 on orders-db, Open".to_owned(),
+        "Admin page, localhost:8080 opens 10.0.4.50 port 80, by way of orders-db, Off".to_owned(),
+        "Metrics, localhost:3000 opens port 3000 on orders-db, Port in use".to_owned(),
+        format!("Remote port 9000, Port 9000 on staging-web opens port 3000 on {inside}, Off"),
+        "SOCKS 1080, localhost:1080 is a SOCKS proxy through staging-web, Off".to_owned(),
     ] {
         assert!(all.contains(&line), "{line}: {all:?}");
     }
@@ -376,7 +375,10 @@ fn keyboard_reaches_the_switch_and_the_menu() {
     key(&mut app, Page::Forwards, NamedKey::Enter);
     let popup = app.cx.pages.0.borrow().popup.clone().expect("the menu");
     let items: Vec<&str> = popup.items.iter().map(|i| i.0.as_str()).collect();
-    assert_eq!(items, ["Edit", "Open in Browser", "Remove Rule"]);
+    assert_eq!(
+        items,
+        ["Edit", "Copy Address", "Open in Browser", "Remove Rule"]
+    );
     assert!(key(&mut app, Page::Forwards, NamedKey::Escape));
     assert!(app.cx.pages.0.borrow().popup.is_none());
     assert!(!key(&mut app, Page::Forwards, NamedKey::Tab));
@@ -406,13 +408,18 @@ fn a_click_on_the_drawn_switch_is_the_switch() {
 fn new_forward_asks_for_the_host_on_the_page_and_names_it_in_a_tab() {
     let mut app = app();
     let lines = page(&mut app, Page::Forwards);
-    press(&mut app, &lines, NEW_FORWARD);
+    press(&mut app, &lines, "Server");
     let popup = app.cx.pages.0.borrow().popup.clone().expect("hosts");
     assert_eq!(popup.items.len(), 3);
     key(&mut app, Page::Forwards, NamedKey::Enter);
-    let form = app.form.as_ref().expect("the form");
-    assert_eq!(form.title, "New Forward on orders-db");
-    app.form = None;
+    assert!(app.form.is_none());
+    let lines = page(&mut app, Page::Forwards);
+    assert!(
+        lines
+            .iter()
+            .flat_map(|l| &l.controls)
+            .any(|c| c.spoken == "Server: orders-db")
+    );
     let lines = tab(&mut app, "h2", Tab::Forwards);
     press(&mut app, &lines, NEW_FORWARD);
     assert_eq!(
@@ -538,11 +545,12 @@ fn save_and_turn_on_adds_then_opens() {
 
 fn key_list() -> Value {
     json!({"dir": "/nowhere/.ssh", "keys": [
-        {"file": "/nowhere/.ssh/id_ed25519", "type": "ed25519", "in_agent": true,
+        {"file": "/nowhere/.ssh/id_ed25519", "type": "ed25519", "in_agent": true, "fingerprint": "SHA256:fixture-a",
          "passphrase": "set", "hosts": [1, 2, 3, 4, 5, 6, 7, 8]},
-        {"file": "/nowhere/.ssh/deploy_ed25519", "type": "ed25519", "in_agent": false,
+        {"file": "/nowhere/.ssh/deploy_ed25519", "type": "ed25519", "in_agent": false, "fingerprint": "SHA256:fixture-b",
          "passphrase": "set", "hosts": [1]},
-        {"file": "/nowhere/.ssh/legacy_rsa", "type": "rsa", "in_agent": false,
+        {"file": "/nowhere/.ssh/legacy_rsa", "public_file": "/nowhere/.ssh/legacy_rsa.pub",
+         "fingerprint": "SHA256:public-fixture", "type": "rsa", "in_agent": false,
          "passphrase": "none", "hosts": []}
     ], "agents": []})
 }
@@ -574,9 +582,14 @@ fn used_by_counts_are_worded() {
     let mut app = app();
     reads::keys_answered(&mut app, &key_list());
     let all = words(&page(&mut app, Page::Keys));
-    assert!(all[1].ends_with("Used by 8 hosts \u{b7} has a passphrase"));
-    assert!(all[2].ends_with("Used by 1 host \u{b7} has a passphrase"));
-    assert!(all[3].ends_with("Used by no host"));
+    // What the key agent does with the key is said after the count.
+    assert!(all[1].contains(
+        "May be offered to 8 servers \u{b7} has a passphrase \u{b7} Your key agent has it."
+    ));
+    assert!(all[2].contains(
+        "May be offered to 1 server \u{b7} has a passphrase \u{b7} Your key agent does not have it."
+    ));
+    assert!(all[3].contains("No matching server settings \u{b7} Your key agent does not have it."));
 }
 
 #[test]
@@ -883,7 +896,7 @@ fn the_wheel_reaches_the_last_host_of_a_long_list() {
     app.overlay = crate::app::Overlay::ConnectionsView;
     app.cx.view.page = Page::Forwards;
     let lines = page(&mut app, Page::Forwards);
-    press(&mut app, &lines, NEW_FORWARD);
+    press(&mut app, &lines, "Server");
     crate::app::cx::view::wheel(&mut app, MouseScrollDelta::LineDelta(0.0, -30.0));
     assert_eq!(app.cx.pages.0.borrow().scroll, 0.0, "the page stays");
     let popup = app.cx.pages.0.borrow().popup.clone().expect("hosts");
@@ -977,5 +990,150 @@ mod probe;
 pub(in crate::app::cx) use probe::{activity_probe, forwards_probe, keys_probe, wheel_probe};
 
 /// Pages of the Forwards switch: one press, one request.
+#[path = "pages_find_tests.rs"]
+mod find;
+
 #[path = "pages_once_tests.rs"]
 mod once;
+
+/// F4.2: a port taken by another program names the program and offers the next free port.
+#[test]
+fn a_port_taken_by_a_program_offers_the_next_free_port_and_uses_it() {
+    // A real listener on the loopback address holds a port, so the next one is really asked.
+    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
+    let port = held.local_addr().unwrap().port();
+    let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": port,
+        "target_host": "127.0.0.1", "target_port": 3000, "label": "Grafana", "state": "failed",
+        "last_error": format!("local port {port} is already in use by node (pid 4121)")}]);
+    let mut app = app_with(stub().with("forward.rule_list h1", rules));
+    let lines = page(&mut app, Page::Forwards);
+    let all = words(&lines);
+    let inside = forward_form::this_machine_inside();
+    let note = format!("Port {port} on {inside} is held by node, process 4121. Stop it, or");
+    assert!(all.contains(&note), "{all:?}");
+    let next = ports::next_free(port, &[port], ports::is_free).expect("a free port");
+    assert!(next > port);
+    assert!(
+        all.contains(&format!("Port {next} is free on {inside}.")),
+        "{all:?}"
+    );
+    press(&mut app, &lines, &format!("Use {next}: Grafana"));
+    assert_eq!(
+        launched(&app)
+            .into_iter()
+            .filter(|(n, _)| n == "forward.rule_edit")
+            .collect::<Vec<_>>(),
+        [(
+            "forward.rule_edit".to_owned(),
+            json!({"host_id": "h1", "rule_id": "r1", "listen_port": next})
+        )]
+    );
+    // A port that is not taken by a program offers nothing.
+    let mut plain = app_with(stub().with(
+        "forward.rule_list h1",
+        json!([{"rule_id": "r1", "kind": "local", "listen_port": 8080, "target_port": 80,
+            "state": "failed", "last_error": "forward refused"}]),
+    ));
+    let all = words(&page(&mut plain, Page::Forwards));
+    assert!(!all.iter().any(|w| w.contains("is free on")), "{all:?}");
+}
+
+/// F4.1: a forward whose connection went is said to be so, and its switch is still there to try
+/// again.
+#[test]
+fn a_forward_whose_connection_was_lost_says_so() {
+    let hosts = json!([
+        {"host_id": "h1", "label": "orders-db", "host": "orders-db.example", "user": "ops",
+         "state": "failed", "error": {"code": "connection_dropped"},
+         "forward_rules": 1, "forwards_open": 0},
+    ]);
+    let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": 5432,
+        "target_host": "127.0.0.1", "target_port": 5432, "label": "Orders database",
+        "state": "failed", "last_error": "the earlier connection was already gone"}]);
+    let mut app = app_with(
+        Stub::default()
+            .with("host.list", hosts)
+            .with("forward.rule_list h1", rules)
+            .with("forward.list", json!([]))
+            .with("token.list", json!([])),
+    );
+    let lines = page(&mut app, Page::Forwards);
+    let all = words(&lines);
+    assert!(
+        all.contains(
+            &"Orders database, localhost:5432 opens port 5432 on orders-db, Lost connection"
+                .to_owned()
+        ),
+        "{all:?}"
+    );
+    assert!(
+        all.contains(
+            &"The connection to orders-db was lost. Turn it on to connect again.".to_owned()
+        ),
+        "{all:?}"
+    );
+    // The switch asks for the sign-in again, as for any host that is not connected.
+    press(&mut app, &lines, "Orders database, switch, off");
+    assert_eq!(launched(&app)[0].0, "host.connect");
+}
+
+/// The suggested port is the one drawn; a port taken since is refused, never swapped for another.
+#[test]
+fn use_port_checks_the_port_that_was_drawn_again_when_pressed() {
+    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
+    let port = held.local_addr().unwrap().port();
+    let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": port,
+        "target_host": "127.0.0.1", "target_port": 3000, "label": "Grafana", "state": "failed",
+        "last_error": format!("local port {port} is already in use by node (pid 4121)")}]);
+    let mut app = app_with(stub().with("forward.rule_list h1", rules));
+    let lines = page(&mut app, Page::Forwards);
+    let next = ports::next_free(port, &[port], ports::is_free).expect("a free port");
+    // Drawing again does not look for another port.
+    let again = words(&page(&mut app, Page::Forwards));
+    assert!(again.contains(&format!(
+        "Port {next} is free on {}.",
+        forward_form::this_machine_inside()
+    )));
+    // Something takes that port before the press.
+    let _taken = std::net::TcpListener::bind(("127.0.0.1", next)).expect("the port is free");
+    press(&mut app, &lines, &format!("Use {next}: Grafana"));
+    let edits = launched(&app)
+        .into_iter()
+        .filter(|(n, _)| n == "forward.rule_edit")
+        .count();
+    assert_eq!(edits, 0, "the port drawn was taken, so nothing is saved");
+}
+
+/// After a refused "Use N", N is no longer offered: one new port is found, and drawing again
+/// does not look again.
+#[test]
+fn a_refused_use_port_is_replaced_by_a_new_suggestion_once() {
+    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
+    let port = held.local_addr().unwrap().port();
+    let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": port,
+        "target_host": "127.0.0.1", "target_port": 3000, "label": "Grafana", "state": "failed",
+        "last_error": format!("local port {port} is already in use by node (pid 4121)")}]);
+    let mut app = app_with(stub().with("forward.rule_list h1", rules));
+    let lines = page(&mut app, Page::Forwards);
+    let next = ports::next_free(port, &[port], ports::is_free).expect("a free port");
+    let _taken = std::net::TcpListener::bind(("127.0.0.1", next)).expect("the port is free");
+    press(&mut app, &lines, &format!("Use {next}: Grafana"));
+    let inside = forward_form::this_machine_inside();
+    let after = words(&page(&mut app, Page::Forwards));
+    assert!(
+        !after.contains(&format!("Port {next} is free on {inside}.")),
+        "{after:?}"
+    );
+    let newer = ports::next_free(next, &[port], ports::is_free).expect("a free port");
+    assert!(
+        after.contains(&format!("Port {newer} is free on {inside}.")),
+        "{after:?}"
+    );
+    // Drawing again reuses it: a listener taking it now changes nothing drawn.
+    let _later = std::net::TcpListener::bind(("127.0.0.1", newer)).expect("the port is free");
+    let again = words(&page(&mut app, Page::Forwards));
+    assert!(
+        again.contains(&format!("Port {newer} is free on {inside}.")),
+        "{again:?}"
+    );
+}

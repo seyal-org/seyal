@@ -11,7 +11,7 @@ use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedK
 
 use super::{App, Overlay, keyboard::KeyInput, keys, panels};
 use crate::app::gpu::{UiRect, UiScene};
-use crate::app::scene::{Geometry, TITLE_HEIGHT, contains};
+use crate::app::scene::{Geometry, contains};
 
 #[path = "a11y_ids.rs"]
 mod a11y_ids;
@@ -313,11 +313,12 @@ pub(super) fn quick_rect(width: f32, height: f32) -> UiRect {
     [(width - w) * 0.5, top, w, (height - top - 12.0).max(0.0)]
 }
 
-/// Everything right of the sidebar, left of the right panel and under the title bar.
+/// Everything right of the sidebar, left of the right panel and as high as the panes reach:
+/// under the title bar, or the whole height when the sidebar holds the window controls.
 pub(super) fn pane_area(geometry: &Geometry, width: f32, height: f32) -> UiRect {
     let left = geometry.left_panel.map_or(0.0, |r| r[0] + r[2]);
     let right = geometry.right_panel.map_or(width, |r| r[0]);
-    let top = TITLE_HEIGHT.min(height);
+    let top = geometry.workspace[1].min(height);
     [left, top, (right - left).max(0.0), height - top]
 }
 
@@ -325,11 +326,13 @@ pub(super) fn pane_area(geometry: &Geometry, width: f32, height: f32) -> UiRect 
 pub(super) fn view_rect(app: &App, width: f32, height: f32) -> UiRect {
     const GAP: f32 = 8.0;
     let [x, y, w, h] = pane_area(&app.geometry(), width, height);
+    // Without a title bar the panes' own gap is above them: the view starts level with them.
+    let top = if y < GAP { GAP } else { y + GAP };
     [
         x + GAP,
-        y + GAP,
+        top,
         (w - 2.0 * GAP).max(0.0),
-        (h - 2.0 * GAP).max(0.0),
+        (y + h - top - GAP).max(0.0),
     ]
 }
 

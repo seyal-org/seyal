@@ -31,7 +31,7 @@ impl<'a> Box_<'a> {
     }
 }
 
-fn label(pen: &mut Pen<'_>, at: [f32; 2], width: f32, text: &str) {
+pub(super) fn label(pen: &mut Pen<'_>, at: [f32; 2], width: f32, text: &str) {
     let second = pen.second();
     pen.text(
         [at[0], at[1], width, 17.0],
@@ -431,7 +431,11 @@ pub(super) fn details(
         (state.to_owned(), ink)
     });
     boxed(app, pen, [x, at, w, BOX], key);
-    at += BOX;
+    at += BOX + 6.0;
+    for line in kit::wrap_lines(KEY_HELP, w, 12.0, 3) {
+        pen.text([x, at, w + 4.0, HELP], &line, 12.0, second, Weight::Regular);
+        at += HELP;
+    }
     if let Some(why) = refused(app, record, Field::Key) {
         let why = why.to_owned();
         at += 6.0;
@@ -463,6 +467,11 @@ pub(super) fn details(
     environment.note = inherited.then(|| (FROM_GROUP.to_owned(), second));
     boxed(app, pen, [x + half + 8.0, at, half, BOX], environment);
     at += BOX;
+    at += 6.0;
+    for line in kit::wrap_lines(LABEL_HELP, w, 12.0, 3) {
+        pen.text([x, at, w + 4.0, HELP], &line, 12.0, second, Weight::Regular);
+        at += HELP;
+    }
     for field in [Field::Group, Field::Environment] {
         if let Some(why) = refused(app, record, field) {
             let why = why.to_owned();

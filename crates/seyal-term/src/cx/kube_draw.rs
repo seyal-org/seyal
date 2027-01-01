@@ -192,6 +192,19 @@ fn draw_field(
         preedit: focused.then_some(&app.preedit),
     }
     .draw_face(scene, namespace_area(at.field), NAMESPACE_FACE, "", colors);
+    let chevron = namespaces::chevron_area(at.field);
+    let [x, y, w, h] = chevron;
+    let ink = if contains(chevron, app.logical_pointer()) {
+        colors.text
+    } else {
+        tokens::text_secondary(colors.dark)
+    };
+    chrome::icon(
+        scene,
+        [x + w * 0.5, y + h * 0.5],
+        chrome::Icon::ChevronDown,
+        ink,
+    );
 }
 
 pub(super) fn draw_panel(
@@ -283,10 +296,42 @@ pub(super) fn draw_panel(
     };
     let hot = contains(at.load, app.logical_pointer());
     button(hot, scene, at.load, label, ButtonKind::Secondary, colors);
-    let (focus, ring, pod) = {
+    let (focus, ring, pod, only) = {
         let s = app.cx.kube.0.borrow();
-        (s.focus, s.ring, s.pod)
+        (s.focus, s.ring, s.pod, s.problems_only)
     };
+    if let Some((all, problems)) = pod_counts(app, &context).filter(|(all, _)| *all > 0) {
+        for (k, (rect, text)) in at
+            .filter
+            .iter()
+            .zip(filter_words(all, problems))
+            .enumerate()
+        {
+            let on = only == (k == 1);
+            if on {
+                scene.shape(super::super::view::raised_row(*rect, 8.0, colors.dark));
+            } else if contains(*rect, app.logical_pointer()) {
+                scene.shape(UiShape {
+                    rect: *rect,
+                    fill: tokens::hover(colors.dark),
+                    radii: [8.0; 4],
+                    ..UiShape::default()
+                });
+            }
+            let ink = if on { colors.text } else { second };
+            words(
+                scene,
+                [rect[0] + 11.0, rect[1] + 5.0, rect[2] - 14.0, 18.0],
+                &text,
+                12.0,
+                ink,
+                Weight::Medium,
+            );
+            if ring && focus == Focus::Filter && on {
+                kit::focus_ring(scene, *rect, colors);
+            }
+        }
+    }
     let line_at = |scene: &mut UiScene, top: f32, value: &str, color| {
         for (i, row) in kit::wrap_lines(value, pw - 28.0, 12.0, 6)
             .iter()
@@ -301,7 +346,17 @@ pub(super) fn draw_panel(
         Shown::NotAsked => line_at(scene, at.below, LOOK, second),
         Shown::Failed(why) => line_at(scene, at.below, why, colors.danger),
         Shown::Listed(p) if p.rows.is_empty() => {
-            line_at(scene, at.below, &no_pods(&p.namespace), second);
+            let words = empty_list(p, app.cx.kube.0.borrow().problems_only);
+            line_at(scene, at.below, &words, second);
+            if p.omitted > 0 {
+                let rows = kit::wrap_lines(&words, pw - 28.0, 12.0, 6).len();
+                line_at(
+                    scene,
+                    at.below + rows as f32 * 18.0,
+                    &omitted_words(p.omitted),
+                    second,
+                );
+            }
         }
         Shown::Listed(p) => {
             let start = scene.len();
@@ -330,17 +385,17 @@ pub(super) fn draw_panel(
                     colors.text,
                     Weight::Medium,
                 );
-                let status_w = kit::text_width(&row.status, 12.0) + 2.0;
+                let status_w = kit::text_width(&row.word, 12.0) + 2.0;
                 words(
                     scene,
                     [text_left, ry + 26.0, status_w.min(room), 16.0],
-                    &row.status,
+                    &row.word,
                     12.0,
                     tone,
                     Weight::Regular,
                 );
-                if !row.rest.is_empty() && room > status_w {
-                    let rest = format!(" \u{b7} {}", row.rest);
+                if !row.detail.is_empty() && room > status_w {
+                    let rest = format!(" {}", row.detail);
                     let left = room - status_w;
                     words(
                         scene,
@@ -358,7 +413,7 @@ pub(super) fn draw_panel(
                         } else {
                             ButtonKind::Secondary
                         };
-                        button(hovered == Some(k), scene, *rect, act.label(), kind, colors);
+                        button(hovered == Some(k), scene, *rect, &act.shown(), kind, colors);
                         if ring && focus == Focus::Pods(k) {
                             kit::focus_ring(scene, *rect, colors);
                         }
@@ -390,13 +445,15 @@ pub(super) fn draw_panel(
             last.1[1] + last.1[3] - first.1[1] + 8.0,
         ];
         kit::popover_surface(scene, surface, kit::Radius::Popover, colors);
-        for ((_, rect), (name, note)) in at.suggest.iter().zip(suggestions(app, &context)) {
+        let choices = namespaces::choices(app, &context);
+        for (i, rect) in &at.suggest {
+            let (choice, note) = &choices[*i];
             let row = [rect[0] + 4.0, rect[1], rect[2] - 8.0, rect[3]];
             let spec = kit::RowSpec {
-                hint: Some(&note),
-                ..kit::RowSpec::new(&name)
+                hint: (!note.is_empty()).then_some(note.as_str()),
+                ..kit::RowSpec::new(choice.label())
             };
-            let state = if name == lit || contains(row, app.logical_pointer()) {
+            let state = if *choice == lit || contains(row, app.logical_pointer()) {
                 kit::RowState::Selected
             } else {
                 kit::RowState::Normal
