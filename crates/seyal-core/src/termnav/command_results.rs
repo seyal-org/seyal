@@ -2,7 +2,6 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::{
     engine::vt::command_results::{Part, Query, Reply},
@@ -51,50 +50,33 @@ impl Runtime {
             });
         }
         let args: Copy = params(value)?;
-        let Reply::Copy(mut copy) = self.get(&args.session)?.command_results(Query::Copy {
-            id: args.id,
-            part: args.part,
-        })?
-        else {
-            return Err(err(
-                "command_unavailable",
-                "The requested command text or output is unavailable",
-            ));
-        };
-        copy.text = self.redact_text(&copy.text);
-        // Bound the wire reply even when every byte of the chunk needs JSON escaping.
-        let max = seyal_protocol::limits::SCREEN_FRAME_BYTES / 8;
-        if args.offset > copy.text.len() || !copy.text.is_char_boundary(args.offset) {
-            return Err(err(
-                "invalid_params",
-                "offset must be a UTF-8 boundary in the redacted text",
-            ));
-        }
-        let end = copy
-            .text
-            .floor_char_boundary(args.offset.saturating_add(max).min(copy.text.len()));
-        let next = (end < copy.text.len()).then_some(end);
-        let revision = (next.is_some() || args.offset > 0)
-            .then(|| format!("{:x}", Sha256::digest(copy.text.as_bytes())));
-        if args.offset > 0 {
-            if args.id.is_none() || args.revision.is_none() {
+        let session = self.get(&args.session)?;
+        let redactions = self.redactions();
+        if args.offset != 0 {
+            let (Some(id), Some(revision)) = (args.id, args.revision.as_deref()) else {
                 return Err(err(
                     "invalid_params",
                     "a continuation needs the result id and revision",
                 ));
-            }
-            if args.revision != revision {
-                return Err(err(
-                    "command_changed",
-                    "The retained text has changed since the previous page",
-                ));
-            }
+            };
+            return session.command_copy_continue(
+                id,
+                args.part,
+                args.offset,
+                revision,
+                &redactions,
+            );
         }
-        copy.text = copy.text[args.offset..end].to_owned();
-        let mut result = json!(copy);
-        result["next_offset"] = json!(next);
-        result["revision"] = json!(revision);
-        Ok(result)
+        match session.command_results(Query::Copy {
+            id: args.id,
+            part: args.part,
+        })? {
+            Reply::Copy(copy) => session.command_copy_start(args.part, copy, redactions),
+            _ => Err(err(
+                "command_unavailable",
+                "The requested command text or output is unavailable",
+            )),
+        }
     }
 }
 

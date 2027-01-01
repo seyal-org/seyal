@@ -4,6 +4,13 @@ use super::*;
 
 pub(super) enum Msg {
     Output(Vec<u8>, std::time::Instant, bool),
+    CommandReport(String, std::time::Instant),
+    CommandResults(
+        crate::engine::vt::command_results::Query,
+        mpsc::Sender<crate::engine::vt::command_results::Reply>,
+    ),
+    ExportCommandResults(mpsc::Sender<serde_json::Value>),
+    RestoreCommandResults(serde_json::Value),
     /// Login-shell ownership was established after the PTY engine started.
     LoginShell,
     /// The output side of the PTY ended (the child may still be running).
@@ -104,4 +111,3 @@ impl Msg {
         matches!(self, Self::Output(..)) || self.may_move_viewport()
     }
 }
-

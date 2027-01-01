@@ -17,6 +17,29 @@ use super::{Msg, READ_CHUNK, Session, Shared, Tap, reap_after_eof};
 
 #[path = "report_capture.rs"]
 mod report_capture;
+pub(super) use report_capture::Decoder;
+use report_capture::{Event, State};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ReportingHandoff {
+    version: u8,
+    decoder: State,
+    pub(super) engine: serde_json::Value,
+}
+
+impl ReportingHandoff {
+    pub(in crate::session) fn into_decoder(self) -> anyhow::Result<(Decoder, serde_json::Value)> {
+        let decoder = (self.version == 1)
+            .then(|| Decoder::adopt(self.decoder))
+            .flatten()
+            .ok_or_else(|| anyhow::anyhow!("unsupported shell reporting handoff state"))?;
+        Ok((decoder, self.engine))
+    }
+}
+
+pub(super) fn enroll(auth: crate::pty::CommandAuth) -> Decoder {
+    Decoder::enrolled(auth)
+}
 
 fn forward_tap(tap: &Mutex<Option<Tap>>, bytes: &[u8]) {
     if !bytes.is_empty() {
@@ -28,6 +51,7 @@ fn forward_tap(tap: &Mutex<Option<Tap>>, bytes: &[u8]) {
 }
 
 pub(super) struct ReaderControl {
+    pub(super) reporting: Option<Mutex<Decoder>>,
     /// A running reader owns this duplicate, which the handoff can retain while it is parked.
     pub(super) poll_fd: std::sync::Weak<std::os::fd::OwnedFd>,
     pub(super) active: std::sync::atomic::AtomicBool,
@@ -105,8 +129,6 @@ pub(super) fn spawn_pty_reader(
             let _ = go.recv();
             use rustix::event::{PollFd, PollFlags, poll};
             let mut buf = vec![0u8; READ_CHUNK];
-            let mut visible = Vec::new();
-            let mut filter = report_capture::Filter::default();
             loop {
                 if control.stopped.load(std::sync::atomic::Ordering::SeqCst) {
                     return;
@@ -150,22 +172,48 @@ pub(super) fn spawn_pty_reader(
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        let received_at = reader_state.0.locked().register_output();
-                        let for_taps = filter.feed(&buf[..n], &mut visible);
-                        forward_tap(&reader_tap, for_taps);
-                        forward_tap(&screen_reply_tap, for_taps);
-                        if out
-                            .send(Msg::Output(buf[..n].to_vec(), received_at, false))
-                            .is_err()
-                        {
+                        let received_at = Instant::now();
+                        let visible = |bytes: &[u8]| {
+                            reader_state.0.locked().register_output();
+                            forward_tap(&reader_tap, bytes);
+                            forward_tap(&screen_reply_tap, bytes);
+                            out.send(Msg::Output(bytes.to_vec(), received_at, false))
+                                .is_ok()
+                        };
+                        let ok = if let Some(reporting) = &control.reporting {
+                            let mut ok = true;
+                            reporting.locked().feed(&buf[..n], |event| {
+                                if ok {
+                                    ok = match event {
+                                        Event::Visible(bytes) => visible(bytes),
+                                        Event::Report(payload) => out
+                                            .send(Msg::CommandReport(
+                                                payload.to_owned(),
+                                                received_at,
+                                            ))
+                                            .is_ok(),
+                                    };
+                                }
+                            });
+                            ok
+                        } else {
+                            visible(&buf[..n])
+                        };
+                        if !ok {
                             return;
                         }
                     }
                 }
             }
-            let tail = filter.finish();
-            forward_tap(&reader_tap, tail);
-            forward_tap(&screen_reply_tap, tail);
+            if let Some(reporting) = &control.reporting {
+                let tail = reporting.locked().finish();
+                if !tail.is_empty() {
+                    let received_at = reader_state.0.locked().register_output();
+                    forward_tap(&reader_tap, tail);
+                    forward_tap(&screen_reply_tap, tail);
+                    let _ = out.send(Msg::Output(tail.to_vec(), received_at, false));
+                }
+            }
             if out.send(Msg::Eof).is_ok() {
                 reap_after_eof(&reap_child, &reap_closing, &out);
             }
@@ -173,6 +221,23 @@ pub(super) fn spawn_pty_reader(
 }
 
 impl Session {
+    pub(crate) fn reporting_handoff(
+        &self,
+    ) -> Result<Option<ReportingHandoff>, super::EngineTimeout> {
+        let Some(reporting) = &self.reader_control.reporting else {
+            return Ok(None);
+        };
+        let decoder = reporting.locked().snapshot();
+        let engine = self
+            .ask(super::ENGINE_REPLY_TIMEOUT, Msg::ExportCommandResults)?
+            .ok_or(super::EngineTimeout)?;
+        Ok(Some(ReportingHandoff {
+            version: 1,
+            decoder,
+            engine,
+        }))
+    }
+
     /// Stops predecessor-side PTY I/O after a writer barrier and final screen publication.
     pub(crate) fn prepare_handoff(&self, deadline: Instant) -> Result<(), crate::proto::ErrorBody> {
         {
@@ -232,8 +297,105 @@ impl Session {
 
     /// Starts successor PTY I/O after the predecessor has acknowledged release.
     pub(crate) fn activate_after_handoff(&self) {
+        if let Some(reporting) = &self.reader_control.reporting {
+            reporting.locked().activate();
+        }
         *self.input_gate.locked() = true;
         self.input_control.activate();
         self.reader_control.set_active(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::vt::command_results::{Part, Query, Reply};
+    use std::time::Duration;
+
+    #[test]
+    fn command_results_pty_handoff_resumes_a_split_completion() {
+        let script = r#"
+            stty -echo
+            IFS= read -r key <"$SEYAL_COMMAND_KEY_FILE" || exit
+            unset SEYAL_COMMAND_KEY_FILE
+            printf '\033]7503;%s;A\a\033]7503;%s;C;accepted\a' "$key" "$key"
+            printf 'before handoff\n\033]7503;%s;E\a\033]7503;%s;D;' "$key" "$key"
+            IFS= read -r ready || exit
+            printf '7\aafter handoff\n\033]7503;%s;A\alast span\n' "$key"
+            IFS= read -r done
+        "#;
+        let old = Session::spawn_with_env(
+            &["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
+            80,
+            24,
+            &[("SEYAL_COMMAND_REPORTS", std::ffi::OsStr::new("1"))],
+            || {},
+        )
+        .unwrap();
+        let eventually = |check: &mut dyn FnMut() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !check() {
+                assert!(
+                    Instant::now() < deadline,
+                    "handoff fixture did not reach its barrier"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        eventually(&mut || {
+            let reader = old.reader_control.reporting.as_ref().unwrap().locked();
+            let state = serde_json::to_value(reader.snapshot()).unwrap();
+            state["body"]
+                .as_str()
+                .is_some_and(|body| body.ends_with(";D;"))
+        });
+        old.prepare_handoff(Instant::now() + Duration::from_secs(5))
+            .unwrap();
+
+        assert!(old.shared.0.locked().screen_ready_for_input());
+        let (fd, cols, rows, pid) = old.live_handoff_parts().unwrap();
+        let wire = serde_json::to_vec(&old.reporting_handoff().unwrap().unwrap()).unwrap();
+        let replay = crate::persistence::live::replay(&old.snapshot().screen);
+        let successor = Session::adopt_deferred(
+            fd.try_clone().unwrap(),
+            pid,
+            (cols, rows),
+            replay.as_bytes(),
+            (
+                old.snapshot().generation,
+                Some(serde_json::from_slice(&wire).unwrap()),
+            ),
+            super::super::Start::default(),
+            || {},
+        )
+        .unwrap();
+        let (tap_tx, tap_rx) = mpsc::channel();
+        successor.set_tap(Some(Box::new(move |bytes| {
+            tap_tx.send(bytes.to_vec()).is_ok()
+        })));
+        successor.activate_after_handoff();
+        successor.write_raw(b"\n".to_vec());
+        let mut tapped = Vec::new();
+        eventually(&mut || {
+            for bytes in tap_rx.try_iter() {
+                tapped.extend(bytes);
+            }
+            tapped.ends_with(b"last span\r\n")
+        });
+        assert_eq!(tapped, b"after handoff\r\nlast span\r\n");
+        eventually(&mut || successor.shared.0.locked().screen_ready_for_input());
+        let copy = |part| {
+            successor
+                .command_results(Query::Copy { id: None, part })
+                .unwrap()
+        };
+        eventually(&mut || matches!(copy(Part::Output), Reply::Copy(_)));
+        let Reply::Copy(result) = copy(Part::Both) else {
+            panic!("command result missing after handoff");
+        };
+        assert_eq!(result.text, "accepted\nbefore handoff");
+        assert_eq!(serde_json::to_value(result).unwrap()["result"]["exit"], 7);
+        successor.write_raw(b"\n".to_vec());
+        old.reader_control.stop();
     }
 }

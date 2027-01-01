@@ -203,6 +203,8 @@ impl Runtime {
         env: &mut Vec<(String, String)>,
         pane: PaneRef<'_>,
     ) -> Result<Vec<String>, crate::proto::ErrorBody> {
+        // Only the shell integration plan can enroll a PTY for private reports.
+        env.retain(|(name, _)| name != crate::pty::COMMAND_REPORT_OPT_IN);
         let mut argv = argv.to_vec();
         if argv.is_empty() && self.integration_on(env) {
             let borrowed: Vec<(&str, &OsStr)> = env

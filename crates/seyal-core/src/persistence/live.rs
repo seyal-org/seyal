@@ -35,9 +35,9 @@ use crate::{
 mod socket_rollback;
 #[path = "live_wire.rs"]
 mod wire;
-use wire::{read_body, read_msg, recv_with_fds, send_with_fds, write_msg};
 use crate::managed_service as managed;
 use socket_rollback::SocketRollback;
+use wire::{read_body, read_msg, recv_with_fds, send_with_fds, write_msg};
 
 const SCHEMA: &str = "seyal.handoff.live/5";
 const MAX_FDS: usize = 200;
@@ -280,6 +280,13 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
                 .map_err(|_| bad("could not read the terminal modes of a live session"))?,
         );
         session[field] = json!(text);
+        if let Some(reporting) = s
+            .reporting_handoff()
+            .map_err(|_| bad("could not read shell reporting state of a live session"))?
+        {
+            session["command_reporting"] = serde_json::to_value(reporting)
+                .map_err(|_| bad("could not encode shell reporting state"))?;
+        }
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);
     }
@@ -419,6 +426,16 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         return Err(abort(
             &mut child,
             "successor does not preserve grant-owned work".into(),
+        ));
+    }
+    if sessions
+        .iter()
+        .any(|s| s.get("command_reporting").is_some())
+        && hello["command_reporting"] != true
+    {
+        return Err(abort(
+            &mut child,
+            "successor does not preserve shell reporting".into(),
         ));
     }
     // The compatibility probe is complete while this process still owns state. Only now may a
@@ -610,7 +627,7 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
         &mut conn,
         &json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR,
             "protocol": crate::proto::VERSION,
-            "grant_work": true, "managed_service": managed::enabled()}),
+            "grant_work": true, "command_reporting": true, "managed_service": managed::enabled()}),
     )?;
     // This offer carries no descriptors, so a wrong-channel predecessor is refused before
     // the successor accepts custody of any PTY.
@@ -695,7 +712,14 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
             cols,
             rows,
             replay.as_bytes(),
-            s["generation"].as_u64().unwrap_or(0),
+            (
+                s["generation"].as_u64().unwrap_or(0),
+                s.get("command_reporting")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(|_| fail(&mut conn, "invalid shell reporting state".into()))?,
+            ),
             s["login_shell"].as_bool().unwrap_or(false),
             endpoint_from_wire(
                 s,
@@ -836,7 +860,7 @@ impl Runtime {
         cols: u16,
         rows: u16,
         replay: &[u8],
-        generation: u64,
+        handoff: (u64, Option<crate::session::ReportingHandoff>),
         login_shell: bool,
         metadata: SessMeta,
     ) -> Result<(), ErrorBody> {
@@ -854,7 +878,7 @@ impl Runtime {
             pid,
             (cols, rows),
             replay,
-            generation,
+            handoff,
             start,
             move || {
                 bell.ring();
@@ -1083,7 +1107,7 @@ mod endpoint_tests {
             80,
             24,
             b"",
-            0,
+            (0, None),
             false,
             SessMeta::default(),
         )
@@ -1142,7 +1166,7 @@ mod endpoint_tests {
             80,
             24,
             b"$ ",
-            0,
+            (0, None),
             false,
             SessMeta::default(),
         )

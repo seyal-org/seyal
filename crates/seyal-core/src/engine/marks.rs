@@ -4,7 +4,6 @@
 
 /// Longest OSC body kept; a longer one is not one of ours.
 const MAX_BODY: usize = 4096;
-const COMMAND_BODY: usize = 3 * 16 * 1024 + 64;
 /// Longest status payload passed on.
 const MAX_STATUS: usize = 1024;
 
@@ -12,8 +11,6 @@ const MAX_STATUS: usize = 1024;
 pub(crate) enum Event {
     /// `OSC 133;A`: a prompt begins.
     PromptStart,
-    /// Private shell command boundary, validated by the owning engine.
-    CommandReport(String),
     /// `OSC 133;B`: the prompt ended; what is typed from here is the command line.
     InputStart,
     /// `OSC 133;C`: the command's output begins.
@@ -71,9 +68,7 @@ impl Scanner {
             // Cancelled by the terminal.
             (State::Osc(_), 0x18 | 0x1a) => {}
             (State::Osc(mut body), b) => {
-                if body.len() < MAX_BODY
-                    || (body.starts_with(b"7503;") && body.len() < COMMAND_BODY)
-                {
+                if body.len() < MAX_BODY {
                     body.push(b);
                     self.state = State::Osc(body);
                 }
@@ -89,9 +84,6 @@ impl Scanner {
 
 fn parse(body: &[u8]) -> Option<Event> {
     let text = std::str::from_utf8(body).ok()?;
-    if let Some(report) = text.strip_prefix("7503;") {
-        return Some(Event::CommandReport(report.to_owned()));
-    }
     if let Some(rest) = text.strip_prefix("133;") {
         let mut parts = rest.split(';');
         return match parts.next()? {

@@ -32,9 +32,13 @@ seyal --ctl session.command_results '{"session":"SESSION_ID"}' # Not in release 
 seyal --ctl session.copy_command '{"session":"SESSION_ID"}' # Not in release 1.0.0
 ```
 
-The actions return text and metadata to the caller. Output omits terminal colors, prompts and wraps introduced by the pane width. Results can include output you have scrolled past. If scrollback dropped the beginning, `beginning_gone` is true and `lines` gives the retained line count. For a large reply, pass the returned `next_offset` as `offset` with the result `id`, `revision`, and the same `part` to get the next piece.
+The list reports elapsed time, exit status and retained line counts. Output copy joins lines wrapped by pane width and omits colors and prompt text. Resize keeps results where their output survives. If scrollback dropped the beginning, `beginning_gone` is true and `lines` gives the retained count. A command with no output has zero lines. A command that prints one empty line has one line.
 
-Use `part: "command"` or `part: "both"` when the shell supplied the original command. An unavailable command returns `command_unavailable`. Recent zsh and fish integrations report command text. Command copy is unavailable in Bash. Resizing the terminal grid can retire an earlier result. The actions follow your session read grants and mask configured secrets. Agents can call the same actions through MCP.
+For a large copy, pass the returned `next_offset` as `offset` with the result `id`, `revision`, and the same `part`. The pane keeps one paged copy. If a later paged copy replaces it, configured redactions change, or the service restarts, start the copy again.
+
+Use `part: "command"` or `part: "both"` when the shell supplied the original command. Recent zsh and fish integrations report command text. Bash reports output and status when its hooks can observe the command, including Bash 3.2 when it can install a DEBUG hook. Bash supplies command text only when it can establish the history entry is new and whole. When command text is unavailable, the result gives a `command_unavailable` reason and output can still be copied. Each command can retain up to 16 KiB of text. A pane keeps up to 64 KiB of command text in its result history, dropping the oldest command text first.
+
+Copies are marked `untrusted_transcript`. The output can include background writes or the transcript of an outer command that ran a remote shell, nested shell or full-screen program. The actions follow your session read grants and mask configured secrets. Agents can call the same actions through MCP.
 
 ## Select text with the keyboard
 

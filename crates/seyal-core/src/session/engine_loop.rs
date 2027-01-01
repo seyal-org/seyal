@@ -42,15 +42,16 @@ pub(super) fn run(
         &crate::pty_input::InputControl,
         &PersonDraft,
     ),
-    (cols, rows, login_shell, shell_pid): (
+    (cols, rows, login_shell, shell_pid, report_key): (
         u16,
         u16,
         std::sync::Arc<std::sync::atomic::AtomicBool>,
         Option<u32>,
+        Option<String>,
     ),
 ) {
-    if let Some(key) = pty.locked().command_report_key() {
-        engine.enable_command_results(key.to_owned());
+    if let Some(key) = report_key {
+        engine.enable_command_results(key);
     }
     let mut done = false;
     let mut carried = false;
@@ -115,6 +116,13 @@ pub(super) fn run(
                     }
                     dirty = true;
                 }
+                Msg::CommandReport(payload, received_at) => {
+                    engine.command_report(&payload, received_at);
+                }
+                Msg::ExportCommandResults(reply) => {
+                    let _ = reply.send(engine.command_results_handoff());
+                }
+                Msg::RestoreCommandResults(state) => engine.restore_command_results(state),
                 Msg::LoginShell => {
                     if recover_local_shell_modes(engine, &login_shell, shell_pid, pty) {
                         viewport_changed = true;
@@ -337,19 +345,18 @@ pub(super) fn run(
                 Msg::Hyperlink(x, y, reply) => {
                     let _ = reply.send(engine.hyperlink_at(x, y).ok().flatten());
                 }
-                Msg::Tick => {
-                    if let Some((query, reply)) = interest.commands.take() {
-                        let shell_owns_view = shell_pid
-                            .and_then(|pid| i32::try_from(pid).ok())
-                            .is_some_and(|pid| pty.locked().foreground() == Some(pid));
-                        let result = if shell_owns_view {
-                            engine.command_results(query)
-                        } else {
-                            crate::engine::vt::command_results::Reply::Unavailable
-                        };
-                        let _ = reply.send(result);
-                    }
+                Msg::CommandResults(query, reply) => {
+                    let shell_owns_view = shell_pid
+                        .and_then(|pid| i32::try_from(pid).ok())
+                        .is_some_and(|pid| pty.locked().foreground() == Some(pid));
+                    let result = if shell_owns_view {
+                        engine.command_results(query)
+                    } else {
+                        crate::engine::vt::command_results::Reply::Unavailable
+                    };
+                    let _ = reply.send(result);
                 }
+                Msg::Tick => {}
                 Msg::History(back, count, styled, unwrap, reply) => {
                     let _ = reply.send(engine.history_text(back, count, styled, unwrap).ok());
                 }

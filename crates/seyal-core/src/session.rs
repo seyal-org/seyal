@@ -31,10 +31,11 @@ use crate::{
 
 pub(crate) use composer_watch::ScreenMatch;
 use handoff::ReaderControl;
+pub(crate) use handoff::ReportingHandoff;
 use input::PersonDraft;
 use interest::Interest;
-use message::Msg;
 pub(crate) use interest::internal;
+use message::Msg;
 pub use reap::REAP_CHECKS;
 use reap::reap_after_eof;
 #[cfg(test)]
@@ -205,6 +206,7 @@ pub struct Session {
     /// Stops the sole reader before a handoff snapshot; an adopted successor stays inactive until
     /// the predecessor has exited.
     reader_control: Arc<ReaderControl>,
+    command_page: Mutex<Option<command_results::Page>>,
     /// Orders and acknowledges writes already accepted by the PTY writer.
     input_control: crate::pty_input::InputControl,
     /// Serializes PTY input admission with the handoff barrier.
@@ -378,7 +380,7 @@ impl Session {
         pid: i32,
         (cols, rows): (u16, u16),
         replay: &[u8],
-        generation: u64,
+        handoff: (u64, Option<ReportingHandoff>),
         start: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
@@ -389,7 +391,7 @@ impl Session {
             replay,
             start,
             wake,
-            Some(generation),
+            Some(handoff),
         )
     }
 
@@ -413,7 +415,7 @@ impl Session {
     }
 
     fn from_spawned(
-        spawned: pty::Spawned,
+        mut spawned: pty::Spawned,
         login_shell: bool,
         (cols, rows): (u16, u16),
         replay: &[u8],
@@ -424,9 +426,20 @@ impl Session {
             hold,
         }: Start,
         wake: impl Fn() + Send + 'static,
-        handoff_generation: Option<u64>,
+        handoff: Option<(u64, Option<ReportingHandoff>)>,
     ) -> Result<Session> {
-        let defer_io = handoff_generation.is_some();
+        let defer_io = handoff.is_some();
+        let (generation, carried_reporting) = handoff.unwrap_or_default();
+        let (reporting, carried_results) = match carried_reporting {
+            Some(carried) => {
+                let (decoder, engine) = carried.into_decoder()?;
+                (Some(decoder), Some(engine))
+            }
+            None => (spawned.pty.take_command_auth().map(handoff::enroll), None),
+        };
+        let report_key = reporting
+            .as_ref()
+            .map(|reporting| reporting.key().to_owned());
         let shell_pid = spawned.child.process_id();
         let login_shell = Arc::new(std::sync::atomic::AtomicBool::new(login_shell));
         let engine_login_shell = login_shell.clone();
@@ -441,7 +454,7 @@ impl Session {
         // Replay advances the predecessor's generation just like any new publication.
         let shared = Arc::new((
             Mutex::new(Shared {
-                generation: handoff_generation.unwrap_or(0),
+                generation,
                 composer_watch: None,
                 ..Shared::default()
             }),
@@ -454,6 +467,9 @@ impl Session {
         if !replay.is_empty() {
             let received_at = shared.0.locked().register_output();
             let _ = tx.send(Msg::Output(replay.to_vec(), received_at, has_history));
+        }
+        if let Some(results) = carried_results {
+            let _ = tx.send(Msg::RestoreCommandResults(results));
         }
         // Dropping the sender (released, or the session discarded) lets the reader start.
         let (held, go) = mpsc::channel::<()>();
@@ -479,6 +495,7 @@ impl Session {
             crate::pty_input::spawn_input_writer(spawned.writer, defer_io)?;
         let engine_input_control = input_control.clone();
         let reader_control = Arc::new(ReaderControl {
+            reporting: reporting.map(Mutex::new),
             poll_fd: Arc::downgrade(&poll_fd),
             active: std::sync::atomic::AtomicBool::new(!defer_io),
             stopped: std::sync::atomic::AtomicBool::new(false),
@@ -538,7 +555,13 @@ impl Session {
                                             &engine_input_control,
                                             &engine_person_draft,
                                         ),
-                                        (cols.max(1), rows.max(1), engine_login_shell, shell_pid),
+                                        (
+                                            cols.max(1),
+                                            rows.max(1),
+                                            engine_login_shell,
+                                            shell_pid,
+                                            report_key,
+                                        ),
                                     );
                                 }));
                             if let Err(payload) = ran {
@@ -599,6 +622,7 @@ impl Session {
             interest,
             pty,
             reader_control,
+            command_page: Mutex::new(None),
             input_control,
             input_gate: Mutex::new(!defer_io),
             human: Mutex::new(None),
@@ -1382,6 +1406,7 @@ pub(crate) fn screen_fingerprint(text: &str) -> u64 {
 }
 
 mod colors;
+mod command_results;
 mod composer_watch;
 mod engine_loop;
 mod handoff;

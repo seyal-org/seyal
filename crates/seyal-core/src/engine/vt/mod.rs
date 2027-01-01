@@ -279,7 +279,6 @@ impl VtEngine {
 
     fn mark(&mut self, event: Event) {
         match event {
-            Event::CommandReport(report) => self.command_report(&report),
             Event::Cwd { host, path } => self.cwd = Some((host, path)),
             // The same alert a BEL gives; the runtime rate-limits it and honours `term.bell`.
             Event::Notify => self.bell.set(true),
