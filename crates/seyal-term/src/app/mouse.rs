@@ -436,7 +436,9 @@ impl App {
             return false;
         }
         let pane = view.pane.clone();
-        if self.chip_menu_click(&pane, (point[0], point[1])) {
+        if self.chip_menu_click(&pane, (point[0], point[1]))
+            || self.place_menu_click(&pane, (point[0], point[1]))
+        {
             return true;
         }
         let pop_out = self.pop_out_state(&pane).is_some();

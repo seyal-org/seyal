@@ -220,6 +220,8 @@ mod paste_card;
 mod pick;
 #[path = "place.rs"]
 mod place;
+#[path = "place_menu.rs"]
+mod place_menu;
 #[path = "popover.rs"]
 mod popover;
 #[path = "process_glyph.rs"]

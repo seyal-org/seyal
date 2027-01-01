@@ -22,7 +22,9 @@
 
 mod front;
 mod jobs;
+mod label;
 mod pane;
+mod place;
 mod recent;
 
 pub(crate) use jobs::audit_command;
@@ -64,6 +66,18 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         description: "The Kubernetes context and namespace a pane is on, and how that is known (open_pane, process_environment), or unknown. Resolved when asked; nothing is watched",
         scope: "read",
         params: "{pane}",
+    },
+    ActionSpec {
+        name: "kube.pane_set",
+        description: "Change the Kubernetes context and/or namespace of one pane that kube.open_pane opened, for that pane only: its own kubeconfig file is rewritten, the other panes and your kubeconfig files are not touched, and nothing is typed into the pane. Refused while a program runs in front of the pane's shell",
+        scope: "control",
+        params: "{pane, context?, namespace?}",
+    },
+    ActionSpec {
+        name: "kube.label_context",
+        description: "Give a Kubernetes context an environment label (for example prod), or remove its label with environment null. It is written once to the [environments.<label>] tables of your config file, so every pane on that context and every later session shows it",
+        scope: "control",
+        params: "{context, environment?|null}",
     },
     ActionSpec {
         name: "kube.pods",
@@ -120,6 +134,9 @@ impl PaneKube {
 pub(crate) struct PanelView {
     /// `None`: the pane's front file was changed since, so its context is not known.
     launched: std::collections::HashMap<String, Option<(String, Option<String>)>>,
+    /// Panes whose front file was rewritten by kubectl (or `kube.pane_set`) since they opened:
+    /// the place the file selects now, read once per change.
+    moved: std::collections::HashMap<String, (String, Option<String>)>,
     /// Panes of the pod actions: what each does, on which context and namespace.
     jobs: std::collections::HashMap<String, (JobKind, String, String)>,
     tools: Vec<String>,
@@ -131,7 +148,8 @@ impl PanelView {
     /// unchanged shell is not that.
     pub(crate) fn left_context(&self, session: &str, running: Option<&Session>) -> bool {
         self.launched.get(session).is_some_and(|place| {
-            place.is_none() || running.is_some_and(|s| s.kube_front() == Some(false))
+            (place.is_none() && !self.moved.contains_key(session))
+                || running.is_some_and(|s| s.kube_front() == Some(false))
         })
     }
 
@@ -164,7 +182,15 @@ impl PanelView {
             // The shell has not reported yet (just opened, or it has no integration): no badge
             // rather than one that says the context changed.
             Some(_) if running.is_some_and(|s| s.kube_front().is_none()) => {}
-            Some(_) => row["kube"] = json!({"changed": true}),
+            Some(_) => {
+                row["kube"] = json!({"changed": true});
+                // The pane was switched in its shell: the file says where it is now.
+                if let Some((context, namespace)) = self.moved.get(session)
+                    && running.is_some_and(|s| pane::report_holds(s, &[]))
+                {
+                    row["place"] = json!({"context": context, "namespace": namespace});
+                }
+            }
             None => {}
         }
         if self.tools.is_empty() {
@@ -439,6 +465,8 @@ impl Runtime {
                 Ok(contexts_reply(&view, &paths, source, &recent))
             }
             "kube.open_pane" => self.kube_open_pane(p),
+            "kube.pane_set" => self.kube_pane_set(p),
+            "kube.label_context" => self.kube_label_context(p),
             "kube.pane_context" => pane::pane_context(self, p),
             "kube.pods" | "kube.exec_pane" | "kube.logs_pane" | "kube.port_forward" => {
                 // One record per call (#451), whether it ran or was refused.
@@ -466,10 +494,18 @@ impl Runtime {
             .filter_map(|(session, m)| Some((session.clone(), m.kube.clone()?)))
             .collect();
         // Read outside the lock: one small private file per pane opened on a context.
+        let mut moved = std::collections::HashMap::new();
         let launched = records
             .into_iter()
             .map(|(session, k)| {
-                let place = k.intact().then_some((k.context, k.namespace));
+                let place = if k.intact() {
+                    Some((k.context, k.namespace))
+                } else {
+                    if let Some(now) = self.front_place(&k) {
+                        moved.insert(session.clone(), now);
+                    }
+                    None
+                };
                 (session, place)
             })
             .collect();
@@ -486,6 +522,7 @@ impl Runtime {
         PanelView {
             jobs,
             launched,
+            moved,
             tools: list_setting(&self.setting_str("kube.tools")),
         }
     }

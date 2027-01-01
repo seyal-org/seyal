@@ -96,7 +96,7 @@ pub(super) fn header_row(
         .pane_metadata(&view.pane)
         .and_then(|row| row.environment.as_ref());
     // A chip with a menu keeps room for its chevron.
-    let chevron = if app.chip_kind(&view.pane).is_some() {
+    let chevron = if app.chip_kind(&view.pane).is_some() || app.place_menu_on(&view.pane) {
         CHEVRON
     } else {
         0.0
@@ -217,7 +217,7 @@ pub(in crate::app) fn location_rect(
         ],
         environment,
         text.location,
-        app.chip_kind(&view.pane).is_some(),
+        app.chip_kind(&view.pane).is_some() || app.place_menu_on(&view.pane),
         colors,
     )
     .0

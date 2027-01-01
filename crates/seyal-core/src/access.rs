@@ -81,6 +81,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
     const H: &[(&str, Kind)] = &[("host_id", Host)];
     const HH: &[(&str, Kind)] = &[("host", Host)];
     const K: &[(&str, Kind)] = &[("context", Kube)];
+    const PK: &[(&str, Kind)] = &[("pane", Pane), ("context", Kube)];
     Some(match method {
         "session.close"
         | "session.rename"
@@ -213,7 +214,8 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "remote.open_url"
         | "forward.close" => H,
         "kube.open_pane" | "kube.pods" | "kube.exec_pane" | "kube.logs_pane"
-        | "kube.port_forward" => K,
+        | "kube.port_forward" | "kube.label_context" => K,
+        "kube.pane_set" => PK,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
         | "compose.attach" => HH,
         _ => return None,

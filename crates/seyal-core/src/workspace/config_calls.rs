@@ -166,6 +166,8 @@ impl Runtime {
         let parsed = edit.parsed;
         if section == crate::userconfig_edit::WORKSPACE_COLORS {
             self.apply_workspace_colors(parsed.workspace_colors);
+        } else if section.starts_with(crate::userconfig::ENVIRONMENTS) {
+            self.apply_environments(parsed.environments);
         } else {
             let mut keys = self.sx.config_keys.locked();
             for (key, _) in updates {
