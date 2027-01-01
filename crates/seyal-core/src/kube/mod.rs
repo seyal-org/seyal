@@ -23,6 +23,7 @@
 mod front;
 mod jobs;
 mod label;
+mod namespaces;
 mod pane;
 mod place;
 #[cfg(test)]
@@ -80,6 +81,12 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         description: "Give a Kubernetes context an environment label (for example prod), or remove its label with environment null. It is written once to the [environments.<label>] tables of your config file, so every pane on that context and every later session shows it. Writes your config file, so it needs scope approve; taking a protected label off, or moving the context to one that does not protect, is a person's decision and is refused to a token or an agent",
         scope: "approve",
         params: "{context, environment?|null}",
+    },
+    ActionSpec {
+        name: "kube.namespaces",
+        description: "List namespace names on a Kubernetes context. Runs your kubectl (`get namespaces`) once, when called: this reaches the cluster and is recorded in the remote activity record. The result is bounded",
+        scope: "read",
+        params: "{context}",
     },
     ActionSpec {
         name: "kube.pods",
@@ -476,9 +483,11 @@ impl Runtime {
             "kube.pane_set" => self.kube_pane_set(p),
             "kube.label_context" => self.kube_label_context(p),
             "kube.pane_context" => pane::pane_context(self, p),
-            "kube.pods" | "kube.exec_pane" | "kube.logs_pane" | "kube.port_forward" => {
+            "kube.namespaces" | "kube.pods" | "kube.exec_pane" | "kube.logs_pane"
+            | "kube.port_forward" => {
                 // One record per call (#451), whether it ran or was refused.
                 let r = match m {
+                    "kube.namespaces" => self.kube_namespaces(p.clone()),
                     "kube.pods" => self.kube_pods(p.clone()),
                     "kube.exec_pane" => self.kube_job_pane(JobKind::Exec, p.clone()),
                     "kube.logs_pane" => self.kube_job_pane(JobKind::Logs, p.clone()),

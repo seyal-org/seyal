@@ -792,7 +792,7 @@ fn every_shipped_catalogue_command_and_variant_has_one_checked_palette_verdict()
     }
     assert_eq!(
         inventory.len(),
-        221,
+        222,
         "review the palette when the shipping count changes"
     );
     let r = Runtime::new();

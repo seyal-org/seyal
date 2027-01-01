@@ -24,10 +24,16 @@ pub(super) struct KeyRow {
     /// The private key's path, as Add to Agent takes it.
     pub file: String,
     pub name: String,
+    pub kind: Option<String>,
+    /// Core reported a companion .pub file. Copy asks Core to validate and read it.
+    pub public_ready: bool,
+    pub public_copy_unavailable: Option<String>,
     pub in_agent: bool,
     pub passphrase: Passphrase,
     /// Saved hosts that use the key.
     pub hosts: usize,
+    /// The labels of those hosts, as Core names them; empty when it names none.
+    pub servers: Vec<String>,
     /// Which hosts use it was not asked, so nothing is said of that.
     pub usage_unasked: bool,
     /// No agent holding it was found, but not every agent could be asked about it.
@@ -55,6 +61,9 @@ pub(super) struct KeyList {
     pub path_omitted: bool,
     pub agents: Vec<AgentLine>,
 }
+
+/// How many server names a key's line lists before it says how many more there are.
+const SERVERS_SHOWN: usize = 3;
 
 fn base_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
@@ -123,8 +132,9 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
     // An incomplete listing may have left an agent unasked: one that did not answer in time, or
     // one only an unread host's settings name.
     let incomplete = reply["incomplete"] == true;
-    let agents_unread =
-        any("agents", |agent| agent["state"] == "not_checked") || incomplete && hosts_unread;
+    let agents_unread = any("agents", |agent| {
+        matches!(agent["state"].as_str(), Some("not_checked" | "unreachable"))
+    }) || incomplete && hosts_unread;
     let keys = reply["keys"]
         .as_array()
         .into_iter()
@@ -139,6 +149,12 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
             Some(KeyRow {
                 name: panels::plain(&base_name(&file), 80),
                 file,
+                kind: key["type"].as_str().map(|kind| panels::plain(kind, 32)),
+                public_ready: key["public_file"].as_str().is_some_and(|s| !s.is_empty())
+                    && key["public_copy_unavailable"].as_str().is_none(),
+                public_copy_unavailable: key["public_copy_unavailable"]
+                    .as_str()
+                    .map(|reason| panels::plain(reason, 160)),
                 in_agent: key["in_agent"].as_bool().unwrap_or(false),
                 passphrase: match key["passphrase"].as_str() {
                     Some("set") => Passphrase::Set,
@@ -146,8 +162,15 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
                     _ => Passphrase::Unknown,
                 },
                 hosts: key["hosts"].as_array().map_or(0, Vec::len),
+                servers: key["hosts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|host| host["label"].as_str())
+                    .map(|label| panels::plain(label, 40))
+                    .collect(),
                 // Without the key's own line no agent's keys can be matched against it.
-                agents_unread: agents_unread || incomplete && key["fingerprint"].is_null(),
+                agents_unread: agents_unread || key["fingerprint"].is_null(),
                 hosts_unread,
                 usage_unasked: reply["usage"] == false,
             })
@@ -194,12 +217,35 @@ pub(super) fn state_word(key: &KeyRow) -> &'static str {
     match (key.in_agent, key.passphrase) {
         (true, _) => "Loaded",
         (false, Passphrase::None) => "No passphrase",
-        (false, _) if key.agents_unread => "Not checked",
+        (false, _) if key.agents_unread => "Not known",
         (false, _) => "Not loaded",
     }
 }
 
-/// `Used by 8 hosts \u{b7} has a passphrase`; the second part only when there is one.
+/// The servers that use a key by name: `staging-web, orders-db, orders-api, +1 more`. Empty when
+/// Core named none (no host uses it, or usage was not asked).
+pub(super) fn servers_words(key: &KeyRow) -> String {
+    if key.servers.is_empty() {
+        return String::new();
+    }
+    let shown = &key.servers[..key.servers.len().min(SERVERS_SHOWN)];
+    let more = key.hosts.saturating_sub(shown.len());
+    match more {
+        0 => shown.join(", "),
+        n => format!("{}, +{n} more", shown.join(", ")),
+    }
+}
+
+/// What is known about whether a key is in the agent.
+pub(super) fn agent_words(key: &KeyRow) -> &'static str {
+    match (key.in_agent, key.agents_unread) {
+        (true, _) => "Your key agent has it.",
+        (false, true) => "Key agent: Not known.",
+        (false, false) => "Your key agent does not have it.",
+    }
+}
+
+/// Which servers may be offered the key, and whether it has a passphrase when known.
 pub(super) fn used_by(key: &KeyRow) -> String {
     if key.usage_unasked {
         return match key.passphrase {
@@ -209,9 +255,9 @@ pub(super) fn used_by(key: &KeyRow) -> String {
     }
     let used = match key.hosts {
         0 if key.hosts_unread => "Hosts not checked".to_owned(),
-        0 => "Used by no host".to_owned(),
-        1 => "Used by 1 host".to_owned(),
-        n => format!("Used by {n} hosts"),
+        0 => "No matching server settings".to_owned(),
+        1 => "May be offered to 1 server".to_owned(),
+        n => format!("May be offered to {n} servers"),
     };
     match key.passphrase {
         Passphrase::Set => format!("{used} \u{b7} has a passphrase"),

@@ -47,8 +47,18 @@ pub(super) fn selected(text: &str) -> Option<(String, Option<String>)> {
     let mut in_contexts = false;
     // (name, namespace) of each entry of `contexts:`.
     let mut entries: Vec<(Option<String>, Option<String>)> = Vec::new();
-    for line in text.lines() {
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
         if !line.starts_with([' ', '-']) {
+            // kubectl folds a long name onto indented lines: such a name is not known here, and
+            // a pane whose place is not known counts as protected.
+            if line.starts_with("current-context:")
+                && lines
+                    .peek()
+                    .is_some_and(|next| next.starts_with([' ', '\t']))
+            {
+                return None;
+            }
             in_contexts = line.trim_end() == "contexts:";
             if let Some(c) = value(line, "current-context") {
                 current = Some(c);
@@ -395,7 +405,14 @@ impl Runtime {
                 "a program started in this pane meanwhile and keeps the cluster it started with; nothing was changed",
             ));
         }
-        if self.shell_jobs_left(&running) == Some(true) {
+        let jobs = self.shell_jobs_left(&running);
+        if jobs.is_none() && self.session_protection(&session).is_some() {
+            return Err(err(
+                "invalid_state",
+                "Seyal cannot check this protected pane for running jobs; nothing was changed, try again",
+            ));
+        }
+        if jobs == Some(true) {
             return Err(err(
                 "invalid_state",
                 "this pane's shell has a stopped or background job that keeps the cluster it started with; end it, or open a new pane on the context you want; nothing was changed",
@@ -487,6 +504,11 @@ mod tests {
         let two = "contexts:\n- context:\n    cluster: c\n    namespace: a\n    user: u\n  name: one\n- context:\n    cluster: c\n    user: u\n  name: two\ncurrent-context: two\n";
         assert_eq!(selected(two), Some(("two".into(), None)));
         assert_eq!(selected("kind: Config\n"), None);
+        // kubectl folds a long name onto the next line: not known, never read as a shorter name.
+        assert_eq!(
+            selected("current-context: a very long name\n  that goes on\nkind: Config\n"),
+            None
+        );
         assert_eq!(selected(r#"{"current-context":""}"#), None);
     }
 }

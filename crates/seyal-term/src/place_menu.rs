@@ -180,16 +180,17 @@ pub(super) fn menu_form(pane: &str, place: &Place, data: &Data<'_>) -> Form {
 pub(super) fn ask_form(context: &str, labels: &[Label]) -> Form {
     let protecting = labels.iter().filter(|l| l.protected);
     let first = protecting.clone().next();
-    let mut choices: Vec<Choice> = protecting
-        .map(|l| Choice::new(l.name.clone(), format!("Yes, it's {}", l.display)))
-        .collect();
+    // The question opens by itself over a pane someone may be typing in: Return alone sets nothing.
+    let mut choices = vec![Choice::new("", NOT_NOW)];
+    choices.extend(
+        protecting.map(|l| Choice::new(l.name.clone(), format!("Yes, it's {}", l.display))),
+    );
     choices.extend(
         labels
             .iter()
             .filter(|l| !l.protected)
             .map(|l| Choice::new(l.name.clone(), l.display.clone())),
     );
-    choices.push(Choice::new("", NOT_NOW));
     let field = Field::new("label", "This cluster is", Control::Choice(choices));
     let title = match first {
         Some(l) => format!("Is {context} a {} cluster?", l.display),
