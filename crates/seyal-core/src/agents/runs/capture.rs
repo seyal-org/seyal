@@ -496,6 +496,14 @@ impl Runtime {
                 data[field] = json!(value);
             }
         }
+        if receipt["kind"] == "handover"
+            && receipt["status"] == "running"
+            && receipt["delivery"] == "delivered"
+            && receipt["result"].is_null()
+            && receipt["inferred"]["source"].is_string()
+        {
+            data["handover_unreported"] = json!(true);
+        }
         let data = self.redact_value(&data);
         let mut book = self.runs.locked();
         let mut changed = Vec::new();

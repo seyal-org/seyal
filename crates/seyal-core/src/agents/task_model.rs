@@ -222,6 +222,8 @@ pub(crate) struct TaskExt {
     pub close_note: Option<Value>,
     /// The journal proves the task was orphaned by a restart.
     pub orphaned_at_restart: bool,
+    /// Original parent identity for matching an archived reservation with no child run yet.
+    pub restart_parent_session: Option<String>,
     /// Last task status before a handover's delivery receipt became uncertain.
     pub status_before_uncertain: Option<String>,
     pub finished: bool,
@@ -248,7 +250,7 @@ pub(crate) struct TaskExt {
     pub correlate_reply: bool,
     /// Volatile claim preventing explicit result admission while inferred verification settles.
     pub inference_claimed: bool,
-    /// A witnessed PTY failure can still be superseded by a newer report or a result.
+    /// A witnessed PTY failure can still be superseded by new work or an accepted result.
     pub failed_turn: Option<super::task_watch::FailedTurn>,
 }
 

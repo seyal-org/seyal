@@ -120,19 +120,6 @@ impl Runtime {
         } else {
             self.shown_status(id).unwrap_or_else(|| status.clone())
         };
-        // A task that is closing keeps the state it had until the close is settled.
-        // The legacy await alias for a closed task retains its raw spelling.
-        let basis = if matches!(status.as_str(), "closed" | "parent_closed") {
-            &status
-        } else if !is_terminal(&status)
-            && self.task_failure_is_current(&ext, &child, &child_session)
-        {
-            "failed"
-        } else if shown == "closing" {
-            &status
-        } else {
-            &shown
-        };
         let live = !child_session.is_empty();
         let provisional = result.is_some() && shown != "done";
         let result = result
@@ -145,15 +132,26 @@ impl Runtime {
                 reply.at_ms,
             )
         });
-        let now = if (is_terminal(&status) && status != "done") || !live {
+        let live_view = if (is_terminal(&status) && status != "done") || !live {
             None
         } else {
             self.x_state_in_session(&child, Some(&child_session))
                 .ok()
-                .map(|(v, _)| {
-                    json!({"state": v["lifecycle_state"], "source": v["lifecycle_source"], "activity": v["activity"]})
-                })
+                .map(|(view, _)| view)
         };
+        // A task that is closing keeps the state it had until the close is settled.
+        // Keep the legacy aliases in status. A question needs evidence from the exact turn.
+        let basis = if matches!(status.as_str(), "closed" | "parent_closed")
+            || matches!(shown.as_str(), "closing" | "blocked")
+        {
+            &status
+        } else {
+            &shown
+        };
+        let basis = Self::task_state_basis(basis, &ext, unreported, live_view.as_ref());
+        let now = live_view.as_ref().map(|v| {
+            json!({"state": v["lifecycle_state"], "source": v["lifecycle_source"], "activity": v["activity"]})
+        });
         let changes = ext.cwd.as_deref().and_then(|d| {
             self.task_changes_with_budget(
                 d,

@@ -40,12 +40,24 @@ impl TaskRecords {
             else {
                 continue;
             };
-            let inferred = row["terminal_cause"].is_null()
-                && latest
-                    .get(&number)
-                    .is_some_and(|(previous, _)| proves_legacy_restart(previous, &row));
+            let previous = latest.get(&number).map(|(row, _)| row);
+            let proven = previous.is_some_and(|previous| proves_legacy_restart(previous, &row));
+            let inferred = row["terminal_cause"].is_null() && proven;
             if inferred {
                 row["terminal_cause"] = json!(RESTART_CAUSE);
+            }
+            if proven
+                && row["terminal_cause"] == RESTART_CAUSE
+                && row["restart_parent_session"].is_null()
+                && let Some(parent) = previous
+                    .and_then(|row| {
+                        row["restart_parent_session"]
+                            .as_str()
+                            .or_else(|| row["parent_session"].as_str())
+                    })
+                    .filter(|parent| !parent.is_empty())
+            {
+                row["restart_parent_session"] = json!(parent);
             }
             latest.insert(number, (row, inferred));
         }

@@ -1,6 +1,6 @@
 //! Task state at the run archive's read boundaries. Raw receipt snapshots remain intact.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -22,8 +22,13 @@ pub(super) fn project_task_receipt(receipt: &mut Value) {
         .remove("terminal_cause")
         .is_some_and(|v| v == RESTART_CAUSE);
     let previous = fields.remove("status_before_uncertain");
+    let unreported = fields
+        .remove("handover_unreported")
+        .is_some_and(|v| v == true);
     let status = if restarted {
         "orphaned"
+    } else if unreported {
+        crate::agents::task_borrowed::HANDOVER_UNREPORTED
     } else {
         receipt["status"].as_str().unwrap_or("")
     }
@@ -43,46 +48,64 @@ pub(super) fn project_task_event(mut event: Event) -> Event {
     event
 }
 
+pub(crate) struct InterruptedTask {
+    pub run_id: Option<String>,
+    pub generation: Option<u64>,
+    pub parent_session: Option<String>,
+}
+
 impl Runtime {
-    pub(crate) fn stage_interrupted_run_tasks(
-        &self,
-        tasks: BTreeMap<String, (String, Option<u64>)>,
-    ) {
+    pub(crate) fn stage_interrupted_run_tasks(&self, tasks: BTreeMap<String, InterruptedTask>) {
         self.runs.locked().interrupted_tasks.extend(tasks);
+    }
+
+    pub(crate) fn protected_restart_tasks(&self) -> BTreeSet<String> {
+        let book = self.runs.locked();
+        book.interrupted_tasks
+            .keys()
+            .chain(book.restart_writes.values().flatten())
+            .cloned()
+            .collect()
     }
 
     /// Bring the archive's current receipts up to date while its restored book has no readers.
     /// Historical timeline events keep the evidence available when each event was written.
-    pub(super) fn reconcile_run_task_restarts(&self, book: &mut Book) -> Vec<String> {
+    pub(super) fn reconcile_run_task_restarts(&self, book: &mut Book) {
         let recovered = std::mem::take(&mut self.runs.locked().interrupted_tasks);
-        let mut changed = Vec::new();
         for row in book.rows.values_mut() {
-            let mut migrated = false;
             for (task, receipt) in &mut row.tasks {
-                let Some((run_id, generation)) = recovered.get(task) else {
+                let Some(proof) = recovered.get(task) else {
                     continue;
                 };
                 let Some(raw) = receipt["status"].as_str() else {
                     continue;
                 };
+                let same_identity = if let Some(run) = receipt["run_id"].as_str() {
+                    proof.run_id.as_deref() == Some(run)
+                } else {
+                    receipt["run_id"].is_null()
+                        && proof.parent_session.as_deref() == Some(row.session.as_str())
+                };
                 if !can_show_restart(raw)
-                    || receipt["run_id"] != run_id.as_str()
+                    || !same_identity
                     || receipt["submission_generation"]
                         .as_u64()
-                        .is_some_and(|v| Some(v) != *generation)
+                        .is_some_and(|v| Some(v) != proof.generation)
                     || receipt["terminal_cause"] == RESTART_CAUSE
                 {
                     continue;
                 }
                 receipt["terminal_cause"] = serde_json::json!(RESTART_CAUSE);
-                migrated = true;
-            }
-            if migrated {
                 row.dirty = true;
-                changed.push(row.run_id.clone());
+                book.restart_writes
+                    .entry(row.run_id.clone())
+                    .or_default()
+                    .insert(task.clone());
             }
         }
-        changed
+        if book.unreadable != 0 || book.capacity_reached {
+            book.interrupted_tasks = recovered;
+        }
     }
 
     pub(super) fn project_current_run_tasks(&self, view: &mut Value) {
@@ -107,30 +130,31 @@ impl Runtime {
                     {
                         return None;
                     }
-                    if task.status == "orphaned" && ext.orphaned_at_restart {
-                        Some((id.clone(), None))
-                    } else if !is_terminal(&task.status) && ext.has_failed_turn() {
-                        Some((
-                            id.clone(),
-                            Some((ext.clone(), task.child.clone(), task.child_session.clone())),
-                        ))
-                    } else {
-                        None
-                    }
+                    let unreported =
+                        crate::agents::task_borrowed::settled_handover_reply(task).is_some();
+                    Some((
+                        id.clone(),
+                        task.status.clone(),
+                        ext.clone(),
+                        task.child.clone(),
+                        task.child_session.clone(),
+                        unreported,
+                    ))
                 })
                 .collect::<Vec<_>>()
         });
-        for (id, evidence) in updates {
+        for (id, status, ext, child, session, unreported) in updates {
             let Some(receipt) = rows.get_mut(&id) else {
                 continue;
             };
-            if let Some((ext, child, session)) = evidence {
-                if self.task_failure_is_current(&ext, &child, &session) {
-                    add_task_state_fields(receipt, "failed", false, None);
-                }
-            } else {
-                add_task_state_fields(receipt, "orphaned", true, None);
-            }
+            let live = self.task_projection_agent(&status, &ext, &child, &session);
+            let basis = Self::task_state_basis(&status, &ext, unreported, live.as_ref());
+            add_task_state_fields(
+                receipt,
+                basis,
+                ext.orphaned_at_restart,
+                ext.status_before_uncertain.as_deref(),
+            );
         }
     }
 }

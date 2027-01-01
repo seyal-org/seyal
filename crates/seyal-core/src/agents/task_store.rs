@@ -550,6 +550,9 @@ impl Runtime {
             record["writer_stop_pending"] = e.writer_stop_pending.clone().unwrap_or(Value::Null);
             if t.status == "orphaned" && e.orphaned_at_restart {
                 record["terminal_cause"] = json!(RESTART_CAUSE);
+                if let Some(session) = &e.restart_parent_session {
+                    record["restart_parent_session"] = json!(session);
+                }
             }
             if t.status == "uncertain" {
                 record["status_before_uncertain"] = json!(e.status_before_uncertain);
@@ -819,7 +822,7 @@ impl Runtime {
                 ));
             }
             if std::fs::metadata(&file).is_ok_and(|m| m.len() > MAX_TASK_FILE) {
-                Self::compact_tasks(&file).map_err(|e| {
+                self.compact_tasks(&file).map_err(|e| {
                     TaskStoreError::new(TaskStoreOperation::Compact, Some(e.to_string()))
                 })?;
             }
@@ -1011,7 +1014,7 @@ impl Runtime {
 
     /// Keeps the newest record of each task: every record that has not ended, and the newest
     /// ended ones while the file stays under half of what triggers a compaction.
-    fn compact_tasks(file: &std::path::Path) -> std::io::Result<()> {
+    fn compact_tasks(&self, file: &std::path::Path) -> std::io::Result<()> {
         let high_water = Self::task_high_water(file)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         let records = TaskRecords::read(file).rows;
@@ -1022,8 +1025,12 @@ impl Runtime {
                 "task request receipt capacity exceeded",
             ));
         }
-        let ended =
-            |r: &Value| r["status"].as_str().is_some_and(is_terminal) && !record_holds_writer(r);
+        let protected = self.protected_restart_tasks();
+        let ended = |r: &Value| {
+            r["status"].as_str().is_some_and(is_terminal)
+                && !record_holds_writer(r)
+                && r["id"].as_str().is_none_or(|id| !protected.contains(id))
+        };
         let mut keep: Vec<(bool, String)> = records
             .iter()
             .map(|r| (ended(r), format!("{r}\n")))
@@ -1153,6 +1160,11 @@ impl Runtime {
                     orphaned_at_restart: status == "orphaned"
                         && ((status != was && was_in_flight(was))
                             || r["terminal_cause"] == RESTART_CAUSE),
+                    restart_parent_session: r["restart_parent_session"]
+                        .as_str()
+                        .or_else(|| r["parent_session"].as_str())
+                        .filter(|session| !session.is_empty())
+                        .map(String::from),
                     status_before_uncertain: r["status_before_uncertain"]
                         .as_str()
                         .map(String::from),
@@ -1161,9 +1173,14 @@ impl Runtime {
                 };
                 if ext.orphaned_at_restart {
                     ext.close_note = Some(json!({"why": RESTART_NOTE}));
-                    if let Some(run) = &ext.run_id {
-                        interrupted.insert(id.to_owned(), (run.clone(), ext.submission));
-                    }
+                    interrupted.insert(
+                        id.to_owned(),
+                        super::runs::InterruptedTask {
+                            run_id: ext.run_id.clone(),
+                            generation: ext.submission,
+                            parent_session: ext.restart_parent_session.clone(),
+                        },
+                    );
                 }
                 if status != was || records.legacy_restarts.contains(id) {
                     revived.push(id.to_string());
@@ -1199,8 +1216,7 @@ impl Runtime {
                 );
             }
         });
-        // These exact identities must reach the archive even if recovery writes compact
-        // their task records before the archive opens.
+        // Protect the journal's evidence before any recovery write can trigger compaction.
         self.stage_interrupted_run_tasks(interrupted);
         let pending_closes = self.x_team(|team| {
             team.tasks

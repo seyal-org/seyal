@@ -126,7 +126,8 @@ impl Runtime {
                 book.unreadable = 1;
             }
         }
-        let migrated = self.reconcile_run_task_restarts(&mut book);
+        self.reconcile_run_task_restarts(&mut book);
+        let migrated: Vec<_> = book.restart_writes.keys().cloned().collect();
         *self.runs.locked() = book;
         if !defer_adoption {
             self.reconcile_restored_runs();
@@ -192,11 +193,13 @@ impl Runtime {
                 return;
             };
             let result = save(&root, &record);
-            if let Some(row) = self.runs.locked().rows.get_mut(id) {
+            let mut book = self.runs.locked();
+            if let Some(row) = book.rows.get_mut(id) {
                 match result {
                     Ok(()) => {
                         row.dirty = row.revision != record.revision;
                         row.problem = None;
+                        book.restart_writes.remove(id);
                     }
                     Err(e) => row.problem = Some(e.kind().to_string()),
                 }
