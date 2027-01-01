@@ -1,7 +1,7 @@
 // @vitest-environment node
 
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -92,6 +92,27 @@ describe('deployment publication evidence', () => {
     expect(describeBuild(data).label).toBe(stable);
     expect(describeBuild(buildReleasesData(git, evidence)).label).toBe(nextBeta);
     expect(() => buildReleasesData(git, evidence, { deployTag: 'v9.9.9' })).toThrow(/deployTag/);
+  });
+
+  it('refuses a stable tag from a checkout that lacks the newer beta, as in a re-run of an old release', () => {
+    const later = publication('v0.3.0-beta.1', { published_at: '2026-12-27T10:00:00Z' });
+    expect(() => publishedStateTable([publication(stable), later], new Set([stable]), stable, {})).toThrow(/superseded/);
+  });
+
+  it('records the deployed tag in the release data the site is built from', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seyal-deploy-tag-'));
+    try {
+      const evidence = join(dir, 'published.json');
+      const out = join(dir, 'releases.json');
+      writeFileSync(evidence, JSON.stringify([publication('v1.0.0')]));
+      execFileSync('node', ['scripts/make-releases.mjs', '--out', out], {
+        stdio: 'ignore',
+        env: { ...process.env, SITE_RELEASE_TAG: 'v1.0.0', SITE_PUBLISHED_RELEASES: evidence },
+      });
+      expect(JSON.parse(readFileSync(out, 'utf8')).deployTag).toBe('v1.0.0');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
