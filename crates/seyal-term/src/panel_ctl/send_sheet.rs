@@ -33,44 +33,48 @@ impl App {
             .clone()
             .or_else(|| (support == Some(&Value::Bool(true))).then(String::new));
         let supported = context.is_some() || changes.has_file_attribution();
-        let mut local = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| !row.exited && !row.other_checkout);
-        let first = local.next();
-        let multiple = local.next().is_some();
-        let attribute = supported && multiple;
-        let (ids, recipient) = if attribute {
-            self.attributed_send_batch()
-        } else {
-            (self.sendable_ids(), None)
-        };
+        let local = |row: &AgentRow| !row.exited && !row.other_checkout;
+        let multiple = rows.iter().filter(|row| local(row)).nth(1).is_some();
+        let ids = self.sendable_ids();
         if ids.is_empty() {
             self.review_status("Nothing new to send");
             return;
         }
-        let picked = if support == Some(&Value::Null) || (supported && clipped) {
-            None
-        } else if !supported {
-            picked(&self.panels.review.comments, &rows)
-        } else if !multiple {
-            first
-                .filter(|(_, row)| row.here && !row.choice.disabled)
-                .map(|(index, _)| index)
-        } else {
-            recipient.as_ref().and_then(|(agent, run)| {
-                rows.iter().position(|row| {
-                    let value: Value = serde_json::from_str(&row.choice.value).unwrap_or_default();
-                    row.here
-                        && !row.choice.disabled
-                        && value["agent"] == agent.as_str()
-                        && value["run_id"] == run.as_str()
+        // With two or more agents in this checkout the person always chooses. What the
+        // agents reported only puts the reporter first and says so.
+        let mut rows = rows;
+        if multiple {
+            let reported = self.reported_runs();
+            let is_reported = |row: &AgentRow| {
+                let value: Value = serde_json::from_str(&row.choice.value).unwrap_or_default();
+                reported.iter().any(|(agent, run)| {
+                    value["agent"] == agent.as_str() && value["run_id"] == run.as_str()
                 })
-            })
-        };
+            };
+            for row in rows.iter_mut().filter(|row| is_reported(row)) {
+                let detail = row.choice.detail.take().unwrap_or_default();
+                row.choice.detail = Some(if detail.is_empty() {
+                    "Reported this file".to_owned()
+                } else {
+                    format!("Reported this file · {detail}")
+                });
+            }
+            rows.sort_by_key(|row| !is_reported(row));
+        }
+        let picked =
+            if support == Some(&Value::Null) || (supported && clipped) || multiple && supported {
+                None
+            } else if !supported {
+                picked(&self.panels.review.comments, &rows)
+            } else {
+                rows.iter()
+                    .enumerate()
+                    .find(|(_, row)| local(row))
+                    .filter(|(_, row)| row.here && !row.choice.disabled)
+                    .map(|(index, _)| index)
+            };
         let rows = rows.into_iter().map(|a| (a.here, a.choice)).collect();
         let mut sheet = SendSheet::new(ids, rows, picked);
-        sheet.evidence_selection = recipient.filter(|_| picked.is_some());
         if picked.is_some() {
             sheet.automatic_context = context;
         }
@@ -109,20 +113,9 @@ impl App {
             .collect()
     }
 
-    /// One send still has one recipient. Prefer the selected file's batch so the
-    /// person can review each recipient in the existing sheet.
-    fn attributed_send_batch(&self) -> (Vec<u64>, Option<(String, String)>) {
-        let changes = &self.panels.changes;
-        let owner = |comment: &Comment| {
-            (!comment.elsewhere)
-                .then(|| {
-                    changes
-                        .attribution
-                        .get(&comment.file)?
-                        .recipient(changes.attribution_truncated)
-                })
-                .flatten()
-        };
+    /// The agents that reported the file the person is on, or the first file with a
+    /// comment to send, and whose report still matches it.
+    fn reported_runs(&self) -> Vec<(String, String)> {
         let comments = self.panels.review.comments.iter().filter(|c| c.sendable());
         let selected = self
             .panels
@@ -131,16 +124,19 @@ impl App {
             .orphan
             .as_deref()
             .or_else(|| self.panels.selected_file().map(|file| file.path.as_str()));
-        let recipient = comments
+        comments
             .clone()
             .find(|c| Some(c.file.as_str()) == selected)
             .or_else(|| comments.clone().next())
-            .and_then(owner);
-        let ids = comments
-            .filter(|c| owner(c) == recipient)
-            .map(|c| c.id)
-            .collect();
-        (ids, recipient.map(|c| (c.agent.clone(), c.run_id.clone())))
+            .filter(|c| !c.elsewhere)
+            .and_then(|c| self.panels.changes.attribution.get(&c.file))
+            .map(|file| {
+                file.current()
+                    .iter()
+                    .map(|c| (c.agent.clone(), c.run_id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The comments were read again: the sheet sends only what still waits to be sent.
@@ -159,28 +155,6 @@ impl App {
             return;
         }
         held.ids.retain(|id| sendable.contains(id));
-        if let Some((agent, run)) = &held.evidence_selection
-            && (held.automatic_context != self.panels.changes.attribution_context
-                || self.panels.review.comments.iter().any(|comment| {
-                    held.ids.contains(&comment.id)
-                        && (comment.elsewhere
-                            || self
-                                .panels
-                                .changes
-                                .attribution
-                                .get(&comment.file)
-                                .and_then(|e| {
-                                    e.recipient(self.panels.changes.attribution_truncated)
-                                })
-                                .is_none_or(|c| &c.agent != agent || &c.run_id != run))
-                }))
-        {
-            held.evidence_selection = None;
-            held.automatic_context = None;
-            held.picked = None;
-            held.focus = Focus::To;
-            held.error = Some("File attribution changed. Choose an agent.".into());
-        }
         if held.ids.is_empty() {
             held.error = Some("These comments were already sent.".into());
         }
@@ -261,7 +235,6 @@ impl App {
         }
         let name = choice.label.clone();
         held.picked = Some(index);
-        held.evidence_selection = None;
         held.automatic_context = None;
         held.listing = None;
         held.error = None;
@@ -365,7 +338,6 @@ impl App {
                     held.stale = !choose_again;
                     if choose_again {
                         held.picked = None;
-                        held.evidence_selection = None;
                         held.automatic_context = None;
                         held.focus = Focus::To;
                     }

@@ -26,6 +26,8 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 
 **Not in release 1.0.0.** 1.0.0 installs hooks for `claude`, `codex` and `bob` only. Later builds install all the hooks below. Substitute the listed kind in `seyal --ctl hook install <kind>` or `seyalctl hook install <kind>`. Post-tool events marked opt-in require `agent.hook_post_tool` to be enabled.
 
+**Not in release 1.0.0.** Of these, only Claude Code reports the files it edits, which Review uses to mark who changed a file. For every other agent the change shows as **You, or not known**, and with several agents you choose who gets a comment.
+
 | Agent | Kind | File written | Events |
 |---|---|---|---|
 | Claude Code | `claude` | `~/.claude/settings.json` | `UserPromptSubmit`, `Notification`, `PermissionRequest`, `Stop`, `Interrupt`, `SessionEnd`, `PostToolUse` (opt-in), `StopFailure`, `PermissionDenied`, `SubagentStart`, `SubagentStop` |

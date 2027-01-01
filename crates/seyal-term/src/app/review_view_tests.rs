@@ -978,7 +978,7 @@ fn review_groups_a_shared_file_twice_and_keeps_unreported_files_separate() {
 }
 
 #[test]
-fn review_send_uses_exact_attribution_and_leaves_the_shared_comment_for_a_choice() {
+fn with_two_agents_the_reporter_comes_first_and_nothing_is_preselected() {
     let mut app = view_app();
     app.panels.changes = attributed_changes(true);
     listed(
@@ -988,22 +988,33 @@ fn review_send_uses_exact_attribution_and_leaves_the_shared_comment_for_a_choice
             {"id":2,"file":"package.json","side":"new","line":1,"text":"check","state":"current","revision":base()}
         ]}),
     );
+    // Listed with the one that reported nothing first; a.rs was reported by alpha only.
     let candidates = json!([
-        {"agent":"alpha","run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cwd":REPO,"state":"idle"},
-        {"agent":"zeta","run_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cwd":REPO,"state":"idle"}
+        {"agent":"zeta","run_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cwd":REPO,"state":"idle"},
+        {"agent":"alpha","run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cwd":REPO,"state":"idle"}
     ]);
     app.open_send_sheet(&candidates);
-    assert_eq!(sheet(&app).ids, [1]);
-    assert_eq!(sheet(&app).to(), "alpha");
-    app.sheet_close();
-    letter(&mut app, "]");
-    assert_eq!(
-        view::shown_path(&app.panels).as_deref(),
-        Some("package.json")
+    let held = sheet(&app);
+    assert!(held.picked.is_none() && held.automatic_context.is_none());
+    assert_eq!(held.choices[0].label, "alpha");
+    assert!(
+        held.choices[0]
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.starts_with("Reported this file"))
     );
-    app.open_send_sheet(&candidates);
-    assert_eq!(sheet(&app).ids, [2]);
-    assert!(sheet(&app).picked.is_none());
+    assert!(
+        !held.choices[1]
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Reported")
+    );
+    // Return before a choice sends nothing.
+    app.sheet_submit();
+    let held = sheet(&app);
+    assert!(!held.busy && held.ticket.is_none());
+    assert_eq!(held.error.as_deref(), Some("Choose an agent"));
 }
 
 #[test]

@@ -461,12 +461,8 @@ impl Runtime {
         // The session is checked again where the text is queued. What remains: a new run under
         // the same name in the same session between the check above and that point.
         let recipient = automatic
-            .map(|context| {
-                let files = selected
-                    .iter()
-                    .filter(|(r, _)| out.sent.contains(&r.id))
-                    .map(|(r, _)| r.file.clone());
-                self.prepare_review_recipient(&scope.root, context, &run_id, files)
+            .map(|_| {
+                self.prepare_review_recipient(&scope.root, &run_id)
                     .ok_or_else(ReviewRecipient::changed)
             })
             .transpose()?;

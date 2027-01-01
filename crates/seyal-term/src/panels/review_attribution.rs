@@ -14,18 +14,15 @@ pub(in crate::app) struct FileAttribution {
     pub contributors: Vec<Contributor>,
     changed_since: Option<bool>,
     more: bool,
-    recipient_run: Option<Option<String>>,
 }
 
 impl FileAttribution {
-    pub(in crate::app) fn recipient(&self, truncated: bool) -> Option<&Contributor> {
-        if let Some(run) = &self.recipient_run {
-            self.contributors
-                .iter()
-                .find(|c| Some(&c.run_id) == run.as_ref())
+    /// Who reported this file while it still matches what they reported.
+    pub(in crate::app) fn current(&self) -> &[Contributor] {
+        if self.changed_since == Some(false) {
+            &self.contributors
         } else {
-            self.only_contributor()
-                .filter(|_| !truncated && self.changed_since == Some(false))
+            &[]
         }
     }
 
@@ -85,11 +82,6 @@ pub(super) fn read(value: &Value) -> BTreeMap<String, FileAttribution> {
                     contributors,
                     changed_since: value["changed_since"].as_bool(),
                     more: value["more"] == true,
-                    recipient_run: value.get("recipient_run").map(|run| {
-                        run.as_str()
-                            .filter(|run| run.len() == 32)
-                            .map(str::to_owned)
-                    }),
                 },
             ))
         })

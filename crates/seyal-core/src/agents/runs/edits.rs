@@ -601,17 +601,6 @@ impl Runtime {
             .collect();
         let wanted = named.keys().cloned().collect();
         let (files, incomplete) = self.file_claims(&root, &change, &wanted);
-        let live = if !files.is_empty()
-            && self.require_run_owner().is_ok()
-            && let Some((live, _)) = self.review_live_runs(&root)
-        {
-            (live.len() > 1
-                && recipients::complete_revisions(&self.runs.locked(), &root, &change, &live)
-                    .is_some())
-            .then_some(live)
-        } else {
-            None
-        };
         let capacity = seyal_protocol::limits::METADATA_FRAME_BYTES.saturating_sub(
             serde_json::to_vec(changes)
                 .map_or(usize::MAX, |bytes| bytes.len())
@@ -626,17 +615,12 @@ impl Runtime {
             let changed = current
                 .as_ref()
                 .map(|now| !evidence.iter().any(|(_, _, _, recorded)| now == recorded));
-            let recipient = live.as_ref().and_then(|live| {
-                let (run, recorded) = recipients::sole_writer(&evidence, live)?;
-                (current.as_ref() == Some(recorded)).then(|| run.to_owned())
-            });
             evidence.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
             let more = evidence.len() > MAX_AGENTS_IN_REPLY;
             let agents: Vec<_> = evidence.into_iter().take(MAX_AGENTS_IN_REPLY)
                 .map(|(agent, run_id, at_ms, _)| json!({ "agent":agent, "run_id":run_id, "at_ms":at_ms }))
                 .collect();
-            let entry = json!({"agents":agents,"changed_since":changed,"more":more,
-                "recipient_run":recipient});
+            let entry = json!({"agents":agents,"changed_since":changed,"more":more});
             let Some(path) = named.get(&path) else {
                 continue;
             };

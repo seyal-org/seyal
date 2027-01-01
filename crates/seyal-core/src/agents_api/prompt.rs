@@ -47,7 +47,6 @@ impl Runtime {
             _ => None,
         };
         if let Some(recipient) = recipient {
-            recipient.check_change(self)?;
             recipient.check_live(self)?;
         }
         let mut agents = self.agents.locked();
@@ -100,18 +99,7 @@ impl Runtime {
         {
             return Err(err("foreground_changed", "discovered foreground changed"));
         }
-        let result = {
-            let review = recipient
-                .map(|recipient| {
-                    let book = self.runs.locked();
-                    recipient.check_evidence(&book)?;
-                    Ok::<_, crate::proto::ErrorBody>(book)
-                })
-                .transpose()?;
-            let result = send(&agent.kind)?;
-            drop(review);
-            result
-        };
+        let result = send(&agent.kind)?;
         self.discard_screen_reply(session, None);
         // Report intake needs this same lock, so a reply cannot overtake its accepted prompt.
         if let Some(

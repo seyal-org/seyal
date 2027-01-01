@@ -64,51 +64,42 @@ fn automatic_send_uses_checkout_membership_and_requires_live_run_records() {
         .retain(|event| event.kind != "checkout_verified");
     assert!(!super::super::edit_store::expected(&root, &legacy));
     assert!(super::super::edit_store::expected(&root, history));
-    history.evidence.incomplete = true;
+    // A live run without a sidecar, such as one carried over from 1.0.0, is incomplete.
+    let mut carried = history.clone();
+    carried.events.retain(|event| event.kind != "checkout_verified");
+    carried.disposition = super::super::record::Disposition::Live;
+    assert!(carried.is_live());
+    assert!(super::super::edit_store::expected(&root, &carried));
     drop(book);
 
     let first = start("first", &checkout);
     let elsewhere = start("elsewhere", &away);
-    let auto = |context| {
-        rt.prepare_review_recipient(
-            &checkout,
-            context,
-            &first,
-            std::iter::once("file.txt".to_owned()),
-        )
-    };
-    assert!(auto("").is_some(), "one live agent in this checkout");
+    let auto = || rt.prepare_review_recipient(&checkout, &first);
+    let recipient = auto().expect("one live agent in this checkout, as in 1.0.0");
+    assert!(recipient.check_live(&rt).is_ok());
     let elsewhere_session = rt.runs.locked().rows[&elsewhere].session.clone();
     rt.x_per("elsewhere", &elsewhere_session, |p| p.places.more = 1);
-    assert!(
-        auto("").is_none(),
-        "another run's repository list is incomplete"
-    );
+    assert!(auto().is_none(), "another run's repository list is incomplete");
     rt.x_per("elsewhere", &elsewhere_session, |p| p.places.more = 0);
 
+    // A second live agent, with evidence for the file or without, is never automatic.
     let second = start("second", &checkout);
+    assert!(recipient.check_live(&rt).is_err(), "it appeared after the sheet opened");
     let change = ReviewChange::read(&checkout).unwrap();
-    let context = change.context().unwrap();
     std::fs::write(checkout.join("file.txt"), "reported\n").unwrap();
     let mut remaining = MAX_BYTES;
     let recorded = fingerprint(&rt, &checkout, "file.txt", &mut remaining).unwrap();
-    let mut book = rt.runs.locked();
-    book.rows
-        .get_mut(&first)
-        .unwrap()
-        .evidence
-        .edits
-        .push_back(Edit {
-            repo: 0,
-            path: "file.txt".into(),
-            at_ms: 0,
-            fingerprint: recorded,
-            change: change.clone(),
-        });
-    drop(book);
-    let recipient = auto(&context).expect("one of two complete runs reported the file");
-    let listing = || rt.call("changes.get", json!({"path":checkout})).unwrap();
-    assert_eq!(listing()["attribution"]["file.txt"]["recipient_run"], first);
+    rt.runs.locked().rows.get_mut(&first).unwrap().evidence.edits.push_back(Edit {
+        repo: 0,
+        path: "file.txt".into(),
+        at_ms: 0,
+        fingerprint: recorded,
+        change: change.clone(),
+    });
+    assert!(auto().is_none(), "two live agents: the person chooses");
+    assert!(rt.prepare_review_recipient(&checkout, &second).is_none());
+    let listing = rt.call("changes.get", json!({"path":checkout})).unwrap();
+    assert!(listing["attribution"]["file.txt"].get("recipient_run").is_none());
     let grant = access::Caller {
         scopes: vec!["read".into()],
         actions: Some(vec!["agent.get".into()]),
@@ -125,15 +116,5 @@ fn automatic_send_uses_checkout_membership_and_requires_live_run_records() {
     rt.agents.locked().get_mut("first").unwrap().discovered_pgid = Some(i32::MAX);
     assert!(!grant_sees_edit());
     rt.agents.locked().get_mut("first").unwrap().discovered_pgid = None;
-    let second_row = rt.runs.locked().rows.remove(&second).unwrap();
-    assert!(auto(&context).is_none(), "the other live run has no record");
-    assert!(listing()["attribution"]["file.txt"]["recipient_run"].is_null());
-    assert!(recipient.check_evidence(&rt.runs.locked()).is_err());
-    let mut book = rt.runs.locked();
-    book.rows.insert(second, second_row);
-    book.capacity_reached = true;
-    drop(book);
-    assert!(auto(&context).is_none(), "the history has reached capacity");
-    assert!(recipient.check_evidence(&rt.runs.locked()).is_err());
     rt.shutdown(std::time::Duration::from_secs(5));
 }

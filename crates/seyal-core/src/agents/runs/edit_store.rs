@@ -38,10 +38,11 @@ struct Sidecar<I, E> {
 }
 
 pub(super) fn expected(dir: &Path, row: &Record) -> bool {
-    // Pre-evidence history has neither a sidecar nor evidence events. An unreadable
-    // sidecar or a missing one after an evidence event leaves an incomplete record.
+    // Closed pre-evidence history has neither a sidecar nor evidence events. A live run
+    // without a sidecar (for example one carried over from 1.0.0), an unreadable sidecar
+    // or a missing one after an evidence event leaves an incomplete record.
     !fs::symlink_metadata(dir.join(FILE)).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-        || (row.is_live() && row.dropped_events != 0)
+        || row.is_live()
         || row
             .events
             .iter()

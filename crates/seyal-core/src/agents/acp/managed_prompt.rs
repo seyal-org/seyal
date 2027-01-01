@@ -404,7 +404,6 @@ impl Runtime {
         waiting: &AtomicBool,
         enqueue: &mut dyn FnMut() -> Result<PromptWrite, Error>,
     ) -> Result<Result<PromptWrite, Error>, crate::proto::ErrorBody> {
-        recipient.check_change(self)?;
         recipient.check_live(self)?;
         let mut agents = self.agents.locked();
         recipient.check_occupants(&agents)?;
@@ -428,15 +427,12 @@ impl Runtime {
                     && run.generation < binding.generation
             })
             .ok_or_else(ReviewRecipient::changed)?;
-        let book = self.runs.locked();
-        recipient.check_evidence(&book)?;
         if !waiting.load(Ordering::Acquire) {
             return Err(ReviewRecipient::changed());
         }
         let result = enqueue();
         begin_managed_prompt(run, binding.generation);
         begin_agent_prompt(agent, binding.generation);
-        drop(book);
         drop(registry);
         drop(agents);
         self.record_acp_prompt(&binding.run_id, binding.generation, text);

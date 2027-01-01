@@ -204,8 +204,6 @@ path_field = "/content/*/path"
             "argv":["/bin/sh","-c","exec cat"]
         }),
     );
-    let target = workspace.join("written.txt");
-    let original = fs::read_to_string(&target).unwrap();
     let note = call(
         &rt,
         "review.comment",
@@ -218,15 +216,15 @@ path_field = "/content/*/path"
         "automatic":changes["attribution_context"]
     });
     let send = || rt.call("review.send", args.clone());
-    fs::write(&target, format!("{original}a hand edit\n")).unwrap();
+    // Two live agents in the checkout: evidence never makes the recipient automatic.
     assert_eq!(send().unwrap_err().code, "review_recipient_changed");
     assert_eq!(count(&workspace, "prompt"), 1);
     assert_eq!(wait(&rt, "idle")["submission"], agent["submission"]);
-    fs::write(&target, original).unwrap();
+    // The sole live agent is the automatic recipient, as in 1.0.0.
+    close_named(&rt, "other");
     assert_eq!(send().unwrap()["sent"], 1);
     wait(&rt, "idle");
     assert_eq!(count(&workspace, "prompt"), 2);
-    close_named(&rt, "other");
     close(&rt);
 }
 
