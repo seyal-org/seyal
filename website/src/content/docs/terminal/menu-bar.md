@@ -13,7 +13,7 @@ The menu bar includes Seyal’s workspace, pane and notification commands alongs
 |---|---|
 | Seyal | About, **Settings…**, **Keep Mac Awake**, Services, Hide, Hide Others, Show All, Quit |
 | File | New workspace, tab and agent task, split pane, command palette, go to workspace, close pane, tab, other tabs, workspace or window |
-| Edit | Copy, Paste, Find |
+| Edit | Copy, Copy Command Output and Copy Command and Output (**Not in release 1.0.0**), Paste, Find |
 | View | Sidebar, changed files, folder, activity (agents and background work), Quick Connect, Connections, next and previous tab and pane, text size (Enter Full Screen is macOS's own item) |
 | Notifications | Show Notifications, Jump to Agent That Needs You, Mark All as Read, Clear All Notices |
 | History | [Undo a pane close](/terminal/session-state/) |

@@ -367,7 +367,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "move" if app.float_drag.is_some() => app.update_float_drag(),
                 "move" if app.pane_drag.is_some() => app.update_pane_drag_at_pointer(),
                 "move" if app.cx_open() => app.cx_hover(),
-                "move" => app.update_hover_link(),
+                "move" => {
+                    app.update_hover_link();
+                    app.command_hover_moved();
+                }
                 "up" if app.review_drag_release() => app.composer_release(),
                 "up" if app.tab_drag.is_some() => app.finish_tab_drag(),
                 "up" if app.resize_drag.is_some() => app.end_divider_drag(),

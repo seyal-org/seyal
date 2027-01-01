@@ -30,6 +30,15 @@ mod commands;
 #[cfg(test)]
 #[path = "app/compat_tests.rs"]
 mod compat_tests;
+#[path = "app/command_place.rs"]
+mod command_place;
+#[path = "app/command_results.rs"]
+mod command_results;
+#[path = "app/command_results_draw.rs"]
+mod command_results_draw;
+#[cfg(test)]
+#[path = "app/command_results_tests.rs"]
+mod command_results_tests;
 #[path = "app/compose.rs"]
 mod compose;
 #[path = "app/compose_motion.rs"]
@@ -600,6 +609,8 @@ struct App {
     lit_list: rules::Watched,
     /// What the paste prompt shows about `pending_paste`.
     paste_summary: Option<paste_card::Summary>,
+    /// Buttons, chosen command and dropdown of finished commands (`command_results`).
+    commands: command_results::State,
     paste_focus: request_layout::Target,
     event_seq: u64,
     selecting: Option<String>,

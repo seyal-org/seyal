@@ -58,6 +58,8 @@ On Linux, undo and redo use **Ctrl+Shift+Z** and **Ctrl+Alt+Shift+Z**. **Ctrl+Sh
 | Task | macOS default |
 | --- | --- |
 | Copy / paste | Cmd+C / Cmd+V |
+| Copy the output of the chosen or last command (**Not in release 1.0.0**) | Cmd+Shift+C (with text selected, it copies the selection as before) |
+| Copy the command and its output (**Not in release 1.0.0**) | Cmd+Option+Shift+C |
 | [Search terminal scrollback](/terminal/terminal-output/#find-text-in-a-pane) | Cmd+F |
 | Search all panes by name | Cmd+/ |
 | [Select text with the keyboard](/terminal/terminal-output/#select-text-with-the-keyboard) | Cmd+Y |

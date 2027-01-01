@@ -42,6 +42,9 @@ pub(crate) enum MenuAction {
     RedoEdit,
     RecentlyClosed,
     Copy,
+    /// The output, or the command and its output, of the chosen or last finished command.
+    CopyOutput,
+    CopyCommandAndOutput,
     Paste,
     CloseTab,
     CloseOtherTabs,
@@ -291,6 +294,12 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                 ),
                 Separator,
                 item("Copy", MenuAction::Copy, pane),
+                item("Copy Command Output", MenuAction::CopyOutput, pane),
+                item(
+                    "Copy Command and Output",
+                    MenuAction::CopyCommandAndOutput,
+                    pane,
+                ),
                 item("Paste", MenuAction::Paste, pane),
                 Separator,
                 cmd("Find\u{2026}", Command::Find, pane),

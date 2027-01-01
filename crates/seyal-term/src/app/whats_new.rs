@@ -132,6 +132,15 @@ fn release_rows(app: &App, mac: bool) -> String {
         "Sidebar row actions {}",
         kit::format_chord(&row_actions, mac)
     ));
+    use super::super::command_results::Part;
+    rows.push(format!(
+        "Copy command output {}",
+        super::super::command_results_draw::chord(Part::Output)
+    ));
+    rows.push(format!(
+        "Copy command and output {}",
+        super::super::command_results_draw::chord(Part::Both)
+    ));
     if let Some(old) = keys::released_reopen_key(mac) {
         let chord = palette_rows::chord_string(old.0, old.1);
         let label = kit::format_chord(&chord, mac);

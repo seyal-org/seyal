@@ -5,6 +5,17 @@ description: "Find text, jump between commands, select with the keyboard, type i
 
 The keys on this page are the macOS defaults. Every command is also in the palette: press **Cmd+Shift+P** and type its name.
 
+## Copy one command and its result
+
+**Not in release 1.0.0.** When your shell is bash or zsh with Seyal's shell integration, Seyal knows where each command started and ended. Point at a finished command, or choose it with the previous and next prompt keys, and a small strip shows how long it took (with "failed" after a non-zero exit), **Copy Output**, an arrow and **Run Again**.
+
+- **Copy Output** copies the output. The arrow also offers **Command** (exactly as you typed it, as the shell reported it, several lines, quotes and tabs included) and **Command and Output**, each with its number of lines.
+- What you copy has no prompt, right prompt, colours or line breaks made by the window width, and it holds every line, also those scrolled away. If the start of a very long output is no longer kept (see `term.scrollback_bytes`), the notice says how many lines were copied and that the beginning is gone.
+- **Run Again** types the command into the prompt line of the same pane. It never presses Return. It passes the same check as a paste, so a protected or remote pane asks first.
+- **Cmd+Shift+C** copies the output of the chosen or last command when no text is selected; with text selected it copies the selection as before. **Cmd+Option+Shift+C** copies the command and its output. On Linux these are **Ctrl+Shift+C** and **Ctrl+Alt+Shift+C**. The **Edit** menu has the same items.
+
+The strip never covers text. If the right side of the command's line is taken, for example by a right prompt, it moves to a free line of that command or above it. If no line has room, nothing is drawn, and the keys and the menu still work. No buttons appear where the shell does not report its commands (an ssh session to a server without integration), in a full-screen program, or on an agent's own screen. Agents and the CLI use the same actions, `session.command_results` and `session.copy_command`, within the access they already have.
+
 ## Find text in a pane
 
 Press **Cmd+F** and type. The view jumps to the first match, and the bar shows your position, such as `3/12`.
