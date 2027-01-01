@@ -300,7 +300,7 @@ impl Runtime {
                 })
                 .collect();
             Ok(json!({"agent": name, "kind": v["kind"], "session": sid, "parent": v["parent"],
-                "state": {"value": v["state"], "source": v["source"], "state_id": v["state_id"], "state_word": v["state_word"], "inferred_from_screen": inferred},
+                "state": {"value": v["state"], "source": v["source"], "state_id": v["state_id"], "state_word": v["state_word"], "state_priority": v["state_priority"], "inferred_from_screen": inferred},
                 "alias": per.alias, "labels": per.labels, "private": per.private,
                 "metadata": meta, "holder": per.holder,
                 "unread": per.unread, "settled": per.settled_by.as_ref().map(|(b, t)| json!({"by": b, "at_ms": t})),
@@ -655,6 +655,7 @@ impl Runtime {
             });
             return None;
         };
+        let dispatch = self.defer_dispatch();
         let mut agents = self.agents.locked();
         let agent = agents.get_mut(name).filter(|a| a.session == sid)?;
         let ok_token = v["token"]
@@ -758,10 +759,11 @@ impl Runtime {
                 || (terminal_claim && matches!(state, State::Done | State::Failed)))
             .then(|| self.note_reported(name, sid, state, correlated))
             .flatten();
-            drop(agents);
             if let Some(event) = completion {
                 self.emit("agent.state", event);
             }
+            drop(agents);
+            drop(dispatch);
             if let Some((dir, turn)) = checkpoint {
                 self.queue_checkpoint(name, state.to_string_lower(), dir, turn);
             }

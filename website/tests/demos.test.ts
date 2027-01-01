@@ -26,7 +26,7 @@ describe('board fixture', () => {
   });
 
   it('uses only the registry state vocabulary, with the words the app shows', () => {
-    expect(Object.values(PROCESS_STATES).map((s) => s.label)).toEqual(['Working', 'Needs input', 'Succeeded']);
+    expect(Object.values(PROCESS_STATES).map((s) => s.label)).toEqual(['Working', 'Needs you', 'Done']);
     for (const r of BOARD_SAMPLE) {
       if (!r.status) continue;
       expect(PROCESS_STATES[r.status.from]).toBeDefined();

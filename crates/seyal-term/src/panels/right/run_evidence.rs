@@ -351,13 +351,17 @@ fn draw_now(
     // Header: the agent on the left, its state on the right, then the facts that are known.
     let head = layout.run_head;
     let pill_room = [head[0], head[1], head[2] - 8.0, NAME_ROW];
-    let pill_w = chrome::status_pill_words(
-        scene,
-        pill_room,
-        summary.pill.status,
-        &summary.pill.words,
-        colors,
-    );
+    let pill_w = if summary.pill.words.is_empty() {
+        0.0
+    } else {
+        chrome::status_pill_words(
+            scene,
+            pill_room,
+            summary.pill.status,
+            &summary.pill.words,
+            colors,
+        )
+    };
     text(
         scene,
         [

@@ -6,7 +6,7 @@ use serde_json::json;
 
 #[path = "task_state/states.rs"]
 mod states;
-pub(crate) use states::{add_state_fields, state_with_reason};
+pub(crate) use states::{add_state_fields, add_task_state_fields};
 
 /// Statuses after which a task never changes again.
 const TERMINAL: &[&str] = &[

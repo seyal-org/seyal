@@ -268,6 +268,8 @@ fn a_tab_row_draws_its_process_tile_and_a_status_badge() {
         active: false,
         expanded: false,
         pane_count: 1,
+        state_mark: None,
+        has_projection: false,
         status,
         persistent_disclosure: false,
         directory: Some("~/api".into()),
@@ -338,6 +340,8 @@ fn the_tab_subtitle_is_the_program_then_the_branch_then_the_last_folder() {
         active: false,
         expanded: false,
         pane_count: 1,
+        state_mark: None,
+        has_projection: false,
         status: None,
         persistent_disclosure: false,
         directory: Some("~/code/a/very/deep/path/seyal".into()),
@@ -400,6 +404,8 @@ pub(super) fn plain_tab(panes: usize, status: Option<Status>) -> navigator::TabR
         active: false,
         expanded: false,
         pane_count: panes,
+        state_mark: None,
+        has_projection: false,
         status,
         persistent_disclosure: false,
         directory: Some("~/api".into()),
@@ -668,7 +674,7 @@ fn a_failed_row_status_reaches_the_pane_tab_and_workspace_marks() {
     );
     let mut panels = PanelsState::new();
     panels.replace_pane_rows(rows);
-    assert_eq!(panels.tab_statuses.get("t1"), Some(&Status::Failed));
+    assert_eq!(panels.tab_status("t1"), Some(Status::Failed));
     // A status word from a newer Core that this window does not know shows no mark.
     let newer = json!({"rows":[{"pane":"p1","agent":{"agent":"a","state":"exploded"},
         "process_status":"exploded","process_status_source":"agent_report"}]});
@@ -969,6 +975,8 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
         active: false,
         expanded: false,
         pane_count: 1,
+        state_mark: None,
+        has_projection: false,
         status: None,
         persistent_disclosure: false,
         directory: Some("~/work".into()),

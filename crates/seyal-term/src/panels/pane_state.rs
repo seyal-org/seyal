@@ -1,20 +1,62 @@
-use super::{PaneRow, Status};
+use super::{PaneRow, StateMark, Status};
 
 impl PaneRow {
     pub(in crate::app) fn agent_status(&self) -> Option<Status> {
-        self.agent.as_ref()?;
-        match self.status_source.as_deref() {
-            // The agent's process ended with code 0: over, not proof the work succeeded.
-            Some("session_exit") if self.attention.class == "exited" => Some(Status::Exited),
-            Some("agent_report" | "runtime_approval" | "session_exit") => self.status,
-            // No stated status: only an ended process or a lapsed report is worth a word, and
-            // neither claims the work went well. A guess at working or asking is not shown.
-            _ => match self.attention.class.as_str() {
-                "exited" => Some(Status::Exited),
-                "stale" => Some(Status::Stale),
-                _ => None,
-            },
+        let agent = self.agent.as_ref()?;
+        // A process exit is a pane outcome. A successful exit does not finish its task.
+        if self.attention.class == "exited" {
+            return Some(Status::Exited);
         }
+        if self.status_source.as_deref() == Some("session_exit") {
+            return self.status;
+        }
+        if let Some(mark) = &agent.projection {
+            return Some(mark.status);
+        }
+        if agent.has_projection {
+            return None;
+        }
+        match self.status_source.as_deref() {
+            Some("agent_report" | "runtime_approval") => self.status,
+            _ if self.attention.class == "stale" => Some(Status::Stale),
+            _ => None,
+        }
+    }
+
+    pub(in crate::app) fn agent_mark(&self) -> Option<&StateMark> {
+        let mark = self.agent.as_ref()?.projection.as_ref()?;
+        if self.attention.class == "exited"
+            || (self.status_source.as_deref() == Some("session_exit")
+                && self.status != Some(mark.status))
+        {
+            return None;
+        }
+        Some(mark)
+    }
+
+    pub(in crate::app) fn agent_rank(&self, status: Status) -> (bool, u8) {
+        self.agent_mark()
+            .map_or((false, status.priority()), StateMark::rank)
+    }
+
+    pub(super) fn agent_label(&self, status: Status) -> String {
+        self.agent_mark()
+            .map_or_else(|| status.label(), |mark| mark.word.clone())
+    }
+
+    pub(super) fn agent_status_detail(&self, status: Status) -> String {
+        let mut word = self.agent_label(status);
+        if status == Status::Waiting
+            && let Some(count) = self
+                .wait
+                .as_ref()
+                .filter(|wait| wait.kind == super::WaitKind::Background)
+                .and_then(|wait| wait.background)
+                .filter(|count| *count > 0)
+        {
+            word.push_str(&format!(" on background ({count})"));
+        }
+        word
     }
 
     /// What is inferred or unverified about this pane, in words (identity, then attention).
@@ -28,7 +70,7 @@ impl PaneRow {
 
     /// The status word, with when the wait began when Core said (for a spoken name).
     fn status_words(&self, status: Status) -> String {
-        let mut text = status.label();
+        let mut text = self.agent_status_detail(status);
         if let Some(clock) = self
             .wait
             .as_ref()
@@ -108,4 +150,3 @@ impl PaneRow {
         (!details.is_empty()).then(|| details.join(" · "))
     }
 }
-

@@ -384,6 +384,7 @@ impl Runtime {
             rule,
             evidence,
             submission_settled,
+            approval_guarded,
             ..
         } = self.sample_agent_state(name, expected)?;
         // Read the composer once for the draft and interrupted submission indicators.
@@ -430,6 +431,7 @@ impl Runtime {
             v["blocked_prompt"] = prompt;
         }
         v["submission_settled"] = json!(submission_settled);
+        v["approval_pending"] = json!(approval_guarded);
         if !exited
             && !submission_settled
             && !matches!(st, State::Failed | State::Blocked)
@@ -559,10 +561,7 @@ impl Runtime {
             "turn_finished": true,
             "submission": {"session": agent.session, "generation": agent.submission_generation},
         });
-        let mut projected = json!({"agent":agent.name,"state":state,"lifecycle_state":state});
-        self.add_agent_state_projection(&mut projected);
-        event["state_id"] = projected["state_id"].clone();
-        event["state_word"] = projected["state_word"].clone();
+        self.project_agent_state_event(&mut event, None);
         Some(event)
     }
 }

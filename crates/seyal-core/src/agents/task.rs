@@ -12,11 +12,11 @@ use serde_json::{Value, json};
 
 #[path = "task/await_registry.rs"]
 mod await_registry;
-pub(crate) use await_registry::OrchState;
+pub(crate) use await_registry::{Awaiter, OrchState};
 
 #[path = "task_state.rs"]
 mod task_state;
-pub(crate) use self::task_state::{bounded, is_terminal, state_with_reason};
+pub(crate) use self::task_state::{add_task_state_fields, bounded, is_terminal};
 #[path = "task/status_mutation.rs"]
 mod status_mutation;
 pub(crate) use super::task_model::{Attention, ExpectedSourceIdentity, Inferred, TaskExt};
@@ -1260,9 +1260,9 @@ impl Runtime {
             return false;
         }
         // delivered: running, blocked, result_ready or cancel_requested
-        let sample = self.x_state_in_session(&child, Some(&child_session));
-        let view = match sample {
-            Ok((v, _)) => v,
+        let sample = self.sample_task_turn(&child, &child_session);
+        let (view, evidence) = match sample {
+            Ok(sample) => sample,
             Err(ref e) if super::transient_state_error(e) => return false,
             Err(_) => {
                 if status == "cancel_requested" {
@@ -1297,7 +1297,7 @@ impl Runtime {
             }
             return false;
         }
-        if self.resolve_task_turn(id, &ext, &view, result.is_some(), &status) {
+        if self.resolve_task_turn(id, &ext, &view, result.is_some(), &status, evidence) {
             return false;
         }
         // A settled `done` turn ends before the normal idle inference path below. Consume only
@@ -1439,7 +1439,7 @@ impl Runtime {
         // very task (it is about to be told), and the delivery waits for idle and no typing.
         let awaited = self.x_team(|i| {
             i.orch.awaiting.iter().any(|(_, who, ts)| {
-                who.as_deref() == Some(parent.as_str()) && ts.iter().any(|t| t == id)
+                who.as_ref().is_some_and(|waiter| waiter.session.as_deref() == Some(parent_session.as_str())) && ts.iter().any(|t| t == id)
             })
         });
         if ext.wake

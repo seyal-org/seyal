@@ -10,7 +10,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{now_ms, task::bounded, task::is_terminal, task::state_with_reason};
+use super::{
+    now_ms,
+    task::{add_task_state_fields, bounded, is_terminal},
+};
 use crate::{agents::task_receipt, runtime::Runtime};
 
 pub(super) struct AwaitChangesBudget {
@@ -117,13 +120,19 @@ impl Runtime {
         } else {
             self.shown_status(id).unwrap_or_else(|| status.clone())
         };
-        let reason = ext
-            .close_note
-            .as_ref()
-            .and_then(|note| note["why"].as_str());
         // A task that is closing keeps the state it had until the close is settled.
-        let basis = if shown == "closing" { &status } else { &shown };
-        let shared_state = state_with_reason(basis, reason);
+        // The legacy await alias for a closed task retains its raw spelling.
+        let basis = if matches!(status.as_str(), "closed" | "parent_closed") {
+            &status
+        } else if !is_terminal(&status)
+            && self.task_failure_is_current(&ext, &child, &child_session)
+        {
+            "failed"
+        } else if shown == "closing" {
+            &status
+        } else {
+            &shown
+        };
         let live = !child_session.is_empty();
         let provisional = result.is_some() && shown != "done";
         let result = result
@@ -165,9 +174,6 @@ impl Runtime {
         });
         let mut row = json!({
             "task": id, "status": shown,
-            "state_id": shared_state.map(|state| state.id),
-            "state_word": shared_state.map(|state| state.word),
-            "state_priority": shared_state.map(|state| state.priority),
             "from": parent, "to": child, "run": child,
             "run_id": ext.run_id,
             "summary": summary, "depth": depth, "delivery": delivery,
@@ -187,6 +193,12 @@ impl Runtime {
             "why": ext.close_note.as_ref().and_then(|n| n["why"].as_str().map(String::from)),
             "age_ms": now_ms().saturating_sub(created),
         });
+        add_task_state_fields(
+            &mut row,
+            basis,
+            ext.orphaned_at_restart,
+            ext.status_before_uncertain.as_deref(),
+        );
         self.borrowed_row(id, &mut row);
         Some(row)
     }

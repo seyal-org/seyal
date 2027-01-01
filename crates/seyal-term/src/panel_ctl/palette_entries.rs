@@ -15,10 +15,18 @@ impl App {
                 continue;
             };
             let name = super::super::panels::plain(name, 48);
-            let state = agent["state"].as_str().unwrap_or("unknown");
+            let projected = agent.get("state_word");
+            let word = projected
+                .unwrap_or(&agent["state"])
+                .as_str()
+                .map(|word| super::super::panels::plain(word, 32));
+            let detail = word.map_or_else(
+                || "Focus this agent.".to_owned(),
+                |word| format!("Focus this agent ({word})."),
+            );
             out.push(palette_rows::local_row(
                 &format!("Go to Agent: {name}"),
-                &format!("Focus this agent ({state})."),
+                &detail,
                 "Agents",
                 json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
             ));

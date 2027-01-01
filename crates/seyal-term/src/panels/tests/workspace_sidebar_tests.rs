@@ -118,3 +118,94 @@ fn workspace_headers_are_short_their_tabs_keep_full_rows_and_the_lens_is_on_the_
     );
     assert_eq!(short.rows[0].0[3], sidebar_layout::GROUP_ROW);
 }
+
+#[test]
+fn projected_agent_states_feed_headers_tabs_rail_and_quiet_workspace_dots() {
+    let mut panel = json!({
+        "rows": [
+            {"workspace":"w1","tab":"t1","pane":"p1","agent":{"agent":"one","state":"idle",
+                "state_id":"waiting","state_word":"Waiting","state_priority":2},
+                "process_status":"idle","process_status_source":"agent_report"},
+            {"workspace":"w1","tab":"t1","pane":"p2","agent":{"agent":"two","state":"done",
+                "state_id":"done","state_word":"Done","state_priority":1},
+                "process_status":"completed","process_status_source":"agent_report"}
+        ],
+        "activity":{"agents":[
+            {"agent":"one","workspace":"w1","tab":"t1","pane":"p1","state":"idle",
+                "state_id":"waiting","state_word":"Waiting","state_priority":2},
+            {"agent":"two","workspace":"w1","tab":"t1","pane":"p2","state":"done","unseen":true,
+                "state_id":"done","state_word":"Done","state_priority":1}
+        ]}
+    });
+    let layout = json!({"model": {
+        "panes":[{"id":"p1"},{"id":"p2"}],
+        "workspaces":[{"id":"w1","name":"Work","tabs":[
+            {"id":"t1","root":{"type":"split","dir":"horizontal","a":{"pane":"p1"},"b":{"pane":"p2"}}}
+        ]}]
+    }});
+    let mut state = PanelsState::new();
+    state.activity = parse_activity(&panel);
+    state.replace_pane_rows(pane_rows(&panel));
+    state.navigator = navigator_rows(
+        &layout,
+        &state.rows,
+        TreeDepth::Workspaces,
+        &mut Default::default(),
+    );
+    assert_eq!(
+        state.pane_metadata("p1").unwrap().header_status(),
+        Some((Status::Waiting, "Waiting".into()))
+    );
+    assert_eq!(state.pane_agent_status("p1"), Some(Status::Waiting));
+    assert_eq!(state.tab_status("t1"), Some(Status::Waiting));
+    let [NavigatorRow::Workspace(workspace), NavigatorRow::Tab(tab)] = &state.navigator[..] else {
+        panic!("expanded workspace and its tab: {:?}", state.navigator);
+    };
+    assert_eq!(
+        state.tab_word(tab),
+        Some((Status::Waiting, "Waiting".into()))
+    );
+    assert_eq!(workspace.status, Some(Status::Waiting));
+    assert!(
+        !workspace.status.unwrap().is_prominent(),
+        "Waiting stays off the workspace dot"
+    );
+    panel["rows"][0]["agent"]["wait"] = json!({"kind":"background","background":{"count":3}});
+    state.replace_pane_rows(pane_rows(&panel));
+    assert_eq!(
+        state.pane_metadata("p1").unwrap().header_status(),
+        Some((Status::Waiting, "Waiting".into()))
+    );
+    assert_eq!(
+        state.agent_state_words(&state.activity.agents[0]),
+        ("Waiting on background (3)".into(), Status::Waiting)
+    );
+
+    // Change only the wire priorities to verify that both aggregators use the ranking Core
+    // supplies even when the terminal's compatibility order would choose a different state.
+    panel["rows"][1]["agent"]["state_priority"] = json!(3);
+    state.replace_pane_rows(pane_rows(&panel));
+    state.navigator = navigator_rows(
+        &layout,
+        &state.rows,
+        TreeDepth::Workspaces,
+        &mut Default::default(),
+    );
+    let [NavigatorRow::Workspace(workspace), NavigatorRow::Tab(tab)] = &state.navigator[..] else {
+        panic!("expanded workspace and its tab");
+    };
+    assert_eq!(state.tab_status("t1"), Some(Status::Completed));
+    assert_eq!(
+        state.tab_word(tab),
+        Some((Status::Completed, "Done".into()))
+    );
+    assert_eq!(workspace.status, Some(Status::Completed));
+    for field in ["state_id", "state_word", "state_priority"] {
+        panel["rows"][0]["agent"][field] = Value::Null;
+        panel["activity"]["agents"][0][field] = Value::Null;
+    }
+    state.activity = parse_activity(&panel);
+    state.replace_pane_rows(pane_rows(&panel));
+    assert_eq!(state.pane_metadata("p1").unwrap().header_status(), None);
+    assert_eq!(state.pane_agent_status("p1"), None);
+}

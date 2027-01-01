@@ -31,7 +31,7 @@ fn run_tasks_expand_cached_receipts_without_work_board_lookup() {
     let label = run.tasks[0].display_label(&run.run_id, true);
     for expected in [
         "delegate",
-        "running",
+        "Working",
         "sent",
         "hook",
         "verified unknown",

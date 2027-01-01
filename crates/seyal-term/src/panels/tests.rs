@@ -646,8 +646,8 @@ fn mover() -> AgentNode {
         depth: 0,
         message: None,
         dot: Dot::Working,
-        state_id: None,
-        state_word: None,
+        has_projection: false,
+        projection: None,
         parent: None,
         place: None,
         subagents: vec![],
@@ -858,7 +858,7 @@ fn agent_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
         names,
         [
             "alpha \u{b7} Live",
-            "beta \u{b7} Finished",
+            "beta \u{b7} Done",
             "gamma \u{b7} Ended at restart",
             "delta \u{b7} Live"
         ]

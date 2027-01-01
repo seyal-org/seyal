@@ -1,7 +1,7 @@
 //! The agents section of the sidebar: agent rows, lineage, icons and state words.
 use super::sidebar_tests::{drawn_sidebar, plain_tab, words_of};
 use super::*;
-use crate::app::panels::agents::chip_word;
+use crate::app::panels::agents::dot_word;
 
 /// Four agents of several kinds in two tabs: one top-level, one started from a pane (it has a
 /// `parent`), one observed with a generated name, one exited. Pane titles differ from the tabs'.
@@ -577,7 +577,12 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
             id: "t1".into(),
             ..plain_tab(1, None)
         };
-        let row = state.activity.agents.first().map(chip_word).unwrap();
+        let row = state
+            .activity
+            .agents
+            .first()
+            .map(|agent| dot_word(agent.dot))
+            .unwrap();
         let (_, tab_word) = state.tab_word(&tab).expect("an agent's tab has a word");
         assert_eq!(row.0, word, "the agent row for {agent_state}");
         assert_eq!(tab_word, row.0, "the tab for {agent_state}");
@@ -762,6 +767,8 @@ fn two_agents_in_one_focused_pane_mark_only_the_one_the_pane_names() {
         "an unnamed pane marks the pane's agents"
     );
     rows[0].agent = Some(AgentChip {
+        has_projection: false,
+        projection: None,
         name: "helper".into(),
         kind: None,
         state: "working".into(),

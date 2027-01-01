@@ -4,7 +4,7 @@
 //! A handover's mail can arrive while the worker is still busy. The mailbox exposes the
 //! claim immediately, and the driver settles its turn before callers can rely on it.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use serde_json::{Value, json};
 
@@ -12,10 +12,31 @@ use super::{
     now_ms,
     task::{Attention, Inferred, TaskExt, bounded, is_terminal},
 };
-use crate::runtime::Runtime;
 use crate::sync::LockExt;
+use crate::{agents_api::StateEvidence, proto::ErrorBody, runtime::Runtime};
+
+#[path = "task_watch/failure.rs"]
+mod failure;
+pub(super) use failure::FailedTurn;
+#[cfg(test)]
+#[path = "task_watch/failure_tests.rs"]
+mod failure_tests;
 
 impl Runtime {
+    pub(super) fn sample_task_turn(
+        self: &Arc<Self>,
+        child: &str,
+        session: &str,
+    ) -> Result<(Value, Option<StateEvidence>), ErrorBody> {
+        if self.is_acp(child) {
+            self.x_state_in_session(child, Some(session))
+                .map(|(view, _)| (view, None))
+        } else {
+            self.x_state_with_evidence(child, Some(session))
+                .map(|(view, _, evidence)| (view, Some(evidence)))
+        }
+    }
+
     /// An explicit result proves the worker participated. Only the current driver's
     /// correlated settlement can turn it into a completed task or release verification.
     pub(super) fn resolve_task_turn(
@@ -25,6 +46,7 @@ impl Runtime {
         view: &Value,
         has_result: bool,
         status: &str,
+        evidence: Option<StateEvidence>,
     ) -> bool {
         let Some(generation) = ext.submission else {
             return false;
@@ -40,28 +62,18 @@ impl Runtime {
             return true;
         }
         if view["driver"] != "acp" {
-            if view["submission_settled"] == true && view["lifecycle_state"] == "failed" {
-                if has_result {
-                    self.complete(id, "done", "result");
-                } else {
-                    self.set_status(id, "failed", Some("the worker reported a failed turn"));
-                }
+            if let Some(evidence) = evidence
+                && self.resolve_pty_failure_at(id, ext, view, evidence, Instant::now())
+            {
                 return true;
             }
             if !has_result {
                 return false;
             }
             if view["submission_settled"] == true
-                && matches!(
-                    view["lifecycle_state"].as_str(),
-                    Some("done" | "idle" | "failed")
-                )
+                && matches!(view["lifecycle_state"].as_str(), Some("done" | "idle"))
             {
-                if view["lifecycle_state"] == "failed" {
-                    self.set_status(id, "failed", Some("the worker reported a failed turn"));
-                } else {
-                    self.complete(id, "done", "result");
-                }
+                self.complete(id, "done", "result");
                 return true;
             }
             return false;
@@ -139,8 +151,8 @@ impl Runtime {
         if !matches!(status.as_str(), "running" | "blocked" | "result_ready") {
             return false;
         }
-        let view = match self.x_state_in_session(&child, Some(&session)) {
-            Ok((view, _)) => view,
+        let (view, evidence) = match self.sample_task_turn(&child, &session) {
+            Ok(sample) => sample,
             Err(e) if super::transient_state_error(&e) => return false,
             Err(_) => {
                 self.set_status(id, "orphaned", Some("the recipient is gone"));
@@ -160,7 +172,7 @@ impl Runtime {
                 "submission_settled": true,
                 "lifecycle_state": "idle"
             });
-            if self.resolve_task_turn(id, &ext, &receipt, true, &status) {
+            if self.resolve_task_turn(id, &ext, &receipt, true, &status, None) {
                 return self.x_team(|i| {
                     let Some(task) = i.tasks.get_mut(id) else {
                         return true;
@@ -179,7 +191,7 @@ impl Runtime {
             // the later live view to resolve it while that verification is pending.
             return false;
         }
-        if self.resolve_task_turn(id, &ext, &view, reported, &status) {
+        if self.resolve_task_turn(id, &ext, &view, reported, &status, evidence) {
             if self.x_team(|i| {
                 let Some(t) = i.tasks.get_mut(id) else {
                     return true;
@@ -680,158 +692,6 @@ mod claim_tests {
     }
 
     #[test]
-    fn settled_failed_worker_without_a_result_fails_and_holds_its_dependant() {
-        let rt = Runtime::new();
-        let started = rt.call("agent.start", json!({
-            "name":"worker", "kind":"generic", "argv":["/bin/sh","-c","stty -echo; read trigger; while :; do sleep 1; done"],
-        })).unwrap();
-        let session = started["session"].as_str().unwrap().to_owned();
-        let submitted = rt
-            .call("agent.prompt", json!({"agent":"worker", "text":"work"}))
-            .unwrap();
-        let submission: crate::agent::Submission =
-            serde_json::from_value(submitted["submission"].clone()).unwrap();
-        let run_id = rt.agents.locked().get("worker").unwrap().run.id.clone();
-        rt.x_team(|team| {
-            team.tasks.insert(
-                "t1".into(),
-                super::super::team::Task {
-                    parent: "boss".into(),
-                    child: "worker".into(),
-                    parent_session: "p1".into(),
-                    child_session: session.clone(),
-                    depth: 1,
-                    status: "running".into(),
-                    result: None,
-                    created_ms: now_ms(),
-                    summary: "test".into(),
-                    delivery: "delivered".into(),
-                    kind: "task",
-                    ext: Some(Box::new(TaskExt {
-                        run_id: Some(run_id),
-                        submission: Some(submission.generation),
-                        ..Default::default()
-                    })),
-                },
-            );
-        });
-        rt.call(
-            "agent.report",
-            json!({
-                "agent":"worker", "state":"failed", "seq":1, "submission":submission,
-            }),
-        )
-        .unwrap();
-        assert_eq!(
-            rt.agents
-                .locked()
-                .get("worker")
-                .unwrap()
-                .submission_report
-                .as_ref()
-                .unwrap()
-                .state,
-            crate::agent::State::Failed
-        );
-        rt.tick_task("t1", &[]);
-        rt.x_team(|team| {
-            team.tasks.insert(
-                "t2".into(),
-                super::super::team::Task {
-                    parent: "boss".into(),
-                    child: "next-worker".into(),
-                    parent_session: "p1".into(),
-                    child_session: "s-next".into(),
-                    depth: 1,
-                    status: "waiting".into(),
-                    result: None,
-                    created_ms: now_ms(),
-                    summary: "follow-up".into(),
-                    delivery: "waiting".into(),
-                    kind: "task",
-                    ext: Some(Box::new(TaskExt {
-                        after: vec!["t1".into()],
-                        ..Default::default()
-                    })),
-                },
-            );
-        });
-        rt.tick_task("t2", &[]);
-        assert_eq!(rt.x_team(|team| team.tasks["t1"].status.clone()), "failed");
-        assert_eq!(
-            rt.x_team(|team| team.tasks["t2"].status.clone()),
-            "dependency_failed"
-        );
-        let result = rt
-            .call(
-                "agent.await",
-                json!({"tasks":["t1", "t2"], "mode":"all", "timeout_ms":1000}),
-            )
-            .unwrap();
-        assert_eq!(result["done"].as_array().unwrap().len(), 2);
-        assert_eq!(result["done"][0]["state_word"], "Failed");
-        assert_eq!(result["done"][1]["state_word"], "On hold");
-    }
-
-    #[test]
-    fn exited_worker_without_a_result_ends_as_failed_and_await_returns() {
-        let rt = Runtime::new();
-        rt.start_agent_pty(
-            json!({"name":"exited-worker","kind":"generic","argv":["/bin/sh","-c","exit 7"]}),
-            None,
-            None,
-        )
-        .unwrap();
-        let (session, run_id) = rt
-            .agents
-            .locked()
-            .get("exited-worker")
-            .map(|agent| (agent.session.clone(), agent.run.id.clone()))
-            .unwrap();
-        let live = rt.get(&session).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !live.has_exited() {
-            assert!(std::time::Instant::now() < deadline, "worker did not exit");
-            live.wait_change(live.generation(), std::time::Duration::from_millis(20));
-        }
-        rt.x_team(|team| {
-            team.tasks.insert(
-                "t-exit".into(),
-                super::super::team::Task {
-                    parent: "boss".into(),
-                    child: "exited-worker".into(),
-                    parent_session: "p1".into(),
-                    child_session: session.clone(),
-                    depth: 1,
-                    status: "running".into(),
-                    result: None,
-                    created_ms: now_ms(),
-                    summary: "worker exits".into(),
-                    delivery: "delivered".into(),
-                    kind: "task",
-                    ext: Some(Box::new(TaskExt {
-                        run_id: Some(run_id.clone()),
-                        ..Default::default()
-                    })),
-                },
-            );
-        });
-        rt.tick_task("t-exit", &[]);
-        assert_eq!(
-            rt.x_team(|team| team.tasks["t-exit"].status.clone()),
-            "orphaned",
-            "the raw status stays as scripts know it"
-        );
-        let result = rt
-            .call(
-                "agent.await",
-                json!({"tasks":["t-exit"], "timeout_ms":1000}),
-            )
-            .unwrap();
-        assert_eq!(result["done"][0]["state_word"], "Failed");
-    }
-
-    #[test]
     fn unavailable_claim_stays_live_until_verification_settles() {
         let rt = Runtime::new();
         let (ext, view) = seed(&rt, false);
@@ -921,42 +781,6 @@ mod claim_tests {
             &rt.x_team(|team| team.tasks["t1"].child_session.clone()),
             ext.submission.unwrap()
         ));
-    }
-
-    #[test]
-    fn delivered_result_wins_over_later_failed_turn() {
-        {
-            let rt = Runtime::new();
-            let (ext, _) = seed(&rt, false);
-            let session = rt.x_team(|team| team.tasks["t1"].child_session.clone());
-            {
-                let mut agents = rt.agents.locked();
-                let child = agents.get_mut("worker").unwrap();
-                rt.run_prompt(child, None);
-                let _ = child;
-            }
-            let submission = rt
-                .agents
-                .locked()
-                .get("worker")
-                .unwrap()
-                .submission_generation;
-            let view = json!({"run_id":ext.run_id,"submission":{"generation":submission},"driver":"pty",
-                "submission_settled":true,"lifecycle_state":"failed","state":"failed"});
-            rt.x_team(|team| {
-                team.tasks.get_mut("t1").unwrap().result = Some(("delivered".into(), now_ms()))
-            });
-            rt.resolve_task_turn("t1", &ext, &view, true, "running");
-            assert_eq!(rt.x_team(|team| team.tasks["t1"].status.clone()), "done");
-            assert_eq!(
-                rt.x_team(|team| team.tasks["t1"].result.as_ref().unwrap().0.clone()),
-                "delivered"
-            );
-            assert_eq!(
-                session,
-                rt.x_team(|team| team.tasks["t1"].child_session.clone())
-            );
-        }
     }
 
     #[test]

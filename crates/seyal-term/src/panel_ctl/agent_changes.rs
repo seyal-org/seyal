@@ -788,13 +788,9 @@ impl App {
             },
             ..Changes::default()
         };
-        let current_task = if result["agent"]["run_id"] == run["run_id"]
-            && result["agent"]["session"] == run["session"]
-        {
-            result["agent"]["current_task"].clone()
-        } else {
-            Value::Null
-        };
+        let agent = live_run::matching_agent(run, &result["agent"]);
+        let current_task = agent.map_or(Value::Null, |agent| agent["current_task"].clone());
+        let (has_state_projection, state_mark) = live_run::state_projection(agent);
         let tasks = run["tasks"].as_object();
         let task_count = run["task_count"]
             .as_u64()
@@ -923,6 +919,8 @@ impl App {
             exclusive_writer_verified: false,
             stale: run["disposition"] == "live",
             run_state: run["state"].as_str().unwrap_or("").to_owned(),
+            has_state_projection,
+            state_mark,
             source: run["source"].as_str().unwrap_or("").to_owned(),
             disposition: run["disposition"].as_str().unwrap_or("").to_owned(),
             pinned: run["pinned"] == true,

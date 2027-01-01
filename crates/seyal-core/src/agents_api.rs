@@ -332,8 +332,9 @@ impl Runtime {
     /// Current status and actionable lifecycle projection for the same snapshot.
     /// `exited`: whether the process had exited in the snapshot the state was judged from, so a
     /// caller never pairs this state with a later look at the process. `report_ended`:
-    /// the agent's report no longer holds because of what the pane shows (see `report_in_force`). `agent.state` is emitted when
-    /// the pair (state, wait kind) changes, so a client sees approval turn into a question.
+    /// the agent's report no longer holds because of what the pane shows (see `report_in_force`).
+    /// `agent.state` is emitted when the display state, wait kind or shared word changes,
+    /// and on settled turn completion.
     pub(crate) fn agent_state(
         &self,
         name: &str,
@@ -580,6 +581,7 @@ impl Runtime {
                 screen_wait.filter(|_| live_observed == st),
             )
         };
+        let _dispatch = self.defer_dispatch();
         let mut a = self.agents.locked();
         let ag = a
             .get_mut(name)
@@ -857,22 +859,23 @@ impl Runtime {
             turn_finished,
         );
         let since = now.saturating_duration_since(ag.wait_since);
-        let run_id = ag.run.id.clone();
-        drop(a);
+        let run_id = &ag.run.id;
         let wait = wait.map(|w| w.to_json(since.as_millis() as u64));
-        if changed || turn_finished {
-            let mut event = json!({"agent": name, "session": sid, "run_id":run_id, "state": st, "wait": wait, "turn_finished": turn_finished});
-            if let Some(submission) = submission {
-                event["session"] = json!(sid);
-                event["state"] = json!(action_state);
-                event["submission"] = json!(submission);
-            }
-            let mut projected = json!({"agent":name,"state":st,"lifecycle_state":action_state});
-            self.add_agent_state_projection(&mut projected);
-            event["state_id"] = projected["state_id"].clone();
-            event["state_word"] = projected["state_word"].clone();
+        let mut event = json!({"agent": name, "session": sid, "run_id":run_id, "state": st, "wait": wait, "turn_finished": turn_finished});
+        let view = json!({
+            "agent":name, "session":sid, "run_id":run_id,
+            "state":st, "lifecycle_state":action_state, "wait":wait,
+            "approval_pending":approval_guarded, "submission":{"generation":generation}
+        });
+        let word_changed = self.project_agent_state_event(&mut event, Some(&view));
+        if let Some(submission) = submission {
+            event["state"] = json!(action_state);
+            event["submission"] = json!(submission);
+        }
+        if changed || turn_finished || word_changed {
             self.emit("agent.state", event);
         }
+        drop(a);
         Ok(AgentStateView {
             composer_deadline,
             state: st,
@@ -935,6 +938,7 @@ impl Runtime {
             .as_ref()
             .and_then(|(_, _, _, identity)| identity.as_ref())
             .map(|_| self.x_inner(|i| i.manifest.active.manifest.hook_profile_kinds()));
+        let dispatch = self.defer_dispatch();
         let mut ag = self.agents.locked();
         let x = if let Some((pane, session, created, _)) = &occupant {
             // A pane report may have resolved its provisional label just before an explicit
@@ -1195,19 +1199,18 @@ impl Runtime {
             || (x.submission_generation == 0 && matches!(a.state, State::Done | State::Failed)))
         .then(|| self.note_reported(&report_agent, &sid, a.state, correlated))
         .flatten();
-        drop(ag);
         if let Some(event) = completion {
             self.emit("agent.state", event);
         }
+        drop(ag);
+        drop(dispatch);
         self.publish_team_wait();
         self.agent_wait
             .publish_target(&crate::agent_wait::WaitTarget {
                 session: sid.clone(),
                 run_id,
             });
-        if correlated {
-            let _ = self.agent_state(&report_agent, Some(&sid));
-        }
+        let _ = self.agent_state(&report_agent, Some(&sid));
         if let Some((dir, turn)) = checkpoint {
             self.queue_checkpoint(&report_agent, a.state.to_string_lower(), dir, turn);
         }

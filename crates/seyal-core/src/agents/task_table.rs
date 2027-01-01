@@ -69,7 +69,7 @@ pub(crate) fn cycle_in(
         }
         let mut next: Vec<String> = vec![];
         for (_, who, awaited) in &i.orch.awaiting {
-            if who.as_deref() == Some(agent.as_str()) {
+            if who.as_ref().is_some_and(|waiter| waiter.name == agent) {
                 next.extend(awaited.iter().filter_map(|t| child_of(t)));
             }
         }

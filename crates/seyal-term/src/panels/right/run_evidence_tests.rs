@@ -370,7 +370,7 @@ fn needs_you_card_is_clickable_and_sits_above_the_rows() {
     let text = texts(&scene);
     for expected in [
         "deploy",
-        "Waiting for you",
+        "Needs you",
         "Needs you",
         "Press K to review",
         "Allow deploy to eu-west-2?",

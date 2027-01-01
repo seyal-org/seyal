@@ -4,7 +4,7 @@
 //! `panel_ctl.rs`.
 
 use super::agent_ui::{Dot, Wait, WaitKind, state_text};
-use super::appearance::Status;
+use super::appearance::{StateMark, Status};
 use super::{
     chrome::{ChromeColors, label, shape},
     gpu::{UiColor, UiScene, UiText},
@@ -14,10 +14,10 @@ use serde_json::{Value, json};
 
 #[path = "panels/draw.rs"]
 pub(super) mod draw;
-#[path = "panels/pane_state.rs"]
-mod pane_state;
 #[path = "panels/navigator.rs"]
 mod navigator;
+#[path = "panels/pane_state.rs"]
+mod pane_state;
 #[path = "panels/right.rs"]
 mod right;
 pub(super) use right::agent_changes::{
@@ -259,6 +259,8 @@ pub(super) fn right_visible(pref: RightPref, has_agent: bool, has_changes: bool)
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct AgentChip {
+    pub has_projection: bool,
+    pub projection: Option<StateMark>,
     pub name: String,
     /// The kind Core reports for the agent (`claude`, `codex`, a custom one), which picks its tile.
     pub kind: Option<String>,
@@ -441,6 +443,8 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
             let wait = Wait::parse(&row["agent"]["wait"])
                 .or_else(|| Wait::parse(&row["agent"]["current_task"]["needs_attention"]));
             let agent = row["agent"].is_object().then(|| AgentChip {
+                has_projection: row["agent"].get("state_id").is_some(),
+                projection: StateMark::parse(&row["agent"]),
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
                 kind: opt(&row["agent"]["kind"], 48),
                 state: opt(&row["agent"]["state"], 24).unwrap_or_else(|| "unknown".into()),
@@ -451,7 +455,8 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 root_run_id: opt(&row["agent"]["root_run_id"], 96),
                 driver: opt(&row["agent"]["driver"], 64),
                 task_id: opt(&row["agent"]["current_task"]["id"], 96),
-                task_status: opt(&row["agent"]["current_task"]["status"], 32),
+                task_status: opt(&row["agent"]["current_task"]["state_word"], 32)
+                    .or_else(|| opt(&row["agent"]["current_task"]["status"], 32)),
                 task_parent: opt(&row["agent"]["current_task"]["parent"], 96),
                 task_thread: opt(&row["agent"]["current_task"]["thread"], 96),
             });
@@ -961,7 +966,7 @@ pub(super) struct PanelsState {
     pub mode: RightMode,
     pub rows: Vec<PaneRow>,
     pane_indices: std::collections::HashMap<String, usize>,
-    tab_statuses: std::collections::HashMap<String, Status>,
+    tab_statuses: std::collections::HashMap<String, (Status, (bool, u8))>,
     /// The tile token of each tab's focused pane, for the tab tiles.
     tab_processes: std::collections::HashMap<String, String>,
     /// The program each tab's focused pane runs, for subtitles and search.
@@ -1126,9 +1131,13 @@ impl PanelsState {
                 self.tab_programs.insert(row.tab.clone(), process.clone());
             }
             if let Some(status) = row.agent_status() {
-                let current = self.tab_statuses.entry(row.tab.clone()).or_insert(status);
-                if current.priority() <= status.priority() {
-                    *current = status;
+                let rank = row.agent_rank(status);
+                let current = self
+                    .tab_statuses
+                    .entry(row.tab.clone())
+                    .or_insert((status, rank));
+                if current.1 <= rank {
+                    *current = (status, rank);
                 }
             }
         }
@@ -1157,7 +1166,7 @@ impl PanelsState {
     }
 
     pub(super) fn tab_status(&self, tab: &str) -> Option<Status> {
-        self.tab_statuses.get(tab).copied()
+        self.tab_statuses.get(tab).map(|(status, _)| *status)
     }
 
     pub(super) fn tab_tile(&self, tab: &str) -> Option<&str> {

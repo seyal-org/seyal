@@ -313,7 +313,7 @@ fn blocked_run_with_an_approval_leads_with_the_needs_you_card() {
         ..base()
     };
     let summary = now_summary(&run, NOW);
-    assert_eq!(summary.pill.words, "Waiting for you");
+    assert_eq!(summary.pill.words, "Needs you");
     assert_eq!(summary.pill.status, Status::AwaitingInput);
     let needs = summary.needs.unwrap();
     assert_eq!(needs.title, "Allow deploy to eu-west-2? and 1 more");
@@ -332,7 +332,7 @@ fn blocked_without_anything_to_review_has_no_review_hint() {
         ..base()
     };
     let needs = now_summary(&run, NOW).needs.unwrap();
-    assert_eq!(needs.title, "The agent is waiting for you");
+    assert_eq!(needs.title, "The agent needs you");
     assert_eq!(needs.hint, None);
 }
 
@@ -354,8 +354,8 @@ fn failed_finished_and_ended_runs_say_so_in_words() {
         ..base()
     };
     let pill = now_summary(&finished, NOW).pill;
-    assert_eq!(pill.words, "Finished \u{b7} 4m ago");
-    assert_eq!(pill.status, Status::Succeeded);
+    assert_eq!(pill.words, "Done \u{b7} 4m ago");
+    assert_eq!(pill.status, Status::Completed);
     let closed_failed = RunEvidence {
         disposition: "closed".into(),
         run_state: "failed".into(),
@@ -544,4 +544,21 @@ fn git_candidates_and_non_reviewable_attention_make_no_claim_about_an_outcome() 
     assert_eq!(changed.value, "No file changes recorded");
     assert!(summary.nothing_note.is_none());
     assert!(summary.needs.unwrap().hint.is_none());
+}
+
+#[test]
+fn live_run_summary_uses_the_projected_word_and_hides_an_unmarked_state() {
+    let mut run = RunEvidence {
+        run_state: "idle".into(),
+        has_state_projection: true,
+        state_mark: crate::app::appearance::StateMark::parse(&serde_json::json!({
+            "state_id":"waiting","state_word":"Waiting","state_priority":2
+        })),
+        ..base()
+    };
+    let summary = now_summary(&run, NOW);
+    assert_eq!(summary.pill.words, "Waiting");
+    assert_eq!(summary.pill.status, Status::Waiting);
+    run.state_mark = None;
+    assert!(now_summary(&run, NOW).pill.words.is_empty());
 }

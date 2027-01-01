@@ -1,6 +1,7 @@
 //! What `activity.state` parses to: agents with their lineage, and jobs and processes.
-use super::{Dot, Wait, opt, plain};
+use super::{Dot, StateMark, Wait, opt, plain};
 use serde_json::Value;
+use std::cmp::Reverse;
 
 /// Where something lives, so a click can take the person there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -33,8 +34,8 @@ pub(in crate::app) struct AgentNode {
     pub depth: usize,
     pub message: Option<String>,
     pub dot: Dot,
-    pub state_id: Option<String>,
-    pub state_word: Option<String>,
+    pub has_projection: bool,
+    pub projection: Option<StateMark>,
     pub parent: Option<String>,
     pub place: Option<Place>,
     pub subagents: Vec<String>,
@@ -99,13 +100,13 @@ impl RunState {
 }
 
 /// How a run's disposition reads to a person (`closed` and `orphaned` are Core's words). A closed
-/// run can have unfinished work, so only a recorded outcome says Finished or Failed; the words
+/// run can have unfinished work, so only a recorded outcome says Done or Failed; the words
 /// match the Summary's state pill.
 pub(in crate::app) fn disposition_label(disposition: &str, state: RunState) -> String {
     match disposition {
         "live" => "Live".into(),
         "closed" => match state {
-            RunState::Completed => "Finished".into(),
+            RunState::Completed => "Done".into(),
             RunState::Failed => "Failed".into(),
             _ => "Ended".into(),
         },
@@ -324,8 +325,6 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
             } else {
                 x["state"].as_str().unwrap_or("")
             };
-            let shared_id = opt(&x["state_id"], 32);
-            let shared_word = opt(&x["state_word"], 32);
             Some(AgentNode {
                 named: title == plain(&name, 48),
                 kind: opt(&x["kind"], 48),
@@ -334,8 +333,8 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
                 dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),
-                state_id: shared_id,
-                state_word: shared_word,
+                has_projection: x.get("state_id").is_some(),
+                projection: StateMark::parse(x),
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),
@@ -369,7 +368,18 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
         .collect();
     Activity {
         subagent_total: agents.iter().map(|g| g.subagents.len()).sum(),
-        blocked: agents.iter().filter(|g| g.dot.needs_you()).count(),
+        blocked: agents
+            .iter()
+            .filter(|g| {
+                if g.has_projection {
+                    g.projection
+                        .as_ref()
+                        .is_some_and(|mark| mark.status.needs_you())
+                } else {
+                    g.dot.needs_you()
+                }
+            })
+            .count(),
         agents,
         background,
         runs: Vec::new(),
@@ -387,14 +397,23 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
 /// The deepest indent a lineage draws; deeper agents stay listed at this depth.
 pub(in crate::app) const MAX_DEPTH: usize = 3;
 
-/// How urgent an agent is, as Core ranks it: needs you, then failed or unseen, then working.
-pub(in crate::app) fn urgency(agent: &AgentNode) -> u8 {
-    match agent.dot {
-        Dot::Approval | Dot::Blocked => 0,
-        Dot::Failed | Dot::Unseen => 1,
-        Dot::Working => 2,
-        _ => 3,
-    }
+/// Smaller keys come first in the tree. Use the legacy signal for older Core replies.
+pub(in crate::app) fn urgency(agent: &AgentNode) -> Reverse<(bool, u8)> {
+    Reverse(if let Some(mark) = &agent.projection {
+        mark.rank()
+    } else if agent.has_projection {
+        (false, 0)
+    } else {
+        (
+            false,
+            match agent.dot {
+                Dot::Approval | Dot::Blocked => 3,
+                Dot::Failed | Dot::Unseen => 2,
+                Dot::Working => 1,
+                _ => 0,
+            },
+        )
+    })
 }
 
 /// The sidebar's order of `agents`, and each agent's `depth`: lineage children right under their
@@ -434,18 +453,18 @@ pub(in crate::app) fn tree_order(agents: &mut [AgentNode]) -> Vec<usize> {
         agents: &[AgentNode],
         kids: &[Vec<usize>],
         seen: &mut Vec<bool>,
-    ) -> u8 {
+    ) -> Reverse<(bool, u8)> {
         if std::mem::replace(&mut seen[i], true) {
-            return u8::MAX;
+            return Reverse((false, 0));
         }
         kids[i]
             .iter()
             .map(|k| family_urgency(*k, agents, kids, seen))
             .chain([urgency(&agents[i])])
             .min()
-            .unwrap_or(3)
+            .unwrap_or(Reverse((false, 0)))
     }
-    let mut ranked: Vec<(u8, usize)> = roots
+    let mut ranked: Vec<_> = roots
         .iter()
         .map(|r| {
             let mut seen = vec![false; agents.len()];

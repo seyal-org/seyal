@@ -1,4 +1,21 @@
 use super::{App, RunApproval, RunView, Value};
+use crate::app::appearance::StateMark;
+
+pub(super) fn matching_agent<'a>(run: &Value, agent: &'a Value) -> Option<&'a Value> {
+    (run["disposition"] == "live"
+        && run["run_id"].as_str().is_some()
+        && run["session"].as_str().is_some()
+        && agent["run_id"] == run["run_id"]
+        && agent["session"] == run["session"])
+        .then_some(agent)
+}
+
+pub(super) fn state_projection(agent: Option<&Value>) -> (bool, Option<StateMark>) {
+    (
+        agent.is_some_and(|agent| agent.get("state_id").is_some()),
+        agent.and_then(StateMark::parse),
+    )
+}
 
 impl App {
     pub(super) fn refresh_live_run_finished(&mut self, result: Value) {
@@ -24,6 +41,8 @@ impl App {
         let selected_target = run.selected_target.clone();
         let expanded_task_id = run.expanded_task_id.clone();
         run.run_state = row["state"].as_str().unwrap_or("").to_owned();
+        (run.has_state_projection, run.state_mark) =
+            state_projection(matching_agent(row, &result["agent"]));
         run.source = row["source"].as_str().unwrap_or("").to_owned();
         run.disposition = row["disposition"].as_str().unwrap_or("").to_owned();
         run.stale = row["disposition"] == "live";

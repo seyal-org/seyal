@@ -126,9 +126,13 @@ impl Runtime {
                 book.unreadable = 1;
             }
         }
+        let migrated = self.reconcile_run_task_restarts(&mut book);
         *self.runs.locked() = book;
         if !defer_adoption {
             self.reconcile_restored_runs();
+            for run in migrated {
+                self.flush_run(&run);
+            }
         }
     }
 

@@ -87,8 +87,7 @@ impl Status {
         matches!(self, Self::AwaitingInput | Self::Approval)
     }
 
-    /// Which state a tab or workspace shows when it holds several: Core's order for the shared
-    /// states, with a plain program, an ended one and an idle one below any agent's.
+    /// Fallback order for services that omit the projected priority.
     pub(super) fn priority(self) -> u8 {
         match self {
             Self::Approval | Self::AwaitingInput => 9,
@@ -106,7 +105,42 @@ impl Status {
 
     /// Worth showing on a workspace: something works, waits for the person or went wrong.
     pub(super) fn is_prominent(self) -> bool {
-        self.priority() >= Self::Working.priority()
+        matches!(
+            self,
+            Self::Working | Self::OnHold | Self::Failed | Self::AwaitingInput | Self::Approval
+        )
+    }
+}
+
+/// Core's display state. Its absence on a reply with projection fields means the row has
+/// no mark. An older service may omit those fields and still supply legacy status details.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct StateMark {
+    pub status: Status,
+    pub word: String,
+    priority: Option<u8>,
+}
+
+impl StateMark {
+    pub fn parse(value: &Value) -> Option<Self> {
+        let status = Status::parse(value["state_id"].as_str()?)?;
+        let word = crate::app::text_safe::clean(value["state_word"].as_str()?)
+            .chars()
+            .take(32)
+            .collect::<String>();
+        let priority = value["state_priority"]
+            .as_u64()
+            .and_then(|priority| u8::try_from(priority).ok());
+        Some(Self {
+            status,
+            word,
+            priority,
+        })
+    }
+
+    pub fn rank(&self) -> (bool, u8) {
+        self.priority
+            .map_or((false, self.status.priority()), |priority| (true, priority))
     }
 }
 

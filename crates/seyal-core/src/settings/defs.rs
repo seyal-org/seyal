@@ -842,6 +842,12 @@ pub const DEFS: &[Def] = &[
         description: "Flag a working run after this long without new activity. No action is taken on its behalf.",
     },
     Def {
+        key: "agents.failed_turn_grace_secs",
+        kind: Kind::Int(0, 86_400),
+        default: || json!(30),
+        description: "How long a settled terminal-agent failure without a result can recover before its task ends as failed. Zero ends it immediately.",
+    },
+    Def {
         key: "agent.report_ttl_secs",
         kind: Kind::Int(5, 86_400),
         default: || json!(120),

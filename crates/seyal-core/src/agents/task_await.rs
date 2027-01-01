@@ -341,10 +341,18 @@ impl Runtime {
 
     /// Who is awaiting: the agent of the pane the call came from, which a caller cannot change;
     /// only a caller that is not in a pane (the person's client, an embedder) may name one.
-    fn awaiter_name(&self, p: &Value) -> Option<String> {
-        self.caller_agent()
-            .map(|c| c.name)
-            .or_else(|| p["from"].as_str().map(String::from))
+    fn awaiter(&self, p: &Value) -> Option<super::task::Awaiter> {
+        if let Some(caller) = self.caller_agent() {
+            return Some(super::task::Awaiter {
+                name: caller.name,
+                session: Some(caller.session),
+            });
+        }
+        let name = p["from"].as_str()?;
+        Some(super::task::Awaiter {
+            name: name.into(),
+            session: self.x_session(name).ok(),
+        })
     }
 
     pub(crate) fn x_await(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -371,7 +379,8 @@ impl Runtime {
             .as_u64()
             .unwrap_or(AWAIT_DEFAULT_MS)
             .min(self.task_wait_secs() * 1000);
-        let waiter = self.awaiter_name(p);
+        let waiter = self.awaiter(p);
+        let session = waiter.as_ref().and_then(|who| who.session.as_deref());
         // Validate and pin every requested task in one Teamwork lock, including owner waits. The
         // cycle check and registration are atomic, so two agents cannot both close a cycle.
         let begun = self.x_team(|i| {
@@ -379,7 +388,7 @@ impl Runtime {
                 return Err(err("not_found", format!("no task {missing}")));
             }
             if let Some(w) = &waiter
-                && let Some(cycle) = super::task_table::cycle_in(i, w, &ids)
+                && let Some(cycle) = super::task_table::cycle_in(i, &w.name, &ids)
             {
                 return Err(err(
                     "would_deadlock",
@@ -395,17 +404,23 @@ impl Runtime {
             Ok(aid)
         });
         let aid = begun?;
-        struct Guard<'a>(&'a Runtime, u64);
+        struct Guard<'a>(&'a Runtime, u64, Option<&'a str>);
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
                 self.0.x_team(|i| {
                     i.orch.awaiting.retain(|(a, _, _)| *a != self.1);
                     super::task_table::sweep_overfull(i);
                 });
+                if let Some(session) = self.2 {
+                    self.0.publish_await_state(session);
+                }
             }
         }
-        let _guard = Guard(self, aid);
+        let _guard = Guard(self, aid, session);
         let end = std::time::Instant::now() + Duration::from_millis(timeout);
+        if let Some(session) = session {
+            self.publish_await_state(session);
+        }
         for id in &ids {
             let _ = self.finalize_pending_task_close(id);
             let _ = self.reconcile_pending_provider_stop(id);

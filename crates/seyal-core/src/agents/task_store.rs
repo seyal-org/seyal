@@ -1,7 +1,7 @@
 //! Where tasks are kept between runs: `runs/tasks.jsonl` in the state directory (one writer, one
 //! whole line per record, bounded) and the restore at start.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use serde_json::{Value, json};
 
@@ -13,11 +13,14 @@ use super::{
 };
 use crate::{runs_io, runtime::Runtime};
 
+mod restart;
 mod writer_release;
 
+pub(crate) use restart::RESTART_CAUSE;
+use restart::{RESTART_NOTE, TaskRecords, was_in_flight};
 use writer_release::{
-    WriterRelease, append_close, apply_writer_release, close_items, has_close, mark_close_confirmed,
-    record_holds_writer, remove_close,
+    WriterRelease, append_close, apply_writer_release, close_items, has_close,
+    mark_close_confirmed, record_holds_writer, remove_close,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -545,6 +548,12 @@ impl Runtime {
                 "delivery": t.delivery, "verify_requested": e.verify_required || e.verify.is_some(),
                 "inferred": e.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "source": x.source, "at_ms": x.at_ms}))});
             record["writer_stop_pending"] = e.writer_stop_pending.clone().unwrap_or(Value::Null);
+            if t.status == "orphaned" && e.orphaned_at_restart {
+                record["terminal_cause"] = json!(RESTART_CAUSE);
+            }
+            if t.status == "uncertain" {
+                record["status_before_uncertain"] = json!(e.status_before_uncertain);
+            }
             Some(record)
         })
     }
@@ -995,22 +1004,9 @@ impl Runtime {
         }
     }
 
+    #[cfg(test)]
     fn read_task_records(file: &std::path::Path) -> Vec<Value> {
-        let Ok(text) = std::fs::read_to_string(file) else {
-            return vec![];
-        };
-        let mut latest: std::collections::BTreeMap<u64, Value> = Default::default();
-        for l in text.lines() {
-            if let Ok(v) = serde_json::from_str::<Value>(l)
-                && let Some(n) = v["id"]
-                    .as_str()
-                    .and_then(|s| s.strip_prefix('t'))
-                    .and_then(|s| s.parse().ok())
-            {
-                latest.insert(n, v);
-            }
-        }
-        latest.into_values().collect()
+        TaskRecords::read(file).rows
     }
 
     /// Keeps the newest record of each task: every record that has not ended, and the newest
@@ -1018,7 +1014,7 @@ impl Runtime {
     fn compact_tasks(file: &std::path::Path) -> std::io::Result<()> {
         let high_water = Self::task_high_water(file)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        let records = Self::read_task_records(file);
+        let records = TaskRecords::read(file).rows;
         let tombstones = Self::request_tombstones(file)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         if tombstones.len() > MAX_REQUEST_RECEIPTS {
@@ -1064,7 +1060,7 @@ impl Runtime {
         let Some(file) = self.tasks_file() else {
             return;
         };
-        let records = Self::read_task_records(&file);
+        let records = TaskRecords::read(&file);
         let high_water = match Self::task_high_water(&file) {
             Ok(value) => value,
             Err(_) => {
@@ -1084,6 +1080,7 @@ impl Runtime {
             .filter_map(Self::receipt_from_record)
             .collect::<Vec<_>>();
         let mut revived = vec![];
+        let mut interrupted = BTreeMap::new();
         self.x_team(|i| {
             i.next_task = i.next_task.max(high_water);
             for (key, receipt) in &tombstones {
@@ -1091,7 +1088,7 @@ impl Runtime {
                     .entry(key.clone())
                     .or_insert_with(|| receipt.clone());
             }
-            for r in &records {
+            for r in &records.rows {
                 let Some(id) = r["id"].as_str() else { continue };
                 if Self::task_id_number(id).is_err() {
                     i.task_sequence_untrusted = true;
@@ -1107,21 +1104,41 @@ impl Runtime {
                 i.next_task = i.next_task.max(n);
                 let close_pending = !close_items(&r["close_pending"]).is_empty();
                 let was = r["status"].as_str().unwrap_or("orphaned");
-                let status = if close_pending || is_terminal(was) { was } else { "orphaned" };
+                let status = if close_pending || is_terminal(was) {
+                    was
+                } else {
+                    "orphaned"
+                };
                 let mut ext = TaskExt {
-                    after: r["after"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+                    after: r["after"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     thread: r["thread"].as_str().map(String::from),
                     source: r["source"].as_str().unwrap_or("").into(),
                     cwd: r["cwd"].as_str().map(String::from),
                     folder: r["folder"].as_str().map(String::from),
-                    directory_identity: r["directory_identity"].as_array().and_then(|v| Some((v.first()?.as_u64()?, v.get(1)?.as_u64()?))),
-                    folder_identity: r["folder_identity"].as_array().and_then(|v| Some((v.first()?.as_u64()?, v.get(1)?.as_u64()?))),
+                    directory_identity: r["directory_identity"]
+                        .as_array()
+                        .and_then(|v| Some((v.first()?.as_u64()?, v.get(1)?.as_u64()?))),
+                    folder_identity: r["folder_identity"]
+                        .as_array()
+                        .and_then(|v| Some((v.first()?.as_u64()?, v.get(1)?.as_u64()?))),
                     access_read: r["access_read"] == true,
                     writer_held: Some(record_holds_writer(r)),
-                    writer_release: r["writer_release"].as_object().map(|_| r["writer_release"].clone()),
-                    writer_stop_pending: r["writer_stop_pending"].as_object().map(|_| r["writer_stop_pending"].clone()),
+                    writer_release: r["writer_release"]
+                        .as_object()
+                        .map(|_| r["writer_release"].clone()),
+                    writer_stop_pending: r["writer_stop_pending"]
+                        .as_object()
+                        .map(|_| r["writer_stop_pending"].clone()),
                     close_pending: close_pending.then(|| r["close_pending"].clone()),
-                    close_receipt: (!close_items(&r["close_receipt"]).is_empty()).then(|| r["close_receipt"].clone()),
+                    close_receipt: (!close_items(&r["close_receipt"]).is_empty())
+                        .then(|| r["close_receipt"].clone()),
                     admission_pending: r["admission_pending"] == true,
                     cancel: r["cancel"].as_object().map(|_| r["cancel"].clone()),
                     root: r["root"].as_str().unwrap_or("").into(),
@@ -1133,11 +1150,22 @@ impl Runtime {
                     submission: r["submission"].as_u64(),
                     verify_required: r["verify_requested"] == true,
                     verified: r["verified"].as_object().map(|_| r["verified"].clone()),
+                    orphaned_at_restart: status == "orphaned"
+                        && ((status != was && was_in_flight(was))
+                            || r["terminal_cause"] == RESTART_CAUSE),
+                    status_before_uncertain: r["status_before_uncertain"]
+                        .as_str()
+                        .map(String::from),
                     finished: true,
                     ..Default::default()
                 };
-                if status != was {
-                    ext.close_note = Some(json!({"why": "Seyal restarted while this task was in flight; its agent session is gone"}));
+                if ext.orphaned_at_restart {
+                    ext.close_note = Some(json!({"why": RESTART_NOTE}));
+                    if let Some(run) = &ext.run_id {
+                        interrupted.insert(id.to_owned(), (run.clone(), ext.submission));
+                    }
+                }
+                if status != was || records.legacy_restarts.contains(id) {
                     revived.push(id.to_string());
                 }
                 i.tasks.insert(
@@ -1153,7 +1181,9 @@ impl Runtime {
                         child_session: r["child_session"].as_str().unwrap_or("").into(),
                         depth: r["depth"].as_u64().unwrap_or(1) as usize,
                         status: status.into(),
-                        result: r["result"]["text"].as_str().map(|t| (t.to_string(), r["result"]["at_ms"].as_u64().unwrap_or(0))),
+                        result: r["result"]["text"]
+                            .as_str()
+                            .map(|t| (t.to_string(), r["result"]["at_ms"].as_u64().unwrap_or(0))),
                         created_ms: r["created_ms"].as_u64().unwrap_or(0),
                         summary: r["summary"].as_str().unwrap_or("").into(),
                         delivery: if close_pending {
@@ -1161,12 +1191,17 @@ impl Runtime {
                         } else {
                             "restored".into()
                         },
-                        kind: super::task_shape::Shape::from_label(r["kind"].as_str().unwrap_or("task")),
+                        kind: super::task_shape::Shape::from_label(
+                            r["kind"].as_str().unwrap_or("task"),
+                        ),
                         ext: Some(Box::new(ext)),
                     },
                 );
             }
         });
+        // These exact identities must reach the archive even if recovery writes compact
+        // their task records before the archive opens.
+        self.stage_interrupted_run_tasks(interrupted);
         let pending_closes = self.x_team(|team| {
             team.tasks
                 .iter()

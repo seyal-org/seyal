@@ -155,6 +155,8 @@ pub(in crate::app) struct RunEvidence {
     pub exclusive_writer_verified: bool,
     pub stale: bool,
     pub run_state: String,
+    pub has_state_projection: bool,
+    pub state_mark: Option<super::StateMark>,
     pub source: String,
     pub disposition: String,
     pub pinned: bool,
