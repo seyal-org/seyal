@@ -110,7 +110,7 @@ pub struct VtEngine {
     /// xterm modifyOtherKeys level the program asked for.
     other_keys: super::keymodes::ModifyOtherKeys,
     prompts: Vec<Prompt>,
-    command_results: command_results::Results,
+    command_results: Box<command_results::Results>,
     /// What OSC 7 last said: host and path.
     cwd: Option<(String, String)>,
     status: Vec<String>,

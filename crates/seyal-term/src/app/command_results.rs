@@ -471,6 +471,7 @@ impl App {
     }
 
     /// The menu bar's Copy Command Output and Copy Command and Output.
+    #[cfg(target_os = "macos")]
     pub(super) fn copy_chosen_command(&mut self, part: Part) {
         match self.command_for_keys() {
             Some((session, id)) => self.copy_part(&session, Some(id), part),
