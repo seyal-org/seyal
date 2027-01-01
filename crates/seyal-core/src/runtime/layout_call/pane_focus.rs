@@ -43,6 +43,12 @@ impl Runtime {
             }
             "pane.detach" => {
                 let a: P = params(p)?;
+                if let Some(refusal) = self
+                    .preview_pane_removal(&a.pane, false)?
+                    .filter(|result| result.refused())
+                {
+                    return answer(json!({"placement": refusal}));
+                }
                 let (session, empty) = self.model.locked().close_pane(&a.pane).map_err(le)?;
                 self.prune_session_meta(&session);
                 // The session stays alive and keeps its name; nothing is terminated.
@@ -56,6 +62,12 @@ impl Runtime {
                     dir: Dir,
                 }
                 let a: A = params(p)?;
+                let placement = self.preview_pane_placement(None, |model, _| {
+                    model.split(&a.pane, a.dir, 0.5, &a.session).map_err(le)
+                })?;
+                if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
+                    return answer(json!({"placement": refusal}));
+                }
                 let sessions = self.sessions.locked();
                 if !sessions.contains_key(&a.session) {
                     return Err(err("not_found", format!("no session {}", a.session)));
@@ -101,7 +113,7 @@ impl Runtime {
                 // The session is on screen again: forget any undo entry left by the close it was
                 // detached/closed from, so the undo timer cannot kill the now-visible session.
                 self.forget_undo_for_session(&a.session);
-                json!({"pane":id})
+                placement_reply(json!({"pane":id}), placement)
             }
             "pane.focus_directional" => {
                 let a: PaneDirectionWrap = params(p)?;

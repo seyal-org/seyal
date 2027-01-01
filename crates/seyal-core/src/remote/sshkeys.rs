@@ -631,10 +631,19 @@ impl Runtime {
             argv.extend(["-C".into(), c.clone()]);
         }
         argv.extend(["-f".into(), file_s.clone()]);
-        let (session, pane, tab) =
+        let (session, attempt) =
             self.spawn_key_tool_pane(&argv, &a.pane, &a.placement, a.dir.as_deref())?;
-        let out = json!({"session": session, "pane": pane, "tab": tab, "file": file_s,
+        let (placed, check) = match attempt {
+            crate::runtime::PlacementAttempt::Placed(placed, check) => (placed, check),
+            crate::runtime::PlacementAttempt::Refused(result) => {
+                return Ok(json!({"placement": result}));
+            }
+        };
+        let mut out = json!({"session": session, "pane": placed.pane, "tab": placed.tab, "file": file_s,
             "public_file": public.to_string_lossy(), "type": kind});
+        if let Some(check) = check {
+            out["placement"] = json!(check);
+        }
         self.emit("sshkey.generate_opened", out.clone());
         Ok(out)
     }
@@ -766,10 +775,19 @@ impl Runtime {
             argv.push("--apple-use-keychain".into());
         }
         argv.extend(["--".into(), file_s.clone()]);
-        let (session, pane, tab) =
+        let (session, attempt) =
             self.spawn_key_tool_pane(&argv, &a.pane, &a.placement, a.dir.as_deref())?;
-        let out = json!({"session": session, "pane": pane, "tab": tab, "file": file_s,
+        let (placed, check) = match attempt {
+            crate::runtime::PlacementAttempt::Placed(placed, check) => (placed, check),
+            crate::runtime::PlacementAttempt::Refused(result) => {
+                return Ok(json!({"placement": result}));
+            }
+        };
+        let mut out = json!({"session": session, "pane": placed.pane, "tab": placed.tab, "file": file_s,
             "keychain": a.keychain});
+        if let Some(check) = check {
+            out["placement"] = json!(check);
+        }
         self.emit("sshkey.add_to_agent_opened", out.clone());
         Ok(out)
     }
@@ -781,7 +799,7 @@ impl Runtime {
         anchor: &str,
         placement: &str,
         dir: Option<&str>,
-    ) -> Result<(String, String, String), crate::proto::ErrorBody> {
+    ) -> Result<(String, crate::runtime::PlacementAttempt), crate::proto::ErrorBody> {
         if anchor.is_empty() {
             return Err(err("invalid_params", "pane is required"));
         }
@@ -801,13 +819,13 @@ impl Runtime {
         }
         self.grant_kind_admit("session")?;
         let session = self.reserve_session_id()?;
-        let placed = self.spawn_placed_session(
+        let placed = self.attempt_placed_session(
             &session,
             argv,
             placement,
             crate::runtime::state::SessMeta::default(),
         )?;
-        Ok((session, placed.pane, placed.tab))
+        Ok((session, placed))
     }
 }
 

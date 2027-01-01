@@ -110,6 +110,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.autodetect` | `true` | Notice agents you start in a pane by the program's name. |
 | `agents.auto_tab_cap` | `4` | New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason. |
 | `agents.auto_scheme` | `"longest_side"` | Split the longer side of the focused pane, or follow the tab's own scheme. |
+| `agents.min_pane_columns` | `50` | Minimum width in columns for a pane a tool places. If a split cannot meet this size, the agent runs without a pane. |
+| `agents.min_pane_lines` | `10` | Minimum height in lines for a pane a tool places. If a split cannot meet this size, the agent runs without a pane. |
 | `agents.cross_workspace` | `true` | Allow hand-offs to an explicit working folder outside the sender's recorded run folders. Agent requests need your approval for the exact folder, kind, task text and selected context. |
 | `agents.max_parallel_turns` | `4` | Most tasks one orchestrating agent may have running at once. More needs your approval. |
 | `agents.approval_rules` | `""` | Rules that answer an approval prompt of an agent started below another one, without asking you. A JSON list such as `[{"rule":"my-rule","digest":"…","decision":"approve"}]`. It applies only to a prompt rule whose author marked it `auto` and anchored to the last screen line; `agent.blocked` shows the rule id and its digest. Everything else asks you. Only you can change it; a change in the config file is held until you approve it. |

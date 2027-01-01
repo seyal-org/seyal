@@ -41,6 +41,13 @@ impl Runtime {
                 .and_then(|t| t.focus.clone());
             (ws.map(|w| w.id.clone()), focus)
         };
+        if workspace.is_none()
+            && let Some(result) = self
+                .preview_first_workspace_pane()?
+                .filter(|result| result.refused())
+        {
+            return Ok(json!({"placement": result}));
+        }
         let workspace = match workspace {
             Some(w) => w,
             None => self.call("workspace.create", json!({"name": "main"}))?["workspace"]
@@ -65,6 +72,9 @@ impl Runtime {
                 json!({"workspace": workspace, "argv": a.argv}),
             )?,
         };
+        if crate::agents::lifecycle::placement_refused(&made) {
+            return Ok(made);
+        }
         let pane = made["pane"].as_str().unwrap_or_default().to_string();
         let session = made["session"].as_str().unwrap_or_default().to_string();
         if let Some(t) = &a.title {
@@ -86,9 +96,13 @@ impl Runtime {
         }
         crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": pane})))?;
         // What was chosen and what was defaulted, so a caller never has to guess.
-        Ok(json!({"pane": pane, "session": session,
+        let mut out = json!({"pane": pane, "session": session,
             "placed": if focus.is_some() && !a.tab { json!({"split": a.dir.as_deref().unwrap_or("right")}) } else { json!("tab") },
             "runs": if a.argv.is_empty() { json!("login shell") } else { json!(a.argv) },
-            "focused": true}))
+            "focused": true});
+        if !made["placement"].is_null() {
+            out["placement"] = made["placement"].clone();
+        }
+        Ok(out)
     }
 }

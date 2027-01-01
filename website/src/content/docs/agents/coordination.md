@@ -41,11 +41,30 @@ Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/do
 
 Start agents in tabs or splits using [agent automation](/agents/automation/). Give each a name that describes its job, such as `implement` or `review`. For tasks that edit the same repository independently, give each writer a [separate worktree](/terminal/git-review/).
 
+**Planned.** Tool placement uses a minimum of 50 columns and 10 lines by default. Set `agents.min_pane_columns` and `agents.min_pane_lines` to change it. Automatic agent placement tries a split to the right, then below. If the requested placement has too little room, the agent runs without its own pane and still appears in `agent.list` and the sidebar. You can continue to split panes smaller yourself.
+
+For a tool request, the `placement` result has a `reason`, a `needed` grid, an `available` grid, and a `placed` object. Grids use integer `columns` and `lines`. With `reason: "minimum_size"`, `placed.kind` is `headless` for an agent that started and `unplaced` for a direct layout request that made no edit. With `reason: "placed"`, `placed.kind` is `pane` with its `pane` ID, or `layout` with a `tab` ID. When both automatic split directions are too small, `available` describes the first attempt.
+
 `agent.task` reserves write access before it starts or queues work. Tasks without an access setting count as writers. Use `"access":"read"` for work that only inspects files. One child can share the lead agent's folder; when a second writer would use the same owning folder, the call returns `shared_writer`. Retry with `"access":"read"` for a reader, `"worktree":true` for an isolated Git worktree, or `"share":true` when both writers must use the same folder. Explicit sharing reports `mixed_changes` because concurrent edits may be combined. For Git folders, ownership resolves to the canonical repository root, so a subfolder or symlink alias does not create a separate writer slot.
 
 In the sidebar's **Agents** list, an agent appears beneath the agent that started it. This also works when the parent opens a Seyal pane and Seyal recognises the agent running in it. Agents you start in panes you opened yourself have their own rows.
 
 Press **Cmd+J** to jump to a blocked agent. It also visits panes with pending requests. Use the [bell](/terminal/notifications/#check-the-bell) to check what needs you. From the CLI, `agent.wait` can wait for any or all named agents to match the states you choose. Read the matching pane and verify tests or diffs before treating the task as complete. Each agent in the answer says where its state came from, `"source":"reported"` (the agent or its hooks said so) or `"source":"observed"` (seen on the terminal).
+
+### Move a running pane or tab
+
+**Planned.** Call `layout.move` with a `source` and a `destination`. Use `{"kind":"pane","pane":"p1"}` or `{"kind":"tab","tab":"t1"}` for the source. The destination can be any of these objects.
+
+| Destination | JSON |
+| --- | --- |
+| New tab at a zero-based index | `{"kind":"new_tab","workspace":"w1","index":0}` |
+| Beside a pane | `{"kind":"beside","pane":"p2","edge":"left"}` |
+| Existing tab | `{"kind":"tab","tab":"t2"}` |
+| New workspace | `{"kind":"new_workspace","name":"Review"}` |
+
+The other edges are `right`, `top`, and `bottom`. Beside places the source in the target tab's tiled layout. Moving a tab into another tab carries its split tree with it. A tab that loses its last pane closes. All moved processes keep running.
+
+The reply includes `previous` with the original workspace and tab IDs, their indices, and the original pane rectangles. Pass the reply's `undo` number as `{"restore":number}` to `layout.move` to restore the preceding layout exactly. The receipt is valid for the same caller and the current layout revision.
 
 ### Delegate to a headless worker
 

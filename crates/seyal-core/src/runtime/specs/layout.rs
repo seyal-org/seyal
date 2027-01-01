@@ -4,6 +4,12 @@ use super::super::ActionSpec;
 
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
+        name: "layout.move",
+        description: "Move a live pane or tab to an indexed new tab, beside a pane, into a tab, or to a new workspace. Returns previous place and an immediate restore receipt",
+        scope: "control",
+        params: "{source?:object, destination?:object, restore?:integer, expected_revision?:integer}",
+    },
+    ActionSpec {
         name: "workspace.create",
         description: "Create a workspace, optionally with a start directory and environment for its shells; without a name it gets a generated adjective-noun one (quiet-harbor) that no workspace uses; unique_name:true adds a number to a given name if needed and focus:true selects it",
         scope: "control",

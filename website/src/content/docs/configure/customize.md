@@ -59,6 +59,8 @@ Set these limits in the config file. Settings also shows some limits, such as ti
 | `timeline.total_bytes` | Memory for saved history across all panes | The oldest screens go first, then older state changes; each pane keeps its latest | 33,554,432 bytes (32 MiB) |
 | `timeline.snapshot_interval_secs` | Shortest time between two saved screens of one pane | A changing screen is saved at most this often | 10 seconds |
 | `mux.minimum_pane_cells` | Smallest width and height a resize may give a pane | A resize does not go below it | 8 cells |
+| `agents.min_pane_columns` | Smallest width for a tool-created pane | Agent starts without a pane if a split cannot fit | 50 columns |
+| `agents.min_pane_lines` | Smallest height for a tool-created pane | Agent starts without a pane if a split cannot fit | 10 lines |
 | `activity.min_age_secs` | Minimum runtime for listing a foreground program | Background programs skip this age check | 2 seconds |
 | `activity.max_items` | Agents and background programs listed at once | Seyal reports no more than this | 100 |
 | `browser.max_instances` | Agent browsers open together | A new one is refused until one closes | 4 |

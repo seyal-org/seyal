@@ -51,6 +51,7 @@ pub mod scripting;
 mod scripting_specs;
 mod sessions;
 pub(crate) use sessions::PanePlacement;
+pub(crate) use sessions::placement::PlacementAttempt;
 mod shutdown;
 mod specs;
 pub mod state;
@@ -197,6 +198,7 @@ pub struct Runtime {
     layout_ids_blocked: Option<String>,
     pub(crate) model: crate::lockrank::Ranked<Model>,
     undo_closed: Mutex<VecDeque<ClosedPane>>,
+    layout_move_undo: Mutex<Option<layout_call::move_action::MoveUndo>>,
     pub(crate) state_file: Option<std::path::PathBuf>,
     pub(crate) st: crate::runtime::state::State,
     pub(crate) access_notices: crate::access_notice::Notices,
@@ -602,6 +604,7 @@ impl Runtime {
             extension_actions: Mutex::new(Default::default()),
             model: crate::lockrank::Ranked::new(crate::lockrank::rank::MODEL, "model", model),
             undo_closed: Mutex::new(VecDeque::new()),
+            layout_move_undo: Mutex::new(None),
             st: crate::runtime::state::State::new(
                 state_file.as_ref().and_then(|f| f.parent()).map(Into::into),
                 revision,

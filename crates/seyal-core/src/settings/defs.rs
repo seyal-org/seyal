@@ -369,6 +369,18 @@ pub const DEFS: &[Def] = &[
         description: "Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme",
     },
     Def {
+        key: "agents.min_pane_columns",
+        kind: Kind::Int(1, 500),
+        default: || json!(50),
+        description: "Minimum width in columns for a pane a tool places",
+    },
+    Def {
+        key: "agents.min_pane_lines",
+        kind: Kind::Int(1, 200),
+        default: || json!(10),
+        description: "Minimum height in lines for a pane a tool places",
+    },
+    Def {
         key: "agents.spawn_max_children",
         kind: Kind::Int(0, 64),
         default: || json!(4),

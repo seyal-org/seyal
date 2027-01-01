@@ -56,3 +56,70 @@ pub(super) fn commit_pane_placement(
     record.environment = environment;
     Ok(PlacedSession { pane, tab })
 }
+
+pub(crate) enum PlacementAttempt {
+    Placed(
+        PlacedSession,
+        Option<crate::agents::lifecycle::PlacementResult>,
+    ),
+    Refused(crate::agents::lifecycle::PlacementResult),
+}
+
+impl Runtime {
+    pub(crate) fn attempt_placed_session(
+        &self,
+        id: &str,
+        argv: &[String],
+        placement: PanePlacement,
+        metadata: crate::runtime::state::SessMeta,
+    ) -> Result<PlacementAttempt, ErrorBody> {
+        let revision = self.layout_revision();
+        let outcome = self.preview_pane_placement(None, |model, session| {
+            let held = match &placement {
+                PanePlacement::Split { .. } => HeldIds {
+                    pane: model
+                        .issue_pane_id()
+                        .map_err(crate::runtime::layout_call::le)?,
+                    tab: None,
+                    revision: None,
+                },
+                PanePlacement::NewTab { .. } => {
+                    let (tab, pane) = model
+                        .issue_tab_ids()
+                        .map_err(crate::runtime::layout_call::le)?;
+                    HeldIds {
+                        pane,
+                        tab: Some(tab),
+                        revision: None,
+                    }
+                }
+            };
+            commit_pane_placement(model, session, &placement, &held, None, None)
+                .map(|entry| entry.pane)
+        })?;
+        let Some(mut outcome) = outcome else {
+            let new_tab = matches!(placement, PanePlacement::NewTab { .. });
+            let placed = self.spawn_placed_session(id, argv, placement, metadata)?;
+            if new_tab {
+                self.seed_placement_grid(&placed.tab, id);
+            }
+            return Ok(PlacementAttempt::Placed(placed, None));
+        };
+        if outcome.refused() {
+            return Ok(PlacementAttempt::Refused(outcome));
+        }
+        let new_tab = matches!(placement, PanePlacement::NewTab { .. });
+        let placed = self.spawn_checked_placed_session(
+            id,
+            argv,
+            placement,
+            metadata,
+            Some((outcome.size(), revision)),
+        )?;
+        if new_tab {
+            self.seed_placement_grid(&placed.tab, id);
+        }
+        outcome.set_pane(&placed.pane);
+        Ok(PlacementAttempt::Placed(placed, Some(outcome)))
+    }
+}

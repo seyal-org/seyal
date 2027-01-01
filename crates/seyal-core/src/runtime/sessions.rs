@@ -3,7 +3,7 @@
 use super::*;
 use crate::sync::LockExt;
 
-mod placement;
+pub(super) mod placement;
 use placement::commit_pane_placement;
 
 #[derive(Debug)]
@@ -49,6 +49,7 @@ impl PanePlacement {
 pub(crate) struct HeldIds {
     pane: String,
     tab: Option<String>,
+    revision: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -494,16 +495,30 @@ impl Runtime {
         placement: PanePlacement,
         metadata: crate::runtime::state::SessMeta,
     ) -> Result<PlacedSession, ErrorBody> {
+        self.spawn_checked_placed_session(id, argv, placement, metadata, None)
+    }
+
+    fn spawn_checked_placed_session(
+        &self,
+        id: &str,
+        argv: &[String],
+        placement: PanePlacement,
+        metadata: crate::runtime::state::SessMeta,
+        fit: Option<((u16, u16), u64)>,
+    ) -> Result<PlacedSession, ErrorBody> {
         // The layout ids first: a launch refused for them never starts ssh.
         let held = {
             let mut model = self.model.locked();
             match &placement {
-                PanePlacement::Split { .. } => model
-                    .issue_pane_id()
-                    .map(|pane| HeldIds { pane, tab: None }),
+                PanePlacement::Split { .. } => model.issue_pane_id().map(|pane| HeldIds {
+                    pane,
+                    tab: None,
+                    revision: fit.map(|(_, revision)| revision),
+                }),
                 PanePlacement::NewTab { .. } => model.issue_tab_ids().map(|(tab, pane)| HeldIds {
                     pane,
                     tab: Some(tab),
+                    revision: fit.map(|(_, revision)| revision),
                 }),
             }
             .map_err(crate::layout::LayoutError::into_error)?
@@ -511,8 +526,8 @@ impl Runtime {
         self.spawn_session_transaction(
             id,
             argv,
-            None,
-            None,
+            fit.map(|(grid, _)| grid.0),
+            fit.map(|(grid, _)| grid.1),
             None,
             &[],
             PaneRef::Uncredentialed,
@@ -826,6 +841,16 @@ impl Runtime {
         };
         let mut model = (edits_layout || attach.is_some()).then(|| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
+            (Some((_, held)), _)
+                if held
+                    .revision
+                    .is_some_and(|expected| expected != self.layout_revision()) =>
+            {
+                Err(err(
+                    "conflict",
+                    "layout changed during pane startup; re-read it and retry",
+                ))
+            }
             (Some((target, held)), Some(model)) => {
                 // A pane that only names a host (`remote.open_typed`) is not a saved-host pane.
                 let typed = metadata.pane_origin.is_none() && metadata.host.is_some();

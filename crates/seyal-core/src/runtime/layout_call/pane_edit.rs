@@ -55,101 +55,11 @@ impl Runtime {
         p: Value,
     ) -> Result<Flow, ErrorBody> {
         let out = match method {
-            "pane.resize" => {
-                let a: PaneRatio = params(p)?;
-                self.model.locked().resize(&a.pane, a.ratio).map_err(le)?;
-                Value::Null
-            }
-            "pane.balance" => {
-                let a: TabOnly = params(p)?;
-                self.model.locked().balance(&a.tab).map_err(le)?;
-                Value::Null
-            }
-            "pane.swap" => {
-                let a: Swap = params(p)?;
-                self.model.locked().swap_panes(&a.a, &a.b).map_err(le)?;
-                Value::Null
-            }
-            "pane.retile" => {
-                let a: PaneRetile = params(p)?;
-                self.model
-                    .locked()
-                    .retile_pane(&a.pane, &a.target, &a.edge)
-                    .map_err(le)?;
-                Value::Null
-            }
-            "pane.move" => {
-                let a: PaneTab = params(p)?;
-                self.model.locked().move_pane(&a.pane, &a.tab).map_err(le)?;
-                Value::Null
-            }
-            "pane.rotate_split" => {
-                let a: P = params(p)?;
-                self.model.locked().rotate_split(&a.pane).map_err(le)?;
-                Value::Null
-            }
             "pane.split_preselect" => {
                 let a: Preselect = params(p)?;
                 self.model
                     .locked()
                     .set_split_preselect(&a.tab, a.dir)
-                    .map_err(le)?;
-                Value::Null
-            }
-            "pane.resize_percent" => {
-                let a: PercentResize = params(p)?;
-                let min = a.min_cells.unwrap_or_else(|| {
-                    self.settings
-                        .locked()
-                        .get("mux.minimum_pane_cells")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(8) as u16
-                });
-                let percent = match (a.percent, a.preset.as_deref()) {
-                    (Some(p), None) => p,
-                    (None, Some("quarter")) => 25,
-                    (None, Some("third")) => 33,
-                    (None, Some("half")) => 50,
-                    (None, Some("two_thirds")) => 67,
-                    (None, Some("three_quarters")) => 75,
-                    _ => {
-                        return Err(err(
-                            "invalid_params",
-                            "give percent, or a preset: quarter, third, half, two_thirds, three_quarters",
-                        ));
-                    }
-                };
-                let ratio = self
-                    .model
-                    .locked()
-                    .resize_percent(&a.pane, percent, a.available_cells, min)
-                    .map_err(le)?;
-                // The size asked for, and the size got when the minimum cells held it back.
-                let cells = (ratio * a.available_cells as f32).round() as u16;
-                json!({"ratio":ratio,"requested_percent":percent,"actual_percent":(ratio*100.).round(),
-                    "cells":cells,"constrained":(ratio*100.).round() as i32 != percent as i32})
-            }
-            "pane.resize_cells" => {
-                let a: CellResize = params(p)?;
-                let min = a.min_cells.unwrap_or_else(|| {
-                    self.settings
-                        .locked()
-                        .get("mux.minimum_pane_cells")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(8) as u16
-                });
-                let ratio = self
-                    .model
-                    .locked()
-                    .resize_cells(&a.pane, a.cells, a.available_cells, min)
-                    .map_err(le)?;
-                json!({"ratio":ratio})
-            }
-            "pane.reorder" => {
-                let a: PaneIndex = params(p)?;
-                self.model
-                    .locked()
-                    .reorder_pane(&a.pane, a.index)
                     .map_err(le)?;
                 Value::Null
             }
@@ -220,29 +130,35 @@ impl Runtime {
                     }
                     None => self.inherited_cwd(&a.pane),
                 };
+                let edit = |model: &mut Model, sid: &str| {
+                    if let Some(o) = crate::pane_spawn::origin() {
+                        o.check_anchor(model, &self.pane_tree, &a.pane)
+                            .map_err(le)?;
+                    }
+                    model
+                        .auto_split_with(&a.pane, sid, a.cols.zip(a.rows), a.scheme)
+                        .map_err(le)
+                };
+                let placement = self.preview_pane_placement(None, edit)?;
+                if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
+                    return answer(json!({"placement": refusal}));
+                }
+                let grid = placement.as_ref().map(|result| result.size());
                 let mut pane = None;
                 let sid = self.new_session_in_pane(
                     &a.argv,
-                    None,
-                    None,
+                    grid.map(|g| g.0),
+                    grid.map(|g| g.1),
                     cwd.as_deref(),
                     &[],
                     PaneRef::New,
                     None,
                     |model, sid| {
-                        if let Some(o) = crate::pane_spawn::origin() {
-                            o.check_anchor(model, &self.pane_tree, &a.pane)
-                                .map_err(le)?;
-                        }
-                        pane = Some(
-                            model
-                                .auto_split_with(&a.pane, sid, a.cols.zip(a.rows), a.scheme)
-                                .map_err(le)?,
-                        );
+                        pane = Some(edit(model, sid)?);
                         Ok(())
                     },
                 )?;
-                json!({"pane": pane, "session": sid})
+                placement_reply(json!({"pane": pane, "session": sid}), placement)
             }
             "pane.broadcast_text" => {
                 #[derive(Deserialize)]
@@ -428,29 +344,35 @@ impl Runtime {
                     None => self.inherited_cwd(&a.pane),
                 };
                 let env = checked_env(a.env.clone())?;
+                let edit = |model: &mut Model, sid: &str| {
+                    if let Some(o) = crate::pane_spawn::origin() {
+                        o.check_anchor(model, &self.pane_tree, &a.pane)
+                            .map_err(le)?;
+                    }
+                    model
+                        .split_toward(&a.pane, &a.dir, a.ratio.unwrap_or(0.5), sid)
+                        .map_err(le)
+                };
+                let placement = self.preview_pane_placement(None, edit)?;
+                if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
+                    return answer(json!({"placement": refusal}));
+                }
+                let grid = placement.as_ref().map(|result| result.size());
                 let mut pane = None;
                 let sid = self.new_session_in_pane(
                     &a.argv,
-                    None,
-                    None,
+                    grid.map(|g| g.0),
+                    grid.map(|g| g.1),
                     cwd.as_deref(),
                     &env,
                     PaneRef::New,
                     None,
                     |model, sid| {
-                        if let Some(o) = crate::pane_spawn::origin() {
-                            o.check_anchor(model, &self.pane_tree, &a.pane)
-                                .map_err(le)?;
-                        }
-                        pane = Some(
-                            model
-                                .split_toward(&a.pane, &a.dir, a.ratio.unwrap_or(0.5), sid)
-                                .map_err(le)?,
-                        );
+                        pane = Some(edit(model, sid)?);
                         Ok(())
                     },
                 )?;
-                json!({"pane": pane, "session": sid})
+                placement_reply(json!({"pane": pane, "session": sid}), placement)
             }
             "pane.close" => {
                 let a: ClosePane = params(p)?;
@@ -459,6 +381,12 @@ impl Runtime {
                         "confirmation_required",
                         "pane.close requires confirm:true",
                     ));
+                }
+                if let Some(refusal) = self
+                    .preview_pane_removal(&a.pane, true)?
+                    .filter(|result| result.refused())
+                {
+                    return answer(json!({"placement": refusal}));
                 }
                 let retention = self
                     .settings
@@ -551,6 +479,12 @@ impl Runtime {
                         "pane.terminate requires confirm:true",
                     ));
                 }
+                if let Some(refusal) = self
+                    .preview_pane_removal(&a.pane, true)?
+                    .filter(|result| result.refused())
+                {
+                    return answer(json!({"placement": refusal}));
+                }
                 let (sid, empty, closed_workspace) = {
                     let mut model = self.model.locked();
                     let pane = model
@@ -574,13 +508,17 @@ impl Runtime {
                 // Entries whose tab is gone can never be restored: drop them (and their kept
                 // sessions) instead of letting them block the older ones. A closed tab's entries
                 // carry their own tab and need none.
-                let closed = loop {
+                let (closed, placement) = loop {
+                    let pending = self.reopen_placement()?;
+                    if let Some(refusal) = pending.as_ref().filter(|result| result.refused()) {
+                        return answer(json!({"placement": refusal}));
+                    }
                     let Some(entry) = self.undo_closed.locked().pop_back() else {
                         return Err(err("not_found", "no closed pane is available to reopen"));
                     };
                     if entry.tab_info.is_some() {
                         match self.reopen_tab(entry)? {
-                            Some(back) => return Ok(Flow::Settled(back)),
+                            Some(back) => return Ok(Flow::Settled(placement_reply(back, pending))),
                             None => continue,
                         }
                     }
@@ -591,7 +529,7 @@ impl Runtime {
                         .iter()
                         .any(|w| w.tabs.iter().any(|t| t.id == entry.tab));
                     if tab_exists {
-                        break entry;
+                        break (entry, pending);
                     }
                     self.end_session(&entry.pane.session);
                 };
@@ -615,7 +553,7 @@ impl Runtime {
                     return Err(le(e));
                 }
                 drop(sessions);
-                json!({"pane":pane_id,"session":session_id})
+                placement_reply(json!({"pane":pane_id,"session":session_id}), placement)
             }
             other => return Err(err("unknown_method", format!("no action {other}"))),
         };

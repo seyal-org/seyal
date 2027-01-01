@@ -78,6 +78,21 @@ impl Runtime {
                 if !a.create {
                     json!({"workspace":self.model.locked().activate_slot(a.slot).map_err(le)?})
                 } else {
+                    let placement = self.preview_pane_placement(None, |model, session| {
+                        let (id, _) = model.slot_workspace_or_create(a.slot).map_err(le)?;
+                        if model.ws_mut(&id).map_err(le)?.tabs.is_empty() {
+                            model
+                                .create_tab_with_default(&id, None, "shell", session)
+                                .map(|(_, pane)| pane)
+                                .map_err(le)
+                        } else {
+                            Ok(String::new())
+                        }
+                    })?;
+                    if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
+                        return answer(json!({"placement": refusal}));
+                    }
+                    let grid = placement.as_ref().map(|result| result.size());
                     // One caller at a time: two clients switching to an empty slot get one shell.
                     static FIRST_SHELL: Mutex<()> = Mutex::new(());
                     let _one = FIRST_SHELL.locked();
@@ -113,8 +128,8 @@ impl Runtime {
                         let mut made_tab = None;
                         let sid = self.new_session_in_pane(
                             &[],
-                            None,
-                            None,
+                            grid.map(|g| g.0),
+                            grid.map(|g| g.1),
                             None,
                             &[],
                             PaneRef::Held(&pane),
@@ -132,24 +147,9 @@ impl Runtime {
                             shell = json!({"tab": t, "pane": p, "session": sid});
                         }
                     }
+                    shell = placement_reply(shell, placement);
                     json!({"workspace":id,"created_workspace":made,"shell":shell})
                 }
-            }
-            "tab.move" => {
-                let a: TabWorkspace = params(p)?;
-                self.model
-                    .locked()
-                    .move_tab(&a.tab, &a.workspace)
-                    .map_err(le)?;
-                Value::Null
-            }
-            "tab.set_gap" => {
-                let a: Gap = params(p)?;
-                self.model
-                    .locked()
-                    .set_gap_cells(&a.tab, a.gap_cells)
-                    .map_err(le)?;
-                Value::Null
             }
             "workspace.create" => {
                 let a: NewWs = params(p)?;
@@ -294,6 +294,21 @@ impl Runtime {
                     .or(ws_cwd);
                 // Before the program starts: a refused name must not have run anything.
                 crate::layout::check_name(a.name.as_deref().unwrap_or("tab")).map_err(le)?;
+                let grid = (a.cols.is_some() || a.rows.is_some())
+                    .then(|| (a.cols.unwrap_or(80), a.rows.unwrap_or(24)));
+                let placement = self.preview_pane_placement(grid, |model, session| {
+                    if let Some(o) = crate::pane_spawn::origin() {
+                        o.check_workspace(model, &a.workspace).map_err(le)?;
+                    }
+                    model
+                        .create_tab_with_default(&a.workspace, a.name.as_deref(), "tab", session)
+                        .map(|(_, pane)| pane)
+                        .map_err(le)
+                })?;
+                if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
+                    return answer(json!({"placement": refusal}));
+                }
+                let grid = placement.as_ref().map(|result| result.size());
                 // Nor may one whose tab and pane ids cannot be issued.
                 // Both ids are taken together before the program starts (refused as a pair), and
                 // only for a workspace that exists.
@@ -305,8 +320,8 @@ impl Runtime {
                 let mut made = None;
                 let sid = self.new_session_in_pane(
                     &a.argv,
-                    a.cols,
-                    a.rows,
+                    grid.map(|g| g.0).or(a.cols),
+                    grid.map(|g| g.1).or(a.rows),
                     cwd.as_deref(),
                     &ws_env,
                     PaneRef::Held(&pane_id),
@@ -330,7 +345,7 @@ impl Runtime {
                     },
                 )?;
                 let (tab, pane) = made.unzip();
-                json!({"tab": tab, "pane": pane, "session": sid})
+                placement_reply(json!({"tab": tab, "pane": pane, "session": sid}), placement)
             }
             "tab.close_others" => {
                 let a: TabClose = params(p)?;

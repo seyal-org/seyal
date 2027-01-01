@@ -317,6 +317,8 @@ impl SessMeta {
 
 pub struct State {
     pub revision: AtomicU64,
+    /// Last known whole-tab grids, used while the PTYs catch up with a topology change.
+    pub(crate) placement_grids: Mutex<HashMap<String, (u16, u16)>>,
     pub gate: crate::lockrank::Ranked<()>,
     pub persist: crate::lockrank::Ranked<persist::Status>,
     pub meta: Mutex<HashMap<String, SessMeta>>,
@@ -386,6 +388,7 @@ impl State {
             pane_route: std::sync::OnceLock::new(),
             layout_outcome: crate::persistence::lifecycle::layout_outcome(&status),
             revision: AtomicU64::new(revision),
+            placement_grids: Mutex::new(HashMap::new()),
             gate: crate::lockrank::Ranked::new(crate::lockrank::rank::GATE, "st.gate", ()),
             persist: crate::lockrank::Ranked::new(
                 crate::lockrank::rank::PERSIST,
@@ -575,7 +578,11 @@ impl Runtime {
         if handles(m) {
             return Some(self.state_call(m, p.clone()));
         }
-        if LAYOUT_MUTATIONS.contains(&m) {
+        if LAYOUT_MUTATIONS.contains(&m)
+            || (crate::agents::lifecycle::tool_placement()
+                && (super::layout_call::is_geometry_edit(m) || m == "workspace.activate_slot"))
+            || m == "layout.move"
+        {
             return Some(self.serialized_layout(m, p.clone()));
         }
         match m {
@@ -656,6 +663,9 @@ impl Runtime {
         }
         let before = self.layout_before(m);
         let out = self.call_core(m, p)?;
+        if crate::agents::lifecycle::placement_refused(&out) {
+            return Ok(out);
+        }
         // The same edit sent again is none: a client's `expected_revision` stays good.
         let rev = if self.layout_changed(&before) {
             self.st

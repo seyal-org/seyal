@@ -504,6 +504,7 @@ impl Runtime {
                 session
                     .resize_with_cell_size(a.cols, a.rows, cell)
                     .map_err(|e| err("resize_failed", e.to_string()))?;
+                self.observe_placement_resize(&a.session, (a.cols, a.rows));
                 Ok(Value::Null)
             }
             "session.read" => {
@@ -600,7 +601,6 @@ impl Runtime {
                     s.wait_change(snap.generation, left.min(Duration::from_millis(250)));
                 }
             }
-            "pane.new" => self.pane_new(p),
             "pane.report" => self.pane_report(p),
             m if layout_call::handles(m) => self.layout_call(m, p),
             m if crate::layout_api::handles(m) => self.layout_ext_call(m, p),
