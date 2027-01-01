@@ -757,6 +757,12 @@ impl App {
                 return self.open_settings_page("shortcuts");
             }
             layout_picker::ACTION => return self.open_layout_picker(),
+            "pane.move" => {
+                return match row["preset"]["pane"].as_str() {
+                    Some(pane) => self.open_move_picker(move_pick::Source::Pane(pane.to_owned())),
+                    None => self.open_move_picker_for_focus(),
+                };
+            }
             "workspace.create" => return self.new_workspace(),
             "workspace.rename" | "tab.rename" | "pane.title" => {
                 self.rename_focused(&name, &Value::Null);
@@ -779,6 +785,9 @@ impl App {
             let run = row["run"].clone();
             self.set_overlay(Overlay::None);
             let method = run["action"].as_str().unwrap_or("").to_owned();
+            if method == move_flow::TAB_ROW_ACTION {
+                return self.open_move_picker(move_pick::Source::Tab(self.tab.clone()));
+            }
             if self.review_action(&method, &run["params"]) {
             } else if self.proxy.is_some() {
                 self.launch_action(method, run["params"].clone());

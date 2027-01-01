@@ -169,6 +169,12 @@ mod mouse;
 #[cfg(test)]
 #[path = "app/mouse_tests.rs"]
 mod mouse_tests;
+#[path = "app/move_drop.rs"]
+mod move_drop;
+#[path = "app/move_flow.rs"]
+mod move_flow;
+#[path = "move_pick.rs"]
+mod move_pick;
 #[cfg(test)]
 #[path = "app/notice_flow_tests.rs"]
 mod notice_flow_tests;

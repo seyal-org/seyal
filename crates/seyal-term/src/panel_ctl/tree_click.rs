@@ -92,8 +92,17 @@ impl App {
         let (id, was_active, expanded) = (tab.id.clone(), tab.active, tab.expanded);
         let nests = tab.pane_count > 1;
         let repeat = self.repeated_row_click(&id);
+        let from = (self.tab != id).then(|| self.tab.clone());
         self.activate_sidebar_row(index);
         self.panels.focus = None;
+        // The press may become a drag of the tab onto a pane or among the tabs.
+        self.tab_drag = Some(crate::app::commands::TabDrag {
+            tab: id.clone(),
+            start: self.logical_pointer(),
+            moved: false,
+            to: None,
+            from,
+        });
         if repeat
             || !nests
             || self.panels.tree_depth != TreeDepth::Panes

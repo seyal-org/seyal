@@ -702,7 +702,19 @@ pub(in crate::app) fn draw_workspace_menu(
             SidebarMenuAction::ShowAgentChanges | SidebarMenuAction::ShowAgentRun => {
                 Leading::Glyph(Glyph::Lines)
             }
-            SidebarMenuAction::MovePaneToTab => Leading::Glyph(Glyph::Arrows),
+            SidebarMenuAction::MovePaneToTab | SidebarMenuAction::MoveTab => {
+                Leading::Glyph(Glyph::Arrows)
+            }
+            SidebarMenuAction::CopySelection
+            | SidebarMenuAction::PasteText
+            | SidebarMenuAction::FindInPane
+            | SidebarMenuAction::SplitPaneRight
+            | SidebarMenuAction::SplitPaneDown
+            | SidebarMenuAction::ZoomPane
+            | SidebarMenuAction::CloseOtherTabs => Leading::None,
+            SidebarMenuAction::CloseTab | SidebarMenuAction::ClosePane => {
+                Leading::Icon(Icon::Close)
+            }
             SidebarMenuAction::RevealDirectory | SidebarMenuAction::DownloadFromHost => {
                 Leading::Glyph(Glyph::Folder)
             }

@@ -278,6 +278,10 @@ frozen-dirs
 # seyal-term/src/app/compose/accessibility.rs terminal
 # seyal-term/src/app/layout_picker_modal.rs terminal
 # seyal-term/src/layout_picker.rs terminal
+# seyal-term/src/move_pick.rs terminal
+# seyal-term/src/app/move_flow.rs terminal
+# seyal-term/src/app/move_drop.rs terminal
+# seyal-term/src/app/mouse_tests/moves.rs terminal
 # seyal-term/src/layout_picker/card.rs terminal
 # seyal-term/src/layout_picker/input.rs terminal
 # seyal-term/src/layout_picker/tests.rs terminal

@@ -1411,3 +1411,6 @@ mod selection_ownership;
 
 #[path = "mouse_tests/reporting.rs"]
 mod reporting;
+
+#[path = "mouse_tests/moves.rs"]
+mod moves;

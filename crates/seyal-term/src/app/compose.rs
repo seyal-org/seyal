@@ -656,6 +656,7 @@ impl App {
                 "Drop to move into a new tab",
             );
         }
+        self.draw_move_drop(&mut chrome, colors);
         if let Some(drag) = self.tab_drag.as_ref().filter(|d| d.moved)
             && let Some(to) = drag.to
         {

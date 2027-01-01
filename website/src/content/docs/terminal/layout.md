@@ -71,9 +71,11 @@ Use `ui.pane_gap` to set the distance between split panes. See [configuration](/
 
 Drag from the program tile or a clear part of the header onto another pane’s edge to split there, or onto its center to swap. These moves preserve the shell.
 
-Right-click a pane in the sidebar and choose **Move Pane to Tab…**. Choose a destination from the other tabs. The pane keeps its shell and scrollback.
+**Not in release 1.0.0.** Press **Cmd+I** on macOS or **Ctrl+Shift+I** on Linux, or choose **Move Pane…** from the pane's right-click menu, the macOS **View** menu or the palette, to open one list of places: a **New tab**, **In this tab** (right of, below, left of or above another pane), **Another tab**, or a **New workspace**. Type to narrow the list, use the arrow keys and **Enter** to move, or **Esc** to leave the pane where it is. The same list opens for a tab from its right-click menu (**Move into Another Tab…**) or the palette (**Move Tab…**), with the workspaces as places too. The shell and scrollback keep running throughout. The moved pane has the keys, and a notice offers **Undo** with its shortcut (**Cmd+Z**, **Ctrl+Shift+Z** on Linux); it puts the pane back at the same size and place.
 
-If your tabs are in the sidebar, choose **Tabs: In the Title Bar** in the palette and make sure the destination tab is visible. Then drag from the pane’s program tile or clear header area onto the body of that tab. To reorder tabs, drag their capsules in the title bar.
+You can also drag. Drag a pane's header onto another pane's edge to split there, onto its center to swap, onto a tab to join it, between two tabs to make a new tab there, or onto the empty title bar for a tab at the end. With tabs in the sidebar, the same drops work on its tab rows. Drag a tab's row in the sidebar onto the edge of a pane to bring the whole tab beside that pane, or onto another tab to join it. A line shows where it will land. **Esc** or a release outside any target changes nothing. A tab that loses its only pane closes; the programs in it never stop. To reorder title-bar tabs, drag their capsules.
+
+Right-click in a terminal to get **Copy**, **Paste**, **Find…**, **Split Right**, **Split Down**, **Move Pane…**, **Make Pane Large** and **Close Pane**, each with its shortcut. A program that asked for the mouse keeps getting the right-click; hold **Option** or **Shift** to open Seyal's menu instead. Right-click a tab for **Rename Tab…**, **Move into Another Tab…**, **Close Other Tabs** and **Close Tab**.
 
 ## Pop a pane out
 

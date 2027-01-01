@@ -160,6 +160,9 @@ impl App {
             self.pick = None;
             return self.open_settings(Some(&query));
         }
+        if let Some(mover) = self.pick.as_ref().and_then(|pick| pick.mover.clone()) {
+            return self.choose_move(&mover, index);
+        }
         if let Some(closed) = self.pick.as_ref().and_then(|pick| pick.closed.clone()) {
             if let Some(row) = self.filtered.get(index).cloned() {
                 self.activate_recently_closed(&closed, &row);
