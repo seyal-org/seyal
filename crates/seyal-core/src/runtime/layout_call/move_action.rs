@@ -9,6 +9,7 @@ struct Request {
     source: Option<Source>,
     destination: Option<Destination>,
     restore: Option<u64>,
+    focus: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -95,7 +96,24 @@ impl Runtime {
             (Some(source), Some(destination), None) => {
                 let from = source.tab(&original)?;
                 let previous = previous_place(&original, &from, &source)?;
+                let moved_pane = match &source {
+                    Source::Pane { pane } => Some(pane.clone()),
+                    Source::Tab { .. } => None,
+                };
                 let tab = source.move_to(&mut candidate, &from, destination)?;
+                if request
+                    .focus
+                    .unwrap_or_else(|| crate::access::acts_for_person(&caller))
+                {
+                    candidate.activate_tab(&tab).map_err(le)?;
+                    if request.focus == Some(true)
+                        && let Some(pane) = moved_pane
+                    {
+                        candidate.focus(&pane).map_err(le)?;
+                    }
+                } else {
+                    candidate.retain_move_view(&original, &tab);
+                }
                 let workspace = candidate
                     .workspaces
                     .iter()
@@ -115,7 +133,7 @@ impl Runtime {
                     Some(inverse),
                 )
             }
-            (None, None, Some(revision)) => {
+            (None, None, Some(revision)) if request.focus.is_none() => {
                 let inverse = undo
                     .as_ref()
                     .filter(|record| {
@@ -142,7 +160,10 @@ impl Runtime {
             }
         };
         let mut result = result;
-        if let Some(placement) = self.placement_guard(&original, &candidate, Default::default()) {
+        // A same-caller receipt at the exact revision restores an already admitted layout.
+        if inverse.is_some()
+            && let Some(placement) = self.placement_guard(&original, &candidate, Default::default())
+        {
             if placement.refused() {
                 return answer(json!({"placement":placement}));
             }
@@ -221,7 +242,6 @@ impl Source {
             }
         };
         self.close_empty_source(model, from, &tab)?;
-        model.activate_tab(&tab).map_err(le)?;
         model.heal_floats();
         Ok(tab)
     }

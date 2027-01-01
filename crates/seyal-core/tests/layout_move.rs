@@ -202,3 +202,70 @@ fn vertical_edge_moves_use_tiled_geometry_and_restore_a_zoomed_columns_tab() {
         before["model"]["workspaces"]
     );
 }
+
+fn tool_move(rt: &Arc<Runtime>, p: Value) -> Value {
+    use seyal_core::access::{self, Caller};
+    let caller = Caller {
+        scopes: ["control".into()].into(),
+        ..Caller::full()
+    };
+    access::with_caller(Some(caller), || ok(rt, "layout.move", p))
+}
+
+#[test]
+fn a_tool_move_keeps_the_active_workspace_tab_and_pane_until_focus_is_requested() {
+    let rt = Runtime::new();
+    let ws = ok(&rt, "workspace.create", json!({"name":"start"}))["workspace"].clone();
+    let first = ok(&rt, "tab.create", json!({"workspace":ws,"argv":ARGV}));
+    let other = ok(&rt, "workspace.create", json!({"name":"other"}))["workspace"].clone();
+    let moved = ok(&rt, "tab.create", json!({"workspace":other,"argv":ARGV}));
+    ok(&rt, "tab.activate", json!({"tab":first["tab"]}));
+    let request = json!({"source":{"kind":"pane","pane":moved["pane"]},
+        "destination":{"kind":"beside","pane":first["pane"],"edge":"bottom"}});
+    let result = tool_move(&rt, request.clone());
+    let layout = ok(&rt, "layout.get", json!({}));
+    let model = &layout["model"];
+    let workspace = &model["workspaces"][model["active_workspace"].as_u64().unwrap() as usize];
+    let tab = &workspace["tabs"][workspace["active_tab"].as_u64().unwrap() as usize];
+    assert_eq!(workspace["id"], ws);
+    assert_eq!(tab["id"], first["tab"]);
+    assert_eq!(tab["focus"], first["pane"]);
+    tool_move(&rt, json!({"restore":result["undo"]}));
+
+    tool_move(&rt, request);
+    ok(&rt, "pane.focus", json!({"pane":first["pane"]}));
+    tool_move(
+        &rt,
+        json!({
+            "source":{"kind":"pane","pane":moved["pane"]},
+            "destination":{"kind":"beside","pane":first["pane"],"edge":"top"},
+            "focus":true
+        }),
+    );
+    let layout = ok(&rt, "layout.get", json!({}));
+    assert_eq!(
+        layout["model"]["workspaces"][0]["tabs"][0]["focus"],
+        moved["pane"]
+    );
+}
+
+#[test]
+fn a_tools_bound_receipt_restores_its_previous_small_pane() {
+    let rt = Runtime::new();
+    let ws = ok(&rt, "workspace.create", json!({"name":"start"}))["workspace"].clone();
+    let first = ok(&rt, "tab.create", json!({"workspace":ws,"argv":ARGV}));
+    let small = ok(
+        &rt,
+        "pane.split",
+        json!({"pane":first["pane"],"dir":"right","argv":ARGV}),
+    );
+    let before = ok(&rt, "layout.get", json!({}));
+    let moved = tool_move(
+        &rt,
+        json!({"source":{"kind":"pane","pane":small["pane"]},
+        "destination":{"kind":"new_tab","workspace":ws,"index":1}}),
+    );
+    let restored = tool_move(&rt, json!({"restore":moved["undo"]}));
+    assert_eq!(restored["restored"], true, "{restored}");
+    assert_eq!(ok(&rt, "layout.get", json!({}))["rects"], before["rects"]);
+}

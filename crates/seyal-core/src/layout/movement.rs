@@ -96,4 +96,25 @@ impl Model {
         self.close_tab(source)?;
         Ok(())
     }
+
+    pub(crate) fn retain_move_view(&mut self, original: &Model, target: &str) {
+        // Moving a tab can update both workspaces' active tabs. Restore their identities
+        // where the previous tab still exists, and keep the source's fallback otherwise.
+        self.active_workspace = original.active_workspace;
+        for (before, after) in original.workspaces.iter().zip(&mut self.workspaces) {
+            if let Some(tab) = before.tabs.get(before.active_tab)
+                && let Some(index) = after.tabs.iter().position(|entry| entry.id == tab.id)
+            {
+                after.active_tab = index;
+            }
+        }
+        if let (Ok(before), Ok(after)) = (original.tab_ref(target), self.tab_mut(target))
+            && let Some(focus) = &before.focus
+            && let Some(root) = &after.root
+            && root.depth_of(focus).is_some()
+        {
+            after.focus.clone_from(&before.focus);
+            after.focus_history.clone_from(&before.focus_history);
+        }
+    }
 }

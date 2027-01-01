@@ -1,12 +1,12 @@
 //! Evaluate affected panes against the live PTY grid before publishing a layout change.
 
-use super::{PaneCells, PlacementReason, PlacementResult, PlacementWhere};
+use crate::agents::lifecycle::{PaneCells, PlacementReason, PlacementResult, PlacementWhere};
 use crate::sync::LockExt;
 use crate::{
     layout::{Model, Tab},
     runtime::Runtime,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Grid = (u16, u16);
 type Rect = [f32; 4];
@@ -16,6 +16,13 @@ pub(crate) struct PlacementProbe<'a> {
     pub pane: Option<&'a str>,
     /// A new tab's explicitly requested grid, or the initial grid when no view exists.
     pub grid: Option<Grid>,
+}
+
+pub(crate) struct PlacementGrid {
+    grid: Grid,
+    rects: Vec<(String, Rect)>,
+    pending: BTreeSet<String>,
+    sizes: BTreeMap<String, Grid>,
 }
 
 struct TabGrid {
@@ -41,7 +48,7 @@ impl Runtime {
         after: &Model,
         probe: PlacementProbe<'_>,
     ) -> Option<PlacementResult> {
-        if !super::tool_placement() {
+        if !self.tool_placement() {
             return None;
         }
         let needed = PaneCells {
@@ -158,71 +165,132 @@ impl Runtime {
         passed
     }
 
-    /// Keep the tab's last known grid while a topology edit is waiting for the client to
-    /// resize its PTYs. A stale full-width PTY must never imply a larger tab after a split.
+    /// Use the same insertion scheme as pane.split_auto, even for a pane token
+    /// whose admitted spawn action is pane.split.
+    pub(crate) fn agent_split_directions(
+        &self,
+        pane: &str,
+        tab_scheme: bool,
+    ) -> Result<(&'static str, &'static str), crate::proto::ErrorBody> {
+        use crate::layout::{Dir, InsertScheme, split_direction};
+        let model = self.model.locked().clone();
+        let tab = model
+            .tab_id_of_pane(pane)
+            .ok_or_else(|| crate::runtime::err("not_found", format!("no tiled pane {pane}")))?;
+        let tab = model.tab_ref(&tab).map_err(super::le)?;
+        let sessions = model
+            .panes
+            .iter()
+            .map(|p| (p.id.as_str(), p.session.as_str()))
+            .collect();
+        let grid = self.placement_tab_grid(&model, tab, &sessions);
+        let scheme = (!tab_scheme).then_some(InsertScheme::LongestSide);
+        let (dir, before) = model
+            .auto_insertion(pane, grid, scheme)
+            .map_err(super::le)?;
+        let other = match dir {
+            Dir::Right => Dir::Down,
+            Dir::Down => Dir::Right,
+        };
+        Ok((split_direction(dir, before), split_direction(other, before)))
+    }
+
+    /// Keep the last whole-tab grid when the PTYs still represent an earlier layout.
     pub(crate) fn seed_placement_grid(&self, tab: &str, session: &str) {
-        if let Some(grid) = self
-            .session(session)
-            .and_then(|session| session.placement_grid())
-        {
-            self.store_placement_grid(tab.to_owned(), grid, None);
+        if let Some(grid) = self.session(session).and_then(|s| s.placement_grid()) {
+            self.store_placement_grid(tab, grid, None);
         }
     }
 
     pub(crate) fn observe_placement_resize(&self, session: &str, size: Grid) {
-        if super::tool_placement() {
+        if !crate::access::acts_for_person(&crate::access::current()) {
             return;
         }
-        let basis = {
-            let model = self.model.locked();
-            let Some(pane) = model.panes.iter().find(|pane| pane.session == session) else {
-                return;
-            };
-            let Some(tab) = model.tab_id_of_pane(&pane.id) else {
-                return;
-            };
-            let Some(rect) = model
-                .tab_rects(&tab)
-                .ok()
-                .and_then(|rects| rects.into_iter().find(|(id, _)| id == &pane.id))
-                .map(|(_, rect)| rect)
-            else {
-                return;
-            };
-            (tab, rect)
+        let model = self.model.locked();
+        let Some(pane) = model.panes.iter().find(|pane| pane.session == session) else {
+            return;
         };
-        self.store_placement_grid(basis.0, size, Some(basis.1));
+        let Some(tab) = model.tab_id_of_pane(&pane.id) else {
+            return;
+        };
+        let pane = pane.id.clone();
+        drop(model);
+        self.store_placement_grid(&tab, size, Some(&pane));
     }
 
-    fn store_placement_grid(&self, tab: String, grid: Grid, rect: Option<Rect>) {
+    fn store_placement_grid(&self, tab: &str, size: Grid, pane: Option<&str>) {
         let cap = self.max_sessions();
         let model = self.model.locked();
+        let Some(rects) = view_rects(&model, tab) else {
+            return;
+        };
         let mut cache = self.st.placement_grids.locked();
         if cache.len() >= cap {
             cache.retain(|id, _| model.tab_ref(id).is_ok_and(|tab| tab.root.is_some()));
         }
-        if let Some(rect) = rect {
-            let previous = cache.get(&tab).copied().unwrap_or(grid);
-            let estimate = full_grid(grid, rect);
-            // A resize already queued by the client may describe the previous topology.
-            // Only a full-span pane can show growth on that axis without extrapolation.
-            let bounded = |estimated: u16, previous: u16, share: f32| {
-                if share >= 1.0 {
-                    estimated
-                } else {
-                    estimated.min(previous)
-                }
-            };
+        let Some(pane) = pane else {
+            // A tab is seeded with its first pane's actual startup dimensions.
+            let sizes = rects
+                .iter()
+                .filter(|(_, rect)| rect[2..] == [1.0, 1.0])
+                .map(|(id, _)| (id.clone(), size))
+                .collect();
+            cache.entry(tab.to_owned()).or_insert(PlacementGrid {
+                grid: size,
+                rects,
+                pending: BTreeSet::new(),
+                sizes,
+            });
+            return;
+        };
+        let Some((_, rect)) = rects.iter().find(|(id, _)| id == pane) else {
+            return;
+        };
+        let estimate = full_grid(size, *rect);
+        let Some(basis) = cache.get_mut(tab) else {
             cache.insert(
-                tab,
-                (
-                    bounded(estimate.0, previous.0, rect[2]),
-                    bounded(estimate.1, previous.1, rect[3]),
-                ),
+                tab.to_owned(),
+                PlacementGrid {
+                    grid: estimate,
+                    rects,
+                    pending: BTreeSet::new(),
+                    sizes: BTreeMap::from([(pane.to_owned(), size)]),
+                },
             );
-        } else {
-            cache.entry(tab).or_insert(grid);
+            return;
+        };
+        if basis.rects != rects {
+            basis.pending = rects
+                .iter()
+                .filter(|(id, rect)| {
+                    basis.pending.contains(id)
+                        || !basis
+                            .rects
+                            .iter()
+                            .any(|(old_id, old_rect)| old_id == id && old_rect[2..] == rect[2..])
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            basis
+                .sizes
+                .retain(|id, _| rects.iter().any(|(pane, _)| pane == id));
+            basis.rects = rects;
         }
+        // Repeated dimensions from the old shape cannot establish growth. Wait for
+        // evidence on each changed pane before lifting the previous whole-tab bound.
+        if basis.pending.contains(pane)
+            && basis.sizes.get(pane) == Some(&size)
+            && (estimate.0 > basis.grid.0 || estimate.1 > basis.grid.1)
+        {
+            return;
+        }
+        basis.sizes.insert(pane.to_owned(), size);
+        basis.pending.remove(pane);
+        basis.grid = if basis.pending.is_empty() {
+            estimate
+        } else {
+            min_grid(basis.grid, estimate)
+        };
     }
 
     fn placement_tab_grid(
@@ -231,26 +299,21 @@ impl Runtime {
         tab: &Tab,
         sessions: &BTreeMap<&str, &str>,
     ) -> Option<Grid> {
-        let basis = self.st.placement_grids.locked().get(&tab.id).copied();
-        let measured = model
-            .tab_rects(&tab.id)
-            .ok()?
+        let basis = self
+            .st
+            .placement_grids
+            .locked()
+            .get(&tab.id)
+            .map(|basis| basis.grid);
+        // Measure the kernel as well: a queued resize has yet to take effect, and
+        // an admitted managed resize can make the PTY smaller than the last view.
+        let measured = view_rects(model, &tab.id)?
             .into_iter()
-            .filter(|(_, r)| r[0] < 1.0 && r[0] + r[2] > 0.0 && r[2] > 0.0 && r[3] > 0.0)
-            .filter_map(|(pane, r)| {
+            .filter_map(|(pane, rect)| {
                 let size = self
                     .session(sessions.get(pane.as_str())?)?
                     .placement_grid()?;
-                if size.0 == 0 || size.1 == 0 {
-                    return None;
-                }
-                // Measuring a restored tab before a client sizes it cannot establish the
-                // whole-tab grid. Its PTYs still have their startup sizes.
-                Some(if basis.is_some() {
-                    full_grid(size, r)
-                } else {
-                    size
-                })
+                (size.0 != 0 && size.1 != 0).then(|| full_grid(size, rect))
             })
             .reduce(min_grid);
         match (basis, measured) {
@@ -306,6 +369,12 @@ fn placement_rects(model: &Model, tab: &Tab, grid: Grid) -> BTreeMap<String, Rec
             .map(|(id, _)| (id, [0.0; 4]))
             .collect(),
     }
+}
+
+fn view_rects(model: &Model, tab: &str) -> Option<Vec<(String, Rect)>> {
+    let mut rects = model.tab_rects(tab).ok()?;
+    rects.retain(|(_, r)| r[0] < 1.0 && r[0] + r[2] > 0.0 && r[2] > 0.0 && r[3] > 0.0);
+    Some(rects)
 }
 
 fn full_grid(size: Grid, rect: Rect) -> Grid {

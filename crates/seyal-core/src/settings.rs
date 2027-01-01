@@ -66,9 +66,15 @@ pub(crate) fn is_consent_key(key: &str) -> bool {
     CONSENT_KEYS.contains(&key)
 }
 
-/// Refuses a consent key to a caller without `approve`.
-pub(crate) fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> {
-    if CONSENT_KEYS.contains(&key) && !crate::access::current().has("approve") {
+/// Checks the caller before changing a protected setting.
+fn require_setting_write(key: &str) -> Result<(), crate::proto::ErrorBody> {
+    let caller = crate::access::current();
+    if matches!(key, "agents.min_pane_columns" | "agents.min_pane_lines")
+        && !crate::access::acts_for_person(&caller)
+    {
+        return Err(err("denied", format!("only a person may change {key}")));
+    }
+    if CONSENT_KEYS.contains(&key) && !caller.has("approve") {
         return Err(err(
             "denied",
             format!("{key} is the user's opt-in; changing it needs scope approve"),
@@ -565,7 +571,7 @@ impl Runtime {
         &self,
     ) -> Result<(), crate::proto::ErrorBody> {
         let stored: Vec<String> = self.settings.locked().values.keys().cloned().collect();
-        stored.iter().try_for_each(|k| require_consent(k))
+        stored.iter().try_for_each(|k| require_setting_write(k))
     }
 
     pub(crate) fn settings_call(
@@ -702,7 +708,7 @@ impl Runtime {
                 validate(d, &a.value).map_err(|e| err("invalid_params", e))?;
                 // Consent switches are a person's: a caller without `approve` (every profile and
                 // token) cannot turn one on, whatever else it may do to settings.
-                require_consent(d.key)?;
+                require_setting_write(d.key)?;
                 if let Some(e) = self.device_policy.refusal(d.key, d.key) {
                     return Err(e);
                 }
@@ -819,7 +825,7 @@ impl Runtime {
                     }
                 };
                 for k in &keys {
-                    require_consent(k)?;
+                    require_setting_write(k)?;
                 }
                 // A named key that the device policy locks is refused; a section or `all` leaves
                 // the locked keys alone (their stored values stay, the lock still applies).

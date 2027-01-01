@@ -9,6 +9,8 @@ mod modes;
 pub(super) mod move_action;
 mod pane_edit;
 mod pane_focus;
+mod placement_guard;
+pub(crate) use placement_guard::PlacementGrid;
 mod reopen_guard;
 mod ws_tab;
 
@@ -161,7 +163,7 @@ impl Runtime {
 
     fn apply_geometry(&self, method: &str, p: Value) -> Result<Flow, ErrorBody> {
         let inputs = self.geometry_inputs(method, &p);
-        if !crate::agents::lifecycle::tool_placement() {
+        if !self.tool_placement() {
             let out = self.geometry_edit(&mut self.model.locked(), method, p, inputs)?;
             return Ok(Flow::Settled(out));
         }
@@ -203,7 +205,7 @@ impl Runtime {
         grid: Option<(u16, u16)>,
         edit: impl FnOnce(&mut Model) -> Result<Option<String>, ErrorBody>,
     ) -> Result<Option<crate::agents::lifecycle::PlacementResult>, ErrorBody> {
-        if !crate::agents::lifecycle::tool_placement() {
+        if !self.tool_placement() {
             return Ok(None);
         }
         let original = self.model.locked().clone();
@@ -215,7 +217,7 @@ impl Runtime {
         Ok(self.placement_guard(
             &original,
             &candidate,
-            crate::agents::lifecycle::PlacementProbe {
+            placement_guard::PlacementProbe {
                 pane: pane.as_deref(),
                 grid,
             },
@@ -228,25 +230,6 @@ impl Runtime {
         edit: impl FnOnce(&mut Model, &str) -> Result<String, ErrorBody>,
     ) -> Result<Option<crate::agents::lifecycle::PlacementResult>, ErrorBody> {
         self.preview_layout_edit(grid, |model| edit(model, "").map(Some))
-    }
-
-    fn preview_pane_removal(
-        &self,
-        pane: &str,
-        check_owner: bool,
-    ) -> Result<Option<crate::agents::lifecycle::PlacementResult>, ErrorBody> {
-        self.preview_layout_edit(None, |model| {
-            let record = model
-                .panes
-                .iter()
-                .find(|record| record.id == pane)
-                .ok_or_else(|| err("not_found", format!("no pane {pane}")))?;
-            if check_owner {
-                self.check_owned_pane(record)?;
-            }
-            model.close_pane(pane).map_err(le)?;
-            Ok(None)
-        })
     }
 
     pub(crate) fn preview_first_workspace_pane(
@@ -332,7 +315,7 @@ mod coverage_tests {
 
     #[test]
     fn every_layout_action_declares_how_it_reaches_the_placement_guard() {
-        // Geometry routes through apply_geometry. Launch/reopen/removal paths check a
+        // Geometry routes through apply_geometry. Launch and reopen paths check a
         // candidate before their side effect. pane.new delegates to a checked launch.
         let preflight = [
             "pane.new",
@@ -340,9 +323,6 @@ mod coverage_tests {
             "pane.split_auto",
             "pane.attach",
             "pane.reopen",
-            "pane.detach",
-            "pane.close",
-            "pane.terminate",
             "tab.create",
             "workspace.activate_slot",
         ];
@@ -357,6 +337,9 @@ mod coverage_tests {
             "layout.template.save",
             "pane.broadcast_text",
             "pane.capture",
+            "pane.detach",
+            "pane.close",
+            "pane.terminate",
             "pane.close_others",
             "pane.cycle",
             "pane.focus",

@@ -74,6 +74,7 @@ runtime/layout_call workspace
 runtime/closed_tabs.rs workspace
 runtime/closed_tabs_tests.rs workspace
 runtime/sessions.rs workspace
+runtime/sessions/placement.rs workspace
 runtime/reopen_pane.rs workspace
 runtime/sessions_tests.rs workspace
 runtime/hints.rs workspace

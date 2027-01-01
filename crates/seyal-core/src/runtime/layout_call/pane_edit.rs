@@ -382,12 +382,6 @@ impl Runtime {
                         "pane.close requires confirm:true",
                     ));
                 }
-                if let Some(refusal) = self
-                    .preview_pane_removal(&a.pane, true)?
-                    .filter(|result| result.refused())
-                {
-                    return answer(json!({"placement": refusal}));
-                }
                 let retention = self
                     .settings
                     .locked()
@@ -478,12 +472,6 @@ impl Runtime {
                         "confirmation_required",
                         "pane.terminate requires confirm:true",
                     ));
-                }
-                if let Some(refusal) = self
-                    .preview_pane_removal(&a.pane, true)?
-                    .filter(|result| result.refused())
-                {
-                    return answer(json!({"placement": refusal}));
                 }
                 let (sid, empty, closed_workspace) = {
                     let mut model = self.model.locked();

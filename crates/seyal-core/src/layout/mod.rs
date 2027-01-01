@@ -356,6 +356,7 @@ fn nf<T>(what: &str, id: &str) -> R<T> {
 pub(crate) mod ext;
 mod float;
 mod modes;
+pub(crate) use modes::split_direction;
 mod movement;
 mod ops;
 mod templates;

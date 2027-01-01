@@ -5,9 +5,9 @@ use super::super::ActionSpec;
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "layout.move",
-        description: "Move a live pane or tab to an indexed new tab, beside a pane, into a tab, or to a new workspace. Returns previous place and an immediate restore receipt",
+        description: "Move a live pane or tab to an indexed new tab, beside a pane, into a tab, or to a new workspace. With focus:true it selects the destination. Returns previous place and an immediate restore receipt",
         scope: "control",
-        params: "{source?:object, destination?:object, restore?:integer, expected_revision?:integer}",
+        params: "{source?:object, destination?:object, focus?:bool, restore?:integer, expected_revision?:integer}",
     },
     ActionSpec {
         name: "workspace.create",

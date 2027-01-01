@@ -318,7 +318,7 @@ impl SessMeta {
 pub struct State {
     pub revision: AtomicU64,
     /// Last known whole-tab grids, used while the PTYs catch up with a topology change.
-    pub(crate) placement_grids: Mutex<HashMap<String, (u16, u16)>>,
+    pub(crate) placement_grids: Mutex<HashMap<String, super::layout_call::PlacementGrid>>,
     pub gate: crate::lockrank::Ranked<()>,
     pub persist: crate::lockrank::Ranked<persist::Status>,
     pub meta: Mutex<HashMap<String, SessMeta>>,
@@ -579,8 +579,8 @@ impl Runtime {
             return Some(self.state_call(m, p.clone()));
         }
         if LAYOUT_MUTATIONS.contains(&m)
-            || (crate::agents::lifecycle::tool_placement()
-                && (super::layout_call::is_geometry_edit(m) || m == "workspace.activate_slot"))
+            || ((super::layout_call::is_geometry_edit(m) || m == "workspace.activate_slot")
+                && self.tool_placement())
             || m == "layout.move"
         {
             return Some(self.serialized_layout(m, p.clone()));

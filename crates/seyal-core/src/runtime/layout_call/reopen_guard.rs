@@ -6,7 +6,7 @@ impl Runtime {
     pub(super) fn reopen_placement(
         &self,
     ) -> Result<Option<crate::agents::lifecycle::PlacementResult>, ErrorBody> {
-        if !crate::agents::lifecycle::tool_placement() {
+        if !self.tool_placement() {
             return Ok(None);
         }
         let queue = self.undo_closed.locked();

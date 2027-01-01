@@ -309,7 +309,16 @@ fn an_agent_needs_a_grant_for_the_host_and_a_pane() {
     let key = public_key(&d);
     let (tool, marker) = fake_copy_id(&d);
     set(&r, "remote.ssh_copy_id_path", &tool.to_string_lossy());
-    let pane = anchor(&r);
+    let workspace = ok(&r, "workspace.create", json!({"name":"install key"}));
+    let pane = ok(
+        &r,
+        "tab.create",
+        json!({"workspace":workspace["workspace"],
+        "cols":160,"rows":40,"argv":["/bin/sh","-c","sleep 120"]}),
+    )["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let fp = ok(
         &r,
         "host.install_key",

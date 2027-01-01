@@ -469,3 +469,38 @@ fn bare_worktree(repo: &Path, name: &str) -> PathBuf {
             .join(name)
     }
 }
+
+#[test]
+fn a_worktree_open_refusal_still_returns_the_created_checkout() {
+    use seyal_core::access::{self, Caller};
+
+    let directory = repo("placement-refusal");
+    let rt = Runtime::new();
+    rt.call("files.roots", json!({"set":[directory]})).unwrap();
+    let ws = workspace(&rt);
+    rt.call(
+        "tab.create",
+        json!({"workspace":ws,"cols":40,"rows":24,
+        "argv":["/bin/sh","-c","exec sleep 60"]}),
+    )
+    .unwrap();
+    let caller = Caller {
+        scopes: vec!["control".into()],
+        ..Caller::full()
+    };
+    let created = access::with_caller(Some(caller), || {
+        rt.call(
+            "worktree.create",
+            json!({"repo":directory,"name":"untiled",
+            "workspace":ws,"open":true,"focus":true}),
+        )
+        .unwrap()
+    });
+    assert!(Path::new(created["path"].as_str().unwrap()).is_dir());
+    assert!(created["opened"].is_null());
+    assert_eq!(created["placement"]["reason"], "minimum_size");
+    assert_eq!(
+        created["placement"]["available"],
+        json!({"columns":40,"lines":24})
+    );
+}

@@ -5,8 +5,6 @@ use crate::agents::launch::{Origin, Resolved};
 use crate::runtime::params;
 use serde::{Deserialize, Serialize};
 
-mod guard;
-pub(crate) use guard::PlacementProbe;
 use serde_json::json;
 
 /// Where `agent.start` puts the new agent.
@@ -185,12 +183,12 @@ impl Runtime {
             }
         };
         let (before_tab, before_focus) = self.active_tab_and_focus();
-        let source = crate::pane_spawn::origin();
+        let source = self.placement_source_pane();
         let anchor = if let Some(source) = &source {
-            if self.tab_of_pane_id(&source.pane).is_none() {
+            if self.tab_of_pane_id(source).is_none() {
                 return Err(err("not_found", "the source pane is no longer attached"));
             }
-            Some(source.pane.clone())
+            Some(source.clone())
         } else {
             pl.anchor
                 .clone()
@@ -210,7 +208,7 @@ impl Runtime {
             }
             _ => false,
         };
-        let tool_origin = crate::agents::lifecycle::tool_placement();
+        let tool_origin = self.tool_placement();
         let mut placement = None;
         let made = if in_tab {
             let Some(pane) = anchor.clone() else {
@@ -234,12 +232,15 @@ impl Runtime {
                 } else {
                     self.largest_pane(&pane).unwrap_or(pane)
                 };
-                if tool_origin {
+                let tab_scheme = self.setting_str("agents.auto_scheme") == "tab";
+                if tool_origin || source.is_some() {
+                    let (preferred, alternate) =
+                        self.agent_split_directions(&target, tab_scheme)?;
                     let args =
                         |dir| json!({"pane": target, "dir": dir, "argv": argv, "cwd": pl.cwd});
-                    let first = place("pane.split", args("right"))?;
+                    let first = place("pane.split", args(preferred))?;
                     if placement_refused(&first) {
-                        let second = place("pane.split", args("down"))?;
+                        let second = place("pane.split", args(alternate))?;
                         if placement_refused(&second) {
                             first
                         } else {
@@ -249,8 +250,7 @@ impl Runtime {
                         first
                     }
                 } else {
-                    let scheme =
-                        (self.setting_str("agents.auto_scheme") != "tab").then_some("longest_side");
+                    let scheme = (!tab_scheme).then_some("longest_side");
                     place(
                         "pane.split_auto",
                         json!({"pane": target, "argv": argv, "cwd": pl.cwd, "scheme": scheme}),
@@ -296,7 +296,7 @@ impl Runtime {
                 )?
             }
         };
-        let made = if tool_origin && !made["placement"].is_null() {
+        let made = if !made["placement"].is_null() {
             let mut outcome: PlacementResult = params(made["placement"].clone())?;
             if placement_refused(&made) {
                 let cwd = pl.cwd.as_deref().map(std::path::Path::new);
@@ -311,7 +311,11 @@ impl Runtime {
         } else {
             made
         };
-        let session = made["session"].as_str().unwrap_or_default().to_string();
+        let session = made["session"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| err("internal", "agent placement returned no session"))?
+            .to_owned();
         let pane = made["pane"].as_str().map(String::from);
         if let Some(p) = &pane {
             let _ = self.call("pane.title", json!({"pane": p, "title": name}));
@@ -344,9 +348,4 @@ impl Runtime {
 /// Direct layout actions use a typed no-op when a tool's proposal cannot fit.
 pub(crate) fn placement_refused(reply: &serde_json::Value) -> bool {
     reply["placement"]["reason"] == "minimum_size"
-}
-
-pub(crate) fn tool_placement() -> bool {
-    crate::pane_spawn::origin().is_some()
-        || !crate::access::acts_for_person(&crate::access::current())
 }

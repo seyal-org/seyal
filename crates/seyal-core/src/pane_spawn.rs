@@ -18,6 +18,7 @@ pub(crate) struct Origin {
     session: String,
     reserved: bool,
     activity_creator: Option<Occupant>,
+    token: Option<String>,
 }
 
 impl Origin {
@@ -383,6 +384,50 @@ impl Runtime {
         Ok(())
     }
 
+    pub(crate) fn placement_source_pane(&self) -> Option<String> {
+        origin().map(|source| source.pane)
+    }
+
+    /// Classify the current caller for pane sizing only. A pane credential keeps all
+    /// its ordinary scope, target, and spawn limits.
+    pub(crate) fn tool_placement(&self) -> bool {
+        let source = origin();
+        let caller = crate::access::current();
+        if source.is_none() && crate::access::acts_for_person(&caller) {
+            return false;
+        }
+        let Some((pane, session)) = source
+            .as_ref()
+            .map(|source| (source.pane.as_str(), source.session.as_str()))
+            .or_else(|| crate::access::spawn_source(&caller))
+        else {
+            return true;
+        };
+        let token = source
+            .as_ref()
+            .and_then(|source| source.token.as_deref())
+            .or(caller.token.as_deref());
+        let opened_by_person = token.is_some_and(|id| {
+            self.tokens().items.iter().any(|grant| {
+                grant.id == id
+                    && grant.person_opened_pane
+                    && matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == session)
+                    && grant.panes.as_deref().is_some_and(|panes| panes == [pane])
+            })
+        });
+        if !opened_by_person {
+            return true;
+        }
+        // The launch has already bound a run to this session even if the program
+        // is quick enough to call before its agent record is published.
+        self.has_pending_run_launch(session)
+            || self
+                .agents
+                .locked()
+                .values()
+                .any(|agent| agent.session == session && agent.pane.as_deref() == Some(pane))
+    }
+
     pub(crate) fn pane_spawn_gate(
         &self,
         c: &Caller,
@@ -643,6 +688,7 @@ impl Runtime {
             session: session.into(),
             reserved: true,
             activity_creator: None,
+            token: caller.token.clone(),
         };
         let workspace = if method == "tab.create" {
             Some(crate::runtime::need(&p, "workspace")?)
@@ -770,6 +816,7 @@ mod tests {
                 session: parent_session.clone(),
                 reserved: true,
                 activity_creator: None,
+                token: None,
             },
             || {
                 rt.call(
@@ -833,6 +880,7 @@ mod tests {
                     session: parent.into(),
                     reserved: true,
                     activity_creator: None,
+                    token: None,
                 },
                 || {
                     tree.locked().record(child, None);
@@ -878,6 +926,7 @@ mod tests {
                 session: "lead-session".into(),
                 reserved: true,
                 activity_creator: None,
+                token: None,
             },
             || tree.locked().record("headless-acp-session", None),
         );
@@ -905,6 +954,7 @@ mod tests {
             session: pane["session"].as_str().unwrap().into(),
             reserved: true,
             activity_creator: None,
+            token: None,
         };
         rt.call("session.close", json!({"session":origin.session}))
             .unwrap();

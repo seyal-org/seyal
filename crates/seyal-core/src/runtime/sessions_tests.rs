@@ -512,6 +512,7 @@ fn full_legacy_token_store_does_not_block_cold_restore_or_explicit_reissue() {
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin: None,
+            person_opened_pane: false,
             protected: false,
             kube_contexts: None,
             families: None,

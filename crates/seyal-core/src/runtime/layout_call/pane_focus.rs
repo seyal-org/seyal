@@ -43,12 +43,6 @@ impl Runtime {
             }
             "pane.detach" => {
                 let a: P = params(p)?;
-                if let Some(refusal) = self
-                    .preview_pane_removal(&a.pane, false)?
-                    .filter(|result| result.refused())
-                {
-                    return answer(json!({"placement": refusal}));
-                }
                 let (session, empty) = self.model.locked().close_pane(&a.pane).map_err(le)?;
                 self.prune_session_meta(&session);
                 // The session stays alive and keeps its name; nothing is terminated.

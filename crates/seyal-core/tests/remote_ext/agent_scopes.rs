@@ -216,10 +216,11 @@ fn a_grant_opens_saved_host_panes_that_survive_revoke_unless_the_setting_is_on()
             json!({"key": "connections.revoke_close_panes", "value": close}),
         );
         let host = add(&r, "web", "web.example", json!({}));
+        let workspace = ok(&r, "workspace.create", json!({"name":"host grant"}));
         let anchor = ok(
             &r,
-            "pane.new",
-            json!({"argv": ["/bin/sh", "-c", "sleep 60"]}),
+            "tab.create",
+            json!({"workspace":workspace["workspace"],"cols":160,"rows":40,"argv": ["/bin/sh", "-c", "sleep 60"]}),
         )["pane"]
             .as_str()
             .unwrap()

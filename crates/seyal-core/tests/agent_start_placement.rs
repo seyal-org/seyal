@@ -386,3 +386,443 @@ fn unchanged_pty_sizes_after_a_manual_split_cannot_inflate_the_tab_grid() {
         json!({"columns":40,"lines":12})
     );
 }
+
+#[test]
+fn a_split_tab_can_shrink_then_grow_again() {
+    let rt = Runtime::new();
+    let first = initial(&rt, 240, 40);
+    let second = ok(
+        &rt,
+        "pane.split",
+        json!({"pane":first["pane"],"dir":"right","argv":ARGV}),
+    );
+    let caller = tool(&rt);
+    let resize = |cols| {
+        for pane in [&first, &second] {
+            ok(
+                &rt,
+                "session.resize",
+                json!({"session":pane["session"],"cols":cols,"rows":40}),
+            );
+            wait_for_grid(&rt, &pane["session"], cols, 40);
+        }
+    };
+    resize(40);
+    let narrow = start(&rt, &caller, "too-narrow", &first["pane"], "split", "down");
+    assert_eq!(
+        narrow["placement"]["available"],
+        json!({"columns":40,"lines":20})
+    );
+    assert!(narrow["pane"].is_null());
+    resize(120);
+    let wide = start(&rt, &caller, "wide-again", &first["pane"], "split", "down");
+    assert_eq!(wide["placement"]["placed"]["kind"], "pane", "{wide}");
+    assert_grid(&rt, &wide["session"], 120, 20);
+}
+
+#[test]
+fn a_restarted_split_tab_uses_a_full_tab_estimate() {
+    let path = common::unique_dir("placement-restart").join("layout.json");
+    let first = {
+        let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
+        let first = initial(&rt, 240, 40);
+        ok(
+            &rt,
+            "pane.split",
+            json!({"pane":first["pane"],"dir":"right","argv":ARGV}),
+        );
+        rt.shutdown(Duration::from_secs(5));
+        first
+    };
+    let rt = Runtime::try_with_state(Some(path)).unwrap();
+    let restored = rt.cold_restore();
+    assert_eq!(
+        restored["restored"].as_array().unwrap().len(),
+        2,
+        "{restored}"
+    );
+    let started = start(
+        &rt,
+        &tool(&rt),
+        "after-restart",
+        &first["pane"],
+        "split",
+        "down",
+    );
+    assert_eq!(started["placement"]["placed"]["kind"], "pane", "{started}");
+    assert_grid(&rt, &started["session"], 80, 12);
+}
+
+#[test]
+fn tool_auto_uses_the_tab_scheme_when_configured() {
+    let rt = Runtime::new();
+    let first = initial(&rt, 240, 40);
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.auto_scheme","value":"tab"}),
+    );
+    ok(
+        &rt,
+        "layout.scheme.set",
+        json!({"tab":first["tab"],"scheme":"alternating"}),
+    );
+    ok(
+        &rt,
+        "tab.autobalance",
+        json!({"tab":first["tab"],"on":false}),
+    );
+    let second = ok(
+        &rt,
+        "pane.split",
+        json!({"pane":first["pane"],"dir":"right","argv":ARGV}),
+    );
+    for pane in [&first, &second] {
+        ok(
+            &rt,
+            "session.resize",
+            json!({"session":pane["session"],"cols":120,"rows":40}),
+        );
+        wait_for_grid(&rt, &pane["session"], 120, 40);
+    }
+    let started = start(
+        &rt,
+        &tool(&rt),
+        "tab-scheme",
+        &second["pane"],
+        "auto",
+        "right",
+    );
+    assert_eq!(
+        started["placement"]["available"],
+        json!({"columns":120,"lines":20}),
+        "{started}"
+    );
+    assert_grid(&rt, &started["session"], 120, 20);
+}
+
+#[test]
+fn closing_an_agent_ends_its_session_even_when_rebalancing_shrinks_a_pane() {
+    let rt = Runtime::new();
+    let first = initial(&rt, 80, 24);
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"layout.autobalance","value":false}),
+    );
+    let agent = start(
+        &rt,
+        &Caller::full(),
+        "closing",
+        &first["pane"],
+        "split",
+        "down",
+    );
+    ok(
+        &rt,
+        "pane.split",
+        json!({"pane":first["pane"],"dir":"right","ratio":0.9,"argv":ARGV}),
+    );
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"layout.autobalance","value":true}),
+    );
+    access::with_caller(Some(tool(&rt)), || {
+        ok(
+            &rt,
+            "agent.close",
+            json!({"agent":"closing","confirm":true}),
+        );
+    });
+    assert!(rt.session(agent["session"].as_str().unwrap()).is_none());
+    assert!(rt.call("agent.get", json!({"agent":"closing"})).is_err());
+}
+
+#[test]
+fn agents_cannot_change_or_reset_the_placement_limits() {
+    let rt = Runtime::new();
+    let caller = tool(&rt);
+    for (key, value) in [
+        ("agents.min_pane_columns", 55),
+        ("agents.min_pane_lines", 11),
+    ] {
+        ok(&rt, "settings.set", json!({"key":key,"value":value}));
+        access::with_caller(Some(caller.clone()), || {
+            for (action, params) in [
+                ("settings.set", json!({"key":key,"value":value + 1})),
+                ("settings.reset", json!({"key":key})),
+                ("settings.reset", json!({"section":"agents"})),
+            ] {
+                assert_eq!(rt.call(action, params).unwrap_err().code, "denied");
+            }
+        });
+        assert_eq!(ok(&rt, "settings.get", json!({"key":key}))["value"], value);
+    }
+}
+
+#[test]
+fn seyalctl_run_checks_refusals_in_text_json_and_wait_modes() {
+    use seyal_core::server;
+    use std::{
+        cell::Cell,
+        os::unix::net::{UnixListener, UnixStream},
+        process::Command,
+    };
+
+    let rt = Runtime::new();
+    let ws = ok(&rt, "workspace.create", json!({"name":"person"}));
+    let pane = ok(
+        &rt,
+        "tab.create",
+        json!({"workspace":ws["workspace"],"cols":80,"rows":24,
+        "argv":["/bin/sh","-c",r#"printf 'TOK=%s\n' "$SEYAL_PANE_TOKEN"; exec sleep 60"#]}),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let token = loop {
+        let result = ok(&rt, "session.read", json!({"session":pane["session"]}));
+        if let Some(token) = result["text"]
+            .as_str()
+            .and_then(|s| s.split_once("TOK="))
+            .and_then(|(_, tail)| tail.split_whitespace().next())
+            .filter(|s| s.starts_with("syt_"))
+        {
+            break token.to_owned();
+        }
+        assert!(Instant::now() < deadline, "pane token did not arrive");
+        thread::sleep(Duration::from_millis(10));
+    };
+    let socket = common::unique_socket("placement-cli");
+    let listener = UnixListener::bind(&socket).expect("bind real Core test socket");
+    struct Limited(UnixListener, Cell<usize>);
+    impl server::Accept for Limited {
+        fn accept(&self) -> std::io::Result<Option<UnixStream>> {
+            let remaining = self.1.get();
+            if remaining == 0 {
+                return Ok(None);
+            }
+            let (stream, _) = self.0.accept()?;
+            self.1.set(remaining - 1);
+            Ok(Some(stream))
+        }
+    }
+    let serving = thread::spawn({
+        let rt = rt.clone();
+        move || {
+            server::serve_accepting(
+                rt,
+                &Limited(listener, Cell::new(4)),
+                seyal_core::limits::global(),
+            )
+            .unwrap()
+        }
+    });
+    let run = |json, wait| {
+        let mut cli = Command::new(env!("CARGO_BIN_EXE_seyalctl"));
+        cli.env("SEYAL_SOCKET", &socket)
+            .env("SEYAL_PANE", pane["pane"].as_str().unwrap())
+            .env("SEYAL_PANE_TOKEN", &token);
+        if json {
+            cli.arg("--json");
+        }
+        cli.arg("run");
+        if wait {
+            cli.args(["--wait", "--timeout", "500"]);
+        }
+        cli.args(["--", "/usr/bin/true"]).output().unwrap()
+    };
+    let person = run(false, false);
+    assert!(
+        person.status.success(),
+        "{}",
+        String::from_utf8_lossy(&person.stderr)
+    );
+    ok(
+        &rt,
+        "pane.report",
+        json!({"pane":pane["pane"],"state":"idle","seq":1}),
+    );
+    for (json, wait) in [(false, false), (true, false), (true, true)] {
+        let output = run(json, wait);
+        assert!(!output.status.success(), "{output:?}");
+        if json {
+            let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(reply["placement"]["reason"], "minimum_size");
+        }
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            message.contains("50 columns")
+                && message.contains("10 lines")
+                && message.contains("available"),
+            "{message}"
+        );
+    }
+    serving.join().unwrap();
+}
+
+#[test]
+fn an_eighty_column_tab_cannot_give_a_tool_two_readable_side_by_side_panes() {
+    let rt = Runtime::new();
+    let first = initial(&rt, 80, 24);
+    let result = start(
+        &rt,
+        &tool(&rt),
+        "side-by-side",
+        &first["pane"],
+        "split",
+        "right",
+    );
+    assert!(result["pane"].is_null());
+    assert_eq!(
+        result["placement"],
+        json!({
+            "reason":"minimum_size",
+            "needed":{"columns":50,"lines":10},
+            "available":{"columns":40,"lines":24},
+            "placed":{"kind":"headless"}
+        })
+    );
+}
+
+#[test]
+fn pane_token_sizing_follows_the_person_or_agent_who_opened_the_pane() {
+    let rt = Runtime::new();
+    let first = initial(&rt, 80, 24);
+    let call_in = |pane: &Value, dir| {
+        let grants = ok(&rt, "token.list", json!({}));
+        let label = format!("pane {}", pane["pane"].as_str().unwrap());
+        let grant = grants
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|grant| grant["label"] == label)
+            .unwrap();
+        let caller = Caller {
+            token: Some(grant["token_id"].as_str().unwrap().into()),
+            scopes: vec!["read".into(), "input".into(), "spawn".into()],
+            panes: Some(vec![pane["pane"].as_str().unwrap().into()]),
+            sessions: Some(vec![pane["session"].as_str().unwrap().into()]),
+            ..Caller::full()
+        };
+        access::with_caller(Some(caller), || {
+            let denied = rt.call(
+                "settings.set",
+                json!({"key":"agents.min_pane_columns","value":1}),
+            );
+            assert!(denied.is_err());
+            ok(&rt, "pane.new", json!({"dir":dir,"argv":ARGV}))
+        })
+    };
+    let child = call_in(&first, "right");
+    assert!(child["pane"].is_string(), "{child}");
+    assert!(child["placement"].is_null());
+    let grandchild = call_in(&child, "right");
+    assert!(grandchild["pane"].is_string(), "{grandchild}");
+    ok(
+        &rt,
+        "pane.report",
+        json!({"pane":first["pane"],"state":"idle","seq":1}),
+    );
+    let result = call_in(&first, "right");
+    assert_eq!(result["placement"]["reason"], "minimum_size");
+
+    let wide = initial(&rt, 240, 40);
+    ok(
+        &rt,
+        "pane.report",
+        json!({"pane":wide["pane"],"state":"idle","seq":1}),
+    );
+    let tool_child = call_in(&wide, "right");
+    assert_eq!(tool_child["placement"]["reason"], "placed");
+    ok(
+        &rt,
+        "session.resize",
+        json!({"session":wide["session"],"cols":60,"rows":40}),
+    );
+    ok(
+        &rt,
+        "session.resize",
+        json!({"session":tool_child["session"],"cols":60,"rows":40}),
+    );
+    wait_for_grid(&rt, &wide["session"], 60, 40);
+    wait_for_grid(&rt, &tool_child["session"], 60, 40);
+    let result = call_in(&tool_child, "right");
+    assert_eq!(result["placement"]["reason"], "minimum_size");
+}
+
+#[test]
+fn stale_resizes_for_both_panes_cannot_inflate_a_rotated_tab() {
+    let rt = Runtime::new();
+    let first = initial(&rt, 80, 24);
+    let second = ok(
+        &rt,
+        "pane.split",
+        json!({"pane":first["pane"],"dir":"down","argv":ARGV}),
+    );
+    let send_stacked_sizes = || {
+        for pane in [&first, &second] {
+            ok(
+                &rt,
+                "session.resize",
+                json!({"session":pane["session"],"cols":80,"rows":12}),
+            );
+        }
+    };
+    send_stacked_sizes();
+    ok(&rt, "pane.rotate_split", json!({"pane":first["pane"]}));
+    send_stacked_sizes();
+
+    let result = start(
+        &rt,
+        &tool(&rt),
+        "after-rotate",
+        &first["pane"],
+        "split",
+        "right",
+    );
+    assert_eq!(
+        result["placement"]["placed"]["kind"], "headless",
+        "{result}"
+    );
+    assert_eq!(result["placement"]["available"]["columns"], 26);
+}
+
+#[test]
+fn a_managed_resize_cannot_leave_the_guard_using_an_older_wider_grid() {
+    let rt = Runtime::new();
+    let first = initial(&rt, 240, 40);
+    let caller = tool(&rt);
+    access::with_caller(Some(caller.clone()), || {
+        ok(
+            &rt,
+            "session.resize",
+            json!({"session":first["session"],"cols":80,"rows":24}),
+        );
+    });
+    wait_for_grid(&rt, &first["session"], 80, 24);
+    let started = start(
+        &rt,
+        &caller,
+        "after-managed-resize",
+        &first["pane"],
+        "split",
+        "right",
+    );
+    assert!(started["pane"].is_null(), "{started}");
+    assert_eq!(
+        started["placement"]["available"],
+        json!({"columns":40,"lines":24})
+    );
+}
+
+fn wait_for_grid(rt: &Arc<Runtime>, session: &Value, cols: u16, rows: u16) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let got = ok(rt, "session.read", json!({"session":session}));
+        if got["cols"] == cols && got["rows"] == rows {
+            return;
+        }
+        assert!(Instant::now() < deadline, "expected {cols}x{rows}: {got}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}

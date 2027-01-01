@@ -14,7 +14,8 @@ use crate::sync::LockExt;
 
 mod placement;
 pub(crate) use placement::{
-    CallerAgent, Place, PlacementProbe, PlacementResult, placement_refused, tool_placement,
+    CallerAgent, PaneCells, Place, PlacementReason, PlacementResult, PlacementWhere,
+    placement_refused,
 };
 use std::sync::Arc;
 

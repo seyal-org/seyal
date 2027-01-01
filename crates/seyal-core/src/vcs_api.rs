@@ -219,11 +219,15 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
                     "tab.create",
                     json!({"workspace": a.workspace, "name": name, "cwd": w.path}),
                 )?;
-                if a.focus {
-                    rt.call("tab.activate", json!({"tab": t["tab"]}))?;
-                    rt.call("pane.focus", json!({"pane": t["pane"]}))?;
+                if t["placement"]["reason"] == "minimum_size" {
+                    out["placement"] = t["placement"].clone();
+                } else {
+                    if a.focus {
+                        rt.call("tab.activate", json!({"tab": t["tab"]}))?;
+                        rt.call("pane.focus", json!({"pane": t["pane"]}))?;
+                    }
+                    out["opened"] = json!({"tab": t["tab"], "pane": t["pane"], "session": t["session"], "focused": a.focus});
                 }
-                out["opened"] = json!({"tab": t["tab"], "pane": t["pane"], "session": t["session"], "focused": a.focus});
             }
             Ok(out)
         }

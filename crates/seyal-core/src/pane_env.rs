@@ -412,6 +412,7 @@ impl Runtime {
         pane: Option<&str>,
     ) -> Result<String, crate::proto::ErrorBody> {
         let subject = format!("{SUBJECT}{session}");
+        let by_person = pane.is_some() && !self.tool_placement();
         let mut tokens = self.tokens();
         let mut scopes = vec!["read".into(), "input".into()];
         if pane.is_some() {
@@ -419,7 +420,7 @@ impl Runtime {
         }
         let label = pane.map_or_else(|| format!("session {session}"), |p| format!("pane {p}"));
         tokens
-            .issue_pane(
+            .issue_pane_with_placement(
                 &label,
                 &subject,
                 scopes,
@@ -430,6 +431,7 @@ impl Runtime {
                 ),
                 TOKEN_TTL_SECS,
                 session,
+                by_person,
             )
             .map(|(_, secret)| secret)
             .map_err(|(code, message)| {
