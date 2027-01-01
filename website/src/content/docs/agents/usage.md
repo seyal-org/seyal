@@ -12,7 +12,7 @@ seyal --ctl usage.summary '{"by":"agent"}'
 seyal --ctl usage.export
 ```
 
-The [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) records which lifecycle and integration paths were exercised per kind. Usage still requires a report that includes usage figures. (**Not in release 0.0.1-beta.6**)
+The [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) records which lifecycle and integration paths were exercised per kind. Usage still requires a report that includes usage figures. (**Not in release 1.0.0**)
 
 ## Set a budget
 

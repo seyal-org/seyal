@@ -1,9 +1,9 @@
 ---
 title: Action reference
-description: Every runtime action in Seyal 0.0.1-beta.6, grouped by what it works on.
+description: Every runtime action in Seyal 1.0.0, grouped by what it works on.
 ---
 
-Everything Seyal can do is an action with a name. The palette, the [CLI](/reference/cli/), the [socket API](/reference/socket-api/) and [MCP](/reference/mcp/) all call the same ones. This page lists the 621 actions of the app’s background service in 0.0.1-beta.6, so you can see what is there and find the name to look up.
+Everything Seyal can do is an action with a name. The palette, the [CLI](/reference/cli/), the [socket API](/reference/socket-api/) and [MCP](/reference/mcp/) all call the same ones. This page lists the 621 actions of the app’s background service in 1.0.0, so you can see what is there and find the name to look up.
 
 ## Look up one action
 

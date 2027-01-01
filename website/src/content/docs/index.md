@@ -47,7 +47,7 @@ Choose **Keyboard Shortcuts…** in the palette (**Cmd+Shift+P**) to see your ef
 Intel Macs, Linux desktop, and Windows have no supported desktop build. Seyal has no remote network transport yet. [See the evidence and current limits](/help/release-status/).
 :::
 
-![Seyal with a tab of two split terminal panes in a demo project and the Changes panel showing a Git diff](/images/release-0-0-1-beta-6/workspace-and-changes.png)
+![Seyal with a tab of two split terminal panes in a demo project and the Changes panel showing a Git diff](/images/release-1-0-0/workspace-and-changes.png)
 
 *Tabs and panes on the left, two split panes, and the Changes panel. A synthetic sample project, rendered offscreen by the scene runner on macOS from commit 3c2cfb6a8, shortly before this release. Small details can differ.*
 
@@ -63,6 +63,6 @@ New to Seyal? Read the [product overview](/start/overview/) first.
 
 Pages describe what Seyal does today. Anything planned lives on the [release status](/help/release-status/) page, not in the guides. Release status links each claim to its evidence.
 
-These guides were checked against 0.0.1-beta.6. A feature added after that beta says **Not in release 0.0.1-beta.6** beside it. If you run that beta or an older one, you do not have it. See [what was added since](/help/release-status/#added-after-this-release).
+These guides were checked against 1.0.0. A feature added after that beta says **Not in release 1.0.0** beside it. If you run that beta or an older one, you do not have it. See [what was added since](/help/release-status/#added-after-this-release).
 
 For your assistant, use the [agent guide](/agents/agent-guide/) ([Markdown](/raw/agents/agent-guide.md)).

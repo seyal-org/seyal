@@ -33,12 +33,12 @@ test.describe('closing sections without JavaScript', () => {
     await page.goto('/');
     for (const name of [
       'Close the window. Work keeps going.',
-      'Seyal is in public beta.',
+      'Seyal is available.',
     ]) {
       await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
     }
     await expect(page.locator('#how')).toContainText('Restart the Mac');
-    await expect(page.getByRole('link', { name: 'Download the beta' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Download Seyal' })).toBeVisible();
     // No scroll length is reserved for animations that cannot run.
     expect(await sectionHeight(page, 'how')).toBeLessThan(900);
     for (const id of ['how', 'follow']) {
@@ -163,8 +163,8 @@ test.describe('closing section', () => {
     await gotoReady(page, '/');
     const f = page.locator('#follow');
     await f.scrollIntoViewIfNeeded();
-    await expect(f).toContainText('The public beta is available');
-    for (const name of ['Download the beta', 'Read the docs']) {
+    await expect(f).toContainText('The stable release is available');
+    for (const name of ['Download Seyal', 'Read the docs']) {
       const b = (await f.getByRole('link', { name }).boundingBox())!;
       expect(b.height).toBeGreaterThanOrEqual(44);
     }

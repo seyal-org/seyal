@@ -71,7 +71,7 @@ seyal --ctl worktree.remove '{"repo":"'"$PWD"'","name":"fix-login"}'
 - **Uncommitted changes:** you get `git_failed: worktree has uncommitted or untracked changes`. Commit them, or discard them on purpose.
 - **Commits made since you created it:** you get `branch seyal/fix-login has 1 commit(s) beyond its baseline`. The message suggests merging, but merging does not clear it. Add `"force":true` and the checkout is removed while the commits stay on the branch.
 
-**Not in release 0.0.1-beta.6.** If the checkout contains another Git checkout, removal returns `nested_worktree` even with `"force":true`. Save any work in the inner checkout, remove it from its own repository, then retry the outer removal.
+**Not in release 1.0.0.** If the checkout contains another Git checkout, removal returns `nested_worktree` even with `"force":true`. Save any work in the inner checkout, remove it from its own repository, then retry the outer removal.
 
 `"force":true` **discards uncommitted edits** in the checkout, so commit anything you want first. When you have merged the branch, delete it yourself with `git branch -d seyal/fix-login`.
 
