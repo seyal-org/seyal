@@ -105,6 +105,7 @@ mod tests {
             used: false,
             policy_revision: None,
             origin: Some(Origin::Pane("s1".into())),
+            person_opened_pane: false,
             protected: false,
             kube_contexts: None,
             families: None,

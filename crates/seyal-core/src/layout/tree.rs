@@ -4,18 +4,21 @@ use super::*;
 
 impl Node {
     pub(super) fn append(root: &mut Option<Node>, pane: String) -> R<()> {
+        Self::append_branch(root, Node::Pane { pane })
+    }
+
+    pub(super) fn append_branch(root: &mut Option<Node>, branch: Node) -> R<()> {
         if let Some(root) = root.as_ref() {
-            Self::check_split_depth(root.max_depth())?;
+            Self::check_split_depth(root.max_depth().max(branch.max_depth()))?;
         }
-        let leaf = Node::Pane { pane };
         *root = Some(match root.take() {
             Some(root) => Node::Split {
                 dir: Dir::Right,
                 ratio: 0.5,
                 a: Box::new(root),
-                b: Box::new(leaf),
+                b: Box::new(branch),
             },
-            None => leaf,
+            None => branch,
         });
         Ok(())
     }
@@ -154,11 +157,31 @@ impl Node {
         false
     }
 
-    pub(super) fn insert_edge(&mut self, target: &str, pane: &str, dir: Dir, before: bool) -> bool {
+    pub(super) fn insert_branch(&mut self, target: &str, branch: &Node, edge: &str) -> R<()> {
+        let (dir, before) = match edge {
+            "left" => (Dir::Right, true),
+            "right" => (Dir::Right, false),
+            "top" => (Dir::Down, true),
+            "bottom" => (Dir::Down, false),
+            _ => {
+                return Err(LayoutError::Invalid(
+                    "edge must be left, right, top or bottom".into(),
+                ));
+            }
+        };
+        let depth = self
+            .depth_of(target)
+            .ok_or_else(|| LayoutError::NotFound(format!("no target pane {target}")))?;
+        Self::check_split_depth(depth + branch.max_depth())?;
+        self.insert_edge(target, branch, dir, before);
+        Ok(())
+    }
+
+    fn insert_edge(&mut self, target: &str, branch: &Node, dir: Dir, before: bool) -> bool {
         match self {
             Node::Pane { pane: current } if current == target => {
                 let existing = self.clone();
-                let inserted = Node::Pane { pane: pane.into() };
+                let inserted = branch.clone();
                 let (a, b) = if before {
                     (inserted, existing)
                 } else {
@@ -174,7 +197,8 @@ impl Node {
             }
             Node::Pane { .. } => false,
             Node::Split { a, b, .. } => {
-                a.insert_edge(target, pane, dir, before) || b.insert_edge(target, pane, dir, before)
+                a.insert_edge(target, branch, dir, before)
+                    || b.insert_edge(target, branch, dir, before)
             }
         }
     }

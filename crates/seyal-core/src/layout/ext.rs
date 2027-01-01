@@ -55,7 +55,7 @@ fn find_border<'a>(
 const MASTER: char = '*';
 
 impl Model {
-    fn tab_mut(&mut self, tab: &str) -> R<&mut Tab> {
+    pub(super) fn tab_mut(&mut self, tab: &str) -> R<&mut Tab> {
         self.workspaces
             .iter_mut()
             .flat_map(|w| &mut w.tabs)

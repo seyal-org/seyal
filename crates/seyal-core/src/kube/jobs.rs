@@ -712,6 +712,9 @@ impl Runtime {
         })?;
         self.refuse_layout_if_handed_off()?;
         let made = self.kube_spawn(dir, tab, &kubeconfig, Some(&plan.argv))?;
+        if crate::agents::lifecycle::placement_refused(&made) {
+            return Ok(made);
+        }
         let pane = made["pane"].as_str().unwrap_or_default().to_owned();
         let session = made["session"].as_str().unwrap_or_default().to_owned();
         let opened_by = Self::grant_token().unwrap_or_else(|| "person".to_owned());
@@ -740,6 +743,9 @@ impl Runtime {
             "namespace": namespace, "target": plan.target, "command": display(&plan.argv),
             "environment": environment,
         });
+        if let Some(placement) = made.get("placement") {
+            out["placement"] = placement.clone();
+        }
         if kind == JobKind::Forward {
             out["forward_id"] = json!(PaneJob::forward_id(&session));
             out["listen"] = json!(

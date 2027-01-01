@@ -38,7 +38,7 @@ A window that hosts its own runtime with `--local` ends its shells when it close
 
 ## Undo a workspace edit
 
-**Not in release 1.0.0.** The Edit menu names the next undo and redo, for example **Undo Delete Layout**. Deleting a saved layout offers **Undo** in a notice. The service remembers your recent pane and tab closes, workspace, tab and pane renames, saved layout deletions, settings changes and resets, and saved host additions, edits and deletions. A new edit clears redo. If an edit can no longer be reversed, Seyal says why and removes it from history so you can reach earlier edits. Seyal clears edit history when the service restarts.
+**Not in release 1.0.0.** The Edit menu names the next undo and redo, for example **Undo Delete Layout**. Deleting a saved layout offers **Undo** in a notice. The service remembers your recent pane and tab moves and closes, workspace, tab and pane renames, saved layout deletions, settings changes and resets, and saved host additions, edits and deletions. A new edit clears redo. If an edit can no longer be reversed, Seyal says why and removes it from history so you can reach earlier edits. A move that created a tab removes that tab on undo and restores it on redo. Moves made by agents stay out of your history. Seyal clears edit history when the service restarts.
 
 **Not in release 1.0.0.** Use `edit.history` to check the next available edit and `edit.undo` or `edit.redo` to apply it. The original protection and approval rules still apply when reversing a host or setting change.
 

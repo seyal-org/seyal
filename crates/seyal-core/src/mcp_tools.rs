@@ -655,6 +655,9 @@ fn run_command(args: Value, call: Call<'_>) -> Result<Value, String> {
         }
     }
     let made = call("pane.new", p)?;
+    if crate::agents::lifecycle::placement_refused(&made) {
+        return Ok(made);
+    }
     let session = made["session"]
         .as_str()
         .ok_or("pane.new returned no session")?

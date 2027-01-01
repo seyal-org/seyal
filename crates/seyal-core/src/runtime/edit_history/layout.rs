@@ -168,7 +168,7 @@ impl Template {
 }
 
 impl Runtime {
-    fn apply_history_layout(
+    pub(super) fn apply_history_layout(
         &self,
         event: &str,
         action: &str,
@@ -446,49 +446,5 @@ impl Runtime {
             }
             Ok(())
         })
-    }
-}
-
-/// Places expected by a typed, guarded move. The typed move owner supplies the prior place
-/// from the mutation itself and must compare the expected place in the same transaction.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-pub(in crate::runtime) enum MovePlace {
-    Tab { workspace: String, index: usize },
-    Pane { tab: String, path: Vec<Side> },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-pub(in crate::runtime) enum Side {
-    First,
-    Second,
-}
-
-#[derive(Clone)]
-#[allow(dead_code)]
-pub(in crate::runtime) struct Movement {
-    pub(in crate::runtime) id: String,
-    pub(in crate::runtime) expected: MovePlace,
-    pub(in crate::runtime) restore: MovePlace,
-}
-
-impl Movement {
-    #[allow(dead_code)]
-    pub(in crate::runtime) fn label(&self) -> &'static str {
-        match self.expected {
-            MovePlace::Pane { .. } => "Move Pane",
-            MovePlace::Tab { .. } => "Move Tab",
-        }
-    }
-
-    #[allow(dead_code)]
-    pub(in crate::runtime) fn replay(
-        mut self,
-        move_if_at: impl FnOnce(&str, &MovePlace, &MovePlace) -> Result<(), ErrorBody>,
-    ) -> Result<Self, ErrorBody> {
-        move_if_at(&self.id, &self.expected, &self.restore)?;
-        std::mem::swap(&mut self.expected, &mut self.restore);
-        Ok(self)
     }
 }
