@@ -181,7 +181,7 @@ fn a_server_pane_that_is_not_a_saved_host_keeps_only_what_needs_no_host() {
 }
 
 #[test]
-fn connections_lists_its_commands_and_a_selected_host_fills_the_rest() {
+fn the_connections_page_has_its_commands_and_a_selected_host_fills_the_rest() {
     let mut app = opened_in(|_| {});
     app.set_overlay(Overlay::ConnectionsView);
     app.cx_keep_under();
@@ -261,7 +261,7 @@ fn connections_with_a_selected_host_names_it_and_fills_its_commands() {
 
 /// What Return may ask Core on its way to opening something: reads that fill a form, a list or
 /// a page, and the move to a tab. Anything else (kubectl, ssh, a split, input) fails the test.
-const ALLOWED_READS: &[&str] = &[
+const READS_RETURN_MAY_MAKE: &[&str] = &[
     "actions.search",
     "actions.list",
     "actions.describe",
@@ -356,7 +356,7 @@ fn connections_app(with_host: bool) -> App {
 }
 
 /// Every place, with nothing taken and with each row of the place taken in turn: Return on the
-/// row that starts selected calls Core for nothing but the reads of `ALLOWED_READS` (a form, a
+/// row that starts selected calls Core for nothing but the reads of `READS_RETURN_MAY_MAKE` (a form, a
 /// list, a page or a tab opens), and splits, types and connects nothing.
 #[test]
 fn return_on_the_first_selection_never_acts_by_itself_in_any_place() {
@@ -420,7 +420,7 @@ fn return_on_the_first_selection_never_acts_by_itself_in_any_place() {
             let called = CALLED.with(|log| log.borrow().clone());
             let bad: Vec<&String> = called
                 .iter()
-                .filter(|method| !ALLOWED_READS.contains(&method.as_str()))
+                .filter(|method| !READS_RETURN_MAY_MAKE.contains(&method.as_str()))
                 .collect();
             assert!(
                 bad.is_empty(),
@@ -626,5 +626,100 @@ fn a_forward_needs_a_target_port_unless_it_is_dynamic() {
     assert!(
         app.form.as_mut().unwrap().validate(),
         "dynamic has no target"
+    );
+}
+
+fn quiet_labels(app: &App) -> Vec<String> {
+    if app.pick.is_none() {
+        return Vec::new();
+    }
+    app.filtered
+        .iter()
+        .filter_map(|r| r["title"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn snooze_offers_named_durations_from_the_place_favorites_and_recent() {
+    use crate::app::app_commands::LAUNCHED;
+    for via in ["place", "favorite", "recent"] {
+        let mut app = opened_in(|row| row.agent = Some(agent_chip()));
+        match via {
+            "favorite" => {
+                app.call(
+                    "settings.set",
+                    json!({"key": "palette.favorites", "value": "agent.snooze"}),
+                );
+            }
+            "recent" => app.palette_recent = vec!["agent.snooze".into()],
+            _ => {}
+        }
+        app.refilter_now();
+        app.settle_palette();
+        let section = match via {
+            "favorite" => "Favorites",
+            "recent" => "Recent",
+            _ => "For this agent",
+        };
+        let row = app
+            .filtered
+            .iter()
+            .find(|r| palette_rows::key_of(r) == "agent.snooze" && r["section"] == section)
+            .cloned()
+            .unwrap_or_else(|| panic!("snooze under {section}"));
+        assert_eq!(row["preset"]["agent"], "lead", "{via}");
+        app.start_palette_action("agent.snooze".into(), &row, true);
+        app.settle_palette();
+        let labels = quiet_labels(&app);
+        for want in [
+            "15 minutes",
+            "1 hour",
+            "Custom duration\u{2026}",
+            "Resume alerts now",
+        ] {
+            assert!(labels.iter().any(|l| l == want), "{via}: {labels:?}");
+        }
+        assert!(app.form.is_none(), "{via}: not a form of raw milliseconds");
+        // A saved use that already has its duration runs as saved.
+        let mut saved = row.clone();
+        saved["preset"]["for_ms"] = json!(60_000);
+        LAUNCHED.with(|log| log.borrow_mut().clear());
+        let mut app = opened_in(|row| row.agent = Some(agent_chip()));
+        app.start_palette_action("agent.snooze".into(), &saved, true);
+        app.settle_palette();
+        assert!(
+            LAUNCHED.with(|log| log.borrow().iter().any(|a| a == "agent.snooze")),
+            "{via}"
+        );
+    }
+}
+
+#[test]
+fn a_saved_rule_is_turned_on_without_asking_for_a_direction_or_ports() {
+    let mut app = server_app();
+    app.refilter_now();
+    app.settle_palette();
+    let mut row = app
+        .filtered
+        .iter()
+        .find(|r| {
+            palette_rows::key_of(r) == "forward.open"
+                && r["section"].as_str().is_some_and(|s| s.starts_with("For "))
+        })
+        .cloned()
+        .expect("forward.open is listed");
+    row["preset"]["rule_id"] = json!("r1");
+    app.start_palette_action("forward.open".into(), &row, true);
+    app.settle_palette();
+    let asked: Vec<String> = app
+        .form
+        .iter()
+        .flat_map(|f| f.fields.iter().map(|f| f.key.clone()))
+        .collect();
+    assert!(
+        !asked
+            .iter()
+            .any(|k| matches!(k.as_str(), "direction" | "listen_port" | "target_port")),
+        "{asked:?}"
     );
 }
