@@ -98,6 +98,9 @@ fn open(r: &Arc<Runtime>, context: &str) -> Value {
         "true",
         &format!("UP{}", context.to_uppercase()),
     );
+    // The last line is printed a moment before the prompt is back; until then the place is not
+    // known, by design.
+    wait_for("the prompt", || place(r, &pane) == json!(context));
     pane
 }
 
