@@ -34,6 +34,26 @@ struct Request {
 #[derive(Default)]
 pub(in crate::runtime) struct Dismissed(Mutex<HashSet<(String, String)>>);
 
+/// What a tool gets when the agent cannot go beside its lead.
+enum Refusal {
+    Error(ErrorBody),
+    Reply(Value),
+}
+
+struct Reply(Value);
+
+impl From<ErrorBody> for Refusal {
+    fn from(e: ErrorBody) -> Self {
+        Refusal::Error(e)
+    }
+}
+
+impl From<Reply> for Refusal {
+    fn from(r: Reply) -> Self {
+        Refusal::Reply(r.0)
+    }
+}
+
 struct Row {
     name: String,
     created: std::time::Instant,
@@ -116,14 +136,23 @@ impl Runtime {
         if a.run.as_deref().is_some_and(|run| run != chosen.run) {
             return Err(err("not_found", "that run of the agent has ended"));
         }
-        let lead = rows
-            .iter()
-            .find(|r| r.run == chosen.root)
-            .ok_or_else(|| err("not_found", "the request's lead is gone"))?;
+        let lead = rows.iter().find(|r| r.run == chosen.root);
         if !a.all && self.request_tab_is_narrow(&rows, &chosen.root) {
             return self.show_alone(&rows, chosen, person);
         }
-        if lead.session == chosen.session {
+        if lead.is_some_and(|lead| lead.session == chosen.session) {
+            let original = self.model.locked().clone();
+            // A lead with no pane at all (started without one, or paged out): the person's
+            // pick gives it a tab of its own. Otherwise it is in front already.
+            if person && pane_of_session(&original, &chosen.session).is_none() {
+                return self.cannot_go_beside_lead(
+                    person,
+                    &original,
+                    &rows,
+                    chosen,
+                    err("invalid_params", "the lead is always shown"),
+                );
+            }
             return Err(err("invalid_params", "the lead is always shown"));
         }
         let key = (chosen.root.clone(), chosen.session.clone());
@@ -140,14 +169,17 @@ impl Runtime {
                 .find(|x| x.session == session)
                 .map(|x| x.id.clone())
         };
-        let lead_pane = pane_of(&lead.session)
-            .ok_or_else(|| err("invalid_state", "the lead has no pane to show beside"))?;
-        let tab_id = original
-            .tab_id_of_pane(&lead_pane)
-            .ok_or_else(|| err("invalid_state", "the lead's pane is in no tab"))?;
+        // An agent that has a pane already: the person goes there, nothing else changes.
         if let Some(own) = pane_of(&chosen.session) {
-            return if original.tab_id_of_pane(&own).as_deref() == Some(tab_id.as_str()) {
-                Ok(json!({"shown": true, "changed": false, "pane": own}))
+            let beside = lead
+                .and_then(|lead| pane_of(&lead.session))
+                .and_then(|lead_pane| original.tab_id_of_pane(&lead_pane))
+                .is_some_and(|tab| original.tab_id_of_pane(&own).as_deref() == Some(tab.as_str()));
+            if beside {
+                return Ok(json!({"shown": true, "changed": false, "pane": own}));
+            }
+            return if person {
+                self.reveal_pane(&original, &own)
             } else {
                 Err(err(
                     "invalid_state",
@@ -155,6 +187,30 @@ impl Runtime {
                 ))
             };
         }
+        let lead_pane = lead.and_then(|lead| pane_of(&lead.session));
+        let Some(lead_pane) = lead_pane else {
+            let why = if lead.is_some() {
+                "the lead has no pane to show beside"
+            } else {
+                "the request's lead is gone"
+            };
+            return self.cannot_go_beside_lead(
+                person,
+                &original,
+                &rows,
+                chosen,
+                err("invalid_state", why),
+            );
+        };
+        let Some(tab_id) = original.tab_id_of_pane(&lead_pane) else {
+            return self.cannot_go_beside_lead(
+                person,
+                &original,
+                &rows,
+                chosen,
+                err("invalid_state", "the lead's pane is in no tab"),
+            );
+        };
         let tab = original.tab_ref(&tab_id).map_err(le)?;
         let mut in_tab = Vec::new();
         if let Some(root) = &tab.root {
@@ -172,7 +228,13 @@ impl Runtime {
         let by_hand = in_tab.iter().any(|p| *p != lead_pane && !of_request(p));
         if !a.all && (by_hand || shown.len() > 1) {
             // The person arranged this tab; it stays as arranged.
-            return Ok(json!({"shown": false, "reason": "arranged_by_hand"}));
+            return self.cannot_go_beside_lead(
+                person,
+                &original,
+                &rows,
+                chosen,
+                Reply(json!({"shown": false, "reason": "arranged_by_hand"})),
+            );
         }
         let focus_before = tab.focus.clone();
         let mut edited = original.clone();
@@ -223,22 +285,96 @@ impl Runtime {
                 self.placement_guard(&original, &edited, Some(PlacementTarget::Pane(&new_pane)))
             && placement.refused()
         {
-            return Ok(json!({"shown": false, "reason": "no_room", "placement": placement}));
+            return self.cannot_go_beside_lead(
+                person,
+                &original,
+                &rows,
+                chosen,
+                Reply(json!({"shown": false, "reason": "no_room", "placement": placement})),
+            );
         }
-        self.publish_layout_candidate(&original, edited)?;
+        self.publish_shown(&original, edited, &chosen.root)?;
+        Ok(json!({"shown": true, "changed": true, "pane": new_pane}))
+    }
+
+    /// Publishes a layout change made for a request, then gives each agent of the request the
+    /// pane it has now (a hidden agent keeps the id held for it: its hooks report through it).
+    fn publish_shown(&self, original: &Model, edited: Model, root: &str) -> Result<(), ErrorBody> {
+        self.publish_layout_candidate(original, edited)?;
         {
             let mut agents = self.agents.locked();
+            let model = self.model.locked();
             for agent in agents.values_mut() {
-                let pane = pane_of_session(&self.model.locked(), &agent.session);
-                // A hidden agent keeps the pane id held for it: its hooks report through it.
-                if agent.run.root == chosen.root && pane.is_some() && agent.pane != pane {
-                    agent.pane = pane;
+                if agent.run.root == root
+                    && let Some(pane) = pane_of_session(&model, &agent.session)
+                    && agent.pane.as_deref() != Some(pane.as_str())
+                {
+                    agent.pane = Some(pane);
                 }
             }
         }
         self.save_layout();
         self.emit("layout.changed", json!({"action": ACTION}));
-        Ok(json!({"shown": true, "changed": true, "pane": new_pane}))
+        Ok(())
+    }
+
+    /// Takes the person to a pane that exists: its tab in front, the pane focused.
+    fn reveal_pane(&self, original: &Model, pane: &str) -> CallResult {
+        let mut edited = original.clone();
+        edited.reveal(pane).map_err(le)?;
+        if edited != *original {
+            self.publish_layout_candidate(original, edited)?;
+            self.save_layout();
+            self.emit("layout.changed", json!({"action": ACTION}));
+        }
+        Ok(json!({"shown": true, "changed": false, "pane": pane}))
+    }
+
+    /// The chosen agent cannot go beside its lead (the lead or its tab is gone, the tab was
+    /// arranged by hand, there is no room). A tool keeps `refusal`. When the person picked,
+    /// it opens in a tab of its own, with the id held for it, in the lead's workspace, and is
+    /// focused: no running agent is ever without a way to see it.
+    fn cannot_go_beside_lead(
+        &self,
+        person: bool,
+        original: &Model,
+        rows: &[Row],
+        chosen: &Row,
+        refusal: impl Into<Refusal>,
+    ) -> CallResult {
+        let refusal = refusal.into();
+        if !person {
+            return match refusal {
+                Refusal::Error(e) => Err(e),
+                Refusal::Reply(v) => Ok(v),
+            };
+        }
+        let of_request = |r: &&Row| r.root == chosen.root;
+        let workspace = rows
+            .iter()
+            .filter(of_request)
+            .filter(|r| r.run == chosen.root)
+            .chain(rows.iter().filter(of_request))
+            .find_map(|r| {
+                pane_of_session(original, &r.session)
+                    .and_then(|pane| original.workspace_of_pane(&pane))
+            })
+            .or_else(|| {
+                original
+                    .workspaces
+                    .get(original.active_workspace)
+                    .map(|w| w.id.clone())
+            })
+            .ok_or_else(|| err("not_found", "no workspace is open to show the agent in"))?;
+        let mut edited = original.clone();
+        let (tab, pane) = edited
+            .create_tab(&workspace, &chosen.name, &chosen.session)
+            .map_err(le)?;
+        self.title_shown_agent(&mut edited, &pane, &chosen.name);
+        edited.activate_tab(&tab).map_err(le)?;
+        edited.focus(&pane).map_err(le)?;
+        self.publish_shown(original, edited, &chosen.root)?;
+        Ok(json!({"shown": true, "changed": true, "pane": pane, "tab": tab, "own_tab": true}))
     }
 
     /// The agent `step` (next or previous) of the one in front of the person, in the order the
@@ -324,66 +460,69 @@ impl Runtime {
             return Ok(json!({"shown": false, "reason": "closed_by_person"}));
         }
         let original = self.model.locked().clone();
+        // An agent that has a pane already: only go there. Nothing is closed for it.
+        if let Some(own) = pane_of_session(&original, &chosen.session) {
+            return self.reveal_pane(&original, &own);
+        }
         let members: Vec<&Row> = rows.iter().filter(|r| r.root == chosen.root).collect();
-        let panes_of = |m: &Model| -> Vec<(String, String)> {
-            m.panes
-                .iter()
-                .filter(|p| members.iter().any(|r| r.session == p.session))
-                .map(|p| (p.id.clone(), p.session.clone()))
-                .collect()
+        // The lead's tab, or the tab of the member that has the pane now (the lead may be the
+        // one paged out).
+        let lead_pane = members
+            .iter()
+            .filter(|r| r.run == chosen.root)
+            .chain(members.iter())
+            .find_map(|r| pane_of_session(&original, &r.session));
+        let Some(lead_pane) = lead_pane else {
+            return self.cannot_go_beside_lead(
+                person,
+                &original,
+                rows,
+                chosen,
+                err("invalid_state", "the request's lead has no pane"),
+            );
         };
-        let mine = panes_of(&original);
-        let Some(first) = mine.first() else {
-            return Err(err("invalid_state", "no member of the request has a pane"));
+        let Some(tab_id) = original.tab_id_of_pane(&lead_pane) else {
+            return self.cannot_go_beside_lead(
+                person,
+                &original,
+                rows,
+                chosen,
+                err("invalid_state", "the request's pane is in no tab"),
+            );
         };
-        let tab_id = original
-            .tab_id_of_pane(&first.0)
-            .ok_or_else(|| err("invalid_state", "the request's pane is in no tab"))?;
         let mut in_tab = Vec::new();
         if let Some(root) = &original.tab_ref(&tab_id).map_err(le)?.root {
             root.panes(&mut in_tab);
         }
-        if in_tab.iter().any(|p| !mine.iter().any(|(id, _)| id == p)) {
-            return Ok(json!({"shown": false, "reason": "arranged_by_hand"}));
-        }
-        if in_tab.len() == 1
-            && mine
+        let of_request = |pane: &String| {
+            original
+                .panes
                 .iter()
-                .any(|(id, s)| *s == chosen.session && *id == in_tab[0])
-        {
-            return Ok(json!({"shown": true, "changed": false, "pane": in_tab[0]}));
+                .find(|x| &x.id == pane)
+                .is_some_and(|x| members.iter().any(|r| r.session == x.session))
+        };
+        // The lead's tab holds at most the lead and one agent of the request, and nothing
+        // else: a tab arranged by hand is not rearranged.
+        if in_tab.len() > 2 || !in_tab.iter().all(of_request) {
+            return self.cannot_go_beside_lead(
+                person,
+                &original,
+                rows,
+                chosen,
+                Reply(json!({"shown": false, "reason": "arranged_by_hand"})),
+            );
         }
         let mut edited = original.clone();
-        let new_pane = match mine.iter().find(|(_, s)| *s == chosen.session) {
-            Some((own, _)) => own.clone(),
-            None => {
-                let pane = edited
-                    .split(&in_tab[0], Dir::Right, 0.5, &chosen.session)
-                    .map_err(le)?;
-                self.title_shown_agent(&mut edited, &pane, &chosen.name);
-                pane
-            }
-        };
-        for old in in_tab.iter().filter(|p| **p != new_pane) {
+        let new_pane = edited
+            .split(&in_tab[0], Dir::Right, 0.5, &chosen.session)
+            .map_err(le)?;
+        self.title_shown_agent(&mut edited, &new_pane, &chosen.name);
+        for old in &in_tab {
             let (session, _) = edited.close_pane(old).map_err(le)?;
             edited.hold_pane(&session, old);
         }
         edited.focus(&new_pane).map_err(le)?;
-        self.publish_layout_candidate(&original, edited)?;
-        {
-            let mut agents = self.agents.locked();
-            let model = self.model.locked();
-            for agent in agents.values_mut() {
-                if agent.run.root == chosen.root
-                    && let Some(pane) = pane_of_session(&model, &agent.session)
-                    && agent.pane.as_deref() != Some(pane.as_str())
-                {
-                    agent.pane = Some(pane);
-                }
-            }
-        }
-        self.save_layout();
-        self.emit("layout.changed", json!({"action": ACTION}));
+        self.publish_shown(&original, edited, &chosen.root)?;
         Ok(json!({"shown": true, "changed": true, "pane": new_pane}))
     }
 

@@ -339,3 +339,142 @@ fn a_hidden_agent_reports_and_the_same_id_comes_back_when_it_is_shown() {
     wait_state(&rt, "w1", "working");
     let _ = s2;
 }
+
+/// What a program in a pane sends to start a helper beside itself.
+fn helper_params(name: &str, parent: &str) -> Value {
+    json!({"name": name, "kind": "zeta", "argv": ["/bin/sh"], "parent": parent,
+           "placement": "split", "focus": false})
+}
+
+#[test]
+fn a_hidden_agent_starts_a_helper_that_reports_and_the_person_can_show_it() {
+    let (rt, sock) = serve();
+    request(&rt);
+    let s1 = session_of(&rt, "w1");
+    let (_, t1) = identity(&rt, &s1);
+    // w2 is shown beside the lead, w1 is hidden: it starts a helper with its own token.
+    ok(&rt, "agent.show", json!({"agent": "w2"}));
+    let before = layout_panes(&rt);
+    let mut hidden = client_with(&sock, &t1);
+    let kid = hidden
+        .call("agent.start", helper_params("kid", "w1"))
+        .unwrap_or_else(|e| panic!("a hidden agent could not start a helper: {e}"));
+    // The helper is hidden as well: the layout did not change, and it has an identity.
+    assert_eq!(layout_panes(&rt), before, "{kid}");
+    let ks = session_of(&rt, "kid");
+    let (kp, _) = identity(&rt, &ks);
+    assert!(!before.contains(&kp));
+    converse(&rt, &sock, "kid", &ks);
+    // The person shows it, in the lead's tab, with its own id.
+    let shown = ok(&rt, "agent.show", json!({"agent": "kid"}));
+    assert_eq!(shown["shown"], true, "{shown}");
+    assert!(layout_panes(&rt).contains(&kp));
+}
+
+/// Every way a program in a hidden agent's pane uses its own pane id: it works without a pane,
+/// or it is refused with a plain reason.
+#[test]
+fn a_hidden_agent_uses_its_pane_identity_where_it_makes_sense_and_is_refused_plainly_elsewhere() {
+    let (rt, sock) = serve();
+    request(&rt);
+    let s1 = session_of(&rt, "w1");
+    let (p1, t1) = identity(&rt, &s1);
+    ok(&rt, "agent.show", json!({"agent": "w2"}));
+    let mut c = client_with(&sock, &t1);
+    let before = layout_panes(&rt);
+    // Works, without a pane: helpers (agent.start, agent.task new), sessions, listings, guide.
+    for (m, p) in [
+        ("session.create", json!({"argv": ["/bin/sh"]})),
+        ("layout.get", json!({})),
+        ("agent.list", json!({})),
+        ("agent.guide", json!({})),
+        (
+            "agent.task",
+            json!({"task": "x", "new": {"name": "t1", "kind": "zeta", "argv": ["/bin/sh"], "parent": "w1"}}),
+        ),
+    ] {
+        c.call(m, p).unwrap_or_else(|e| panic!("{m}: {e}"));
+    }
+    // A hand-over to a new agent is admitted (it is refused here only for the shared folder).
+    let handover = c
+        .call(
+            "agent.handover",
+            json!({"from": "w1", "new": {"name": "h1", "kind": "zeta", "argv": ["/bin/sh"]}, "access": "read", "task": "z"}),
+        )
+        .map(|_| String::new())
+        .unwrap_or_else(|e| e.to_string());
+    assert!(!handover.contains("source pane"), "{handover}");
+    assert_eq!(
+        layout_panes(&rt),
+        before,
+        "nothing of it touched the layout"
+    );
+    // Refused with the reason: there is no pane to open beside.
+    for (m, p) in [
+        (
+            "pane.split",
+            json!({"pane": p1, "dir": "right", "argv": ["/bin/sh"]}),
+        ),
+        ("pane.new", json!({"argv": ["/bin/sh"]})),
+        (
+            "tab.create",
+            json!({"workspace": "w1", "argv": ["/bin/sh"]}),
+        ),
+    ] {
+        let e = c.call(m, p).unwrap_err().to_string();
+        assert!(
+            e.starts_with("denied") && e.contains("not shown"),
+            "{m}: {e}"
+        );
+    }
+    // A pane report and the pane id in a browser grant keep working while hidden.
+    c.call(
+        "pane.report",
+        json!({"pane": p1, "state": "working", "seq": 1}),
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_jump_and_the_focus_reach_a_hidden_agent_for_the_person_and_pass_it_over_for_a_tool() {
+    let (rt, sock) = serve();
+    request(&rt);
+    let s1 = session_of(&rt, "w1");
+    let (p1, _) = identity(&rt, &s1);
+    // w2 in front, w1 hidden and asking.
+    ok(&rt, "agent.show", json!({"agent": "w2"}));
+    hook(&rt, &sock, &s1, "Ask", r#"{"ask_type":"question"}"#, 1);
+    wait_state(&rt, "w1", "blocked");
+    assert!(!layout_panes(&rt).contains(&p1));
+    // A tool: no pane for it, nothing changes.
+    let grant = ok(
+        &rt,
+        "token.issue",
+        json!({"label":"j","kind":"agent","subject":"j","scopes":["read","control"],"ttl_secs":300}),
+    );
+    let tool = seyal_core::access::Caller {
+        token: Some(grant["token_id"].as_str().unwrap().to_owned()),
+        scopes: ["read", "control"].map(str::to_owned).into(),
+        ..seyal_core::access::Caller::full()
+    };
+    let (jump, focus) = seyal_core::access::with_caller(Some(tool), || {
+        (
+            ok(&rt, "attention.jump", json!({})),
+            ok(&rt, "agent.focus", json!({"agent": "w1"})),
+        )
+    });
+    assert_eq!(jump["jumped"], false, "{jump}");
+    assert_eq!(focus["reason"], "no_pane", "{focus}");
+    assert!(!layout_panes(&rt).contains(&p1));
+    // The person's jump shows it, with its own id, in front.
+    let jump = ok(&rt, "attention.jump", json!({}));
+    assert_eq!(jump["jumped"], true, "{jump}");
+    assert_eq!(jump["pane"], p1.as_str());
+    assert!(layout_panes(&rt).contains(&p1));
+    // Hidden again, the person's focus shows it as well.
+    ok(&rt, "agent.show", json!({"agent": "w2"}));
+    assert!(!layout_panes(&rt).contains(&p1));
+    let focus = ok(&rt, "agent.focus", json!({"agent": "w1"}));
+    assert_eq!(focus["focused"], true, "{focus}");
+    assert!(layout_panes(&rt).contains(&p1));
+}

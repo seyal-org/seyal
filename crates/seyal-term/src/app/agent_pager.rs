@@ -62,6 +62,12 @@ impl App {
             return None;
         }
         let agents = &self.panels.activity.agents;
+        // An agent with a tab of its own is not paged to here: Core shows it where it is.
+        let here = |a: &&panels::AgentNode| {
+            a.place
+                .as_ref()
+                .is_none_or(|place| place.tab.is_empty() || place.tab == self.tab)
+        };
         let me = agents
             .iter()
             .find(|a| a.place.as_ref().is_some_and(|place| place.pane == pane))?;
@@ -74,7 +80,11 @@ impl App {
                 if lead.place.as_ref()?.pane != beside.pane {
                     return None;
                 }
-                agents.iter().filter(|a| a.parent == me.parent).collect()
+                agents
+                    .iter()
+                    .filter(|a| a.parent == me.parent)
+                    .filter(here)
+                    .collect()
             }
             1 if self.tab_is_narrow() => {
                 let lead = match &me.parent {
@@ -85,7 +95,8 @@ impl App {
                     .chain(
                         agents
                             .iter()
-                            .filter(|a| a.parent.as_ref() == Some(&lead.name)),
+                            .filter(|a| a.parent.as_ref() == Some(&lead.name))
+                            .filter(here),
                     )
                     .collect()
             }
@@ -416,5 +427,66 @@ mod tests {
         assert_eq!(pager.next, "w3");
         assert!(app.step_agent_in(&pane, false));
         assert_eq!(shown_sessions(&rt), vec![s[1].clone()]);
+    }
+
+    #[test]
+    fn the_pager_leaves_out_an_agent_with_a_tab_of_its_own() {
+        let (rt, mut app, s) = request();
+        // w4 has a tab of its own, as an agent shown to the person when its lead's tab was full.
+        let tab = rt.call("agent.list", json!({})).unwrap()[0]["tab"].clone();
+        let lead_pane = app.focused.clone();
+        start(
+            &rt,
+            "w4",
+            json!({"parent":"lead","placement":"tab","workspace":rt.call("agent.list", json!({})).unwrap()[0]["workspace"]}),
+        );
+        rt.call("tab.activate", json!({"tab":tab["id"]})).unwrap();
+        rt.call("pane.focus", json!({"pane":lead_pane})).unwrap();
+        app.refresh_layout();
+        app.refresh_panels();
+        let right = app
+            .views
+            .iter()
+            .find(|v| v.session == s[1])
+            .unwrap()
+            .pane
+            .clone();
+        let header = app
+            .geometry()
+            .view(app.views.iter().find(|v| v.pane == right).unwrap())
+            .header;
+        let pager = app.agent_pager(&right, header).unwrap();
+        assert_eq!((pager.index, pager.total), (1, 3), "w4 is not counted");
+        assert_ne!(pager.previous, "w4");
+        assert_ne!(pager.next, "w4");
+    }
+
+    #[test]
+    fn the_jump_goes_on_to_the_next_asking_agent_when_the_lead_tab_has_the_persons_own_pane() {
+        let (rt, mut app, s) = request();
+        // The person's own pane in the lead's tab: a hidden agent cannot go beside the lead.
+        let lead_pane = app.focused.clone();
+        rt.call(
+            "pane.split",
+            json!({"pane":lead_pane,"dir":"down","argv":["/bin/cat"]}),
+        )
+        .unwrap();
+        app.refresh_layout();
+        for agent in ["w2", "w3"] {
+            rt.call("agent.report", json!({"agent":agent,"state":"blocked"}))
+                .unwrap();
+        }
+        let before = shown_sessions(&rt).len();
+        app.input_transition.pending = false;
+        app.run_command(crate::app::keys::Command::JumpToAttention);
+        assert_eq!(app.active_session().unwrap(), s[2], "the first is in front");
+        assert_eq!(shown_sessions(&rt).len(), before + 1, "in a tab of its own");
+        app.input_transition.pending = false;
+        app.run_command(crate::app::keys::Command::JumpToAttention);
+        assert_eq!(
+            app.active_session().unwrap(),
+            s[3],
+            "then the next, not the same"
+        );
     }
 }

@@ -107,6 +107,11 @@ impl Model {
             .map(|(session, _)| session.as_str())
     }
 
+    /// Every id held for a session (hidden agents and panes about to be created).
+    pub(crate) fn held_ids(&self) -> Vec<String> {
+        self.reserved.values().cloned().collect()
+    }
+
     /// Whether `pane` is where `session` sits: a pane of the layout, or the id held for it.
     pub(crate) fn pane_seats(&self, pane: &str, session: &str) -> bool {
         self.panes

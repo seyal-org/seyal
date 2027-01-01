@@ -29,6 +29,9 @@ impl Runtime {
         // Where the user is looking: the active workspace's active tab and its focused pane.
         let source = crate::pane_spawn::origin();
         let (workspace, focus) = if let Some(source) = source {
+            if source.is_held(&self.model.locked()) {
+                return Err(err("denied", crate::pane_spawn::HIDDEN_AGENT));
+            }
             let (workspace, _, _, _) = self
                 .tab_of_pane_id(&source.pane)
                 .ok_or_else(|| err("not_found", "the source pane is no longer attached"))?;

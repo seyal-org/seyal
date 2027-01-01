@@ -134,7 +134,9 @@ impl Runtime {
         let Some(tab) = m.tab_id_of_pane(anchor) else {
             return false;
         };
-        let Ok(tab) = m.tab_ref(&tab) else { return false };
+        let Ok(tab) = m.tab_ref(&tab) else {
+            return false;
+        };
         let mut ids = Vec::new();
         if let Some(r) = &tab.root {
             r.panes(&mut ids);
@@ -210,6 +212,17 @@ impl Runtime {
                 });
             }
         };
+        // A hidden agent has no pane to place beside: its helper is hidden too, in the same
+        // request, and the person shows it with the pager (`agent.show`).
+        if self.placement_source_is_held() {
+            let cwd = pl.cwd.as_deref().map(std::path::Path::new);
+            let session = self.new_session_held(argv, cwd)?;
+            return Ok(Placed {
+                session,
+                pane: None,
+                placement: None,
+            });
+        }
         let (before_tab, before_focus) = self.active_tab_and_focus();
         let source = self.placement_source_pane();
         let anchor = if let Some(source) = &source {

@@ -85,11 +85,18 @@ impl App {
                 targets.push((pane.as_str(), FocusTarget::Pane(pane.clone())));
             }
         }
+        // After the pane in front, or after the one the last jump went for when that could not be
+        // shown (nothing moved since): never the same first target again.
+        let after = match &self.jump_attempt {
+            Some((tried, front)) if *front == self.focused && *tried != self.focused => tried,
+            _ => &self.focused,
+        };
         let next = targets
             .iter()
-            .position(|(p, _)| *p == self.focused)
+            .position(|(p, _)| p == after)
             .map_or(0, |at| (at + 1) % targets.len());
-        if let Some((_, target)) = targets.into_iter().nth(next) {
+        if let Some((pane, target)) = targets.into_iter().nth(next) {
+            self.jump_attempt = Some((pane.to_owned(), self.focused.clone()));
             if self.overlay == Overlay::Bell {
                 self.set_overlay(Overlay::None);
             }

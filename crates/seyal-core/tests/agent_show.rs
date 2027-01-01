@@ -58,6 +58,45 @@ fn panes(rt: &Arc<Runtime>) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The focused pane of the tab in front.
+fn front_focus(rt: &Arc<Runtime>) -> Value {
+    let tabs = ok(rt, "tab.list", json!({}));
+    tabs.as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["active"] == true)
+        .map(|t| t["focus"].clone())
+        .unwrap()
+}
+
+/// An agent of the request without a pane that nobody closed.
+fn start_hidden(rt: &Arc<Runtime>, name: &str) {
+    let out = ok(
+        rt,
+        "agent.start",
+        json!({"name":name,"kind":"fixture","argv":ARGV,"parent":"lead"}),
+    );
+    // Taken from its pane by a tool, not by the person: nothing is remembered as closed.
+    if let Some(pane) = out["pane"].as_str() {
+        as_tool(rt, |rt| ok(rt, "pane.detach", json!({"pane":pane})));
+    }
+}
+
+/// A tool with a layout grant, which is not the person.
+fn as_tool<T>(rt: &Arc<Runtime>, f: impl FnOnce(&Arc<Runtime>) -> T) -> T {
+    let grant = ok(
+        rt,
+        "token.issue",
+        json!({"label":"show","kind":"agent","subject":"show","scopes":["read","control"],"ttl_secs":300}),
+    );
+    let tool = Caller {
+        token: Some(grant["token_id"].as_str().unwrap().to_owned()),
+        scopes: ["read", "control"].map(str::to_owned).into(),
+        ..Caller::full()
+    };
+    access::with_caller(Some(tool), || f(rt))
+}
+
 fn session_of(rt: &Arc<Runtime>, name: &str) -> String {
     let list = ok(rt, "agent.list", json!({}));
     list.as_array()
@@ -145,9 +184,20 @@ fn a_tab_the_person_arranged_is_left_alone() {
         "pane.split",
         json!({"pane":pane,"dir":"down","argv":ARGV}),
     );
-    let out = ok(&rt, "agent.show", json!({"agent":"w2"}));
+    let before = panes(&rt);
+    // A tool is told so (an agent the person did not close).
+    start_hidden(&rt, "w6");
+    let out = as_tool(&rt, |rt| ok(rt, "agent.show", json!({"agent":"w6"})));
     assert_eq!(out["reason"], "arranged_by_hand");
     assert_eq!(panes(&rt).len(), 3);
+    // The person's pick opens it in a tab of its own, with its held id, in front.
+    let out = ok(&rt, "agent.show", json!({"agent":"w6"}));
+    assert_eq!(out["shown"], true, "{out}");
+    let now = panes(&rt);
+    assert_eq!(now.len(), 4, "{now:?}");
+    assert!(now.iter().any(|p| p.1 == session_of(&rt, "w6")));
+    assert_eq!(panes(&rt)[..3], before[..]);
+    assert_eq!(front_focus(&rt), out["pane"]);
 }
 
 #[test]
@@ -334,4 +384,157 @@ fn a_window_too_narrow_for_two_readable_panes_shows_one_pane_and_pages_through_t
     );
     ok(&rt, "agent.show", json!({"agent":"w2"}));
     assert_eq!(panes(&rt).len(), 2);
+}
+
+/// What the person sees after a pick: the pane and whether it is in a tab of its own.
+fn picked(rt: &Arc<Runtime>, agent: &str) -> Value {
+    let out = ok(rt, "agent.show", json!({"agent":agent}));
+    assert_eq!(out["shown"], true, "{out}");
+    let session = session_of(rt, agent);
+    let pane = panes(rt)
+        .into_iter()
+        .find(|p| p.1 == session)
+        .unwrap_or_else(|| panic!("{agent} has no pane: {out}"));
+    assert_eq!(out["pane"], pane.0.as_str(), "{out}");
+    assert_eq!(front_focus(rt), out["pane"], "in front and focused");
+    out
+}
+
+#[test]
+fn an_agent_whose_lead_lost_its_pane_opens_in_a_tab_of_its_own_for_the_person() {
+    let (rt, _, _) = request();
+    let lead_pane = panes(&rt)[0].0.clone();
+    ok(&rt, "pane.detach", json!({"pane":lead_pane}));
+    // A tool is refused, the person is not.
+    start_hidden(&rt, "w6");
+    let by_tool = as_tool(&rt, |rt| rt.call("agent.show", json!({"agent":"w6"})));
+    assert!(by_tool.is_err(), "{by_tool:?}");
+    let out = picked(&rt, "w3");
+    assert_eq!(out["own_tab"], true, "{out}");
+    // The next hidden agent gets its own tab as well, and w3 keeps its pane.
+    picked(&rt, "w4");
+    assert!(panes(&rt).iter().any(|p| p.1 == session_of(&rt, "w3")));
+}
+
+#[test]
+fn an_agent_whose_lead_and_tab_were_closed_is_still_shown_to_the_person() {
+    let (rt, _, _) = request();
+    let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
+    ok(&rt, "tab.close", json!({"tab":tab,"confirm":true}));
+    // Whatever is left of the request, a running agent can be picked.
+    let mut shown = 0;
+    for name in ["w3", "w4"] {
+        let alive = ok(&rt, "agent.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["agent"] == name);
+        if alive {
+            picked(&rt, name);
+            shown += 1;
+        }
+    }
+    assert!(shown > 0, "no agent was left to show");
+}
+
+#[test]
+fn a_narrow_tab_never_closes_a_pane_the_chosen_agent_does_not_replace() {
+    let (rt, _, _) = request();
+    let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
+    ok(
+        &rt,
+        "layout.report_grid",
+        json!({"tab":tab,"columns":76,"rows":40}),
+    );
+    // w1 has a pane already: the pick only goes there, in both tabs.
+    let before = panes(&rt);
+    let out = ok(&rt, "agent.show", json!({"agent":"w1"}));
+    assert_eq!(out["changed"], false, "{out}");
+    assert_eq!(panes(&rt), before);
+    // w1 in a tab of its own: picking it leaves the lead where it is.
+    let w1 = panes(&rt)[1].0.clone();
+    let ws = ok(&rt, "agent.list", json!({}))[0]["workspace"].clone();
+    let own = ok(&rt, "tab.create", json!({"workspace":ws,"argv":ARGV}));
+    ok(&rt, "pane.move", json!({"pane":w1,"tab":own["tab"]}));
+    let before = panes(&rt);
+    let out = ok(&rt, "agent.show", json!({"agent":"w1"}));
+    assert_eq!(out["changed"], false, "{out}");
+    assert_eq!(panes(&rt), before, "no pane of the person was closed");
+}
+
+#[test]
+fn a_narrow_tab_arranged_as_the_lead_and_two_agents_is_left_as_arranged() {
+    let (rt, _, _) = request();
+    let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
+    ok(&rt, "agent.show", json!({"agent":"w2","all":true}));
+    ok(
+        &rt,
+        "layout.report_grid",
+        json!({"tab":tab,"columns":76,"rows":40}),
+    );
+    let before = panes(&rt);
+    assert!(before.len() > 2);
+    let out = ok(&rt, "agent.show", json!({"agent":"lead"}));
+    assert_eq!(out["changed"], false, "{out}");
+    assert_eq!(panes(&rt), before);
+    // A hidden agent (after one is taken away by a tool) opens in a tab of its own.
+    let extra = panes(&rt).len();
+    start_hidden(&rt, "w7");
+    let out = picked(&rt, "w7");
+    assert_eq!(out["own_tab"], true, "{out}");
+    assert_eq!(panes(&rt).len(), extra + 1);
+    assert_eq!(panes(&rt)[..extra], before[..]);
+}
+
+#[test]
+fn after_a_cold_restart_a_hidden_agent_the_person_reopens_has_a_pane() {
+    let path = common::unique_dir("show-restart").join("layout.json");
+    {
+        let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
+        let ws = ok(&rt, "workspace.create", json!({"name":"request"}));
+        let lead = ok(
+            &rt,
+            "agent.start",
+            json!({"name":"lead","kind":"fixture","argv":ARGV,"workspace":ws["workspace"],"placement":"tab"}),
+        );
+        ok(
+            &rt,
+            "agent.start",
+            json!({"name":"w1","kind":"fixture","argv":ARGV,"parent":"lead","placement":"split","anchor":lead["pane"],"focus":false}),
+        );
+        // w2 runs hidden: the tab is full with the lead and w1.
+        let out = as_tool(&rt, |rt| {
+            ok(
+                rt,
+                "agent.start",
+                json!({"name":"w2","kind":"fixture","argv":ARGV,"parent":"lead","placement":"split","anchor":lead["pane"]}),
+            )
+        });
+        let _ = out;
+        rt.shutdown(std::time::Duration::from_secs(5));
+    }
+    let rt = Runtime::try_with_state(Some(path)).unwrap();
+    rt.cold_restore();
+    // Every pane of the saved layout is back; the hidden agent has no pane and no session.
+    let before = panes(&rt).len();
+    // The person reopens it as the app does (a tab of its own): it has a pane.
+    let out = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"w2","kind":"fixture","argv":ARGV,"placement":"tab"}),
+    );
+    assert!(out["pane"].is_string(), "{out}");
+    assert_eq!(panes(&rt).len(), before + 1);
+    assert!(panes(&rt).iter().any(|p| p.1 == session_of(&rt, "w2")));
+    // One started without a place is hidden; the sidebar click (agent.focus) still shows it.
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name":"w3","kind":"fixture","argv":ARGV}),
+    );
+    assert!(!panes(&rt).iter().any(|p| p.1 == session_of(&rt, "w3")));
+    let focus = ok(&rt, "agent.focus", json!({"agent":"w3"}));
+    assert_eq!(focus["focused"], true, "{focus}");
+    assert!(panes(&rt).iter().any(|p| p.1 == session_of(&rt, "w3")));
+    assert_eq!(front_focus(&rt), focus["pane"]);
 }

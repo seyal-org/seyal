@@ -760,6 +760,9 @@ struct App {
     last_header_click: Option<(String, Instant)>,
     /// The tab grid last reported to Core's placement guard.
     reported_grid: (String, u16, u16),
+    /// The pane the last needs-you jump went for, and the pane in front when it did: a jump
+    /// that could not show its agent goes on to the next one the next time.
+    jump_attempt: Option<(String, String)>,
     attention_shown_at: Option<Instant>,
     /// The approval the last frame drew in full (id), set by the draw path: Y answers only that.
     drawn_approval: std::cell::RefCell<Option<(String, Instant)>>,

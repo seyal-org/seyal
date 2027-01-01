@@ -594,6 +594,23 @@ impl Runtime {
                 "the agent session changed; reopen the request",
             ));
         }
+        // A hidden agent has no pane in the layout. The person's focus shows it first
+        // (`agent.show`, in a tab of its own when it cannot go beside its lead); a tool is told
+        // there is no pane.
+        if let Some(wanted) = view["pane"].as_str()
+            && p["pane"].as_str().is_none_or(|expected| expected == wanted)
+            && !self.model.locked().panes.iter().any(|x| x.id == wanted)
+        {
+            let shown = crate::access::acts_for_person(&crate::access::current())
+                && self
+                    .call("agent.show", json!({"agent": name}))
+                    .is_ok_and(|r| r["shown"] == true);
+            if !shown {
+                return Ok(
+                    json!({"agent": name, "focused": false, "reason": "no_pane", "marked_seen": false}),
+                );
+            }
+        }
         // The agent was named by an authorized agent.focus; showing its pane is that action. A
         // pane in a tab or workspace that is not showing is revealed, so the jump is seen (#374);
         // one that is showing is only focused, which a repeat does not announce again.

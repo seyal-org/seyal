@@ -182,6 +182,7 @@ impl App {
             window_mode: false,
             last_header_click: None,
             reported_grid: Default::default(),
+            jump_attempt: None,
             attention_shown_at: None,
             drawn_approval: std::cell::RefCell::new(None),
             last_announcement: String::new(),

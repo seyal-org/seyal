@@ -27,18 +27,21 @@ impl Origin {
         model: &crate::layout::Model,
         target: &str,
     ) -> Result<(), crate::layout::LayoutError> {
-        if target == self.pane
-            && model
-                .panes
-                .iter()
-                .any(|pane| pane.id == target && pane.session == self.session)
-        {
+        // A pane of the layout, or the id held for a hidden agent's session.
+        if target == self.pane && model.pane_seats(target, &self.session) {
             Ok(())
         } else {
             Err(crate::layout::LayoutError::NotFound(
                 "the source pane or session changed".into(),
             ))
         }
+    }
+
+    /// Whether the source is a hidden agent: its id is held for the session and no pane of the
+    /// layout has it.
+    pub(crate) fn is_held(&self, model: &crate::layout::Model) -> bool {
+        !model.panes.iter().any(|p| p.id == self.pane)
+            && model.reserved_pane(&self.session) == Some(self.pane.as_str())
     }
 
     /// The pane a new pane is placed beside: the source pane, or a pane the source started.
@@ -72,6 +75,7 @@ impl Origin {
         workspace: &str,
     ) -> Result<(), crate::layout::LayoutError> {
         self.check_pane(model, &self.pane)?;
+        // A hidden agent has no workspace to open a tab in.
         if let Some(tab) = model.tab_id_of_pane(&self.pane)
             && model
                 .workspaces
@@ -356,6 +360,13 @@ impl Tree {
     }
 }
 
+fn origin_is_held(model: &crate::layout::Model, pane: &str, session: &str) -> bool {
+    !model.panes.iter().any(|p| p.id == pane) && model.reserved_pane(session) == Some(pane)
+}
+
+/// Why a hidden agent cannot place a pane next to its own.
+pub(crate) const HIDDEN_AGENT: &str = "this agent's pane is not shown, so there is no pane to open beside; use session.create or agent.start (they run without a pane), or ask the person to show the agent";
+
 impl Runtime {
     pub(crate) fn check_spawn_session(&self, session: &str) -> Result<(), ErrorBody> {
         let caller = crate::access::current();
@@ -386,6 +397,11 @@ impl Runtime {
 
     pub(crate) fn placement_source_pane(&self) -> Option<String> {
         origin().map(|source| source.pane)
+    }
+
+    /// Whether the caller is a hidden agent: a pane token for an id held, not in the layout.
+    pub(crate) fn placement_source_is_held(&self) -> bool {
+        origin().is_some_and(|source| source.is_held(&self.model.locked()))
     }
 
     /// Classify the current caller for pane sizing only. A pane credential keeps all
@@ -436,6 +452,13 @@ impl Runtime {
     ) -> Option<Result<(), ErrorBody>> {
         let (pane, session) = crate::access::spawn_source(c)?;
         let denied = |reason: &str| Some(Err(err("denied", format!("{method}: {reason}"))));
+        // A hidden agent has no pane in the layout to split or open a tab beside. Say so plainly.
+        if matches!(method, "pane.split" | "pane.split_auto" | "tab.create")
+            && p["pane"].as_str().is_none_or(|target| target == pane)
+            && origin_is_held(&self.model.locked(), pane, session)
+        {
+            return denied(HIDDEN_AGENT);
+        }
         match method {
             "pane.new" | "session.create" => {
                 crate::orch_view::explicit_intent(method, p).map_or(Some(Ok(())), denied)
@@ -519,7 +542,12 @@ impl Runtime {
         let model = self.model.locked();
         let source = match workspace {
             Some(workspace) => origin.check_workspace(&model, workspace),
+            // A hidden agent (its id held, no pane in the layout) may start helpers: they are
+            // held too (`place_agent`).
             None => origin.check_pane(&model, &origin.pane).and_then(|()| {
+                if origin.is_held(&model) {
+                    return Ok(());
+                }
                 model
                     .tab_id_of_pane(&origin.pane)
                     .ok_or_else(|| {

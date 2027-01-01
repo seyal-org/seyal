@@ -242,13 +242,16 @@ impl Browsers {
 impl Runtime {
     /// The pack's timer: closes what [`Browsers::reap`] says is finished.
     pub(crate) fn browser_reap(&self, bs: &Browsers) {
-        let panes: Vec<String> = self
-            .model
-            .locked()
-            .panes
-            .iter()
-            .map(|p| p.id.clone())
-            .collect();
+        // A hidden agent keeps its id: the browser it opened stays open while it is hidden.
+        let panes: Vec<String> = {
+            let model = self.model.locked();
+            model
+                .panes
+                .iter()
+                .map(|p| p.id.clone())
+                .chain(model.held_ids())
+                .collect()
+        };
         bs.reap(|pane| panes.iter().any(|p| p == pane));
     }
 

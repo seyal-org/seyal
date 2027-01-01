@@ -365,18 +365,54 @@ impl Runtime {
                             .or_else(|| v["items"].as_array().cloned())
                     })
                     .unwrap_or_default();
-                let targets = waiting_targets(&agents, &requests);
+                let mut targets = waiting_targets(&agents, &requests);
                 let focused = self.model.locked().focused_pane();
-                let Some(target) = next_target(&targets, focused.as_deref()) else {
-                    return Ok(json!({"jumped": false}));
-                };
-                // Reveal first (its tab and workspace come to the front, a zoom that hides it is
-                // undone); focusing an agent also marks it seen.
-                self.call("pane.reveal", json!({"pane": target["pane"]}))?;
-                if let Some(name) = target["agent"].as_str() {
-                    self.call("agent.focus", json!({"agent": name}))?;
+                // Start after the focused pane, then go on round to the next: an agent that
+                // cannot be shown is passed over, never a dead end.
+                let first = next_target(&targets, focused.as_deref())
+                    .and_then(|t| targets.iter().position(|x| x == t))
+                    .unwrap_or(0);
+                targets.rotate_left(first);
+                let person = crate::access::acts_for_person(&crate::access::current());
+                let mut hidden = false;
+                for target in &targets {
+                    let mut pane = target["pane"].clone();
+                    let in_layout = pane
+                        .as_str()
+                        .is_some_and(|id| self.model.locked().panes.iter().any(|p| p.id == id));
+                    if !in_layout {
+                        // A hidden agent: the person's jump shows it first.
+                        let shown = match target["agent"].as_str().filter(|_| person) {
+                            Some(name) => self
+                                .call("agent.show", json!({"agent": name}))
+                                .ok()
+                                .filter(|r| r["shown"] == true),
+                            None => None,
+                        };
+                        match shown {
+                            Some(r) => pane = r["pane"].clone(),
+                            None => {
+                                hidden = true;
+                                continue;
+                            }
+                        }
+                    }
+                    // Reveal first (its tab and workspace come to the front, a zoom that hides
+                    // it is undone); focusing an agent also marks it seen.
+                    if self.call("pane.reveal", json!({"pane": pane})).is_err() {
+                        hidden = true;
+                        continue;
+                    }
+                    if let Some(name) = target["agent"].as_str() {
+                        self.call("agent.focus", json!({"agent": name}))?;
+                    }
+                    return Ok(json!({"jumped": true, "agent": target["agent"], "pane": pane}));
                 }
-                Ok(json!({"jumped": true, "agent": target["agent"], "pane": target["pane"]}))
+                Ok(if hidden {
+                    json!({"jumped": false, "reason": "no_pane"})
+                } else {
+                    json!({"jumped": false})
+                })
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
