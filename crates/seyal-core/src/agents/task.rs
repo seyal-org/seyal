@@ -10,6 +10,10 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
+#[path = "task/await_registry.rs"]
+mod await_registry;
+pub(crate) use await_registry::OrchState;
+
 #[path = "task_state.rs"]
 mod task_state;
 pub(crate) use self::task_state::{bounded, is_terminal, state_with_reason};
@@ -36,16 +40,6 @@ pub(super) const TASK_WAIT_SECS: u64 = 600;
 /// How long a cancel request may stay unconfirmed before the task reads `cancelled` unconfirmed.
 const CANCEL_CONFIRM_MS: u64 = 15_000;
 pub(super) const MAX_TASK_FILE: u64 = 1 << 20;
-
-/// Who awaits what, for the deadlock refusal. Approval grants, routes and decisions (AGT-069)
-/// are core's (`Inner.approvals`), not here.
-#[derive(Default)]
-pub(crate) struct OrchState {
-    /// (await id, optional agent waiter, which tasks). Owner waits are recorded too so eviction
-    /// cannot remove a task while its rows are being assembled.
-    pub awaiting: Vec<(u64, Option<String>, Vec<String>)>,
-    pub next_await: u64,
-}
 
 impl Runtime {
     /// A structured driver that is successfully started by a pane-authorized task is still a

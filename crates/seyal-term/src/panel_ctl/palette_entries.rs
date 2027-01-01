@@ -1,0 +1,78 @@
+use super::preferences::appearance_palette_entries;
+use crate::app::{App, palette_rows};
+use serde_json::{Value, json};
+
+impl App {
+    /// The palette's rows for the tabs and agents there are right now: each runs a Core action.
+    pub(in crate::app) fn palette_extras(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        // Every tab of every workspace: a jump to it.
+        for tab in super::super::tab_jump::tabs(self, true) {
+            out.push(palette_rows::jump_row(&tab));
+        }
+        for agent in &self.palette_agents {
+            let Some(name) = agent["agent"].as_str() else {
+                continue;
+            };
+            let name = super::super::panels::plain(name, 48);
+            let state = agent["state"].as_str().unwrap_or("unknown");
+            out.push(palette_rows::local_row(
+                &format!("Go to Agent: {name}"),
+                &format!("Focus this agent ({state})."),
+                "Agents",
+                json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
+            ));
+        }
+        out.extend(self.transfer_rows());
+        out.extend(self.review_palette_rows());
+        out.push(palette_rows::settings_row());
+        out.push(palette_rows::shortcuts_row());
+        out.push(palette_rows::local_row(
+            "Check for Updates",
+            "Look for a newer Seyal release.",
+            "Help",
+            json!({"action": super::super::update::ACTION, "params": {}}),
+        ));
+        out
+    }
+
+    pub(in crate::app) fn preset_rows(&self) -> Vec<Value> {
+        let portable_settings = self.action_accepts_param("settings.set", "config");
+        let portable_themes = self.saves_portable_preferences("theme.apply");
+        let legacy =
+            (!portable_settings).then(|| self.call("settings.list", json!({"section":"ui"})));
+        appearance_palette_entries(portable_settings && !self.snapshot_mode, portable_themes)
+            .filter(|preset| {
+                let key = &preset["run"]["params"]["key"];
+                key.is_null()
+                    || legacy.as_ref().is_none_or(|settings| {
+                        settings
+                            .as_array()
+                            .is_some_and(|rows| rows.iter().any(|row| row["key"] == *key))
+                    })
+            })
+            .map(|mut row| {
+                row["title"] = row["name"].clone();
+                row["group"] = json!("Appearance and settings");
+                row["description"] = json!("");
+                row["available"] = json!(true);
+                row
+            })
+            .collect()
+    }
+
+    /// Opens the palette: the form and query are cleared and the list is asked for.
+    pub(in crate::app) fn reset_palette_items(&mut self) {
+        self.scopes_reset();
+        self.form = None;
+        self.pick = None;
+        self.probing = false;
+        self.pending_action = None;
+        self.param_fields.clear();
+        self.palette_presets = self.preset_rows();
+        // The person's own opening: what the rows before it were is nothing to compare with.
+        self.scopes.listed = String::from("\n");
+        self.cx.quick.moved.by_person();
+        self.refilter();
+    }
+}
