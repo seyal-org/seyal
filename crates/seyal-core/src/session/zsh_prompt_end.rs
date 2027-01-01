@@ -128,7 +128,10 @@ impl PromptEnd {
             Suffix::Padding(count) if byte == b' ' => count.checked_add(1).map(Suffix::Padding),
             Suffix::Padding(padding) if byte == b'\r' => Some(Suffix::Erase { padding, erased: 0 }),
             Suffix::Erase { padding, erased } if byte == b' ' && erased < self.width => {
-                Some(Suffix::Erase { padding, erased: erased + 1 })
+                Some(Suffix::Erase {
+                    padding,
+                    erased: erased + 1,
+                })
             }
             Suffix::Erase { padding, erased } if byte == b'\r' && erased == self.width => {
                 Some(Suffix::Complete(padding))

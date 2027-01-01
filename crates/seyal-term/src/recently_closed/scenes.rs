@@ -5,7 +5,17 @@ use serde_json::{Value, json};
 use super::RecentlyClosed;
 use crate::app::{App, Overlay, pick};
 
-pub(in crate::app) fn apply(app: &mut App, spec: &Value) -> Result<(), String> {
+/// A scene spec the fixture cannot show.
+#[derive(Debug)]
+pub(in crate::app) struct UnknownState;
+
+impl std::fmt::Display for UnknownState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("recently_closed_scene needs state: loading, empty, failed or ready")
+    }
+}
+
+pub(in crate::app) fn apply(app: &mut App, spec: &Value) -> Result<(), UnknownState> {
     let now = 3 * 24 * 60 * 60 * 1000;
     let list = match spec["state"].as_str() {
         Some("loading") => RecentlyClosed::Loading,
@@ -16,9 +26,7 @@ pub(in crate::app) fn apply(app: &mut App, spec: &Value) -> Result<(), String> {
         ),
         Some("ready") => RecentlyClosed::from_reply(fixture(now), now),
         _ => {
-            return Err(
-                "recently_closed_scene needs state: loading, empty, failed or ready".into(),
-            );
+            return Err(UnknownState);
         }
     };
     if let Some(size) = spec["text_size"].as_f64() {

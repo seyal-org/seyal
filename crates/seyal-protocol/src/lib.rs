@@ -23,6 +23,7 @@ pub mod limits;
 pub mod release_policy;
 pub mod screen;
 pub mod screen_sync;
+pub mod text;
 pub mod version;
 
 pub use error::{ErrorBody, ErrorCode};

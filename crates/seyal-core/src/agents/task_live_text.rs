@@ -53,7 +53,10 @@ pub(super) fn snapshot(
         if records.len() > super::orch::MAX_TASKS {
             return Err(unavailable());
         }
-        let rows: HashMap<_, _> = records.iter().filter_map(|r| Some((r["id"].as_str()?, r))).collect();
+        let rows: HashMap<_, _> = records
+            .iter()
+            .filter_map(|r| Some((r["id"].as_str()?, r)))
+            .collect();
         rt.x_team(|team| {
             let mut attachments = Vec::new();
             for (id, task) in team.tasks.iter().filter(|(_, task)| visible_receipt(task)) {
@@ -69,7 +72,10 @@ pub(super) fn snapshot(
                 {
                     return Err(unavailable());
                 }
-                let at = task.result.as_ref().map(|(_, at)| *at)
+                let at = task
+                    .result
+                    .as_ref()
+                    .map(|(_, at)| *at)
                     .or(ext.restored_result_at_ms);
                 if row["result"]["at_ms"].as_u64() != at {
                     return Err(unavailable());
@@ -88,13 +94,19 @@ pub(super) fn snapshot(
                     (None, result) => result,
                     _ => return Err(unavailable()),
                 };
-                let inferred = task.ext.as_ref().and_then(|ext| ext.inferred.as_ref())
-                    .map(|r| json!({"text":bounded(&r.text),"source":r.source,"at_ms":r.at_ms}));
+                let inferred =
+                    task.ext.as_ref().and_then(|ext| ext.inferred.as_ref()).map(
+                        |r| json!({"text":bounded(&r.text),"source":r.source,"at_ms":r.at_ms}),
+                    );
                 let inferred = match inferred {
                     Some(r) if row["inferred"] == r => None,
-                    Some(r) if row["inferred"]["text"].is_null()
-                        && row["inferred"]["at_ms"] == r["at_ms"]
-                        && row["inferred"]["source"] == r["source"] => Some(r),
+                    Some(r)
+                        if row["inferred"]["text"].is_null()
+                            && row["inferred"]["at_ms"] == r["at_ms"]
+                            && row["inferred"]["source"] == r["source"] =>
+                    {
+                        Some(r)
+                    }
                     None if row["inferred"]["text"].is_null() => None,
                     _ => return Err(unavailable()),
                 };

@@ -6,7 +6,7 @@
 
 mod edit_reports;
 pub(crate) mod managed;
-pub use edit_reports::EditReport;
+pub(crate) use edit_reports::EditReport;
 mod permissions;
 mod takeover_support;
 

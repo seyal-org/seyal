@@ -103,7 +103,8 @@ pub(super) fn outgoing(payload: &Value, needs: &Needs) -> Map<String, Value> {
     } else {
         // In 1.0.0 `fields_read` put the transcript first, then the correlation's two
         // keys and prompt, then the rule fields. Deduplication can move a reused key earlier.
-        let keys = digest.and_then(|field| needs.fields.iter().position(|name| name == field))
+        let keys = digest
+            .and_then(|field| needs.fields.iter().position(|name| name == field))
             .map_or(&[][..], |end| &needs.fields[end.saturating_sub(2)..end]);
         legacy = needs
             .exact
@@ -122,12 +123,18 @@ pub(super) fn outgoing(payload: &Value, needs: &Needs) -> Map<String, Value> {
     };
     let mut fields = select(payload, names, digest);
     if needs.submit_metadata.is_some() {
-        for name in needs.matched.iter().flatten()
+        for name in needs
+            .matched
+            .iter()
+            .flatten()
             .filter(|name| !names.contains(name) && Some(name.as_str()) != digest)
         {
             if let Some(value) = lookup(payload, name).filter(|v| v.is_string() || v.is_boolean()) {
                 if needs.submit_match_digests {
-                    fields.insert(name.clone(), serde_json::json!({"digest": match_digest(value)}));
+                    fields.insert(
+                        name.clone(),
+                        serde_json::json!({"digest": match_digest(value)}),
+                    );
                 } else {
                     fields.extend(select(payload, std::slice::from_ref(name), digest));
                 }
@@ -176,15 +183,23 @@ pub(crate) fn intake_fields(
         .map(str::to_owned);
     let prompt = correlation(profile, event).map(|c| c.prompt_field.as_str());
     let mut fields = select(payload, &metadata, prompt);
-    for matcher in profile.rules.iter().filter(|rule| rule.event == event)
+    for matcher in profile
+        .rules
+        .iter()
+        .filter(|rule| rule.event == event)
         .filter_map(|rule| rule.when.as_ref())
-        .filter(|matcher| !metadata.contains(&matcher.field) && Some(matcher.field.as_str()) != prompt)
+        .filter(|matcher| {
+            !metadata.contains(&matcher.field) && Some(matcher.field.as_str()) != prompt
+        })
     {
-        let Some(claim) = lookup(payload, &matcher.field) else { continue };
+        let Some(claim) = lookup(payload, &matcher.field) else {
+            continue;
+        };
         if let Some(value) = matcher.values.iter().find(|value| {
-            claim == *value || claim["digest"].as_str().is_some_and(|digest| {
-                digest == match_digest(value)
-            })
+            claim == *value
+                || claim["digest"]
+                    .as_str()
+                    .is_some_and(|digest| digest == match_digest(value))
         }) {
             fields.insert(matcher.field.clone(), value.clone());
         }

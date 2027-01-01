@@ -28,7 +28,7 @@ const DIRS: &[&str] = &[
 const SYSTEM_ZONE: &str = "/etc/localtime";
 
 /// This machine's clock at `at` (Unix seconds) as `HH:MM`.
-pub(crate) fn local_hhmm(at: i64) -> String {
+pub fn local_hhmm(at: i64) -> String {
     let tz = std::env::var_os("TZ");
     let local = at.saturating_add(i64::from(offset(at, tz.as_deref())));
     let second = local.rem_euclid(DAY);
@@ -36,8 +36,17 @@ pub(crate) fn local_hhmm(at: i64) -> String {
 }
 
 /// Seconds east of UTC at `at` in the zone `tz` says (`TZ`'s value; `None` when it is not set).
-pub(crate) fn offset(at: i64, tz: Option<&OsStr>) -> i32 {
+pub fn offset(at: i64, tz: Option<&OsStr>) -> i32 {
     zone(tz).map_or(0, |z| z.offset(at))
+}
+
+/// The same, or `None` when the zone is not known: for a time that a person is promised, where
+/// UTC would be a wrong answer. An empty `TZ` says UTC itself.
+pub fn known_offset(at: i64, tz: Option<&OsStr>) -> Option<i32> {
+    if tz.is_some_and(|tz| tz.is_empty() || tz == ":") {
+        return Some(0);
+    }
+    zone(tz).map(|z| z.offset(at))
 }
 
 /// What says the file is still the one that was read.

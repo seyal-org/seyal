@@ -840,7 +840,7 @@ impl App {
             NowButtonKind::Ask if run.disposition == "live" && !run.agent.is_empty() => {
                 let (agent, run_id) = (run.agent.clone(), run.run_id.clone());
                 if let Err(reason) = self.agent_runs_this(&agent, &run_id) {
-                    self.failed("Ask for a Change is not possible now", reason);
+                    self.failed("Ask for a Change is not possible now", reason.to_string());
                     return;
                 }
                 // `expected_run` is checked when the text is sent and never reaches Core.
@@ -860,7 +860,11 @@ impl App {
 
     /// Whether the agent named `agent` is now working on run `run_id`: a later run of the same
     /// name is another piece of work, and a request meant for this one must not reach it.
-    pub(in crate::app) fn agent_runs_this(&self, agent: &str, run_id: &str) -> Result<(), String> {
+    pub(in crate::app) fn agent_runs_this<'a>(
+        &self,
+        agent: &'a str,
+        run_id: &str,
+    ) -> Result<(), RunMismatch<'a>> {
         let current = self
             .panels
             .activity
@@ -870,12 +874,8 @@ impl App {
             .and_then(|node| node.run_id.as_deref());
         match current {
             Some(current) if current == run_id => Ok(()),
-            Some(_) => Err(format!(
-                "{agent} is now working on another run. Open that run to ask it for a change."
-            )),
-            None => Err(format!(
-                "{agent} is not running this work now. Start it again to ask it for a change."
-            )),
+            Some(_) => Err(RunMismatch::Another(agent)),
+            None => Err(RunMismatch::NotRunning(agent)),
         }
     }
 
@@ -1445,4 +1445,27 @@ impl App {
     }
 
     // ----------------------------------------------------------- palette
+}
+
+/// Why a request meant for one run of an agent is not sent: the name is now another run's, or
+/// nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::app) enum RunMismatch<'a> {
+    Another(&'a str),
+    NotRunning(&'a str),
+}
+
+impl std::fmt::Display for RunMismatch<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Another(agent) => write!(
+                f,
+                "{agent} is now working on another run. Open that run to ask it for a change."
+            ),
+            Self::NotRunning(agent) => write!(
+                f,
+                "{agent} is not running this work now. Start it again to ask it for a change."
+            ),
+        }
+    }
 }

@@ -97,7 +97,14 @@ fn two_messages_are_a_strip_that_covers_no_text_and_no_typing() {
     let pane = start(&mut app, "strip", BUSY, "working");
     queue(&mut app, "strip", "Fix this, and keep the 409 for refunded");
     queue(&mut app, "strip", "Then run all tests once more");
-    wait_until(&mut app, "both messages", |a| texts(a, &pane).len() == 2);
+    // The strip needs the agent's screen, which reaches the window a moment after the messages.
+    wait_until(&mut app, "both messages in a strip", |a| {
+        texts(a, &pane).len() == 2
+            && a.waiting
+                .placed
+                .get(&pane)
+                .is_some_and(|place| place.strip.is_some())
+    });
     let place = app.waiting.placed.get(&pane).cloned().expect("placed");
     let rect = place
         .strip

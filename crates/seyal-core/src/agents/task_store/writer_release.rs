@@ -80,7 +80,12 @@ pub(super) fn append_close(value: &Value, item: Value) -> Value {
     }
 }
 
-pub(super) fn mark_close_confirmed(value: &Value, session: &str, run_id: &str, submission: u64) -> Value {
+pub(super) fn mark_close_confirmed(
+    value: &Value,
+    session: &str,
+    run_id: &str,
+    submission: u64,
+) -> Value {
     let mut items = close_items(value);
     for item in &mut items {
         if item["role"] == "child"

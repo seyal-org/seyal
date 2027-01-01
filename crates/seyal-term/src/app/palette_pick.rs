@@ -67,7 +67,7 @@ impl App {
             // Scripted captures and tests have no window event loop to post a reply to.
             match super::form_build::catalogue::theme_file(params) {
                 Ok(params) => self.action(name, params),
-                Err(message) => self.failed("Couldn’t import theme", message),
+                Err(error) => self.failed("Couldn’t import theme", error.to_string()),
             }
             return;
         };
@@ -77,7 +77,7 @@ impl App {
                     Ok(params) => worker.call(name, params).unwrap_or_else(
                         |err| json!({"error":{"code":err.code,"message":err.message}}),
                     ),
-                    Err(message) => json!({"error":{"code":"file","message": message}}),
+                    Err(error) => json!({"error":{"code":"file","message": error.to_string()}}),
                 };
                 let _ = proxy.send_event(UserEvent::ActionComplete(name.to_owned(), reply));
             })

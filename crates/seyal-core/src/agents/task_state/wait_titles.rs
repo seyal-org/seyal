@@ -41,7 +41,12 @@ impl Runtime {
                     let task = team.tasks.get(id)?;
                     let run = task.ext.as_ref().and_then(|ext| ext.run_id.clone());
                     (ids.insert(id) && !is_terminal(&task.status)).then(|| {
-                        (id.clone(), task.child.clone(), task.child_session.clone(), run)
+                        (
+                            id.clone(),
+                            task.child.clone(),
+                            task.child_session.clone(),
+                            run,
+                        )
                     })
                 })
                 .take(MAX_AWAIT_TASKS + 1)

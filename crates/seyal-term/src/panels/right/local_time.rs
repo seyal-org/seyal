@@ -55,29 +55,13 @@ pub(in crate::app) fn stamp_at(unix_ms: u64, offset_secs: i64) -> Stamp {
     }
 }
 
-/// The local zone's offset from UTC at `unix_ms`, in seconds; none when the zone cannot be read
-/// (and on platforms without `localtime_r`). The one place the client asks the C library.
-#[cfg(unix)]
+/// The local zone's offset from UTC at `unix_ms`, in seconds; `None` when the zone cannot be read.
+/// Read from the system's zone files by the client crate, the same code Core uses, so the window
+/// and the service agree on the person's clock and no C library call is made here.
 pub(in crate::app) fn zone_offset(unix_ms: u64) -> Option<i64> {
-    use std::mem::MaybeUninit;
-    let at = libc::time_t::try_from(unix_ms / 1_000).ok()?;
-    let mut local = MaybeUninit::<libc::tm>::uninit();
-    // SAFETY: `localtime_r` reads the time_t we pass and writes only into the `tm` we pass, and
-    // unlike `localtime` keeps no shared static buffer. `tm` is read only after it reports
-    // success (a non-null result), when every field has been initialised.
-    unsafe {
-        if libc::localtime_r(&at, local.as_mut_ptr()).is_null() {
-            return None;
-        }
-        // `tm_gmtoff` is a `long`: already 64 bits here, narrower on some targets.
-        #[allow(clippy::useless_conversion)]
-        Some(i64::from(local.assume_init().tm_gmtoff))
-    }
-}
-
-#[cfg(not(unix))]
-pub(in crate::app) fn zone_offset(_unix_ms: u64) -> Option<i64> {
-    None
+    let at = i64::try_from(unix_ms / 1_000).ok()?;
+    let tz = std::env::var_os("TZ");
+    seyal_client::zone::known_offset(at, tz.as_deref()).map(i64::from)
 }
 
 /// `unix_ms` on the local clock (UTC when the zone cannot be read).

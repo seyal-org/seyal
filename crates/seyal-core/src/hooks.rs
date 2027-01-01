@@ -100,7 +100,11 @@ pub fn map_event(profile: &HookProfile, event: &str, payload: &Value) -> Option<
 }
 
 /// Submit matchers select a lifecycle rule without supplying any displayed text.
-pub(crate) fn map_submit_event(profile: &HookProfile, event: &str, matched: &Value) -> Option<Mapped> {
+pub(crate) fn map_submit_event(
+    profile: &HookProfile,
+    event: &str,
+    matched: &Value,
+) -> Option<Mapped> {
     map_event_fields(profile, event, matched, &Value::Null)
 }
 

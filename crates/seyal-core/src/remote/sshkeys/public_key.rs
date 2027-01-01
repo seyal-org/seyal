@@ -54,10 +54,9 @@ impl Runtime {
         if let Some(reason) = copy_unavailable(&public) {
             return Err(err("invalid_params", reason));
         }
-        let bytes = crate::private::read_regular_if(&public, MAX_KEY_FILE + 1, |meta| {
-            meta.nlink() <= 1
-        })
-        .map_err(|_| err("invalid_params", UNREADABLE))?;
+        let bytes =
+            crate::private::read_regular_if(&public, MAX_KEY_FILE + 1, |meta| meta.nlink() <= 1)
+                .map_err(|_| err("invalid_params", UNREADABLE))?;
         if bytes.len() as u64 > MAX_KEY_FILE {
             return Err(err("invalid_params", TOO_LARGE));
         }

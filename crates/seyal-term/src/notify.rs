@@ -12,8 +12,6 @@ use std::{
 use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
 
-#[path = "notify/dock.rs"]
-pub(crate) mod dock;
 #[path = "notify/plan.rs"]
 mod plan;
 
@@ -124,18 +122,6 @@ impl Hub {
 /// is not off. A setting that cannot be read hides them.
 fn words_allowed(reply: Option<Value>) -> bool {
     reply.is_some_and(|v| v["value"] != false)
-}
-
-#[cfg(test)]
-mod words_tests {
-    use super::*;
-
-    #[test]
-    fn an_unreadable_setting_hides_the_words() {
-        assert!(!words_allowed(None));
-        assert!(!words_allowed(Some(json!({"value": false}))));
-        assert!(words_allowed(Some(json!({"value": true}))));
-    }
 }
 
 /// The pending requests and blocked agents, as Core counts them.
@@ -702,5 +688,17 @@ mod tests {
     fn applescript_text_cannot_break_out_of_its_literal() {
         let t = applescript_text("a\"b\\c\nd; do shell script \"x\"");
         assert!(!t.contains('"') && !t.contains('\\') && !t.contains('\n'));
+    }
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_setting_hides_the_words() {
+        assert!(!words_allowed(None));
+        assert!(!words_allowed(Some(json!({"value": false}))));
+        assert!(words_allowed(Some(json!({"value": true}))));
     }
 }

@@ -110,7 +110,7 @@ impl App {
     /// Keeps the menu bar's enabled states in line with the window.
     pub(super) fn refresh_menu(&self) {
         // The Dock number is the bell's number.
-        super::notify::dock::show(self.attention_count());
+        super::dock::show(self.attention_count());
         if !macos_menu::ready() {
             return;
         }

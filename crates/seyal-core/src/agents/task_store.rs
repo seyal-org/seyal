@@ -845,7 +845,12 @@ impl Runtime {
             let (bytes, created) = match crate::private::read_bounded(&file, MAX_TASK_FILE * 16) {
                 Ok(bytes) => (bytes, false),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), true),
-                Err(error) => return Err(TaskStoreError::new(TaskStoreOperation::Read, Some(error.to_string()))),
+                Err(error) => {
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::Read,
+                        Some(error.to_string()),
+                    ));
+                }
             };
             // The row being updated may itself be evicted by the following compaction.
             if let Some(previous) = retained_text::previous_row(&bytes, id) {

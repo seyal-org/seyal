@@ -96,8 +96,14 @@ fn transfer_destinations<'a>(
                 return Vec::new();
             }
             let tail = &letters[at + letter.len_utf8()..];
-            let value = if tail.is_empty() { args.next() } else { Some(tail) };
-            let Some(value) = value else { return Vec::new() };
+            let value = if tail.is_empty() {
+                args.next()
+            } else {
+                Some(tail)
+            };
+            let Some(value) = value else {
+                return Vec::new();
+            };
             match letter {
                 'o' => ssh_options.extend(["-o", value]),
                 'S' if !is_ssh(value) => return Vec::new(),
@@ -149,10 +155,14 @@ fn transfer_host(tool: &str, word: &str, explicit_ssh: bool) -> Option<String> {
         "sftp" => "sftp://",
         _ => "",
     };
-    if !scheme.is_empty() && let Some(uri) = word.strip_prefix(scheme) {
+    if !scheme.is_empty()
+        && let Some(uri) = word.strip_prefix(scheme)
+    {
         return Some(format!("ssh://{}", uri.split('/').next()?));
     }
-    let bracket = word.find('[').filter(|&at| at == 0 || word[..at].ends_with('@'));
+    let bracket = word
+        .find('[')
+        .filter(|&at| at == 0 || word[..at].ends_with('@'));
     let (host, suffix) = if let Some(open) = bracket {
         let end = open + word[open..].find(']')? + 1;
         word.split_at(end)
@@ -165,7 +175,11 @@ fn transfer_host(tool: &str, word: &str, explicit_ssh: bool) -> Option<String> {
     if tool == "rsync" && suffix.starts_with("::") && !explicit_ssh {
         return None;
     }
-    Some(if bracket.is_some() { format!("ssh://{host}") } else { host.to_owned() })
+    Some(if bracket.is_some() {
+        format!("ssh://{host}")
+    } else {
+        host.to_owned()
+    })
 }
 
 // A flag-looking value of another option must not erase a genuine context. Keep every

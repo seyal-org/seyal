@@ -154,7 +154,7 @@ workflows/records.rs agents
 workflows/save_approval.rs agents
 workflows/target.rs agents
 workflows/tests_actions.rs agents
-workflows/tests_p27.rs agents
+workflows/p27_tests.rs agents
 workflows agents
 agents/manifest/hook_profile.rs agents
 agents/task_live_text.rs agents

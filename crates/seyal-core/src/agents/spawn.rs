@@ -115,7 +115,10 @@ impl Runtime {
                     ))
                 }
             }
-            "agent.await" | "agent.reply" | "agent.task_cancel" | "agent.task_start_now"
+            "agent.await"
+            | "agent.reply"
+            | "agent.task_cancel"
+            | "agent.task_start_now"
             | "agent.task_retry" => {
                 let ids: Vec<String> = match method {
                     "agent.await" => params["tasks"]

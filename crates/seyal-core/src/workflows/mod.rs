@@ -23,4 +23,5 @@ mod tests;
 #[cfg(test)]
 mod tests_actions;
 #[cfg(test)]
+#[path = "p27_tests.rs"]
 mod tests_p27;

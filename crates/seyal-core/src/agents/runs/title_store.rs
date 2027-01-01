@@ -114,7 +114,11 @@ mod tests {
         rt.call("agent.close", json!({"agent":"hush","confirm":true}))
             .unwrap();
         assert!(
-            rt.runs.locked().rows.values().all(|row| row.title.is_none()),
+            rt.runs
+                .locked()
+                .rows
+                .values()
+                .all(|row| row.title.is_none()),
             "no title is kept for a private agent"
         );
         let _ = rt.shutdown(Duration::from_secs(2));

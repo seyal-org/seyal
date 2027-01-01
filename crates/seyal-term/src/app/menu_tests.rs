@@ -113,7 +113,7 @@ fn keep_mac_awake_in_the_menu_asks_core_for_an_explicit_state_and_follows_the_an
 fn the_dock_number_is_the_bells_number_from_the_same_count() {
     let mut app = app();
     app.refresh_menu();
-    assert_eq!(notify::dock::shown(), None, "nothing needs you, no number");
+    assert_eq!(dock::shown(), None, "nothing needs you, no number");
     let mut ids = Vec::new();
     for i in 0..3 {
         let made = app
@@ -128,18 +128,15 @@ fn the_dock_number_is_the_bells_number_from_the_same_count() {
     app.refresh_pending();
     app.refresh_menu();
     assert_eq!(app.attention_count(), 3);
-    assert_eq!(notify::dock::shown().as_deref(), Some("3"));
+    assert_eq!(dock::shown().as_deref(), Some("3"));
     // An answer given anywhere lowers both.
     app.rt
         .call("request.answer", json!({"id": ids[0], "approve": false}))
         .unwrap();
     app.refresh_pending();
     app.refresh_menu();
-    assert_eq!(
-        notify::dock::shown(),
-        notify::dock::label(app.attention_count())
-    );
-    assert_eq!(notify::dock::shown().as_deref(), Some("2"));
+    assert_eq!(dock::shown(), dock::label(app.attention_count()));
+    assert_eq!(dock::shown().as_deref(), Some("2"));
     for id in &ids[1..] {
         app.rt
             .call("request.answer", json!({"id": id, "approve": false}))
@@ -147,5 +144,5 @@ fn the_dock_number_is_the_bells_number_from_the_same_count() {
     }
     app.refresh_pending();
     app.refresh_menu();
-    assert_eq!(notify::dock::shown(), None);
+    assert_eq!(dock::shown(), None);
 }

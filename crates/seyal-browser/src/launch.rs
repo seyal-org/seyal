@@ -136,6 +136,65 @@ fn is_authority_var(name: &std::ffi::OsStr) -> bool {
     })
 }
 
+/// What a child does between fork and exec (see [`after_fork`]). Each step is async-signal-safe.
+pub enum AfterFork {
+    /// Makes the directory the working directory (`fchdir`), so the child starts in the exact
+    /// directory that was opened and checked, not in whatever the path names by then.
+    Directory(std::os::fd::OwnedFd),
+    /// Places the two DevTools pipe ends, which the parent keeps open until `spawn` returns, on
+    /// descriptors 3 and 4.
+    PipeEnds {
+        reads: std::os::fd::RawFd,
+        writes: std::os::fd::RawFd,
+    },
+    /// Writes one byte to the stream, then waits for one byte from it: holds the child in the
+    /// fork-to-exec window until the other end lets it go. For tests of a stalled start.
+    Hold(std::os::fd::OwnedFd),
+}
+
+/// Runs `steps`, in order, in the child between fork and exec. The one place a start hooks into
+/// that window, so no caller writes `unsafe` for it.
+pub fn after_fork(cmd: &mut Command, steps: Vec<AfterFork>) {
+    use std::os::fd::AsFd;
+    // SAFETY: the closure runs in the forked child before exec and calls only async-signal-safe
+    // functions (fcntl, dup2, close, fchdir, read, write) and neither allocates nor takes a lock.
+    // `Directory` and `Hold` own their descriptors, which stay open in the child until exec.
+    // `PipeEnds` names descriptors open in the child because the parent keeps both open until
+    // `spawn` returns. Each is first copied to 10 or above with close-on-exec, so the dup2 onto 3
+    // and 4 never overwrites the other end and is never a no-op that would keep close-on-exec
+    // set. The copies are closed afterwards so they cannot survive exec even if close-on-exec did
+    // not apply; a helper that inherited them would keep the pipe open after the browser process
+    // itself has died.
+    unsafe {
+        cmd.pre_exec(move || {
+            for step in &steps {
+                match step {
+                    AfterFork::Directory(fd) => rustix::process::fchdir(fd)?,
+                    AfterFork::PipeEnds { reads, writes } => {
+                        let (a, b) = (
+                            libc::fcntl(*reads, libc::F_DUPFD_CLOEXEC, 10),
+                            libc::fcntl(*writes, libc::F_DUPFD_CLOEXEC, 10),
+                        );
+                        if a < 0 || b < 0 || libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        // `a` and `b` are at least 10, so closing them cannot drop 3 or 4.
+                        if libc::close(a) < 0 || libc::close(b) < 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                    }
+                    AfterFork::Hold(fd) => {
+                        rustix::io::write(fd.as_fd(), &[1])?;
+                        let mut release = [0];
+                        rustix::io::read(fd.as_fd(), &mut release)?;
+                    }
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
 pub(crate) fn launch(o: &Options) -> std::io::Result<Launched> {
     use std::os::fd::AsRawFd;
     // Both ends are close-on-exec; the child moves its two ends onto 3 and 4 just before exec.
@@ -169,29 +228,13 @@ pub(crate) fn launch(o: &Options) -> std::io::Result<Launched> {
     }
     // Its own process group, so closing ends every helper process it started.
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    // SAFETY: the closure runs in the forked child before exec and calls only async-signal-safe
-    // functions (fcntl, dup2, close) on `cin`/`cout`, which are open in the child: the parent keeps
-    // both open until `spawn` returns. Each is first copied to 10 or above with close-on-exec, so
-    // the dup2 onto 3 and 4 never overwrites the other end and is never a no-op that would keep
-    // close-on-exec set. The copies are closed afterwards so they cannot survive exec even if
-    // close-on-exec did not apply; a helper that inherited them would keep the pipe open after
-    // the browser process itself has died.
-    unsafe {
-        cmd.pre_exec(move || {
-            let (a, b) = (
-                libc::fcntl(cin, libc::F_DUPFD_CLOEXEC, 10),
-                libc::fcntl(cout, libc::F_DUPFD_CLOEXEC, 10),
-            );
-            if a < 0 || b < 0 || libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            // `a` and `b` are at least 10, so closing them cannot drop descriptors 3 or 4.
-            if libc::close(a) < 0 || libc::close(b) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
+    after_fork(
+        &mut cmd,
+        vec![AfterFork::PipeEnds {
+            reads: cin,
+            writes: cout,
+        }],
+    );
     let mut child = cmd.spawn()?;
     drop((browser_reads, browser_writes));
 

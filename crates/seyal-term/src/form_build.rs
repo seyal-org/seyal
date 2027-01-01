@@ -318,9 +318,35 @@ pub(super) mod catalogue {
 
     use super::{Choice, Context, Control, Field};
 
-    pub(in crate::app) fn theme_file(mut params: Value) -> Result<Value, String> {
+    /// Why a chosen theme file cannot be imported. Its text is what the person is told.
+    #[derive(Debug)]
+    pub(in crate::app) enum ThemeFileError {
+        NoFile,
+        NoName,
+        Open(std::io::Error),
+        Metadata(std::io::Error),
+        NotRegular,
+        Read(std::io::Error),
+        TooBig,
+    }
+
+    impl std::fmt::Display for ThemeFileError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Self::NoFile => f.write_str("Choose a theme file."),
+                Self::NoName => f.write_str("Give the theme file a name before importing it."),
+                Self::Open(err) => write!(f, "Could not open the theme file: {err}"),
+                Self::Metadata(err) => err.fmt(f),
+                Self::NotRegular => f.write_str("Choose a regular theme file."),
+                Self::Read(err) => write!(f, "Could not read the theme file: {err}"),
+                Self::TooBig => f.write_str("Choose a theme file smaller than 64 KiB."),
+            }
+        }
+    }
+
+    pub(in crate::app) fn theme_file(mut params: Value) -> Result<Value, ThemeFileError> {
         use std::io::Read;
-        let path = params["text"].as_str().ok_or("Choose a theme file.")?;
+        let path = params["text"].as_str().ok_or(ThemeFileError::NoFile)?;
         let path = std::path::Path::new(path);
         let stem = path
             .file_stem()
@@ -346,7 +372,7 @@ pub(super) mod catalogue {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
         {
-            return Err("Give the theme file a name before importing it.".into());
+            return Err(ThemeFileError::NoName);
         }
         let name = name.to_owned();
         let mut open = std::fs::OpenOptions::new();
@@ -356,19 +382,17 @@ pub(super) mod catalogue {
             use std::os::unix::fs::OpenOptionsExt;
             open.custom_flags(libc::O_NONBLOCK);
         }
-        let file = open
-            .open(path)
-            .map_err(|err| format!("Could not open the theme file: {err}"))?;
-        if !file.metadata().map_err(|err| err.to_string())?.is_file() {
-            return Err("Choose a regular theme file.".into());
+        let file = open.open(path).map_err(ThemeFileError::Open)?;
+        if !file.metadata().map_err(ThemeFileError::Metadata)?.is_file() {
+            return Err(ThemeFileError::NotRegular);
         }
         const MAX_THEME_BYTES: usize = 64 * 1024;
         let mut text = String::new();
         file.take((MAX_THEME_BYTES + 1) as u64)
             .read_to_string(&mut text)
-            .map_err(|err| format!("Could not read the theme file: {err}"))?;
+            .map_err(ThemeFileError::Read)?;
         if text.len() > MAX_THEME_BYTES {
-            return Err("Choose a theme file smaller than 64 KiB.".into());
+            return Err(ThemeFileError::TooBig);
         }
         params["name"] = json!(name);
         params["text"] = json!(text);

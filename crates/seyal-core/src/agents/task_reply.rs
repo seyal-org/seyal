@@ -78,12 +78,9 @@ impl Runtime {
                 "availability":if truncated {"truncated"} else {"complete"},"provenance":"live"}),
             );
         }
-        let Some(text) = snapshot
-            .result
-            .filter(|text| {
-                (shown == "done" || (owner && snapshot.recovered_at_restart)) && !text.is_empty()
-            })
-        else {
+        let Some(text) = snapshot.result.filter(|text| {
+            (shown == "done" || (owner && snapshot.recovered_at_restart)) && !text.is_empty()
+        }) else {
             return Ok(unavailable(
                 json!({"task":id,"run_id":snapshot.run_id,"generation":snapshot.generation}),
                 snapshot.source.as_deref(),

@@ -70,6 +70,8 @@ mod damage;
 #[path = "diagnostics.rs"]
 mod diagnostics;
 mod dispatch;
+#[path = "notify/dock.rs"]
+mod dock;
 #[path = "dragpos.rs"]
 mod dragpos;
 #[path = "dropfiles.rs"]

@@ -43,11 +43,12 @@ impl ChosenLayout {
             }
             if !self.shown.is_empty() {
                 // Undo hides them; a redo would have to show them again, which it cannot.
-                if self
-                    .shown
-                    .iter()
-                    .any(|(id, session)| !model.panes.iter().any(|p| &p.id == id && &p.session == session))
-                {
+                if self.shown.iter().any(|(id, session)| {
+                    !model
+                        .panes
+                        .iter()
+                        .any(|p| &p.id == id && &p.session == session)
+                }) {
                     return Err(stale("The layout"));
                 }
             }

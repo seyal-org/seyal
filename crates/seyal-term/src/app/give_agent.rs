@@ -46,13 +46,13 @@ impl Lines {
 /// Characters that are not shown or that hide what is shown: controls (but for line breaks and
 /// tabs) and Core's one list of invisible characters.
 fn hidden(c: char) -> bool {
-    (c.is_control() && c != '\n' && c != '\t') || seyal_core::redact::is_invisible(c)
+    (c.is_control() && c != '\n' && c != '\t') || seyal_protocol::text::is_invisible(c)
 }
 
 /// `text` as it will be sent: no control characters, tabs as spaces, whole lines up to the budget.
 pub(super) fn prepare(text: &str) -> Lines {
     // What Core's waiting-message path would strip anyway is stripped here, so the card is exact.
-    let text = seyal_core::redact::strip_url_userinfo(text);
+    let text = seyal_protocol::text::strip_url_userinfo(text);
     let clean: String = text
         .chars()
         .filter(|c| !hidden(*c) || *c == '\r')

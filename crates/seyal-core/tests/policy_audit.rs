@@ -955,7 +955,7 @@ const SITES: &[Site] = &[
         why: "the run or resume worker launches an authorized workflow step in its own process group",
     },
     Site {
-        file: "workflows/tests_p27.rs",
+        file: "workflows/p27_tests.rs",
         spawns: &[],
         complete: None,
         why: "the stalled-launch test starts a separate outside peer to exercise socket peer classification",

@@ -486,11 +486,11 @@ fn yaml_subset_imports_multiline_and_refuses_unknown() {
     );
 }
 
-#[path = "tests_property.rs"]
+#[path = "property_tests.rs"]
 mod tests_property;
 
-#[path = "tests_pty.rs"]
+#[path = "pty_tests.rs"]
 mod tests_pty;
 
-#[path = "tests_review.rs"]
+#[path = "review_tests.rs"]
 mod tests_review;

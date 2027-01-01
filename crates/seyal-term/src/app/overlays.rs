@@ -841,7 +841,7 @@ impl App {
                         (values["agent"].as_str(), expected.as_str())
                     && let Err(reason) = self.agent_runs_this(agent, expected)
                 {
-                    self.failed("Not sent", reason);
+                    self.failed("Not sent", reason.to_string());
                     self.set_overlay(Overlay::None);
                     return;
                 }

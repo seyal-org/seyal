@@ -778,9 +778,9 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Test-only file (`#[cfg(test)]` at its declaration): channels between its own threads.
     ("runtime/f19_state_tests.rs", &[]),
     ("runtime/edit_history/tests.rs", &[]),
-    ("workflows/tests_pty.rs", &[]),
+    ("workflows/pty_tests.rs", &[]),
     // Test-only fixture coordinates the stalled launch and reaps its own outside peer.
-    ("workflows/tests_p27.rs", &[]),
+    ("workflows/p27_tests.rs", &[]),
     // The lifecycle worker reaps step children after the run or resume action returns.
     ("workflows/execute.rs", &[]),
     // Test-only idle fixtures also wait for their own threads at publication boundaries.

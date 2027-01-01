@@ -495,7 +495,7 @@ impl App {
         session: &str,
         id: Option<u64>,
         part: Part,
-    ) -> Result<Copied, String> {
+    ) -> Result<Copied, seyal_protocol::ErrorBody> {
         let mut params = json!({"session":session,"part":part.wire()});
         if let Some(id) = id {
             params["id"] = json!(id);
@@ -503,10 +503,7 @@ impl App {
         let mut joined = String::new();
         let mut first: Option<Value> = None;
         loop {
-            let reply = self
-                .rt
-                .call("session.copy_command", params.clone())
-                .map_err(|e| e.message)?;
+            let reply = self.rt.call("session.copy_command", params.clone())?;
             joined += reply["text"].as_str().unwrap_or("");
             let next = reply["next_offset"].as_u64();
             first.get_or_insert_with(|| reply.clone());

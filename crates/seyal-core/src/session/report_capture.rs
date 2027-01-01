@@ -86,7 +86,10 @@ impl Decoder {
         (state.prefix < PREFIX.len()
             && state.body.as_ref().is_none_or(|s| s.len() <= MAX_REPORT)
             && state.prompt_end.as_ref().is_none_or(PromptEnd::valid)
-            && state.bash_start.as_ref().is_none_or(|start| start.prefix < BASH_START.len())
+            && state
+                .bash_start
+                .as_ref()
+                .is_none_or(|start| start.prefix < BASH_START.len())
             && state.key.len() == KEY_LEN
             && state.key.bytes().all(|b| b.is_ascii_hexdigit()))
         .then_some(Self {
@@ -127,7 +130,8 @@ impl Decoder {
                         header.push(char::from(byte));
                         continue;
                     }
-                    if byte == b';' && !s.escape
+                    if byte == b';'
+                        && !s.escape
                         && crate::private::ct_eq(s.key.as_bytes(), header.as_bytes())
                     {
                         header.push(';');
@@ -149,7 +153,12 @@ impl Decoder {
                         s.path = None;
                         self.bootstrap = None;
                         // The authenticated body still borrows s.body.
-                        emit_visible(s.prompt_end.as_mut(), s.bash_start.as_mut(), visible, &mut emit);
+                        emit_visible(
+                            s.prompt_end.as_mut(),
+                            s.bash_start.as_mut(),
+                            visible,
+                            &mut emit,
+                        );
                         visible.clear();
                         match payload.split_once(';') {
                             Some(("P", marker)) => {
@@ -252,7 +261,12 @@ impl State {
     }
 
     fn emit_visible(&mut self, bytes: &[u8], emit: &mut impl FnMut(Event<'_>)) {
-        emit_visible(self.prompt_end.as_mut(), self.bash_start.as_mut(), bytes, emit);
+        emit_visible(
+            self.prompt_end.as_mut(),
+            self.bash_start.as_mut(),
+            bytes,
+            emit,
+        );
     }
 
     fn visible_byte(&mut self, byte: u8, visible: &mut Vec<u8>) {
@@ -313,8 +327,7 @@ mod tests {
             decoder.feed(&input.as_bytes()[split..], &mut emit);
             visible.extend_from_slice(decoder.finish());
             assert_eq!(
-                visible,
-                b"\x1b[31mbefore\x1b]7503;fake;A\x07\x1b[0mafter\x1b]",
+                visible, b"\x1b[31mbefore\x1b]7503;fake;A\x07\x1b[0mafter\x1b]",
                 "split {split}"
             );
             assert_eq!(reports, ["C;6869"], "split {split}");
@@ -358,7 +371,9 @@ mod tests {
             ("MARK  \r    \r", 6, 6, 1, false),
             ("MARK  \r    \rMARK  \r    \r", 6, 6, 1, false),
         ] {
-            let input = format!("\x1b]7503;{key};P;4;{start_cols};{named};MARK\x07output{suffix}\x1b]7503;{key};Z;{cols}\x07");
+            let input = format!(
+                "\x1b]7503;{key};P;4;{start_cols};{named};MARK\x07output{suffix}\x1b]7503;{key};Z;{cols}\x07"
+            );
             for split in 0..=input.len() {
                 let mut visible = Vec::new();
                 let mut start = None;
@@ -374,7 +389,11 @@ mod tests {
                 let wire = serde_json::to_vec(&decoder.snapshot()).unwrap();
                 let mut decoder = Decoder::adopt(serde_json::from_slice(&wire).unwrap()).unwrap();
                 decoder.feed(&input.as_bytes()[split..], &mut emit);
-                assert_eq!(visible, format!("output{suffix}").as_bytes(), "split {split}");
+                assert_eq!(
+                    visible,
+                    format!("output{suffix}").as_bytes(),
+                    "split {split}"
+                );
                 assert_eq!(end, accepted.then_some("output".len()), "split {split}");
             }
         }
@@ -385,8 +404,16 @@ mod tests {
         let key = "a".repeat(KEY_LEN);
         let start = std::str::from_utf8(BASH_START).unwrap();
         for (output, completion, accepted) in [
-            (format!("{start}output"), format!("\x1b]7503;{key};B;7\x07"), true),
-            (format!("{start}{start}output"), format!("\x1b]7503;{key};B;7\x07"), false),
+            (
+                format!("{start}output"),
+                format!("\x1b]7503;{key};B;7\x07"),
+                true,
+            ),
+            (
+                format!("{start}{start}output"),
+                format!("\x1b]7503;{key};B;7\x07"),
+                false,
+            ),
             ("output".into(), format!("\x1b]7503;{key};B;7\x07"), false),
             (format!("{start}output"), "\x1b]133;D;7\x07".into(), false),
         ] {

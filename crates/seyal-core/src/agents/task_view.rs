@@ -121,11 +121,15 @@ impl Runtime {
             self.shown_status(id).unwrap_or_else(|| status.clone())
         };
         let live = !child_session.is_empty();
-        let accepted = result.as_ref().map(|(_, at)| *at).or(ext.restored_result_at_ms);
+        let accepted = result
+            .as_ref()
+            .map(|(_, at)| *at)
+            .or(ext.restored_result_at_ms);
         let provisional = accepted.is_some() && shown != "done";
-        let recovered = ext.orphaned_at_restart
-            && crate::access::acts_for_person(&crate::access::current());
-        let result = accepted.filter(|_| !provisional || recovered)
+        let recovered =
+            ext.orphaned_at_restart && crate::access::acts_for_person(&crate::access::current());
+        let result = accepted
+            .filter(|_| !provisional || recovered)
             .map(|at| (result.map(|(text, _)| bounded(&self.scrub_text(&text))), at));
         let inferred = ext.inferred.as_ref().map(|reply| {
             (

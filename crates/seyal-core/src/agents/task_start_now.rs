@@ -119,7 +119,10 @@ impl Runtime {
         let (id, run) = (req_str(p, "task")?, req_str(p, "run")?);
         let max_parallel = self.setting_u64("agents.max_parallel_turns", 4) as usize;
         let (child, session, text, secs, revived, carried) = self.x_team(|i| {
-            if i.tasks.get(id).is_some_and(|t| t.status == "dependency_failed") {
+            if i.tasks
+                .get(id)
+                .is_some_and(|t| t.status == "dependency_failed")
+            {
                 super::task_retry::can_hold_again(i, id, max_parallel)?;
             }
             let i_done: std::collections::HashSet<String> = i
@@ -298,10 +301,16 @@ mod tests {
             i.tasks.get_mut("t4").unwrap().ext.as_mut().unwrap().folder = Some("/w".into());
         });
         let e = rt
-            .call("agent.task_start_now", json!({"task": "t3", "run": "run-1"}))
+            .call(
+                "agent.task_start_now",
+                json!({"task": "t3", "run": "run-1"}),
+            )
             .unwrap_err();
         assert_eq!(e.code, "shared_writer");
-        assert_eq!(rt.x_team(|i| i.tasks["t3"].status.clone()), "dependency_failed");
+        assert_eq!(
+            rt.x_team(|i| i.tasks["t3"].status.clone()),
+            "dependency_failed"
+        );
     }
 
     #[test]
@@ -312,7 +321,15 @@ mod tests {
             rt.x_team(|i| crate::agents::task_table::writer_held("t1", &i.tasks["t1"]))
         };
         assert!(held(&rt));
-        rt.x_team(|i| i.tasks.get_mut("t1").unwrap().ext.as_mut().unwrap().retried_as = Some(String::new()));
+        rt.x_team(|i| {
+            i.tasks
+                .get_mut("t1")
+                .unwrap()
+                .ext
+                .as_mut()
+                .unwrap()
+                .retried_as = Some(String::new())
+        });
         assert!(!held(&rt));
     }
 }

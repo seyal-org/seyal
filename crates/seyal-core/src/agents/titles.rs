@@ -21,7 +21,9 @@ struct ManuallyRenamed(bool);
 
 impl super::Per {
     pub(super) fn was_manually_renamed(&self) -> bool {
-        self.slots.get::<ManuallyRenamed>().is_some_and(|renamed| renamed.0)
+        self.slots
+            .get::<ManuallyRenamed>()
+            .is_some_and(|renamed| renamed.0)
     }
 
     pub(super) fn mark_manually_renamed(&mut self) {

@@ -3,6 +3,16 @@ use std::process::Command;
 
 use super::*;
 
+/// A fresh directory for one test, under the system temporary directory.
+fn unique_dir(name: &str) -> std::path::PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "seyal-{name}-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ))
+}
+
 const ZONES: &[&str] = &[
     "Europe/London",
     "Europe/Dublin",
@@ -110,7 +120,7 @@ fn date_says(tz: &str, at: &[i64]) -> Vec<i64> {
     };
     if cfg!(target_os = "linux") {
         let asked: String = at.iter().map(|t| format!("@{t}\n")).collect();
-        let list = crate::test_support::unique_dir("zone-date").join("asked");
+        let list = unique_dir("zone-date").join("asked");
         std::fs::create_dir_all(list.parent().unwrap()).unwrap();
         std::fs::write(&list, asked).unwrap();
         let out = Command::new("date")
@@ -247,7 +257,7 @@ fn the_ways_tz_names_a_file_or_nothing() {
 
 #[test]
 fn a_changed_file_is_read_again() {
-    let d = crate::test_support::unique_dir("zone-reread");
+    let d = unique_dir("zone-reread");
     std::fs::create_dir_all(&d).unwrap();
     let file = d.join("zone");
     let tz = format!(":{}", file.display());
@@ -314,4 +324,12 @@ fn daylight_time_all_year_has_no_gap_at_new_year() {
             );
         }
     }
+}
+
+#[test]
+fn a_zone_that_cannot_be_read_is_not_known_and_an_empty_one_is_utc() {
+    let known = |tz: &str| known_offset(0, Some(std::ffi::OsStr::new(tz)));
+    assert_eq!(known("No/Such_Zone"), None);
+    assert_eq!(known(""), Some(0));
+    assert_eq!(known("UTC"), Some(0));
 }

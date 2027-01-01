@@ -277,7 +277,10 @@ impl Runtime {
             });
             // Only history makes room: a reply still waiting goes when it is typed or dropped.
             while team.queue.len() > QUEUE_CAP * 2
-                && let Some(i) = team.queue.iter().position(|q| !matches!(q.status, "queued" | "sending"))
+                && let Some(i) = team
+                    .queue
+                    .iter()
+                    .position(|q| !matches!(q.status, "queued" | "sending"))
             {
                 team.queue.remove(i);
             }

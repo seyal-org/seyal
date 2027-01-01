@@ -174,8 +174,8 @@ fn a_new_agent_starts_in_its_own_copy_of_a_real_repository() {
         "agent.manifest_load",
         json!({"json": r#"{"version":1,"kinds":{"standin":{"command":["/bin/cat"],"process_names":["cat"],"identify":["standin"]}}}"#}),
     );
-    let dir = std::env::temp_dir().join(format!("seyal-give-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = crate::test_support::root().join(format!("seyal-give-{}", std::process::id()));
+    let _ = crate::test_support::remove_own(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let git = |args: &[&str]| {
         assert!(
@@ -221,7 +221,7 @@ fn a_new_agent_starts_in_its_own_copy_of_a_real_repository() {
     });
     let listed = app.call("worktree.list", json!({"repo": repo}));
     let copies = listed["worktrees"].as_array().map_or(0, Vec::len);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::test_support::remove_own(&dir);
     assert!(app.form.is_none(), "{errors:?}");
     assert!(copies >= 2, "its own copy exists: {listed}");
 }
