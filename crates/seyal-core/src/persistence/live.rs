@@ -9,10 +9,9 @@
 
 use crate::sync::LockExt;
 use std::{
-    io::{IoSlice, IoSliceMut, Read, Write},
-    mem::MaybeUninit,
+    io::Write,
     os::{
-        fd::{AsFd, BorrowedFd, OwnedFd},
+        fd::{AsFd, OwnedFd},
         unix::{
             fs::MetadataExt,
             net::{UnixListener, UnixStream},
@@ -34,8 +33,11 @@ use crate::{
 
 #[path = "live_socket.rs"]
 mod socket_rollback;
+#[path = "live_wire.rs"]
+mod wire;
 use crate::managed_service as managed;
 use socket_rollback::SocketRollback;
+use wire::{read_body, read_msg, recv_with_fds, send_with_fds, write_msg};
 
 const SCHEMA: &str = "seyal.handoff.live/5";
 const MAX_FDS: usize = 200;
@@ -101,83 +103,6 @@ pub fn set_socket(path: &Path) {
 /// VT text that redraws `s` on a blank terminal of the same size.
 pub fn replay(s: &Screen) -> String {
     history::replay_screen(s, false, |_, _| None)
-}
-
-fn send_with_fds(
-    mut sock: &UnixStream,
-    data: &[u8],
-    fds: &[BorrowedFd<'_>],
-) -> std::io::Result<()> {
-    if fds.is_empty() {
-        return sock.write_all(data);
-    }
-    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
-    let mut space = vec![MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
-    let mut control = SendAncillaryBuffer::new(&mut space);
-    if !control.push(SendAncillaryMessage::ScmRights(fds)) {
-        return Err(std::io::Error::other(
-            "descriptors do not fit the control buffer",
-        ));
-    }
-    let n = sendmsg(
-        sock,
-        &[IoSlice::new(data)],
-        &mut control,
-        SendFlags::empty(),
-    )?;
-    if n != data.len() {
-        return Err(std::io::Error::other("short sendmsg"));
-    }
-    Ok(())
-}
-
-fn recv_with_fds(sock: &UnixStream, buf: &mut [u8]) -> std::io::Result<(usize, Vec<OwnedFd>)> {
-    use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
-    let mut space = vec![MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
-    let mut control = RecvAncillaryBuffer::new(&mut space);
-    // Linux closes the received descriptors on exec atomically; elsewhere the `fcntl_setfd`
-    // below does it a moment later (a fork in between could inherit one).
-    #[cfg(target_os = "linux")]
-    let recv_flags = RecvFlags::CMSG_CLOEXEC;
-    #[cfg(not(target_os = "linux"))]
-    let recv_flags = RecvFlags::empty();
-    let got = recvmsg(sock, &mut [IoSliceMut::new(buf)], &mut control, recv_flags)?;
-    let mut fds = vec![];
-    // Every SCM_RIGHTS descriptor the kernel installed arrives as an `OwnedFd`, so each is closed
-    // on every path.
-    for message in control.drain() {
-        if let RecvAncillaryMessage::ScmRights(received) = message {
-            for fd in received {
-                let _ = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC);
-                fds.push(fd);
-            }
-        }
-    }
-    if got.flags.contains(ReturnFlags::CTRUNC) {
-        return Err(std::io::Error::other("descriptors were truncated"));
-    }
-    Ok((got.bytes, fds))
-}
-
-fn write_msg(s: &mut UnixStream, v: &Value) -> std::io::Result<()> {
-    let b = serde_json::to_vec(v)?;
-    s.write_all(&(b.len() as u32).to_be_bytes())?;
-    s.write_all(&b)
-}
-
-fn read_body(s: &mut UnixStream, len: usize) -> std::io::Result<Value> {
-    if len > MAX_MSG {
-        return Err(std::io::Error::other("handoff message too large"));
-    }
-    let mut b = vec![0u8; len];
-    s.read_exact(&mut b)?;
-    serde_json::from_slice(&b).map_err(std::io::Error::other)
-}
-
-fn read_msg(s: &mut UnixStream) -> std::io::Result<Value> {
-    let mut h = [0u8; 4];
-    s.read_exact(&mut h)?;
-    read_body(s, u32::from_be_bytes(h) as usize)
 }
 
 fn bad(m: impl Into<String>) -> ErrorBody {
@@ -355,6 +280,13 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
                 .map_err(|_| bad("could not read the terminal modes of a live session"))?,
         );
         session[field] = json!(text);
+        if let Some(reporting) = s
+            .reporting_handoff()
+            .map_err(|_| bad("could not read shell reporting state of a live session"))?
+        {
+            session["command_reporting"] = serde_json::to_value(reporting)
+                .map_err(|_| bad("could not encode shell reporting state"))?;
+        }
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);
     }
@@ -494,6 +426,16 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         return Err(abort(
             &mut child,
             "successor does not preserve grant-owned work".into(),
+        ));
+    }
+    if sessions
+        .iter()
+        .any(|s| s.get("command_reporting").is_some())
+        && hello["command_reporting"] != true
+    {
+        return Err(abort(
+            &mut child,
+            "successor does not preserve shell reporting".into(),
         ));
     }
     // The compatibility probe is complete while this process still owns state. Only now may a
@@ -685,7 +627,7 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
         &mut conn,
         &json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR,
             "protocol": crate::proto::VERSION,
-            "grant_work": true, "managed_service": managed::enabled()}),
+            "grant_work": true, "command_reporting": true, "managed_service": managed::enabled()}),
     )?;
     // This offer carries no descriptors, so a wrong-channel predecessor is refused before
     // the successor accepts custody of any PTY.
@@ -770,7 +712,14 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
             cols,
             rows,
             replay.as_bytes(),
-            s["generation"].as_u64().unwrap_or(0),
+            (
+                s["generation"].as_u64().unwrap_or(0),
+                s.get("command_reporting")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(|_| fail(&mut conn, "invalid shell reporting state".into()))?,
+            ),
             s["login_shell"].as_bool().unwrap_or(false),
             endpoint_from_wire(
                 s,
@@ -911,7 +860,7 @@ impl Runtime {
         cols: u16,
         rows: u16,
         replay: &[u8],
-        generation: u64,
+        handoff: (u64, Option<crate::session::ReportingHandoff>),
         login_shell: bool,
         metadata: SessMeta,
     ) -> Result<(), ErrorBody> {
@@ -929,7 +878,7 @@ impl Runtime {
             pid,
             (cols, rows),
             replay,
-            generation,
+            handoff,
             start,
             move || {
                 bell.ring();
@@ -1158,7 +1107,7 @@ mod endpoint_tests {
             80,
             24,
             b"",
-            0,
+            (0, None),
             false,
             SessMeta::default(),
         )
@@ -1217,7 +1166,7 @@ mod endpoint_tests {
             80,
             24,
             b"$ ",
-            0,
+            (0, None),
             false,
             SessMeta::default(),
         )

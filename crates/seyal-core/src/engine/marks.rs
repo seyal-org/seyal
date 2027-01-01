@@ -132,7 +132,7 @@ fn parse(body: &[u8]) -> Option<Event> {
 }
 
 /// Undoes `%xx` escapes.
-fn decode(text: &str) -> Option<String> {
+pub(super) fn decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

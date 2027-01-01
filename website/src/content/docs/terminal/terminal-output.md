@@ -23,6 +23,25 @@ Press **Cmd+Option+Up** or **Cmd+Option+Down** in 1.0.0 to scroll to the previou
 
 This works in zsh, bash and fish while `terminal.shell_integration` is on, which is the default. The setting affects shells you start after changing it.
 
+## Read a finished command from the CLI
+
+**Not in release 1.0.0.** With shell integration enabled, start a new supported login shell. List its finished commands and read the latest retained output or use a result ID to pick a specific command.
+
+```sh
+seyal --ctl session.command_results '{"session":"SESSION_ID"}' # Not in release 1.0.0
+seyal --ctl session.copy_command '{"session":"SESSION_ID"}' # Not in release 1.0.0
+```
+
+The list reports elapsed time, exit status and retained line counts. Output copy joins lines wrapped by pane width and omits colors and prompt text. Resize keeps results where their output survives. If scrollback dropped the beginning, `beginning_gone` is true and `lines` gives the retained count. A command with no output has zero lines. A command that prints one empty line has one line.
+
+For a large copy, pass the returned `next_offset` as `offset` with the result `id`, `revision`, and the same `part`. The pane keeps one paged copy. If a later paged copy replaces it, configured redactions change, or the service restarts, start the copy again.
+
+Use `part: "command"` or `part: "both"` when zsh or fish supplied the original command. Bash 4.4 and later can report output and status through its pre-execution prompt, `PS0`. Bash command text is unavailable because Bash history can rewrite multiline input. Bash 3.2, including the Bash shipped with macOS, keeps prompt navigation and the exit marker. Finished command copies require the `PS0` feature introduced in Bash 4.4.
+
+In Bash, command copies require the default `PS0`, prompt expansion and an untraced shell. In zsh, copies require a reported prompt end and a recognizable partial-line marker with `PROMPT_SP` and `PROMPT_CR` enabled. Seyal leaves existing `zle-line-init` widgets in place. If the prompt end is missing or a named `precmd` hook is present when the command starts or when Seyal checks the output boundary, Seyal withholds the result. When only command text is unavailable, the result gives a `command_unavailable` reason and the output can still be copied. Each command can retain up to 16 KiB of text. A pane keeps up to 64 KiB of command text in its result history, dropping the oldest command text first.
+
+Copies are marked `untrusted_transcript`. The output can include background writes or the transcript of an outer command that ran a remote shell, nested shell or full-screen program. The actions follow your session read grants and mask configured secrets. Agents can call the same actions through MCP.
+
 ## Select text with the keyboard
 
 Press **Cmd+Y** to start. The keys below move through the output and do not reach the program.

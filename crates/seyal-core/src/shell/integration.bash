@@ -3,6 +3,14 @@
 # prompt marks (OSC 133) and the directory (OSC 7). The prompt text is never changed (a zero-width mark where it ends is added).
 # bash 4.4 and later also mark where a command's output starts; older bash (macOS /bin/bash 3.2)
 # gets prompt, status and directory marks only.
+if [[ -n ${SEYAL_COMMAND_KEY_FILE-} ]]; then
+  if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )) &&
+     [[ -f $SEYAL_COMMAND_KEY_FILE ]]; then
+    IFS= builtin read -r __seyal_command_key 2>/dev/null <"$SEYAL_COMMAND_KEY_FILE" || unset __seyal_command_key
+    export -n __seyal_command_key
+  fi
+  unset SEYAL_COMMAND_KEY_FILE
+fi
 if [ -r /etc/profile ]; then . /etc/profile; fi
 for __seyal_f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
   if [ -r "$__seyal_f" ]; then . "$__seyal_f"; break; fi
@@ -14,46 +22,70 @@ if [[ $- == *i* && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
   __seyal_ran=0
   __seyal_hist=
 
-  __seyal_uri() {
-    local LC_ALL=C s=$PWD i c out=
-    for ((i = 0; i < ${#s}; i++)); do
-      c=${s:i:1}
-      case $c in
-        [a-zA-Z0-9/_.~-]) out+=$c ;;
-        *) printf -v c '%%%02X' "'$c"; out+=$c ;;
+  __seyal_encode() {
+    local __seyal_s=$1 __seyal_i __seyal_c __seyal_out=
+    if __seyal_writable LC_ALL; then local LC_ALL=C; fi
+    for ((__seyal_i = 0; __seyal_i < ${#__seyal_s}; __seyal_i++)); do
+      __seyal_c=${__seyal_s:__seyal_i:1}
+      case $__seyal_c in
+        [a-zA-Z0-9/_.~-]) __seyal_out+=$__seyal_c ;;
+        *) builtin printf -v __seyal_c '%%%02X' "'$__seyal_c"; __seyal_out+=$__seyal_c ;;
       esac
     done
-    __seyal_uri_out=$out
+    __seyal_encoded=$__seyal_out
+  }
+
+  __seyal_writable() {
+    local __seyal_attrs
+    __seyal_attrs=$(builtin declare -p "$1" 2>/dev/null) || return 0
+    __seyal_attrs=${__seyal_attrs#declare -}
+    [[ ${__seyal_attrs%% *} != *[rinlu]* ]]
+  }
+
+  __seyal_report() {
+    if [[ $- != *x* && -n ${__seyal_command_key-} ]]; then
+      builtin printf '\e]7503;%s;%s\a' "$__seyal_command_key" "$1"
+    fi
   }
 
   # First in PROMPT_COMMAND: $? is still the command's status here.
   __seyal_pc() {
-    local ret=$?
+    local __seyal_status=$? __seyal_encoded
+    if [[ ${__seyal_armed-} == 1 ]]; then
+      # Only PS0's existing arithmetic sets this flag. The reader checks for
+      # exactly one corresponding C;1 frame before accepting this completion.
+      if [[ $__seyal_ran == 1 ]]; then __seyal_report "B;$__seyal_status"; fi
+      __seyal_armed=0
+    fi
     if [[ -z ${__seyal_ps0-} ]]; then
       # No marker from PS0 (bash before 4.4): a new history entry means a command ran.
-      local h
-      h=$(HISTTIMEFORMAT= builtin history 1)
-      h=${h#"${h%%[![:space:]]*}"}
-      h=${h%%[[:space:]]*}
-      if [[ -n $h && $h != "$__seyal_hist" ]]; then __seyal_ran=1; fi
-      __seyal_hist=$h
+      local __seyal_entry
+      if __seyal_writable HISTTIMEFORMAT; then
+        __seyal_entry=$(HISTTIMEFORMAT= builtin history 1)
+      else
+        __seyal_entry=$(builtin history 1)
+      fi
+      __seyal_entry=${__seyal_entry#"${__seyal_entry%%[![:space:]]*}"}
+      __seyal_entry=${__seyal_entry%%[[:space:]]*}
+      if [[ -n $__seyal_entry && $__seyal_entry != "$__seyal_hist" ]]; then __seyal_ran=1; fi
+      __seyal_hist=$__seyal_entry
     fi
     if [[ $__seyal_ran == 1 ]]; then
-      printf '\e]133;D;%d\a' "$ret"
+      printf '\e]133;D;%d\a' "$__seyal_status"
       __seyal_ran=0
     fi
-    __seyal_uri
-    printf '\e]7;file://%s%s\a' "${HOSTNAME-}" "$__seyal_uri_out"
+    __seyal_encode "$PWD"
+    printf '\e]7;file://%s%s\a' "${HOSTNAME-}" "$__seyal_encoded"
     printf '\e]133;A\a'
-    return "$ret"
+    return "$__seyal_status"
   }
 
   # Last in PROMPT_COMMAND, after the user's hooks have set PS1: the mark where the prompt ends
   # (OSC 133;B) rides in the prompt itself, as zero-width text.
   __seyal_pe=$'\\[\e]133;B\a\\]'
   __seyal_pb() {
-    local ret=$?
-    [[ $PS1 == *"$__seyal_pe" ]] || PS1+=$__seyal_pe
+    local __seyal_status=$?
+    if [[ ${PS1-} != *"$__seyal_pe" ]] && __seyal_writable PS1; then PS1+=$__seyal_pe; fi
     # A Kubernetes pane: say whether KUBECONFIG still starts with the pane's own file. Here,
     # after the user's hooks, so that a change they made at this prompt is seen.
     if [[ -n ${SEYAL_KUBE_FRONT-} ]]; then
@@ -63,18 +95,27 @@ if [[ $- == *i* && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
         printf '\e]7502;kube;0\a'
       fi
     fi
-    return "$ret"
+    if [[ $- != *x* && ${__seyal_ps0-} == 1 && -n ${__seyal_command_key-} &&
+          ${PS0-} == "$__seyal_legacy_ps0" ]] &&
+       shopt -q promptvars; then
+      __seyal_report 'A;bash'
+      __seyal_armed=1
+    fi
+    return "$__seyal_status"
   }
 
-  if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then
-    PROMPT_COMMAND=(__seyal_pc "${PROMPT_COMMAND[@]}" __seyal_pb)
-  else
-    PROMPT_COMMAND="__seyal_pc${PROMPT_COMMAND:+;$PROMPT_COMMAND}"$'\n'"__seyal_pb"
+  if __seyal_writable PROMPT_COMMAND; then
+    if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then
+      PROMPT_COMMAND=(__seyal_pc "${PROMPT_COMMAND[@]}" __seyal_pb)
+    else
+      PROMPT_COMMAND="__seyal_pc${PROMPT_COMMAND:+;$PROMPT_COMMAND}"$'\n'__seyal_pb
+    fi
   fi
 
-  if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))); then
+  if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))) && __seyal_writable PS0; then
     __seyal_ps0=1
     # PS0 is shown after Enter, before the command runs; the arithmetic records that it did.
-    PS0=$'\e]133;C;$((__seyal_ran=1))\a'"${PS0-}"
+    __seyal_legacy_ps0=$'\e]133;C;$((__seyal_ran=1))\a'
+    PS0=$__seyal_legacy_ps0${PS0-}
   fi
 fi

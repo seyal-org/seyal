@@ -14,7 +14,8 @@ use std::{
 };
 
 /// Bump when a script changes; the directory name and the stamp carry it.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 5;
+const LEGACY_VERSION: &str = "v3";
 
 const STAMP: &str = ".version";
 
@@ -116,6 +117,27 @@ pub fn fallback_base() -> PathBuf {
     std::env::temp_dir().join(format!("{}-shell-{}", seyal_client::channel::DIR, uid()))
 }
 
+fn install_for_plan(base: &Path) -> std::io::Result<(PathBuf, bool)> {
+    match install(base) {
+        Ok(dir) => Ok((dir, true)),
+        Err(error) => {
+            let root = base.join("shell-integration");
+            let legacy = root.join(LEGACY_VERSION);
+            if crate::platform::private_dir_ok(&root)
+                && crate::platform::private_dir_ok(&legacy)
+                && legacy.join(STAMP).is_file()
+            {
+                return Ok((legacy, false));
+            }
+            let fallback = fallback_base();
+            if fallback == base {
+                return Err(error);
+            }
+            install(&fallback).map(|dir| (dir, true))
+        }
+    }
+}
+
 /// Answers of the bash version probe, by path: a bash does not change under a running daemon.
 static BASH_OK: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
 
@@ -200,7 +222,7 @@ pub fn plan(
     if kind == Kind::Bash && !bash_at_least_3_2(shell) {
         return Ok(None);
     }
-    let dir = install(base)?;
+    let (dir, command_reports) = install_for_plan(base)?;
     let s = |p: PathBuf| p.to_string_lossy().into_owned();
     let mut env = vec![("SEYAL_SHELL_INTEGRATION".to_string(), "1".to_string())];
     let mut argv = Vec::new();
@@ -235,6 +257,9 @@ pub fn plan(
                 env.push(("SEYAL_FISH_XDG_UNSET".into(), "1".into()));
             }
         }
+    }
+    if command_reports {
+        env.push((crate::pty::COMMAND_REPORT_OPT_IN.into(), "1".into()));
     }
     Ok(Some(Plan { argv, env }))
 }
@@ -274,6 +299,33 @@ mod tests {
         assert_ne!(
             std::fs::read_to_string(dir.join("zsh/.zshrc")).unwrap(),
             "broken"
+        );
+        let _ = crate::test_support::remove_own(&base);
+    }
+
+    #[test]
+    fn blocked_install_uses_private_legacy_marks_without_enrolling() {
+        let base =
+            crate::test_support::root().join(format!("seyal-si-legacy-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&base);
+        let root = base.join("shell-integration");
+        let legacy = root.join(LEGACY_VERSION);
+        crate::private::create_dir(&legacy).unwrap();
+        std::fs::write(legacy.join(STAMP), "3 fixture").unwrap();
+        std::fs::write(root.join(format!("v{VERSION}")), "blocks installation").unwrap();
+
+        let plan = plan(&base, "/bin/zsh", &|_| None).unwrap().unwrap();
+        assert!(plan.argv.is_empty());
+        assert!(
+            plan.env.iter().any(|(name, value)| {
+                name == "ZDOTDIR" && Path::new(value) == legacy.join("zsh")
+            })
+        );
+        assert!(
+            !plan
+                .env
+                .iter()
+                .any(|(name, _)| name == "SEYAL_COMMAND_REPORTS")
         );
         let _ = crate::test_support::remove_own(&base);
     }
