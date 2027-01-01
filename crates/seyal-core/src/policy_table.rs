@@ -348,6 +348,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "layout.columns.cycle",
             "layout.columns.scroll",
             "layout.master_stack",
+            "layout.move",
             "layout.scheme.set",
             "layout.template.cycle",
             "layout.template.load",

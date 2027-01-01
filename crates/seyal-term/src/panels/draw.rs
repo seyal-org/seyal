@@ -329,7 +329,7 @@ fn draw_workspace_header(
             let pip_w = if workspace.waiting > 9 { 20.0 } else { 16.0 };
             crate::app::workspaces::pip(scene, [right - pip_w, mid], workspace.waiting, colors);
             right -= pip_w + 6.0;
-        } else if let Some(status) = workspace.status.filter(|s| s.priority() >= 2) {
+        } else if let Some(status) = workspace.status.filter(|s| s.is_prominent()) {
             let d = 7.0;
             shape(
                 scene,

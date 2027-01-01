@@ -350,3 +350,57 @@ fn an_agent_needs_a_grant_for_the_host_and_a_pane() {
         .clone();
     assert_eq!(recs.len(), 1, "only the allowed call is recorded");
 }
+
+#[test]
+fn a_saved_host_size_refusal_preserves_the_exact_approval() {
+    if !have_keygen() {
+        common::skipped("no ssh-keygen: install_key approval retry verified nothing");
+        return;
+    }
+    let (r, d) = rt_in("approved-host-sizing");
+    let host = add(&r, "sizing", "approved-host-sizing.example", json!({}));
+    let key = public_key(&d);
+    let (tool, marker) = fake_copy_id(&d);
+    set(&r, "remote.ssh_copy_id_path", &tool.to_string_lossy());
+    let first = ok(&r, "pane.new", json!({"argv":["/bin/sh","-c","sleep 60"]}));
+    let resize = |cols| {
+        ok(
+            &r,
+            "session.resize",
+            json!({"session":first["session"],"cols":cols,"rows":24}),
+        );
+    };
+    resize(80);
+    let caller = Caller {
+        scopes: vec!["read".into(), "control".into()],
+        ..Caller::full()
+    };
+    let call =
+        |action, params| access::with_caller(Some(caller.clone()), || r.call(action, params));
+    let action = "host.install_key";
+    let preview = ok(&r, action, json!({"host_id":host,"public_key_file":key}));
+    let params = json!({"host_id":host,"pane":first["pane"],"placement":"split",
+        "confirm":true,"public_key_file":key,"fingerprint":preview["fingerprint"]});
+    let approval = call("approval.request", json!({"action":action,"params":params})).unwrap();
+    ok(
+        &r,
+        "request.answer",
+        json!({"id":approval["request"],"approve":true}),
+    );
+    let run = json!({"approval":approval["approval"],"nonce":approval["nonce"],"action":action,"params":params});
+    let refused = call("approval.run", run.clone()).unwrap();
+    assert_eq!(refused["spent"], false, "{refused}");
+    assert_eq!(
+        refused["result"]["placement"],
+        json!({"reason":"minimum_size","needed":{"columns":50,"lines":10},
+            "available":{"columns":40,"lines":24},"placed":{"kind":"unplaced"}})
+    );
+    assert!(!marker.exists());
+
+    resize(160);
+    let ran = call("approval.run", run.clone()).unwrap();
+    assert_eq!(ran["spent"], true, "{ran}");
+    assert!(ran["result"]["pane"].is_string(), "{ran}");
+    wait_for("the local test tool to start", || marker.exists());
+    assert_eq!(call("approval.run", run).unwrap_err().code, "replay");
+}

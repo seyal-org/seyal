@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod task_projection;
+pub(crate) use task_projection::InterruptedTask;
+
 impl crate::runtime::Runtime {
     pub(crate) fn run_identity_has_driver(
         &self,

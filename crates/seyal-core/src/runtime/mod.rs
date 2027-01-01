@@ -56,6 +56,7 @@ pub mod scripting;
 mod scripting_specs;
 mod sessions;
 pub(crate) use sessions::PanePlacement;
+pub(crate) use sessions::placement::PlacementAttempt;
 mod shutdown;
 mod specs;
 pub mod state;
@@ -205,6 +206,7 @@ pub struct Runtime {
     pub(crate) closed_store: closed_store::Store,
     edit_history: edit_history::History,
     pub(crate) workflows: crate::workflows::actions::Workflows,
+    layout_move_undo: Mutex<Option<layout_call::move_action::MoveUndo>>,
     pub(crate) state_file: Option<std::path::PathBuf>,
     pub(crate) st: crate::runtime::state::State,
     pub(crate) access_notices: crate::access_notice::Notices,
@@ -589,6 +591,7 @@ impl Runtime {
             closed_store: closed_store::Store::open(state_file.as_deref()),
             edit_history: edit_history::History::default(),
             workflows: Default::default(),
+            layout_move_undo: Mutex::new(None),
             st: crate::runtime::state::State::new(
                 state_file.as_ref().and_then(|f| f.parent()).map(Into::into),
                 revision,
@@ -1358,29 +1361,6 @@ impl Runtime {
         }
         let r = crate::persistence::persist::write(f, &snap, self.layout_revision());
         self.st.persist.locked().write_error = r.err().map(|e| format!("{:?}", e.kind()));
-    }
-
-    /// Records each pane's current working directory in the snapshot being saved. The session
-    /// handles are taken under the table lock (a non-blocking try: a busy table keeps the previous
-    /// values) and that lock is released before any filesystem work, because resolving a cwd can
-    /// block on a hung network mount and must not freeze the session table (nor, through callers,
-    /// the model lock).
-    fn note_cwds(&self, snap: &mut Model) {
-        let handles: Vec<(usize, Arc<Session>)> = {
-            let Ok(sessions) = self.sessions.try_lock() else {
-                return;
-            };
-            snap.panes
-                .iter()
-                .enumerate()
-                .filter_map(|(i, p)| sessions.get(&p.session).map(|s| (i, Arc::clone(s))))
-                .collect()
-        };
-        for (i, s) in handles {
-            if let Some(c) = crate::runtime::state::verified_cwd(&s) {
-                snap.panes[i].cwd = Some(c);
-            }
-        }
     }
 }
 

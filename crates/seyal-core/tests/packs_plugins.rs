@@ -679,3 +679,48 @@ fn a_plugin_pane_never_takes_focus_from_the_person_and_its_input_stays_its_own()
     ok(&r, "pane.focus", json!({"pane": plugin_pane}));
     assert_eq!(focus_state(&r).1, json!(plugin_pane));
 }
+
+#[test]
+fn a_refused_plugin_pane_reports_its_grid_without_opening_a_process() {
+    use seyal_core::access::{self, Caller};
+
+    let (r, d) = runtime("placement-refusal");
+    let marker = d.join("ran");
+    let prog = script(
+        &d,
+        "pane.sh",
+        &format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    );
+    activate(
+        &r,
+        json!({"name":"sizing","version":"1","panes":[
+            {"name":"main","description":"d","argv":[prog]}
+        ]}),
+    );
+    let first = ok(
+        &r,
+        "pane.new",
+        json!({"argv":["/bin/sh","-c","exec sleep 60"]}),
+    );
+    ok(
+        &r,
+        "session.resize",
+        json!({"session":first["session"],"cols":80,"rows":24}),
+    );
+    let before = ok(&r, "layout.get", json!({}));
+    let caller = Caller {
+        scopes: vec!["control".into()],
+        ..Caller::full()
+    };
+    let result = access::with_caller(Some(caller), || {
+        ok(
+            &r,
+            "plugin.pane",
+            json!({"plugin":"sizing","entry":"main","pane":first["pane"],"placement":"right"}),
+        )
+    });
+    assert!(result["opened"].is_null());
+    assert_eq!(result["placement"]["reason"], "minimum_size");
+    assert!(!marker.exists());
+    assert_eq!(ok(&r, "layout.get", json!({})), before);
+}

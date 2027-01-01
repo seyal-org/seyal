@@ -485,3 +485,10 @@ pub(super) fn run(
         }
     }
 }
+
+impl super::Session {
+    /// The live kernel grid, including before the engine publishes its first screen.
+    pub(crate) fn placement_grid(&self) -> Option<(u16, u16)> {
+        self.pty.locked().size()
+    }
+}

@@ -12,8 +12,8 @@ use super::*;
 mod hosts;
 mod layout;
 
-#[allow(unused_imports)]
-pub(super) use layout::{MovePlace, Movement, Side};
+mod movement;
+pub(super) use movement::{MoveKind, Movement};
 mod settings;
 
 #[cfg(test)]
@@ -63,6 +63,7 @@ struct Entries {
 #[derive(Clone)]
 enum Edit {
     Rename(layout::Rename),
+    Move(Movement),
     DeleteLayout(layout::Template),
     Close(layout::Close),
     Setting(Box<settings::Change>),
@@ -74,6 +75,7 @@ impl Edit {
     fn label(&self, direction: &str) -> String {
         let action = match self {
             Self::Rename(rename) => rename.label(),
+            Self::Move(movement) => movement.label(),
             Self::DeleteLayout(_) => "Delete Layout",
             Self::Close(close) => close.label(),
             Self::Setting(setting) if setting.reset => "Reset Settings",
@@ -209,6 +211,7 @@ impl Runtime {
     /// snapshot. Events dispatch after the gate is released, including for callbacks into Core.
     pub(super) fn edit_guard(&self, method: &str) -> Option<EditGuard<'_>> {
         if !(handles(method)
+            || movement::handles(method)
             || matches!(
                 method,
                 "pane.close"
@@ -318,14 +321,17 @@ impl Runtime {
             Pending::Settings(before) => before.inverse(self).map(Box::new).map(Edit::Setting),
             Pending::Host(before) => before.inverse(self, reply).map(Box::new).map(Edit::Host),
         };
-        let edit = inverse?;
+        Some(self.push_edit(inverse?))
+    }
+
+    fn push_edit(&self, edit: Edit) -> u64 {
         let (revision, labels) = {
             let mut entries = self.edit_history.entries.locked();
             entries.push(edit);
             (entries.revision, entries.labels())
         };
         self.emit("edit.history", labels);
-        Some(revision)
+        revision
     }
 
     pub(crate) fn record_workflow_delete(&self, change: crate::workflows::actions::Deleted) -> u64 {
@@ -418,6 +424,7 @@ impl Runtime {
         let mut durability_warning = None;
         let applied = match edit {
             Edit::Rename(rename) => rename.apply(self).map(Edit::Rename),
+            Edit::Move(movement) => movement.replay(self).map(Edit::Move),
             Edit::DeleteLayout(template) => template.apply(self).map(Edit::DeleteLayout),
             Edit::Close(close) => close.apply(self, confirm).map(Edit::Close),
             Edit::Setting(setting) => setting

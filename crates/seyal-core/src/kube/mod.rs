@@ -659,6 +659,10 @@ impl Runtime {
                 return Err(e);
             }
         };
+        if crate::agents::lifecycle::placement_refused(&made) {
+            front::remove(&file);
+            return Ok(made);
+        }
         let pane = made["pane"].as_str().unwrap_or_default().to_owned();
         let session = made["session"].as_str().unwrap_or_default().to_owned();
         let record = PaneKube {
@@ -687,11 +691,13 @@ impl Runtime {
         if crate::remote::the_person_asks() {
             self.kube_remember(&ctx.name, a.namespace.as_deref());
         }
-        Ok(
-            json!({"pane": pane, "session": session, "context": ctx.name,
+        let mut out = json!({"pane": pane, "session": session, "context": ctx.name,
             "namespace": a.namespace.or(ctx.namespace), "kubeconfig_front": file,
-            "environment": environment}),
-        )
+            "environment": environment});
+        if let Some(placement) = made.get("placement") {
+            out["placement"] = placement.clone();
+        }
+        Ok(out)
     }
 
     /// Sets a Kubernetes pane's launch record (`set`) on its session and, CONN-004, the label of

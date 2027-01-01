@@ -35,7 +35,7 @@ fn compaction_keeps_every_unfinished_record_and_the_newest_finished_within_a_bou
             json!({"id":"t302", "status":"cancelled", "delivery":"delivered", "result":{"text":big,"at_ms":1}})
         ));
     std::fs::write(&file, body).unwrap();
-    Runtime::compact_tasks(&file).unwrap();
+    Runtime::new().compact_tasks(&file).unwrap();
     let kept = Runtime::read_task_records(&file);
     let ids: Vec<&str> = kept.iter().filter_map(|r| r["id"].as_str()).collect();
     assert!(
@@ -943,7 +943,7 @@ fn request_tombstones_outlive_over_a_thousand_compacted_task_bodies() {
     }
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, rows).unwrap();
-    Runtime::compact_tasks(&file).unwrap();
+    rt.compact_tasks(&file).unwrap();
     let compacted = std::fs::read_to_string(&file).unwrap();
     assert_eq!(Runtime::request_tombstones(&file).unwrap().len(), 1200);
     assert!(!compacted.contains("request-0001"));
@@ -1091,4 +1091,243 @@ fn restore_reconciles_a_single_transient_overfull_task_row() {
 
     drop(restored);
     let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn task_projection_recovers_restart_cause_from_release_journal_before_and_after_rewrite() {
+    let dir = crate::test_support::unique_dir("tasks-release-journal");
+    let state = dir.join("state.json");
+    let first = Runtime::try_with_state(Some(state.clone())).unwrap();
+    let file = first.tasks_file().unwrap();
+    drop(first);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // v1.0.0's task journal has no cause field. A restart appends an orphaned row with
+    // restored delivery and clears the parent session, but keeps its other identities.
+    let inflight = |id| {
+        json!({"id":id,"kind":"handover","status":"running","delivery":"delivered",
+            "created_ms":1,"child":"worker","child_session":"worker-session",
+            "parent":"lead","parent_session":"lead-session","run_id":"worker-run","submission":3})
+    };
+    let restored = |mut record: Value| {
+        record["status"] = json!("orphaned");
+        record["delivery"] = json!("restored");
+        record["parent_session"] = json!("");
+        record
+    };
+    let mut closed = inflight("t3");
+    closed["status"] = json!("orphaned");
+    closed["close_receipt"] = json!({"role":"child","session":"worker-session",
+        "run_id":"worker-run","submission":3,"no_effect":false,"confirmed_stop":false});
+    let records = [
+        inflight("t1"),
+        inflight("t2"),
+        restored(inflight("t2")),
+        inflight("t3"),
+        closed.clone(),
+        restored(closed),
+        restored(inflight("t4")),
+    ];
+    let body = records.iter().map(|r| format!("{r}\n")).collect::<String>();
+    std::fs::write(&file, body).unwrap();
+
+    for _ in 0..2 {
+        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
+        for (id, word) in [
+            ("t1", "Lost"),
+            ("t2", "Lost"),
+            ("t3", "Failed"),
+            ("t4", "Failed"),
+        ] {
+            let row = projected_task_view(&rt, id);
+            assert_eq!(row["status"], "orphaned", "{id}");
+            assert_eq!(row["state_word"], word, "{id}");
+            let handover = rt.call("agent.handovers", json!({"task":id})).unwrap();
+            assert_eq!(handover["status"], "orphaned", "{id}");
+            assert_eq!(handover["state_word"], word, "{id}");
+        }
+        let journal = std::fs::read_to_string(&file).unwrap();
+        for id in ["t1", "t2"] {
+            assert!(
+                journal
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .any(|row| row["id"] == id && row["terminal_cause"] == "restart"),
+                "recovery persists the cause for {id}",
+            );
+        }
+        // Compaction drops the historical predecessor, so the next runtime must rely
+        // on the new additive field in the retained row.
+        rt.compact_tasks(&file).unwrap();
+    }
+    let latest = Runtime::read_task_records(&file);
+    for row in latest {
+        assert_eq!(
+            row["terminal_cause"] == "restart",
+            row["id"] == "t1" || row["id"] == "t2"
+        );
+    }
+    crate::test_support::remove_own(&dir).unwrap();
+}
+
+#[test]
+fn task_projection_reads_proven_loss_in_a_retained_run_receipt() {
+    let dir = crate::test_support::unique_dir("tasks-retained-run-restart");
+    let state = dir.join("state.json");
+    let first = Runtime::try_with_state(Some(state.clone())).unwrap();
+    let started = first
+        .call(
+            "agent.start",
+            json!({"name":"worker","kind":"generic","argv":["/bin/sh","-c","read line"]}),
+        )
+        .unwrap();
+    let run_id = started["run_id"].as_str().unwrap();
+    let running = json!({
+        "id":"t1","kind":"handover","status":"running","delivery":"delivered","created_ms":1,
+        "child":"worker","child_session":started["session"],"parent":"lead",
+        "parent_session":"lead-session","run_id":run_id,"submission":3,"access_read":true
+    });
+    // The archived run is written separately and may lag a newer journal recovery.
+    first.run_task_receipt(&running);
+    first.flush_run(run_id);
+    let file = first.tasks_file().unwrap();
+    drop(first);
+    let mut recovered = running.clone();
+    recovered["status"] = json!("orphaned");
+    recovered["delivery"] = json!("restored");
+    recovered["parent_session"] = json!("");
+    let mut journal = format!("{running}\n{recovered}\n");
+    for number in 2..10 {
+        let active =
+            json!({"id":format!("t{number}"),"status":"running","summary":"x".repeat(150_000)});
+        journal.push_str(&format!("{active}\n"));
+    }
+    std::fs::write(&file, journal).unwrap();
+
+    {
+        let tentative = Runtime::try_with_state_for_adoption(Some(state.clone())).unwrap();
+        tentative.compact_tasks(&file).unwrap();
+        assert!(
+            Runtime::read_task_records(&file)
+                .iter()
+                .any(|row| row["id"] == "t1"),
+            "the journal must retain restart evidence while the archive cannot write"
+        );
+    }
+    for boot in 0..2 {
+        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
+        if boot == 0 {
+            rt.compact_tasks(&file).unwrap();
+            assert!(
+                Runtime::read_task_records(&file)
+                    .iter()
+                    .all(|row| row["id"] != "t1"),
+                "after the migrated archive is durable the journal may drop the old record"
+            );
+        }
+        rt.x_team(|team| {
+            team.tasks.remove("t1");
+        });
+        let run = rt.call("run.get", json!({"run_id":run_id})).unwrap();
+        let export = rt.call("run.export", json!({"run_id":run_id})).unwrap();
+        let page = rt
+            .call("run.export", json!({"run_id":run_id,"limit":1}))
+            .unwrap();
+        for row in [
+            &run["tasks"]["t1"],
+            &export["runs"][0]["tasks"]["t1"],
+            &page["runs"][0]["tasks"]["t1"],
+        ] {
+            assert_eq!(row["status"], "running");
+            assert_eq!(row["state_word"], "Lost");
+            assert_eq!(row["state_priority"], 0);
+        }
+        let historical = export["runs"][0]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["kind"] == "task")
+            .unwrap();
+        assert_eq!(historical["data"]["state_word"], "Working");
+        std::fs::remove_file(&file).ok();
+    }
+    crate::test_support::remove_own(&dir).unwrap();
+}
+
+#[test]
+fn task_projection_recovers_a_prelaunch_receipt_for_the_original_parent() {
+    let dir = crate::test_support::unique_dir("tasks-prelaunch-restart");
+    let state = dir.join("state.json");
+    let first = Runtime::try_with_state(Some(state.clone())).unwrap();
+    let start = first
+        .call(
+            "agent.start",
+            json!({
+                "name":"lead","kind":"generic","argv":["/bin/sh","-c","read line"]
+            }),
+        )
+        .unwrap();
+    let run_id = start["run_id"].as_str().unwrap();
+    let reserved = json!({
+        "id":"t1","kind":"task","status":"reserving","delivery":"queued",
+        "parent":"lead","parent_session":start["session"],"access_read":true
+    });
+    let mut progressed = reserved.clone();
+    progressed["id"] = json!("t2");
+    first.run_task_receipt(&reserved);
+    first.run_task_receipt(&progressed);
+    let mut legacy = progressed.clone();
+    legacy["id"] = json!("t3");
+    let mut explicit = progressed.clone();
+    explicit["id"] = json!("t4");
+    first.run_task_receipt(&legacy);
+    first.run_task_receipt(&explicit);
+    first.flush_run(run_id);
+
+    let other = first
+        .call(
+            "agent.start",
+            json!({
+                "name":"other","kind":"generic","argv":["/bin/sh","-c","read line"]
+            }),
+        )
+        .unwrap();
+    let other_run = other["run_id"].as_str().unwrap();
+    let mut unrelated = reserved.clone();
+    unrelated["parent"] = json!("other");
+    unrelated["parent_session"] = other["session"].clone();
+    first.run_task_receipt(&unrelated);
+    first.flush_run(other_run);
+
+    let file = first.tasks_file().unwrap();
+    drop(first);
+    let mut launched = progressed.clone();
+    launched["status"] = json!("running");
+    launched["run_id"] = json!("0123456789abcdef0123456789abcdef");
+    launched["submission"] = json!(7);
+    let mut journal = format!("{reserved}\n{progressed}\n{launched}\n");
+    for (id, explicit_cause) in [("t3", false), ("t4", true)] {
+        launched["id"] = json!(id);
+        let mut recovered = launched.clone();
+        recovered["status"] = json!("orphaned");
+        recovered["delivery"] = json!("restored");
+        recovered["parent_session"] = json!("");
+        if explicit_cause {
+            recovered["terminal_cause"] = json!("restart");
+        }
+        journal.push_str(&format!("{launched}\n{recovered}\n"));
+    }
+    std::fs::write(&file, journal).unwrap();
+
+    let restarted = Runtime::try_with_state(Some(state)).unwrap();
+    let view = restarted.call("run.get", json!({"run_id":run_id})).unwrap();
+    for id in ["t1", "t2", "t3", "t4"] {
+        assert_eq!(view["tasks"][id]["status"], "reserving");
+        assert_eq!(view["tasks"][id]["state_word"], "Lost");
+    }
+    let wrong_parent = restarted
+        .call("run.get", json!({"run_id":other_run}))
+        .unwrap();
+    assert_eq!(wrong_parent["tasks"]["t1"]["state_word"], "Waiting");
+    drop(restarted);
+    crate::test_support::remove_own(&dir).unwrap();
 }

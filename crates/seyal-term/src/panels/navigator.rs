@@ -1,6 +1,6 @@
 //! Workspace navigation is a projection of Core's layout and pane metadata.
 
-use super::{PaneRow, Status, opt, plain};
+use super::{PaneRow, StateMark, Status, opt, plain};
 use crate::app::tabstrip;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -36,6 +36,8 @@ pub(in crate::app) struct TabRow {
     pub expanded: bool,
     pub pane_count: usize,
     pub status: Option<Status>,
+    pub state_mark: Option<StateMark>,
+    pub has_projection: bool,
     /// A live pane of it runs an agent, whether or not the activity list names it.
     pub has_agent: bool,
     pub persistent_disclosure: bool,
@@ -171,7 +173,7 @@ pub(in crate::app) fn navigator_rows(
             );
             let tab_statuses = || {
                 rows.iter().filter_map(|row| match row {
-                    NavigatorRow::Tab(tab) => tab.status,
+                    NavigatorRow::Tab(tab) => tab.status.map(|status| (tab, status)),
                     _ => None,
                 })
             };
@@ -188,8 +190,16 @@ pub(in crate::app) fn navigator_rows(
                 active,
                 expanded,
                 tab_count: tabs.len(),
-                waiting: tab_statuses().filter(|status| status.needs_you()).count(),
-                status: tab_statuses().max_by_key(|status| status.priority()),
+                waiting: tab_statuses()
+                    .filter(|(_, status)| status.needs_you())
+                    .count(),
+                status: tab_statuses()
+                    .max_by_key(|(tab, status)| {
+                        tab.state_mark
+                            .as_ref()
+                            .map_or((false, status.priority()), StateMark::rank)
+                    })
+                    .map(|(_, status)| status),
                 quick_slot: workspace["quick_slot"]
                     .as_u64()
                     .and_then(|n| u8::try_from(n).ok())
@@ -260,10 +270,13 @@ impl Source<'_> {
             // A tab with one pane has nothing to nest: no tree, no disclosure.
             let tab_expanded =
                 depth == TreeDepth::Panes && ids.len() > 1 && disclosed.unwrap_or(selected);
-            let status = ids
-                .iter()
-                .filter_map(|id| live.get(id.as_str())?.agent_status())
-                .max_by_key(|status| status.priority());
+            let agents = || ids.iter().filter_map(|id| live.get(id.as_str()));
+            let status = agents()
+                .filter_map(|row| row.agent_status().map(|status| (*row, status)))
+                .max_by_key(|(row, status)| row.agent_rank(*status));
+            let state_mark = status.and_then(|(row, _)| row.agent_mark().cloned());
+            let has_projection =
+                agents().any(|row| row.agent.as_ref().is_some_and(|agent| agent.has_projection));
             let lead = tab["focus"]
                 .as_str()
                 .filter(|focus| ids.iter().any(|id| id == focus))
@@ -281,7 +294,9 @@ impl Source<'_> {
                 active: selected,
                 expanded: tab_expanded,
                 pane_count: ids.len(),
-                status,
+                status: status.map(|(_, status)| status),
+                state_mark,
+                has_projection,
                 has_agent: ids.iter().any(|id| {
                     live.get(id.as_str())
                         .is_some_and(|pane| pane.agent.is_some())
