@@ -122,10 +122,9 @@ fn an_open_rule_reads_as_its_live_forward_and_is_edited_from_the_saved_one() {
     let (rules, open) = edited_open();
     let row = parse_rows(&rules, &open).remove(0);
     let words = route_words(&row, "db", "db.example");
-    let machine = forward_form::this_machine();
     assert_eq!(
         words,
-        format!("{machine} 8080 \u{2192} db 3000 \u{b7} all interfaces")
+        "localhost:8080 opens port 3000 on db \u{b7} all interfaces"
     );
     assert!(
         row.detail.contains("0.0.0.0:8080 \u{2192} 127.0.0.1:3000"),

@@ -10,6 +10,7 @@ fn forward_lines(host: &Host, rows: &[Forward]) -> Vec<Line> {
         let (word, tone) = match row.state {
             forwards::State::Open => ("Open", Tone::Ok),
             forwards::State::Failed if taken.is_some() => ("Port in use", Tone::Bad),
+            forwards::State::Failed if host.lost => ("Lost connection", Tone::Bad),
             forwards::State::Failed => ("Failed", Tone::Bad),
             forwards::State::Closed => ("Off", Tone::Plain),
         };
@@ -71,6 +72,33 @@ fn forward_lines(host: &Host, rows: &[Forward]) -> Vec<Line> {
                 })
                 .with(Control::new(cmd, "use another port", Look::Link)),
             );
+            // The next port nothing holds here, when the rule is a saved one to move.
+            let others: Vec<u16> = rows
+                .iter()
+                .filter_map(|r| r.listen_port)
+                .chain(std::iter::once(port))
+                .collect();
+            if let (Some(rule), Some(next)) = (
+                &row.rule_id,
+                ports::next_free(port, &others, ports::is_free),
+            ) {
+                let cmd = Cmd::UsePort {
+                    host: host.id.clone(),
+                    rule: rule.clone(),
+                    port: next,
+                };
+                let label = format!("Use {next}");
+                let spoken = format!("{label}: {}", row.title);
+                lines.push(
+                    Line::new(Body::Quiet(format!("Port {next} is free on {inside}.")))
+                        .with(Control::new(cmd, label, Look::Button).said(spoken)),
+                );
+            }
+        } else if row.state == forwards::State::Failed && host.lost {
+            lines.push(Line::new(Body::Problem(format!(
+                "The connection to {} was lost. Turn it on to connect again.",
+                host.label
+            ))));
         } else if row.state == forwards::State::Failed
             && let Some(error) = row.rule["last_error"].as_str()
         {
@@ -199,6 +227,7 @@ fn key_line(key: &KeyRow) -> Line {
         name: key.name.clone(),
         state: state.to_owned(),
         detail: keys::used_by(key),
+        servers: keys::servers_words(key),
     });
     let file = key.file.clone();
     if state == "No passphrase" {

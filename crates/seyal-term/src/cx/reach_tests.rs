@@ -26,6 +26,15 @@ fn seen(app: &App) -> Vec<(String, UiRect)> {
         .collect()
 }
 
+/// The words drawn inside the rail.
+fn in_rail(app: &App) -> Vec<(String, UiRect)> {
+    let rail = super::frame(app).rail.expect("a rail");
+    seen(app)
+        .into_iter()
+        .filter(|(_, r)| super::contains(rail, [r[0], r[1]]))
+        .collect()
+}
+
 fn point_at(app: &mut App, [x, y, w, h]: UiRect) {
     app.pointer = (
         f64::from((x + w * 0.5) * app.scale),
@@ -78,10 +87,10 @@ fn tab_to(app: &mut App, words: &str) -> bool {
 fn the_wheel_over_the_rail_reaches_every_section() {
     let mut app = opened_with(stub_with(grouped(18)));
     let rail = super::frame(&app).rail.expect("a rail");
-    assert!(!seen(&app).iter().any(|(t, _)| t == "Agent Access"));
+    assert!(!in_rail(&app).iter().any(|(t, _)| t == "Agent Access"));
     point_at(&mut app, rail);
     wheel(&mut app, 40.0);
-    let at = seen(&app)
+    let at = in_rail(&app)
         .into_iter()
         .find(|(t, _)| t == "Agent Access")
         .expect("the last section shows")
@@ -89,13 +98,13 @@ fn the_wheel_over_the_rail_reaches_every_section() {
     press_at(&mut app, at);
     assert_eq!(app.cx.view.page, Page::Agents);
     assert!(
-        seen(&app).iter().any(|(t, _)| t == "Agent Access"),
+        in_rail(&app).iter().any(|(t, _)| t == "Agent Access"),
         "the press keeps the place"
     );
     // And back to the top.
     point_at(&mut app, rail);
     wheel(&mut app, -40.0);
-    assert!(seen(&app).iter().any(|(t, _)| t == "All Hosts"));
+    assert!(in_rail(&app).iter().any(|(t, _)| t == "All Hosts"));
 }
 
 #[test]
@@ -124,27 +133,27 @@ fn the_wheel_reaches_the_last_row_of_the_page_menu() {
     let mut app = narrow_pages_menu();
     let view = super::view_area(&app);
     point_at(&mut app, view);
-    assert!(!seen(&app).iter().any(|(t, _)| t == "Agent Access"));
+    assert!(!seen(&app).iter().any(|(t, _)| t == "Team 29"));
     wheel(&mut app, 60.0);
     let at = seen(&app)
         .into_iter()
-        .find(|(t, r)| t == "Agent Access" && r[1] + r[3] <= view[1] + view[3])
+        .find(|(t, r)| t == "Team 29" && r[1] + r[3] <= view[1] + view[3])
         .expect("the last row shows")
         .1;
     press_at(&mut app, at);
-    assert_eq!(app.cx.view.page, Page::Agents);
+    assert_eq!(app.cx.view.page, Page::Group("team 29".into()));
 }
 
 #[test]
 fn the_page_menus_lit_row_stays_in_sight() {
     let mut app = narrow_pages_menu();
     let view = super::view_area(&app);
-    named(&mut app, NamedKey::ArrowUp); // from "All Hosts", round to the last row
-    assert!(lit(&app)[0].starts_with("Agent Access"), "{:?}", lit(&app));
+    named(&mut app, NamedKey::ArrowUp); // from "All Hosts", round to the last row, the last group
+    assert!(lit(&app)[0].starts_with("Team 29"), "{:?}", lit(&app));
     assert!(
         seen(&app)
             .iter()
-            .any(|(t, r)| t == "Agent Access" && r[1] + r[3] <= view[1] + view[3])
+            .any(|(t, r)| t == "Team 29" && r[1] + r[3] <= view[1] + view[3])
     );
 }
 
@@ -370,10 +379,10 @@ fn tab_brings_an_install_keys_row_into_sight() {
 fn the_lit_row_of_the_page_menu_stays_what_was_lit_when_groups_appear() {
     let mut app = narrow_pages_menu();
     named(&mut app, NamedKey::ArrowUp);
-    assert!(lit(&app)[0].starts_with("Agent Access"));
+    assert!(lit(&app)[0].starts_with("Team 29"));
     let stub = app.cx.view.stub.as_mut().unwrap();
     stub.replies
         .insert("host.list".into(), Ok(Value::Array(grouped(40))));
     super::core_event(&mut app, &json!({"kind": "host.added", "data": {}}));
-    assert!(lit(&app)[0].starts_with("Agent Access"), "{:?}", lit(&app));
+    assert!(lit(&app)[0].starts_with("Team 29"), "{:?}", lit(&app));
 }

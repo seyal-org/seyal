@@ -122,6 +122,7 @@ pub(super) fn items(app: &App, kind: &MenuKind) -> Vec<Item> {
         MenuKind::Pages => rail::entries(app)
             .into_iter()
             .filter_map(|e| match e {
+                Entry::Section { page, .. } if !page.lists_hosts() => None,
                 Entry::Section {
                     page,
                     title,
@@ -147,7 +148,7 @@ pub(super) fn items(app: &App, kind: &MenuKind) -> Vec<Item> {
         ],
         MenuKind::Selection(_) | MenuKind::Typed(_) => Vec::new(),
         MenuKind::Group(key) => {
-            if key.is_empty() {
+            if key.is_empty() || key == list::OPEN_NOW {
                 return Vec::new();
             }
             let mut out = vec![item(RENAME, None, Glyph::Pen, Act::Rename(key.clone()))];

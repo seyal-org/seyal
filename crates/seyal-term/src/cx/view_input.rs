@@ -30,6 +30,7 @@ fn columns(app: &App) -> Vec<Column> {
     if panel_shown(app) && (mode != Width::Narrow || app.cx.view.panel_up) {
         out.push(Column::Panel);
     }
+    out.push(Column::Tabs);
     out.extend((0..rail::stops(app, mode).len()).map(|i| Column::Header(i as u8)));
     out
 }
@@ -170,7 +171,7 @@ fn keyed(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
         WinitKey::Named(NamedKey::Space)
             if matches!(
                 app.cx.view.focus,
-                Column::Header(_) | Column::Add | Column::Bar(_) | Column::Switch
+                Column::Header(_) | Column::Tabs | Column::Add | Column::Bar(_) | Column::Switch
             ) =>
         {
             enter(app);
@@ -200,6 +201,7 @@ fn sideways(app: &mut App, right: bool) {
             app.cx.view.focus = Column::Header((at + if right { 1 } else { n - 1 }) % n);
         }
         (Column::Bar(_), _) => app.cx.view.focus = Column::Bar(u8::from(right)),
+        (Column::Tabs, _) => tabs::step(app, right),
         _ => {}
     }
 }
@@ -231,6 +233,7 @@ fn arrow(app: &mut App, down: bool) {
     app.cx.view.held = None;
     match app.cx.view.focus {
         Column::Rail => rail::step(app, down),
+        Column::Tabs => tabs::step(app, down),
         Column::List if app.modifiers.shift_key() => extend(app, down),
         Column::List => step(app, down),
         _ => {}
@@ -245,7 +248,7 @@ fn enter(app: &mut App) {
                 press(app, hit);
             }
         }
-        Column::Rail => app.cx.view.focus = Column::List,
+        Column::Rail | Column::Tabs => app.cx.view.focus = Column::List,
         Column::Add => press(app, Hit::NewGroup),
         Column::Bar(0) => press(app, Hit::BarGroup),
         Column::Bar(_) => press(app, Hit::BarLabel),

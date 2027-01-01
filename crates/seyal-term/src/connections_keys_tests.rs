@@ -149,3 +149,72 @@ fn an_incomplete_listing_claims_only_what_was_read() {
         format!("Hosts not checked{passphrase}")
     );
 }
+
+fn key_with(hosts: &[&str]) -> KeyRow {
+    let hosts: Vec<Value> = hosts
+        .iter()
+        .map(|label| json!({"host_id": label, "label": label, "via": "profile"}))
+        .collect();
+    let reply = json!({"dir":"/d","hosts":[],"agents":[],"keys":[
+        {"file":"/d/k","passphrase":"set","in_agent":true,"hosts": hosts}]});
+    parse_list(&reply).keys.remove(0)
+}
+
+#[test]
+fn a_key_names_the_servers_that_use_it() {
+    let four = key_with(&["staging-web", "orders-db", "orders-api", "files-eu"]);
+    assert_eq!(four.hosts, 4);
+    assert_eq!(
+        servers_words(&four),
+        "staging-web, orders-db, orders-api, +1 more"
+    );
+    assert_eq!(used_by(&four), "Used by 4 hosts \u{b7} has a passphrase");
+    let one = key_with(&["orders-db"]);
+    assert_eq!(servers_words(&one), "orders-db");
+    let none = key_with(&[]);
+    assert_eq!(servers_words(&none), "");
+    assert_eq!(used_by(&none), "Used by no host \u{b7} has a passphrase");
+    // A label that is only control characters or very long is cleaned and cut, not passed on.
+    let odd = key_with(&["a\u{1b}[31mb", &"x".repeat(300)]);
+    assert!(
+        odd.servers
+            .iter()
+            .all(|s| !s.contains('\u{1b}') && s.chars().count() <= 41)
+    );
+}
+
+#[test]
+fn the_agent_holding_a_key_is_a_live_fact_of_the_agent_not_of_the_passphrase() {
+    let held = key_with(&["a"]);
+    assert_eq!(state_word(&held), "Loaded");
+    let mut unheld = held.clone();
+    unheld.in_agent = false;
+    assert_eq!(state_word(&unheld), "Not loaded");
+}
+
+/// F5.2: the modules that list and show keys never open a file: everything they show is what
+/// `sshkey.list` answers, and Core runs only `ssh-keygen`/`ssh-add` on the public parts.
+#[test]
+fn the_key_modules_open_no_file() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for file in [
+        "connections_keys.rs",
+        "cx/pages_lines.rs",
+        "cx/install_key.rs",
+    ] {
+        let text = std::fs::read_to_string(dir.join(file)).expect(file);
+        let production = text.split("#[cfg(test)]").next().unwrap_or("");
+        for call in [
+            "std::fs",
+            "File::open",
+            "fs::read",
+            "OpenOptions",
+            "read_to_string",
+        ] {
+            assert!(
+                !production.contains(call),
+                "{file} reaches the file system with {call}"
+            );
+        }
+    }
+}

@@ -24,14 +24,19 @@ use crate::app::connections_agents as agents;
 use crate::app::connections_forwards::{self as forwards, Row as Forward};
 use crate::app::connections_keys::{self as keys, KeyList, KeyRow};
 
+#[path = "pages_access.rs"]
+mod access;
 #[path = "pages_lines.rs"]
 mod listed;
+pub(in crate::app::cx) use access::{a11y_keys, accessible_click, host_tab_keys};
 #[path = "pages_open.rs"]
 mod open;
 #[path = "pages_draw.rs"]
 mod paint;
 #[path = "pages_popup.rs"]
 mod popup;
+#[path = "forward_ports.rs"]
+mod ports;
 #[path = "pages_read.rs"]
 mod reads;
 #[path = "pages_scroll.rs"]
@@ -164,6 +169,12 @@ pub(super) enum Cmd {
         rule: String,
     },
     Browser(u16),
+    /// Moves a rule whose port is taken to the next free one.
+    UsePort {
+        host: String,
+        rule: String,
+        port: u16,
+    },
     CreateKey,
     /// Asks which saved hosts use each key, which runs `ssh -G` for each.
     ShowUsage,
@@ -247,6 +258,8 @@ pub(super) enum Body {
         after: String,
     },
     Key {
+        /// The servers that use it, by name; empty when none are named.
+        servers: String,
         name: String,
         state: String,
         detail: String,
@@ -304,7 +317,14 @@ impl Line {
                 name,
                 state,
                 detail,
-            } => format!("{name}, {state}, {detail}"),
+                servers,
+            } if servers.is_empty() => format!("{name}, {state}, {detail}"),
+            Body::Key {
+                name,
+                state,
+                detail,
+                servers,
+            } => format!("{name}, {state}, {detail}, {servers}"),
             Body::Agent { label, detail } => format!("{label}, {detail}"),
             Body::Tools => PRIVATE.to_owned(),
             Body::Record(r, age) => {
@@ -327,6 +347,8 @@ pub(super) struct Host {
     pub connected: bool,
     /// The last connect failed.
     pub failed: bool,
+    /// It was connected and the connection has gone.
+    pub lost: bool,
     /// Its environment label is protected.
     pub protected: bool,
 }
@@ -668,61 +690,6 @@ pub(super) fn accessible(app: &App, page: Page) -> Vec<(u64, String, bool)> {
     show(app, &scope);
     rows.extend(spoken(app, &scope).into_iter().map(|(t, _, on)| (0, t, on)));
     rows
-}
-
-/// What each line of [`accessible`] acts on; `None` for one that does nothing.
-pub(super) fn a11y_keys(app: &App, page: Page) -> Vec<Option<String>> {
-    if page == Page::Kubernetes {
-        return kube_page::a11y_keys(app);
-    }
-    let scope = Scope::Page(page);
-    let mut keys = vec![None];
-    keys.extend(scope_keys(app, &scope));
-    keys
-}
-
-fn scope_keys(app: &App, scope: &Scope) -> Vec<Option<String>> {
-    let keys = spoken(app, scope).into_iter().map(|(_, cmd, _)| {
-        let what = match cmd? {
-            Cmd::ForwardMenu { host, row } => {
-                format!("menu {host} {:?} {:?}", row.rule_id, row.forward_id)
-            }
-            Cmd::Edit { host, row, port } => {
-                format!("edit {host} {:?} {:?} {port}", row.rule_id, row.forward_id)
-            }
-            cmd => format!("{cmd:?}"),
-        };
-        Some(format!("{scope:?} {what}"))
-    });
-    keys.collect()
-}
-
-/// The same, for [`host_tab_accessible`].
-pub(super) fn host_tab_keys(app: &App, host_id: &str, tab: &str) -> Vec<Option<String>> {
-    entered_tab(app, host_id, tab).map_or_else(Vec::new, |scope| scope_keys(app, &scope))
-}
-
-/// A screen reader's press on a node of a page. False when it is not one.
-pub(super) fn accessible_click(app: &mut App, page: Page, node: u64) -> bool {
-    // Up to the next range of ids that a records page has: no row is past reach.
-    let Some(at) = node
-        .checked_sub(PAGE_ID)
-        .filter(|at| *at < super::view::SHEET_ID - PAGE_ID)
-    else {
-        return false;
-    };
-    if page == Page::Kubernetes {
-        return kube_page::accessible_click(app, at as usize);
-    }
-    let scope = Scope::Page(page);
-    let found = at
-        .checked_sub(1)
-        .and_then(|at| spoken(app, &scope).into_iter().nth(at as usize));
-    if let Some((_, Some(cmd), _)) = found {
-        let area = app.cx.pages.0.borrow().area;
-        run(app, cmd, area);
-    }
-    true
 }
 
 /// What the line with these controls is about, when it is one thing that stays itself while rows
@@ -1382,6 +1349,12 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
             "forward.rule_remove",
             &format!("{host} {rule}"),
             json!({"host_id": host, "rule_id": rule}),
+        ),
+        Cmd::UsePort { host, rule, port } => launch_once(
+            app,
+            "forward.rule_edit",
+            &format!("{host} {rule}"),
+            json!({"host_id": host, "rule_id": rule, "listen_port": port}),
         ),
         Cmd::Browser(port) => {
             if let Err(e) = crate::app::links::open_web(&format!("http://127.0.0.1:{port}/")) {

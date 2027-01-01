@@ -22,9 +22,7 @@ pub(super) const SECTIONS: &str = "Connections sections";
 const ITEM: f32 = 32.0;
 const GAP: f32 = 1.0;
 const SEARCH_W: f32 = 250.0;
-const PAGE_MENU_TOP: f32 = 10.0;
 const PAGE_MENU_HEIGHT: f32 = 28.0;
-pub(super) const PAGE_MENU_LINE: f32 = PAGE_MENU_TOP + PAGE_MENU_HEIGHT + 4.0;
 const DONE_SIZE: f32 = 13.0;
 const ESC: &str = "esc";
 const ESC_SIZE: f32 = 12.0;
@@ -256,7 +254,7 @@ pub(super) fn head(app: &App, frame: &Frame) -> Head {
         head.search_icon = Some(icon);
         let room = (icon[0] - x - 18.0).max(0.0);
         let menu = [x + 12.0, mid - 14.0, page_menu_width(app, room), 28.0];
-        head.page_menu = Some(menu);
+        head.page_menu = app.cx.view.page.lists_hosts().then_some(menu);
         if app.cx.view.searching && app.cx.view.page.search_words().is_some() {
             head.page_menu = None;
             head.search = Some([x + 12.0, mid - 17.0, room + 2.0, 34.0]);
@@ -265,17 +263,29 @@ pub(super) fn head(app: &App, frame: &Frame) -> Head {
     }
     let width = 13.0 + 14.0 + 7.0 + kit::text_width_w(NEW_HOST_BUTTON, 12.5, Weight::Medium) + 13.0;
     head.new_host = [more[0] - 10.0 - width, mid - 16.0, width, 32.0];
-    let left = x + 16.0 + kit::text_width_w(TITLE, 15.0, Weight::Semibold) + 24.0;
-    if frame.mode == Width::Medium {
-        // Above the list, where the rail would be.
-        let room = frame.list[2] - 24.0;
-        let top = y + head_height(frame.mode) + PAGE_MENU_TOP;
-        head.page_menu = Some([
-            frame.list[0] + 12.0,
-            top,
-            page_menu_width(app, room),
-            PAGE_MENU_HEIGHT,
-        ]);
+    let title_end = x + 16.0 + kit::text_width_w(TITLE, 15.0, Weight::Semibold) + 24.0;
+    let left = match frame.mode {
+        Width::Full => super::tabs::rects(frame.tabs)
+            .last()
+            .map_or(title_end, |(r, _)| (r[0] + r[2] + 12.0).max(title_end)),
+        _ => title_end,
+    };
+    if frame.mode == Width::Medium && app.cx.view.page.lists_hosts() {
+        // On the line of the pages, after the last of them: the host filter the rail gives a
+        // wide window.
+        let end = super::tabs::rects(frame.tabs)
+            .last()
+            .map_or(x, |(r, _)| r[0] + r[2]);
+        let room = frame.view[0] + frame.view[2] - end - 24.0;
+        if room >= 90.0 {
+            let top = frame.tabs[1] + (frame.tabs[3] - PAGE_MENU_HEIGHT) * 0.5;
+            head.page_menu = Some([
+                end + 12.0,
+                top,
+                page_menu_width(app, room),
+                PAGE_MENU_HEIGHT,
+            ]);
+        }
     }
     if app.cx.view.page.search_words().is_some() {
         let width = SEARCH_W.min(head.new_host[0] - left - 12.0);
@@ -362,6 +372,7 @@ pub(super) fn hits(app: &App, frame: &Frame) -> Vec<(UiRect, Hit)> {
     }
     out.extend(head.back.map(|r| (r, Hit::Back)));
     out.extend(head.page_menu.map(|r| (r, Hit::PageMenu)));
+    out.extend(super::tabs::hits(frame));
     out.extend(head.search_icon.map(|r| (r, Hit::SearchIcon)));
     out.extend(head.search.map(|r| (r, Hit::Search)));
     if let Some(rail) = frame.rail {
@@ -457,7 +468,7 @@ fn draw_head(app: &App, scene: &mut UiScene, frame: &Frame, colors: ChromeColors
     let mid = y + height * 0.5;
     let second = tokens::text_secondary(colors.dark);
     let narrow = frame.mode == Width::Narrow;
-    if !narrow {
+    if !narrow || head.page_menu.is_none() && head.search.is_none() && head.back.is_none() {
         words(
             scene,
             [
@@ -487,6 +498,7 @@ fn draw_head(app: &App, scene: &mut UiScene, frame: &Frame, colors: ChromeColors
         );
         ring(app, scene, frame.mode, &Hit::Back, rect, colors);
     }
+    super::tabs::draw(app, scene, frame, colors);
     if let Some(rect) = head.page_menu {
         draw_page_menu(app, scene, rect, colors);
         ring(app, scene, frame.mode, &Hit::PageMenu, rect, colors);

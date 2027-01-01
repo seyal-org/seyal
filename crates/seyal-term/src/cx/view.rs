@@ -40,6 +40,8 @@ mod menus;
 mod rail;
 #[path = "view_sheets.rs"]
 mod sheets;
+#[path = "view_tabs.rs"]
+mod tabs;
 pub(super) use data::{keys_request, need_keys, tick};
 use data::{read_grants, read_hosts, read_labels, read_setting, read_typed};
 pub(super) use input::key;
@@ -47,6 +49,9 @@ use input::primary;
 #[cfg(test)]
 #[path = "reach_tests.rs"]
 mod reach_tests;
+#[cfg(test)]
+#[path = "view_tabs_tests.rs"]
+mod tabs_tests;
 #[cfg(test)]
 #[path = "view_tests.rs"]
 pub(super) mod tests;
@@ -140,6 +145,8 @@ pub(super) enum Column {
     Switch,
     /// A header control: see [`rail::header_stops`].
     Header(u8),
+    /// The row of pages under the header.
+    Tabs,
 }
 
 /// What a press at a point means.
@@ -154,6 +161,8 @@ pub(super) enum Hit {
     Search,
     SearchIcon,
     Rail(Page),
+    /// A page in the row under the header.
+    Tab(Page),
     NewGroup,
     Header(String),
     Row(Cursor),
@@ -664,6 +673,8 @@ pub(super) fn head_height(mode: Width) -> f32 {
 pub(super) struct Frame {
     view: UiRect,
     mode: Width,
+    /// The row of pages.
+    tabs: UiRect,
     rail: Option<UiRect>,
     /// The list of a host page.
     list: UiRect,
@@ -679,15 +690,13 @@ fn frame(app: &App) -> Frame {
     let [x, y, w, h] = view;
     let mode = width_of(view);
     let head = head_height(mode);
+    let tabs = tabs::strip(view, head, mode);
+    let head = head + tabs::height(mode);
     let (top, tall) = (y + head, (h - head).max(0.0));
     let rail = (mode == Width::Full).then_some([x, top, RAIL_W.min(w), tall]);
     let left = rail.map_or(x, |r| r[0] + r[2]);
     let wide = (x + w - left).max(0.0);
-    let menu = if mode == Width::Medium {
-        rail::PAGE_MENU_LINE.min(tall)
-    } else {
-        0.0
-    };
+    let menu = 0.0;
     let page = [left, top + menu, wide, tall - menu];
     let (list, panel) = if mode == Width::Narrow {
         let all = [x, top, w, tall];
@@ -707,6 +716,7 @@ fn frame(app: &App) -> Frame {
     Frame {
         view,
         mode,
+        tabs,
         rail,
         list,
         panel,
@@ -1087,6 +1097,7 @@ fn press(app: &mut App, hit: Hit) {
         Hit::More => menus::open(app, MenuKind::More, None),
         Hit::PageMenu => menus::open(app, MenuKind::Pages, None),
         Hit::Back => back_to_list(app),
+        Hit::Tab(page) => tabs::press(app, page),
         Hit::Search => {
             if app.cx.view.page == Page::Kubernetes {
                 kube_page::focus_search(app);

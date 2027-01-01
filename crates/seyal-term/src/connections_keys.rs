@@ -28,6 +28,8 @@ pub(super) struct KeyRow {
     pub passphrase: Passphrase,
     /// Saved hosts that use the key.
     pub hosts: usize,
+    /// The labels of the first few of those hosts, as Core names them; empty when it names none.
+    pub servers: Vec<String>,
     /// Which hosts use it was not asked, so nothing is said of that.
     pub usage_unasked: bool,
     /// No agent holding it was found, but not every agent could be asked about it.
@@ -55,6 +57,9 @@ pub(super) struct KeyList {
     pub path_omitted: bool,
     pub agents: Vec<AgentLine>,
 }
+
+/// How many server names a key's line lists before it says how many more there are.
+const SERVERS_SHOWN: usize = 3;
 
 fn base_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
@@ -146,6 +151,14 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
                     _ => Passphrase::Unknown,
                 },
                 hosts: key["hosts"].as_array().map_or(0, Vec::len),
+                servers: key["hosts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|host| host["label"].as_str())
+                    .map(|label| panels::plain(label, 40))
+                    .take(SERVERS_SHOWN)
+                    .collect(),
                 // Without the key's own line no agent's keys can be matched against it.
                 agents_unread: agents_unread || incomplete && key["fingerprint"].is_null(),
                 hosts_unread,
@@ -196,6 +209,19 @@ pub(super) fn state_word(key: &KeyRow) -> &'static str {
         (false, Passphrase::None) => "No passphrase",
         (false, _) if key.agents_unread => "Not checked",
         (false, _) => "Not loaded",
+    }
+}
+
+/// The servers that use a key by name: `staging-web, orders-db, orders-api, +1 more`. Empty when
+/// Core named none (no host uses it, or usage was not asked).
+pub(super) fn servers_words(key: &KeyRow) -> String {
+    if key.servers.is_empty() {
+        return String::new();
+    }
+    let more = key.hosts.saturating_sub(key.servers.len());
+    match more {
+        0 => key.servers.join(", "),
+        n => format!("{}, +{n} more", key.servers.join(", ")),
     }
 }
 

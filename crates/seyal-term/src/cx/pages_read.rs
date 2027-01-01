@@ -119,6 +119,7 @@ fn assemble(
             address: more.map(|h| h.host.clone()).unwrap_or_default(),
             connected: entry.link == Link::Connected,
             failed: matches!(entry.link, Link::Failed | Link::KeyRejected),
+            lost: entry.link == Link::Lost,
             protected: more
                 .and_then(|h| h.env.as_ref())
                 .is_some_and(|env| env.protected),

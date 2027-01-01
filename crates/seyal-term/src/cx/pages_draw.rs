@@ -679,6 +679,7 @@ fn draw_line(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: C
             name,
             state,
             detail,
+            servers,
         } => {
             divider(scene, at.rect, colors);
             tile(scene, [x, y + 16.0], 26.0, Glyph::Key);
@@ -717,7 +718,11 @@ fn draw_line(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: C
             text(
                 scene,
                 [left, y + 30.0, room, 18.0],
-                detail,
+                &if servers.is_empty() {
+                    detail.clone()
+                } else {
+                    format!("{detail} \u{b7} {servers}")
+                },
                 12.0,
                 second,
                 Weight::Regular,

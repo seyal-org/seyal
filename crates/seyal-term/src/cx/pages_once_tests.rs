@@ -130,3 +130,38 @@ fn the_new_forward_form_fits_a_low_window_and_shows_what_has_the_keyboard() {
         }
     }
 }
+
+/// F4.3: the sentence makes the rule where the person is: the view stays up on its page, and the
+/// new rule is among the host's.
+#[test]
+fn a_new_forward_is_made_without_leaving_the_page() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let added = app.call(
+        "host.add",
+        json!({"label": "db", "host": "db.example", "user": "ops"}),
+    );
+    let id = added["host_id"].as_str().expect("host").to_owned();
+    app.overlay = crate::app::Overlay::ConnectionsView;
+    let mut form = forward_form::new_form(&id, "db");
+    for field in &mut form.fields {
+        match field.key.as_str() {
+            "listen_port" => field.text = "6379".into(),
+            "target_port" => field.text = "6379".into(),
+            _ => {}
+        }
+    }
+    // As New Forward on the page opens it: over the view, which is kept under it.
+    ask_form(&mut app, form.clone());
+    assert!(app.overlay != crate::app::Overlay::ConnectionsView);
+    app.forward_form_run(form);
+    assert!(app.form.is_none(), "the form is done: {:?}", app.form);
+    assert!(app.overlay == crate::app::Overlay::ConnectionsView);
+    let rules = app.call("forward.rule_list", json!({"host_id": id}));
+    let rules = rules.as_array().expect("rules");
+    assert!(
+        rules
+            .iter()
+            .any(|r| r["listen_port"] == 6379 && r["state"] == "closed"),
+        "{rules:?}"
+    );
+}

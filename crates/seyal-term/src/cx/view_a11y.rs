@@ -17,6 +17,7 @@ const GROUP_ID: u64 = A11Y_VIEW + 9;
 const LABEL_ID: u64 = A11Y_VIEW + 10;
 const SWITCH_ID: u64 = A11Y_VIEW + 11;
 const EMPTY_NEW_ID: u64 = A11Y_VIEW + 12;
+const TABS_ID: u64 = A11Y_VIEW + 0x40;
 const RAIL_ID: u64 = A11Y_VIEW + 0x100;
 const MENU_ID: u64 = A11Y_VIEW + 0x2000;
 const PAGE_ID: u64 = A11Y_VIEW + 0x3000;
@@ -65,6 +66,13 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
             format!("{}, menu button", rail::page_title(app)),
             at == Some(Hit::PageMenu),
         );
+    }
+    say(TABS_ID, format!("{}, list", super::tabs::ROW), false);
+    for (i, text) in super::tabs::spoken(app).into_iter().enumerate() {
+        let here = view.focus == Column::Tabs
+            && idle
+            && super::tabs::is_current(&super::tabs::pages()[i].1, &view.page);
+        say(TABS_ID + 1 + i as u64, text, here);
     }
     if let Some(words) = rail::search_words(&view.page, frame.mode) {
         let text = if view.query.is_empty() {
@@ -193,6 +201,9 @@ pub(in super::super) fn keys(app: &App) -> Vec<(u64, String)> {
             out.push((MENU_ID + 1 + i as u64, key));
         }
     }
+    for (i, (_, page)) in super::tabs::pages().into_iter().enumerate() {
+        out.push((TABS_ID + 1 + i as u64, format!("tab {page:?}")));
+    }
     for (i, entry) in rail::entries(app).into_iter().enumerate() {
         if let Entry::Section { page, .. } = entry {
             out.push((RAIL_ID + i as u64, format!("rail {page:?}")));
@@ -261,6 +272,9 @@ fn press_node(app: &mut App, id: u64) {
         MORE_ID => Some(Hit::More),
         SEARCH_ID => Some(Hit::Search),
         PAGES_ID => Some(Hit::PageMenu),
+        _ if (TABS_ID + 1..TABS_ID + 7).contains(&id) => Some(Hit::Tab(
+            super::tabs::pages()[(id - TABS_ID - 1) as usize].1.clone(),
+        )),
         BACK_ID => Some(Hit::Back),
         ADD_GROUP_ID => Some(Hit::NewGroup),
         GROUP_ID => Some(Hit::BarGroup),
