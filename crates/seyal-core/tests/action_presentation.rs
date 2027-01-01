@@ -665,21 +665,21 @@ fn former_palette_commands_answer_under_their_old_names_with_destinations() {
     let r = Runtime::new();
     for (id, title, destination) in [
         (
-            "dispatch.policy",
-            "Set Dispatch Policy",
-            "Settings › Agents",
+            "layout.scheme.set",
+            "Choose Split Style",
+            "Settings › Workspaces",
         ),
         (
-            "theme.preview",
-            "Preview Terminal Theme",
-            "Choose Terminal Theme",
+            "keys.preset",
+            "Keyboard Shortcut Style",
+            "Settings › Shortcuts",
         ),
-        ("pane.swap", "Swap Panes", "the centre of another pane"),
         (
-            "forward.close",
-            "Stop Port Forward",
-            "Connections › Forwards",
+            "keys.reset",
+            "Reset Keyboard Shortcuts",
+            "Settings › Shortcuts",
         ),
+        ("privacy.delete", "Delete Stored Data", "Settings › Privacy"),
     ] {
         let response = ok(
             &r,
@@ -741,7 +741,7 @@ fn every_shipped_catalogue_command_and_variant_has_one_checked_palette_verdict()
     }
     assert_eq!(
         inventory.len(),
-        209,
+        210,
         "review the palette when the shipping count changes"
     );
     let r = Runtime::new();
@@ -788,7 +788,11 @@ fn every_shipped_catalogue_command_and_variant_has_one_checked_palette_verdict()
             );
             match placement {
                 "Default" | "Search" => {
-                    assert!(matches!(expected.1, "Keep" | "Make easy"), "{key}")
+                    assert!(
+                        matches!(expected.1, "Keep" | "Make easy")
+                            || expected.1.starts_with("Stays until P"),
+                        "{key}"
+                    )
                 }
                 "Hidden" => assert_eq!(expected.1, "Agent-only", "{key}"),
                 _ => assert!(
@@ -805,7 +809,7 @@ fn every_shipped_catalogue_command_and_variant_has_one_checked_palette_verdict()
 }
 
 #[test]
-fn moved_theme_command_keeps_its_cli_mcp_and_scoped_agent_contract() {
+fn theme_preview_undo_keeps_its_cli_mcp_and_scoped_agent_contract() {
     use seyal_core::access::{Caller, with_caller};
     let r = Runtime::new();
     let cli = std::process::Command::new(env!("CARGO_BIN_EXE_seyalctl"))

@@ -39,6 +39,7 @@ pub(super) struct Pick {
     layout_save: Option<layout_save::SaveLayout>,
     duration: Option<super::form::Field>,
     settings: Vec<Form>,
+    setting_form: Option<Box<Form>>,
 }
 
 /// Whether `form` is one choice and nothing else: its only field is a required pick or choice.
@@ -77,6 +78,7 @@ impl Pick {
             layout_save: None,
             duration: None,
             settings: Vec::new(),
+            setting_form: None,
         })
     }
 
@@ -105,6 +107,7 @@ impl Pick {
             layout_save: None,
             duration: None,
             settings: Vec::new(),
+            setting_form: None,
         }
     }
 
@@ -117,8 +120,7 @@ impl Pick {
         Some(chosen)
     }
 
-    /// Quiet Alerts starts with the agent list when there is no focused agent. The next list
-    /// receives the selected agent as its preset.
+    /// The focused agent is preselected in the agent list. The next list receives the selection.
     pub(super) fn for_quiet_alerts(mut form: Form, can_back: bool, saved: Saved) -> Option<Self> {
         if form.action != "agent.snooze" || form.fields.len() != 2 {
             return None;
@@ -144,6 +146,7 @@ impl Pick {
 
     pub(super) fn for_settings(
         options: Vec<(Choice, Form)>,
+        fallback: Form,
         can_back: bool,
         saved: Saved,
     ) -> Option<Self> {
@@ -158,11 +161,60 @@ impl Pick {
         );
         let mut pick = Self::new(form, can_back, saved)?;
         pick.settings = settings;
+        pick.setting_form = Some(Box::new(fallback));
         Some(pick)
     }
 
-    fn finds_settings(&self) -> bool {
-        self.form.action == "settings.set" && self.form.fields[self.at].key == "key"
+    pub(super) fn setting_form(&self, query: &str) -> Option<Form> {
+        let mut form = self.setting_form.as_deref()?.clone();
+        form.can_back = true;
+        let query = query.trim();
+        if query.contains('.')
+            && query
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
+            && let Some(key) = form.fields.iter_mut().find(|field| field.key == "key")
+        {
+            key.text = query.into();
+            form.focus = form
+                .fields
+                .iter()
+                .position(|field| field.key == "value")
+                .unwrap_or(0);
+        }
+        Some(form)
+    }
+
+    pub(super) fn custom_quiet_duration(&self, option: usize) -> Option<Form> {
+        if self.form.action != "agent.snooze"
+            || self.form.fields[self.at].key != "for_ms"
+            || self.choices().get(option)?.value != "custom"
+        {
+            return None;
+        }
+        let mut form = self.form.clone();
+        form.fields = vec![
+            super::form::Field::new(
+                "quiet_duration",
+                "Duration",
+                Control::Number {
+                    min: Some(0.001),
+                    max: None,
+                    integer: false,
+                },
+            ),
+            super::form::Field::new(
+                "quiet_unit",
+                "Unit",
+                Control::Choice(vec![
+                    Choice::new("minutes", "Minutes"),
+                    Choice::new("seconds", "Seconds"),
+                    Choice::new("hours", "Hours"),
+                ]),
+            ),
+        ];
+        form.can_back = true;
+        Some(form)
     }
 
     pub(super) fn setting_values(&self, option: usize, saved: Saved) -> Option<Self> {
@@ -265,7 +317,13 @@ impl Pick {
         if !query.is_empty() {
             rows.sort_by_key(|r| palette::title_rank(r, &query));
         }
-        if self.finds_settings() {
+        if self.setting_form.is_some() {
+            rows.push(json!({
+                "title": "Enter Setting and Value…",
+                "description": "Edit a setting by its name.",
+                "setting_form": true,
+                "available": true,
+            }));
             rows.push(json!({
                 "title": "Open Settings",
                 "description": "Browse other controls and find your configuration file.",
@@ -347,16 +405,18 @@ mod layout_save {
             if !self.has(name) {
                 return name.to_owned();
             }
-            for number in 2..=self.names.len() + 1 {
+            // Every suffix produces a distinct candidate. The original may itself be one of
+            // them after truncation, so try one more candidate than there are saved names.
+            let mut number = 2_u64;
+            loop {
                 let suffix = format!(" {number}");
                 let end = name.floor_char_boundary(MAX_BYTES - suffix.len());
                 let candidate = format!("{}{suffix}", &name[..end]);
                 if !self.has(&candidate) {
                     return candidate;
                 }
+                number += 1;
             }
-            // At least one suffix is free: the unsuffixed name already occupies one entry.
-            unreachable!("one suffix exceeds the number of names");
         }
 
         pub(super) fn row(&self, query: &str) -> Value {
@@ -380,6 +440,26 @@ mod layout_save {
         }
     }
 
+    #[cfg(test)]
+    #[test]
+    fn saved_layout_names_are_bounded_and_unique_for_all_byte_lengths() {
+        for glyph in ["x", "é", "中", "🦀"] {
+            for length in 0..=MAX_BYTES * 2 {
+                let name = format!("{} 2", glyph.repeat(length));
+                let save = SaveLayout {
+                    names: [name.clone()].into(),
+                    suggested: String::new(),
+                };
+                let row = save.row(&name);
+                assert_eq!(row["available"], name.len() <= MAX_BYTES);
+                if let Some(candidate) = row["layout_name"].as_str() {
+                    assert!(candidate.len() <= MAX_BYTES);
+                    assert!(!save.has(candidate));
+                }
+            }
+        }
+    }
+
     impl Pick {
         pub(in crate::app) fn for_layout_save(
             form: Form,
@@ -388,7 +468,7 @@ mod layout_save {
             saved: Saved,
         ) -> Option<Self> {
             let tab = form.preset.get("tab")?.as_str()?;
-            if !form.fields.iter().any(|field| field.key == "name") {
+            if form.fields.len() != 1 || form.fields[0].key != "name" {
                 return None;
             }
             let suggested = ctx
@@ -420,6 +500,7 @@ mod layout_save {
                 }),
                 duration: None,
                 settings: Vec::new(),
+                setting_form: None,
             })
         }
 

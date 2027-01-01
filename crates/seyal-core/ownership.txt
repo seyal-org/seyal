@@ -68,6 +68,10 @@ settings.rs workspace
 settings_meta.rs workspace
 workspace_names.rs workspace
 themes.rs workspace
+themes/save_new.rs workspace
+# Outside Core src: tests/palette_compat.rs owns the headless palette contracts.
+# Outside Core src: crates/seyal-term/src/app/palette_input/action_form.rs owns Term form dispatch.
+# Outside Core src: crates/seyal-term/src/app/palette_input/saved_rows.rs owns saved Term command lookup.
 userconfig.rs workspace
 userconfig_edit.rs workspace
 runtime/layout_call workspace

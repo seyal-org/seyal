@@ -99,6 +99,8 @@ seyal --ctl buffer.list
 seyal --ctl buffer.paste '{"name":"deploy","session":"SESSION_ID"}'
 ```
 
+**Not in release 1.0.0.** **Paste Saved Text…** lists your named snippets and rolling buffers such as `_1`.
+
 ## Record and replay input
 
 A tape is a short text file of input to send to a session. `tape.record_start` records input that arrives through Seyal's actions, and `tape.record_stop` returns the tape. Seyal leaves out input typed at password prompts. Review a tape before you run it.

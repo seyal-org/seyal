@@ -151,7 +151,7 @@ pub const SPECS: &[ActionSpec] = &[
         "theme.import",
         "Read a colour file (json, plist, toml sections or lists, key=value or key value conf) into a Seyal theme, with a warning for anything not in the file; save:true stores it under a name",
         "control",
-        "{text, format?, name?, save?}",
+        "{text, format?, name?, save?, create_if_absent?:bool}",
     ),
     spec(
         "theme.list",

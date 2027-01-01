@@ -106,6 +106,8 @@ Undo is offered only for a modified file. It is refused, and nothing changes, wh
 
 You cannot comment on a diff cut short beyond the lines shown, in the view of one agent's repositories, or on the recorded changes of a retained run. With agent features off (`agents.mode`), comments are off and the panel says so when you try. With the Review pack off, Changes is unavailable.
 
+**Not in release 1.0.0.** In **Open Diff in Pane**, choose the repository folder. Leave **Changed file** blank for **All changes**, or enter a file path.
+
 ## Checkpoint work in progress
 
 Replace `/absolute/path/to/checkout` with the checkout you want to snapshot.
@@ -118,6 +120,8 @@ seyal --ctl checkpoint.list '{"path":"/absolute/path/to/checkout"}'
 `checkpoint.list` accepts `offset` and `limit` and then returns one page (`items`, `total`, `more`, `next`). `seyal --ctl` collects every page when you pass neither.
 
 A checkpoint includes tracked and untracked work that Git does not ignore. It leaves the index and current branch in place. Use `checkpoint.diff` to compare the saved state with the current checkout, and `checkpoint.restore` with `preview:true` to see what a restore would change. Seyal creates a safety snapshot before applying a restore.
+
+**Not in release 1.0.0.** **Restore Checkpoint…** accepts the repository folder and the full checkpoint ID.
 
 ## Finish the task
 

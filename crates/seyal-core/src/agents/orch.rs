@@ -663,8 +663,26 @@ impl Runtime {
     fn x_snooze(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
         let (_, sid) = self.x_state(name)?;
-        let ms = p["for_ms"].as_u64().unwrap_or(0).min(7 * 24 * 3600 * 1000);
-        let until = (ms > 0).then(|| now_ms() + ms);
+        const MAX_SNOOZE_MS: u64 = 7 * 24 * 3600 * 1000;
+        let now = now_ms();
+        let until = if let Some(value) = p.get("until_ms") {
+            let deadline = value.as_u64().ok_or_else(|| {
+                err(
+                    "invalid_params",
+                    "until_ms must be a Unix timestamp in milliseconds",
+                )
+            })?;
+            if deadline > now + MAX_SNOOZE_MS {
+                return Err(err(
+                    "invalid_params",
+                    "until_ms must be within the next seven days",
+                ));
+            }
+            (deadline > now).then_some(deadline)
+        } else {
+            let ms = p["for_ms"].as_u64().unwrap_or(0).min(MAX_SNOOZE_MS);
+            (ms > 0).then(|| now + ms)
+        };
         self.x_per(name, &sid, |per| per.snoozed_until = until);
         Ok(json!({"agent": name, "snoozed_until_ms": until}))
     }

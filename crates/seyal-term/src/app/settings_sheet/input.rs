@@ -998,7 +998,15 @@ impl App {
                 return;
             }
             ConfigAction::DispatchPolicy => {
-                self.open_palette_for("dispatch.policy");
+                let name = "dispatch.policy";
+                self.set_overlay(Overlay::Palette);
+                self.start_palette_action(
+                    name.into(),
+                    &json!({
+                        "name": name, "title": name, "require": ["mode"],
+                    }),
+                    false,
+                );
                 return;
             }
             ConfigAction::CopyPath => match self.rt.call("config.path", json!({})) {

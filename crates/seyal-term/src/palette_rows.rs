@@ -160,6 +160,15 @@ pub(super) fn rows_from_search(
     mac: bool,
     claimed: &dyn Fn(&str) -> bool,
 ) -> Vec<Value> {
+    rows_from_search_preserving(result, mac, claimed, &|_| false)
+}
+
+pub(super) fn rows_from_search_preserving(
+    result: &Value,
+    mac: bool,
+    claimed: &dyn Fn(&str) -> bool,
+    saved: &dyn Fn(&str) -> bool,
+) -> Vec<Value> {
     let shown = &result["presentation"];
     let text = |key: &str, fallback: &str| {
         shown[key]
@@ -200,15 +209,6 @@ pub(super) fn rows_from_search(
     if !result["args"].is_null() {
         row["args"] = result["args"].clone();
     }
-    if let Some(destination) = shown["palette_destination"].as_str() {
-        let home = shown["settings_home"].is_string();
-        row["palette_destination"] = json!(destination);
-        row["description"] = json!(format!("Moved to {destination}."));
-        row["reason"] = row["description"].clone();
-        row["available"] = json!(home);
-        row["settings_home"] = shown["settings_home"].clone();
-        row["chips"] = json!([]);
-    }
     let mut out = vec![row.clone()];
     for variant in shown["variants"].as_array().into_iter().flatten() {
         let mut v = row.clone();
@@ -217,6 +217,18 @@ pub(super) fn rows_from_search(
         v["title"] = json!(title);
         v["description"] = variant["description"].clone();
         v["preset"] = variant["preset"].clone();
+        if matches!(
+            v["key"].as_str(),
+            Some(
+                "workspace.defaults#Workspace Colour…" | "theme.import#Import Terminal Theme File…"
+            )
+        ) {
+            // These shipped variants add controls. Preserve the person's action preset here
+            // while leaving existing variants' established presets alone.
+            let mut preset = main_preset.as_object().cloned().unwrap_or_default();
+            preset.extend(variant["preset"].as_object().cloned().unwrap_or_default());
+            v["preset"] = Value::Object(preset);
+        }
         v["popular"] = json!(false);
         v["chips"] = json!(chips(
             result,
@@ -225,6 +237,16 @@ pub(super) fn rows_from_search(
             dir_of(&variant["preset"]).as_deref()
         ));
         out.push(v);
+    }
+    if let Some(destination) = shown["palette_destination"].as_str() {
+        for row in out.iter_mut().filter(|row| !saved(key_of(row))) {
+            row["palette_destination"] = json!(destination);
+            row["description"] = json!(format!("Moved to {destination}."));
+            row["reason"] = row["description"].clone();
+            row["available"] = json!(shown["settings_home"].is_string());
+            row["settings_home"] = shown["settings_home"].clone();
+            row["chips"] = json!([]);
+        }
     }
     out
 }
@@ -292,6 +314,20 @@ pub(super) fn favorite_key(row: &Value) -> Option<&str> {
         return None;
     }
     Some(key_of(row)).filter(|k| !k.is_empty())
+}
+
+pub(super) const RECORDING_TOGGLE: &str = "capture.toggle";
+
+pub(super) fn recording_toggle() -> Value {
+    let mut row = local_row(
+        "Record Pane",
+        "Start or stop recording this pane’s output.",
+        "Terminal",
+        Value::Null,
+    );
+    row["name"] = json!(RECORDING_TOGGLE);
+    row["advanced"] = json!(true);
+    row
 }
 
 pub(super) fn recording_state(row: &mut Value, session: Option<&str>, captures: &Value) {
@@ -371,9 +407,6 @@ pub(super) fn arrange(
             }
         }
     }
-    if !show_advanced {
-        rows.retain(|r| r["advanced"] != true);
-    }
     let mut empty_state = false;
     if browsing {
         let recent: Vec<Value> = recents
@@ -403,6 +436,9 @@ pub(super) fn arrange(
             r["section"] = json!("Recent");
             out.push(r);
         }
+    }
+    if !show_advanced {
+        rows.retain(|r| r["advanced"] != true);
     }
     let mut sections: Vec<String> = Vec::new();
     for advanced in [false, true] {
@@ -526,11 +562,11 @@ mod tests {
     #[test]
     fn record_pane_uses_only_the_focused_sessions_recording_state() {
         let captures = json!([{"session":"first"},{"session":"second"}]);
-        let mut active = row("capture.start", "Terminal", true);
+        let mut active = recording_toggle();
         recording_state(&mut active, Some("second"), &captures);
         assert_eq!(active["recording_session"], "second");
         assert_eq!(active["badge"], "Recording");
-        let mut idle = row("capture.start", "Terminal", true);
+        let mut idle = recording_toggle();
         recording_state(&mut idle, Some("third"), &captures);
         assert!(idle["recording_session"].is_null());
         assert_eq!(idle["description"], "Start recording this pane’s output.");
@@ -588,7 +624,7 @@ mod tests {
     #[test]
     fn a_split_variant_shows_its_own_key() {
         let result = json!({"id":"pane.split","shortcuts":[],"presentation":{"title":"Split Pane",
-            "preset":{"dir":"right"},
+            "preset":{"dir":"right","pane":"p1"},
             "variants":[{"title":"Split Pane Down","description":"d","preset":{"dir":"down"}}]}});
         let rows = rows_from_search(&result, true, &|_| false);
         assert_eq!(rows.len(), 2);
@@ -596,6 +632,7 @@ mod tests {
         assert_eq!(rows[1]["title"], "Split Pane Down");
         assert_eq!(rows[1]["chips"], json!(["\u{2318}", "\u{21e7}", "D"]));
         assert_eq!(rows[1]["preset"]["dir"], "down");
+        assert!(rows[1]["preset"]["pane"].is_null());
         assert_ne!(key_of(&rows[0]), key_of(&rows[1]));
         assert_eq!(rows[0]["name"], rows[1]["name"], "both run the same action");
     }

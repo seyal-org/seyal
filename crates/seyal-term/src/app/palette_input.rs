@@ -92,12 +92,6 @@ impl App {
             json!(["primary", "advanced"])
         };
         let browsing = form::trim_spaces(&self.query).is_empty() && offset == 0;
-        // A favorite that is not a primary command is not in the first page: with nothing typed,
-        // the worker asks for the other catalogue rows too when a favorite is missing.
-        let favorites_request = browsing.then(|| {
-            json!({"query": "", "visibility": ["advanced"], "catalogued": true,
-                "context": self.palette_scope(), "limit": SEARCH_LIMIT, "brief": true})
-        });
         let asked: String = form::trim_spaces(&self.query)
             .chars()
             .take(SEARCH_QUERY_CHARS)
@@ -111,11 +105,9 @@ impl App {
         // What an earlier failed ask left unknown is asked again here, off the UI thread.
         let unknown = self.unknown_param_methods();
         let portable_unknown = self.portable_unknown();
-        let recording_loaded = offset > 0
-            && self
-                .palette_raw
-                .iter()
-                .any(|row| row["id"] == "capture.start");
+        let recent = self.palette_recent.clone();
+        let recording_requested = !asked.is_empty()
+            && action_matches(&palette_rows::recording_toggle(), &form::fold(&asked));
         let latest = self.palette_latest.clone();
         let hook = self.palette_hook.clone();
         let tx = self.palette_tx.clone();
@@ -160,25 +152,12 @@ impl App {
                     let wanted = palette_rows::parse_favorites(
                         favorites["value"].as_str().unwrap_or(""),
                     );
-                    let found = |id: &str| {
-                        search["results"].as_array().is_some_and(|rows| {
-                            rows.iter().any(|r| {
-                                r["id"] == id
-                                    || id
-                                        .split_once('#')
-                                        .is_some_and(|(action, _)| r["id"] == action)
-                            })
-                        })
+                    let saved_rows = if browsing {
+                        saved_rows::fetch(worker, &search, &wanted, &recent, &request["context"])
+                    } else {
+                        Value::Null
                     };
-                    let favorite_rows = match favorites_request {
-                        Some(ask) if wanted.iter().any(|id| !found(id)) => worker
-                            .call("actions.search", ask)
-                            .unwrap_or(Value::Null),
-                        _ => Value::Null,
-                    };
-                    let captures = if recording_loaded || found("capture.start")
-                        || wanted.iter().any(|id| id == "capture.start")
-                    {
+                    let captures = if recording_requested {
                         worker.call("capture.list", json!({})).unwrap_or(Value::Null)
                     } else {
                         Value::Null
@@ -197,7 +176,7 @@ impl App {
                         "search": search,
                         "panes": panes,
                         "favorites": favorites,
-                        "favorite_rows": favorite_rows,
+                        "favorite_rows": saved_rows,
                         "captures": captures,
                         "favorite_key": worker
                             .call("settings.get", json!({"key": "palette.favorite_key"}))
@@ -312,35 +291,32 @@ impl App {
         }
         self.palette_raw.extend(page);
         self.palette_matches = reply["search"]["matches"].as_u64().unwrap_or(0) as usize;
+        let saved = |key: &str| {
+            self.palette_favorites
+                .iter()
+                .chain(&self.palette_recent)
+                .any(|id| id == key)
+        };
+        let rows_of =
+            |result| palette_rows::rows_from_search_preserving(result, mac, &claimed, &saved);
         let mut rows: Vec<Value> = self
             .palette_raw
             .iter()
-            .flat_map(|r| palette_rows::rows_from_search(r, mac, &claimed))
+            .flat_map(rows_of)
             .filter(|row| form::also_found(row, &query))
             .collect();
-        // Advanced rows fetched only because they are favorites; `arrange` lists them there.
-        for extra in reply["favorite_rows"]["results"]
+        for row in reply["favorite_rows"]["results"]
             .as_array()
             .into_iter()
             .flatten()
+            .flat_map(rows_of)
         {
-            let found = palette_rows::rows_from_search(extra, mac, &claimed);
-            for row in found
-                .into_iter()
-                .filter(|r| r["palette_destination"].is_null() && form::also_found(r, &query))
-            {
-                let key = palette_rows::key_of(&row);
-                if self.palette_favorites.iter().any(|f| f == key)
-                    && !rows.iter().any(|r| palette_rows::key_of(r) == key)
-                {
-                    rows.push(row);
-                }
+            let key = palette_rows::key_of(&row);
+            if saved(key) && !rows.iter().any(|row| palette_rows::key_of(row) == key) {
+                rows.push(row);
             }
         }
         for row in &mut rows {
-            if row["name"] == "capture.start" {
-                palette_rows::recording_state(row, self.active_session(), &reply["captures"]);
-            }
             if let Some(note) =
                 palette_rows::shadow_note(&self.key_conflicts, row["name"].as_str().unwrap_or(""))
             {
@@ -349,6 +325,15 @@ impl App {
         }
         if !query.is_empty() {
             rows.extend(self.local_palette_rows(&query));
+            let mut toggle = palette_rows::recording_toggle();
+            if action_matches(&toggle, &form::fold(&query)) {
+                palette_rows::recording_state(
+                    &mut toggle,
+                    self.active_session(),
+                    &reply["captures"],
+                );
+                rows.push(toggle);
+            }
         }
         let pane_rows: Vec<Value> = if offset == 0 {
             pane_search_results(reply["panes"].clone())
@@ -617,9 +602,14 @@ impl App {
             .iter()
             .find(|r| r["id"] == name)
             .and_then(|r| {
-                palette_rows::rows_from_search(r, cfg!(target_os = "macos"), &|_| false)
-                    .into_iter()
-                    .next()
+                palette_rows::rows_from_search_preserving(
+                    r,
+                    cfg!(target_os = "macos"),
+                    &|_| false,
+                    &|_| true,
+                )
+                .into_iter()
+                .next()
             })
     }
 
@@ -663,11 +653,15 @@ impl App {
         if row["more"] == true {
             return self.palette_more();
         }
-        if row["recording_session"].is_string() {
-            self.set_overlay(Overlay::None);
-            return self.launch_action(
-                "capture.stop".into(),
-                json!({"session": row["recording_session"]}),
+        if row["name"] == palette_rows::RECORDING_TOGGLE {
+            if let Some(session) = row["recording_session"].as_str() {
+                self.set_overlay(Overlay::None);
+                return self.launch_action("capture.stop".into(), json!({"session": session}));
+            }
+            return self.start_palette_action(
+                "capture.start".into(),
+                &json!({"name":"capture.start", "title":"capture.start"}),
+                true,
             );
         }
         let name = row["name"].as_str().unwrap_or("").to_owned();
@@ -759,7 +753,7 @@ impl App {
         };
         let need_presets = name == "agent.start";
         let need_args = !need_presets && row["args"].is_null();
-        let need_agents = self.palette_agents.is_empty();
+        let need_agents = name == "agent.snooze" || self.palette_agents.is_empty();
         let need_repositories = worktree_flow::is_worktree_form(&name);
         let need_layouts = names_a_layout(&row["args"]);
         let need_choices = matches!(
@@ -768,9 +762,7 @@ impl App {
                 | "agent.snooze"
                 | "theme.apply"
                 | "buffer.paste"
-                | "checkpoint.restore"
                 | "settings.set"
-                | "diff.view"
         );
         if !(need_presets
             || need_args
@@ -785,10 +777,7 @@ impl App {
         let id = self.prep_seq;
         let scope = self.palette_scope();
         // A task's worktree needs a git repository: Core says whether the pane's folder is one.
-        let source_folder = (need_presets
-            || matches!(name.as_str(), "checkpoint.restore" | "diff.view"))
-        .then(|| self.form_context().cwd)
-        .flatten();
+        let source_folder = need_presets.then(|| self.form_context().cwd).flatten();
         let (tx, proxy) = (self.prep_tx.clone(), self.proxy.clone());
         let ask = name.clone();
         let known_layout = names_a_layout(&row["args"]);
@@ -806,13 +795,7 @@ impl App {
             let found = need_args
                 && Self::row_in_search(&out["search"], &ask)
                     .is_some_and(|r| names_a_layout(&r["args"]));
-            super::palette_pick::fetch_choices(
-                worker,
-                &ask,
-                source_folder.as_deref(),
-                known_layout || found,
-                &mut out,
-            );
+            super::palette_pick::fetch_choices(worker, &ask, known_layout || found, &mut out);
             if need_presets {
                 out["presets"] = worker
                     .call("agent.presets", json!({}))
@@ -1246,3 +1229,6 @@ fn handoff_source_label(source: &str) -> &'static str {
 
 #[path = "palette_input/action_form.rs"]
 mod action_form;
+
+#[path = "palette_input/saved_rows.rs"]
+mod saved_rows;

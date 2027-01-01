@@ -4,7 +4,13 @@ use super::*;
 
 impl App {
     /// Builds the form of a chosen command from what the worker fetched.
-    pub(super) fn finish_palette_action(&mut self, name: String, row: Value, from_list: bool, fetched: Value) {
+    pub(super) fn finish_palette_action(
+        &mut self,
+        name: String,
+        row: Value,
+        from_list: bool,
+        fetched: Value,
+    ) {
         if name == pick::recently_closed::LIST {
             return self.recently_closed_loaded(fetched);
         }
@@ -12,14 +18,6 @@ impl App {
             self.palette_agents = agents.clone();
         }
         let probing = std::mem::take(&mut self.probing);
-        if name == "settings.set" {
-            let choices = settings_sheet::palette_settings(&fetched["settings"]);
-            let saved = std::mem::take(&mut self.list_before);
-            if let Some(chosen) = pick::Pick::for_settings(choices, from_list, saved) {
-                return self.enter_pick(chosen);
-            }
-            return;
-        }
         let mut ctx = self.form_context();
         ctx.layouts = fetched["layouts"]
             .as_array()
@@ -52,10 +50,10 @@ impl App {
                 for key in ["title", "description", "submit", "labels", "hints"] {
                     full[key] = found[key].clone();
                 }
-                for key in ["form", "fields", "require", "preset"] {
-                    if full[key].is_null() {
-                        full[key] = found[key].clone();
-                    }
+            }
+            for key in ["form", "fields", "require", "preset"] {
+                if full[key].is_null() {
+                    full[key] = found[key].clone();
                 }
             }
         }
@@ -76,37 +74,48 @@ impl App {
             ctx.workspaces.retain(|choice| choice.value != source);
         }
         form_build::catalogue::fill_choices(self.chrome_colors(), &full, &fetched, &mut ctx);
-        if full["key"] == "workspace.defaults#Workspace Colour…" {
+        let default_flow = form_build::default_flow(&full);
+        if full["key"] == "workspace.defaults#Workspace Colour…" && default_flow {
             full["fields"] = json!(["color"]);
             full["require"] = json!(["color"]);
         }
         let row = &full;
         let mut form = form_build::generic(row, &ctx);
-        if name == "layout.template.save" && !form.fields.is_empty() {
-            if let Some(revision) = fetched["layout_revision"].as_u64()
-                && fetched["layouts"].is_array()
+        form.confirm = form_build::asks_confirmation(row);
+        if name == "settings.set" && default_flow && fetched["settings"].is_array() {
+            let choices = settings_sheet::palette_settings(&fetched["settings"]);
+            if let Some(chosen) =
+                pick::Pick::for_settings(choices, form.clone(), from_list, self.list_before.clone())
             {
+                self.list_before = pick::Saved::default();
+                return self.enter_pick(chosen);
+            }
+        }
+        if name == "layout.template.save" && !form.fields.is_empty() {
+            if let Some(revision) = fetched["layout_revision"].as_u64() {
                 form.preset
-                    .insert("expected_revision".into(), json!(revision));
-                if let Some(chosen) = pick::Pick::for_layout_save(
+                    .entry("expected_revision")
+                    .or_insert(json!(revision));
+            } else if !form.preset.contains_key("expected_revision") {
+                form.blocked =
+                    Some("Couldn’t read the current layout. Close and try again.".into());
+            }
+            if default_flow
+                && form.blocked.is_none()
+                && fetched["layouts"].is_array()
+                && let Some(chosen) = pick::Pick::for_layout_save(
                     form.clone(),
                     &ctx,
                     from_list,
                     self.list_before.clone(),
-                ) {
-                    self.list_before = pick::Saved::default();
-                    return self.enter_pick(chosen);
-                }
+                )
+            {
+                self.list_before = pick::Saved::default();
+                return self.enter_pick(chosen);
             }
-            form.blocked = Some("Couldn’t read saved layouts. Close and try again.".into());
-        }
-        if name == "checkpoint.restore" && ctx.checkpoints.is_none() {
-            form.blocked = Some("Open a pane in the repository to list its restore points.".into());
-        }
-        if name == "diff.view" && ctx.diff_files.is_none() {
-            form.blocked = Some("Open a pane in the repository to list its changed files.".into());
         }
         if name == "agent.snooze"
+            && default_flow
             && let Some(chosen) =
                 pick::Pick::for_quiet_alerts(form.clone(), from_list, self.list_before.clone())
         {
@@ -116,7 +125,6 @@ impl App {
         if name == "worktree.remove" {
             worktree_flow::shape_remove(&mut form, &fetched["repositories"]);
         }
-        form.confirm = form_build::asks_confirmation(row);
         if name == "agent.handover"
             && let Some(from) = self.agent_status.get(&self.focused).map(|a| a.0.clone())
         {
@@ -142,6 +150,7 @@ impl App {
             self.run_form(form);
         } else {
             form.can_back = from_list;
+            self.leave_probe();
             self.form = Some(form);
             self.force_dirty = true;
         }
@@ -161,10 +170,26 @@ impl App {
         let (name, mut params) = if let Some(started) = agent_form::submit(&form) {
             started
         } else {
-            let mut values = Value::Object(form.values());
+            let mut fields = form.values();
             let name = form.action.clone();
+            if name == "agent.snooze"
+                && let Some(duration) = fields
+                    .remove("quiet_duration")
+                    .and_then(|value| value.as_f64())
+            {
+                let unit = fields.remove("quiet_unit");
+                let factor = match unit.as_ref().and_then(Value::as_str) {
+                    Some("seconds") => 1_000.0,
+                    Some("hours") => 3_600_000.0,
+                    _ => 60_000.0,
+                };
+                fields.insert("for_ms".into(), json!((duration * factor).round() as u64));
+            }
+            let mut values = Value::Object(fields);
             if name == "workspace.defaults"
                 && values["color"].is_string()
+                && values["cwd"].is_null()
+                && values["env"].is_null()
                 && values["config"].is_null()
                 && self.saves_portable_preferences(&name)
             {

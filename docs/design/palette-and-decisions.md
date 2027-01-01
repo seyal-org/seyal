@@ -16,7 +16,7 @@ and each variant it defines. Aliases are the catalogue's `keywords`; a user adds
 own binding wins. Advanced commands (found only by typing; no switch, Tab opens a row's choices and nothing else), actions the catalogue does not list, and the rows only the window runs (tabs, appearance presets,
 **Settings…**, **Keyboard Shortcuts…**) are not listed. With nothing typed the palette lists
 **Favorites** (`palette.favorites`, toggled with `palette.favorite_key`, default Ctrl+D, shown on the palette's bottom line), then
-**Recent**, then these commands. A highlighted row's own actions (saved layout, agent, tab) are in its **⌘K** menu (`palette.actions_key`), not in this list: Delete Saved Layout and Show Changes are menu items, and their typed actions stay for CLI and MCP.
+**Recent**, then these commands. A highlighted saved layout, agent, or tab offers its own actions in the **⌘K** menu (`palette.actions_key`). For example, the saved layout menu can delete that layout, and the agent menu can show its changes.
 
 | Title | Group | Aliases | Default shortcut | Id (developers) |
 | --- | --- | --- | --- | --- |
@@ -72,7 +72,8 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Reset Settings… | Settings | preferences, options, defaults | — | `settings.reset` |
 | Keep Mac Awake | Settings | — | — | `power.keep_awake` |
 | Choose Terminal Theme… | Appearance | — | — | `theme.apply` |
-| Import Terminal Theme… | Appearance | — | — | `theme.import` |
+| Import Terminal Theme… | Appearance | import terminal theme file, theme file | — | `theme.import` |
+| Import Terminal Theme File… | Appearance | import terminal theme file, theme file | — | `theme.import#Import Terminal Theme File…` |
 | Change Keyboard Shortcut… | Settings | — | — | `keys.bind` |
 | Reload Configuration File | Settings | — | — | `config.reload` |
 | Check for Updates | Help | — | — | `update.check` |
@@ -81,17 +82,19 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 ## Palette verdicts
 
 This table covers the shipped action catalogue and its variants. **Make easy** retains a command
-and identifies it for the interaction or form work. **Settings or menu**, **Merge or cut**, and
-the moved **Agent-only** rows answer with their destination for one release. Automation
-entries with no migration row remain available by their registered names. Unlisted actions
-and plugin commands are outside this inventory. Settings and Keyboard Shortcuts are local
-window entries. Tabs, agents and appearance presets are generated from the current window.
+and identifies it for interaction or form work. **Stays until** identifies a command whose full window
+replacement still needs the named package. **Search notice** opens the working Settings control for
+one release. Favorites and Recent still run the action, as do explicit action configurations.
+**Hidden** is the existing automation-only placement. The window also offers **Record Pane** in search.
+It uses the focused pane’s recording state and has its own identity, separate from the two typed
+recording commands. Settings and Keyboard Shortcuts are local window entries. Tabs, agents and
+appearance presets are generated from the current window.
 
 | Command | Verdict | Palette | Destination | Id |
 | --- | --- | --- | --- | --- |
 | Split Pane | Keep | Default | — | `pane.split` |
 | Split Pane Down | Keep | Default | — | `pane.split#Split Pane Down` |
-| Split Pane Automatically | Merge or cut | Search notice | Split Pane | `pane.split_auto` |
+| Split Pane Automatically | Stays until P12 | Search | — | `pane.split_auto` |
 | Close Pane | Keep | Default | — | `pane.close` |
 | Close Other Panes | Keep | Default | — | `pane.close_others` |
 | End Pane's Process | Make easy | Search | — | `pane.terminate` |
@@ -106,10 +109,10 @@ window entries. Tabs, agents and appearance presets are generated from the curre
 | Pop Out Pane (Set) | Agent-only | Hidden | — | `pane.float` |
 | Dock Floating Pane | Agent-only | Hidden | — | `pane.dock` |
 | Move or Resize Floating Pane | Agent-only | Hidden | — | `pane.float_rect` |
-| Zoom Pane (Set) | Merge or cut | Search notice | Zoom Pane | `pane.zoom` |
+| Zoom Pane (Set) | Agent-only | Hidden | — | `pane.zoom` |
 | Balance Panes | Keep | Default | — | `pane.balance` |
 | Rotate Split | Keep | Default | — | `pane.rotate_split` |
-| Swap Panes | Merge or cut | Search notice | dragging a pane to the centre of another pane | `pane.swap` |
+| Swap Panes | Stays until P11 | Search | — | `pane.swap` |
 | Move Pane to Tab… | Make easy | Search | — | `pane.move` |
 | Move Pane to New Tab | Keep | Default | — | `pane.break_out` |
 | Reorder Pane | Make easy | Search | — | `pane.reorder` |
@@ -122,21 +125,21 @@ window entries. Tabs, agents and appearance presets are generated from the curre
 | View Pane Objective | Keep | Search | — | `pane.objective.get` |
 | Set Pane Objective… | Keep | Default | — | `pane.objective.set` |
 | Clear Pane Objective | Keep | Search | — | `pane.objective.clear` |
-| Change Pane Icon… | Settings or menu | Search notice | the CLI or MCP | `pane.icon` |
+| Change Pane Icon… | Stays until P10 | Search | — | `pane.icon` |
 | Focus Pane Left/Right/Up/Down | Keep | Search | — | `pane.focus_directional` |
 | Next Pane | Keep | Default | — | `pane.cycle` |
 | Last Pane | Keep | Default | — | `pane.focus_previous` |
 | Focus Pane | Agent-only | Hidden | — | `pane.focus` |
 | Reveal Pane | Agent-only | Hidden | — | `pane.reveal` |
 | Select Several Panes | Make easy | Search | — | `pane.multifocus` |
-| Send Text to All Panes… | Merge or cut | Search notice | Type in All Panes | `pane.broadcast_text` |
+| Send Text to All Panes… | Stays until P20 stage 2 | Search | — | `pane.broadcast_text` |
 | New Pane | Agent-only | Hidden | — | `pane.new` |
 | Start Fresh Shell in Pane | Make easy | Search | — | `pane.restore` |
 | Detach Pane | Keep | Search | — | `pane.detach` |
 | Attach Session to Pane | Keep | Search | — | `pane.attach` |
 | Re-tile Pane | Agent-only | Hidden | — | `pane.retile` |
 | Show Pane History | Keep | Search | — | `pane.timeline` |
-| Clear Pane History | Agent-only | Search notice | the CLI or MCP | `pane.timeline_clear` |
+| Clear Pane History | Stays until P17 | Search | — | `pane.timeline_clear` |
 | Preselect Next Split Direction | Agent-only | Hidden | — | `pane.split_preselect` |
 | New Tab | Keep | Default | — | `tab.create` |
 | Close Tab | Keep | Default | — | `tab.close` |
@@ -149,8 +152,8 @@ window entries. Tabs, agents and appearance presets are generated from the curre
 | Move Tab… | Make easy | Search | — | `tab.reorder` |
 | Move Tab to Workspace… | Make easy | Search | — | `tab.move` |
 | Type in All Panes | Keep | Default | — | `tab.broadcast` |
-| Keep Panes Balanced | Settings or menu | Search notice | the CLI or MCP for automatic balancing | `tab.autobalance` |
-| Set Pane Spacing for Tab… | Settings or menu | Search notice | Settings › Interface › Panes for the default, or the CLI for this tab | `tab.set_gap` |
+| Keep Panes Balanced | Stays until P12 | Search | — | `tab.autobalance` |
+| Set Pane Spacing for Tab… | Stays until P12 | Search | — | `tab.set_gap` |
 | New Workspace | Keep | Default | — | `workspace.create` |
 | Close Workspace | Keep | Default | — | `workspace.close` |
 | Rename Workspace… | Keep | Default | — | `workspace.rename` |
@@ -158,7 +161,7 @@ window entries. Tabs, agents and appearance presets are generated from the curre
 | Workspace Colour… | Make easy | Default | — | `workspace.defaults#Workspace Colour…` |
 | Go to Workspace | Agent-only | Hidden | — | `workspace.activate` |
 | Go to Workspace by Number | Agent-only | Hidden | — | `workspace.activate_slot` |
-| Assign Workspace Number… | Settings or menu | Search notice | the CLI or MCP | `workspace.slot` |
+| Assign Workspace Number… | Stays until P10 | Search | — | `workspace.slot` |
 | Collapse Workspace | Agent-only | Hidden | — | `workspace.collapse` |
 | Layout: Main and Stack | Keep | Default | — | `layout.master_stack` |
 | Layout: Columns | Keep | Default | — | `layout.columns` |
@@ -167,7 +170,7 @@ window entries. Tabs, agents and appearance presets are generated from the curre
 | Choose Split Style… | Settings or menu | Search notice | Settings › Workspaces › Splits | `layout.scheme.set` |
 | Save Layout… | Make easy | Default | — | `layout.template.save` |
 | Open Saved Layout… | Make easy | Default | — | `layout.template.load` |
-| Delete Saved Layout… | Settings or menu | Search notice | Open Saved Layout › Actions › Delete Layout | `layout.template.delete` |
+| Delete Saved Layout… | Agent-only | Hidden | — | `layout.template.delete` |
 | Next Saved Layout | Keep | Search | — | `layout.template.cycle` |
 | Find in Terminal | Keep | Default | — | `session.find` |
 | Clear Terminal | Keep | Default | — | `session.clear` |
@@ -177,13 +180,13 @@ window entries. Tabs, agents and appearance presets are generated from the curre
 | Insert File Path… | Make easy | Default | — | `session.insert_path` |
 | Paste | Agent-only | Hidden | — | `session.paste` |
 | Paste Image | Keep | Search | — | `session.paste_image` |
-| Rename Session… | Agent-only | Search notice | the Rename Pane command, or use this action from CLI or MCP | `session.rename` |
+| Rename Session… | Stays until P10 | Search | — | `session.rename` |
 | End Session | Agent-only | Hidden | — | `session.close` |
 | Search All Panes… | Keep | Default | — | `session.search` |
 | Select Text with Keyboard | Keep | Default | — | `copymode.enter` |
 | Paste Saved Text… | Make easy | Search | — | `buffer.paste` |
 | Larger / Smaller Text | Keep | Default | — | `font.adjust` |
-| Clear Command History… | Settings or menu | Search notice | Settings › Privacy › Your data | `history.clear` |
+| Clear Command History… | Stays until P20 stage 2 | Search | — | `history.clear` |
 | New Agent Task… | Make easy | Default | — | `agent.start` |
 | Stop Agent | Keep | Default | — | `agent.close` |
 | Go to Agent | Agent-only | Hidden | — | `agent.focus` |
@@ -193,19 +196,19 @@ window entries. Tabs, agents and appearance presets are generated from the curre
 | Rename Agent… | Make easy | Search | — | `agent.rename` |
 | Snooze Agent Alerts… | Make easy | Search | — | `agent.snooze` |
 | Go to Agent That Needs You | Keep | Default | — | `attention.jump` |
-| Answer Request… | Agent-only | Search notice | the request card | `request.answer` |
-| Connect Agent Status… | Merge or cut | Search notice | Settings › Agents › Agent status | `hooks.install` |
-| Disconnect Agent Status… | Merge or cut | Search notice | Settings › Agents › Agent status | `hooks.uninstall` |
+| Answer Request… | Stays until P25 | Search | — | `request.answer` |
+| Connect Agent Status… | Stays until P20 stage 2 | Search | — | `hooks.install` |
+| Disconnect Agent Status… | Stays until P20 stage 2 | Search | — | `hooks.uninstall` |
 | Show / Hide Panel | Keep | Default | — | `panel.toggle` |
 | Open Diff in Pane | Make easy | Search | — | `diff.view` |
-| Show Changes | Settings or menu | Search notice | the agent’s Show Changes menu | `changes.get` |
+| Show Changes | Agent-only | Hidden | — | `changes.get` |
 | Connections | Keep | Default | — | `connections.show` |
 | Manage Connections | Keep | Default | — | `connections.show#Manage Connections` |
 | Open Session | Keep | Search | — | `remote.open_session` |
 | Check Host | Agent-only | Hidden | — | `host.check` |
 | Rename Group… | Keep | Search | — | `host.rename_group` |
 | Palette Scope Words | Agent-only | Hidden | — | `palette.scopes` |
-| Add Remote Host… | Settings or menu | Search notice | Connections › New Host | `host.add` |
+| Add Remote Host… | Agent-only | Hidden | — | `host.add` |
 | Read an SSH Address | Agent-only | Hidden | — | `host.read_address` |
 | List Typed Hosts | Agent-only | Hidden | — | `host.typed_list` |
 | Forget Typed Host | Agent-only | Hidden | — | `host.typed_remove` |
@@ -215,13 +218,13 @@ window entries. Tabs, agents and appearance presets are generated from the curre
 | Upload to Host… | Agent-only | Hidden | — | `host.copy_to` |
 | Download from Host… | Agent-only | Hidden | — | `host.copy_from` |
 | Cancel Transfer | Agent-only | Hidden | — | `host.copy_cancel` |
-| Connect to Host… | Settings or menu | Search notice | a host’s menu in Connections | `host.connect` |
-| Disconnect Host | Settings or menu | Search notice | a host’s menu in Connections | `host.disconnect` |
-| Edit Host… | Settings or menu | Search notice | a host’s menu in Connections | `host.edit` |
+| Connect to Host… | Agent-only | Hidden | — | `host.connect` |
+| Disconnect Host | Agent-only | Hidden | — | `host.disconnect` |
+| Edit Host… | Agent-only | Hidden | — | `host.edit` |
 | Environment Labels | Agent-only | Hidden | — | `connections.environments` |
-| Remove Host… | Settings or menu | Search notice | a host’s menu in Connections | `host.remove` |
-| Forward a Port… | Settings or menu | Search notice | a host’s Forwards in Connections | `forward.open` |
-| Stop Port Forward | Merge or cut | Search notice | Connections › Forwards | `forward.close` |
+| Remove Host… | Agent-only | Hidden | — | `host.remove` |
+| Forward a Port… | Agent-only | Hidden | — | `forward.open` |
+| Stop Port Forward | Agent-only | Hidden | — | `forward.close` |
 | Change Setting… | Make easy | Search | — | `settings.set` |
 | Reset Settings… | Make easy | Default | — | `settings.reset` |
 | All Settings | Agent-only | Hidden | — | `settings.list` |
@@ -231,36 +234,37 @@ window entries. Tabs, agents and appearance presets are generated from the curre
 | Show Device Policy | Agent-only | Hidden | — | `policy.status` |
 | Show Keep Mac Awake | Agent-only | Hidden | — | `power.status` |
 | Choose Terminal Theme… | Keep | Default | — | `theme.apply` |
-| Import Terminal Theme… | Make easy | Default | — | `theme.import` |
-| Preview Terminal Theme… | Merge or cut | Search notice | Choose Terminal Theme | `theme.preview` |
-| Undo Theme Preview | Merge or cut | Search notice | Choose Terminal Theme | `theme.revert` |
+| Import Terminal Theme… | Keep | Default | — | `theme.import` |
+| Import Terminal Theme File… | Make easy | Default | — | `theme.import#Import Terminal Theme File…` |
+| Preview Terminal Theme… | Stays until P20 stage 2 | Search | — | `theme.preview` |
+| Undo Theme Preview | Stays until P20 stage 2 | Search | — | `theme.revert` |
 | Change Keyboard Shortcut… | Make easy | Default | — | `keys.bind` |
-| Remove Keyboard Shortcut… | Settings or menu | Search notice | Settings › Shortcuts › Bindings | `keys.unbind` |
+| Remove Keyboard Shortcut… | Stays until P20 stage 2 | Search | — | `keys.unbind` |
 | Reset Keyboard Shortcuts | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.reset` |
 | Keyboard Shortcut Style… | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.preset` |
 | Reload Configuration File | Keep | Default | — | `config.reload` |
-| Create Configuration File | Agent-only | Search notice | the CLI or MCP | `config.init` |
-| Show Configuration File Location | Agent-only | Search notice | Settings › General › Configuration file | `config.path` |
-| Check Configuration File | Agent-only | Search notice | Settings › General › Configuration file | `config.check` |
-| Export My Data… | Settings or menu | Search notice | Settings › Privacy › Your data | `privacy.export` |
+| Create Configuration File | Stays until P20 stage 2 | Search | — | `config.init` |
+| Show Configuration File Location | Stays until P20 stage 2 | Search | — | `config.path` |
+| Check Configuration File | Stays until P20 stage 2 | Search | — | `config.check` |
+| Export My Data… | Stays until P20 stage 2 | Search | — | `privacy.export` |
 | Delete Stored Data… | Settings or menu | Search notice | Settings › Privacy › Your data | `privacy.delete` |
-| Create Diagnostics Report… | Settings or menu | Search notice | the CLI or MCP | `diagnostics.bundle` |
+| Create Diagnostics Report… | Stays until P19 | Search | — | `diagnostics.bundle` |
 | Check for Updates | Keep | Default | — | `update.check` |
-| Quit Seyal and End All Shells | Settings or menu | Search notice | Quit › Stop everything | `core.stop` |
+| Quit Seyal and End All Shells | Stays until P22 | Search | — | `core.stop` |
 | Shut Down Background Service | Agent-only | Hidden | — | `core.shutdown` |
 | Help | Keep | Default | — | `help` |
-| Save Checkpoint of Files | Agent-only | Search notice | the CLI or MCP | `checkpoint.create` |
+| Save Checkpoint of Files | Stays until P18 | Search | — | `checkpoint.create` |
 | Restore Checkpoint… | Make easy | Search | — | `checkpoint.restore` |
-| New Worktree… | Agent-only | Search notice | New Agent Task or the CLI | `worktree.create` |
+| New Worktree… | Stays until P20 stage 2 | Search | — | `worktree.create` |
 | Remove Worktree… | Make easy | Search | — | `worktree.remove` |
-| Open Agent Browser… | Agent-only | Search notice | the CLI or MCP | `browser.open` |
-| Record Pane | Make easy | Search | — | `capture.start` |
-| Stop Recording Pane | Merge or cut | Search notice | Record Pane | `capture.stop` |
+| Open Agent Browser… | Stays until P25 | Search | — | `browser.open` |
+| Start Recording Pane | Keep | Search | — | `capture.start` |
+| Stop Recording Pane | Keep | Search | — | `capture.stop` |
 | Allowed Folders | Agent-only | Hidden | — | `files.roots` |
 | Report Handover Result | Agent-only | Hidden | — | `agent.result` |
 | Screen Image | Agent-only | Hidden | — | `screen.image` |
 | Resume Agent | Agent-only | Hidden | — | `resume.agent` |
-| Transfer Large Data | Agent-only | Search notice | the CLI or MCP | `bulk.transfer` |
+| Transfer Large Data | Agent-only | Hidden | — | `bulk.transfer` |
 | Orchestration Guide | Agent-only | Hidden | — | `agent.guide` |
 | Give a Task to an Agent | Agent-only | Hidden | — | `agent.task` |
 | Wait for Tasks | Agent-only | Hidden | — | `agent.await` |
@@ -274,8 +278,8 @@ window entries. Tabs, agents and appearance presets are generated from the curre
 | Agent Rollup | Agent-only | Hidden | — | `agent.rollup` |
 | Agent Manifest | Agent-only | Hidden | — | `agent.manifest` |
 | Agent Presets | Agent-only | Hidden | — | `agent.presets` |
-| Set Dispatch Policy… | Agent-only | Search notice | Settings › Agents › Queued tasks | `dispatch.policy` |
-| Install Bridge… | Agent-only | Search notice | the CLI or MCP | `bridge.install` |
+| Set Dispatch Policy… | Stays until P20 stage 2 | Search | — | `dispatch.policy` |
+| Install Bridge… | Stays until P25 | Search | — | `bridge.install` |
 | Import Hosts from SSH Config | Agent-only | Hidden | — | `host.import_ssh_config` |
 | Export Hosts as SSH Config | Agent-only | Hidden | — | `host.export_ssh_config` |
 | Kubernetes Contexts | Agent-only | Hidden | — | `kube.contexts` |

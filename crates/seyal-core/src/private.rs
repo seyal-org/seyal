@@ -106,6 +106,11 @@ pub fn write_durable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_injected(path, bytes, true, &Healthy)
 }
 
+/// Atomically publishes a complete, durable private file only when the target name is free.
+pub(crate) fn write_durable_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_full(path, bytes, true, 0o600, true, &Healthy)
+}
+
 /// Temp files of writes in flight in this process (never swept as stale).
 static IN_FLIGHT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -243,13 +248,13 @@ pub fn write_injected(
     durable: bool,
     inject: &dyn Inject,
 ) -> std::io::Result<()> {
-    write_full(path, bytes, durable, 0o600, inject)
+    write_full(path, bytes, durable, 0o600, false, inject)
 }
 
 /// Durable atomic write of a file that must end up with `mode` (a user's own file whose mode is
 /// kept). The temp file is private until it has its final content and mode.
 pub fn write_durable_mode(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
-    write_full(path, bytes, true, mode, &Healthy)
+    write_full(path, bytes, true, mode, false, &Healthy)
 }
 
 fn write_full(
@@ -257,6 +262,7 @@ fn write_full(
     bytes: &[u8],
     durable: bool,
     mode: u32,
+    create_new: bool,
     inject: &dyn Inject,
 ) -> std::io::Result<()> {
     if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -293,9 +299,15 @@ fn write_full(
         }
         drop(f);
         tmp.gate(Step::Rename)?;
-        std::fs::rename(&tmp.path, path)?;
-        // Committed: the temp name is gone, nothing is left to clean up.
-        tmp.armed = false;
+        if create_new {
+            // Both names are on the same filesystem. The destination becomes visible complete,
+            // and an existing name, including a symlink, makes the link fail atomically.
+            std::fs::hard_link(&tmp.path, path)?;
+            tmp.armed = std::fs::remove_file(&tmp.path).is_err();
+        } else {
+            std::fs::rename(&tmp.path, path)?;
+            tmp.armed = false;
+        }
         if durable {
             let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
             let synced = match inject.at(Step::DirSync, path) {

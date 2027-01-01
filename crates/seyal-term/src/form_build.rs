@@ -42,8 +42,6 @@ pub(super) struct Context {
     /// The names of the saved layouts.
     pub layouts: Vec<Choice>,
     pub colours: Vec<Choice>,
-    pub checkpoints: Option<Vec<Choice>>,
-    pub diff_files: Option<Vec<Choice>>,
     pub buffers: Vec<Choice>,
     pub themes: Vec<Choice>,
 }
@@ -210,21 +208,19 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
             continue;
         }
         let required = arg["required"] == true || listed(row, "require", name);
-        if !required && !listed(row, "fields", name) {
-            continue;
-        }
-        if let Some(current) = catalogue::focused_reference(action, name, ctx) {
-            preset.insert(name.to_owned(), json!(current));
+        if !(required || listed(row, "fields", name) || (name == "name" && theme_file_flow(row))) {
             continue;
         }
         if !ask
+            && !listed(row, "require", name)
             && let Some(kind @ ("pane" | "tab" | "workspace" | "session")) = arg["kind"].as_str()
             && let Some(current) = ctx.current(kind)
         {
             preset.insert(name.to_owned(), json!(current));
             continue;
         }
-        let mut field = catalogue::field(action, name, ctx).unwrap_or_else(|| field_for(arg, ctx));
+        let mut field =
+            catalogue::field(row, action, name, ctx).unwrap_or_else(|| field_for(arg, ctx));
         field.optional = !required;
         // A starting value the row chose (the folder downloads go to), not the pane's folder.
         if let Some(text) = row["defaults"][name].as_str() {
@@ -284,6 +280,20 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
     form
 }
 
+/// The standard choice flow can fill parameters only when the row leaves them up to us.
+pub(super) fn default_flow(row: &Value) -> bool {
+    row["form"].is_null()
+        && row["preset"]
+            .as_object()
+            .is_none_or(serde_json::Map::is_empty)
+        && row["fields"].as_array().is_none_or(Vec::is_empty)
+        && row["require"].as_array().is_none_or(Vec::is_empty)
+}
+
+fn theme_file_flow(row: &Value) -> bool {
+    row["key"] == "theme.import#Import Terminal Theme File…" && default_flow(row)
+}
+
 pub(super) mod catalogue {
     //! Human controls for shipped action parameters that need more than their wire schema.
 
@@ -291,7 +301,7 @@ pub(super) mod catalogue {
 
     use super::{Choice, Context, Control, Field};
 
-    pub(in crate::app) fn theme_file(mut params: Value, themes: &Value) -> Result<Value, String> {
+    pub(in crate::app) fn theme_file(mut params: Value) -> Result<Value, String> {
         use std::io::Read;
         let path = params["text"].as_str().ok_or("Choose a theme file.")?;
         let path = std::path::Path::new(path);
@@ -321,23 +331,6 @@ pub(super) mod catalogue {
         {
             return Err("Give the theme file a name before importing it.".into());
         }
-        let saved = themes["saved"]
-            .as_array()
-            .ok_or("Couldn’t check saved themes. Try again.")?;
-        let builtin = themes["builtin"]
-            .as_array()
-            .ok_or("Couldn’t check built-in themes. Try again.")?;
-        if saved
-            .iter()
-            .chain(builtin)
-            .filter_map(Value::as_str)
-            .chain(["graphite", "porcelain", "app", "shell", "terminal_config"])
-            .any(|existing| existing.eq_ignore_ascii_case(name))
-        {
-            return Err(format!(
-                "“{name}” is already a theme. Choose a different name."
-            ));
-        }
         let name = name.to_owned();
         let mut open = std::fs::OpenOptions::new();
         open.read(true);
@@ -362,27 +355,18 @@ pub(super) mod catalogue {
         }
         params["name"] = json!(name);
         params["text"] = json!(text);
-        params["save"] = json!(true);
+        if params["save"].is_null() {
+            params["save"] = json!(true);
+        }
+        if params["save"] == true {
+            params["create_if_absent"] = json!(true);
+        }
         Ok(params)
     }
 
-    /// Focused references that are sources, even where the action asks for its destination.
-    pub(super) fn focused_reference<'a>(
-        action: &str,
-        name: &str,
-        ctx: &'a Context,
-    ) -> Option<&'a String> {
-        match (action, name) {
-            ("agent.snooze", "agent") => ctx.agent.as_ref(),
-            ("checkpoint.restore", "path") if ctx.checkpoints.is_some() => ctx.cwd.as_ref(),
-            ("diff.view", "path") if ctx.diff_files.is_some() => ctx.cwd.as_ref(),
-            _ => None,
-        }
-    }
-
-    pub(super) fn field(action: &str, name: &str, ctx: &Context) -> Option<Field> {
+    pub(super) fn field(row: &Value, action: &str, name: &str, ctx: &Context) -> Option<Field> {
         Some(match (action, name) {
-            ("agent.snooze", "for_ms") => {
+            ("agent.snooze", "for_ms") if super::default_flow(row) => {
                 let mut durations = [
                     ("quarter-hour", "15 minutes", 900_000),
                     ("hour", "1 hour", 3_600_000),
@@ -399,7 +383,11 @@ pub(super) mod catalogue {
                     tomorrow.until = Some(until);
                     durations.push(tomorrow);
                 }
-                Field::new(name, "Duration", Control::Choice(durations))
+                durations.push(Choice::new("custom", "Custom duration…"));
+                let mut resume = Choice::new("resume", "Resume alerts now");
+                resume.parameter = Some(json!(0));
+                durations.push(resume);
+                Field::new(name, "Duration", Control::Pick(durations))
             }
             ("pane.objective.set", "objective") => {
                 let mut field = Field::new(name, "Objective", Control::Text);
@@ -422,7 +410,7 @@ pub(super) mod catalogue {
                     Choice::new("auto", "Start tasks automatically"),
                 ]),
             ),
-            ("workspace.defaults", "color") => {
+            ("workspace.defaults", "color") if !ctx.colours.is_empty() => {
                 let mut field = Field::new(name, "Colour", Control::Pick(ctx.colours.clone()));
                 field.unset = true;
                 field
@@ -433,17 +421,15 @@ pub(super) mod catalogue {
                 } else {
                     ("Saved text", &ctx.buffers)
                 };
+                if !super::default_flow(row) || choices.is_empty() {
+                    return None;
+                }
                 let mut field = Field::new(name, label, Control::Pick(choices.clone()));
                 field.unset = true;
                 field
             }
-            ("session.insert_path" | "session.paste_image", "path") | ("theme.import", "text") => {
-                let mut field = Field::new(name, "File", Control::Folder);
-                field.kind = Some("file".into());
-                field.hint = Some("string".into());
-                field.placeholder = Some("Choose a file or enter its path".into());
-                field
-            }
+            ("theme.import", "text") if super::theme_file_flow(row) => file_path_field(name),
+            ("session.insert_path" | "session.paste_image", "path") => file_path_field(name),
             ("theme.import", "name") => {
                 let mut field = Field::new(name, "Theme name", Control::Text);
                 field.hint = Some("string".into());
@@ -457,26 +443,23 @@ pub(super) mod catalogue {
                 field.placeholder = Some("Full path to a new file".into());
                 field
             }
-            ("checkpoint.restore", "id") => {
-                let mut field = Field::new(
-                    name,
-                    "Restore point",
-                    Control::Pick(ctx.checkpoints.clone().unwrap_or_default()),
-                );
-                field.unset = true;
-                field
-            }
-            ("diff.view", "file") => {
-                let mut field = Field::new(
-                    name,
-                    "Changed file",
-                    Control::Pick(ctx.diff_files.clone().unwrap_or_default()),
-                );
-                field.unset = true;
+            ("checkpoint.restore" | "diff.view", "path") => {
+                let mut field = Field::new(name, "Folder", Control::Folder);
+                field.kind = Some("folder".into());
+                field.hint = Some("string".into());
+                field.text = ctx.cwd.clone().unwrap_or_default();
                 field
             }
             _ => return None,
         })
+    }
+
+    fn file_path_field(name: &str) -> Field {
+        let mut field = Field::new(name, "File", Control::Folder);
+        field.kind = Some("file".into());
+        field.hint = Some("string".into());
+        field.placeholder = Some("Choose a file or enter its path".into());
+        field
     }
 
     /// Duration to tomorrow's local 09:00, using the platform timezone and the target day's DST.
@@ -520,7 +503,7 @@ pub(super) mod catalogue {
         ctx: &mut Context,
     ) {
         use crate::app::panels;
-        if row["key"] == "workspace.defaults#Workspace Colour…" {
+        if row["key"] == "workspace.defaults#Workspace Colour…" && super::default_flow(row) {
             for index in 0..panels::SWATCHES {
                 let color = panels::swatch_color(index, colors);
                 let label = panels::SidebarMenuAction::Color(index).label();
@@ -568,7 +551,6 @@ pub(super) mod catalogue {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|buffer| buffer["named"] == true)
             .filter_map(|buffer| {
                 let name = buffer["name"].as_str()?;
                 let mut choice = Choice::new(name, name);
@@ -576,62 +558,6 @@ pub(super) mod catalogue {
                 Some(choice)
             })
             .collect();
-
-        if let Some(path) = fetched["changes_folder"].as_str() {
-            let changes = panels::parse_changes(path, &fetched["changes"]);
-            ctx.cwd = Some(path.to_owned());
-            ctx.diff_files = Some(
-                changes
-                    .files
-                    .iter()
-                    .map(|file| {
-                        let mut choice = Choice::new(&file.path, &file.path);
-                        choice.disabled = !changes.usable(&file.path);
-                        if choice.disabled {
-                            choice.detail = Some(panels::READ_ONLY.into());
-                        }
-                        choice
-                    })
-                    .collect(),
-            );
-        }
-
-        if let Some(path) = fetched["checkpoint_folder"].as_str()
-            && let Some(rows) = fetched["checkpoints"].as_array()
-        {
-            ctx.cwd = Some(path.to_owned());
-            let current = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            let mut checkpoints: Vec<_> = rows
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(|id| {
-                    let parsed = id.rsplit_once('-').and_then(|(label, timestamp)| {
-                        Some((label, timestamp.parse::<u64>().ok()? / 1000))
-                    });
-                    let (label, stamp) = parsed.unwrap_or((id, 0));
-                    let mut choice =
-                        Choice::new(id, panels::plain(&label.replace(['-', '_'], " "), 80));
-                    if stamp != 0 {
-                        let age = current.saturating_sub(stamp);
-                        let detail = if age < 60 {
-                            "Just now".to_owned()
-                        } else if age < 3600 {
-                            format!("{} min ago", age / 60)
-                        } else if age < 86_400 {
-                            format!("{} h ago", age / 3600)
-                        } else {
-                            format!("{} days ago", age / 86_400)
-                        };
-                        choice.detail = Some(detail);
-                    }
-                    (stamp, choice)
-                })
-                .collect();
-            checkpoints.sort_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
-            ctx.checkpoints = Some(checkpoints.into_iter().map(|(_, choice)| choice).collect());
-        }
     }
 }
 
@@ -652,18 +578,43 @@ mod tests {
             }),
             &Context {
                 agent: Some("agent-1".into()),
+                agents: vec![
+                    Choice::new("agent-2", "Second"),
+                    Choice::new("agent-1", "First"),
+                ],
                 ..Context::default()
             },
         );
-        assert_eq!(form.fields.len(), 1);
-        let duration = &mut form.fields[0];
+        assert_eq!(form.fields.len(), 2);
+        assert_eq!(form.fields[0].picked().unwrap().value, "agent-1");
+        form.fields[0].index = 0;
+        let duration = &mut form.fields[1];
         assert_eq!(duration.label, "Duration");
         assert_eq!(duration.options()[0].label, "15 minutes");
         assert_eq!(duration.options()[1].label, "1 hour");
         duration.index = 1;
         assert!(form.validate());
-        assert_eq!(form.values()["agent"], "agent-1");
+        assert_eq!(form.values()["agent"], "agent-2");
         assert_eq!(form.values()["for_ms"], 3_600_000);
+        #[cfg(unix)]
+        {
+            let (index, until) = form.fields[1]
+                .options()
+                .iter()
+                .enumerate()
+                .find_map(|(index, choice)| choice.until.map(|until| (index, until)))
+                .unwrap();
+            form.fields[1].index = index;
+            let values = form.values();
+            assert_eq!(values["for_ms"], 0);
+            assert_eq!(
+                values["until_ms"],
+                until
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as u64
+            );
+        }
     }
 
     #[test]

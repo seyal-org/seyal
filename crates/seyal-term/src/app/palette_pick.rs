@@ -23,7 +23,7 @@ fn can_probe(row: &Value) -> bool {
     let name = row["name"].as_str().unwrap_or("");
     row["available"] != false
         && row["palette_destination"].is_null()
-        && row["recording_session"].is_null()
+        && name != palette_rows::RECORDING_TOGGLE
         && row["more"] != true
         && !row["tab"].is_object()
         && !row["run"].is_object()
@@ -36,7 +36,6 @@ fn can_probe(row: &Value) -> bool {
 pub(super) fn fetch_choices(
     worker: &mut super::dispatch::ServiceWorker,
     ask: &str,
-    source_folder: Option<&str>,
     known_layout: bool,
     out: &mut Value,
 ) {
@@ -63,20 +62,6 @@ pub(super) fn fetch_choices(
             .call("settings.list", json!({"presentation":true, "limit":400}))
             .unwrap_or(Value::Null);
     }
-    if ask == "diff.view"
-        && let Some(path) = source_folder
-        && let Ok(changes) = worker.call("changes.get", json!({"path": path}))
-    {
-        out["changes"] = changes;
-        out["changes_folder"] = json!(path);
-    }
-    if ask == "checkpoint.restore"
-        && let Some(path) = source_folder
-        && let Ok(rows) = worker.call("checkpoint.list", json!({"path": path}))
-    {
-        out["checkpoint_folder"] = json!(path);
-        out["checkpoints"] = rows;
-    }
 }
 
 impl App {
@@ -87,8 +72,7 @@ impl App {
         self.set_overlay(Overlay::None);
         let Some(proxy) = self.proxy.clone() else {
             // Scripted captures and tests have no window event loop to post a reply to.
-            let themes = self.rt.call("theme.list", json!({})).unwrap_or(Value::Null);
-            match super::form_build::catalogue::theme_file(params, &themes) {
+            match super::form_build::catalogue::theme_file(params) {
                 Ok(params) => self.action(name, params),
                 Err(message) => self.failed("Couldn’t import theme", message),
             }
@@ -96,8 +80,7 @@ impl App {
         };
         if !self.action_queue(name, &params).is_some_and(|queue| {
             queue.submit(move |worker| {
-                let themes = worker.call("theme.list", json!({})).unwrap_or(Value::Null);
-                let reply = match super::form_build::catalogue::theme_file(params, &themes) {
+                let reply = match super::form_build::catalogue::theme_file(params) {
                     Ok(params) => worker.call(name, params).unwrap_or_else(
                         |err| json!({"error":{"code":err.code,"message":err.message}}),
                     ),
@@ -166,6 +149,18 @@ impl App {
         if self
             .filtered
             .get(index)
+            .is_some_and(|row| row["setting_form"] == true)
+        {
+            self.form = self
+                .pick
+                .as_ref()
+                .and_then(|pick| pick.setting_form(&self.query));
+            self.force_dirty = true;
+            return;
+        }
+        if self
+            .filtered
+            .get(index)
             .is_some_and(|row| row["settings_window"] == true)
         {
             let query = self.query.clone();
@@ -198,6 +193,15 @@ impl App {
         };
         if let Some(menu) = self.pick.as_ref().and_then(|p| p.menu.clone()) {
             return self.run_row_item(&menu, option as usize);
+        }
+        if let Some(form) = self
+            .pick
+            .as_ref()
+            .and_then(|pick| pick.custom_quiet_duration(option as usize))
+        {
+            self.form = Some(form);
+            self.force_dirty = true;
+            return;
         }
         let Some(form) = self.pick.as_ref().and_then(|p| p.choose(option as usize)) else {
             return;

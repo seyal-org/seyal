@@ -521,8 +521,15 @@ pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Pre
         hints: base.and_then(|f| f.hints.clone()),
         rows: base.map(|f| f.rows.clone()).unwrap_or_default(),
         settings_home: base.and_then(|f| f.settings_home.clone()),
-        // An explicit visibility setting continues to offer the person's own command.
-        palette_destination: if u.is_some_and(|f| f.visibility.is_some()) {
+        // Keep the runnable command when its window controls were explicitly configured.
+        palette_destination: if u.is_some_and(|f| {
+            f.visibility.is_some()
+                || f.form.is_some()
+                || f.preset.is_some()
+                || !f.fields.is_empty()
+                || !f.require.is_empty()
+                || !f.variants.is_empty()
+        }) {
             None
         } else {
             base.and_then(|f| f.palette_destination.clone())
