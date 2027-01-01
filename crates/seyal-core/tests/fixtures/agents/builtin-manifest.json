@@ -1111,6 +1111,18 @@
      "submit_event": "UserPromptSubmit",
      "submit_key_field": "prompt_id"
     },
+    "edit": {
+     "event": "PostToolUse",
+     "path_field": "tool_input.file_path",
+     "when": {
+      "field": "tool_name",
+      "values": [
+       "Edit",
+       "MultiEdit",
+       "Write"
+      ]
+     }
+    },
     "events": [
      {
       "event": "UserPromptSubmit",

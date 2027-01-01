@@ -392,29 +392,11 @@ impl Runtime {
             }
             Event::Update {
                 binding: got,
-                update,
+                mut update,
             } => {
                 if got != *binding {
                     return Err(PermissionError::RunEnded);
                 }
-                let kind = update["sessionUpdate"].as_str().unwrap_or("unknown");
-                let safe = if kind == "agent_message_chunk" {
-                    let chunk = update["content"]["text"].as_str().unwrap_or("");
-                    Some(managed_reply::safe_chunk(chunk))
-                } else {
-                    None
-                };
-                let mut safe_update = safe_value(&update, 0);
-                if kind == "agent_message_chunk" {
-                    let content = safe_update["content"].as_object_mut();
-                    if let Some(content) = content {
-                        // Chunks can split a secret across event boundaries. Keep the event
-                        // shape but expose text only through the assembled, scrubbed reply.
-                        content.insert("text".into(), json!(""));
-                    }
-                }
-                let label =
-                    bounded_event(json!({"type":kind,"payload":safe_update,"source":"acp"}));
                 let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
                 let m = registry
                     .by_run
@@ -423,8 +405,28 @@ impl Runtime {
                         m.connection_id == binding.connection_id
                             && m.generation == binding.generation
                             && m.session == binding.session
+                            && m.provider_session == binding.provider_session
                     })
                     .ok_or(PermissionError::RunEnded)?;
+                let edits = m.driver.take_edit_paths(binding.generation, &mut update);
+                let working = matches!(m.status, Status::Working | Status::Blocked);
+                let kind = update["sessionUpdate"].as_str().unwrap_or("unknown");
+                let safe = if kind == "agent_message_chunk" {
+                    let chunk = update["content"]["text"].as_str().unwrap_or("");
+                    Some(managed_reply::safe_chunk(chunk))
+                } else {
+                    None
+                };
+                let mut safe_update = safe_value(&update, 0);
+                if kind == "agent_message_chunk"
+                    && let Some(content) = safe_update["content"].as_object_mut()
+                {
+                    // Chunks can split a secret across event boundaries. Keep the event
+                    // shape but expose text only through the assembled, scrubbed reply.
+                    content.insert("text".into(), json!(""));
+                }
+                let label =
+                    bounded_event(json!({"type":kind,"payload":safe_update,"source":"acp"}));
                 if let Some((text, overflow)) = safe {
                     if append_reply_chunk(
                         &mut m.reply,
@@ -450,6 +452,23 @@ impl Runtime {
                 m.events.push_back(label.clone());
                 m.updated_ms = crate::agents::now_ms();
                 drop(registry);
+                if working {
+                    if edits.incomplete {
+                        self.note_acp_edit_limit(
+                            &binding.run_id,
+                            &binding.session,
+                            binding.generation,
+                        );
+                    }
+                    for path in edits.paths {
+                        self.record_run_file_edit(
+                            &binding.run_id,
+                            &binding.session,
+                            binding.generation,
+                            &path,
+                        );
+                    }
+                }
                 let recorded = if kind == "plan_update" {
                     json!({"type":"plan","payload":label["payload"]})
                 } else {

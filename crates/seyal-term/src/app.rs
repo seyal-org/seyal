@@ -171,6 +171,14 @@ mod mouse;
 #[cfg(test)]
 #[path = "app/mouse_tests.rs"]
 mod mouse_tests;
+#[path = "app/move_drop.rs"]
+mod move_drop;
+#[path = "app/move_flow.rs"]
+mod move_flow;
+#[path = "move_pick.rs"]
+mod move_pick;
+#[path = "move_pick_draw.rs"]
+mod move_pick_draw;
 #[cfg(test)]
 #[path = "app/notice_flow_tests.rs"]
 mod notice_flow_tests;
@@ -222,6 +230,8 @@ mod paste_card;
 mod pick;
 #[path = "place.rs"]
 mod place;
+#[path = "place_menu.rs"]
+mod place_menu;
 #[path = "popover.rs"]
 mod popover;
 #[path = "process_glyph.rs"]
@@ -327,6 +337,7 @@ use self::commands::{FindState, HoverLink, TabDrag};
 use self::dispatch::{DeferredInput, Dispatch, FocusTarget, InputTransition};
 use self::keyboard::*;
 pub(crate) use self::launch::run;
+#[cfg(test)]
 use self::mouse::*;
 use self::overlays::*;
 use self::palette::{action_matches, rank_actions};

@@ -157,17 +157,14 @@ impl Target {
                 std::slice::from_ref(session),
             )?;
             if let Some(environment) = rt.session_protection(session) {
-                let target = rt
-                    .st
-                    .meta
-                    .locked()
-                    .get(session)
-                    .and_then(|m| {
-                        m.pane_origin
-                            .as_ref()
-                            .map(|origin| origin.label.clone())
-                            .or_else(|| m.host.clone())
-                    })
+                // The lock is given back before the next lookup, which takes it again.
+                let labelled = rt.st.meta.locked().get(session).and_then(|m| {
+                    m.pane_origin
+                        .as_ref()
+                        .map(|origin| origin.label.clone())
+                        .or_else(|| m.host.clone())
+                });
+                let target = labelled
                     .or_else(|| rt.workflow_ssh_destination(session))
                     .unwrap_or_else(|| session.clone());
                 protected.push(Protected {

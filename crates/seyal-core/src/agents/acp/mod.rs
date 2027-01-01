@@ -4,7 +4,9 @@
 //! Wire contract: official ACP schema v1.39.1, pinned at
 //! `agentclientprotocol/agent-client-protocol@ab8f3f9691c6f31a79acd98ac5163244b5553f7b`.
 
+mod edit_reports;
 pub(crate) mod managed;
+pub use edit_reports::EditReport;
 mod permissions;
 mod takeover_support;
 
@@ -46,6 +48,8 @@ pub struct Profile {
     pub meta: HashMap<String, Value>,
     #[serde(default)]
     pub permissions: Vec<super::manifest::Perm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<EditReport>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +58,7 @@ pub(crate) enum ProfileValidationError {
     Takeover,
     Permissions,
     Meta,
+    Edit,
 }
 impl std::fmt::Display for ProfileValidationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -64,6 +69,9 @@ impl std::fmt::Display for ProfileValidationError {
             }
             Self::Permissions => "permissions exceed 64 entries",
             Self::Meta => "meta exceeds 64 entries or 16 KiB",
+            Self::Edit => {
+                "edit requires a tool_call or tool_call_update event with a bounded path selector"
+            }
         })
     }
 }
@@ -86,6 +94,9 @@ impl Profile {
         }
         if self.permissions.len() > 64 {
             return Err(ProfileValidationError::Permissions);
+        }
+        if self.edit.as_ref().is_some_and(|edit| !edit.valid()) {
+            return Err(ProfileValidationError::Edit);
         }
         if self.meta.len() > 64
             || serde_json::to_vec(&self.meta).map_or(true, |v| v.len() > 16 * 1024)
@@ -301,6 +312,8 @@ pub(crate) struct Driver {
     transport: Arc<Transport>,
     capabilities: Mutex<Option<Capabilities>>,
     meta: HashMap<String, Value>,
+    edit: Option<EditReport>,
+    pending_edits: Mutex<edit_reports::PendingEdits>,
 }
 
 impl Driver {
@@ -385,6 +398,8 @@ impl Driver {
             }),
             capabilities: Mutex::new(None),
             meta: profile.meta.clone(),
+            edit: profile.edit.clone(),
+            pending_edits: Mutex::default(),
         })
     }
 
@@ -495,7 +510,7 @@ impl Driver {
             binding,
             text,
             on_admitted,
-            |send| send(),
+            |enqueue| enqueue().and_then(PromptWrite::finish),
             |_, selected, write| write(selected),
             on_event,
         )
@@ -513,7 +528,7 @@ impl Driver {
     where
         F: FnMut(Event) -> Result<Option<PermissionDecision>, PermissionError>,
         A: FnOnce(),
-        G: FnOnce(&mut dyn FnMut() -> Result<u64, Error>) -> Result<u64, Error>,
+        G: FnOnce(&mut dyn FnMut() -> Result<PromptWrite, Error>) -> Result<u64, Error>,
         H: FnMut(
             &PermissionRequest,
             &mut Option<PermissionDecision>,
@@ -530,8 +545,20 @@ impl Driver {
             return Err(Error::Protocol("invalid session or prompt size".into()));
         }
         let request_params = json!({"sessionId":session,"prompt":[{"type":"text","text":text}]});
-        let mut send = || self.request("session/prompt", request_params.clone());
-        let id = with_send_authority(&mut send)?;
+        let mut enqueue = || {
+            let id = self.request_id()?;
+            let pending = enqueue_message(
+                &self.transport.writer,
+                &self.transport.writer_busy,
+                &json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":request_params}),
+            );
+            Ok(PromptWrite {
+                id,
+                pending,
+                child: self.transport.child.clone(),
+            })
+        };
+        let id = with_send_authority(&mut enqueue)?;
         on_admitted();
         let mut turn_messages = 0usize;
         let mut turn_bytes = 0usize;
@@ -760,7 +787,7 @@ impl Driver {
             .map(|_| ())
     }
 
-    fn request(&self, method: &str, params: Value) -> Result<u64, Error> {
+    fn request_id(&self) -> Result<u64, Error> {
         let mut n = self
             .transport
             .next_id
@@ -770,9 +797,14 @@ impl Driver {
         *n = n
             .checked_add(1)
             .ok_or_else(|| Error::Protocol("request id exhausted".into()))?;
+        Ok(id)
+    }
+    fn request(&self, method: &str, params: Value) -> Result<u64, Error> {
+        let id = self.request_id()?;
         self.write(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))?;
         Ok(id)
     }
+
     fn call(&self, method: &str, params: Value) -> Result<Value, Error> {
         let _operation = self
             .transport
@@ -876,12 +908,36 @@ impl CancelHandle {
     }
 }
 
+type WriteResult = mpsc::Receiver<Result<(), String>>;
+
+/// Scheduling is the prompt's enqueue point. Wait for pipe I/O after releasing caller locks.
+pub(crate) struct PromptWrite {
+    id: u64,
+    pending: Result<WriteResult, Error>,
+    child: Arc<Mutex<Child>>,
+}
+
+impl PromptWrite {
+    fn finish(self) -> Result<u64, Error> {
+        finish_write(self.pending, &self.child)?;
+        Ok(self.id)
+    }
+}
+
 fn write_message(
     writer: &Arc<Mutex<ChildStdin>>,
     busy: &Arc<AtomicBool>,
     child: &Arc<Mutex<Child>>,
     v: &Value,
 ) -> Result<(), Error> {
+    finish_write(enqueue_message(writer, busy, v), child)
+}
+
+fn enqueue_message(
+    writer: &Arc<Mutex<ChildStdin>>,
+    busy: &Arc<AtomicBool>,
+    v: &Value,
+) -> Result<WriteResult, Error> {
     let mut bytes = serde_json::to_vec(v).map_err(|e| Error::Protocol(e.to_string()))?;
     if bytes.len() > MAX_MESSAGE {
         return Err(Error::Protocol("outgoing ACP message exceeds 8 MiB".into()));
@@ -891,7 +947,6 @@ fn write_message(
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
-        let _ = terminate_child(child);
         return Err(Error::TimedOut);
     }
     let busy_worker = busy.clone();
@@ -920,6 +975,20 @@ fn write_message(
         busy.store(false, Ordering::Release);
         return Err(Error::Io(error.to_string()));
     }
+    Ok(rx)
+}
+
+fn finish_write(
+    pending: Result<WriteResult, Error>,
+    child: &Arc<Mutex<Child>>,
+) -> Result<(), Error> {
+    let rx = match pending {
+        Err(Error::TimedOut) => {
+            let _ = terminate_child(child);
+            return Err(Error::TimedOut);
+        }
+        result => result?,
+    };
     match rx.recv_timeout(WRITE_TIMEOUT) {
         Ok(Ok(())) => Ok(()),
         Ok(Err(error)) => Err(Error::Io(error)),

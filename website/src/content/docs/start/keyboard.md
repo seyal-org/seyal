@@ -22,7 +22,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Focus the pane above / below (**Not in release 1.0.0**) | Cmd+Option+Up / Cmd+Option+Down |
 | Zoom the pane, or restore the split | Cmd+Z in 1.0.0. Cmd+Shift+Return (**Not in release 1.0.0**) |
 | Undo / redo a Seyal edit (**Not in release 1.0.0**) | Cmd+Z / Cmd+Shift+Z |
-| Move the pane to another tab | Cmd+I |
+| Move the pane: new tab, beside a pane, another tab or a new workspace (**Not in release 1.0.0**) | Cmd+I |
 | [Choose Layout…](/terminal/layout/#choose-a-layout-scheme) (**Not in release 1.0.0**) | Cmd+Shift+L |
 | [Run a workflow](/terminal/workflows/#find-and-run-a-workflow) (**Not in release 1.0.0**) | Cmd+Shift+R |
 | Close the pane | Cmd+W |
@@ -36,6 +36,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Open or close [Quick Connect](/terminal/connecting-machines/#see-your-connections) | Cmd+Shift+K |
 | Open or close the [Connections view](/terminal/connecting-machines/#the-connections-view) | Cmd+Option+Shift+K |
 | Open or close the right panel’s Activity view | Cmd+Option+0 |
+| **Not in release 1.0.0.** Step between the views of a run in Activity (Summary, Timeline, Changes, Reply, Tasks) | Left and Right. In Reply and Changes, which use those keys themselves, Option+Left and Option+Right (Alt on Linux). |
 | [Reopen the last closed pane or tab](/terminal/session-state/) | Cmd+Shift+T. Cmd+P is also available in 1.0.0. |
 | [Quit Seyal](/terminal/session-state/). With the default `quit.behavior = "ask"`, idle shells keep running and Seyal asks what to do when work is active. | Cmd+Q |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
@@ -46,7 +47,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 
 **Not in release 1.0.0**. A shortcut you set stays bound to your chosen action when a default changes. Outside a text field, **Cmd+Z** undoes the latest Seyal edit, which can include closing a pane or tab. Use **Cmd+Shift+T** to go straight to the most recently closed item.
 
-On Linux, undo and redo use **Ctrl+Shift+Z** and **Ctrl+Alt+Shift+Z**. **Ctrl+Shift+Enter** goes to the terminal program. Choose **Zoom Pane** from the palette or assign it a shortcut. Reopen with **Ctrl+Alt+Shift+T** and toggle **Type in All Panes** with **Ctrl+Alt+Shift+I**. Focus the pane above or below with **Ctrl+Alt+Shift+Up/Down** and jump between prompts with **Ctrl+Alt+Shift+Page Up/Page Down**. **Ctrl+Shift+T** opens a tab, **Ctrl+Shift+I** opens the move form and **Ctrl+Shift+Up/Down** scroll a line.
+On Linux, undo and redo use **Ctrl+Shift+Z** and **Ctrl+Alt+Shift+Z**. **Ctrl+Shift+Enter** goes to the terminal program. Choose **Zoom Pane** from the palette or assign it a shortcut. Reopen with **Ctrl+Alt+Shift+T** and toggle **Type in All Panes** with **Ctrl+Alt+Shift+I**. Focus the pane above or below with **Ctrl+Alt+Shift+Up/Down** and jump between prompts with **Ctrl+Alt+Shift+Page Up/Page Down**. **Ctrl+Shift+T** opens a tab, **Ctrl+Shift+I** opens the move list (**Not in release 1.0.0**) and **Ctrl+Shift+Up/Down** scroll a line.
 
 **Not in release 1.0.0.** On Linux, **Ctrl+Alt+Shift+L** opens the layout chooser. Use the arrow keys to preview, **Enter** to keep, **Option+Enter** or **Alt+Enter** to open in a new tab, and **Esc** to cancel.
 
@@ -128,7 +129,7 @@ Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar.
 - **Not in release 1.0.0**. Search for “recover” to open **Recently Closed**, or “undo close” to run **Reopen Last Closed**.
 - Press **Cmd+K** (**Ctrl+K** on Linux) on a highlighted row to list everything that row can do, in the same list: for a saved layout **Replace This Tab** and **Delete Layout**, for an agent **Go to Agent**, **Show Changes** and **Stop Agent**, for a tab **Rename Tab** and **Close Tab**. The search box shows whose actions these are, **Up** and **Down** move, **Enter** runs the highlighted one on that row (no name to type) and **Esc** returns to the row. An action that removes something asks first. **Show Changes** opens the changed files of that agent's pane, not the focused one. The key only works while the palette or one of its lists has the keyboard; in a terminal pane **Cmd+K** and **Ctrl+K** go to the terminal as before. The palette's bottom line shows the key while the highlighted row has actions. Change it with `palette.actions_key`.
 - Press **Ctrl+D** on a command to add it to **Favorites**, which the palette lists first when nothing is typed, above **Recent**. Press **Ctrl+D** again to remove it. The palette's bottom line shows this key while a command is selected. Favorites are kept in `palette.favorites` and survive a restart; change the key with `palette.favorite_key`.
-- **New Agent Task…** appears in the main list. Search for **Hand Off Work…** to give a task to an existing agent. To review a handoff to a different folder, open the source agent’s [pane menu](/agents/coordination/#review-a-handoff-to-another-folder). Scripts can use `agent.start` and `agent.handover`.
+- **New Agent Task…** appears in the main list. Search for **Pass This Task to Another Agent…** (or “hand off”) to give a task to an existing agent. To review a handoff to a different folder, open the source agent’s [pane menu](/agents/coordination/#review-a-handoff-to-another-folder). Scripts can use `agent.start` and `agent.handover`.
 - **New Tab**, **Split Pane** and **Split Pane Down** run at once.
 - To close the focused pane, use **Cmd+W**, or choose **Close Pane** in the palette. See the [pane confirmation rules](/terminal/session-state/#confirm-a-pane-tab-or-workspace-close).
 - A command that needs exactly one choice of something Seyal knows (a saved layout, an agent, or one of a few options) shows the choices right in the palette instead of opening a form. The command's name stays at the start of the search box as a token, such as **Open Saved Layout ›**, and what you type filters the choices. **Up** and **Down** move, **Enter** chooses and runs, and **Tab** on a command that works this way opens its choices as **Enter** does. The choice that fits where you are, such as the agent in the focused pane, starts selected. A choice that cannot be used right now stays in the list, dimmed, with the reason under it, and does nothing. With nothing to choose, the list says so, for example "No saved layouts yet". **Esc**, or **Backspace** with nothing typed, goes back to the command list, and **Esc** there closes the palette. Screen readers announce the token, for example "Open Saved Layout, choosing a saved layout", and then each choice.

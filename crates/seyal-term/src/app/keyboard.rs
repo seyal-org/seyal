@@ -632,7 +632,9 @@ impl App {
             self.layout_picker_key(&key, input.text.as_deref());
             return self.sync();
         }
-        if keys::window::cancels(press_of(&key)) && self.review_drag_cancel() {
+        if keys::window::cancels(press_of(&key))
+            && (self.review_drag_cancel() || self.move_drag_cancel())
+        {
             return self.sync();
         }
         // A comment being written has its keys before any window or pane command.

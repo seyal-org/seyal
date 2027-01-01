@@ -136,11 +136,9 @@ impl Runtime {
             .collect();
     }
 
-    pub(crate) fn edit_toml(
-        &self,
-        section: &str,
-        updates: &[(&str, Option<toml_edit::Item>)],
-    ) -> Result<(), ErrorBody> {
+    /// The config file a preference edit writes: the user's TOML, and only for a holder of
+    /// `approve`.
+    fn edit_target(&self) -> Result<std::path::PathBuf, ErrorBody> {
         if !crate::access::current().has("approve") {
             return Err(err(
                 "denied",
@@ -154,18 +152,46 @@ impl Runtime {
                 "the active config.conf is legacy; migrate it to config.toml before saving appearance preferences",
             ));
         }
-        let edit = crate::userconfig_edit::write(&path, section, updates)?;
-        {
-            let mut loaded = self.sx.config_stamp.locked();
-            if *loaded == edit.before {
-                // Record edits to the loaded file and creation of a previously missing file.
-                // The watcher must see a later delete without replaying this edit.
-                *loaded = edit.after;
-            }
+        Ok(path)
+    }
+
+    /// Records an edit to the loaded file (and creation of a previously missing one) so the
+    /// watcher does not replay it, but still sees a later delete.
+    fn note_edit(&self, edit: &crate::userconfig_edit::Edit) {
+        let mut loaded = self.sx.config_stamp.locked();
+        if *loaded == edit.before {
+            *loaded = edit.after.clone();
         }
+    }
+
+    /// One edit of the `[environments]` tables of the config file as it is on disk now
+    /// (`userconfig_edit::write_doc`), applied to the labels in force once written. The caller
+    /// holds `userconfig_edit::gate()`.
+    pub(crate) fn edit_environments(
+        &self,
+        adds: bool,
+        edit: impl FnOnce(&mut toml_edit::DocumentMut, &config::Parsed) -> Result<(), ErrorBody>,
+    ) -> Result<bool, ErrorBody> {
+        let path = self.edit_target()?;
+        let done = crate::userconfig_edit::write_doc(&path, adds, edit)?;
+        self.note_edit(&done);
+        self.apply_environments(done.parsed.environments);
+        Ok(done.changed)
+    }
+
+    pub(crate) fn edit_toml(
+        &self,
+        section: &str,
+        updates: &[(&str, Option<toml_edit::Item>)],
+    ) -> Result<(), ErrorBody> {
+        let path = self.edit_target()?;
+        let edit = crate::userconfig_edit::write(&path, section, updates)?;
+        self.note_edit(&edit);
         let parsed = edit.parsed;
         if section == crate::userconfig_edit::WORKSPACE_COLORS {
             self.apply_workspace_colors(parsed.workspace_colors);
+        } else if section.starts_with(crate::userconfig::ENVIRONMENTS) {
+            self.apply_environments(parsed.environments);
         } else {
             let mut keys = self.sx.config_keys.locked();
             for (key, _) in updates {

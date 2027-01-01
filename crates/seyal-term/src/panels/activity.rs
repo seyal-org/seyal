@@ -1,5 +1,5 @@
 //! What `activity.state` parses to: agents with their lineage, and jobs and processes.
-use super::{Dot, StateMark, Wait, opt, plain};
+use super::{Dot, StateMark, Wait, opt, path, plain};
 use serde_json::Value;
 use std::cmp::Reverse;
 
@@ -42,6 +42,14 @@ pub(in crate::app) struct AgentNode {
     pub projection: Option<StateMark>,
     pub parent: Option<String>,
     pub place: Option<Place>,
+    /// Core's scoped, fixed start folder (not the pane's current folder).
+    pub home: Option<String>,
+    pub home_repo: Option<String>,
+    pub home_branch: Option<String>,
+    /// Core's verified process directory, absent after exit or outside an authorized checkout.
+    pub current_dir: Option<String>,
+    pub repos: Vec<String>,
+    pub exited: bool,
     pub subagents: Vec<String>,
     /// Finished and not looked at yet.
     pub unseen: bool,
@@ -147,10 +155,22 @@ pub(in crate::app) fn disposition_label(disposition: &str, state: RunState) -> S
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) struct RunItem {
     pub run_id: String,
     pub started_ms: u64,
+    /// When the run ended, as Core recorded it; absent while it lives or for older service data.
+    pub ended_ms: Option<u64>,
+    /// What kind of agent it is, as Core names it; empty when not reported.
+    pub kind: String,
+    /// How many files the run's Git evidence says it changed; absent when Core did not say.
+    pub files: Option<u64>,
+    /// The title of the task the run was given, when Core kept it.
+    pub title: Option<String>,
+    /// Whether a task receipt names this run as the one a task was given to.
+    pub task_given: bool,
+    /// Whether a task given to this run is recorded as failed.
+    pub task_failed: bool,
     pub agent: String,
     pub state: RunState,
     pub disposition: String,
@@ -173,6 +193,12 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
             Some(RunItem {
                 run_id: opt(&item["run_id"], 96)?,
                 started_ms: item["started_ms"].as_u64().unwrap_or(0),
+                ended_ms: item["ended_ms"].as_u64(),
+                kind: opt(&item["kind"], 24).unwrap_or_default(),
+                files: item["files_touched"].as_u64(),
+                title: opt(&item["title"], 48),
+                task_given: item["task_given"] == true,
+                task_failed: item["task_failed"] == true,
                 agent: opt(&item["agent"], 48).unwrap_or_else(|| "Run".into()),
                 state: RunState::parse(opt(&item["state"], 32).as_deref().unwrap_or("")),
                 disposition: opt(&item["disposition"], 24).unwrap_or_else(|| "live".into()),
@@ -374,6 +400,31 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),
+                home: x["home"]["path"]
+                    .as_str()
+                    .map(path)
+                    .filter(|s| !s.is_empty()),
+                // Core leaves the repository out when it is the home folder itself.
+                home_repo: x["home"]["repo"]
+                    .as_str()
+                    .or_else(|| x["home"]["path"].as_str())
+                    .map(path)
+                    .filter(|s| !s.is_empty()),
+                home_branch: opt(&x["home"]["worktree"]["branch"], 160)
+                    .or_else(|| opt(&x["home"]["branch"], 160)),
+                current_dir: x["current_dir"]
+                    .as_str()
+                    .map(path)
+                    .filter(|s| !s.is_empty()),
+                repos: x["repos"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(8)
+                    .chain(x.get("last_other_repo"))
+                    .filter_map(|r| r.as_str().map(path).filter(|s| !s.is_empty()))
+                    .collect(),
+                exited: x["exited"] == true,
                 subagents: x["subagents"]
                     .as_array()
                     .into_iter()

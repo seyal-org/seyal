@@ -27,7 +27,7 @@ fn require_dir(path: &Path, create: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn private_file(path: &Path, create: bool) -> io::Result<()> {
+pub(super) fn private_file(path: &Path, create: bool) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta)
             if meta.is_file()
@@ -62,12 +62,47 @@ pub(super) fn record_path(root: &Path, id: &str, create: bool) -> io::Result<Pat
 fn read(root: &Path, id: &str) -> io::Result<(Record, u64)> {
     let path = record_path(root, id, false)?;
     let bytes = private::read_bounded(&path, MAX_FILE_BYTES as u64)?;
-    let mut row: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let mut row: Record = match serde_json::from_slice(&bytes) {
+        Ok(row) => row,
+        Err(original) => {
+            // The pre-release format put its evidence inline. Discard only those fields
+            // and apply the normal strict schema to the rest of the run.
+            let mut old: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+            let fields = old
+                .as_object_mut()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+            let old_repos = fields.remove("verified_repos");
+            let old_edits = fields.remove("edits");
+            if old_repos.is_none() && old_edits.is_none() {
+                return Err(io::Error::other(original));
+            }
+            let mut row: Record = serde_json::from_value(old).map_err(io::Error::other)?;
+            row.dirty = true;
+            row
+        }
+    };
     if !row.validate(id) {
         return Err(io::ErrorKind::InvalidData.into());
     }
     row.persistent = true;
-    Ok((row, bytes.len() as u64))
+    if let Some(dir) = path.parent() {
+        super::title_store::read(dir, &mut row);
+    }
+    let evidence_bytes = path
+        .parent()
+        .and_then(|dir| super::edit_store::read(dir, &mut row));
+    if evidence_bytes.is_none()
+        && let Some(dir) = path.parent()
+    {
+        row.evidence.incomplete = super::edit_store::expected(dir, &row);
+    }
+    Ok((row, bytes.len() as u64 + evidence_bytes.unwrap_or_default()))
+}
+
+#[cfg(test)]
+pub(super) fn read_for_test(root: &Path, id: &str) -> io::Result<(Record, u64)> {
+    read(root, id)
 }
 
 pub(super) fn save(root: &Path, row: &Record) -> io::Result<()> {
@@ -76,7 +111,17 @@ pub(super) fn save(root: &Path, row: &Record) -> io::Result<()> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    private::write_durable(&path, &bytes)
+    // Save evidence first. If the files disagree after an interrupted write, the
+    // revision check drops the evidence and the history record remains usable.
+    if let Some(dir) = path.parent() {
+        let _ = super::edit_store::save(dir, row);
+    }
+    private::write_durable(&path, &bytes)?;
+    // A title that cannot be saved only loses the title, never the run.
+    if let Some(dir) = path.parent() {
+        let _ = super::title_store::save(dir, row);
+    }
+    Ok(())
 }
 
 impl Runtime {
@@ -119,7 +164,14 @@ impl Runtime {
                             total += bytes;
                             book.rows.insert(id, record);
                         }
-                        Err(_) => book.unreadable += 1,
+                        Err(error) => {
+                            // A title without its run.json is words of a run that is gone.
+                            if error.kind() == io::ErrorKind::NotFound {
+                                let _ = super::title_store::remove(&root.join(&id));
+                                let _ = super::edit_store::remove(&root.join(&id));
+                            }
+                            book.unreadable += 1;
+                        }
                     }
                 }
             } else {
@@ -193,6 +245,7 @@ impl Runtime {
                 return;
             };
             let result = save(&root, &record);
+
             let mut book = self.runs.locked();
             if let Some(row) = book.rows.get_mut(id) {
                 match result {

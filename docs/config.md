@@ -342,6 +342,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `notify.sound_done` | `"chime"` | app data | Sound name in Core’s completion, failure and finished-turn alerts. Term passes it to the system notifier when set. |
 | `notify.sound_request` | `"ping"` | app data | Sound name in Core’s blocked-agent or approval alerts. Term passes it to the system notifier when set. |
 | `notify.subagents` | `"suppress"` | app data | Whether Core creates separate alerts for sub-agents |
+| `notify.show_words` | `true` | app data | Whether system notifications carry the agent name and its question or error. Off: only "An agent needs you" and the workspace. |
 | `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. An agent that needs input and an approval card still appear. |
 | `ui.attention_snooze_minutes` | `60` | config file | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly, with no new pop-up, when the time is up, and at once if the pane shows a new outcome. |
 | `term.bell` | `"visual"` | config file | How a bell is announced (a program's BEL or its OSC 9 / OSC 777 notification); none suppresses session.bell events |

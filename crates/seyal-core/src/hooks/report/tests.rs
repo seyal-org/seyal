@@ -40,6 +40,7 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
             revision: None,
             digest: None,
             digest_envelope: None,
+            edit: None,
             submit_metadata: None,
             submit_match_digests: false,
             legacy_matched: Vec::new(),
@@ -56,7 +57,10 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
     // Small payloads receive the same projection and still retain a declared reply.
     let small = json!({"message": "hi", "last_assistant_message":"hello"});
     let report = hook_report("p1", CLAUDE, "Stop", &small, needed).unwrap();
-    assert_eq!(report["hook"]["fields"], json!({"last_assistant_message":"hello"}));
+    assert_eq!(
+        report["hook"]["fields"],
+        json!({"last_assistant_message":"hello"})
+    );
 
     // Nothing fits an event name that is itself over the frame.
     assert_eq!(
@@ -119,7 +123,10 @@ fn running_tasks_listed_after_many_finished_ones_still_count_as_background_work(
         1,
         "finished entries are left out before the cap"
     );
-    let report = hook_report("p1", CLAUDE, "Stop", &payload, || needs_of(&profile, "Stop")).unwrap();
+    let report = hook_report("p1", CLAUDE, "Stop", &payload, || {
+        needs_of(&profile, "Stop")
+    })
+    .unwrap();
     let sent = &report["hook"]["fields"];
     let w = map_event(&profile, "Stop", &daemon_view(&profile, "Stop", sent))
         .unwrap()
@@ -470,6 +477,7 @@ fn competing_profile() -> HookProfile {
         opt_in_events: None,
         shared_server: None,
         correlation: None,
+        edit: None,
         prompt_submit_events: Vec::new(),
         legacy_omit_field: None,
         settings: vec![".competing".into(), "hooks.json".into()],
@@ -661,6 +669,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         opt_in_events: None,
         shared_server: None,
         correlation: None,
+        edit: None,
         prompt_submit_events: Vec::new(),
         legacy_omit_field: None,
         settings: vec![".largest".into(), "hooks.json".into()],
@@ -728,6 +737,7 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
             revision: None,
             digest: None,
             digest_envelope: None,
+            edit: None,
             submit_metadata: None,
             submit_match_digests: false,
             legacy_matched: Vec::new(),
@@ -919,6 +929,76 @@ fn a_boolean_settlement_marker_and_an_error_reason_survive_the_wire() {
         assert!(observed["background"].is_null(), "{observed}");
     }
     assert!(map_event(&profile, "Stop", &json!({"fullyIdle":"false"})).is_none());
+}
+
+#[test]
+fn a_declared_edit_sends_the_exact_path_and_none_of_the_edit_payload() {
+    let profile = prof(CLAUDE).unwrap();
+    let event = "PostToolUse";
+    let path = "/repo/with spaces/file.txt";
+    let payload = json!({
+        "tool_name":"Edit","session_id":"session-1",
+        "tool_input":{"file_path":path,"new_string":"private edit"},
+        "tool_response":"private content", "prompt":"private prompt"
+    });
+    let mut sent = None;
+    send_hook_report(
+        "p1",
+        CLAUDE,
+        event,
+        &payload,
+        &mut |report| {
+            if report["hook"]["needs"] == true {
+                Ok(needs_answer(&profile, event))
+            } else {
+                sent = Some(report);
+                Ok(json!({}))
+            }
+        },
+        &|| true,
+    )
+    .unwrap();
+    let sent = sent.unwrap();
+    assert_eq!(sent["hook"]["edit_path"], path, "{sent}");
+    // Only what the event's allow-list permits goes with the path, never content or typed text.
+    assert_eq!(
+        sent["hook"]["fields"],
+        json!({"session_id":"session-1","tool_name":"Edit"}),
+        "{sent}"
+    );
+    assert!(!sent.to_string().contains("private"));
+}
+
+#[test]
+fn a_service_that_declares_no_edit_gets_no_edit_path() {
+    let profile = prof(CLAUDE).unwrap();
+    let event = "PostToolUse";
+    let payload = json!({
+        "tool_name":"Edit","tool_input":{"file_path":"/repo/a.txt","new_string":"private edit"},
+        "tool_response":"private content","prompt":"private prompt"
+    });
+    let mut answer = needs_answer(&profile, event);
+    answer.as_object_mut().unwrap().remove("edit");
+    let mut sent = None;
+    send_hook_report(
+        "p1",
+        CLAUDE,
+        event,
+        &payload,
+        &mut |report| {
+            if report["hook"]["needs"] == true {
+                Ok(answer.clone())
+            } else {
+                sent = Some(report);
+                Ok(json!({}))
+            }
+        },
+        &|| true,
+    )
+    .unwrap();
+    let sent = sent.unwrap();
+    assert!(sent["hook"].get("edit_path").is_none(), "{sent}");
+    assert!(!sent.to_string().contains("private"), "{sent}");
 }
 
 #[test]
@@ -1119,24 +1199,42 @@ fn p04b_old_helper_submit_is_sanitized_before_mapping_a_custom_profile() {
 #[test]
 fn p04c_report_allowlists_recorded_non_submit_events() {
     for (kind, event, fixture) in [
-        ("gemini", "AfterAgent", include_str!("../../../tests/fixtures/agents/gemini/after-agent.json")),
-        ("antigravity", "PreInvocation", include_str!("../../../tests/fixtures/agents/antigravity/1.6.6-pre-invocation.json")),
+        (
+            "gemini",
+            "AfterAgent",
+            include_str!("../../../tests/fixtures/agents/gemini/after-agent.json"),
+        ),
+        (
+            "antigravity",
+            "PreInvocation",
+            include_str!("../../../tests/fixtures/agents/antigravity/1.6.6-pre-invocation.json"),
+        ),
     ] {
         let profile = prof(kind).unwrap();
         let mut payload: Value = serde_json::from_str(fixture).unwrap();
         payload["unrecognized"] = json!("arbitrary typed text");
         payload["context"] = json!([{"summary":"nested typed text"}]);
         payload["tool_name"] = json!([{"summary":"typed text in a scalar receipt"}]);
-        let report = hook_report("p1", kind, event, &payload, || needs_of(&profile, event)).unwrap();
+        let report =
+            hook_report("p1", kind, event, &payload, || needs_of(&profile, event)).unwrap();
         let sent = &report["hook"]["fields"];
-        for field in ["lastUserInput", "prompt", "unrecognized", "context", "tool_name"] {
+        for field in [
+            "lastUserInput",
+            "prompt",
+            "unrecognized",
+            "context",
+            "tool_name",
+        ] {
             assert!(sent.get(field).is_none(), "{kind}/{event}: {field}");
         }
         let (old_helper, _, _) = intake_fields(&profile, event, &payload, None);
         assert_eq!(&old_helper, sent);
         let before = map_event(&profile, event, &payload).unwrap();
         let after = map_event(&profile, event, sent).unwrap();
-        assert_eq!((before.state, before.wait, before.reply), (after.state, after.wait, after.reply));
+        assert_eq!(
+            (before.state, before.wait, before.reply),
+            (after.state, after.wait, after.reply)
+        );
     }
 }
 
@@ -1198,7 +1296,6 @@ fn p04c_legacy_needs_preserves_declared_submit_matcher_and_custom_join_keys() {
     assert!(fields.get("session_id").is_none());
 }
 
-
 #[test]
 fn p04c_new_submit_matchers_keep_typed_values_inside_the_helper() {
     let profile: HookProfile = serde_json::from_value(json!({
@@ -1206,10 +1303,13 @@ fn p04c_new_submit_matchers_keep_typed_values_inside_the_helper() {
         "rules":[{"event":"UserPromptSubmit","when":{"field":"data.input",
             "values":["A synthetic typed sentence"]},
             "out":{"state":"blocked","wait":"input","detail":"data.input"}}]
-    })).unwrap();
+    }))
+    .unwrap();
     let payload = json!({"data":{"input":"A synthetic typed sentence","other":"ignored"}});
-    let report = hook_report("p1", "fixture", "UserPromptSubmit", &payload,
-        || needs_of(&profile, "UserPromptSubmit")).unwrap();
+    let report = hook_report("p1", "fixture", "UserPromptSubmit", &payload, || {
+        needs_of(&profile, "UserPromptSubmit")
+    })
+    .unwrap();
     assert!(!report.to_string().contains("A synthetic typed sentence"));
     for incoming in [&payload, &report["hook"]["fields"]] {
         let (fields, _, _) = intake_fields(&profile, "UserPromptSubmit", incoming, None);
@@ -1224,11 +1324,18 @@ fn p04c_legacy_needs_keeps_background_counts_without_forwarding_untyped_nested_t
     let profile = prof(CLAUDE).unwrap();
     let mut answer = needs_answer(&profile, "Stop");
     answer.as_object_mut().unwrap().remove("background");
-    let report = hook_report("p1", CLAUDE, "Stop", &json!({
-        "last_assistant_message":[{"summary":"typed text in a scalar reply"}],
-        "background_tasks":[{"status":"running","description":"background detail"},
-                            {"status":"finished","summary":"finished detail"}],
-    }), || serde_json::from_value(answer).ok()).unwrap();
+    let report = hook_report(
+        "p1",
+        CLAUDE,
+        "Stop",
+        &json!({
+            "last_assistant_message":[{"summary":"typed text in a scalar reply"}],
+            "background_tasks":[{"status":"running","description":"background detail"},
+                                {"status":"finished","summary":"finished detail"}],
+        }),
+        || serde_json::from_value(answer).ok(),
+    )
+    .unwrap();
     let fields = &report["hook"]["fields"];
     let mapped = map_event(&profile, "Stop", fields).unwrap();
     assert_eq!(mapped.wait.unwrap()["background"]["count"], 1);

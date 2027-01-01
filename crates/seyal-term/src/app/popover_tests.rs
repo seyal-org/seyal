@@ -91,7 +91,6 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
         &chord(&["\u{2318}", "D"]),
         "Title tab.create",
         "Unavailable: There is only one tab.",
-        "Every action is a typed Core action",
         "open",
         "move",
     ] {
@@ -112,7 +111,7 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
     app.filtered.clear();
     let texts = drawn(&app, 900.0, 600.0);
     assert!(!has(&texts, "open") && !has(&texts, "move"), "{texts:?}");
-    assert!(has(&texts, "Every action is a typed Core action"));
+    assert!(!has(&texts, "Every action is a typed Core action"));
 }
 
 #[test]
@@ -725,7 +724,7 @@ fn the_footer_and_header_use_plain_keycaps_and_a_caption_replaces_the_advanced_s
     );
     // The footer has a caption where the design has one, and no switch.
     let drawn: Vec<String> = all_texts.iter().map(|t| t.text.clone()).collect();
-    assert!(has(&drawn, "Every action is a typed Core action"));
+    assert!(!has(&drawn, "Every action is a typed Core action"));
     assert!(!has(&drawn, "Show advanced"));
     assert!(
         scene

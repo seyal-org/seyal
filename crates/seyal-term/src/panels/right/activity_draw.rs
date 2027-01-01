@@ -1,5 +1,8 @@
 use super::*;
 
+/// The room kept at a row's right edge for its chevron.
+const CHEVRON: f32 = 14.0;
+
 fn draw_act_row(scene: &mut UiScene, rect: Rect, row: &ActRow, lit: bool, colors: ChromeColors) {
     let [x, y, w, _] = rect;
     if lit {
@@ -21,7 +24,20 @@ fn draw_act_row(scene: &mut UiScene, rect: Rect, row: &ActRow, lit: bool, colors
         colors,
     );
     let left = x + 8.0 + 26.0 + 9.0;
-    let right = x + w - 8.0;
+    // Every row opens something: a run its story, a job the pane it runs in.
+    text(
+        scene,
+        [x + w - 8.0 - CHEVRON, y, CHEVRON, ACT_ROW],
+        "\u{203a}",
+        14.0,
+        t3(colors),
+        TextStyle {
+            right: true,
+            middle: true,
+            ..TextStyle::default()
+        },
+    );
+    let right = x + w - 8.0 - CHEVRON - 4.0;
     let line_y = y + 9.0;
     let mut room = right - left;
     if let Some((label, tone)) = &row.chip {
@@ -90,6 +106,7 @@ pub(super) fn draw_activity(
             None,
             colors,
         );
+        draw_footer(scene, layout, state, colors);
         return;
     }
     let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
@@ -105,14 +122,15 @@ pub(super) fn draw_activity(
             act_height(*item),
         ];
         match item {
-            ActItem::Caption(title) => {
+            ActItem::Caption(group, count) => {
+                let count = group.counted().then(|| count.to_string());
                 kit::section_header(
                     scene,
                     [at[0] - 4.0, at[1], at[2] + 8.0, at[3]],
-                    title,
+                    group.title(),
                     None,
-                    None,
-                    kit::HeaderStyle::Caption(None),
+                    count.as_deref(),
+                    kit::HeaderStyle::Group,
                     colors,
                 );
             }
@@ -141,6 +159,35 @@ pub(super) fn draw_activity(
         colors,
     );
     let _ = selectable_shown;
+    draw_footer(scene, layout, state, colors);
+}
+
+/// The note under the list, when there is one.
+fn draw_footer(
+    scene: &mut UiScene,
+    layout: &RightLayout,
+    state: &PanelsState,
+    colors: ChromeColors,
+) {
+    let Some(note) = state.act_footer() else {
+        return;
+    };
+    let width = (layout.footer[2] - 16.0).max(0.0);
+    for (index, line) in kit::wrap_lines(note, width, 11.0, 3).iter().enumerate() {
+        text(
+            scene,
+            [
+                layout.footer[0] + 8.0,
+                layout.footer[1] + 8.0 + index as f32 * 15.0,
+                width,
+                15.0,
+            ],
+            line,
+            11.0,
+            t3(colors),
+            TextStyle::default(),
+        );
+    }
 }
 
 #[cfg(test)]

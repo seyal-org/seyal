@@ -1217,7 +1217,7 @@ fn activity_background_rows_say_where_they_run_and_show_no_selection_until_the_k
         {"label":"orphan","secs":1}]}}));
     let rows = state.act_rows();
     assert_eq!(rows[0].sub, "seyal", "where, and no age for a new job");
-    assert_eq!(rows[1].sub, "seyal \u{b7} 9m ago");
+    assert_eq!(rows[1].sub, "seyal, 9 min");
     assert_eq!(rows[2].sub, "Just started");
     assert!(rows.iter().all(|row| row.sub != "now"));
     // The first row is not filled in on open; the keyboard selects it.
