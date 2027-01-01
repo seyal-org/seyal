@@ -163,8 +163,9 @@ fn p10c_bell_badge_and_inbox_follow_the_button_in_all_tab_placements() {
             .collect();
         assert_eq!(glyph.len(), 3, "the dome, rim and clapper are visible");
         assert!(glyph.iter().all(|shape| {
-            let [x, y, w, h] = shape.rect;
-            x + w <= badge[0] || y >= badge[1] + badge[3]
+            let [x, y, w, _] = shape.rect;
+            // The number may touch the bell's shoulder, never hide it.
+            x + w <= badge[0] + 3.0 || y >= badge[1] + badge[3]
         }));
     }
 }

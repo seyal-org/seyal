@@ -112,7 +112,7 @@ const TRAY_BUTTONS_GAP: f32 = 6.0;
 
 /// The Bell count fits within its button, including on a touching row of controls.
 pub(in crate::app) fn bell_badge_rect([x, y, w, _]: Rect) -> Rect {
-    [x + w - 11.0, y, 11.0, 10.0]
+    [x + w - 13.0, y, 13.0, 12.0]
 }
 
 fn centered(x: f32, w: f32, h: f32) -> Rect {
@@ -630,14 +630,14 @@ impl Toolbar {
                             fill: colors.status_color(Status::AwaitingInput),
                             border: colors.canvas,
                             border_width: Some(1.0),
-                            radii: [5.0; 4],
+                            radii: [6.0; 4],
                             ..Default::default()
                         });
                         scene.text(UiText {
                             rect: pill,
                             text,
                             color: [255; 4],
-                            size: 7.0,
+                            size: 8.5,
                             weight: true,
                             align_center: true,
                             ..UiText::default()
