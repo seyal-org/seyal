@@ -79,6 +79,11 @@ fn transfer_destinations<'a>(
             remote_shell = shell;
             continue;
         }
+        // An unknown long option says nothing about the destination. If it takes a separate
+        // value, that value is read as one more operand, which can only ask once too often.
+        if options && tool == "rsync" && word.starts_with("--") {
+            continue;
+        }
         let Some(letters) = word.strip_prefix('-').filter(|s| options && !s.is_empty()) else {
             operands.push(word);
             continue;
