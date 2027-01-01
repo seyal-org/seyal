@@ -141,3 +141,9 @@ runtime_modules! {
     pub mod work_cli;
     mod work_review;
 }
+#[cfg(feature = "runtime")]
+#[allow(
+    dead_code,
+    reason = "stage-one workflow domain is wired to actions in stage two"
+)]
+pub(crate) mod workflows;
