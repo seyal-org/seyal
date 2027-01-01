@@ -30,8 +30,8 @@ describe('claims registry', () => {
     expect(page).toContain(`release **${DOCS_RELEASE}**`);
   });
 
-  it('the release pin is the current beta, and no claim is pinned to it, since the pin moves with each release', () => {
-    expect(releasePinTag()).toBe('v0.0.1-beta.6');
+  it('the release pin is the current public release, and no claim is pinned to it, since the pin moves with each release', () => {
+    expect(releasePinTag()).toBe('v1.0.0');
     expect(CLAIMS.some((c) => c.status === 'shipped')).toBe(false);
   });
 
@@ -61,7 +61,7 @@ describe('claims registry', () => {
   });
 
   it('fails a preview claim whose source section lacks "Not in release <pin>"', () => {
-    expect(errorsFor({ source: 'fixture.md#other' })[0]).toMatch(/Not in release 0\.0\.1-beta\.6/);
+    expect(errorsFor({ source: 'fixture.md#other' })[0]).toMatch(/Not in release 1\.0\.0/);
     expect(errorsFor({}, { docsRelease: '2030.01.01' })[0]).toMatch(/Not in release 2030.01.01/);
   });
 

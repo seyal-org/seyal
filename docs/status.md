@@ -19,7 +19,7 @@ One place for what is shipped, what is verified and what is open. Detail lives i
 
 | Claim | Evidence |
 |---|---|
-| 0.0.1-beta.6 (`d6d7ae573`) is signed with a Developer ID, notarized and stapled, with SBOM and signed provenance | `RELEASE-VERIFICATION.json` on the [release](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.6); [how to verify](homebrew.md#verify-public-release-evidence) |
+| 1.0.0 (built from the 0.0.1-beta.6 commit, `d6d7ae573`) is signed with a Developer ID, notarized and stapled, with SBOM and signed provenance | `RELEASE-VERIFICATION.json` on the [release](https://github.com/seyal-org/seyal/releases/tag/v1.0.0); [how to verify](homebrew.md#verify-public-release-evidence) |
 | Builds and passes the local checks on macOS arm64 | `make check`, `make test`, `make test-full` ([engineering](engineering.md)) |
 | Live ssh against a real loopback sshd (needs docker) | `crates/seyal-core/tests/live_ssh.rs`; host-key and uncertain-outcome cases in `tests/remote_ext.rs` (fake ssh) |
 | Terminal compatibility: byte-exact PTY input/replies, 12 hostile streams, real programs | [compat](compat.md), [macOS](compat-results-macos.md) and [Linux](compat-results-linux.md) results |

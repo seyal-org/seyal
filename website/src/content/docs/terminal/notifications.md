@@ -18,7 +18,7 @@ A long list scrolls by whole entries. An empty inbox says “You're all caught u
 
 Scroll to reach pending requests below the visible rows. Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up.
 
-![Seyal activity view with one agent blocked, one working, and one finished](/images/release-0-0-1-beta-6/agent-activity.png)
+![Seyal activity view with one agent blocked, one working, and one finished](/images/release-1-0-0/agent-activity.png)
 
 *Rendered offscreen at commit 3c2cfb6a8 from a test scene with synthetic agents. It shows the interface, not a live agent.*
 
@@ -86,7 +86,7 @@ Select a run and press **Enter** to open its saved details, even when the run ha
 
 ### Activity rows and the run Summary
 
-**Not in release 0.0.1-beta.6.** The rest of this section describes a newer layout of Activity and run details.
+**Not in release 1.0.0.** The rest of this section describes a newer layout of Activity and run details.
 
 **Processes & jobs** lists each row with its owner (the agent that started it) or its pane first, then where it runs and how long it has run. Standalone language-server binaries (matched by the program's own name) are hidden by default; see `activity.ignore` in the [settings reference](/configure/config-reference/).
 
