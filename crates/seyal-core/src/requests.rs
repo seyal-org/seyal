@@ -636,6 +636,16 @@ impl Runtime {
                 }
                 if r.review
                     .as_ref()
+                    .is_some_and(|v| v["kind"] == "workflow_save")
+                    && !crate::access::acts_for_person(&crate::access::current())
+                {
+                    return Err(err(
+                        "denied",
+                        "Only a person can approve saving a workflow.",
+                    ));
+                }
+                if r.review
+                    .as_ref()
                     .is_some_and(|v| v["kind"] == "closed_reopen")
                     && !crate::access::acts_for_person(&crate::access::current())
                 {

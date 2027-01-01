@@ -27,6 +27,7 @@ mod process;
 pub(crate) mod project;
 mod typed_record;
 pub(crate) mod typed_ssh;
+mod workflow_target;
 
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::remote::machine::names;
 use crate::remote::profile::{Profile, valid_user};
 use crate::remote::ssh_text::{
-    Destination, keyword, login, scan, split_target, written_name as plain,
+    Destination, Words, keyword, login, scan, scan_connection, split_target, written_name as plain,
 };
 use crate::sync::LockExt;
 
@@ -17,7 +17,14 @@ use crate::sync::LockExt;
 /// know, and for a destination that is not a plain name or address. The user and port are the
 /// ones `login` reads; one that cannot be read is left out, never replaced by a later one.
 pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
-    let read = scan(argv.iter().skip(1).map(String::as_str)).ok()?;
+    destination(scan(argv.iter().skip(1).map(String::as_str)).ok()?, true)
+}
+
+pub(crate) fn parse_connection<'a>(args: impl IntoIterator<Item = &'a str>) -> Option<Destination> {
+    destination(scan_connection(args).ok()?, false)
+}
+
+fn destination(read: Words<'_>, require_numeric_port: bool) -> Option<Destination> {
     let target = split_target(read.target?)?;
     // A `:` would be a password in a URI: never repeat it.
     if target
@@ -35,12 +42,14 @@ pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
     {
         return None;
     }
-    // A `-p` or URI port that is no number: nothing is said at all.
+    // Pane matching needs a numeric port. Connection protection only needs the machine,
+    // including when SSH resolves a service name such as `-p ssh`.
     let numbers = read.options.iter().filter(|o| o.letter == 'p');
-    if numbers
-        .filter_map(|o| o.value)
-        .chain(target.port)
-        .any(|p| p.parse::<u16>().is_err())
+    if require_numeric_port
+        && numbers
+            .filter_map(|o| o.value)
+            .chain(target.port)
+            .any(|p| p.parse::<u16>().is_err())
     {
         return None;
     }
@@ -59,6 +68,10 @@ pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
         port: port.and_then(|p| p.parse().ok()),
         hostname,
     })
+}
+
+pub(crate) fn effective_hostname(destination: &Destination) -> Option<String> {
+    host_name(destination.hostname.as_deref()?, &destination.host)
 }
 
 /// A `HostName` value as ssh reads it for the typed `host`: outer quotes are not part of it,
@@ -177,13 +190,7 @@ impl crate::runtime::Runtime {
             .locked()
             .profiles
             .iter()
-            .filter(|p| {
-                names(p, &d.host)
-                    || d.hostname
-                        .as_deref()
-                        .and_then(|h| host_name(h, &d.host))
-                        .is_some_and(|h| names(p, &h))
-            })
+            .filter(|p| names(p, &d.host) || effective_hostname(d).is_some_and(|h| names(p, &h)))
             .filter_map(|p| {
                 crate::remote::environments::for_host(
                     &labels,
@@ -226,6 +233,19 @@ impl crate::runtime::Runtime {
     /// Read from the system with no process started. A pane Seyal opened on a host carries its
     /// own label and is left to it.
     pub(crate) fn typed_ssh_protection(&self, session: &str) -> Option<String> {
+        let destination = self.workflow_ssh_destination_info(session)?;
+        self.protected_destination(&destination)
+    }
+
+    pub(crate) fn workflow_ssh_destination(&self, session: &str) -> Option<String> {
+        let destination = self.workflow_ssh_destination_info(session)?;
+        Some(destination.host)
+    }
+
+    fn workflow_ssh_destination_info(
+        &self,
+        session: &str,
+    ) -> Option<crate::remote::ssh_text::Destination> {
         if self
             .st
             .meta
@@ -241,8 +261,7 @@ impl crate::runtime::Runtime {
         if program.rsplit('/').next() != Some("ssh") {
             return None;
         }
-        let destination = parse(&crate::platform::process::argv(pid)?)?;
-        self.protected_destination(&destination)
+        parse(&crate::platform::process::argv(pid)?)
     }
 }
 

@@ -59,9 +59,7 @@ Active jobs, pending approvals, drafts, unsupported terminals and unfinished orc
 
 **Not in release 1.0.0.** A live handoff with an enrolled shell requires both builds to support shell report transfer. The shell can keep reporting to the successor. Results can carry over when the update can replay their terminal rows. Scrollback outside the replay can be lost. Shells opened with the release 1.0.0 integration keep their existing prompt marks and need a new pane to report command results.
 
-An upgrade can change the policy revision. When it does, reissue tokens from the older policy revision and recreate schedules and subscriptions tied to them. The service refuses tokens from an older policy revision and stops work stored under them.
-
-**Not in release 1.0.0.** The service policy revision (`POLICY_REVISION`) is 34 with Recently Closed, edit history, and typed layout moves. Release 1.0.0 uses revision 30. After restarting into the new service, reissue earlier grants and recreate any schedules or subscriptions that used them.
+An upgrade can change the service policy revision. Read the running build’s `policy_revision` with `seyal --ctl api.schema '{}'`. Release 1.0.0 uses revision 30. The service refuses grants issued under an older policy revision and stops work stored under them. After restarting into the new service, reissue those grants and recreate the schedules and subscriptions tied to them.
 
 Protected targets are on by default, and only `prod` is protected. An agent that must send input to, or run commands on, a pane or saved host labelled `prod` needs a grant issued with `"protected":true`; without it the call is refused with `protected_target`. Nothing is labelled until you label a saved host, group or Kubernetes context. See [Environment labels](/terminal/connecting-machines/#environment-labels-and-protected-targets).
 

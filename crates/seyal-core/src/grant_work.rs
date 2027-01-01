@@ -34,6 +34,13 @@ pub(crate) const MAX_LIVE_KIND: usize = 64;
 
 type Entry = (&'static str, String, Option<String>);
 
+fn count_live_work(entries: &[Entry]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| matches!(entry.0, "job" | "agent" | "workflow"))
+        .count()
+}
+
 thread_local! {
     /// Set while Seyal itself closes work because the grant that started it ended.
     static GRANT_ENDED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -51,6 +58,37 @@ fn as_grant_ended<T>(grant: &str, f: impl FnOnce() -> T) -> T {
 /// The grant whose end the current call is closing work for, if any.
 pub(crate) fn grant_ended() -> Option<String> {
     GRANT_ENDED.with(|g| g.borrow().clone())
+}
+
+pub(crate) struct WorkflowReservation<'a> {
+    rt: &'a Runtime,
+    token: Option<String>,
+    id: &'a str,
+    worker: &'a str,
+}
+
+impl WorkflowReservation<'_> {
+    pub(crate) fn commit(mut self) {
+        self.token = None;
+    }
+}
+
+impl Drop for WorkflowReservation<'_> {
+    fn drop(&mut self) {
+        if let Some(token) = &self.token {
+            let mut table = self.rt.st.tokens.locked();
+            if let Some(owned) = table.owned.get_mut(token) {
+                owned.retain(|entry| {
+                    !(entry.0 == "workflow"
+                        && entry.1 == self.id
+                        && entry.2.as_deref() == Some(self.worker))
+                });
+                if owned.is_empty() {
+                    table.owned.remove(token);
+                }
+            }
+        }
+    }
 }
 
 impl Runtime {
@@ -192,6 +230,7 @@ impl Runtime {
                 // A pack that is off stopped its jobs: they are gone.
                 Err(e) => e.code != "not_found" && e.code != "disabled",
             },
+            "workflow" => self.workflow_is_active(&e.1, e.2.as_deref()),
             "session" | "forward" | "host" => self.thing_alive(e),
             _ => {
                 let live_agent = self
@@ -257,24 +296,71 @@ impl Runtime {
         let Some(token) = Self::grant_token() else {
             return Ok(());
         };
-        // Only jobs and agents count here: sessions, forwards and connections have their own
-        // bounds (`grant_kind_admit`), so none of them uses up the room for the others.
-        let live = |me: &Self| {
-            me.st.tokens.locked().owned.get(&token).map_or(0, |l| {
-                l.iter().filter(|e| matches!(e.0, "job" | "agent")).count()
-            })
-        };
-        if live(self) < MAX_LIVE {
+        if self.grant_live_work(&token) < MAX_LIVE {
             return Ok(());
         }
         self.prune_grant_work(&token);
-        if live(self) >= MAX_LIVE {
+        if self.grant_live_work(&token) >= MAX_LIVE {
             return Err(err(
                 "busy",
                 format!("this grant already has {MAX_LIVE} live jobs and agents; stop some first"),
             ));
         }
         Ok(())
+    }
+
+    fn grant_live_work(&self, token: &str) -> usize {
+        self.st
+            .tokens
+            .locked()
+            .owned
+            .get(token)
+            .map_or(0, |entries| count_live_work(entries))
+    }
+
+    /// Pruning can inspect workflow runs, so it must happen before taking the run lock.
+    /// The reservation below makes the capacity decision.
+    pub(crate) fn prune_workflow_grant_work(self: &Arc<Self>) {
+        if let Some(token) = Self::grant_token()
+            && self.grant_live_work(&token) >= MAX_LIVE
+        {
+            self.prune_grant_work(&token);
+        }
+    }
+
+    /// Take one slot before publishing a run or starting its worker.
+    pub(crate) fn reserve_workflow_run<'a>(
+        &'a self,
+        id: &'a str,
+        worker: &'a str,
+    ) -> Result<WorkflowReservation<'a>, ErrorBody> {
+        let mut reservation = WorkflowReservation {
+            rt: self,
+            token: None,
+            id,
+            worker,
+        };
+        if let Some(token) = Self::grant_token() {
+            let opt_in = is_opt_in(&token);
+            let ended = || err("denied", "the workflow caller's grant has ended");
+            if opt_in && !self.grant_alive(&token) {
+                return Err(ended());
+            }
+            let mut tokens = self.st.tokens.locked();
+            if !opt_in && !Self::token_stands(&tokens, &token) {
+                return Err(ended());
+            }
+            let owned = tokens.owned.entry(token.clone()).or_default();
+            // The run lock excludes another live worker for this ID. Rotate the
+            // charge so a pending prune for its earlier worker cannot remove it.
+            owned.retain(|entry| !(entry.0 == "workflow" && entry.1 == id));
+            if count_live_work(owned) >= MAX_LIVE {
+                return Err(err("busy", "this grant has reached its live work limit"));
+            }
+            owned.push(("workflow", id.to_owned(), Some(worker.to_owned())));
+            reservation.token = Some(token);
+        }
+        Ok(reservation)
     }
 
     /// Like [`Self::grant_work_admit`] for sessions, forwards and host connections, each kind with
@@ -391,7 +477,7 @@ impl Runtime {
         // Jobs and agents first (closing an agent's session under it would race its own close),
         // then sessions, then forwards, and the connections that carried them last.
         let rank = |k: &str| match k {
-            "job" => 0,
+            "job" | "workflow" => 0,
             "agent" => 1,
             "session" => 2,
             "forward" => 3,
@@ -405,6 +491,7 @@ impl Runtime {
             // what authorizes cancelling the revoked caller's job.
             let stopped = access::as_embedding(|| match e.0 {
                 "job" => self.call("job.cancel", json!({"job": e.1})).is_ok(),
+                "workflow" => self.call("workflow.stop", json!({"run_id": e.1})).is_ok(),
                 "session" => {
                     // CONN-012: a pane on a saved host, ssh destination or Kubernetes context stays
                     // unless the person asked for them to close with the grant.
@@ -449,6 +536,7 @@ impl Runtime {
             });
             if stopped {
                 match e.0 {
+                    "workflow" => continue,
                     "job" => &mut jobs,
                     "session" => &mut sessions,
                     "forward" => &mut forwards,
@@ -512,6 +600,63 @@ mod tests {
         c.scopes = vec!["read".into(), "task".into(), "control".into()];
         c.token = Some(id.clone());
         (c, id)
+    }
+
+    #[test]
+    fn workflows_competing_for_the_last_grant_slot_admit_one_owner() {
+        let rt = Runtime::new();
+        let (caller, token) = token_caller(&rt);
+        let dir = crate::test_support::unique_dir("workflow-grant-slot");
+        rt.call("files.roots", json!({"set":[dir]})).unwrap();
+        rt.call(
+            "workflow.save",
+            json!({
+                "id":"sample",
+                "source":"name = 'Sample'\nplace = 'mac'\n[[steps]]\ncommand = 'exec sleep 30'"
+            }),
+        )
+        .unwrap();
+        let job = rt
+            .call("job.start", json!({"argv":["sleep","30"]}))
+            .unwrap();
+        let job_id = job["job"].as_str().unwrap().to_owned();
+        // Use one real live process as the quota fixture so pruning preserves these slots.
+        rt.st
+            .tokens
+            .locked()
+            .owned
+            .insert(token.clone(), vec![("job", job_id, None); MAX_LIVE - 1]);
+        let barrier = std::sync::Barrier::new(2);
+        let (first, second) = std::thread::scope(|threads| {
+            let start = || {
+                barrier.wait();
+                access::with_caller(Some(caller.clone()), || {
+                    rt.call(
+                        "workflow.run",
+                        json!({"id":"sample","cwd":dir,"shell":"bash"}),
+                    )
+                })
+            };
+            let first = threads.spawn(start);
+            let second = threads.spawn(start);
+            (first.join().unwrap(), second.join().unwrap())
+        });
+        let run = match (first, second) {
+            (Ok(run), Err(error)) | (Err(error), Ok(run)) => {
+                assert_eq!(error.code, "busy");
+                run
+            }
+            other => panic!("expected one available slot: {other:?}"),
+        };
+        let listed =
+            access::with_caller(Some(caller), || rt.call("workflow.runs", json!({}))).unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["run_id"], run["run_id"]);
+        assert_eq!(rt.grant_live_work(&token), MAX_LIVE);
+        let closed = rt.shutdown(std::time::Duration::from_secs(5));
+        assert_eq!(closed.abandoned_threads, 0);
+        drop(rt);
+        crate::test_support::remove_own(dir).unwrap();
     }
 
     struct StartGate {

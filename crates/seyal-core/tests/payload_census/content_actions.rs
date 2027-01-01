@@ -209,4 +209,12 @@ pub(super) const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "token.issue",
         "control frame (the word is `kube_contexts`, a list of context names)",
     ),
+    (
+        "workflow.check",
+        "control request; definition at most 128 KiB (MAX_BYTES), rendered commands at most 96 KiB, encoded reply capped by the metadata frame",
+    ),
+    (
+        "workflow.save",
+        "control request and reply; definition at most 128 KiB (MAX_BYTES), including when called without a wire frame",
+    ),
 ];

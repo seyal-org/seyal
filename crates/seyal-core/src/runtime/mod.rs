@@ -206,6 +206,7 @@ pub struct Runtime {
     pub(crate) closed_store: closed_store::Store,
     edit_history: edit_history::History,
     layout_choices: layout_call::chooser::Leases,
+    pub(crate) workflows: crate::workflows::actions::Workflows,
     layout_move_undo: Mutex<Option<layout_call::move_action::MoveUndo>>,
     pub(crate) state_file: Option<std::path::PathBuf>,
     pub(crate) st: crate::runtime::state::State,
@@ -591,6 +592,7 @@ impl Runtime {
             closed_store: closed_store::Store::open(state_file.as_deref()),
             edit_history: edit_history::History::default(),
             layout_choices: layout_call::chooser::Leases::default(),
+            workflows: Default::default(),
             layout_move_undo: Mutex::new(None),
             st: crate::runtime::state::State::new(
                 state_file.as_ref().and_then(|f| f.parent()).map(Into::into),

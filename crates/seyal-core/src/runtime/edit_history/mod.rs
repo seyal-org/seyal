@@ -71,6 +71,7 @@ enum Edit {
     OpenedLayout(layout::Close),
     Setting(Box<settings::Change>),
     Host(Box<hosts::Change>),
+    DeleteWorkflow(Box<crate::workflows::actions::Deleted>),
 }
 
 impl Edit {
@@ -85,6 +86,7 @@ impl Edit {
             Self::Setting(setting) if setting.reset => "Reset Settings",
             Self::Setting(_) => "Change Setting",
             Self::Host(host) => host.label(),
+            Self::DeleteWorkflow(_) => "Delete Workflow",
         };
         format!("{direction} {action}")
     }
@@ -233,6 +235,8 @@ impl Runtime {
                     | "host.edit"
                     | "host.remove"
                     | "host.rename_group"
+                    | "workflow.save"
+                    | "workflow.delete"
             ))
             || EDIT_GATE.with(|owner| std::ptr::eq(owner.get(), self))
         {
@@ -336,6 +340,16 @@ impl Runtime {
         revision
     }
 
+    pub(crate) fn record_workflow_delete(&self, change: crate::workflows::actions::Deleted) -> u64 {
+        let (revision, labels) = {
+            let mut entries = self.edit_history.entries.locked();
+            entries.push(Edit::DeleteWorkflow(Box::new(change)));
+            (entries.revision, entries.labels())
+        };
+        self.emit("edit.history", labels);
+        revision
+    }
+
     pub(super) fn forget_closed_edit(&self, id: u64) {
         if self.replaying_closed_edit(id) {
             return;
@@ -418,6 +432,7 @@ impl Runtime {
         }
 
         let confirm = params["confirm"] == true;
+        let mut durability_warning = None;
         let applied = match edit {
             Edit::Rename(rename) => rename.apply(self).map(Edit::Rename),
             Edit::Move(movement) => movement.replay(self).map(Edit::Move),
@@ -429,11 +444,15 @@ impl Runtime {
                 .apply(self, confirm)
                 .map(|edit| Edit::Setting(Box::new(edit))),
             Edit::Host(host) => host.apply(self).map(|edit| Edit::Host(Box::new(edit))),
+            Edit::DeleteWorkflow(change) => change.apply(self, undo).map(|warning| {
+                durability_warning = warning;
+                Edit::DeleteWorkflow(change)
+            }),
         };
         if reopen.is_some() {
             gate = self.edit_guard(method);
         }
-        let (labels, emit) = {
+        let (mut labels, emit) = {
             let mut entries = self.edit_history.entries.locked();
             entries.reopening = false;
             let inverse = match applied {
@@ -488,6 +507,9 @@ impl Runtime {
             self.emit("edit.history", labels.clone());
         }
         drop(gate);
+        if let Some(warning) = durability_warning {
+            labels["durability_warning"] = json!(warning);
+        }
         Ok(labels)
     }
 }

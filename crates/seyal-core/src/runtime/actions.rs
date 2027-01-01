@@ -15,6 +15,7 @@ pub static ACTIONS: std::sync::LazyLock<Vec<ActionSpec>> = std::sync::LazyLock::
     super::specs::base()
         .chain(crate::runtime::state::SPECS)
         .chain(crate::runtime::edit_history::SPECS)
+        .chain(crate::workflows::actions::SPECS)
         .chain(crate::jobs::SPECS)
         .chain(crate::remote::hosts::SPECS)
         .chain(crate::runtime::scripting::SPECS)

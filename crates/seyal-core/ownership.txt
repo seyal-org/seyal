@@ -70,6 +70,7 @@ pane_spawn.rs workspace
 kube workspace
 agents/panel_tasks.rs agents
 panel_api.rs workspace
+panel_api/workflow_target.rs workspace
 panel_api workspace
 keyactions.rs workspace
 keyactions/broadcast.rs workspace
@@ -123,6 +124,15 @@ agent agents
 agents_api.rs agents
 agents_api agents
 agents agents
+workflows/actions.rs agents
+workflows/child.rs agents
+workflows/execute.rs agents
+workflows/library.rs agents
+workflows/records.rs agents
+workflows/save_approval.rs agents
+workflows/target.rs agents
+workflows/tests_actions.rs agents
+workflows/tests_p27.rs agents
 workflows agents
 agents/start.rs agents
 agents/task/completion.rs agents

@@ -12,6 +12,11 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
     (
         Effect::Observe,
         &[
+            "workflow.list",
+            "workflow.get",
+            "workflow.check",
+            "workflow.import",
+            "workflow.runs",
             "remote.read_file",
             "connection.list",
             "actions.describe",
@@ -251,6 +256,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
     (
         Effect::Mutate,
         &[
+            "workflow.save",
             "ship.preview",
             "activity.seen",
             "adapter.negotiate",
@@ -493,6 +499,8 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
     (
         Effect::Execute,
         &[
+            "workflow.run",
+            "workflow.resume",
             "closed.reopen",
             "closed.reopen_last",
             "edit.undo",
@@ -584,6 +592,8 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
     (
         Effect::Destroy,
         &[
+            "workflow.delete",
+            "workflow.stop",
             "run.prune",
             "agent.close",
             "artifact.prune",
@@ -677,6 +687,10 @@ pub(super) const SENSITIVITY: &[(Sensitivity, &[&str])] = &[
     (
         Sensitivity::Content,
         &[
+            "workflow.get",
+            "workflow.import",
+            "workflow.list",
+            "workflow.save",
             "agent.approvals",
             "activity.remote_export",
             "activity.remote_list",
@@ -791,6 +805,9 @@ pub(super) const SENSITIVITY: &[(Sensitivity, &[&str])] = &[
     (
         Sensitivity::Secret,
         &[
+            "workflow.check",
+            "workflow.run",
+            "workflow.resume",
             "approval.request",
             "agent.screen_reply_challenge",
             "connection.list",
