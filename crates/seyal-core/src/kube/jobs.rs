@@ -9,7 +9,7 @@
 //! opened it revoked, kubectl exiting) ends it. `forward.list` lists it from the pane's launch
 //! record, next to the ssh forwards.
 
-use std::{process::Stdio, sync::Arc, time::Duration, time::Instant};
+use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration, time::Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,11 +21,11 @@ use crate::{
     sync::LockExt,
 };
 
-/// How long one `kubectl get pods` may take, and the request timeout it is given.
-const PODS_TIMEOUT: Duration = Duration::from_secs(20);
-const PODS_REQUEST_TIMEOUT: &str = "--request-timeout=15s";
-/// The most kubectl output kept (a namespace with a great many pods is narrowed by a selector).
-const PODS_OUTPUT_CAP: usize = 8 << 20;
+/// How long a kubectl list may take, and the request timeout it is given.
+const LIST_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const LIST_REQUEST_TIMEOUT: &str = "--request-timeout=15s";
+/// The most kubectl output kept.
+const LIST_OUTPUT_CAP: usize = 8 << 20;
 /// The most pods returned: with names at their caps the reply stays inside a metadata frame.
 pub(crate) const MAX_PODS: usize = 300;
 /// The most container names kept for a pod.
@@ -353,7 +353,7 @@ pub(crate) fn plan(
 /// The exact `kubectl get pods` argument list (program first), for the run and the record.
 fn pods_argv(tool: &str, context: &str, namespace: &str, selector: Option<&str>) -> Vec<String> {
     let mut a = base_args(tool, context, namespace);
-    a.extend(["get", "pods", "-o", "json", PODS_REQUEST_TIMEOUT].map(String::from));
+    a.extend(["get", "pods", "-o", "json", LIST_REQUEST_TIMEOUT].map(String::from));
     if let Some(sel) = selector {
         a.push(format!("--selector={sel}"));
     }
@@ -375,6 +375,27 @@ pub(crate) fn display(argv: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Run a read-only kubectl list with the chosen kubeconfig and no stdin.
+pub(super) fn list_output(
+    tool: &str,
+    args: &[String],
+    paths: &[PathBuf],
+) -> Result<crate::childenv::Finished, ErrorBody> {
+    let mut command = crate::childenv::command(tool);
+    command
+        .args(args)
+        .env("KUBECONFIG", join_paths(paths))
+        .env("KUBERC", "off")
+        .stdin(Stdio::null());
+    crate::childenv::clean(&mut command);
+    crate::childenv::run_output(command, LIST_TIMEOUT, LIST_OUTPUT_CAP).map_err(|e| {
+        err(
+            "unavailable",
+            format!("could not run {tool} (set kube.kubectl_path): {e}"),
+        )
+    })
 }
 
 /// One pod, names and counts only.
@@ -530,6 +551,11 @@ pub(crate) fn audit_command(rt: &Runtime, m: &str, p: &Value, r: &CallResult) ->
         "kube.exec_pane" => JobKind::Exec,
         "kube.logs_pane" => JobKind::Logs,
         "kube.port_forward" => JobKind::Forward,
+        "kube.namespaces" => {
+            let tool = rt.kubectl_tool();
+            let argv = super::namespaces::argv(&tool, p["context"].as_str().unwrap_or(""));
+            return display(&argv);
+        }
         _ => {
             // kube.pods, refused before it ran: the namespace may be missing from the call.
             let tool = rt.kubectl_tool();
@@ -577,7 +603,7 @@ impl Runtime {
 
     /// The caller's context and namespace, checked against the kubeconfig (local files only).
     /// The namespace is the caller's, else the context's own, else `default`.
-    fn kube_scope(
+    pub(super) fn kube_scope(
         &self,
         p: &Value,
     ) -> Result<(Context, String, View, Vec<std::path::PathBuf>), ErrorBody> {
@@ -635,20 +661,8 @@ impl Runtime {
         let (ctx, namespace, _view, paths) = self.kube_scope(&p)?;
         let tool = self.kubectl_tool();
         let argv = pods_argv(&tool, &ctx.name, &namespace, a.selector.as_deref());
-        let mut c = crate::childenv::command(&tool);
-        c.args(&argv[1..]);
-        c.env("KUBECONFIG", join_paths(&paths))
-            .env("KUBERC", "off")
-            .stdin(Stdio::null());
-        crate::childenv::clean(&mut c);
-        // The one call of the pod actions that reaches a cluster (#446): a person or a granted
-        // agent asked for exactly this list.
-        let ran = crate::childenv::run_output(c, PODS_TIMEOUT, PODS_OUTPUT_CAP).map_err(|e| {
-            err(
-                "unavailable",
-                format!("could not run {tool} (set kube.kubectl_path): {e}"),
-            )
-        })?;
+        // A person or a granted agent asked for exactly this list.
+        let ran = list_output(&tool, &argv[1..], &paths)?;
         if ran.timed_out {
             return Err(err(
                 "timeout",

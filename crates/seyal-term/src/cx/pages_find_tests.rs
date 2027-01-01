@@ -55,7 +55,7 @@ fn a_search_that_finds_nothing_says_so_and_keeps_new_forward() {
         lines
             .iter()
             .flat_map(|l| &l.controls)
-            .any(|c| c.spoken == NEW_FORWARD)
+            .any(|c| c.spoken == "Open")
     );
 }
 
@@ -120,4 +120,168 @@ fn copy_public_key_never_opens_the_private_file_itself() {
     let src = include_str!("pages.rs");
     assert!(src.contains("app.copy_public_key(&file)"));
     assert!(!src.contains("File::open"));
+}
+
+#[test]
+fn forwards_page_has_inline_port_host_address_and_open_controls() {
+    let mut app = app();
+    let lines = page(&mut app, Page::Forwards);
+    let labels: Vec<_> = lines
+        .iter()
+        .flat_map(|l| &l.controls)
+        .map(|c| c.spoken.as_str())
+        .collect();
+    for label in ["Remote port", "Server", "Local port", "Open"] {
+        assert!(labels.contains(&label), "Missing {label}: {labels:?}");
+    }
+}
+
+#[test]
+fn a_passphrase_does_not_hide_the_copy_public_key_control() {
+    let mut app = app();
+    let mut reply = key_list();
+    reply["keys"][0]["public_file"] = json!("/nowhere/.ssh/id_ed25519.pub");
+    reply["keys"][0]["fingerprint"] = Value::Null;
+    reads::keys_answered(&mut app, &reply);
+    let lines = page(&mut app, Page::Keys);
+    assert!(
+        lines
+            .iter()
+            .flat_map(|l| &l.controls)
+            .any(|c| c.spoken == "Copy Public Key")
+    );
+}
+
+#[test]
+fn inline_forward_saves_and_opens_from_the_page_in_both_directions() {
+    for reverse in [false, true] {
+        let mut app = app_with(stub().with("forward.rule_add", json!({"rule_id": "inline"})));
+        app.overlay = Overlay::ConnectionsView;
+        app.cx.view.page = Page::Forwards;
+        let lines = page(&mut app, Page::Forwards);
+        if reverse {
+            press(
+                &mut app,
+                &lines,
+                "The other way round: let the server use a port here",
+            );
+        }
+        press(&mut app, &lines, "Server");
+        key(&mut app, Page::Forwards, NamedKey::Enter);
+        let lines = page(&mut app, Page::Forwards);
+        let placed = paint::place(&lines, AREA, 0.0);
+        let at = placed
+            .iter()
+            .zip(&lines)
+            .find(|(_, l)| matches!(l.body, Body::InlineForward(..)))
+            .unwrap()
+            .0;
+        for (slot, port) in [(0, "46379"), (2, "46380")] {
+            let [x, y, w, h] = at.controls[slot];
+            assert!(click(&mut app, Page::Forwards, [x + w * 0.5, y + h * 0.5]));
+            assert!(text(&mut app, Page::Forwards, port));
+        }
+        press(&mut app, &lines, "Open");
+        assert_eq!(app.overlay, Overlay::ConnectionsView);
+        assert_eq!(app.cx.view.page, Page::Forwards);
+        assert!(app.form.is_none());
+        assert_eq!(
+            asked(&app, "forward.rule_add"),
+            [json!({
+                "host_id":"h1", "kind": if reverse { "reverse" } else { "local" },
+                "listen_port":46380, "target_port":46379,
+            })]
+        );
+        assert!(launched(&app).contains(&(
+            "forward.open".to_owned(),
+            json!({"host_id":"h1","rule_id":"inline"})
+        )));
+    }
+}
+
+#[test]
+fn key_details_list_four_servers_then_explain_an_unused_unverified_key() {
+    let mut app = app();
+    let mut reply = key_list();
+    reply["keys"][0]["hosts"] = json!([
+        {"label":"one"}, {"label":"two"}, {"label":"three"}, {"label":"four"}
+    ]);
+    reply["keys"][2]["public_file"] = Value::Null;
+    reads::keys_answered(&mut app, &reply);
+    let lines = page(&mut app, Page::Keys);
+    assert!(words(&lines).contains(&"four".to_owned()));
+    let placed = paint::place(&lines, [0.0, 0.0, 650.0, 600.0], 0.0);
+    let detail = lines
+        .iter()
+        .position(|l| matches!(l.body, Body::KeyDetails(..)))
+        .unwrap();
+    assert!(placed[detail].rect[0] > placed[1].rect[0]);
+    press(&mut app, &lines, "Select legacy_rsa");
+    let unused = page(&mut app, Page::Keys);
+    assert!(words(&unused).contains(&"No saved server uses this key.".to_owned()));
+    assert!(
+        words(&unused)
+            .iter()
+            .any(|w| w.starts_with("Copy unavailable."))
+    );
+    assert!(
+        !unused
+            .iter()
+            .flat_map(|l| &l.controls)
+            .any(|c| c.spoken == "Copy Public Key")
+    );
+}
+
+#[test]
+fn selecting_a_key_with_the_keyboard_focuses_its_own_copy_button() {
+    let mut app = app();
+    let mut reply = key_list();
+    for (i, name) in ["id_ed25519", "deploy_ed25519"].into_iter().enumerate() {
+        reply["keys"][i]["public_file"] = json!(format!("/nowhere/.ssh/{name}.pub"));
+    }
+    reads::keys_answered(&mut app, &reply);
+    page(&mut app, Page::Keys);
+    assert!(key(&mut app, Page::Keys, NamedKey::ArrowRight));
+    assert!(key(&mut app, Page::Keys, NamedKey::Enter));
+    assert_eq!(
+        lit_key_command(&app),
+        Some(Cmd::CopyPublicKey("/nowhere/.ssh/id_ed25519".into()))
+    );
+}
+
+#[test]
+fn focusing_the_header_search_leaves_an_empty_forwards_pages_port_field() {
+    let mut app = app_with(stub().with("host.list", json!([host("h1", "db", "connected", 0)])));
+    app.cx.view.page = Page::Forwards;
+    let lines = page(&mut app, Page::Forwards);
+    press(&mut app, &lines, "Remote port");
+    assert!(text(&mut app, Page::Forwards, "443"));
+    focus_search(&app);
+    assert!(!text(&mut app, Page::Forwards, "db"));
+    assert!(
+        page(&mut app, Page::Forwards)
+            .iter()
+            .flat_map(|l| &l.controls)
+            .any(|c| c.spoken == "Remote port: 443")
+    );
+}
+
+#[test]
+fn macos_tab_text_moves_focus_out_of_the_inline_port_editor() {
+    let mut app = app_with(stub().with("host.list", json!([host("h1", "db", "connected", 0)])));
+    let lines = page(&mut app, Page::Forwards);
+    press(&mut app, &lines, "Remote port");
+    assert!(text(&mut app, Page::Forwards, "443"));
+    assert!(key_with_text(
+        &mut app,
+        Page::Forwards,
+        &WinitKey::Named(NamedKey::Tab),
+        Some("\t")
+    ));
+    assert!(!text(&mut app, Page::Forwards, "9"));
+    assert!(key(&mut app, Page::Forwards, NamedKey::Enter));
+    assert_eq!(
+        app.cx.pages.0.borrow().popup.as_ref().unwrap().title,
+        "Choose a server"
+    );
 }

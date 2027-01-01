@@ -126,6 +126,7 @@ impl Page {
             p if p.lists_hosts() => Some("Find a host, group or tag"),
             Page::Kubernetes => Some("Find a context"),
             Page::Forwards => Some("Find a forward"),
+            Page::Keys => Some("Find a key"),
             _ => None,
         }
     }
@@ -639,17 +640,7 @@ pub(super) fn connect_host(app: &mut App, id: &str, how: How) {
     }
 }
 
-/// Changes a host's group, asking first when that takes a protected label off it.
-pub(super) fn set_group(app: &mut App, id: &str, group: Option<&str>) {
-    let params = json!({"ids": [id], "group": group.unwrap_or("")});
-    menus::action(app, menus::SET_GROUP, &params);
-}
-
-/// Changes a host's own label (`None`: its group's), asking first the same way.
-pub(super) fn set_environment(app: &mut App, id: &str, label: Option<&str>) {
-    let params = json!({"ids": [id], "environment": label.unwrap_or("")});
-    menus::action(app, menus::SET_LABEL, &params);
-}
+pub(super) use menus::{set_environment, set_group, undo_choice};
 
 // ---------------------------------------------------------------- layout
 
@@ -1100,6 +1091,7 @@ fn press(app: &mut App, hit: Hit) {
         Hit::Back => back_to_list(app),
         Hit::Tab(page) => tabs::press(app, page),
         Hit::Search => {
+            pages::focus_search(app);
             if app.cx.view.page == Page::Kubernetes {
                 kube_page::focus_search(app);
             }
@@ -1116,6 +1108,7 @@ fn press(app: &mut App, hit: Hit) {
             }
         }
         Hit::SearchIcon => {
+            pages::focus_search(app);
             if app.cx.view.page == Page::Kubernetes {
                 kube_page::focus_search(app);
             }

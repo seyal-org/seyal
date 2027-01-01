@@ -22,6 +22,7 @@
 
 mod front;
 mod jobs;
+mod namespaces;
 mod pane;
 mod recent;
 
@@ -64,6 +65,12 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         description: "The Kubernetes context and namespace a pane is on, and how that is known (open_pane, process_environment), or unknown. Resolved when asked; nothing is watched",
         scope: "read",
         params: "{pane}",
+    },
+    ActionSpec {
+        name: "kube.namespaces",
+        description: "List namespace names on a Kubernetes context. Runs your kubectl (`get namespaces`) once, when called: this reaches the cluster and is recorded in the remote activity record. The result is bounded",
+        scope: "read",
+        params: "{context}",
     },
     ActionSpec {
         name: "kube.pods",
@@ -440,9 +447,11 @@ impl Runtime {
             }
             "kube.open_pane" => self.kube_open_pane(p),
             "kube.pane_context" => pane::pane_context(self, p),
-            "kube.pods" | "kube.exec_pane" | "kube.logs_pane" | "kube.port_forward" => {
+            "kube.namespaces" | "kube.pods" | "kube.exec_pane" | "kube.logs_pane"
+            | "kube.port_forward" => {
                 // One record per call (#451), whether it ran or was refused.
                 let r = match m {
+                    "kube.namespaces" => self.kube_namespaces(p.clone()),
                     "kube.pods" => self.kube_pods(p.clone()),
                     "kube.exec_pane" => self.kube_job_pane(JobKind::Exec, p.clone()),
                     "kube.logs_pane" => self.kube_job_pane(JobKind::Logs, p.clone()),

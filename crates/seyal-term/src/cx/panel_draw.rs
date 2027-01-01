@@ -290,11 +290,14 @@ fn header(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
     }
     let capsule = host.env.as_ref().map_or(0.0, |env| env.width());
     let text_left = left + 42.0;
-    let room = (x + w - SIDE - text_left - capsule - 8.0).max(0.0);
-    let name = kit::fit_end(&host.label, 16.0, Weight::Semibold, room - 24.0);
+    let text_room = (x + w - SIDE - text_left).max(0.0);
+    let room = (text_room - capsule - 8.0).max(0.0);
+    let stacked = room < kit::text_width_w(&host.label, 16.0, Weight::Semibold) + 28.0;
+    let name_room = if stacked { text_room } else { room };
+    let name = kit::fit_end(&host.label, 16.0, Weight::Semibold, name_room - 28.0);
     let name_w = kit::text_width_w(&name, 16.0, Weight::Semibold);
     pen.text(
-        [text_left, y + 16.0, (room - 20.0).max(0.0), 20.0],
+        [text_left, y + 16.0, (name_room - 24.0).max(0.0), 20.0],
         &name,
         16.0,
         colors.text,
@@ -322,7 +325,12 @@ fn header(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
         let width = capsule.min(inner - 42.0);
         environment_tag::draw(
             scene,
-            [x + w - SIDE - width, y + 23.0, width, 20.0],
+            [
+                x + w - SIDE - width,
+                y + if stacked { 36.0 } else { 23.0 },
+                width,
+                20.0,
+            ],
             env,
             colors,
         );
@@ -336,30 +344,55 @@ fn buttons(pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
     let second = pen.second();
     let dots = [x + w - 26.0, y + 5.0, 26.0, 26.0];
     let width = |label: &str| kit::text_width_w(label, 12.5, Weight::Medium) + 20.0;
-    let download = [dots[0] - 6.0 - width(DOWNLOAD), y, width(DOWNLOAD), h];
-    let upload = [download[0] - 8.0 - width(UPLOAD), y, width(UPLOAD), h];
-    let chevron = [upload[0] - 8.0 - 34.0, y, 34.0, h];
-    let primary = [x, y, (chevron[0] - 2.0 - x).max(0.0), h];
     let label = format!(
         "{} {}",
         primary_label(host),
         kit::format_chord("enter", kit::MAC)
     );
-    pen.button(Stop::Primary, primary, &label, ButtonKind::Primary, false);
+    let compact = w < width(&label) + 36.0 + width(UPLOAD) + width(DOWNLOAD) + 56.0;
+    let transfer_width = |title| if compact { 32.0 } else { width(title) };
+    let download = [
+        dots[0] - 6.0 - transfer_width(DOWNLOAD),
+        y,
+        transfer_width(DOWNLOAD),
+        h,
+    ];
+    let upload = [
+        download[0] - 8.0 - transfer_width(UPLOAD),
+        y,
+        transfer_width(UPLOAD),
+        h,
+    ];
+    let chevron = [upload[0] - 8.0 - 34.0, y, 34.0, h];
+    let primary = [x, y, (chevron[0] - 2.0 - x).max(0.0), h];
+    let shown = if primary[2] < width(&label) {
+        primary_label(host)
+    } else {
+        &label
+    };
+    pen.button(Stop::Primary, primary, shown, ButtonKind::Primary, false);
     pen.button(Stop::Chevron, chevron, "", ButtonKind::Primary, false);
     pen.icon(
         [chevron[0] + 17.0, y + h * 0.5],
         Icon::ChevronDown,
         tokens::ON_LENS,
     );
-    pen.button(Stop::Upload, upload, UPLOAD, ButtonKind::Secondary, !open);
-    pen.button(
-        Stop::Download,
-        download,
-        DOWNLOAD,
-        ButtonKind::Secondary,
-        !open,
-    );
+    for (stop, rect, label, glyph) in [
+        (Stop::Upload, upload, UPLOAD, Glyph::Upload),
+        (Stop::Download, download, DOWNLOAD, Glyph::Download),
+    ] {
+        pen.button(
+            stop,
+            rect,
+            if compact { "" } else { label },
+            ButtonKind::Secondary,
+            !open,
+        );
+        if compact {
+            let ink = if open { pen.colors.text } else { second };
+            pen.glyph([rect[0] + rect[2] * 0.5, y + h * 0.5], glyph, ink);
+        }
+    }
     pen.hit(Stop::Dots, dots);
     if contains(dots, pen.pointer) {
         let wash = tokens::hover(pen.colors.dark);

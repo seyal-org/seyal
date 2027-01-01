@@ -17,7 +17,7 @@ fn open() -> App {
     app.overlay = crate::app::Overlay::ConnectionsView;
     app.cx.view.page = Page::Forwards;
     let lines = page(&mut app, Page::Forwards);
-    press(&mut app, &lines, NEW_FORWARD);
+    press(&mut app, &lines, "Server");
     assert!(up(&app));
     app
 }

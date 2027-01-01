@@ -240,6 +240,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "usage.export",
             "usage.summary",
             "kube.contexts",
+            "kube.namespaces",
             "kube.pane_context",
             "kube.pods",
         ],
@@ -825,7 +826,10 @@ pub(super) const FAMILIES: &[(&str, &[&str])] = &[
             "remote.fetch_open",
         ],
     ),
-    ("kube.read", &["kube.logs_pane", "kube.pods"]),
+    (
+        "kube.read",
+        &["kube.logs_pane", "kube.namespaces", "kube.pods"],
+    ),
     ("kube.exec", &["kube.exec_pane", "kube.port_forward"]),
 ];
 

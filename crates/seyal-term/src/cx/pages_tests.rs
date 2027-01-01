@@ -408,13 +408,18 @@ fn a_click_on_the_drawn_switch_is_the_switch() {
 fn new_forward_asks_for_the_host_on_the_page_and_names_it_in_a_tab() {
     let mut app = app();
     let lines = page(&mut app, Page::Forwards);
-    press(&mut app, &lines, NEW_FORWARD);
+    press(&mut app, &lines, "Server");
     let popup = app.cx.pages.0.borrow().popup.clone().expect("hosts");
     assert_eq!(popup.items.len(), 3);
     key(&mut app, Page::Forwards, NamedKey::Enter);
-    let form = app.form.as_ref().expect("the form");
-    assert_eq!(form.title, "New Forward on orders-db");
-    app.form = None;
+    assert!(app.form.is_none());
+    let lines = page(&mut app, Page::Forwards);
+    assert!(
+        lines
+            .iter()
+            .flat_map(|l| &l.controls)
+            .any(|c| c.spoken == "Server: orders-db")
+    );
     let lines = tab(&mut app, "h2", Tab::Forwards);
     press(&mut app, &lines, NEW_FORWARD);
     assert_eq!(
@@ -544,7 +549,8 @@ fn key_list() -> Value {
          "passphrase": "set", "hosts": [1, 2, 3, 4, 5, 6, 7, 8]},
         {"file": "/nowhere/.ssh/deploy_ed25519", "type": "ed25519", "in_agent": false,
          "passphrase": "set", "hosts": [1]},
-        {"file": "/nowhere/.ssh/legacy_rsa", "type": "rsa", "in_agent": false,
+        {"file": "/nowhere/.ssh/legacy_rsa", "public_file": "/nowhere/.ssh/legacy_rsa.pub",
+         "fingerprint": "SHA256:public-fixture", "type": "rsa", "in_agent": false,
          "passphrase": "none", "hosts": []}
     ], "agents": []})
 }
@@ -890,7 +896,7 @@ fn the_wheel_reaches_the_last_host_of_a_long_list() {
     app.overlay = crate::app::Overlay::ConnectionsView;
     app.cx.view.page = Page::Forwards;
     let lines = page(&mut app, Page::Forwards);
-    press(&mut app, &lines, NEW_FORWARD);
+    press(&mut app, &lines, "Server");
     crate::app::cx::view::wheel(&mut app, MouseScrollDelta::LineDelta(0.0, -30.0));
     assert_eq!(app.cx.pages.0.borrow().scroll, 0.0, "the page stays");
     let popup = app.cx.pages.0.borrow().popup.clone().expect("hosts");

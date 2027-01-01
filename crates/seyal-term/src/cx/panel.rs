@@ -29,7 +29,8 @@ mod tests;
 
 pub(super) use draw::keys as a11y_keys;
 pub(super) use draw::{accessible, accessible_click};
-use fields::{Check, Drafts, Effective, Field, KeyRow, Record};
+pub(super) use fields::Field;
+use fields::{Check, Drafts, Effective, KeyRow, Record};
 pub(super) use menu::{hop_of, open_host_menu};
 
 pub(super) const GO_TO_PANE: &str = "Go to Pane";
@@ -108,7 +109,7 @@ pub(in crate::app) struct State {
     scroll: f32,
     /// Hosts changed in a way that open panes do not have yet.
     applies: BTreeSet<String>,
-    /// The last typed edit that was saved, and what undoes it: `(host, field, params)`.
+    /// The last edit that was saved, and what undoes it: `(host, field, params)`.
     undo: Option<(String, Field, Value)>,
 }
 
@@ -461,17 +462,32 @@ fn changed(app: &mut App, host: &str, field: Field) {
     app.force_dirty = true;
 }
 
+pub(super) fn remember_choice(app: &mut App, host: &str, field: Field, before: Value) {
+    app.cx.panel.undo = Some((host.to_owned(), field, before));
+}
+
+pub(super) fn choice_undone(app: &mut App, host: &str, field: Field) {
+    app.cx
+        .panel
+        .undo
+        .take_if(|(id, saved, _)| id == host && *saved == field);
+    app.announce(format!("Undid the change to {}.", field.label()));
+}
+
 /// Puts back what the last saved edit of this host replaced. False when there is none.
 fn undo_last(app: &mut App, host: &str) -> bool {
-    let Some((_, field, params)) = app.cx.panel.undo.take_if(|(h, ..)| h == host) else {
+    let Some((_, field, mut params)) = app.cx.panel.undo.clone().filter(|(h, ..)| h == host) else {
         return false;
     };
-    let mut params = params;
+    if matches!(field, Field::Group | Field::Environment) {
+        view::undo_choice(app, host, field, &params);
+        return true;
+    }
     params["host_id"] = json!(host);
     match view::panel_call(app, "host.edit", params) {
         Ok(_) => {
             changed(app, host, field);
-            app.announce(format!("Undid the change to {}.", field.label()));
+            choice_undone(app, host, field);
         }
         Err(e) => refuse(app, host, field, fields::refusal(&e.message)),
     }
@@ -487,8 +503,23 @@ fn can_undo(app: &App, host: &str) -> bool {
 fn set(app: &mut App, host: &str, field: Field, mut params: Value) {
     params["host_id"] = json!(host);
     app.cx.panel.drafts.drop(host, field);
+    let before = view::record(app, host).and_then(|record| fields::undo_of(record, field));
+    let before = before.filter(|old| {
+        old.as_object().is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|(key, value)| params.get(key) != Some(value))
+        })
+    });
     match view::panel_call(app, "host.edit", params) {
-        Ok(_) => changed(app, host, field),
+        Ok(_) => {
+            if let Some(before) = before {
+                remember_choice(app, host, field, before);
+            } else if field == Field::ForwardAgent {
+                app.cx.panel.undo.take_if(|(id, ..)| id == host);
+            }
+            changed(app, host, field);
+        }
         Err(e) => {
             let why = fields::refusal(&e.message);
             app.cx.panel.drafts.set(host, field, String::new());

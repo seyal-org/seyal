@@ -147,6 +147,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "keys.list",
             "keys.mode",
             "kube.contexts",
+            "kube.namespaces",
             "kube.pane_context",
             "kube.pods",
             "layout.get",

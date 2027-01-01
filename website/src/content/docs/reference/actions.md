@@ -133,6 +133,7 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | Port forwards | `forward.close`, `forward.list`, `forward.open`, `forward.rule_add`, `forward.rule_edit`, `forward.rule_list`, `forward.rule_remove`, `forward.socket` |
 | SSH keys | `sshkey.add_to_agent`, `sshkey.generate`, `sshkey.list`, `sshkey.public_key` |
 | Kubernetes contexts, pods and logs | `kube.contexts`, `kube.exec_pane`, `kube.logs_pane`, `kube.open_pane`, `kube.pane_context`, `kube.pods`, `kube.port_forward` |
+| List up to 300 namespaces in the named Kubernetes `context` (**Not in release 1.0.0**) | `kube.namespaces` |
 | Find listening ports on this machine | `port.discover` |
 | Print a config snippet for an SSH server you run yourself | `service.ssh_config` |
 | Processor and memory use of sessions and this machine | `resource.host`, `resource.sessions` |

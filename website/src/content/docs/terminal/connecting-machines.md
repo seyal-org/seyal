@@ -99,7 +99,7 @@ Press **Cmd+Option+Shift+K**. The view covers the panes, and the sidebar and tit
 
 The left rail lists **All Hosts**, **Favorites**, **Recent**, **Open Now**, your groups, and under **More**: **Kubernetes**, **Forwards**, **SSH Keys**, **Activity** and **Agent Access**. In a narrower window the rail becomes a menu, and in a very narrow one the view shows one thing at a time.
 
-**Not in release 1.0.0.** The pages are also in one row under the title: **Hosts**, **Kubernetes**, **Forwards**, **Keys**, **Activity** and **Agent Access**, with no drop-down for pages. In a wide window the row sits beside the title; in a narrower one it has a line of its own, and a host list keeps a menu of its own for **All Hosts**, **Favorites**, **Recent**, **Open Now** and your groups, which lists hosts only. **Tab** reaches the row as one stop, and **Left** and **Right** move along it. On **All Hosts**, the servers that are open now (a pane or a forward) come first under **Open now**, with their pane counts, and are not listed again under their group.
+**Not in release 1.0.0.** See [what changed in Connections](/help/release-status/#connections) for page tabs, host settings, namespace selection, forwards and keys.
 
 In the list, search **Find a host, group or tag**. Click a group heading to fold it. Hosts without a group are under **No group**. **Tab** also reaches the **+** beside **Groups** and, on **Recent**, the **Remember hosts I type** switch. **Cmd+K** on a typed host under **Recent** lists **Save as Host…** and **Remove**. After the wheel, the selection is on a row that shows. The host you are on stays chosen and listed when it leaves the page, for example when its last pane closes on **Open Now**. If it is removed, nothing is chosen until you choose again, and what you had typed for it is not saved anywhere else.
 
@@ -339,7 +339,9 @@ Seyal has no key store, and it never stores a private key or a passphrase. Your 
 
 A key whose path is too long to hold is not listed, and the page says so.
 
-The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer in time shows **Not checked**. **Show Hosts Using These Keys** also says how many saved hosts use each; it runs `ssh -G` for every saved host. **Not in release 1.0.0.** Once it has, a key's row also names the first three servers that use it, and how many more. Seyal never opens a private key file: what the page shows comes from the public key and from your own `ssh-keygen` and `ssh-add`. An identity path through a symlink counts toward the same key.
+The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer in time shows **Not checked**. **Show Hosts Using These Keys** runs `ssh -G` for every saved host and gives the count for each key. An identity path through a symlink counts toward the same key.
+
+**Not in release 1.0.0.** See [key details and public-key copy](/help/release-status/#keys).
 
 **Create Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Load Key…** opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. **Install on Host…** opens a pane running the key-install command, as below. The Activity record says **Started key installation**: it records that the pane was launched, not the command's eventual exit, so inspect the pane for the result. It never labels this launch **Installed** or **Done** without an authoritative command outcome. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it.
 
@@ -407,6 +409,8 @@ A saved host can keep forward rules, so a port you use every day opens with one 
 
 The **Forwards** page of the Connections view, and a host's **Forwards** tab, show each forward as a sentence, such as `This Mac 8080 → db port 5432, by way of web`, with a switch. **Not in release 1.0.0.** The sentence reads `localhost:8080 opens port 5432 on db`, and a forward whose host connection was lost says **Lost connection**; its switch signs in again. **Off means the port is closed.** A forward that is on shows what it does now; after **Edit** the page says **Edited; turn it off and on to apply**. Turning one on signs in to the host first if needed. If that does not succeed shortly, Seyal says **The forward was not turned on**, and no later sign-in opens it. A port that is taken says who holds it and offers **use another port**. **Not in release 1.0.0.** It also names the next port nothing holds on this Mac, with a **Use 3001** button that moves the rule to it. **New Forward…** asks which way the port goes: **Use a port on the host from this Mac**, **Let the host use a port on this Mac** or **Browse the web through the host**, then the ports. A forward can turn on together with the host's other forwards. A forward's `···` menu has **Edit**, **Open in Browser** (a local forward that is on) and **Remove Rule**. A rule saved to listen on all interfaces says so in its row and in **Edit**, and saving keeps it.
 
+**Not in release 1.0.0.** See [create a forward on the page](/help/release-status/#forwards).
+
 From a terminal:
 
 ```sh
@@ -444,6 +448,8 @@ In the window:
 - **Kubernetes page.** The Connections view lists each context from your kubeconfig and searches **Find a context**. For the selected one, type a namespace and press **Open Shell** (Return) for a new tab, or Option+Return (Alt+Return on Linux) for a split to the right. Seyal reads the list with your own `kubectl` when the view opens. A context whose context, cluster, user or namespace name is over 253 bytes is listed with the reason and cannot be used. A line above the list says why something could not be read, and how many contexts were left out. **Space** presses the button that has the keyboard. A context typed by its exact name is listed first and is the one **Return** opens; part of a name lights the first match.
 - **Pane badge.** A pane opened on a context shows the context and namespace after its title, for example `prod · payments`. It shows them only while its shell is at the prompt or one of your `kube.tools` programs is in front. While anything else runs there (an editor, a script, `ssh`, `sudo`), and once you switch context or change `KUBECONFIG` inside the pane, it says `unknown` rather than guess. A new pane gets its badge once its shell has shown a prompt; that needs shell integration (zsh, bash and fish, with `terminal.shell_integration` on). While kubectl, k9s or another of your `kube.tools` programs runs in any other pane, that pane shows the context the program is using. An open window can take up to about ten seconds to catch up.
 - **Environment label.** A pane opened on a labelled context shows the label. If the pane then leaves that context (you switch it, or `KUBECONFIG` changes), a label such as `staging` goes, because it may no longer be true. A protected label such as `prod` stays with its lock until you close the pane, so a switch never drops the protection.
+
+**Not in release 1.0.0.** See [choose a namespace and work with its pods](/help/release-status/#kubernetes).
 
 From the CLI and for agents:
 

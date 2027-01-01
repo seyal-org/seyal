@@ -144,11 +144,8 @@ fn forwards_lines(data: &Data, only: Option<&str>, query: &str) -> Vec<Line> {
         }
         lines.extend(forward_lines(host, &rows));
     }
-    let new = Control::new(
-        Cmd::NewForward(only.map(str::to_owned)),
-        NEW_FORWARD,
-        Look::Button,
-    );
+    let new =
+        only.map(|host| Control::new(Cmd::NewForward(host.to_owned()), NEW_FORWARD, Look::Button));
     let none = lines.is_empty();
     if let Some(why) = &data.hosts_problem {
         lines.insert(0, Line::new(Body::Problem(why.clone())));
@@ -158,122 +155,23 @@ fn forwards_lines(data: &Data, only: Option<&str>, query: &str) -> Vec<Line> {
     }
     if none && searched {
         lines.push(Line::new(Body::Quiet(NO_FORWARD_MATCH.to_owned())));
-        lines.push(Line::new(Body::Footer(FOOTER_NOTE.to_owned())).with(new));
     } else if none {
         let inside = forward_form::this_machine_inside();
         let detail =
             format!("A forward lets {inside} use a port on a host, or the other way round.");
-        lines.push(Line::new(Body::Empty(NO_FORWARDS.to_owned(), detail)).with(new));
-    } else {
+        let empty = Line::new(Body::Empty(NO_FORWARDS.to_owned(), detail));
+        lines.push(
+            new.clone()
+                .map_or_else(|| empty.clone(), |control| empty.clone().with(control)),
+        );
+    }
+    if let Some(new) = new
+        && (!none || searched)
+    {
         lines.push(Line::new(Body::Footer(FOOTER_NOTE.to_owned())).with(new));
     }
+
     lines
-}
-
-const SHOW_USAGE: &str = "Show Hosts Using These Keys";
-const USAGE_RUNS: &str =
-    "Runs ssh -G for each saved host, and with it any Match exec line of your SSH config.";
-const USAGE_ASKING: &str = "Asking ssh about your saved hosts\u{2026}";
-
-/// The button that asks which hosts use the keys, and what pressing it runs.
-fn usage_lines(app: &App) -> [Line; 1] {
-    if app.cx.pages.0.borrow().keys_asking {
-        return [Line::new(Body::Quiet(USAGE_ASKING.to_owned()))];
-    }
-    let show = Control::new(Cmd::ShowUsage, SHOW_USAGE, Look::Button);
-    [Line::new(Body::Quiet(USAGE_RUNS.to_owned())).with(show)]
-}
-
-const PATH_OMITTED: &str = "Some keys are not listed: a path in your SSH config is too long";
-
-fn key_lines(app: &App) -> Vec<Line> {
-    let head = |sub: String| Line::new(Body::Head("SSH Keys".into(), sub));
-    let kept = app.cx.pages.0.borrow().keys.clone();
-    let list = match kept {
-        None => {
-            return vec![
-                head(String::new()),
-                Line::new(Body::Quiet(READING_KEYS.to_owned())),
-            ];
-        }
-        Some(Err(why)) => {
-            // An older service lists them all the same when asked in full.
-            let older = why == keys::OLD_SERVICE;
-            let mut lines = vec![head(String::new()), Line::new(Body::Problem(why))];
-            if older {
-                lines.extend(usage_lines(app));
-            }
-            return lines;
-        }
-        Some(Ok(list)) => list,
-    };
-    let sub = if list.dir.is_empty() {
-        String::new()
-    } else {
-        format!("in {}", list.dir)
-    };
-    let create = Control::new(Cmd::CreateKey, CREATE_KEY, Look::Button);
-    let mut lines = vec![head(sub).with(create)];
-    lines.extend(list.keys.iter().map(key_line));
-    // Core counts both reasons together.
-    if list.omitted > 0 {
-        let (keys, are, their) = match list.omitted {
-            1 => ("key", "is", "its path is"),
-            _ => ("keys", "are", "their paths are"),
-        };
-        lines.push(Line::new(Body::Quiet(format!(
-            "{} more {keys} {are} not listed: too many keys, or {their} too long",
-            list.omitted
-        ))));
-    }
-    if list.unshown > 0 {
-        lines.push(Line::new(Body::Quiet(format!(
-            "{} not listed: a path holds characters that cannot be shown",
-            match list.unshown {
-                1 => "1 key is".to_owned(),
-                n => format!("{n} keys are"),
-            }
-        ))));
-    }
-    if list.path_omitted {
-        lines.push(Line::new(Body::Quiet(PATH_OMITTED.to_owned())));
-    }
-    if list.keys.iter().any(|key| key.usage_unasked) {
-        lines.extend(usage_lines(app));
-    }
-    lines.push(Line::new(Body::Quiet(KEYS_NOTE.to_owned())));
-    lines
-}
-
-fn key_line(key: &KeyRow) -> Line {
-    let state = keys::state_word(key);
-    let used = keys::used_by(key);
-    let agent = keys::agent_words(key);
-    let detail = match (used.is_empty(), agent.is_empty()) {
-        (_, true) => used,
-        (true, false) => agent.to_owned(),
-        (false, false) => format!("{used} \u{b7} {agent}"),
-    };
-    let line = Line::new(Body::Key {
-        name: key.name.clone(),
-        state: state.to_owned(),
-        detail,
-        servers: keys::servers_words(key),
-    });
-    let file = key.file.clone();
-    let menu = |file: String| {
-        let spoken = format!("Key actions: {}", key.name);
-        Control::new(Cmd::KeyMenu(file), "\u{b7}\u{b7}\u{b7}", Look::Dots).said(spoken)
-    };
-    if state == "No passphrase" {
-        line.with(menu(file))
-    } else if key.in_agent {
-        let spoken = format!("{INSTALL}: {}", key.name);
-        line.with(Control::new(Cmd::PickInstall(file), INSTALL, Look::Button).said(spoken))
-    } else {
-        let spoken = format!("{LOAD}: {}", key.name);
-        line.with(Control::new(Cmd::Load(file), LOAD, Look::Button).said(spoken))
-    }
 }
 
 /// Every word of what a record shows that the search field looks in.
@@ -444,9 +342,20 @@ pub(super) fn lines(app: &App, scope: &Scope) -> Vec<Line> {
                 ""
             };
             lines.extend(forwards_lines(data, only, query));
+            if only.is_none() {
+                if data.hosts.is_empty() {
+                    if !data.hosts_unread {
+                        lines.push(Line::new(Body::Quiet(
+                            "Save a host to open a forward.".to_owned(),
+                        )));
+                    }
+                } else if !data.hosts_unread {
+                    lines.push(inline::line(app, data));
+                }
+            }
         }
         (Some(Tab::Agents), Some(data)) => lines.extend(agent_lines(data, only)),
-        (None, _) if matches!(scope, Scope::Page(Page::Keys)) => lines.extend(key_lines(app)),
+        (None, _) if matches!(scope, Scope::Page(Page::Keys)) => lines.extend(key_page::lines(app)),
         (None, _) => {}
     }
     // Last, so that no row moves under the pointer.

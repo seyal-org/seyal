@@ -1299,6 +1299,13 @@ visibility = "automation"
 keywords = ["ssh", "key", "ssh-copy-id", "authorized_keys", "install"]
 consequence = "Opens a pane that connects to the host and adds the key to ~/.ssh/authorized_keys there."
 
+["kube.namespaces"]
+title = "List Namespaces…"
+description = "List namespace names on a context. Asks the cluster once, when you run it."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "cluster", "namespace"]
+
 # Pod actions (#454, CONN-009). The Connections popover's Kubernetes section opens them on a pod.
 ["kube.pods"]
 title = "List Pods…"

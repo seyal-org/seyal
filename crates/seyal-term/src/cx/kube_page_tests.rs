@@ -311,7 +311,14 @@ fn recent_namespaces_are_suggested_newest_first() {
     press(&mut app, NamedKey::ArrowDown);
     press(&mut app, NamedKey::Enter);
     assert_eq!(namespace(&app, &context), "web");
-    assert!(launched(&app).is_empty(), "picking opens nothing");
+    assert_eq!(
+        launched(&app),
+        [(
+            "kube.namespaces".to_owned(),
+            json!({"context": "staging-eu"})
+        )],
+        "picking does not open a pane"
+    );
 }
 
 #[test]
@@ -1242,4 +1249,127 @@ fn scrolling_a_compact_kubernetes_panel_keeps_pod_rows_out_of_its_heading() {
         "clip {clip:?}, top {top}, heading click {click_hits}"
     );
     assert!(super::click(&mut app, Page::Kubernetes, [55.0, top + 8.0]));
+}
+
+#[test]
+fn the_namespace_picker_lists_and_selects_a_namespace_from_core() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    focus_on(&app, Focus::Namespace);
+    assert!(press(&mut app, NamedKey::ArrowDown));
+    assert_eq!(
+        launched(&app),
+        [(
+            "kube.namespaces".to_owned(),
+            json!({"context": "staging-eu"})
+        )]
+    );
+    assert!(said(&app).iter().any(|s| s.contains("Reading namespaces")));
+
+    assert!(answered(
+        &mut app,
+        "kube.namespaces",
+        &json!({"context": "staging-eu", "namespaces": ["from-core", "payments"], "omitted": 0}),
+    ));
+    assert!(said(&app).iter().any(|s| s.contains("from-core")));
+    let at = places(&app, AREA);
+    let rows = suggestions(&app, &selected(&app).unwrap());
+    let row = at.suggest.iter().find(|(i, _)| rows[*i].0 == "from-core");
+    click_at(&mut app, row.expect("new namespace has a clickable row").1);
+    assert_eq!(namespace(&app, &selected(&app).unwrap()), "from-core");
+    assert_eq!(
+        launched(&app).len(),
+        1,
+        "picking launches no pane or pod read"
+    );
+}
+
+#[test]
+fn a_namespace_list_refusal_leaves_the_typed_field_usable() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    text_in_namespace(&mut app, "manual");
+    assert!(press(&mut app, NamedKey::ArrowDown));
+    assert!(answered(
+        &mut app,
+        "kube.namespaces",
+        &json!({"error": {
+            "code": "namespaces_forbidden",
+            "message": "Not allowed to list namespaces."
+        }}),
+    ));
+    let why = "Not allowed to list namespaces. You can type a namespace.";
+    assert!(said(&app).iter().any(|s| s == why));
+    assert_eq!(namespace(&app, &selected(&app).unwrap()), "manual");
+    assert!(namespace_focused(&app));
+    text_in_namespace(&mut app, "other-team");
+    load(&mut app);
+    assert_eq!(
+        launched(&app).pop(),
+        Some((
+            "kube.pods".to_owned(),
+            json!({"context": "staging-eu", "namespace": "other-team"})
+        ))
+    );
+}
+
+#[test]
+fn a_late_namespace_reply_does_not_replace_the_current_contexts_list() {
+    let mut app = app();
+    let pending = |app: &App| match app.cx.kube.0.borrow().namespace_read.as_ref() {
+        Some((_, namespaces::Read::Waiting(n))) => *n,
+        _ => panic!("a namespace list is waiting"),
+    };
+    let reply = |n: u64, context: &str, namespace: &str| {
+        json!({"context": context, "namespaces": [namespace], "omitted": 0,
+            "cx_asked": crate::app::cx::requests::tag("namespaces", n)})
+    };
+    pick_context(&mut app, "prod-eu");
+    focus_on(&app, Focus::Namespace);
+    press(&mut app, NamedKey::ArrowDown);
+    let previous = pending(&app);
+    pick_context(&mut app, "staging-eu");
+    focus_on(&app, Focus::Namespace);
+    let field = places(&app, AREA).field;
+    // A click on the text editor offers local choices without asking the cluster.
+    click_at(&mut app, namespace_area(field));
+    assert_eq!(launched(&app).len(), 1);
+    click_at(&mut app, namespaces::chevron_area(field));
+    let current = pending(&app);
+    assert_ne!(previous, current);
+    assert!(app.cx_answered("kube.namespaces", &reply(previous, "prod-eu", "prod-only")));
+    assert_eq!(pending(&app), current);
+    assert!(app.cx_answered(
+        "kube.namespaces",
+        &reply(current, "staging-eu", "staging-only")
+    ));
+    let words = said(&app);
+    assert!(!words.iter().any(|s| s.contains("prod-only")));
+    assert!(words.iter().any(|s| s.contains("staging-only")));
+}
+
+#[test]
+fn the_namespace_picker_reaches_the_last_option_in_a_compact_panel() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    focus_on(&app, Focus::Namespace);
+    let compact = [8.0, 70.0, 480.0, 290.0];
+    app.cx.kube.0.borrow_mut().area = compact;
+    press(&mut app, NamedKey::ArrowDown);
+    let names: Vec<_> = (0..16).map(|i| format!("team-{i:02}")).collect();
+    assert!(answered(
+        &mut app,
+        "kube.namespaces",
+        &json!({"context": "staging-eu", "namespaces": names, "omitted": 0}),
+    ));
+    for _ in 0..20 {
+        assert!(press(&mut app, NamedKey::ArrowDown));
+    }
+    let at = places(&app, compact);
+    let options = suggestions(&app, &selected(&app).unwrap());
+    let &(i, [_, y, _, h]) = at.suggest.last().expect("last choice is visible");
+    assert!(y + h <= compact[1] + compact[3]);
+    assert_eq!(options[i].0, "team-15");
+    assert!(press(&mut app, NamedKey::Enter));
+    assert_eq!(namespace(&app, &selected(&app).unwrap()), "team-15");
 }

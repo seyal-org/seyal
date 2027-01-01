@@ -24,11 +24,15 @@ pub(super) struct KeyRow {
     /// The private key's path, as Add to Agent takes it.
     pub file: String,
     pub name: String,
+    pub kind: Option<String>,
+    /// Core reported a companion .pub file. Copy asks Core to validate and read it.
+    pub public_ready: bool,
+    pub public_copy_unavailable: Option<String>,
     pub in_agent: bool,
     pub passphrase: Passphrase,
     /// Saved hosts that use the key.
     pub hosts: usize,
-    /// The labels of the first few of those hosts, as Core names them; empty when it names none.
+    /// The labels of those hosts, as Core names them; empty when it names none.
     pub servers: Vec<String>,
     /// Which hosts use it was not asked, so nothing is said of that.
     pub usage_unasked: bool,
@@ -144,6 +148,12 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
             Some(KeyRow {
                 name: panels::plain(&base_name(&file), 80),
                 file,
+                kind: key["type"].as_str().map(|kind| panels::plain(kind, 32)),
+                public_ready: key["public_file"].as_str().is_some_and(|s| !s.is_empty())
+                    && key["public_copy_unavailable"].as_str().is_none(),
+                public_copy_unavailable: key["public_copy_unavailable"]
+                    .as_str()
+                    .map(|reason| panels::plain(reason, 160)),
                 in_agent: key["in_agent"].as_bool().unwrap_or(false),
                 passphrase: match key["passphrase"].as_str() {
                     Some("set") => Passphrase::Set,
@@ -157,7 +167,6 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
                     .flatten()
                     .filter_map(|host| host["label"].as_str())
                     .map(|label| panels::plain(label, 40))
-                    .take(SERVERS_SHOWN)
                     .collect(),
                 // Without the key's own line no agent's keys can be matched against it.
                 agents_unread: agents_unread || incomplete && key["fingerprint"].is_null(),
@@ -218,10 +227,11 @@ pub(super) fn servers_words(key: &KeyRow) -> String {
     if key.servers.is_empty() {
         return String::new();
     }
-    let more = key.hosts.saturating_sub(key.servers.len());
+    let shown = &key.servers[..key.servers.len().min(SERVERS_SHOWN)];
+    let more = key.hosts.saturating_sub(shown.len());
     match more {
-        0 => key.servers.join(", "),
-        n => format!("{}, +{n} more", key.servers.join(", ")),
+        0 => shown.join(", "),
+        n => format!("{}, +{n} more", shown.join(", ")),
     }
 }
 

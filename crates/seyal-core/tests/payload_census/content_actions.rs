@@ -32,6 +32,10 @@ pub(super) const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "a context name of at most 253 bytes and a namespace of at most 63: control frame",
     ),
     (
+        "kube.namespaces",
+        "names only: at most 300 namespace names of at most 63 bytes, in a control frame",
+    ),
+    (
         "kube.pods",
         "names only: at most 300 pods with names of at most 253 bytes and 8 container names of at most 63, in a metadata frame",
     ),

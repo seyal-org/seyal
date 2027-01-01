@@ -91,7 +91,14 @@ fn the_reach_of_common_grants_is_what_it_should_be() {
     );
     assert_eq!(
         all["kube_can"],
-        json!(["pods", "logs", "exec", "port_forward", "open_pane"])
+        json!([
+            "pods",
+            "namespaces",
+            "logs",
+            "exec",
+            "port_forward",
+            "open_pane"
+        ])
     );
     assert_eq!(
         all["destination_can"],
@@ -113,11 +120,11 @@ fn the_reach_of_common_grants_is_what_it_should_be() {
         (&json!("none"), &json!("none"))
     );
     // Limited to a context, a grant cannot make the pane the other actions open.
-    assert_eq!(contexts["kube_can"], json!(["pods"]));
+    assert_eq!(contexts["kube_can"], json!(["pods", "namespaces"]));
     let read = remote("read", json!({"scopes": ["read"]}));
     assert_eq!(
         (&read["host_can"], &read["kube_can"]),
-        (&json!([]), &json!(["pods"]))
+        (&json!([]), &json!(["pods", "namespaces"]))
     );
     // Allowed on a context only, it may still check and connect every host.
     let kube_read = remote("kube read", json!({"families": ["kube.read"]}));
@@ -360,6 +367,7 @@ impl World {
                 ("host.remove", with(json!({"not_a_parameter": true}))),
             ],
             "context: list pods" => vec![("kube.pods", json!({"context": target}))],
+            "context: list namespaces" => vec![("kube.namespaces", json!({"context": target}))],
             "context: look at logs" => placed(json!({"context": target, "pod": "p"}))
                 .map(|p| ("kube.logs_pane", p))
                 .to_vec(),
@@ -407,8 +415,9 @@ const HOST_PHRASES: [&str; 6] = [
     "host: connect",
     "host: change or remove",
 ];
-const CONTEXT_PHRASES: [&str; 5] = [
+const CONTEXT_PHRASES: [&str; 6] = [
     "context: list pods",
+    "context: list namespaces",
     "context: look at logs",
     "context: run commands",
     "context: forward ports",
@@ -427,7 +436,7 @@ fn claimed(remote: &Value) -> BTreeSet<&'static str> {
             .as_array()
             .is_some_and(|all| all.iter().any(|w| w == word))
     };
-    let table: [(&str, &str, &str); 14] = [
+    let table: [(&str, &str, &str); 15] = [
         ("host_can", "exec", "host: run commands"),
         ("host_can", "open_pane", "host: open panes"),
         ("host_can", "forward", "host: use forwards"),
@@ -435,6 +444,7 @@ fn claimed(remote: &Value) -> BTreeSet<&'static str> {
         ("host_can", "connect", "host: connect"),
         ("host_can", "edit", "host: change or remove"),
         ("kube_can", "pods", "context: list pods"),
+        ("kube_can", "namespaces", "context: list namespaces"),
         ("kube_can", "logs", "context: look at logs"),
         ("kube_can", "exec", "context: run commands"),
         ("kube_can", "port_forward", "context: forward ports"),

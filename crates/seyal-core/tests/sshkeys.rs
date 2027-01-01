@@ -46,6 +46,66 @@ fn keygen(file: &Path, passphrase: &str, comment: &str) {
     assert!(st.success());
 }
 
+#[test]
+fn copy_public_key_refuses_a_public_symlink_before_running_keygen() {
+    let dir = common::unique_dir("sshkeys-public-link");
+    let private = dir.join("id_only_fixture");
+    let public = private.with_extension("pub");
+    std::fs::write(&private, "ssh-ed25519 AAAA mock-key\n").unwrap();
+    std::os::unix::fs::symlink(&private, &public).unwrap();
+    let fake = dir.join("keygen");
+    common::write_program(
+        &fake,
+        "#!/bin/sh\n: > \"${0%/*}/keygen-ran\"\nprintf '256 SHA256:fake mock-key (ED25519)\\n'\n",
+    );
+    let runtime = Runtime::with_state(Some(dir.join("layout.json")));
+    for (key, value) in [
+        ("remote.ssh_key_dir", &dir),
+        ("remote.ssh_keygen_path", &fake),
+    ] {
+        ok(
+            &runtime,
+            "settings.set",
+            json!({"key": key, "value": value}),
+        );
+    }
+    let refusal = runtime.call("sshkey.public_key", json!({"file": private}));
+    assert!(
+        refusal.is_err(),
+        "copy must refuse a .pub link to the private half"
+    );
+    assert!(refusal.unwrap_err().message.contains("symbolic link"));
+    assert!(!dir.join("keygen-ran").exists());
+    let _ = common::remove_own(&dir);
+}
+
+#[test]
+fn copy_public_key_returns_a_passphrase_protected_keys_public_half() {
+    let dir = common::unique_dir("sshkeys-public-copy");
+    let private = dir.join("id_locked_fixture");
+    let public = private.with_extension("pub");
+    keygen(&private, PASSPHRASE, "copy fixture");
+    let runtime = Runtime::with_state(Some(dir.join("layout.json")));
+    ok(
+        &runtime,
+        "settings.set",
+        json!({"key": "remote.ssh_key_dir", "value": dir}),
+    );
+    let copied = ok(&runtime, "sshkey.public_key", json!({"file": private}));
+    assert_eq!(
+        copied["public_key"],
+        std::fs::read_to_string(&public).unwrap().trim()
+    );
+    assert_eq!(copied["public_file"], public.to_str().unwrap());
+    assert!(
+        copied["fingerprint"]
+            .as_str()
+            .unwrap()
+            .starts_with("SHA256:")
+    );
+    let _ = common::remove_own(&dir);
+}
+
 /// A private `ssh-agent` on `sock`, killed on drop.
 struct Agent(Child);
 impl Drop for Agent {

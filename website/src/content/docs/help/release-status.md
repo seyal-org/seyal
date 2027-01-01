@@ -58,6 +58,43 @@ These are in the source after 1.0.0. They are not in that release, and the guide
 | Antigravity CLI, and hooks, resume and tool registration for more agents. What was tested differs per agent | [Agent integrations](/agents/integrations/) and the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) |
 | Use Option as Alt on macOS, and text editing keys in forms | [Keyboard shortcuts](/start/keyboard/) |
 | Pane colors in the diagnostics report, and colors and input modes kept across a live handoff | [Support](/help/support/#report-wrong-terminal-colors) and [updates](/help/updates/#before-restarting-the-service) |
+| Connections page tabs, host overview and settings, Kubernetes namespace selection, on-page forwards, and SSH key details | [Connections](#connections) |
+
+### Connections
+
+Open [the Connections view](/terminal/connecting-machines/#the-connections-view) with **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux).
+
+**Not in release 1.0.0.** **Hosts**, **Kubernetes**, **Forwards**, **Keys**, **Activity** and **Agent Access** are in one row. It sits beside the title in a wide window and has a line of its own in a narrower one. **Tab** reaches the row as one stop, and **Left** and **Right** move along it. The host list menu contains **All Hosts**, **Favorites**, **Recent**, **Open Now** and your groups.
+
+**Not in release 1.0.0.** On **All Hosts**, servers with an open pane or forward appear once at the top under **Open now**. Each row gives the number of panes. Opening or closing a pane updates the count and moves its server to or from the top as needed.
+
+**Not in release 1.0.0.** A host opens on **Overview**, with its open panes, forwards and agent access. **Return** opens a new pane or goes to an existing one. **Option+Return** (**Alt+Return** on Linux) opens a split. **Copy Files…** needs an open pane on the host. The last tab is **Settings**, where the host fields are now kept.
+
+#### Host settings
+
+**Not in release 1.0.0.** Under **Settings**, help below **Connect through** explains the order of jump hosts. **Key** is the key SSH uses to sign in, and **Label** follows the group unless you set one on the host.
+
+**Not in release 1.0.0.** When **Settings** offers undo after a save, **Cmd+Z** (**Ctrl+Z** on Linux) restores the previous value. If you enter a port outside 1 to 65535, the field explains why and the host keeps its previous port.
+
+**Not in release 1.0.0.** **Test Connection** gives a one-sentence result. It says when sign-in succeeded and the host is ready, names the rejected key when known, or names the host that gave no answer. A host-key or system-check failure has its own result.
+
+#### Kubernetes
+
+**Not in release 1.0.0.** Choose a context on **Kubernetes**, then click the **Namespace** arrow or press **Down** in the field to ask the cluster for namespaces. Use **Up** and **Down** to move through the list and **Return** to choose. If the cluster refuses the list, Seyal says **Not allowed to list namespaces. You can type a namespace.** The field still accepts typing.
+
+**Not in release 1.0.0.** The pod list uses **Keeps crashing** for `CrashLoopBackOff`, **Starting** for `ContainerCreating` and **Finished** for `Completed`. **Problems** shows only pods in trouble, and **All** restores the full list.
+
+**Not in release 1.0.0.** Choose a pod to use its **Shell**, **Logs** or **Forward…** buttons. With the pod list focused, press **S**, **L** or **F** for the same actions.
+
+#### Forwards
+
+**Not in release 1.0.0.** A rule reads as a sentence such as `localhost:8080 opens port 80 on staging-web`. Use its switch to turn it on and off or to reconnect after **Lost connection**. If a program already holds the port, Seyal names it and offers the next free port with a button such as **Use 8081**.
+
+**Not in release 1.0.0.** In **New forward** on the **Forwards** page, pick a host and enter the port to reach. You can set a different listening port. The sentence shows the address you’ll use. Seyal checks a local listening port as you edit. Choose the reverse direction to let the server reach a port on this computer. **Open** starts the forward in place. **Find a forward** searches the page, and an open local forward has **Copy Address** in its menu.
+
+#### Keys
+
+**Not in release 1.0.0.** Choose a key to see whether your SSH agent has it. Select **Show Hosts Using These Keys** to check which saved hosts use each key. The details also show when no hosts use it. **Copy Public Key** uses only the key’s public file, including for keys protected by a passphrase. If Seyal cannot copy it, the details explain why. Your SSH tools handle private keys and passphrases.
 
 ## Planned
 

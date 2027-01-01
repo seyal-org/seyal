@@ -27,6 +27,13 @@ case " $* " in
     cat "$D/view.json";;
   *" get pods "*)
     cat "$D/pods.json";;
+  *" get namespaces "*)
+    if [ -f "$D/namespaces.error" ]; then
+      cat "$D/namespaces.error" >&2
+      exit 1
+    fi
+    printf 'KUBERC=%s\n' "$KUBERC" >> "$D/namespaces.env"
+    cat "$D/namespaces.json";;
   *" exec "*|*" logs "*|*" port-forward "*)
     for a in "$@"; do case "$a" in exec|logs|port-forward) verb=$a;; esac; done
     echo $$ >> "$D/pid.$verb"
@@ -139,6 +146,105 @@ fn activity(e: &Env) -> Vec<Value> {
         .as_array()
         .cloned()
         .unwrap_or_default()
+}
+
+#[test]
+fn namespaces_keep_only_bounded_names_on_the_requested_context() {
+    let e = env("namespace-list");
+    let mut items = vec![
+        json!({"metadata": {"name": "team-b", "annotations": {"private": CANARY}}}),
+        json!({"metadata": {"name": "--invalid"}}),
+    ];
+    items.extend((0..301).map(|n| json!({"metadata": {"name": format!("team-{n}")}})));
+    std::fs::write(
+        e.dir.join("namespaces.json"),
+        json!({"items": items}).to_string(),
+    )
+    .unwrap();
+    let listed = ok(&e.rt, "kube.namespaces", json!({"context": "dev"}));
+    assert_eq!(listed["context"], "dev");
+    assert_eq!(listed["namespaces"][0], "team-b");
+    assert_eq!(listed["namespaces"].as_array().unwrap().len(), 300);
+    assert_eq!(listed["omitted"], 3);
+    assert!(!listed.to_string().contains(CANARY));
+    let command = "--context dev get namespaces -o json --request-timeout=15s";
+    assert_eq!(runs(&e), [command]);
+    assert!(log(&e).contains(&format!(
+        "{command} | KUBECONFIG={}",
+        e.dir.join("kubeconfig").display()
+    )));
+    assert_eq!(
+        std::fs::read_to_string(e.dir.join("namespaces.env")).unwrap(),
+        "KUBERC=off\n"
+    );
+    let recorded = activity(&e);
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0]["action"], "kube.namespaces");
+    assert!(!recorded[0].to_string().contains(CANARY));
+    let _ = common::remove_own(&e.dir);
+}
+
+#[test]
+fn namespaces_denial_has_a_clear_message_and_no_stderr() {
+    let e = env("namespace-denial");
+    std::fs::write(
+        e.dir.join("namespaces.error"),
+        format!("Error from server (Forbidden): namespaces is forbidden: User \"{CANARY}\" cannot list resource \"namespaces\" in API group \"\" at the cluster scope"),
+    )
+    .unwrap();
+    let denied =
+        e.rt.call("kube.namespaces", json!({"context": "dev"}))
+            .unwrap_err();
+    assert_eq!(denied.code, "namespaces_forbidden");
+    assert_eq!(denied.message, "Not allowed to list namespaces.");
+    assert!(!activity(&e)[0].to_string().contains(CANARY));
+    let _ = common::remove_own(&e.dir);
+}
+
+#[test]
+fn namespaces_cannot_bypass_context_family_or_protection_limits() {
+    use seyal_core::access::{Caller, with_caller};
+
+    let e = env("namespace-rules");
+    let config = e.dir.join("state").join("config.toml");
+    std::fs::write(
+        &config,
+        "version = 1\n[environments.prod]\ncontexts = [\"prod\"]\n",
+    )
+    .unwrap();
+    ok(&e.rt, "config.reload", json!({"path": config}));
+    let base = Caller {
+        remote_grant: Some("test-grant".into()),
+        families: Some(vec!["kube.read".into()]),
+        ..Caller::full()
+    };
+    let denied = |caller, action, context| {
+        with_caller(Some(caller), || {
+            e.rt.call(action, json!({"context": context}))
+        })
+        .unwrap_err()
+        .code
+    };
+    assert_eq!(
+        denied(base.clone(), "kube.namespaces", "prod"),
+        "protected_target"
+    );
+    let wrong_context = Caller {
+        kube_contexts: Some(vec!["somewhere-else".into()]),
+        ..base.clone()
+    };
+    let wrong_family = Caller {
+        families: Some(vec!["kube.exec".into()]),
+        ..base
+    };
+    for caller in [wrong_context, wrong_family] {
+        assert_eq!(
+            denied(caller.clone(), "kube.namespaces", "dev"),
+            denied(caller, "kube.pods", "dev"),
+        );
+    }
+    assert!(runs(&e).is_empty(), "{:?}", runs(&e));
+    let _ = common::remove_own(&e.dir);
 }
 
 #[test]

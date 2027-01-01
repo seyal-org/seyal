@@ -8,6 +8,8 @@ enum Node {
     None,
     Context(String),
     Namespace,
+    NamespaceChoices,
+    NamespaceOption(String),
     Open,
     Load,
     Filter(bool),
@@ -74,7 +76,36 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
     if let Some(why) = app.cx.kube.0.borrow().error {
         field = format!("Namespace, invalid. {why}");
     }
-    say(Node::Namespace, field, focus == Focus::Namespace);
+    let lit = app.cx.kube.0.borrow().suggesting.clone();
+    say(
+        Node::Namespace,
+        field,
+        focus == Focus::Namespace && lit.is_none(),
+    );
+    let picker = if lit.is_some() {
+        "expanded"
+    } else {
+        "collapsed"
+    };
+    say(
+        Node::NamespaceChoices,
+        format!("Choose namespace, button, {picker}"),
+        false,
+    );
+    if let Some(status) = namespaces::status(app, &context) {
+        say(Node::None, status, false);
+    }
+    if let Some(lit) = lit {
+        for (name, hint) in suggestions(app, &context) {
+            let words = if hint.is_empty() {
+                format!("{name}, namespace option")
+            } else {
+                format!("{name}, namespace option, {hint}")
+            };
+            let on = lit == name;
+            say(Node::NamespaceOption(name), words, on);
+        }
+    }
     say(Node::Open, OPEN_SHELL.to_owned(), focus == Focus::Open);
     say(Node::None, open_words(app, &context), false);
     let pods = shown_pods(app, &context);
@@ -180,6 +211,8 @@ pub(in crate::app) fn accessible_click(app: &mut App, at: usize) -> bool {
             focus_on(app, Focus::List);
         }
         Node::Namespace => focus_on(app, Focus::Namespace),
+        Node::NamespaceChoices => namespaces::toggle(app),
+        Node::NamespaceOption(name) => pick(app, Some(name)),
         Node::Open => open_shell(app, false),
         Node::Load => load(app),
         Node::Filter(only) => {

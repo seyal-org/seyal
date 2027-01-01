@@ -8,6 +8,8 @@
 //! and connects nowhere (a `Match exec` line in that config still runs, as for any ssh run). No
 //! remote command, nothing in the background.
 
+mod public_key;
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -196,6 +198,15 @@ pub(super) fn run(
     args: &[&str],
     env: &[(&str, Option<&str>)],
 ) -> Option<crate::remote::Output> {
+    run_with_input(program, args, env, None)
+}
+
+fn run_with_input(
+    program: &str,
+    args: &[&str],
+    env: &[(&str, Option<&str>)],
+    input: Option<&[u8]>,
+) -> Option<crate::remote::Output> {
     let mut c = crate::childenv::command(program);
     c.args(args);
     // No prompt can appear: nothing reads a terminal, and no askpass helper is started.
@@ -209,7 +220,7 @@ pub(super) fn run(
     }
     // No Seyal socket or credential variable reaches the tool (or the config's `Match exec`).
     crate::childenv::clean(&mut c);
-    crate::remote::run(c, None, RUN_TIMEOUT).ok()
+    crate::remote::run(c, input, RUN_TIMEOUT).ok()
 }
 
 /// One agent's answer to `ssh-add -l`.
@@ -441,6 +452,7 @@ impl Runtime {
                 continue;
             };
             let public_s = public.to_string_lossy().to_string();
+            let copy_unavailable = public_key::copy_unavailable(&public);
             let line = ask
                 .then(|| run(&keygen, &["-l", "-f", &public_s], &[]))
                 .flatten()
@@ -513,6 +525,9 @@ impl Runtime {
             );
             v["file"] = json!(private_s);
             v["public_file"] = json!(public_s);
+            if let Some(reason) = copy_unavailable {
+                v["public_copy_unavailable"] = json!(reason);
+            }
             v["passphrase"] = json!(passphrase.label());
             v["in_agent"] = json!(!held.is_empty());
             v["agents"] = json!(held);
@@ -637,47 +652,6 @@ impl Runtime {
             "public_file": public.to_string_lossy(), "type": kind});
         self.emit("sshkey.generate_opened", out.clone());
         Ok(out)
-    }
-
-    /// The `.pub` beside a key `sshkey.list` lists. The private key is never opened.
-    fn sshkey_public_key(&self, p: Value) -> CallResult {
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Public {
-            file: String,
-        }
-        let a: Public = crate::runtime::params(p)?;
-        let file = expand(&a.file);
-        let (_, public) = key_pairs(&self.key_dir()?)
-            .0
-            .into_iter()
-            .find(|(private, _)| *private == file)
-            .ok_or_else(|| {
-                err(
-                    "invalid_params",
-                    "file must be a private key that sshkey.list lists",
-                )
-            })?;
-        let public_key = super::install_key::read_public_key(&public)?;
-        let public_file = public.to_string_lossy().to_string();
-        let keygen = self.tool("remote.ssh_keygen_path", "ssh-keygen");
-        let fingerprint = run(&keygen, &["-l", "-f", &public_file], &[])
-            .filter(|o| o.status == Some(0))
-            .and_then(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .lines()
-                    .next()
-                    .and_then(KeyLine::parse)
-            })
-            .ok_or_else(|| {
-                err(
-                    "invalid_params",
-                    "ssh-keygen could not read the file as a public key",
-                )
-            })?
-            .fingerprint;
-        Ok(json!({"public_key": public_key, "fingerprint": fingerprint,
-            "public_file": public_file}))
     }
 
     /// Where ssh would look up a saved host's key: the first `userknownhostsfile` of `ssh -G`.

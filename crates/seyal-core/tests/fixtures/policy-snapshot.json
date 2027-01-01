@@ -286,6 +286,7 @@
     "kube.exec_pane": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[context:kube_context] approvable=true schedulable=true family=kube.exec",
     "kube.logs_pane": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[context:kube_context] approvable=true schedulable=true family=kube.read",
     "kube.open_pane": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[context:kube_context] approvable=true schedulable=true family=open_pane",
+    "kube.namespaces": "scope=read effect=observe sens=normal idem=safe cancel=none class=targeted targets=[context:kube_context] approvable=true schedulable=true family=kube.read",
     "kube.pane_context": "scope=read effect=observe sens=normal idem=safe cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true family=-",
     "kube.pods": "scope=read effect=observe sens=normal idem=safe cancel=none class=targeted targets=[context:kube_context] approvable=true schedulable=true family=kube.read",
     "kube.port_forward": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[context:kube_context] approvable=true schedulable=true family=kube.exec",

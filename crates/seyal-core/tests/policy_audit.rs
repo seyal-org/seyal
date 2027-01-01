@@ -261,6 +261,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["kube.pods"],
     ),
     (
+        "kube.namespaces: one bounded `kubectl get namespaces` for a context the caller names, only when called. It returns names only and has the same context target, `kube.read` family and protection check as kube.pods",
+        &["kube.namespaces"],
+    ),
+    (
         "control scope, not read: reads a file on a host over ssh (no authorized roots exist on a remote), nothing is written there",
         &["remote.read_file"],
     ),

@@ -175,3 +175,30 @@ fn settings_is_whole_in_the_tab_row_of_a_narrow_panel() {
         }
     }
 }
+
+#[test]
+fn the_compact_host_header_keeps_its_title_and_primary_label() {
+    let mut app = fresh("h1");
+    app.viewport_size = (760, 560);
+    let (host, _) = super::super::shown(&app).expect("host");
+    let mut scene = crate::app::gpu::UiScene::default();
+    let size = app.geometry().viewport;
+    crate::app::cx::view::draw(&app, &mut scene, size[2], size[3]);
+    let [x, y, w, h] = draw::rect_of(&app, Stop::Primary).expect("primary");
+    assert!(
+        scene.texts().iter().any(|t| {
+            t.rect[0] >= x
+                && t.rect[0] < x + w
+                && t.rect[1] >= y
+                && t.rect[1] < y + h
+                && t.text.starts_with(super::super::CONNECT)
+        }),
+        "primary label must be drawn in the header"
+    );
+    assert!(
+        scene
+            .texts()
+            .iter()
+            .any(|t| t.text == host.label && t.size == 16.0)
+    );
+}

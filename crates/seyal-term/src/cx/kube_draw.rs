@@ -192,6 +192,19 @@ fn draw_field(
         preedit: focused.then_some(&app.preedit),
     }
     .draw_face(scene, namespace_area(at.field), NAMESPACE_FACE, "", colors);
+    let chevron = namespaces::chevron_area(at.field);
+    let [x, y, w, h] = chevron;
+    let ink = if contains(chevron, app.logical_pointer()) {
+        colors.text
+    } else {
+        tokens::text_secondary(colors.dark)
+    };
+    chrome::icon(
+        scene,
+        [x + w * 0.5, y + h * 0.5],
+        chrome::Icon::ChevronDown,
+        ink,
+    );
 }
 
 pub(super) fn draw_panel(
@@ -427,13 +440,15 @@ pub(super) fn draw_panel(
             last.1[1] + last.1[3] - first.1[1] + 8.0,
         ];
         kit::popover_surface(scene, surface, kit::Radius::Popover, colors);
-        for ((_, rect), (name, note)) in at.suggest.iter().zip(suggestions(app, &context)) {
+        let choices = suggestions(app, &context);
+        for (i, rect) in &at.suggest {
+            let (name, note) = &choices[*i];
             let row = [rect[0] + 4.0, rect[1], rect[2] - 8.0, rect[3]];
             let spec = kit::RowSpec {
-                hint: Some(&note),
-                ..kit::RowSpec::new(&name)
+                hint: (!note.is_empty()).then_some(note.as_str()),
+                ..kit::RowSpec::new(name)
             };
-            let state = if name == lit || contains(row, app.logical_pointer()) {
+            let state = if *name == lit || contains(row, app.logical_pointer()) {
                 kit::RowState::Selected
             } else {
                 kit::RowState::Normal

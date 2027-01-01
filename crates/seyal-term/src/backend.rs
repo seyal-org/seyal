@@ -331,6 +331,7 @@ impl Backend {
                 | "forward.open"
                 | "forward.close"
                 | "kube.pods"
+                | "kube.namespaces"
                 | "kube.open_pane"
                 | "kube.exec_pane"
                 | "kube.logs_pane"

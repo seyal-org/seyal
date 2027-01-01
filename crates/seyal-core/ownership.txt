@@ -60,6 +60,7 @@ pane_new.rs workspace
 pane_spawn.rs workspace
 # kube: Kubernetes contexts and the panes opened on one (it places panes, so it sits with them)
 kube workspace
+kube/namespaces.rs workspace
 panel_api.rs workspace
 panel_api workspace
 keyactions.rs workspace
@@ -130,6 +131,7 @@ events events
 access_notice.rs events
 # remote: hosts, ssh, forwards, remote sessions, the agent browser actions (it reaches web hosts)
 remote remote
+remote/sshkeys/public_key.rs remote
 browser.rs remote
 # kernel: action registry, dispatch, contract
 runtime/mod.rs kernel
@@ -213,3 +215,8 @@ debt session/tests.rs persistence
 frozen-dirs
 
 # Kernel files that import an adapter (the kernel routes to domains, never to adapters): none.
+
+# Desktop Connections sources owned by Term, outside the Core architecture scan.
+# crates/seyal-term/src/cx/kube_namespaces.rs
+# crates/seyal-term/src/cx/pages_forward.rs
+# crates/seyal-term/src/cx/pages_keys.rs

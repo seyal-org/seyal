@@ -121,29 +121,36 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
     let open_w = kit::button_width(OPEN_SHELL, None, false) + 18.0;
     out.open = [left + wide - open_w, top, open_w, INPUT];
     out.field = [left, top, wide - open_w - 8.0, INPUT];
+    top += INPUT + 8.0;
+    let words = open_words(app, &context);
+    let error = app.cx.kube.0.borrow().error;
+    let status = namespaces::status(app, &context);
+    for line in error.map(str::to_owned).into_iter().chain(
+        status
+            .iter()
+            .flat_map(|s| kit::wrap_lines(s, wide, 12.0, 3)),
+    ) {
+        out.help.push(([left, top, wide, 18.0], line));
+        top += 18.0;
+    }
     if suggesting {
-        let count = suggestions(app, &context).len();
-        out.suggest = (0..count)
-            .map(|i| {
+        out.suggest = namespaces::visible_choices(app, &context, y + h - top - 4.0)
+            .enumerate()
+            .map(|(at, i)| {
                 let row = [
                     left,
-                    top + INPUT + 6.0 + i as f32 * 30.0,
+                    top + at as f32 * namespaces::ROW_HEIGHT,
                     out.field[2],
-                    30.0,
+                    namespaces::ROW_HEIGHT,
                 ];
                 (i, row)
             })
             .collect();
     }
-    top += INPUT + 8.0;
-    let words = open_words(app, &context);
-    let error = app.cx.kube.0.borrow().error;
-    for line in error
-        .map(str::to_owned)
-        .into_iter()
-        .chain(kit::wrap_lines(&words, wide, 12.0, 4))
-    {
-        out.help.push(([left, top, wide, 18.0], line));
+    for line in kit::wrap_lines(&words, wide, 12.0, 4) {
+        if !suggesting {
+            out.help.push(([left, top, wide, 18.0], line));
+        }
         top += 18.0;
     }
     top += 10.0;

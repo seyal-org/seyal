@@ -13,6 +13,15 @@ pub(super) fn is_free(port: u16) -> bool {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
 }
 
+/// A loopback check for the inline draft. Other bind failures cannot determine availability.
+pub(super) fn availability(port: u16) -> Option<bool> {
+    match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+        Ok(_) => Some(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Some(false),
+        Err(_) => None,
+    }
+}
+
 /// The first port after `taken` that `free` accepts and `skip` (the ports other rules of the host
 /// already name) does not hold. `None` when none of the next few is.
 pub(super) fn next_free(taken: u16, skip: &[u16], free: impl Fn(u16) -> bool) -> Option<u16> {

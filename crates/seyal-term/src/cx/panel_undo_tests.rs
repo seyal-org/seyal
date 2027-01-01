@@ -10,6 +10,7 @@ use crate::app::cx::panel::fields::PORT_RULE;
 const UNDOES: &str = " undoes it";
 
 fn undo_chord(app: &mut App) {
+    super::super::view::set_focus(app, super::super::Column::Panel);
     press_key(app, primary_mod(), WinitKey::Character("z".into()), None);
 }
 
@@ -71,4 +72,38 @@ fn undo_is_for_the_host_it_was_made_on() {
     super::super::switch_tab(&mut app, super::super::SETTINGS);
     undo_chord(&mut app);
     assert_eq!(edits(&app).len(), 1, "h2 has nothing to undo");
+}
+
+#[test]
+fn undo_restores_the_key_chosen_in_settings() {
+    let mut app = on(stub(), "h1");
+    super::super::set(
+        &mut app,
+        "h1",
+        Field::Key,
+        json!({"identity_file": "/fixture/other"}),
+    );
+    assert!(offers_undo(&app));
+    undo_chord(&mut app);
+    let sent = edits(&app);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_ne!(sent[1]["identity_file"], json!("/fixture/other"));
+}
+
+#[test]
+fn undo_restores_a_group_choice_through_the_group_action() {
+    let mut app = on(stub(), "h3");
+    let original = super::super::view::hosts(&app)
+        .into_iter()
+        .find(|h| h.id == "h3")
+        .unwrap()
+        .group;
+    super::super::view::set_group(&mut app, "h3", Some("New Group"));
+    assert!(offers_undo(&app));
+    undo_chord(&mut app);
+    let sent = edits(&app);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0]["group"], json!("New Group"));
+    assert_eq!(sent[1]["group"], json!(original));
+    assert!(!offers_undo(&app));
 }
