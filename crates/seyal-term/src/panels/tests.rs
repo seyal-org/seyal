@@ -650,6 +650,12 @@ fn mover() -> AgentNode {
         projection: None,
         parent: None,
         place: None,
+        home: None,
+        home_repo: None,
+        home_branch: None,
+        current_dir: None,
+        repos: vec![],
+        exited: false,
         subagents: vec![],
         unseen: false,
     }
@@ -672,6 +678,103 @@ fn agent_state() -> PanelsState {
     state.mode = RightMode::Changes;
     state.agent_changes = Some(view);
     state
+}
+
+#[test]
+fn agent_row_keeps_its_recorded_home_after_moving_and_after_exit() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker","kind":"agent","state":"working","pane":"pane-1",
+        "home":{"path":"/Users/me/api/worktrees/fix-login","repo":"/Users/me/api/worktrees/fix-login",
+                "worktree":{"name":"fix-login","branch":"fix-login"}},
+        "repos":["/Users/me/api/worktrees/fix-login","/Users/me/web"],
+        "current_dir":"/Users/me/web",
+        "process":{"exited":false}
+    }]}}));
+    let spoken = state.item_description(agents::Item(0)).unwrap();
+    assert!(
+        spoken.contains("/Users/me/api/worktrees/fix-login"),
+        "{spoken}"
+    );
+    assert!(spoken.contains("fix-login"), "{spoken}");
+    assert!(
+        spoken.contains(&format!(
+            "Working in {}",
+            crate::app::tabstrip::tilde_path("/Users/me/web")
+        )),
+        "{spoken}"
+    );
+    state.activity.agents[0].current_dir = state.activity.agents[0].home.clone();
+    let back = state.item_description(agents::Item(0)).unwrap();
+    assert!(!back.contains("Working in"), "{back}");
+    state.activity.agents[0].dot = Dot::Idle;
+    state.activity.agents[0].exited = true;
+    state.activity.agents[0].current_dir = None;
+    let spoken = state.item_description(agents::Item(0)).unwrap();
+    assert!(
+        spoken.contains("/Users/me/api/worktrees/fix-login"),
+        "{spoken}"
+    );
+    assert!(spoken.contains("also worked in"), "{spoken}");
+}
+
+#[test]
+fn agent_changes_keep_home_first_and_admit_their_unattributed_limit() {
+    let state = agent_state();
+    let view = state.agent_changes.as_ref().unwrap();
+    assert!(view.sections[0].home);
+    assert_eq!(view.sections[1].repo, "/Users/me/work/api");
+    assert!(right::agent_changes::LIMIT_NOTE.contains("may include work that is not this agent's"));
+}
+
+#[test]
+fn ended_agent_names_the_parent_repo_as_other_work_after_a_worktree_home() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker", "state":"done", "pane":"pane-1", "exited":true,
+        "home":{"path":"/project/worktrees/fix","repo":"/project/worktrees/fix"},
+        "repos":["/project/worktrees/fix","/project"]
+    }]}}));
+    let spoken = state.item_description(agents::Item(0)).unwrap();
+    assert!(spoken.contains("also worked in /project"), "{spoken}");
+}
+
+#[test]
+fn away_agent_row_is_legible_in_light_and_dark_at_sidebar_width() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker", "state":"working", "pane":"pane-1",
+        "home":{"path":"/Users/me/really-long-project/worktrees/fix-login",
+                "worktree":{"branch":"fix-login"}},
+        "current_dir":"/Users/me/web", "repos":[], "exited":false
+    }]}}));
+    for dark in [false, true] {
+        let layout = state.agents_layout([0.0, 0.0, 250.0, 220.0]);
+        let mut scene = UiScene::default();
+        agents::draw_agents(
+            &mut scene,
+            &layout,
+            &state,
+            [-1.0, -1.0],
+            colors(dark),
+            &crate::app::appearance::Appearance::default(),
+        );
+        let texts = texts_of(&scene);
+        assert!(
+            has(
+                &texts,
+                &format!(
+                    "Working in {}",
+                    crate::app::tabstrip::tilde_path("/Users/me/web")
+                )
+            ),
+            "{dark}: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains("fix-login")),
+            "{dark}: {texts:?}"
+        );
+    }
 }
 
 #[test]

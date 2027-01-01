@@ -732,6 +732,8 @@ impl Runtime {
                     "root_run_id": x["root_run_id"], "driver": x["driver"],
                     "current_task": x["current_task"],
                     "state_secs": x["state_secs"], "subagents": sub,
+                    "home": x["home"], "repos": x["repos"],
+                    "current_dir": x["current_dir"], "exited": x["process"]["exited"],
                     "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64
                         + x["repos_more"].as_u64().unwrap_or(0)})
             })

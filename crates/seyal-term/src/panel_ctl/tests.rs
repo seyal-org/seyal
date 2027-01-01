@@ -751,6 +751,12 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
         projection: None,
         parent: None,
         place: None,
+        home: None,
+        home_repo: None,
+        home_branch: None,
+        current_dir: None,
+        repos: vec![],
+        exited: false,
         subagents: vec![],
         unseen: false,
     });

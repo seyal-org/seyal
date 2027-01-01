@@ -20,8 +20,8 @@ pub(in crate::app) const AGENTS_HEADER: f32 = 34.0;
 pub(in crate::app) const AGENTS_DEFAULT: f32 = 224.0;
 /// The least the open section keeps: an agent row and padding.
 const MIN_BODY: f32 = AGENT_ROW + PAD;
-/// An agent row has a third line (workspace and branch, then the folder), so it is taller.
-const AGENT_ROW: f32 = 62.0;
+/// Home stays on the third line; a verified away location can take a fourth.
+const AGENT_ROW: f32 = 72.0;
 const PAD: f32 = 8.0;
 /// A rail item: a 28 pt tile with room around it.
 const RAIL_ROW: f32 = 44.0;
@@ -336,10 +336,21 @@ impl PanelsState {
             (None, Some(workspace)) => Some(format!("In {workspace}")),
             (kind, None) => kind,
         };
-        let mut parts: Vec<String> = [identity, row.and_then(|row| row.branch.clone())]
-            .into_iter()
-            .flatten()
-            .collect();
+        let mut parts: Vec<String> = [
+            identity,
+            agent.home_branch.clone().or_else(|| {
+                row.filter(|pane| {
+                    agent
+                        .home
+                        .as_deref()
+                        .is_none_or(|home| !agent.exited && pane.cwd.as_deref() == Some(home))
+                })
+                .and_then(|pane| pane.branch.clone())
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         match agent.subagents.len() {
             0 => {}
             1 => parts.push("1 subagent".into()),
@@ -348,15 +359,38 @@ impl PanelsState {
         parts.join(super::SEPARATOR)
     }
 
-    /// The third line of an agent row: the folder it works in, cut in the middle when long.
+    /// The third line of an agent row: its fixed home, not the pane's changing directory.
     fn agent_path(&self, agent: &AgentNode) -> String {
         agent
-            .place
-            .as_ref()
-            .and_then(|place| self.pane_metadata(&place.pane))
-            .and_then(|row| row.cwd.as_deref())
+            .home
+            .as_deref()
+            .or_else(|| {
+                agent
+                    .place
+                    .as_ref()
+                    .and_then(|place| self.pane_metadata(&place.pane))
+                    .and_then(|row| row.cwd.as_deref())
+            })
             .map(tabstrip::tilde_path)
             .unwrap_or_default()
+    }
+
+    /// A verified process location while away; afterwards only the repositories Core saw.
+    fn agent_away(&self, agent: &AgentNode) -> Option<String> {
+        let home = agent.home.as_deref()?;
+        if !agent.exited {
+            return agent
+                .current_dir
+                .as_deref()
+                .filter(|dir| *dir != home)
+                .map(|dir| format!("Working in {}", tabstrip::tilde_path(dir)));
+        }
+        agent
+            .repos
+            .iter()
+            .rev()
+            .find(|repo| Some(repo.as_str()) != agent.home_repo.as_deref())
+            .map(|repo| format!("also worked in {}", tabstrip::tilde_path(repo)))
     }
 
     /// The same status the row exposes to assistive technology, with background counts when known.
@@ -601,6 +635,7 @@ impl PanelsState {
         let (state, _) = self.agent_state_words(agent);
         let detail = self.agent_detail(agent);
         let path = self.agent_path(agent);
+        let away = self.agent_away(agent).unwrap_or_default();
         let parent = agent
             .parent
             .as_deref()
@@ -614,6 +649,7 @@ impl PanelsState {
                 state.as_str(),
                 detail.as_str(),
                 path.as_str(),
+                away.as_str(),
             ]
             .into_iter()
             .filter(|part| !part.is_empty())
@@ -924,6 +960,7 @@ fn draw_row(
     let title = labels.get(item.0).cloned().unwrap_or_default();
     let detail = state.agent_detail(agent);
     let path = state.agent_path(agent);
+    let away = state.agent_away(agent);
     let process = agent_tile(state, agent);
     let tile_size = crate::app::icon_metrics::TILE_ROW;
     let indent = agent.depth as f32 * INDENT;
@@ -967,6 +1004,16 @@ fn draw_row(
         ellipsize_middle: true,
         ..UiText::default()
     });
+    if let Some(away) = away {
+        scene.text(UiText {
+            rect: [text_x, y + 54.0, full_w, 15.0],
+            text: away,
+            color: muted,
+            size: 10.5,
+            ellipsize_middle: true,
+            ..UiText::default()
+        });
+    }
 }
 
 /// The tile token of an agent kind: the kind's own name when `manifest` has an entry for it, else

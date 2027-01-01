@@ -213,6 +213,9 @@ impl Runtime {
                 .cloned()
                 .unwrap_or_else(|| json!(0)),
         );
+        if let Some(dir) = places.get("current_dir") {
+            object.insert("current_dir".into(), dir.clone());
+        }
     }
 
     /// Finds the nearest checkout using only bounded `.git` metadata. Callers must authorize the
@@ -433,6 +436,7 @@ impl Runtime {
         }
         // A current OS-qualified directory can be shown to this caller after exact session
         // occupancy and repository authorization checks. It is never read from screen text.
+        let mut visible_dir = None;
         if let Some(dir) = current_dir {
             let dir = dir.to_string();
             let root = self.resolve_checkout_root(Path::new(&dir), &cache, request_cache);
@@ -442,6 +446,7 @@ impl Runtime {
                 .get(name)
                 .is_some_and(|agent| agent.session == session);
             if still_bound && let Some(root) = root {
+                visible_dir = Some(dir.clone());
                 if !candidates.contains(&root) {
                     candidates.push(root.clone());
                 }
@@ -471,6 +476,7 @@ impl Runtime {
             })),
             "repos": candidates,
             "repos_more": if caller.unlimited() { stored_more.max(more) } else { more },
+            "current_dir": visible_dir,
         })
     }
 
@@ -689,10 +695,19 @@ mod tests {
         let full = rt.scoped_agent_places("scope-target", &target_session);
         assert_eq!(full["home"]["repo"], foreign.display().to_string());
         assert_eq!(full["repos"], json!([foreign.display().to_string()]));
+        // A current process location is projected only after the same checkout/scope check.
+        let mut cache = PlacesRequestCache::new();
+        let current = rt.scoped_agent_places_cached_at(
+            "scope-target",
+            &target_session,
+            &mut cache,
+            foreign.to_str(),
+        );
+        assert_eq!(current["current_dir"], foreign.display().to_string());
 
         let mut caller = crate::access::Caller::full();
         caller.sessions = Some(vec![caller_session]);
-        let scoped = crate::access::with_caller(Some(caller), || {
+        let scoped = crate::access::with_caller(Some(caller.clone()), || {
             rt.scoped_agent_places("scope-target", &target_session)
         });
         assert!(scoped["home"].is_null(), "foreign home is hidden: {scoped}");
@@ -700,6 +715,19 @@ mod tests {
         assert_eq!(
             scoped["repos_more"], 0,
             "hidden entries do not affect counts"
+        );
+        let scoped_dir = crate::access::with_caller(Some(caller), || {
+            let mut cache = PlacesRequestCache::new();
+            rt.scoped_agent_places_cached_at(
+                "scope-target",
+                &target_session,
+                &mut cache,
+                foreign.to_str(),
+            )
+        });
+        assert!(
+            scoped_dir["current_dir"].is_null(),
+            "foreign current directory is hidden: {scoped_dir}"
         );
         let _ = rt.call(
             "agent.close",

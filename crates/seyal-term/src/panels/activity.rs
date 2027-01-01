@@ -1,5 +1,5 @@
 //! What `activity.state` parses to: agents with their lineage, and jobs and processes.
-use super::{Dot, StateMark, Wait, opt, plain};
+use super::{Dot, StateMark, Wait, opt, path, plain};
 use serde_json::Value;
 use std::cmp::Reverse;
 
@@ -38,6 +38,14 @@ pub(in crate::app) struct AgentNode {
     pub projection: Option<StateMark>,
     pub parent: Option<String>,
     pub place: Option<Place>,
+    /// Core's scoped, fixed start folder (not the pane's current folder).
+    pub home: Option<String>,
+    pub home_repo: Option<String>,
+    pub home_branch: Option<String>,
+    /// Core's verified process directory, absent after exit or outside an authorized checkout.
+    pub current_dir: Option<String>,
+    pub repos: Vec<String>,
+    pub exited: bool,
     pub subagents: Vec<String>,
     /// Finished and not looked at yet.
     pub unseen: bool,
@@ -338,6 +346,27 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),
+                home: x["home"]["path"]
+                    .as_str()
+                    .map(path)
+                    .filter(|s| !s.is_empty()),
+                home_repo: x["home"]["repo"]
+                    .as_str()
+                    .map(path)
+                    .filter(|s| !s.is_empty()),
+                home_branch: opt(&x["home"]["worktree"]["branch"], 160),
+                current_dir: x["current_dir"]
+                    .as_str()
+                    .map(path)
+                    .filter(|s| !s.is_empty()),
+                repos: x["repos"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(8)
+                    .filter_map(|r| r.as_str().map(path).filter(|s| !s.is_empty()))
+                    .collect(),
+                exited: x["exited"] == true,
                 subagents: x["subagents"]
                     .as_array()
                     .into_iter()
