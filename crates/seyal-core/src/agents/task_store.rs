@@ -14,6 +14,7 @@ use super::{
 use crate::{runs_io, runtime::Runtime};
 
 mod restart;
+mod retained_text;
 mod writer_release;
 
 pub(crate) use restart::RESTART_CAUSE;
@@ -527,7 +528,8 @@ impl Runtime {
             let mut record = json!({"id": id, "parent": t.parent, "parent_session": t.parent_session,
                 "child": t.child, "child_session": t.child_session, "status": t.status,
                 "depth": t.depth, "created_ms": t.created_ms, "summary": if save_text { bounded(&t.summary) } else { String::new() },
-                "result": t.result.as_ref().map(|(r, at)| json!({"text": save_text.then(|| bounded(r)), "at_ms": at})),
+                "result": t.result.as_ref().map(|(r, at)| json!({"text": save_text.then(|| bounded(r)), "at_ms": at}))
+                    .or_else(|| e.restored_result_at_ms.map(|at| json!({"text":null,"at_ms":at}))),
                 "source": e.source, "thread": e.thread, "after": e.after, "verified": e.verified,
                 "cwd": e.cwd, "folder": e.folder,
                 "directory_identity": e.directory_identity.map(|(dev, ino)| json!([dev, ino])),
@@ -822,11 +824,6 @@ impl Runtime {
                     Some(dir.display().to_string()),
                 ));
             }
-            if std::fs::metadata(&file).is_ok_and(|m| m.len() > MAX_TASK_FILE) {
-                self.compact_tasks(&file).map_err(|e| {
-                    TaskStoreError::new(TaskStoreOperation::Compact, Some(e.to_string()))
-                })?;
-            }
             // Snapshot under the writer lock so concurrent status updates cannot append stale
             // records out of order.
             let Some(mut record) = self.task_record(id) else {
@@ -843,6 +840,15 @@ impl Runtime {
             if let Some(object) = record.as_object_mut() {
                 object.remove("launch_claimed");
             }
+            let (bytes, created) = match crate::private::read_bounded(&file, MAX_TASK_FILE * 16) {
+                Ok(bytes) => (bytes, false),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), true),
+                Err(error) => return Err(TaskStoreError::new(TaskStoreOperation::Read, Some(error.to_string()))),
+            };
+            // The row being updated may itself be evicted by the following compaction.
+            if let Some(previous) = retained_text::previous_row(&bytes, id) {
+                retained_text::preserve(&previous, &mut record);
+            }
             let high_water = self.x_team(|team| team.next_task);
             let mut line = format!("{record}\n{}\n", Self::task_sequence_record(high_water));
             if record["admission_pending"] == true
@@ -856,7 +862,12 @@ impl Runtime {
                     None,
                 ));
             }
-            let created = !file.exists();
+            let compacted = bytes.len() as u64 > MAX_TASK_FILE;
+            if compacted {
+                self.compact_tasks(&file).map_err(|error| {
+                    TaskStoreError::new(TaskStoreOperation::Compact, Some(error.to_string()))
+                })?;
+            }
             let mut f = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -876,16 +887,11 @@ impl Runtime {
                     None,
                 ));
             }
-            if len > 0 {
-                let bytes = std::fs::read(&file).map_err(|e| {
-                    TaskStoreError::new(TaskStoreOperation::Read, Some(e.to_string()))
+            if !compacted && !bytes.is_empty() && bytes.last() != Some(&b'\n') {
+                let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
+                f.set_len(end as u64).map_err(|error| {
+                    TaskStoreError::new(TaskStoreOperation::RepairTail, Some(error.to_string()))
                 })?;
-                if bytes.last() != Some(&b'\n') {
-                    let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
-                    f.set_len(end as u64).map_err(|e| {
-                        TaskStoreError::new(TaskStoreOperation::RepairTail, Some(e.to_string()))
-                    })?;
-                }
             }
             f.write_all(line.as_bytes()).map_err(|e| {
                 TaskStoreError::new(TaskStoreOperation::Append, Some(e.to_string()))
@@ -1008,8 +1014,15 @@ impl Runtime {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn read_task_records(file: &std::path::Path) -> Vec<Value> {
         TaskRecords::read(file).rows
+    }
+
+    pub(super) fn read_task_records_for_handoff(
+        file: &std::path::Path,
+    ) -> std::io::Result<Vec<Value>> {
+        TaskRecords::read_checked(file).map(|records| records.rows)
     }
 
     /// Keeps the newest record of each task: every record that has not ended, and the newest
@@ -1169,6 +1182,8 @@ impl Runtime {
                         .as_str()
                         .map(String::from),
                     finished: true,
+                    restored_result_at_ms: r["result"]["at_ms"].as_u64(),
+                    inferred: super::task_live_text::read_inferred(&r["inferred"]),
                     ..Default::default()
                 };
                 if ext.orphaned_at_restart {

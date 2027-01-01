@@ -249,6 +249,8 @@ impl Runtime {
                     .is_none_or(|generation| agent.submission_generation == generation)
         });
         let mut basis = status.clone();
+        let result = result.map(|(text, at)| (Some(text), at))
+            .or_else(|| ext.restored_result_at_ms.map(|at| (None, at)));
         let pending_settlement = result.is_some() && status != "done";
         if result.is_some() && matches!(status.as_str(), "running" | "done") {
             status = "result_ready".into();

@@ -459,6 +459,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .map_err(|e| abort(&mut child, format!("no compatibility hello: {e}")))?;
     check_peer(&hello, "hello", "successor")
         .map_err(|error| abort(&mut child, error.to_string()))?;
+    if agent_adoption.needs_receipt_support() && hello["agent_receipts"] != true {
+        return Err(abort(
+            &mut child,
+            "The new service cannot carry the current task receipts or renamed agents. The current service is still running. Read any task results you need, then use a cold restart.".into(),
+        ));
+    }
     // Exchange identities without any descriptors while the incumbent owns state. Wait for
     // the successor to accept the predecessor's channel before transferring anything.
     write_msg(
@@ -685,7 +691,7 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
         &mut conn,
         &json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR,
             "protocol": crate::proto::VERSION,
-            "grant_work": true, "managed_service": managed::enabled()}),
+            "grant_work": true, "agent_receipts": true, "managed_service": managed::enabled()}),
     )?;
     // This offer carries no descriptors, so a wrong-channel predecessor is refused before
     // the successor accepts custody of any PTY.

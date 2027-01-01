@@ -16,7 +16,7 @@ impl Runtime {
         let name = view["agent"].as_str()?;
         let session = view["session"].as_str()?;
         let run = view["run_id"].as_str()?;
-        let mut dependencies = self.x_team(|team| {
+        let dependencies = self.x_team(|team| {
             let scheduled = team
                 .current_assignment(name, session)
                 .filter(|(_, task)| task.status == "waiting")
@@ -39,31 +39,35 @@ impl Runtime {
                 .chain(awaited)
                 .filter_map(|id| {
                     let task = team.tasks.get(id)?;
-                    let run = task.ext.as_ref()?.run_id.as_ref()?;
-                    (ids.insert(id) && !is_terminal(&task.status))
-                        .then(|| (task.child.clone(), task.child_session.clone(), run.clone()))
+                    let run = task.ext.as_ref().and_then(|ext| ext.run_id.clone());
+                    (ids.insert(id) && !is_terminal(&task.status)).then(|| {
+                        (id.clone(), task.child.clone(), task.child_session.clone(), run)
+                    })
                 })
                 .take(MAX_AWAIT_TASKS + 1)
                 .collect::<Vec<_>>()
         });
-        match dependencies.len() {
-            0 => None,
-            1 => {
-                let (child, session, run) = dependencies.pop()?;
-                let visible = self
-                    .agents
-                    .locked()
-                    .get(&child)
-                    .is_some_and(|agent| agent.session == session && agent.run.id == run);
-                let label = format!("Waiting for {child}");
-                Some(if visible && label.chars().count() <= 32 {
-                    label
-                } else {
-                    "Waiting for 1 task".into()
-                })
-            }
-            n if n > MAX_AWAIT_TASKS => Some("Waiting for tasks".into()),
-            n => Some(format!("Waiting for {n} tasks")),
+        let count = dependencies.len();
+        if count == 0 {
+            return None;
         }
+        let agents = self.agents.locked();
+        let mut names = Vec::new();
+        for (id, name, session, run) in dependencies.into_iter().take(MAX_AWAIT_TASKS) {
+            let label = if agents.get(&name).is_some_and(|agent| {
+                agent.session == session && run.as_deref() == Some(agent.run.id.as_str())
+            }) {
+                name
+            } else {
+                format!("task {id}")
+            };
+            if !names.contains(&label) {
+                names.push(label);
+            }
+        }
+        if count > MAX_AWAIT_TASKS {
+            names.push("more tasks".into());
+        }
+        Some(format!("Waiting for {}", names.join(", ")))
     }
 }

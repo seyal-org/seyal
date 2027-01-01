@@ -528,12 +528,11 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             let raw = read_hook_stdin();
             // A payload that is not JSON still tells which event fired, but nothing more.
             let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-            // The daemon maps every kind, built in or not, with the `hooks` profile of the manifest
-            // in effect (the one the installer wrote the hook from, overrides included), which this
-            // short-lived process does not have: it forwards bounded fields of the payload.
+            // The daemon maps each event with the active profile, including overrides. The
+            // helper asks for the event's allowed fields before sending any of its payload.
             // No `core.hello` here (nor in `agent report` and `agent subagent`, which agents fire
             // from hooks too): the `core.info` channel check that every local connection makes is
-            // the only extra round trip, and these never block an agent. They fail open as
+            // done before asking which payload fields the daemon reads. Hooks fail open as
             // before; a service that does not agree refuses or ignores the report, and the next
             // `seyalctl` command says why.
             // The hook runs before the agent's dialog and agents give their hooks a second or two:
@@ -548,10 +547,8 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     .max(std::time::Duration::from_millis(1))
             };
             let _ = c.set_reply_timeout(Some(left()));
-            // A payload with more fields than are forwarded whole, or too big for one control
-            // frame, is cut only where the cut cannot change the mapped state. Which fields the
-            // event's rules read, and how, only the daemon knows, so it is asked only then. An
-            // event that cannot be cut so is not reported (exit 1); the installed command
+            // A report too big for a control frame is cut only where the cut preserves the
+            // mapped outcome. An event that cannot be reported exits 1; the installed command
             // discards the status and the message, so the agent never sees them.
             // If the kind's profile is reloaded between the probe and the report, Seyal refuses
             // the fitted report and it is fitted again, within the same deadline.

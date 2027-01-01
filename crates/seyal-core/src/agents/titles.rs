@@ -19,6 +19,16 @@ pub(crate) enum AgentPlacementTitle {
 #[derive(Default)]
 struct ManuallyRenamed(bool);
 
+impl super::Per {
+    pub(super) fn was_manually_renamed(&self) -> bool {
+        self.slots.get::<ManuallyRenamed>().is_some_and(|renamed| renamed.0)
+    }
+
+    pub(super) fn mark_manually_renamed(&mut self) {
+        self.slots.get_mut::<ManuallyRenamed>().0 = true;
+    }
+}
+
 thread_local! {
     // Keep provenance private while the normal pane.title action applies its authorization and
     // saves the text and its origin together.
@@ -134,7 +144,7 @@ impl Runtime {
 
     pub(super) fn mark_agent_manually_renamed(&self, name: &str, session: &str) {
         self.x_per_of(name, session, |per| {
-            per.slots.get_mut::<ManuallyRenamed>().0 = true
+            per.mark_manually_renamed();
         });
     }
 
@@ -161,10 +171,7 @@ impl Runtime {
                     .per
                     .get(&agent.name)
                     .filter(|p| p.session == session)?;
-                per.slots
-                    .get::<ManuallyRenamed>()
-                    .filter(|renamed| renamed.0)
-                    .map(|_| agent.name.clone())
+                per.was_manually_renamed().then(|| agent.name.clone())
             })
         });
         if manual.is_some() {

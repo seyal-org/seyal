@@ -92,6 +92,7 @@ agents_api agents
 agents agents
 agents/manifest/hook_profile.rs agents
 agents/task_live_text.rs agents
+agents/task_store/retained_text.rs agents
 agents/start.rs agents
 agents/task/completion.rs agents
 agents/titles.rs agents

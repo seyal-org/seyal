@@ -13,6 +13,7 @@ use crate::{
 struct TaskReplyRecord {
     parent_session: String,
     status: String,
+    recovered_at_restart: bool,
     result: Option<String>,
     run_id: Option<String>,
     generation: Option<u64>,
@@ -40,6 +41,7 @@ impl Runtime {
             team.tasks.get(id).map(|task| TaskReplyRecord {
                 parent_session: task.parent_session.clone(),
                 status: task.status.clone(),
+                recovered_at_restart: task.ext.as_ref().is_some_and(|ext| ext.orphaned_at_restart),
                 result: task.result.as_ref().map(|(text, _)| text.clone()),
                 run_id: task.ext.as_ref().and_then(|ext| ext.run_id.clone()),
                 generation: task.ext.as_ref().and_then(|ext| ext.submission),
@@ -78,7 +80,9 @@ impl Runtime {
         }
         let Some(text) = snapshot
             .result
-            .filter(|text| shown == "done" && !text.is_empty())
+            .filter(|text| {
+                (shown == "done" || (owner && snapshot.recovered_at_restart)) && !text.is_empty()
+            })
         else {
             return Ok(unavailable(
                 json!({"task":id,"run_id":snapshot.run_id,"generation":snapshot.generation}),
@@ -227,6 +231,7 @@ mod tests {
         let task = TaskReplyRecord {
             parent_session: "p-session".into(),
             status: "done".into(),
+            recovered_at_restart: false,
             result: Some("secret to siblings".into()),
             run_id: None,
             generation: None,

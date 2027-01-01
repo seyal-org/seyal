@@ -860,6 +860,12 @@ const SITES: &[Site] = &[
         why: "starts the successor daemon",
     },
     Site {
+        file: "persistence/live/endpoint_tests.rs",
+        spawns: &[],
+        complete: None,
+        why: "compiled only in tests, which run stand-in successors",
+    },
+    Site {
         file: "events/notify.rs",
         spawns: &["notify.test"],
         complete: Some(&["notify.config", "notify.log"]),

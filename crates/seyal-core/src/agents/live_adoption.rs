@@ -27,6 +27,10 @@ pub(crate) struct LiveAgentAdoption {
 }
 
 impl LiveAgentAdoption {
+    pub(crate) fn needs_receipt_support(&self) -> bool {
+        !self.task_text.is_empty() || self.agents.iter().any(|agent| agent.rename_from.is_some())
+    }
+
     pub(crate) fn contains(&self, name: &str, session: &str) -> bool {
         self.agents
             .iter()
@@ -39,6 +43,9 @@ impl LiveAgentAdoption {
 struct AdoptedAgent {
     run: super::runs::Identity,
     name: String,
+    /// A person's rename keeps the original report channel, which is still in the worker's env.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rename_from: Option<String>,
     kind: String,
     session: String,
     pane: Option<String>,
@@ -59,6 +66,16 @@ struct AdoptedAgent {
     report_done: bool,
     control_seq: u64,
     turn: Option<String>,
+}
+
+fn report_channel_name<'a>(per: &'a super::Per, directory: &std::path::Path) -> Option<&'a str> {
+    let report = per.report_path.as_deref()?.strip_prefix(directory).ok()?;
+    let prefix = report.to_str()?.strip_suffix(".rep")?;
+    let (name, token) = prefix.rsplit_once('-')?;
+    (crate::agent::valid_name(name)
+        && per.token.get(..8) == Some(token)
+        && per.control_path.as_deref() == Some(directory.join(format!("{prefix}.ctl")).as_path()))
+        .then_some(name)
 }
 
 /// Snapshot agent identities only for the exact sessions the predecessor is offering. A session
@@ -108,21 +125,20 @@ pub(crate) fn snapshot_for_sessions(
             let directory = report_dir
                 .as_ref()
                 .ok_or_else(|| err("handoff_failed", "agent report directory is unavailable"))?;
-            let prefix = format!("{}-{}", agent.name, &per.token[..8]);
-            if per.report_path.as_ref() != Some(&directory.join(format!("{prefix}.rep")))
-                || per.control_path.as_ref() != Some(&directory.join(format!("{prefix}.ctl")))
-            {
-                return Err(err(
-                    "handoff_failed",
-                    "agent report channel cannot be re-created safely",
-                ));
+            let launch_name = report_channel_name(per, directory)
+                .ok_or_else(|| err("handoff_failed", "agent report channel cannot be re-created safely"))?;
+            let renamed = per.was_manually_renamed();
+            if launch_name != agent.name && (!renamed || agent.pane.is_none()) {
+                return Err(err("handoff_failed", "agent report channel cannot be re-created safely"));
             }
+            let rename_from = renamed.then(|| launch_name.to_owned());
             let child_pid = per
                 .child_pid
                 .ok_or_else(|| err("handoff_failed", "agent process identity is unavailable"))?;
             candidates.push((
                 agent.run.clone(),
                 agent.name.clone(),
+                rename_from,
                 agent.kind.clone(),
                 agent.session.clone(),
                 agent.pane.clone(),
@@ -151,6 +167,7 @@ pub(crate) fn snapshot_for_sessions(
     for (
         run,
         name,
+        rename_from,
         kind,
         session,
         pane,
@@ -226,6 +243,9 @@ pub(crate) fn snapshot_for_sessions(
                     && !per.private
                     && per.child_pid == Some(child_pid)
                     && per.token == agent_token
+                    && per.was_manually_renamed() == rename_from.is_some()
+                    && report_dir.as_deref().and_then(|dir| report_channel_name(per, dir))
+                        == Some(rename_from.as_deref().unwrap_or(&name))
                     && per.report_seq == report_seq
                     && per.report_append_seq == report_append_seq
                     && per.report_offset == report_offset
@@ -245,6 +265,7 @@ pub(crate) fn snapshot_for_sessions(
         records.push(AdoptedAgent {
             run,
             name,
+            rename_from,
             kind,
             session,
             pane,
@@ -268,7 +289,7 @@ pub(crate) fn snapshot_for_sessions(
     }
     Ok(LiveAgentAdoption {
         agents: records,
-        task_text: super::task_live_text::snapshot(rt),
+        task_text: super::task_live_text::snapshot(rt)?,
     })
 }
 
@@ -298,6 +319,7 @@ pub(crate) fn restore_for_accepted_sessions(
             || !sessions.insert(record.session.clone())
             || !accepted.contains(record.session.as_str())
             || !crate::agent::valid_name(&record.name)
+            || record.rename_from.as_deref().is_some_and(|name| !crate::agent::valid_name(name))
             || record.kind.trim().is_empty()
             || record
                 .provider_session
@@ -333,7 +355,8 @@ pub(crate) fn restore_for_accepted_sessions(
                 "agent report directory is not private",
             ));
         }
-        let prefix = format!("{}-{}", record.name, &record.agent_token[..8]);
+        let channel_name = record.rename_from.as_deref().unwrap_or(&record.name);
+        let prefix = format!("{channel_name}-{}", &record.agent_token[..8]);
         restored.push((
             record,
             report_dir.join(format!("{prefix}.rep")),
@@ -414,12 +437,14 @@ pub(crate) fn restore_for_accepted_sessions(
         per.report_file_disabled = record.report_file_disabled;
         per.report_done = record.report_done;
         per.control_seq = record.control_seq;
+        if record.rename_from.is_some() {
+            per.mark_manually_renamed();
+        }
         per.turn = record.turn;
     }
     drop(inner);
     drop(agents);
-    super::task_live_text::restore(rt, adoption.task_text);
-    Ok(())
+    super::task_live_text::restore(rt, adoption.task_text)
 }
 
 /// Retire report and control files left by agents that were not adopted. The caller runs this
@@ -609,6 +634,7 @@ mod tests {
             agents: vec![AdoptedAgent {
                 run: super::super::runs::Identity::observed(),
                 name: "adopted".into(),
+                rename_from: None,
                 kind: "generic".into(),
                 session: "adopt-session".into(),
                 pane: None,
@@ -682,6 +708,7 @@ mod tests {
 
 #[cfg(test)]
 mod task_text_tests {
+    use serde_json::json;
     use super::*;
     use crate::agents::team::Task;
 
@@ -761,6 +788,28 @@ mod task_text_tests {
     }
 
     #[test]
+    fn p04c_live_handoff_refuses_a_receipt_missing_from_the_journal() {
+        let dir = crate::test_support::unique_dir("compacted-live-receipt");
+        let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+        rt.x_team(|team| {
+            team.tasks.insert("t1".into(), Task {
+                parent: "lead".into(), child: "worker".into(), parent_session: String::new(),
+                child_session: "worker-session".into(), depth: 1, status: "done".into(),
+                result: Some(("reply still served by incumbent".into(), 42)), created_ms: 12,
+                summary: "summary still served by incumbent".into(), delivery: "delivered".into(),
+                kind: "task", ext: Some(Box::default()),
+            });
+        });
+        rt.persist_task_checked("t1").unwrap();
+        assert!(snapshot_for_sessions(&rt, &[]).is_ok());
+        std::fs::write(rt.tasks_file().unwrap(), b"{\"kind\":\"task_sequence\",\"high_water\":1}\n").unwrap();
+        assert!(snapshot_for_sessions(&rt, &[]).is_err());
+        rt.shutdown(std::time::Duration::from_secs(2));
+        drop(rt);
+        crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[test]
     fn p04b_cold_recovery_keeps_only_metadata_of_waiting_queued_and_delivered_tasks() {
         let dir = crate::test_support::unique_dir("p04b-task-recovery");
         let path = dir.join("state.json");
@@ -817,6 +866,54 @@ mod task_text_tests {
         });
         restarted.shutdown(std::time::Duration::from_secs(2));
         drop(restarted);
+        crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[test]
+    fn p04c_legacy_saved_text_and_metadata_only_acceptance_survive_recovery() {
+        let dir = crate::test_support::unique_dir("legacy-task-text");
+        let path = dir.join("state.json");
+        let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
+        let file = rt.tasks_file().unwrap();
+        rt.shutdown(std::time::Duration::from_secs(2));
+        drop(rt);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            format!("{}\n{}\n",
+                json!({"id":"t1","kind":"task","status":"running","delivery":"delivered",
+                    "parent":"lead","parent_session":"lead-session","child":"worker",
+                    "child_session":"worker-session","created_ms":12,"access_read":true,
+                    "summary":"saved summary","result":{"text":"saved reply","at_ms":42}}),
+                json!({"id":"t2","kind":"task","status":"done","delivery":"delivered",
+                    "parent":"lead","parent_session":"lead-session","child":"worker",
+                    "child_session":"worker-session","created_ms":13,"access_read":true,
+                    "summary":"","result":{"text":null,"at_ms":43}})),
+        ).unwrap();
+        for _ in 0..2 {
+            let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
+            rt.x_team(|team| {
+                assert_eq!(team.tasks["t1"].status, "orphaned");
+                assert_eq!(team.tasks["t1"].summary, "saved summary");
+                assert_eq!(team.tasks["t1"].result, Some(("saved reply".into(), 42)));
+                assert!(team.tasks["t2"].result.is_none());
+            });
+            let reply = rt.call("agent.reply", json!({"task":"t1"})).unwrap();
+            assert_eq!(reply["text"], "saved reply");
+            let receipt = rt.call("agent.await", json!({"tasks":["t2"],"timeout_ms":0})).unwrap();
+            assert_eq!(receipt["done"][0]["result"]["at_ms"], 43, "{receipt}");
+            assert!(receipt["done"][0]["result"]["text"].is_null());
+            rt.persist_task_checked("t2").unwrap();
+            rt.shutdown(std::time::Duration::from_secs(2));
+        }
+        let rows = Runtime::read_task_records(&file);
+        assert_eq!(rows[1]["result"], json!({"text":null,"at_ms":43}));
+        let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+        rt.erase_task_bodies_preserving_requests().unwrap();
+        rt.shutdown(std::time::Duration::from_secs(2));
+        drop(rt);
+        let journal = std::fs::read_to_string(&file).unwrap();
+        assert!(!journal.contains("saved reply") && !journal.contains("saved summary"));
         crate::test_support::remove_own(&dir).unwrap();
     }
 }

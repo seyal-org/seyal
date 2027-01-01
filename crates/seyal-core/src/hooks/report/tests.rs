@@ -29,8 +29,7 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
     assert!(report_fits(&report));
     let sent = &report["hook"]["fields"];
     assert_eq!(sent["last_assistant_message"], "r".repeat(8000));
-    // The rest is whatever room is left: smallest first, never over the frame.
-    assert!(sent.as_object().unwrap().len() >= 2, "{sent}");
+    assert_eq!(sent, &json!({"last_assistant_message":"r".repeat(8000)}));
     let m = map_event(&profile, "Stop", sent).unwrap();
     assert_eq!(m.reply.as_deref().map(str::len), Some(8000));
 
@@ -42,8 +41,10 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
             digest: None,
             digest_envelope: None,
             submit_metadata: None,
+            submit_match_digests: false,
             fields: vec!["a".into(), "b".into(), "c".into()],
             matched: Some(Vec::new()),
+            background: None,
             exact: Vec::new(),
         })
     })
@@ -51,10 +52,10 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
     assert!(report_fits(&report));
     assert!(report["hook"]["fields"]["a"].as_str().unwrap().len() > 1000);
 
-    // Small payloads are sent whole and never ask what is needed.
-    let small = json!({"message": "hi"});
-    let report = fit_report("p1", CLAUDE, "Stop", &small, || panic!("asked")).unwrap();
-    assert_eq!(report["hook"]["fields"], small);
+    // Small payloads receive the same projection and still retain a declared reply.
+    let small = json!({"message": "hi", "last_assistant_message":"hello"});
+    let report = hook_report("p1", CLAUDE, "Stop", &small, needed).unwrap();
+    assert_eq!(report["hook"]["fields"], json!({"last_assistant_message":"hello"}));
 
     // Nothing fits an event name that is itself over the frame.
     assert_eq!(
@@ -117,7 +118,7 @@ fn running_tasks_listed_after_many_finished_ones_still_count_as_background_work(
         1,
         "finished entries are left out before the cap"
     );
-    let report = fit_report("p1", CLAUDE, "Stop", &payload, || panic!("asked")).unwrap();
+    let report = hook_report("p1", CLAUDE, "Stop", &payload, || needs_of(&profile, "Stop")).unwrap();
     let sent = &report["hook"]["fields"];
     let w = map_event(&profile, "Stop", &daemon_view(&profile, "Stop", sent))
         .unwrap()
@@ -725,8 +726,10 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
             digest: None,
             digest_envelope: None,
             submit_metadata: None,
+            submit_match_digests: false,
             fields: names.clone(),
             matched: Some(names.clone()),
+            background: None,
             exact: Vec::new(),
         })
     };
@@ -758,7 +761,7 @@ fn payload_requiring_fit() -> Value {
 }
 
 #[test]
-fn a_fitted_report_names_the_profile_it_was_fitted_against_and_a_whole_one_does_not() {
+fn small_and_large_reports_name_the_profile_used_to_project_their_fields() {
     let profile = prof(CLAUDE).unwrap();
     let needs = needs_of(&profile, "Stop").unwrap();
     assert_eq!(
@@ -773,8 +776,9 @@ fn a_fitted_report_names_the_profile_it_was_fitted_against_and_a_whole_one_does_
         json!(profile_revision(&profile))
     );
     let small = json!({"message": "hi"});
-    let whole = fit_report("p1", CLAUDE, "Stop", &small, || panic!("asked")).unwrap();
-    assert!(whole["hook"].get("revision").is_none());
+    let whole = hook_report("p1", CLAUDE, "Stop", &small, || needs_of(&profile, "Stop")).unwrap();
+    assert_eq!(whole["hook"]["revision"], json!(profile_revision(&profile)));
+    assert_eq!(whole["hook"]["fields"], json!({}));
     // Equal profiles share a revision; any change to the rules gives another.
     let mut other = profile.clone();
     assert_eq!(profile_revision(&other), profile_revision(&profile));
@@ -1106,4 +1110,84 @@ fn p04b_old_helper_submit_is_sanitized_before_mapping_a_custom_profile() {
         assert!(!sent.to_string().contains(TYPED), "{sent}");
     }
     let _ = rt.shutdown(std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn p04c_report_allowlists_recorded_non_submit_events() {
+    for (kind, event, fixture) in [
+        ("gemini", "AfterAgent", include_str!("../../../tests/fixtures/agents/gemini/after-agent.json")),
+        ("antigravity", "PreInvocation", include_str!("../../../tests/fixtures/agents/antigravity/1.6.6-pre-invocation.json")),
+    ] {
+        let profile = prof(kind).unwrap();
+        let mut payload: Value = serde_json::from_str(fixture).unwrap();
+        payload["unrecognized"] = json!("arbitrary typed text");
+        payload["context"] = json!([{"summary":"nested typed text"}]);
+        payload["tool_name"] = json!([{"summary":"typed text in a scalar receipt"}]);
+        let report = hook_report("p1", kind, event, &payload, || needs_of(&profile, event)).unwrap();
+        let sent = &report["hook"]["fields"];
+        for field in ["lastUserInput", "prompt", "unrecognized", "context", "tool_name"] {
+            assert!(sent.get(field).is_none(), "{kind}/{event}: {field}");
+        }
+        let (old_helper, _, _) = intake_fields(&profile, event, &payload, None);
+        assert_eq!(&old_helper, sent);
+        let before = map_event(&profile, event, &payload).unwrap();
+        let after = map_event(&profile, event, sent).unwrap();
+        assert_eq!((before.state, before.wait, before.reply), (after.state, after.wait, after.reply));
+    }
+}
+
+#[test]
+fn p04c_legacy_needs_preserves_declared_submit_matcher_and_custom_join_keys() {
+    let answer = json!({
+        "needs":["transcript","identity.session","identity.turn","body.typed","source"],
+        "match":["source"],"exact":["transcript"],"digest":"body.typed"
+    });
+    let report = hook_report("p1", "fixture", "UserPromptSubmit", &json!({
+        "identity":{"session":"session-a","turn":"turn-a"},"source":"keyboard",
+        "body":{"typed":"raw input"},"session_id":"undeclared"
+    }), || serde_json::from_value(answer).ok()).unwrap();
+    let fields = &report["hook"]["fields"];
+    assert_eq!(fields["source"], "keyboard");
+    assert_eq!(fields["identity.session"], "session-a");
+    assert_eq!(fields["identity.turn"], "turn-a");
+    assert_eq!(fields["body.typed"], crate::work::sha256_hex(b"raw input"));
+    assert!(fields.get("session_id").is_none());
+}
+
+
+#[test]
+fn p04c_new_submit_matchers_keep_typed_values_inside_the_helper() {
+    let profile: HookProfile = serde_json::from_value(json!({
+        "events":[{"event":"UserPromptSubmit","report":"hook"}],
+        "rules":[{"event":"UserPromptSubmit","when":{"field":"data.input",
+            "values":["A synthetic typed sentence"]},
+            "out":{"state":"blocked","wait":"input","detail":"data.input"}}]
+    })).unwrap();
+    let payload = json!({"data":{"input":"A synthetic typed sentence","other":"ignored"}});
+    let report = hook_report("p1", "fixture", "UserPromptSubmit", &payload,
+        || needs_of(&profile, "UserPromptSubmit")).unwrap();
+    assert!(!report.to_string().contains("A synthetic typed sentence"));
+    for incoming in [&payload, &report["hook"]["fields"]] {
+        let (fields, _, _) = intake_fields(&profile, "UserPromptSubmit", incoming, None);
+        let mapped = map_submit_event(&profile, "UserPromptSubmit", &fields).unwrap();
+        assert_eq!(mapped.state, State::Blocked);
+        assert!(mapped.wait.unwrap()["detail"].is_null());
+    }
+}
+
+#[test]
+fn p04c_legacy_needs_keeps_background_counts_without_forwarding_untyped_nested_text() {
+    let profile = prof(CLAUDE).unwrap();
+    let mut answer = needs_answer(&profile, "Stop");
+    answer.as_object_mut().unwrap().remove("background");
+    let report = hook_report("p1", CLAUDE, "Stop", &json!({
+        "last_assistant_message":[{"summary":"typed text in a scalar reply"}],
+        "background_tasks":[{"status":"running","description":"background detail"},
+                            {"status":"finished","summary":"finished detail"}],
+    }), || serde_json::from_value(answer).ok()).unwrap();
+    let fields = &report["hook"]["fields"];
+    let mapped = map_event(&profile, "Stop", fields).unwrap();
+    assert_eq!(mapped.wait.unwrap()["background"]["count"], 1);
+    assert!(mapped.reply.is_none());
+    assert!(!report.to_string().contains("typed text"));
 }

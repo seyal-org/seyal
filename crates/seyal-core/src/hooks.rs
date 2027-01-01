@@ -31,7 +31,7 @@ mod named;
 mod plugin;
 mod report;
 pub(crate) use json_spans::Removals;
-pub(crate) use report::intake_submit;
+pub(crate) use report::intake_fields;
 pub use report::{
     Needs, NotReported, SendFailure, fields_read, hook_report, needs_answer, profile_revision,
     send_hook_report,
@@ -95,11 +95,25 @@ pub(crate) fn lookup<'a>(payload: &'a Value, name: &str) -> Option<&'a Value> {
 /// What the event `event` with this JSON `payload` reports under `profile`; `None` when no row
 /// matches (the event is not one we know, or a notification type that says nothing about state).
 pub fn map_event(profile: &HookProfile, event: &str, payload: &Value) -> Option<Mapped> {
+    map_event_fields(profile, event, payload, payload)
+}
+
+/// Submit matchers select a lifecycle rule without supplying any displayed text.
+pub(crate) fn map_submit_event(profile: &HookProfile, event: &str, matched: &Value) -> Option<Mapped> {
+    map_event_fields(profile, event, matched, &Value::Null)
+}
+
+fn map_event_fields(
+    profile: &HookProfile,
+    event: &str,
+    matched: &Value,
+    payload: &Value,
+) -> Option<Mapped> {
     let rule = profile.rules.iter().find(|r| {
         r.event == event
             && r.when
                 .as_ref()
-                .is_none_or(|w| lookup(payload, &w.field).is_some_and(|v| w.values.contains(v)))
+                .is_none_or(|w| lookup(matched, &w.field).is_some_and(|v| w.values.contains(v)))
     })?;
     let field = |f: &str| lookup(payload, f).and_then(Value::as_str);
     Some(match &rule.out {

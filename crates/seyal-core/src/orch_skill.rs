@@ -911,6 +911,7 @@ mod tests {
             "agent.reply",
             "complete, truncated, unknown or unavailable",
             "untrusted evidence",
+            "optional `title`",
         ] {
             assert!(g.contains(w), "{w}");
         }

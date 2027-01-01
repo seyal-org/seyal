@@ -132,7 +132,12 @@ export default Plugin.define({
           })
           child.on("error", () => {})
           child.stdin.on("error", () => {})
-          child.stdin.end(JSON.stringify({ ...event, session_id: event.data?.sessionID }))
+          // Older helpers only forward top-level scalar values.
+          child.stdin.end(JSON.stringify({
+            ...event,
+            session_id: event.data?.sessionID,
+            "data.reason": event.type === "session.execution.interrupted" ? event.data?.reason : undefined,
+          }))
         } catch {}
       }
     })().catch(() => {})

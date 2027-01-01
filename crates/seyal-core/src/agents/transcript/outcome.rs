@@ -244,7 +244,6 @@ impl Runtime {
         pane: &str,
         kind: &str,
         event: &str,
-        raw_fields: &Value,
         fields: &Value,
         hooks: &HookProfile,
     ) -> Option<CallResult> {
@@ -259,7 +258,7 @@ impl Runtime {
         let outcome = profile.outcome.clone()?;
         let receipt = || {
             let provider_session = fields.get(hooks.session_field.as_ref()?)?.as_str()?;
-            let anchor = raw_fields.get(&outcome.anchor_field)?.as_str()?;
+            let anchor = fields.get(&outcome.anchor_field)?.as_str()?;
             if !resume_id_ok(provider_session) || !resume_id_ok(anchor) {
                 return None;
             }

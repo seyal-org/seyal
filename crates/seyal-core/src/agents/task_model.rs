@@ -246,6 +246,8 @@ pub(crate) struct TaskExt {
     pub submission: Option<u64>,
     /// Reports for this task that came after its one result and were ignored.
     pub ignored_reports: u32,
+    /// Durable acceptance time, even if replay has no result body.
+    pub restored_result_at_ms: Option<u64>,
     /// What the system saw when the child's turn settled with no report (never a report).
     pub inferred: Option<Inferred>,
     /// Volatile opt-in set only for managed task/handover shapes; never restored from disk.
