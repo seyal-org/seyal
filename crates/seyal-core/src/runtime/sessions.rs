@@ -486,62 +486,6 @@ impl Runtime {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "placement launch carries its child and layout transaction"
-    )]
-    pub(crate) fn spawn_placed_session(
-        &self,
-        id: &str,
-        argv: &[String],
-        placement: PanePlacement,
-        metadata: crate::runtime::state::SessMeta,
-    ) -> Result<PlacedSession, ErrorBody> {
-        self.spawn_checked_placed_session(id, argv, placement, metadata, None)
-    }
-
-    fn spawn_checked_placed_session(
-        &self,
-        id: &str,
-        argv: &[String],
-        placement: PanePlacement,
-        metadata: crate::runtime::state::SessMeta,
-        fit: Option<((u16, u16), u64)>,
-    ) -> Result<PlacedSession, ErrorBody> {
-        // The layout ids first: a launch refused for them never starts ssh.
-        let held = {
-            let mut model = self.model.locked();
-            match &placement {
-                PanePlacement::Split { .. } => model.issue_pane_id().map(|pane| HeldIds {
-                    pane,
-                    tab: None,
-                    revision: fit.map(|(_, revision)| revision),
-                }),
-                PanePlacement::NewTab { .. } => model.issue_tab_ids().map(|(tab, pane)| HeldIds {
-                    pane,
-                    tab: Some(tab),
-                    revision: fit.map(|(_, revision)| revision),
-                }),
-            }
-            .map_err(crate::layout::LayoutError::into_error)?
-        };
-        self.spawn_session_transaction(
-            id,
-            argv,
-            fit.map(|(grid, _)| grid.0),
-            fit.map(|(grid, _)| grid.1),
-            None,
-            &[],
-            PaneRef::Uncredentialed,
-            metadata,
-            None,
-            Some((placement, held)),
-            None,
-            Publish::Created(None),
-        )?
-        .ok_or_else(|| err("internal", "saved-host placement was not committed"))
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
         reason = "transaction carries all child and layout fields"
     )]
     fn spawn_session_transaction(
