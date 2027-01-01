@@ -131,17 +131,49 @@ fn removing_a_binding_calls_keys_unbind_and_undo_restores_it() {
         .position(|b| b.action == "tab.create")
         .expect("a default binding");
     let b = sheet(&app).bindings[i].clone();
-    app.settings_activate(Target::RemoveBinding(i));
     let has = |app: &App| {
-        app.call("keys.list", json!({}))["bindings"]
-            .as_array()
-            .unwrap()
+        app.displayed_bindings()
             .iter()
-            .any(|x| x["chord"] == b.chord.as_str() && x["context"] == b.context.as_str())
+            .any(|x| x["chord"] == b.chord && x["context"] == b.context && x["action"] == b.action)
     };
+    assert!(has(&app));
+    app.settings_activate(Target::RemoveBinding(i));
     assert!(!has(&app));
+    assert_eq!(app.command_chord(keys::Command::NewTab), None);
     app.settings_activate(Target::Undo);
     assert!(has(&app));
+}
+
+#[test]
+fn removing_a_configured_shortcut_disables_it_until_undo() {
+    let mut app = open();
+    let dir = crate::test_support::unique_dir("remove-configured-key");
+    let path = dir.join("config.toml");
+    let chord = "ctrl+alt+y";
+    std::fs::write(
+        &path,
+        format!("version = 1\n[keys]\nnew_tab = \"{chord}\"\n"),
+    )
+    .unwrap();
+    app.rt.call("files.roots", json!({"set":[dir]})).unwrap();
+    let reply = app.rt.call("config.reload", json!({"path":path})).unwrap();
+    assert_eq!(reply["keys_applied"], true, "{reply}");
+    app.close_settings();
+    app.open_settings(None);
+    goto(&mut app, "Shortcuts");
+    let index = sheet(&app)
+        .bindings
+        .iter()
+        .position(|binding| binding.action == "tab.create" && binding.chord == chord)
+        .expect("the configured binding");
+    app.settings_activate(Target::RemoveBinding(index));
+    assert!(!has_chord(&app, chord));
+    app.settings_activate(Target::Undo);
+    assert!(app.user_bindings.iter().any(|binding| {
+        binding["chord"] == chord
+            && binding["action"] == "tab.create"
+            && binding["source"] == "config"
+    }));
 }
 
 #[test]
@@ -269,6 +301,17 @@ fn has_chord(app: &App, chord: &str) -> bool {
         .unwrap()
         .iter()
         .any(|x| x["chord"] == chord)
+}
+
+#[test]
+fn p08c_reset_keeps_shortcuts_if_the_before_read_fails() {
+    let mut app = open();
+    user_binding(&mut app, "ctrl+alt+9");
+    goto(&mut app, "Shortcuts");
+    app.read_fault = Some(("keys.list", "busy"));
+    app.settings_activate(Target::Config(model::ConfigAction::ResetShortcuts));
+    assert!(has_chord(&app, "ctrl+alt+9"));
+    assert!(sheet(&app).undo.is_none());
 }
 
 #[test]

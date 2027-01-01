@@ -285,10 +285,11 @@ impl App {
             self.palette_actions_key = row_actions::actions_key(chord, mac);
         }
         let claimed = |chord: &str| {
-            !matches!(
-                keyboard::key_sequence_step(&self.user_bindings, chord),
-                keyboard::KeySequenceStep::None
-            )
+            keyboard::window_chord_disabled(&self.user_bindings, chord)
+                || !matches!(
+                    keyboard::key_sequence_step(&self.user_bindings, chord),
+                    keyboard::KeySequenceStep::None
+                )
         };
         let page = reply["search"]["results"]
             .as_array()

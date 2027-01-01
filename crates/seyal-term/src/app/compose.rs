@@ -883,7 +883,7 @@ impl App {
         {
             let label = control.label_for(self.zoomed(pane), self.floating_pane() == Some(pane));
             let text = self
-                .command_chord(control.command())
+                .header_control_chord(pane, control.command())
                 .map_or_else(|| label.to_owned(), |key| format!("{label}  ·  {key}"));
             chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if let Some((rect, text)) = self.chip_tooltip() {

@@ -169,11 +169,17 @@ fn copy_state(app: &App, session: &str) -> Value {
 #[cfg(target_os = "macos")]
 #[test]
 fn copy_mode_keys_run_the_actions_they_name() {
-    let mut app = two();
+    let mut app = program_window(json!([
+        "/bin/sh",
+        "-c",
+        "printf '\\033[2;1Hdown\\033[HCOPY-READY'; exec cat"
+    ]));
+    render_until(&mut app, "COPY-READY");
     let session = app.active_session().unwrap().to_owned();
     press_char(&mut app, CMD, "y");
     assert!(app.copy_mode);
     assert_eq!(copy_state(&app, &session)["selection"], "none");
+    press_named(&mut app, NamedKey::Home);
     let top = copy_state(&app, &session)["row"].as_u64().unwrap();
     press_char(&mut app, ModifiersState::empty(), "j");
     assert_eq!(copy_state(&app, &session)["row"], top + 1, "j moves down");
@@ -188,7 +194,7 @@ fn copy_mode_keys_run_the_actions_they_name() {
     press_char(&mut app, ModifiersState::empty(), "j");
     let state = copy_state(&app, &session);
     assert_eq!(state["row"], top + 1);
-    assert!(state["text"].as_str().is_some_and(|t| t.ends_with('\n')));
+    assert_eq!(state["text"], "COPY-READY\nd");
     press_char(&mut app, ModifiersState::empty(), "V");
     assert_eq!(copy_state(&app, &session)["selection"], "char", "V is v");
     press_char(&mut app, ModifiersState::CONTROL, "v");
@@ -211,7 +217,7 @@ fn copy_mode_keys_run_the_actions_they_name() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(selected.ends_with('\n'));
+    assert_eq!(selected, "d\n");
     crate::clipboard::RealClipboard::reset();
     press_char(&mut app, ModifiersState::empty(), "y");
     assert!(!app.copy_mode);

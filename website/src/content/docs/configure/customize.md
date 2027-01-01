@@ -32,7 +32,7 @@ These commands also have a home in Settings, and each runs the same action as be
 
 The pane-header switch is now called **Show status in pane headers** (`ui.show_pane_status`), and **Keep splits even** is **Keep panes balanced**.
 
-To rebind an existing shortcut, open **Settings > Shortcuts**, select the keys beside the binding and press the new combination. If the combination is in use, press it again to confirm.
+**Not in release 1.0.0**. To move a shortcut, open **Settings > Shortcuts**, select the keys beside the binding and press a free combination. The previous shortcut is disabled. If the combination is in use, Seyal shows which action uses it. **Remove** also disables bindings set in your configuration file. Choose **Undo** to restore a removed binding.
 
 ## What only the config file can do
 

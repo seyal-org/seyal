@@ -99,6 +99,33 @@ pub(super) fn chord_string(mods: Mods, key: Key) -> String {
     parts.join("+")
 }
 
+/// Whether the first step belongs to the window before the user's binding is consulted.
+pub(super) fn taken_before_bindings(mac: bool, chord: &str) -> bool {
+    use keys::window::{Named, Press, WindowChord};
+    let first = chord.split(' ').next().unwrap_or("");
+    if keys::window::system_takes(mac, first) {
+        return true;
+    }
+    // Backspace has a conditional shortcut. It runs only when a popup is visible.
+    if let Some((mods, key)) = super::commands::parse_chord(first) {
+        let keys::Key::Char(letter) = key else {
+            return false;
+        };
+        let text = letter.to_string();
+        let press = Press::Text(&text);
+        return keys::window::quit(mac, mods, Some(key))
+            || keys::window::clipboard(mac, mods, press).is_some()
+            || keys::window::window_chord(mac, mods, press).is_some();
+    }
+    if let Some(prefix) = first.strip_suffix("backspace")
+        && let Some((mods, _)) = super::commands::parse_chord(&format!("{prefix}a"))
+    {
+        return keys::window::window_chord(mac, mods, Press::Named(Named::Backspace))
+            == Some(WindowChord::DismissPopup);
+    }
+    false
+}
+
 /// Resolve a displayed chord with the same precedence as window dispatch.
 pub(super) fn effective_key<'a>(
     mut custom: impl Iterator<Item = &'a str>,
@@ -139,7 +166,8 @@ pub(super) fn chips(
     effective_key(
         all.clone()
             .filter(|s| s["source"] != "default")
-            .filter_map(|s| s["chord"].as_str()),
+            .filter_map(|s| s["chord"].as_str())
+            .filter(|chord| !taken_before_bindings(mac, chord)),
         keys::default_chord(mac, id, variant),
         claimed,
         all.filter(|s| s["source"] == "default")
@@ -570,7 +598,7 @@ mod tests {
             ("closed.reopen_last", true, "⇧⌘T"),
             ("tab.broadcast", true, "⌥⌘I"),
             ("edit.undo", false, "Ctrl+Shift+Z"),
-            ("pane.zoom_toggle", false, "Ctrl+Shift+Enter"),
+            ("pane.zoom_toggle", false, ""),
             ("closed.reopen_last", false, "Ctrl+Alt+Shift+T"),
         ] {
             let row = json!({"id":action});

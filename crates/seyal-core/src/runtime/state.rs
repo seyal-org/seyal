@@ -91,19 +91,19 @@ pub const SPECS: &[ActionSpec] = &[
         "keys.list",
         "Keybindings (defaults plus overrides), optionally for one context",
         "read",
-        "{context?, unavailable?}",
+        "{context?, unavailable?, include_disabled?:boolean}",
     ),
     spec(
         "keys.bind",
         "Bind a chord to an action; a clash in the same context is a conflict unless replace:true",
         "control",
-        "{chord, action?, command?:[argv], params?, context?, replace?, repeat?}",
+        "{chord, action?, command?:[argv], params?, context?, replace?, repeat?, move?:object}",
     ),
     spec(
         "keys.unbind",
         "Remove a binding (a default stays removed until keys.reset)",
         "control",
-        "{chord, context?}",
+        "{chord?, context?, disable_default?:string}",
     ),
     spec(
         "keys.reset",

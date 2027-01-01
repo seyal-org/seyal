@@ -4,7 +4,7 @@
 //! centre's record of it). Pure logic: the window only draws what this returns.
 
 #[path = "app/whats_new.rs"]
-mod whats_new;
+pub(super) mod whats_new;
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};

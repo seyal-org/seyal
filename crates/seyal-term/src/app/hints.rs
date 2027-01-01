@@ -206,18 +206,46 @@ impl App {
             .map(|chord| kit::format_chord(&chord, kit::MAC))
     }
 
+    pub(super) fn header_control_chord(&self, pane: &str, command: Command) -> Option<String> {
+        (pane == self.focused)
+            .then(|| self.command_chord(command))
+            .flatten()
+    }
+
     /// Resolve only bindings that can actually run from the ordinary window context.
     pub(super) fn effective_command_key(&self, command: Command, mac: bool) -> Option<String> {
-        self.effective_window_key(keys::chord_of_command(mac, command), |binding| {
-            keys::command_equivalent(command).is_some_and(|(action, fixed)| {
-                binding["action"] == action
-                    && fixed.is_none_or(|(key, value)| binding["params"][key] == value)
-            }) || (command == Command::ReopenClosed && binding["action"] == "pane.reopen")
+        self.effective_window_key(mac, keys::chord_of_command(mac, command), |binding| {
+            keys::command_equivalent(command)
+                .is_some_and(|(action, fixed)| self.binding_matches_control(binding, action, fixed))
+        })
+    }
+
+    pub(super) fn binding_matches_control(
+        &self,
+        binding: &Value,
+        action: &str,
+        fixed: Option<(&str, &str)>,
+    ) -> bool {
+        let params = &binding["params"];
+        if binding["action"] != action || fixed.is_some_and(|(key, value)| params[key] != value) {
+            return false;
+        }
+        if params.is_null() {
+            return true;
+        }
+        let scope = self.palette_scope();
+        params.as_object().is_some_and(|params| {
+            params.iter().all(|(key, value)| match key.as_str() {
+                "pane" | "tab" | "workspace" | "session" => scope.get(key) == Some(value),
+                "confirm" => action == "pane.close" && value == false,
+                _ => fixed.is_some_and(|(name, expected)| key == name && value == expected),
+            })
         })
     }
 
     pub(super) fn effective_window_key(
         &self,
+        mac: bool,
         default: Option<(keys::Mods, keys::Key)>,
         matches: impl Fn(&Value) -> bool,
     ) -> Option<String> {
@@ -229,6 +257,9 @@ impl App {
             .filter(|binding| binding["default"] == false && matches(binding))
             .filter_map(|binding| binding["chord"].as_str())
             .filter(|chord| {
+                if palette_rows::taken_before_bindings(mac, chord) {
+                    return false;
+                }
                 if let KeySequenceStep::Exact(binding) = step(chord) {
                     matches(&binding)
                         && chord.match_indices(' ').all(|(end, _)| {
@@ -241,7 +272,10 @@ impl App {
         palette_rows::effective_key(
             custom,
             default,
-            &|chord| !matches!(step(chord), KeySequenceStep::None),
+            &|chord| {
+                keyboard::window_chord_disabled(&self.user_bindings, chord)
+                    || !matches!(step(chord), KeySequenceStep::None)
+            },
             None,
         )
     }
@@ -254,6 +288,7 @@ impl App {
         let mut displayed: Vec<Value> = self
             .user_bindings
             .iter()
+            .filter(|binding| binding["disabled"] != true)
             .filter(|binding| {
                 let action = binding["action"].as_str().unwrap_or("");
                 binding["default"] != true
@@ -285,7 +320,7 @@ impl App {
             let params = fixed.map_or(Value::Null, |(key, value)| json!({key:value}));
             displayed.push(json!({
                 "action":id, "chord":chord, "default":true, "source":"default", "params":params,
-                "context":"global", "title":keys::command_title(command),
+                "context":"global", "title":keys::command_title(command), "window_default":true,
             }));
         }
         displayed
@@ -398,9 +433,16 @@ impl App {
     /// Reset the idle dwell on input, and clear it when management mode no longer owns keys.
     pub(super) fn arrange_input(&mut self, now: Instant) {
         self.force_dirty |= self.hints.arrange.set(None, now);
-        if self.window_mode && self.overlay == Overlay::None && !self.cx_open() {
+        if self.arrange_has_keys() {
             self.hints.arrange.set(Some(()), now);
         }
+    }
+
+    fn arrange_has_keys(&self) -> bool {
+        self.window_mode
+            && !self.cx_open()
+            && (self.overlay == Overlay::None
+                || self.popover_transition.is_some_and(|(_, opening)| !opening))
     }
 
     pub(super) fn arrange_hint(&self) -> bool {
@@ -462,7 +504,8 @@ impl App {
         let mut shown = self.hints.hold.tick(hold, now);
         shown |= self.hints.tip.tick(TOOLTIP_DELAY, now);
         shown |= self.hints.card.tick(card, now);
-        if self.window_mode && self.overlay == Overlay::None && !self.cx_open() {
+        if self.arrange_has_keys() {
+            self.hints.arrange.set(Some(()), now);
             shown |= self.hints.arrange.tick(ARRANGE_DELAY, now);
         } else {
             shown |= self.hints.arrange.set(None, now);
@@ -965,12 +1008,14 @@ mod tests {
                 "Ctrl+Shift+2"
             })
         );
-        app.user_bindings = vec![
-            json!({"chord":"cmd+shift+y","action":"tab.create","params":null,"source":"user"}),
-        ];
+        let chord = "ctrl+alt+y";
+        app.rt
+            .call("keys.bind", json!({"chord":chord,"action":"tab.create"}))
+            .unwrap();
+        app.reload_user_bindings();
         assert_eq!(
             app.command_chord(Command::NewTab).as_deref(),
-            Some(kit::format_chord("cmd+shift+y", kit::MAC).as_str())
+            Some(kit::format_chord(chord, kit::MAC).as_str())
         );
     }
 
@@ -1105,6 +1150,53 @@ mod tests {
         app.hints_modifiers_changed();
         assert_eq!(app.hints_tick(Instant::now()), None);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn p08c_close_hint_requires_the_same_target_and_confirmation() {
+    let mut app = App::with_runtime(None, crate::app::Runtime::new());
+    app.focused = "focused".into();
+    assert_eq!(app.header_control_chord("other", Command::ClosePane), None);
+    for (params, expected) in [
+        (json!({"pane":"other"}), Some("cmd+w")),
+        (json!({"confirm":true}), Some("cmd+w")),
+        (json!({"pane":"focused","confirm":false}), Some("cmd+u")),
+        (json!({}), Some("cmd+u")),
+    ] {
+        app.user_bindings = vec![json!({
+            "default":false, "action":"pane.close", "chord":"cmd+u", "params":params
+        })];
+        assert_eq!(
+            app.effective_command_key(Command::ClosePane, true)
+                .as_deref(),
+            expected
+        );
+    }
+    app.user_bindings = vec![json!({
+        "default":false,"chord":"cmd+v","action":"pane.zoom_toggle"
+    })];
+    assert_ne!(
+        app.effective_command_key(Command::ZoomPane, true)
+            .as_deref(),
+        Some("cmd+v")
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn p08c_arrange_starts_during_the_palette_closing_fade() {
+    let mut app = App::with_runtime(None, crate::app::Runtime::new());
+    app.overlay = Overlay::Palette;
+    let start = Instant::now();
+    app.popover_transition = Some((start, false));
+    app.window_mode = true;
+    app.arrange_input(start);
+    assert_eq!(app.hints_tick(start), Some(start + ARRANGE_DELAY));
+    app.overlay = Overlay::None;
+    app.popover_transition = None;
+    assert_eq!(app.hints_tick(start + ARRANGE_DELAY), None);
+    assert!(app.arrange_hint());
 }
 
 #[cfg(test)]

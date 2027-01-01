@@ -110,7 +110,7 @@ pub const KEY_NAMES: &[(&str, &str, &str)] = &[
     ("split_right", "pane.split", r#"{"dir":"right"}"#),
     ("split_down", "pane.split", r#"{"dir":"down"}"#),
     ("close_pane", "pane.close", "{}"),
-    ("zoom_pane", "pane.zoom", "{}"),
+    ("zoom_pane", "pane.zoom_toggle", "{}"),
     ("balance_panes", "pane.balance", "{}"),
     ("next_pane", "pane.cycle", r#"{"direction":"next"}"#),
     (
@@ -677,6 +677,77 @@ mod tests {
             1,
             "a key that never existed is still reported"
         );
+    }
+
+    #[test]
+    fn p08c_v1_key_names_keep_their_actions_and_parameters() {
+        // Every short name shipped in 1.0.0, with distinct chords as in a config file.
+        let cases: &[(&str, &str, &str, Value)] = &[
+            ("new_tab", "cmd+1", "tab.create", json!({})),
+            (
+                "next_tab",
+                "cmd+2",
+                "tab.navigate",
+                json!({"direction":"next"}),
+            ),
+            (
+                "previous_tab",
+                "cmd+3",
+                "tab.navigate",
+                json!({"direction":"previous"}),
+            ),
+            ("split_right", "cmd+4", "pane.split", json!({"dir":"right"})),
+            ("split_down", "cmd+5", "pane.split", json!({"dir":"down"})),
+            ("close_pane", "cmd+6", "pane.close", json!({})),
+            ("zoom_pane", "cmd+z", "pane.zoom_toggle", json!({})),
+            ("balance_panes", "cmd+7", "pane.balance", json!({})),
+            (
+                "next_pane",
+                "cmd+8",
+                "pane.cycle",
+                json!({"direction":"next"}),
+            ),
+            (
+                "focus_left",
+                "cmd+left",
+                "pane.focus_directional",
+                json!({"direction":"left"}),
+            ),
+            (
+                "focus_right",
+                "cmd+right",
+                "pane.focus_directional",
+                json!({"direction":"right"}),
+            ),
+            (
+                "focus_up",
+                "cmd+up",
+                "pane.focus_directional",
+                json!({"direction":"up"}),
+            ),
+            (
+                "focus_down",
+                "cmd+down",
+                "pane.focus_directional",
+                json!({"direction":"down"}),
+            ),
+        ];
+        let mut config = String::from("version = 1\n[keys]\n");
+        for &(name, chord, _, _) in cases {
+            config.push_str(&format!("{name} = {chord:?}\n"));
+        }
+        let parsed = parse(&config);
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        assert_eq!(parsed.keys.len(), cases.len());
+        for &(name, chord, action, ref params) in cases {
+            assert!(
+                parsed.keys.iter().any(|key| key.name == name
+                    && key.chord.as_deref() == Some(chord)
+                    && key.action == action
+                    && key.params == *params),
+                "lost {name}"
+            );
+        }
     }
 
     #[test]

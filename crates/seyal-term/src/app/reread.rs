@@ -36,6 +36,7 @@ const NEW_RUN: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub(super) struct Reread {
     wanted: u16,
+    pub(super) bindings_loaded: bool,
     at: Option<Instant>,
     last_attempt: Option<Instant>,
     tries: u32,
@@ -134,14 +135,19 @@ impl App {
     }
 
     pub(super) fn read_bindings(&mut self) -> Option<Vec<Value>> {
-        let Some(reply) = self.read_answer("keys.list", json!({})) else {
+        let Some(reply) = self.read_answer("keys.list", json!({"include_disabled":true})) else {
             self.set_shortcut_lookup_ready(false);
             self.reread_failed(what::BINDINGS);
             return None;
         };
-        self.reread_answered(what::BINDINGS);
         let bindings = reply["bindings"].as_array().cloned();
         self.set_shortcut_lookup_ready(bindings.is_some());
+        if bindings.is_some() {
+            self.reread.bindings_loaded = true;
+            self.reread_answered(what::BINDINGS);
+        } else {
+            self.reread_failed(what::BINDINGS);
+        }
         bindings
     }
 

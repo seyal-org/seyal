@@ -111,6 +111,13 @@ impl App {
             )
         })
     }
+    fn window_default_disabled(&self, key: &WinitKey, base: Option<keys::Key>) -> bool {
+        let chord = base
+            .map(|base| palette_rows::chord_string(commands::mods_of(self.modifiers), base))
+            .or_else(|| key_chord(key, self.modifiers));
+        chord.is_some_and(|chord| window_chord_disabled(&self.user_bindings, &chord))
+    }
+
     /// Puts the focused pane's selected text on the clipboard (nothing when nothing is selected).
     pub(super) fn copy_selection(&mut self, clipboard: &mut impl Clipboard) {
         // A comment being written has the selection the person means.
@@ -406,6 +413,12 @@ fn typed_in_a_mode(binding: &Value) -> bool {
             first.chars().count() == 1 || first == "escape"
         })
 }
+pub(super) fn window_chord_disabled(bindings: &[Value], chord: &str) -> bool {
+    bindings.iter().any(|binding| {
+        binding["disabled"] == true && binding["context"] == "global" && binding["chord"] == chord
+    })
+}
+
 pub(super) fn key_sequence_step(bindings: &[Value], candidate: &str) -> KeySequenceStep {
     let active = || {
         bindings
@@ -437,6 +450,8 @@ pub(super) fn key_chord(key: &WinitKey, mods: ModifiersState) -> Option<String> 
             NamedKey::ArrowDown => "down".into(),
             NamedKey::ArrowLeft => "left".into(),
             NamedKey::ArrowRight => "right".into(),
+            NamedKey::Home => "home".into(),
+            NamedKey::End => "end".into(),
             NamedKey::PageUp => "pageup".into(),
             NamedKey::PageDown => "pagedown".into(),
             NamedKey::Backspace => "backspace".into(),
@@ -444,6 +459,7 @@ pub(super) fn key_chord(key: &WinitKey, mods: ModifiersState) -> Option<String> 
             NamedKey::F2 => "f2".into(),
             NamedKey::F3 => "f3".into(),
             NamedKey::F4 => "f4".into(),
+            NamedKey::F11 => "f11".into(),
             _ => return None,
         },
         _ => return None,
@@ -654,12 +670,28 @@ impl App {
             && !self.copy_mode
             && !self.window_mode
             && self.pending_paste.is_none()
+            && !self.reread.bindings_loaded
+            && base.is_some_and(|base| {
+                keys::waits_for_keymap(keys::window::MAC, commands::mods_of(self.modifiers), base)
+            })
+        {
+            return;
+        }
+        if self.overlay == Overlay::None
+            && !self.copy_mode
+            && !self.window_mode
+            && self.pending_paste.is_none()
             && let Some(base) = base
             && let Some(command) =
                 keys::command(keys::window::MAC, commands::mods_of(self.modifiers), base)
+            && !self.window_default_disabled(&key, Some(base))
             && !self.user_binding_claims(&key)
             && (key == input.bare || !self.user_binding_claims(&input.bare))
         {
+            // An unread map may contain an explicit removal of this shortcut.
+            if !self.reread.bindings_loaded {
+                return;
+            }
             // A held chord opens, closes and starts nothing more.
             if input.repeat && !repeats_command(&command) {
                 return;
@@ -1136,7 +1168,12 @@ impl App {
             self.sync();
             return;
         }
-        if let Some(chord) = keys::window::pane_chord(mac, mods, press_of(&key)) {
+        if let Some(chord) = keys::window::pane_chord(mac, mods, press_of(&key))
+            && !self.window_default_disabled(&key, base)
+        {
+            if !self.reread.bindings_loaded {
+                return;
+            }
             use keys::window::PaneAction::*;
             match chord.action {
                 WindowMode => self.arrange_panes(),

@@ -40,11 +40,17 @@ impl App {
                             MenuAction::RecentlyClosed => Some("closed.list"),
                             _ => None,
                         };
-                        self.effective_window_key(
-                            keys::window::native_menu_key(&action),
-                            |binding| id.is_some_and(|id| binding["action"] == id),
-                        )
-                        .map(|chord| kit::format_chord(&chord, kit::MAC))
+                        let fixed_key = keys::window::native_menu_key(&action)
+                            .map(|(mods, key)| palette_rows::chord_string(mods, key));
+                        fixed_key
+                            .or_else(|| {
+                                self.effective_window_key(kit::MAC, None, |binding| {
+                                    id.is_some_and(|id| {
+                                        self.binding_matches_control(binding, id, None)
+                                    })
+                                })
+                            })
+                            .map(|chord| kit::format_chord(&chord, kit::MAC))
                     }
                 };
                 chord.map(|text| (action, text))

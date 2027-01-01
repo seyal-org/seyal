@@ -11,6 +11,10 @@ const QUIET: Duration = Duration::from_millis(750);
 const NOTICE_ID: &str = "keyboard-update";
 const TITLE: &str = "What’s New · Shortcuts";
 
+pub(in crate::app) fn claim_args() -> serde_json::Value {
+    serde_json::json!({"notice": NOTICE_ID})
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pending: Option<Instant>,
@@ -30,29 +34,33 @@ impl App {
         self.overlay == Overlay::None
             && !self.cx_open()
             && !self.window_mode
+            && self.preedit.is_empty()
             && self
                 .last_typed_at
                 .is_none_or(|typed| now.saturating_duration_since(typed) >= QUIET)
     }
 
     pub(in crate::app) fn whats_new_tick(&mut self, now: Instant) -> Option<Instant> {
-        let typing_due = self
-            .last_typed_at
-            .map(|typed| typed + QUIET)
-            .filter(|due| *due > now);
-        let hidden = !self.whats_new_visible(now);
-        let showing = self.notices.recent().any(|n| n.level == Level::Release);
-        if showing && self.notices.whats_new.hidden != hidden {
+        let active = self.notices.recent().find(|n| n.level == Level::Release);
+        if let Some(notice) = active
+            && (!self.preedit.is_empty()
+                || self.last_typed_at.is_some_and(|typed| typed >= notice.at))
+        {
+            self.notices.dismiss_popup(notice.id);
             self.force_dirty = true;
+        } else {
+            let hidden = !self.whats_new_visible(now);
+            if active.is_some() && self.notices.whats_new.hidden != hidden {
+                self.force_dirty = true;
+            }
+            self.notices.whats_new.hidden = hidden;
         }
-        self.notices.whats_new.hidden = hidden;
-        let Some(start) = self.notices.whats_new.pending else {
-            return typing_due.filter(|_| showing);
-        };
+        let start = self.notices.whats_new.pending?;
         if self.overlay != Overlay::None
             || self.cx_open()
             || self.window_mode
             || !self.window_focused
+            || !self.preedit.is_empty()
         {
             return None;
         }
@@ -60,15 +68,18 @@ impl App {
         if next > now {
             return Some(next);
         }
-        if self.bindings_pending() {
+        if !self.reread.bindings_loaded || self.bindings_pending() {
             return None;
         }
         self.notices.whats_new.pending = None;
-        let claim = self
-            .rt
-            .call("notice.claim", serde_json::json!({"notice":NOTICE_ID}));
-        if claim.is_ok_and(|reply| reply["first"] == true) {
-            self.show_shortcut_update(now);
+        match self.rt.call("notice.claim", claim_args()) {
+            Ok(reply) if reply["first"] == true => self.show_shortcut_update(now),
+            Err(error) if crate::app::reread::unanswered(&error.code) => {
+                let retry = now + QUIET;
+                self.notices.whats_new.pending = Some(retry);
+                return Some(retry);
+            }
+            _ => {}
         }
         None
     }
@@ -105,7 +116,7 @@ fn release_rows(app: &App, mac: bool) -> String {
                 .as_ref()
                 .or(default.as_ref())
                 .map(|chord| kit::format_chord(chord, mac))
-                .unwrap_or_default();
+                .unwrap_or_else(|| "No default shortcut".into());
             if kept && effective.is_none() {
                 format!("{name} {label} (your binding kept)")
             } else if kept {
@@ -160,12 +171,17 @@ fn p08b_whats_new_preserves_custom_keys_and_waits_for_idle() {
     app.last_typed_at = Some(start);
     assert_eq!(app.whats_new_tick(start), Some(start + QUIET));
     assert!(app.notices.recent().next().is_none());
+    app.preedit = "日".into();
+    assert_eq!(app.whats_new_tick(start + QUIET), None);
+    assert!(app.notices.recent().next().is_none());
+    app.preedit.clear();
     assert_eq!(app.whats_new_tick(start + QUIET), None);
 
     let notice = app.notices.recent().next().unwrap();
     assert_eq!(notice.title.as_deref(), Some(TITLE));
-    let id = notice.id;
-    app.notices.dismiss_popup(id);
+    app.last_typed_at = Some(start + QUIET);
+    app.whats_new_tick(start + QUIET);
+    app.whats_new_tick(start + QUIET * 2);
     assert!(app.notices.recent().next().is_none());
     drop(app);
     let mut app = App::with_runtime(None, Runtime::with_state(Some(state)));

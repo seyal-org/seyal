@@ -33,6 +33,7 @@ pub(super) fn bootstrap_layout(call: &dyn Fn(&str, Value) -> Value, remote: bool
         .as_array()
         .is_none_or(|a| a.is_empty())
     {
+        let _ = call("notice.claim", notices::whats_new::claim_args());
         let workspace: String =
             call("workspace.create", json!({"name":DEFAULT_WORKSPACE_NAME}))["workspace"]
                 .as_str()

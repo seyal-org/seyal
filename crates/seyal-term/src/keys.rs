@@ -204,7 +204,6 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
         return match key {
             Key::Char('t') => Some(NewTab),
             Key::Char('z') => Some(Undo),
-            Key::Enter => Some(ZoomPane),
             Key::Char('n') => Some(NewWorkspace),
             Key::Char(c @ '1'..='9') => digit(c).map(TabAt),
             Key::PageDown => Some(NextTab),
@@ -253,6 +252,28 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
     // Run a Workflow: Shift+Cmd+R (Ctrl+Alt+Shift+R; Ctrl+Shift+R still rotates a split).
     // Move This Pane: Cmd+I (Ctrl+Shift+I) replaces the existing pane.move form.
     None
+}
+
+/// Chords whose window meaning changed in the shortcut update. Wait for the user's map
+/// before either a new command or an older fallback can consume one.
+pub(crate) fn waits_for_keymap(mac: bool, mods: Mods, key: Key) -> bool {
+    if released_reopen_key(mac) == Some((mods, key)) {
+        return true;
+    }
+    use Command::*;
+    matches!(
+        command(mac, mods, key),
+        Some(
+            Undo | Redo
+                | ZoomPane
+                | FocusPane(_)
+                | PreviousPrompt
+                | NextPrompt
+                | JumpToAttention
+                | ReopenClosed
+                | ToggleBroadcast
+        )
+    )
 }
 
 /// The registry action (and the one fixed parameter that tells variants apart) a default-key
@@ -565,15 +586,27 @@ mod tests {
     }
 
     #[test]
+    fn p08c_reopen_waits_for_the_keymap_on_both_platforms() {
+        let (mods, key) = chord_of_command(true, ReopenClosed).unwrap();
+        assert!(waits_for_keymap(true, mods, key));
+        let (mods, key) = chord_of_command(false, ReopenClosed).unwrap();
+        assert!(waits_for_keymap(false, mods, key));
+        let (mods, key) = released_reopen_key(true).unwrap();
+        assert!(waits_for_keymap(true, mods, key));
+        assert!(!waits_for_keymap(false, CTRL_SHIFT, Key::Enter));
+    }
+
+    #[test]
     fn p08_linux_defaults_preserve_unmodified_terminal_chords() {
         let alt_leader = Mods {
             alt: true,
             ..CTRL_SHIFT
         };
+        assert_eq!(command(false, CTRL_SHIFT, Key::Enter), None);
+        assert_eq!(default_chord(false, "pane.zoom_toggle", None), None);
         for (action, variant, mods, key) in [
             ("edit.undo", None, CTRL_SHIFT, c('z')),
             ("edit.redo", None, alt_leader, c('z')),
-            ("pane.zoom_toggle", None, CTRL_SHIFT, Key::Enter),
             ("pane.focus_directional", Some("up"), alt_leader, Key::Up),
             (
                 "pane.focus_directional",

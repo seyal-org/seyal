@@ -54,10 +54,35 @@ fn an_empty_layout_creates_one_workspace_and_one_tab() {
         );
         assert_eq!(
             names(&calls),
-            ["layout.get", "workspace.create", "tab.create"]
+            [
+                "layout.get",
+                "notice.claim",
+                "workspace.create",
+                "tab.create"
+            ]
         );
-        assert_eq!(calls[2].1["workspace"], "w1");
+        assert_eq!(calls[1].1, notices::whats_new::claim_args());
+        assert_eq!(calls[3].1["workspace"], "w1");
     }
+}
+
+#[test]
+fn p08c_fresh_install_has_no_shortcut_update_on_the_second_window() {
+    let dir = crate::test_support::unique_dir("fresh-shortcuts");
+    let state = dir.join("terminal-runtime.json");
+    let mut first = App::with_runtime(None, Runtime::with_state(Some(state.clone())));
+    assert!(matches!(
+        first.take_bootstrap(),
+        Bootstrap::Ready { created: Some(_) }
+    ));
+    drop(first);
+
+    let mut second = App::with_runtime(None, Runtime::with_state(Some(state)));
+    assert_eq!(second.take_bootstrap(), Bootstrap::Ready { created: None });
+    second.window_focused = true;
+    second.begin_whats_new();
+    second.whats_new_tick(Instant::now() + Duration::from_secs(1));
+    assert!(second.notices.recent().next().is_none());
 }
 
 #[test]

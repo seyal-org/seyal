@@ -104,6 +104,84 @@ fn p08_configured_keys_keep_their_commands_and_parameters() {
     assert_eq!(app.focused, upper_right, "the binding split down");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn p08c_legacy_zoom_config_toggles_the_focused_pane() {
+    let (mut app, _) = app_with_real_tabs(1);
+    press_chord(&mut app, keys::Command::SplitRight);
+    let pane = app.focused.clone();
+    let dir = crate::test_support::unique_dir("legacy-zoom");
+    let path = dir.join("config.toml");
+    std::fs::write(&path, "version = 1\n[keys]\nzoom_pane = \"cmd+z\"\n").unwrap();
+    app.rt.call("files.roots", json!({"set":[dir]})).unwrap();
+    let reply = app.rt.call("config.reload", json!({"path":path})).unwrap();
+    assert_eq!(reply["keys_applied"], true, "{reply}");
+    app.reload_user_bindings();
+    assert!(!app.zoomed(&pane));
+    for expected in [true, false] {
+        press_char(&mut app, ModifiersState::SUPER, "z");
+        app.refresh_layout();
+        assert_eq!(app.zoomed(&pane), expected);
+    }
+}
+
+#[test]
+fn p08c_changed_keys_are_dropped_until_the_keymap_loads() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.reread.bindings_loaded = false;
+    app.read_fault = Some(("keys.list", "busy"));
+    app.reload_user_bindings();
+    press_chord(&mut app, keys::Command::Undo);
+    assert!(app.notices.latest().is_none());
+    assert!(app.pending_action.is_none());
+
+    let (mods, key) = chord_for(keys::Command::Undo);
+    let chord = keyboard::key_chord(&WinitKey::Character(key.to_string().into()), mods).unwrap();
+    app.rt
+        .call(
+            "keys.bind",
+            json!({"chord": chord, "action": "workspace.create", "replace": true}),
+        )
+        .unwrap();
+    app.read_fault = None;
+    app.reload_user_bindings();
+    assert!(app.reread.bindings_loaded);
+    app.read_fault = Some(("keys.list", "busy"));
+    app.reload_user_bindings();
+    press_chord(&mut app, keys::Command::Undo);
+    assert_eq!(
+        app.call("layout.get", json!({}))["model"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn p08_removed_tab_shortcut_stays_disabled_until_the_keymap_loads() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let (mods, key) = chord_for(keys::Command::NewTab);
+    let chord = keyboard::key_chord(&WinitKey::Character(key.to_string().into()), mods).unwrap();
+    app.rt
+        .call("keys.unbind", json!({"disable_default": chord}))
+        .unwrap();
+
+    app.reread.bindings_loaded = false;
+    app.user_bindings.clear();
+    app.read_fault = Some(("keys.list", "busy"));
+    app.reload_user_bindings();
+    press_chord(&mut app, keys::Command::NewTab);
+    app.refresh_layout();
+    assert_eq!(tab_count(&app), 1, "the shortcut is still disabled");
+
+    app.read_fault = None;
+    app.reload_user_bindings();
+    press_chord(&mut app, keys::Command::NewTab);
+    app.refresh_layout();
+    assert_eq!(tab_count(&app), 1, "the loaded map keeps it disabled");
+}
+
 #[test]
 fn p08_page_keys_can_be_claimed_by_a_custom_binding() {
     for (key, suffix) in [

@@ -388,7 +388,7 @@ version = 1
 #   split_right -> pane.split
 #   split_down -> pane.split
 #   close_pane -> pane.close
-#   zoom_pane -> pane.zoom
+#   zoom_pane -> pane.zoom_toggle
 #   balance_panes -> pane.balance
 #   next_pane -> pane.cycle
 #   focus_left -> pane.focus_directional

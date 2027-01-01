@@ -6,6 +6,7 @@ mod draw;
 mod draw_extra;
 mod homes;
 mod key_lookup;
+mod rebind;
 pub(in crate::app) use homes::SettingsReturn;
 mod input;
 mod measure;

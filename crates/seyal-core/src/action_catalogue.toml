@@ -64,7 +64,7 @@ title = "Recently Closed"
 description = "Find a tab or pane you closed in the last seven days."
 group = "Panes"
 visibility = "primary"
-keywords = ["recover", "undo close", "restore", "bring back", "history"]
+keywords = ["recover", "restore", "bring back", "history"]
 
 ["closed.reopen_last"]
 title = "Reopen Last Closed"

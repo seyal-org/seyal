@@ -10,6 +10,26 @@ use super::Mods;
 /// Whether this build's default table is the macOS one.
 pub(crate) const MAC: bool = cfg!(target_os = "macos");
 
+/// Common system-wide chords macOS handles before the application. See docs/term-keys.md.
+pub(crate) const SYSTEM_KEYS: &[&str] = &[
+    "cmd+tab",
+    "shift+cmd+tab",
+    "alt+cmd+escape",
+    "cmd+space",
+    "ctrl+cmd+f",
+    "ctrl+cmd+space",
+];
+pub(crate) fn system_takes(mac: bool, chord: &str) -> bool {
+    if !mac {
+        return false;
+    }
+    let parts: Vec<_> = chord.split('+').collect();
+    SYSTEM_KEYS.iter().any(|candidate| {
+        candidate.split('+').count() == parts.len()
+            && candidate.split('+').all(|part| parts.contains(&part))
+    })
+}
+
 /// A named key the window's chords use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Named {
@@ -42,6 +62,11 @@ pub(crate) fn leader(mac: bool, mods: Mods) -> bool {
     } else {
         mods.ctrl && mods.shift
     }
+}
+
+/// The window handles Quit before the terminal or a personal binding.
+pub(crate) fn quit(mac: bool, mods: Mods, base: Option<super::Key>) -> bool {
+    mac && mods.logo && !mods.shift && base == Some(super::Key::Char('q'))
 }
 
 /// The leader of the palette and its siblings: Command+Shift on macOS, Ctrl+Shift elsewhere.

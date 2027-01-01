@@ -410,8 +410,6 @@ fn plain_words_find_the_everyday_tasks() {
         ("remote", &["connections.show"]),
         ("settings", &["settings.set", "settings.reset"]),
         ("preferences", &["settings.set", "settings.reset"]),
-        ("recover", &["pane.reopen", "checkpoint.restore"]),
-        ("undo close", &["pane.reopen"]),
     ];
     let mut misses = Vec::new();
     for (query, wanted) in cases {
@@ -434,6 +432,23 @@ fn plain_words_find_the_everyday_tasks() {
         }
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+#[test]
+fn p08c_recovery_words_put_the_matching_command_first() {
+    let r = Runtime::new();
+    // "Undo close" ran a direct reopen in 1.0.0. A general recovery search offers the list.
+    for (query, expected) in [
+        ("recover", "closed.list"),
+        ("undo close", "closed.reopen_last"),
+    ] {
+        let reply = ok(
+            &r,
+            "actions.search",
+            json!({"query": query, "limit": 8, "visibility": ["primary"]}),
+        );
+        assert_eq!(reply["results"][0]["id"], expected, "{query}");
+    }
 }
 
 /// Start Agent is a primary command, so its plain words find it with the palette's default

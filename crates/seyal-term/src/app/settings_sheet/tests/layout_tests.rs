@@ -386,7 +386,9 @@ fn recording_a_binding_moves_it_and_the_same_chord_keeps_it() {
     // The same chord again must not delete the binding.
     app.settings_rebind(i, &old);
     assert!(
-        chord_of(&app, "pane.close").contains(&old),
+        app.displayed_bindings()
+            .iter()
+            .any(|b| b["action"] == "pane.close" && b["chord"] == old),
         "{old} survived"
     );
     assert!(sheet(&app).notice.as_deref().unwrap().contains("already"));
@@ -395,6 +397,140 @@ fn recording_a_binding_moves_it_and_the_same_chord_keeps_it() {
     let now = chord_of(&app, "pane.close");
     assert!(now.contains(&"ctrl+alt+j".to_owned()), "{now:?}");
     assert!(!now.contains(&old), "{now:?}");
+    assert!(
+        !app.displayed_bindings()
+            .iter()
+            .any(|b| b["action"] == "pane.close" && b["chord"] == old)
+    );
+    assert_eq!(
+        app.command_chord(keys::Command::ClosePane),
+        Some(kit::format_chord("ctrl+alt+j", kit::MAC))
+    );
+}
+
+#[test]
+fn moving_a_custom_binding_keeps_the_window_default_from_reappearing() {
+    let mut app = open();
+    goto(&mut app, "Shortcuts");
+    let old = sheet(&app).bindings[binding_index(&app, "pane.close")]
+        .chord
+        .clone();
+    app.rt
+        .call(
+            "keys.bind",
+            json!({"chord": old, "action":"pane.close", "replace":true}),
+        )
+        .unwrap();
+    app.close_settings();
+    app.open_settings(None);
+    goto(&mut app, "Shortcuts");
+    let index = binding_index(&app, "pane.close");
+    let new = "ctrl+alt+j";
+    app.settings_rebind(index, new);
+    assert!(
+        chord_of(&app, "pane.close")
+            .iter()
+            .any(|chord| chord == new)
+    );
+    assert!(super::super::super::keyboard::window_chord_disabled(
+        &app.user_bindings,
+        &old
+    ));
+}
+
+#[test]
+fn p08_moving_bindings_over_window_fallbacks_disables_the_old_chords() {
+    let (balance, arrange, arrange_mods) = if kit::MAC {
+        (
+            "cmd+b",
+            "ctrl+cmd+tab",
+            ModifiersState::CONTROL | ModifiersState::SUPER,
+        )
+    } else {
+        (
+            "ctrl+alt+shift+b",
+            "ctrl+shift+tab",
+            ModifiersState::CONTROL | ModifiersState::SHIFT,
+        )
+    };
+    for old in [balance, arrange, "f11"] {
+        let mut app = open();
+        app.rt
+            .call("keys.bind", json!({"chord": old, "action":"pane.balance"}))
+            .unwrap();
+        app.close_settings();
+        app.open_settings(None);
+        goto(&mut app, "Shortcuts");
+        let index = binding_index(&app, "pane.balance");
+        let new = "ctrl+alt+j";
+        app.settings_rebind(index, new);
+        assert!(
+            chord_of(&app, "pane.balance")
+                .iter()
+                .any(|chord| chord == new)
+        );
+        assert_eq!(app.shortcut_move_conflict(old, "global"), None, "{old}");
+
+        if old == arrange {
+            app.close_settings();
+            app.modifiers = arrange_mods;
+            let key = WinitKey::Named(NamedKey::Tab);
+            app.handle_key(&keyboard::KeyInput {
+                logical: key.clone(),
+                bare: key,
+                text: None,
+                repeat: false,
+            });
+            assert!(!app.window_mode, "{old} still opened Arrange Panes");
+        }
+    }
+}
+
+#[test]
+fn p08c_moving_a_window_shortcut_refuses_an_occupied_chord() {
+    let mut app = open();
+    let occupied = "ctrl+alt+j";
+    app.rt
+        .call(
+            "keys.bind",
+            json!({"chord": occupied, "action":"pane.balance"}),
+        )
+        .unwrap();
+    app.reload_user_bindings();
+    goto(&mut app, "Shortcuts");
+    let i = binding_index(&app, "edit.undo");
+    let source = sheet(&app).bindings[i].chord.clone();
+    app.settings_rebind(i, occupied);
+    let notice = sheet(&app).notice.as_deref().unwrap();
+    assert!(notice.to_lowercase().contains("balance"), "{notice}");
+    assert!(chord_of(&app, "pane.balance").contains(&occupied.into()));
+    assert_eq!(sheet(&app).bindings[i].chord, source);
+
+    let free = "ctrl+alt+u";
+    app.settings_rebind(i, free);
+    assert!(chord_of(&app, "edit.undo").contains(&free.into()));
+    assert!(super::super::super::keyboard::window_chord_disabled(
+        &app.user_bindings,
+        &source
+    ));
+    assert_eq!(
+        app.command_chord(keys::Command::Undo),
+        Some(kit::format_chord(free, kit::MAC))
+    );
+    app.modifiers = ModifiersState::CONTROL | ModifiersState::ALT;
+    assert!(app.user_binding_claims(&WinitKey::Character("u".into())));
+    app.modifiers = ModifiersState::empty();
+    app.settings_reset_shortcuts();
+    assert!(!super::super::super::keyboard::window_chord_disabled(
+        &app.user_bindings,
+        &source
+    ));
+    app.settings_activate(Target::Undo);
+    assert!(super::super::super::keyboard::window_chord_disabled(
+        &app.user_bindings,
+        &source
+    ));
+    assert!(chord_of(&app, "edit.undo").contains(&free.into()));
 }
 
 #[test]
