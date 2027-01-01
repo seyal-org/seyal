@@ -170,7 +170,12 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     // The newest closed item can change before redemption, so approval must name a single item.
     // Either reopen can connect to a host, which needs the person to be present.
     let reopen = matches!(name, "closed.reopen" | "closed.reopen_last");
+    // Workflow requests can carry private prompt answers and must never be stored in
+    // a generic approval, schedule, or subscription. An explicitly approved save carries
+    // only its definition, which is what the person sees and approves.
+    let workflow = name.starts_with("workflow.");
     let approvable = !privileged
+        && (!workflow || name == "workflow.save")
         && !name.starts_with("approval.")
         && !owned_by_connection
         && !special_dispatch
@@ -178,6 +183,7 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
         && !personal_history
         && name != "closed.reopen_last";
     let schedulable = (!privileged || brokered)
+        && !workflow
         && !name.starts_with("schedule.")
         && !name.starts_with("script.")
         && !name.starts_with("flow.")

@@ -57,6 +57,7 @@ pub(super) const PREFIXES: &[(&str, Owner)] = &[
     ("layout", Core),
     ("copymode", Core),
     ("buffer", Core),
+    ("workflow", Core),
     ("screen", Core),
     ("sidebar", Core),
     ("panel", Core),

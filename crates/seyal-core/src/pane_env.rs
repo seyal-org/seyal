@@ -626,7 +626,7 @@ impl Runtime {
             Ok(session)
         };
         let mut hooked_session = None;
-        let supplied_wait = a.details.wait.take();
+        let mut supplied_wait = a.details.wait.take();
         let mut mapped_wait = None;
         let mut hook_correlation: Option<(
             String,
@@ -634,10 +634,11 @@ impl Runtime {
             crate::agents::manifest::HookCorrelation,
             Value,
             String,
+            Option<String>,
         )> = None;
         // Only a declared, mapped provider hook can carry this identity.
         let mut hook_identity = None;
-        if let Some(h) = a.hook.take() {
+        if let Some(mut h) = a.hook.take() {
             if h.ancestry_suppressed {
                 let Some(session) = self.caller_pane_token_session() else {
                     return Err(err(
@@ -648,18 +649,21 @@ impl Runtime {
                 self.note_ignored_hook(&a.pane, &session, "client_ancestry_guard");
                 return Ok(json!({"applied":false,"ignored_reason":"client_ancestry_guard"}));
             }
-            let (profile, marker, hook_kinds) = self
+            let (profile, marker, hook_kinds, transcript_anchor) = self
                 .x_inner(|i| {
                     i.manifest
                         .active
                         .kind(&h.kind)
-                        .and_then(|k| k.hooks.clone())
-                        .map(|profile| {
-                            (
-                                profile,
+                        .and_then(|kind| {
+                            let anchor = kind.transcript.as_ref().and_then(|t| t.outcome.as_ref())
+                                .filter(|outcome| outcome.event == h.event)
+                                .map(|outcome| outcome.anchor_field.clone());
+                            Some((
+                                kind.hooks.clone()?,
                                 i.manifest.active_marker.clone(),
                                 i.manifest.active.manifest.hook_profile_kinds(),
-                            )
+                                anchor,
+                            ))
                         })
                 })
                 .ok_or_else(|| {
@@ -691,8 +695,17 @@ impl Runtime {
                 ));
             }
             if h.needs {
-                return Ok(crate::hooks::needs_answer(&profile, &h.event));
+                return Ok(crate::hooks::needs_answer_with_anchor(
+                    &profile,
+                    &h.event,
+                    transcript_anchor.as_deref(),
+                ));
             }
+            let (fields, submit_digest, submit) =
+                crate::hooks::intake_fields(&profile, &h.event, &h.fields, transcript_anchor.as_deref());
+            h.fields = fields;
+            a.message = None;
+            supplied_wait = None;
             let session = report_session()?;
             let kind_mismatch = self.agents.locked().values().any(|agent| {
                 agent.session == session
@@ -749,12 +762,7 @@ impl Runtime {
                 return Ok(json!({"applied":false,"reason":"pane occupant changed"}));
             }
             hooked_session = Some(session);
-            // Only the fields the event's rules read, wherever they are in the payload: a cap on
-            // the other fields can never hide one.
-            let fields = Value::Object(crate::hooks::bound_named(
-                &h.fields,
-                &crate::hooks::fields_read(&profile, &h.event),
-            ));
+            let fields = &h.fields;
             if let Some(correlation) = profile.correlation.clone()
                 && (h.event == correlation.submit_event || h.event == correlation.stop_event)
             {
@@ -764,6 +772,7 @@ impl Runtime {
                     correlation,
                     fields.clone(),
                     crate::hooks::profile_revision(&profile),
+                    submit_digest,
                 ));
             }
             // Metadata receipts require a declared event and an existing pane occupant. They
@@ -773,7 +782,11 @@ impl Runtime {
                 .iter()
                 .any(|declared| declared.event == h.event)
             {
-                let mut receipt_fields = h.fields.clone();
+                let mut receipt_fields = if submit {
+                    json!({"cwd":fields["cwd"]})
+                } else {
+                    h.fields.clone()
+                };
                 if let Some(c) = &profile.correlation
                     && let Some(fields) = receipt_fields.as_object_mut()
                 {
@@ -783,12 +796,17 @@ impl Runtime {
                 self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &receipt_fields);
             }
             if let Some(queued) = self
-                .queue_transcript_outcome(&a.pane, &h.kind, &h.event, &h.fields, &fields, &profile)
+                .queue_transcript_outcome(&a.pane, &h.kind, &h.event, fields, &profile)
             {
                 return queued;
             }
             // An unmapped event changes nothing.
-            let Some(m) = crate::hooks::map_event(&profile, &h.event, &fields) else {
+            let mapped = if submit {
+                crate::hooks::map_submit_event(&profile, &h.event, fields)
+            } else {
+                crate::hooks::map_event(&profile, &h.event, fields)
+            };
+            let Some(m) = mapped else {
                 return Ok(json!({"applied": false, "mapped": false}));
             };
             let session_field = profile
@@ -801,7 +819,7 @@ impl Runtime {
                 .filter(|id| crate::agents::launch::resume_id_ok(id))
                 .map(str::to_owned);
             let malformed_session = session_field.is_some() && provider_session.is_none();
-            let transcript = crate::hooks::transcript_field_value(&profile, &fields).map(|path| {
+            let transcript = crate::hooks::transcript_field_value(&profile, fields).map(|path| {
                 crate::agent::TranscriptRef {
                     kind: h.kind.clone(),
                     path,
@@ -896,7 +914,7 @@ impl Runtime {
         let mut result =
             self.apply_agent_report(report, Some((&a.pane, &session, created, hook_identity)))?;
         if result["applied"] == true
-            && let Some((kind, event, c, fields, revision)) = hook_correlation
+            && let Some((kind, event, c, fields, revision, submit_digest)) = hook_correlation
             && self.agents.locked().get(&name).is_some_and(|agent| {
                 agent.created == created && agent.session == session && agent.kind == kind
             })
@@ -913,8 +931,9 @@ impl Runtime {
                 profile_revision: &revision,
             };
             if event == c.submit_event {
-                let digest = fields[&c.prompt_field].as_str().unwrap_or("");
-                self.accept_hook_join_submit(event_binding, digest);
+                if let Some(digest) = submit_digest {
+                    self.accept_hook_join_submit(event_binding, &digest);
+                }
             } else {
                 let reply = fields[&c.reply_field].as_str().unwrap_or("");
                 self.accept_hook_join_stop(event_binding, reply);
