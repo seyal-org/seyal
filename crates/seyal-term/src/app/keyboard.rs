@@ -189,7 +189,7 @@ impl App {
                 let accept = self.paste_focus == Target::Send;
                 finish(self, accept);
             }
-            WinitKey::Character(c) if c.eq_ignore_ascii_case("y") => finish(self, true),
+            _ if keys::window::accepts_paste(press_of(key)) => finish(self, true),
             _ => finish(self, false),
         }
     }
@@ -605,7 +605,7 @@ impl App {
             self.request_quit(quit::Verb::Quit);
             return;
         }
-        if key == WinitKey::Named(NamedKey::Escape) && self.review_drag_cancel() {
+        if keys::window::cancels(press_of(&key)) && self.review_drag_cancel() {
             return self.sync();
         }
         // A comment being written has its keys before any window or pane command.
@@ -628,9 +628,7 @@ impl App {
                 self.settings_record_key(&key);
                 return;
             }
-            let chord = self.modifiers.super_key()
-                || (self.modifiers.control_key() && !self.modifiers.alt_key());
-            if chord && let WinitKey::Character(_) = &key {
+            if keys::window::settings_chord(commands::mods_of(self.modifiers), press_of(&key)) {
                 let bare = input.bare.to_text().unwrap_or("").to_owned();
                 self.settings_chord(&bare, &mut crate::clipboard::RealClipboard);
                 return;
@@ -651,11 +649,8 @@ impl App {
             && !self.window_mode
             && self.pending_paste.is_none()
             && let Some(base) = base
-            && let Some(command) = keys::command(
-                cfg!(target_os = "macos"),
-                commands::mods_of(self.modifiers),
-                base,
-            )
+            && let Some(command) =
+                keys::command(keys::window::MAC, commands::mods_of(self.modifiers), base)
             && !self.user_binding_claims(&key)
         {
             // A held chord opens, closes and starts nothing more.
@@ -753,9 +748,7 @@ impl App {
             return;
         }
         if self.overlay == Overlay::None && !input.repeat {
-            if key == WinitKey::Named(NamedKey::Escape)
-                && self.pending_key_sequence.take().is_some()
-            {
+            if keys::window::cancels(press_of(&key)) && self.pending_key_sequence.take().is_some() {
                 self.force_dirty = true;
                 self.sync();
                 return;
@@ -974,7 +967,7 @@ impl App {
                     self.selected = 0;
                     self.overflow_first = 0;
                 }
-                WinitKey::Character(ref text) if mods.logo || leader => {
+                WinitKey::Character(ref text) if keys::window::session_modifier(mac, mods) => {
                     match keys::window::session_chord(mac, mods, text) {
                         Some(keys::window::SessionChord::NewTab) => self.new_tab(),
                         Some(keys::window::SessionChord::Tab(index)) => {
@@ -1022,11 +1015,8 @@ impl App {
         if self.overlay == Overlay::Bell {
             // The chord that opens the inbox closes it.
             if base.is_some_and(|base| {
-                keys::command(
-                    cfg!(target_os = "macos"),
-                    commands::mods_of(self.modifiers),
-                    base,
-                ) == Some(keys::Command::ToggleInbox)
+                keys::command(keys::window::MAC, commands::mods_of(self.modifiers), base)
+                    == Some(keys::Command::ToggleInbox)
             }) {
                 self.show_notifications();
                 return;
@@ -1038,8 +1028,7 @@ impl App {
         // A request card that has not taken the keys does not send the panel's to the pane.
         if self.panel_unobstructed()
             && self.panels.focus.is_some()
-            && !self.modifiers.super_key()
-            && !self.modifiers.control_key()
+            && keys::window::panel_gets_keys(mods)
             && self.panel_key(&key)
         {
             return;

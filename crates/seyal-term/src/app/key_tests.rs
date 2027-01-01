@@ -9,6 +9,10 @@ use super::*;
 
 #[path = "key_tests/leader_pins.rs"]
 mod leader_pins;
+#[path = "key_tests/literal_chords.rs"]
+mod literal_chords;
+#[path = "key_tests/pinned_dispatch.rs"]
+mod pinned_dispatch;
 
 const BASE_KEYS: &str = "abcdefghijklmnopqrstuvwxyz0123456789[]\\=-,";
 

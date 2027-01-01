@@ -116,6 +116,32 @@ pub(crate) fn clipboard(mac: bool, mods: Mods, press: Press) -> Option<Clip> {
     }
 }
 
+/// Escape cancels a review drag, or a started `[keys]` sequence.
+pub(crate) fn cancels(press: Press) -> bool {
+    press == Press::Named(Named::Escape)
+}
+
+/// Y answers the paste prompt with yes, whatever modifiers are held.
+pub(crate) fn accepts_paste(press: Press) -> bool {
+    matches!(press, Press::Text(t) if t.eq_ignore_ascii_case("y"))
+}
+
+/// In Settings a character with Command, or with Ctrl and no Alt, is a shortcut (close, paste)
+/// and not text.
+pub(crate) fn settings_chord(mods: Mods, press: Press) -> bool {
+    (mods.logo || (mods.ctrl && !mods.alt)) && matches!(press, Press::Text(_))
+}
+
+/// A panel with the focus takes keys only when neither Command nor Ctrl is held.
+pub(crate) fn panel_gets_keys(mods: Mods) -> bool {
+    !mods.logo && !mods.ctrl
+}
+
+/// In the Sessions list Command, or the leader, turns a letter or digit into a shortcut.
+pub(crate) fn session_modifier(mac: bool, mods: Mods) -> bool {
+    mods.logo || leader(mac, mods)
+}
+
 /// What a leader chord does to the focused pane, tab or workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PaneAction {
@@ -149,8 +175,10 @@ pub(crate) enum PaneAction {
     Swallow,
 }
 
-/// A leader chord's action, and whether the chord is consumed (an unconsumed one goes on to the
-/// program, as if the chord were plain keys).
+/// A leader chord's action, and whether the chord is consumed. An unconsumed chord has done its
+/// action and dispatch goes on with the original modifiers: to the program's key encoding, or, on
+/// macOS, to the rule that keeps Command chords from the program (so `Cmd+/` opens Search and
+/// is then dropped there, never sent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PaneChord {
     pub action: PaneAction,
@@ -260,7 +288,7 @@ pub(crate) enum SessionChord {
 }
 
 pub(crate) fn session_chord(mac: bool, mods: Mods, text: &str) -> Option<SessionChord> {
-    if !(mods.logo || leader(mac, mods)) {
+    if !session_modifier(mac, mods) {
         return None;
     }
     if text.eq_ignore_ascii_case("n") || text.eq_ignore_ascii_case("t") {
@@ -631,6 +659,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_cancel_paste_settings_and_panel_gates() {
+        for mods in every_mods() {
+            assert_eq!(
+                settings_chord(mods, Press::Text("w")),
+                mods.logo || (mods.ctrl && !mods.alt)
+            );
+            assert!(!settings_chord(mods, Press::Named(Named::Tab)));
+            assert_eq!(panel_gets_keys(mods), !mods.logo && !mods.ctrl);
+            for mac in [true, false] {
+                assert_eq!(session_modifier(mac, mods), mods.logo || leader(mac, mods));
+            }
+        }
+        assert!(cancels(Press::Named(Named::Escape)));
+        assert!(!cancels(Press::Named(Named::Tab)) && !cancels(Press::Text("\u{1b}")));
+        assert!(accepts_paste(Press::Text("y")) && accepts_paste(Press::Text("Y")));
+        assert!(!accepts_paste(Press::Text("n")) && !accepts_paste(Press::Named(Named::Tab)));
     }
 
     #[test]
