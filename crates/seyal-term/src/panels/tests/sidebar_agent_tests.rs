@@ -496,7 +496,7 @@ fn an_agent_row_keeps_its_details_and_has_no_redundant_button_on_hover() {
 }
 
 #[test]
-fn agent_rows_have_an_accessible_state_without_a_trailing_icon() {
+fn agent_rows_have_an_accessible_state_and_a_trailing_shape_only_when_reported() {
     use crate::app::agent_ui::Dot;
     let mut state = agents_across_tabs();
     state.activity = parse_activity(&json!({"activity":{"agents":[
@@ -549,14 +549,15 @@ fn agent_rows_have_an_accessible_state_without_a_trailing_icon() {
                 .into_iter()
                 .find(|text| text.rect[1] == y + 6.0)
                 .expect("the agent title is shown");
-            assert_eq!(title.rect[0] + title.rect[2], x + w - 8.0);
+            let reserved = if word.is_empty() { 0.0 } else { 15.0 };
+            assert_eq!(title.rect[0] + title.rect[2], x + w - 8.0 - reserved);
             let badge = [x + w - 8.0 - 22.0, y + 4.0, 22.0, 22.0];
             assert!(!scene.shapes().iter().any(|shape| shape.rect == badge));
         }
     }
 }
 
-/// A tab's word is its agent row's word, from the same data, in every state Core can report.
+/// A tab keeps its agent's reported state, but only the detail card draws the word.
 #[test]
 fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
     let cases: [(&str, bool, Value, &str); 7] = [
@@ -583,9 +584,12 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
             .first()
             .map(|agent| dot_word(agent.dot))
             .unwrap();
-        let (_, tab_word) = state.tab_word(&tab).expect("an agent's tab has a word");
+        let tab_word = state.tab_word(&tab);
         assert_eq!(row.0, word, "the agent row for {agent_state}");
-        assert_eq!(tab_word, row.0, "the tab for {agent_state}");
+        assert_eq!(
+            tab_word.as_ref().map(|(_, w)| w.as_str()),
+            (word != "Unknown").then_some(word)
+        );
         let mut scene = UiScene::default();
         draw::draw_tab_row_with(
             &mut scene,
@@ -599,8 +603,8 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
             true,
         );
         assert!(
-            words_of(&scene).iter().any(|text| text == word),
-            "the tab row draws the word {word}"
+            !words_of(&scene).iter().any(|text| text == word),
+            "the tab row has only a mark, not the word {word}"
         );
     }
     // A tab holding several agents reads the most urgent one's word, and a plain tab has none.
@@ -625,9 +629,9 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
 }
 
 /// A pane with an agent that the activity list does not hold (not read yet, or past its cap)
-/// still gets the row's Unknown word; a plain shell tab gets none. Failed also matches its row.
+/// gets no fabricated state; a plain shell tab gets none. Failed still matches its row.
 #[test]
-fn a_live_agent_pane_missing_from_the_activity_list_reads_unknown() {
+fn a_live_agent_pane_missing_from_the_activity_list_has_no_state() {
     let mut state = agents_across_tabs();
     state.activity = parse_activity(&json!({"activity":{"agents":[],"background":[]}}));
     let tab = |has_agent| navigator::TabRow {
@@ -635,7 +639,7 @@ fn a_live_agent_pane_missing_from_the_activity_list_reads_unknown() {
         has_agent,
         ..plain_tab(1, None)
     };
-    assert_eq!(state.tab_word(&tab(true)).unwrap().1, "Unknown");
+    assert!(state.tab_word(&tab(true)).is_none());
     assert!(state.tab_word(&tab(false)).is_none());
     state.activity = parse_activity(&json!({"activity":{"agents":[
         {"agent":"x","kind":"claude","state":"failed","pane":"p1","tab":"t1"}],"background":[]}}));

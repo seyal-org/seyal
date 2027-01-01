@@ -1,7 +1,7 @@
 use super::*;
 
 /// The empty state's neutral tile size.
-pub(super) const EMPTY_TILE: f32 = super::super::icon_metrics::TILE_PROMINENT;
+pub(in crate::app) const EMPTY_TILE: f32 = super::super::icon_metrics::TILE_PROMINENT;
 
 /// The wrapped detail lines of an empty state and the y of its tile, centred in `rect`.
 fn empty_metrics(rect: UiRect, detail: &str, has_action: bool) -> (Vec<String>, f32) {
@@ -21,7 +21,7 @@ fn empty_metrics(rect: UiRect, detail: &str, has_action: bool) -> (Vec<String>, 
 }
 
 /// Where [`empty_state`] puts its button, for a caller that hit-tests it.
-pub(super) fn empty_state_button(rect: UiRect, detail: &str, label: &str) -> UiRect {
+pub(in crate::app) fn empty_state_button(rect: UiRect, detail: &str, label: &str) -> UiRect {
     let (lines, top) = empty_metrics(rect, detail, true);
     let bw = button_width(label, None, false);
     let at = top + EMPTY_TILE + 10.0 + 18.0 + lines.len() as f32 * 16.0;
@@ -30,7 +30,7 @@ pub(super) fn empty_state_button(rect: UiRect, detail: &str, label: &str) -> UiR
 
 /// Draws a centred empty state in `rect`: a 26 pt tile, a 13 pt semibold title, up to two lines of
 /// 12 pt detail and an optional Secondary button. Returns the button's rect when there is one.
-pub(super) fn empty_state(
+pub(in crate::app) fn empty_state(
     scene: &mut UiScene,
     rect: UiRect,
     tile: TileKind<'_>,

@@ -135,7 +135,7 @@ pub(super) fn draw_tab_row_with(
     };
     let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
-    // Reserve space for the tab state before drawing the title.
+    // Reserve the compact mark before drawing the title; the full word belongs to the card.
     let status = word
         .or_else(|| tab.status.map(|status| (status, status.tag())))
         .filter(|_| appearance.show_status);
@@ -149,17 +149,6 @@ pub(super) fn draw_tab_row_with(
         colors,
         appearance,
     );
-    if let Some((status, word)) = status {
-        let width = super::agents::tag_width(&word);
-        crate::app::chrome::status_pill_words(
-            scene,
-            [right - width, y, width, h],
-            status,
-            &word,
-            colors,
-        );
-        right -= width + 6.0;
-    }
     // CONN-004: the environment badge, compact (label and lock, no "Protected" word), only
     // while the title keeps room.
     if let Some(tag) = &tab.environment {
@@ -185,20 +174,25 @@ pub(super) fn draw_tab_row_with(
         ),
         None => ([text_x, y, text_w, h], [0.0; 4]),
     };
-    scene.text(UiText {
-        rect: title_rect,
-        text: tab.title.clone(),
-        color: colors.sidebar_text,
-        size: TITLE_SIZE,
-        weight: tab.active,
-        medium: !tab.active,
-        ellipsize_middle: true,
-        ..UiText::default()
-    });
+    crate::app::kit::state_row(
+        scene,
+        title_rect,
+        &tab.title,
+        status.map(|(status, _)| status),
+        TITLE_SIZE,
+        tab.active,
+        colors,
+    );
     if let Some(subtitle) = subtitle {
+        let shown = crate::app::kit::fit_middle(
+            &subtitle,
+            SUBTITLE_SIZE,
+            crate::app::kit::Weight::Regular,
+            text_w,
+        );
         scene.text(UiText {
             rect: subtitle_rect,
-            text: subtitle,
+            text: shown,
             color: colors.sidebar_muted,
             size: SUBTITLE_SIZE,
             ..UiText::default()
@@ -330,13 +324,13 @@ fn draw_workspace_header(
             crate::app::workspaces::pip(scene, [right - pip_w, mid], workspace.waiting, colors);
             right -= pip_w + 6.0;
         } else if let Some(status) = workspace.status.filter(|s| s.is_prominent()) {
-            let d = 7.0;
-            shape(
+            let d = crate::app::kit::MarkSize::List.points();
+            crate::app::kit::state_mark(
                 scene,
-                [right - d, mid - d * 0.5, d, d],
-                d * 0.5,
-                colors.status_color(status),
-                NONE,
+                [right - d * 0.5, mid],
+                status,
+                crate::app::kit::MarkSize::List,
+                colors,
             );
             right -= d + 6.0;
         }

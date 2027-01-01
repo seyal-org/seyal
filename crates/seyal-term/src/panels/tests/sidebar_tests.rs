@@ -305,8 +305,8 @@ fn a_tab_row_draws_its_process_tile_and_a_status_badge() {
     );
     assert!(words.contains(&"api".to_owned()));
     assert!(
-        words.iter().any(|t| t.contains("Needs you")),
-        "the state badge is readable: {words:?}"
+        !words.iter().any(|t| t.contains("Needs you")),
+        "the list reserves a state shape, not a word: {words:?}"
     );
     assert!(words.iter().any(|t| t == "node \u{b7} api"), "{words:?}");
     let unknown = text_of(&tab(None, None));
@@ -326,6 +326,51 @@ fn a_tab_row_draws_its_process_tile_and_a_status_badge() {
     assert!(words.contains(&"prod".to_owned()), "{words:?}");
     assert!(words.contains(&"api".to_owned()), "{words:?}");
     assert!(!words.iter().any(|t| t.contains("Protected")), "{words:?}");
+}
+
+#[test]
+fn sidebar_tabs_reserve_the_mark_but_never_cut_the_name_for_state_words() {
+    use crate::app::appearance::Appearance;
+    let appearance = Appearance::default();
+    let colors = appearance.colors(false, false);
+    let tab = navigator::TabRow {
+        id: "t".into(),
+        workspace: "w".into(),
+        title: "Implement the refund endpoint with validation".into(),
+        active: true,
+        expanded: false,
+        pane_count: 1,
+        state_mark: None,
+        has_projection: false,
+        status: Some(Status::AwaitingInput),
+        persistent_disclosure: false,
+        directory: None,
+        process: None,
+        tile: None,
+        environment: None,
+        branch: None,
+        has_agent: true,
+    };
+    let mut scene = UiScene::default();
+    draw::draw_tab_row_with(
+        &mut scene,
+        [0.0, 0.0, 220.0, 46.0],
+        &tab,
+        None,
+        false,
+        [-1.0, -1.0],
+        colors,
+        &appearance,
+        true,
+    );
+    assert!(!scene.texts().iter().any(|t| t.text.contains("Needs you")));
+    let title = scene
+        .texts()
+        .into_iter()
+        .find(|t| t.text == tab.title)
+        .unwrap();
+    assert!(!title.ellipsize_middle);
+    assert!(title.rect[2] > 90.0);
 }
 
 #[test]
@@ -418,6 +463,21 @@ pub(super) fn plain_tab(panes: usize, status: Option<Status>) -> navigator::TabR
 }
 
 #[test]
+fn an_unreported_agent_tab_has_no_mark_or_unknown_word_even_if_activity_was_capped() {
+    let state = PanelsState::new();
+    let mut tab = plain_tab(1, None);
+    tab.has_agent = true;
+    assert_eq!(state.tab_word(&tab), None);
+    assert_eq!(state.tab_spoken_word(&tab), None);
+    assert!(
+        drawn_tab(&tab, 210.0)
+            .texts()
+            .iter()
+            .all(|t| t.text != "Unknown")
+    );
+}
+
+#[test]
 fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
     for panes in [1, 3] {
         let scene = drawn_tab(&plain_tab(panes, None), 256.0);
@@ -443,19 +503,19 @@ fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
 }
 
 #[test]
-fn a_tab_row_shows_its_state_as_one_badge_and_never_a_tile_dot() {
-    // Shapes on the tile (the leading 34 pt): a state dot adds some.
+fn a_tab_row_shows_its_state_as_one_trailing_mark_and_never_a_tile_dot() {
+    // Shapes on the tile (the leading 34 pt): a corner mark would add some.
     let on_tile = |scene: &UiScene| scene.shapes().iter().filter(|s| s.rect[0] < 34.0).count();
     let words = |scene: &UiScene| scene.texts().iter().filter(|t| t.text == "Working").count();
     let wide = drawn_tab(&plain_tab(1, Some(Status::Working)), 256.0);
     let wide_plain = drawn_tab(&plain_tab(1, None), 256.0);
     let narrow = drawn_tab(&plain_tab(1, Some(Status::Working)), 210.0);
     let narrow_plain = drawn_tab(&plain_tab(1, None), 210.0);
-    assert_eq!(words(&wide), 1, "one badge word on a wide row");
-    assert_eq!(words(&narrow), 1, "one badge word on a narrow row");
+    assert_eq!(words(&wide), 0, "the state word belongs in the card");
+    assert_eq!(words(&narrow), 0, "the state word never cuts the name");
     assert!(
         wide.shapes().len() > wide_plain.shapes().len(),
-        "the status badge is drawn"
+        "the trailing status shape is drawn"
     );
     assert_eq!(
         on_tile(&wide),

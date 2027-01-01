@@ -5,6 +5,140 @@ fn colors(dark: bool) -> ChromeColors {
     Appearance::default().colors(dark, false)
 }
 
+#[test]
+fn reported_state_marks_have_distinct_greyscale_shapes_at_every_size() {
+    for size in [
+        MarkSize::List,
+        MarkSize::Tab,
+        MarkSize::Rail,
+        MarkSize::Pane,
+        MarkSize::Menu,
+    ] {
+        let signatures: Vec<_> = [
+            Status::AwaitingInput,
+            Status::Failed,
+            Status::OnHold,
+            Status::Working,
+            Status::Waiting,
+            Status::Completed,
+            Status::Lost,
+        ]
+        .into_iter()
+        .map(|status| {
+            let mut scene = UiScene::default();
+            state_mark(&mut scene, [12.0, 12.0], status, size, colors(true));
+            (
+                scene
+                    .shapes()
+                    .iter()
+                    .map(|s| (s.rect, s.border_width, s.radii, s.fill[3]))
+                    .collect::<Vec<_>>(),
+                scene
+                    .texts()
+                    .iter()
+                    .map(|t| t.text.clone())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+        for first in 0..signatures.len() {
+            for second in first + 1..signatures.len() {
+                assert_ne!(
+                    signatures[first], signatures[second],
+                    "{size:?} {first} {second}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_report_draws_no_mark_or_unknown_word() {
+    let mut scene = UiScene::default();
+    state_mark_option(
+        &mut scene,
+        [12.0, 12.0],
+        None,
+        MarkSize::List,
+        colors(false),
+    );
+    assert!(scene.shapes().is_empty() && scene.texts().is_empty());
+}
+
+#[test]
+fn menu_row_keeps_the_state_shape_and_end_cuts_the_long_title() {
+    let mut scene = UiScene::default();
+    let title = "Implement the refund endpoint with validation";
+    let mut row = RowSpec::new(title);
+    row.status = Some(Status::Failed);
+    menu_row(
+        &mut scene,
+        [0.0, 0.0, 110.0, ROW_MENU],
+        &row,
+        RowState::Normal,
+        colors(false),
+    );
+    assert!(scene.shapes().len() >= 2);
+    assert!(!scene.texts().iter().any(|t| t.text == "Failed"));
+    let drawn = scene.texts().into_iter().find(|t| t.text == title).unwrap();
+    assert!(!drawn.ellipsize_middle);
+    assert!(drawn.rect[2] <= 110.0);
+}
+
+#[test]
+fn shared_state_row_reserves_mark_only_when_reported() {
+    for dark in [false, true] {
+        let rect = [12.0, 4.0, 110.0, 18.0];
+        let mut plain = UiScene::default();
+        let plain_width = state_row(
+            &mut plain,
+            rect,
+            "Implement the refund endpoint with validation",
+            None,
+            13.0,
+            false,
+            colors(dark),
+        );
+        let mut reported = UiScene::default();
+        let marked_width = state_row(
+            &mut reported,
+            rect,
+            "Implement the refund endpoint with validation",
+            Some(Status::Failed),
+            13.0,
+            false,
+            colors(dark),
+        );
+        assert_eq!(plain_width, rect[2]);
+        assert!(marked_width < plain_width);
+        assert!(plain.shapes().is_empty());
+        assert!(!reported.shapes().is_empty());
+        assert_eq!(reported.texts().len(), 1);
+        assert!(!reported.texts()[0].ellipsize_middle);
+    }
+}
+
+#[test]
+fn real_length_folder_and_branch_keep_both_ends_in_the_middle_cut() {
+    for text in [
+        "~/work/payments-platform/checkout-service",
+        "feature/PAY-4821-implement-partial-refunds",
+    ] {
+        let cut = fit_middle(text, 12.0, Weight::Regular, 180.0);
+        assert!(cut.contains('…'), "{cut}");
+        assert!(cut.starts_with(text.chars().next().unwrap()), "{cut}");
+        assert!(
+            cut.ends_with(if text.starts_with('~') {
+                "checkout-service"
+            } else {
+                "refunds"
+            }),
+            "{cut}"
+        );
+        assert!(text_width_w(&cut, 12.0, Weight::Regular) <= 180.0);
+    }
+}
+
 fn contains(outer: UiRect, inner: UiRect) -> bool {
     inner[0] >= outer[0] - 0.01
         && inner[1] >= outer[1] - 0.01

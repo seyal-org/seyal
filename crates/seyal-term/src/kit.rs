@@ -61,6 +61,10 @@ pub(super) fn fit_end(text: &str, size: f32, weight: Weight, width: f32) -> Stri
     chars[..lo].iter().chain(&['\u{2026}']).collect()
 }
 
+#[path = "kit/row.rs"]
+mod row;
+pub(super) use row::{fit_middle, state_row};
+
 /// The width of regular-weight `text` at `size`; see [`text_width_w`].
 pub(super) fn text_width(text: &str, size: f32) -> f32 {
     text_width_w(text, size, Weight::Regular)
@@ -516,44 +520,25 @@ pub(super) fn menu_row(
     ink
 }
 
-/// A status chip right-aligned in `rect` (what [`chrome::status_pill`] draws); on the accent lens
-/// a white veil with white text, so the status colour never fights the lens. Returns the width
-/// used, 0 when it does not fit.
+/// A menu's trailing state mark. The word is available in the adjacent card and pane, not in a
+/// narrow list. Returns the reserved width, zero when it cannot fit.
 pub(super) fn status_chip(
     scene: &mut UiScene,
     rect: UiRect,
     status: Status,
-    on_lens: bool,
+    _on_lens: bool,
     colors: ChromeColors,
 ) -> f32 {
-    if !on_lens {
-        return chrome::status_pill(scene, rect, status, colors);
-    }
-    let width = chrome::status_pill_width(status);
+    let width = MarkSize::Menu.points();
     if width > rect[2] {
         return 0.0;
     }
-    let chip = [
-        rect[0] + rect[2] - width,
-        rect[1] + (rect[3] - 18.0) * 0.5,
-        width,
-        18.0,
-    ];
-    fill_shape(scene, chip, 9.0, tokens::ON_ACCENT_CAP);
-    fill_shape(
+    state_mark(
         scene,
-        [chip[0] + 7.0, chip[1] + 6.0, 6.0, 6.0],
-        3.0,
-        tokens::ON_LENS,
-    );
-    label(
-        scene,
-        [chip[0] + 17.0, chip[1], width - 20.0, 18.0],
-        &status.label(),
-        10.5,
-        tokens::ON_LENS,
-        Weight::Semibold,
-        Align::Left,
+        [rect[0] + rect[2] - width * 0.5, rect[1] + rect[3] * 0.5],
+        status,
+        MarkSize::Menu,
+        colors,
     );
     width
 }
@@ -626,6 +611,10 @@ pub(super) fn filter_field(
 // ---------------------------------------------------------------------------------------------
 // K3 glyph tile
 // ---------------------------------------------------------------------------------------------
+
+#[path = "kit/state.rs"]
+mod state;
+pub(super) use state::*;
 
 /// A tile of any kind (see [`TileKind`]): gradient, gloss, drop shadow and glyph. `status` adds
 /// the corner dot ringed in `surface`, the fill of whatever the tile sits on.

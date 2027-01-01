@@ -478,7 +478,7 @@ impl PanelsState {
             .min_by_key(|agent| urgency(agent))
     }
 
-    /// The word in a tab row's status badge, from its most urgent agent when present.
+    /// The most urgent reported state in a tab, if there is one.
     pub(in crate::app) fn tab_word(
         &self,
         tab: &super::navigator::TabRow,
@@ -497,11 +497,10 @@ impl PanelsState {
         }
         let (word, status) = self
             .tab_agent(tab)
+            .filter(|agent| agent.dot != Dot::Unknown)
             .map(|agent| dot_word(agent.dot))
-            // A live agent pane Core's capped (or not yet read) activity list does not hold: its
-            // reported status if the pane has one, else the row's Unknown.
-            .or_else(|| tab.status.map(|status| (status.tag(), status)))
-            .or_else(|| tab.has_agent.then(|| dot_word(Dot::Unknown)))?;
+            // A capped activity list is not evidence of a reported state; the pane may have one.
+            .or_else(|| tab.status.map(|status| (status.tag(), status)))?;
         Some((status, word))
     }
 
@@ -874,7 +873,7 @@ fn draw_rail_agent(
         rect[0] + (rect[2] - size) * 0.5,
         rect[1] + (rect[3] - size) * 0.5,
     ];
-    // The dot is the state: the rail has no room for a chip.
+    // The rail carries the shared state silhouette.
     super::draw::tile(
         scene,
         at,
@@ -943,15 +942,15 @@ fn draw_row(
     let right = x + w - 8.0;
     let full_w = (right - text_x).max(0.0);
     let muted = if hovered { t2 } else { colors.sidebar_muted };
-    scene.text(UiText {
-        rect: [text_x, y + 6.0, full_w, 18.0],
-        text: title,
-        color: colors.sidebar_text,
-        size: 13.0,
-        medium: true,
-        ellipsize_middle: true,
-        ..UiText::default()
-    });
+    crate::app::kit::state_row(
+        scene,
+        [text_x, y + 6.0, full_w, 18.0],
+        &title,
+        PanelsState::agent_status(agent).filter(|_| appearance.show_status),
+        13.0,
+        false,
+        colors,
+    );
     // The second line ends in an ellipsis; an agent's third line (the folder) is cut in the middle.
     scene.text(UiText {
         rect: [text_x, y + 24.0, full_w, 15.0],

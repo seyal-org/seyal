@@ -272,25 +272,17 @@ fn status_corner(
         surface,
         [0; 4],
     );
-    let colour = colors.status_color(status);
-    if matches!(status, Status::Background(_)) {
-        // A hollow ring says "waiting" without colour.
-        shape(
-            scene,
-            [cx - dot * 0.5, cy - dot * 0.5, dot, dot],
-            dot * 0.5,
-            [0; 4],
-            colour,
-        );
-    } else {
-        shape(
-            scene,
-            [cx - dot * 0.5, cy - dot * 0.5, dot, dot],
-            dot * 0.5,
-            colour,
-            [0; 4],
-        );
-    }
+    super::kit::state_mark(
+        scene,
+        [cx, cy],
+        status,
+        if tile >= 26.0 {
+            super::kit::MarkSize::Rail
+        } else {
+            super::kit::MarkSize::Tab
+        },
+        colors,
+    );
 }
 
 #[cfg(test)]

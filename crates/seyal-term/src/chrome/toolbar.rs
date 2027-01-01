@@ -543,7 +543,7 @@ impl Toolbar {
             if drop {
                 shape(scene, *rect, 11.0, NONE, colors.accent);
             }
-            // The tile carries the program and, as its corner dot, the verified status.
+            // Keep the process tile separate from the trailing lifecycle mark.
             let tile = CAPSULE_TILE;
             super::process_tile::draw(
                 scene,
@@ -552,26 +552,37 @@ impl Toolbar {
                 tab_id
                     .and_then(|id| app.panels.tab_tile(id))
                     .filter(|_| app.appearance.show_process_icon),
-                status,
+                None,
                 surface,
                 colors,
             );
             let title_x = x + CAPSULE_PAD_LEFT + tile + CAPSULE_GAP;
             let shows_close = active || hot;
             // The close button sits at the right end; the name ends before it.
-            let text_end = x + w
+            let mut text_end = x + w
                 - if shows_close {
                     CLOSE_SIZE + 6.0 + CAPSULE_GAP
                 } else {
                     CAPSULE_PAD_RIGHT
                 };
+            let mark = super::kit::MarkSize::Tab.points();
+            super::kit::state_mark_option(
+                scene,
+                [text_end - mark * 0.5, y + h * 0.5],
+                status,
+                super::kit::MarkSize::Tab,
+                colors,
+            );
+            if status.is_some() {
+                text_end -= mark + 5.0;
+            }
             scene.text(UiText {
                 rect: [title_x, y, (text_end - title_x).max(0.0), h],
                 text: title,
                 size: 13.0,
                 color: if active { colors.text } else { colors.muted },
                 medium: true,
-                ellipsize_middle: true,
+                ellipsize_middle: false,
                 ..UiText::default()
             });
         }
