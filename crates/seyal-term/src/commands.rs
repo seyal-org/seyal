@@ -392,6 +392,28 @@ impl App {
             self.confirm_closed_reconnect(&value["reopen_confirmation"], value["params"].clone());
             return;
         }
+        if name == "edit.redo"
+            && value["error"]["code"] == "confirmation_required"
+            && let Some(revision) = self.call("edit.history", json!({}))["revision"].as_u64()
+        {
+            // Closing again would end what has started since the undo: ask as a close does.
+            self.confirm = Some(super::confirm::Confirm {
+                title: "Close it again?".into(),
+                subject: String::new(),
+                detail: text_safe::clean(value["error"]["message"].as_str().unwrap_or("")),
+                agents: None,
+                action: name.into(),
+                params: json!({"expected_revision":revision}),
+                label: "Close".into(),
+                focus: 0,
+                remember: None,
+                dont_ask: false,
+                confirm_value: Some(json!(true)),
+                rich: None,
+            });
+            self.set_overlay(Overlay::Confirm);
+            return;
+        }
         if let Some(error) = value.get("error") {
             if matches!(name, "edit.undo" | "edit.redo") && error["code"] == "unknown_method" {
                 #[cfg(target_os = "macos")]

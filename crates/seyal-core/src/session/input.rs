@@ -39,11 +39,27 @@ impl Session {
         let mut human = human.then(|| self.human.locked());
         // Hold handoff admission until the engine replies. The barrier can only be queued
         // after the accepted input or a cancellation.
-        let admitted = match self.input_gate.try_lock() {
-            Ok(admitted) => admitted,
-            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                return Err(crate::runtime::err("busy", "terminal input is busy"));
+        // Wait for the gate as `send` does, so a person's letters are never refused because an
+        // agent's text holds it for a moment. The holder only waits on the engine, at most
+        // `ENGINE_REPLY_TIMEOUT`, so the wait is bounded and ends in `busy`, never a hang. The
+        // person's own letters are already serialised by `human`, which keeps their order.
+        let deadline = std::time::Instant::now() + ENGINE_REPLY_TIMEOUT;
+        let mut spins = 0_u32;
+        let admitted = loop {
+            match self.input_gate.try_lock() {
+                Ok(admitted) => break admitted,
+                Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(crate::runtime::err("busy", "terminal input is busy"));
+                    }
+                    spins += 1;
+                    if spins < 64 {
+                        std::thread::yield_now();
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_micros(200));
+                    }
+                }
             }
         };
         if !*admitted {

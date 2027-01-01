@@ -549,3 +549,35 @@ fn the_automatic_check_stays_off_until_the_setting_is_on() {
         "nothing ran, so no day was recorded"
     );
 }
+
+#[test]
+fn redo_of_a_close_asks_when_an_agent_started_in_the_pane_after_the_undo() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.run_command(Command::SplitRight);
+    app.refresh_layout();
+    let panes = |app: &App| -> Vec<String> {
+        app.last_layout["model"]["panes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["id"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let before = panes(&app);
+    app.run_command(Command::ClosePane);
+    app.run_command(Command::Undo);
+    app.refresh_layout();
+    assert_eq!(panes(&app).len(), before.len());
+    let pane = app.focused.clone();
+    app.call("pane.report", json!({"pane":pane,"state":"working"}));
+    app.run_command(Command::Redo);
+    let card = app
+        .confirm
+        .as_ref()
+        .expect("redo asks before ending the agent");
+    assert_eq!(card.action, "edit.redo");
+    assert!(card.detail.contains("agent"), "{}", card.detail);
+    assert!(app.overlay == Overlay::Confirm);
+    app.refresh_layout();
+    assert_eq!(panes(&app).len(), before.len(), "nothing closed yet");
+}

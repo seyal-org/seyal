@@ -214,6 +214,26 @@ impl Change {
                     "Undo would turn off connection protection. Review the protection setting and change it directly.",
                 ));
             }
+            // Raising a consent setting asks first wherever a person does it; a replay cannot ask.
+            // (`packs.*` ask through `check_pack_switch` below, with `confirm`.)
+            if self.restore.client.is_none()
+                && settings::is_consent_key(key)
+                && !key.starts_with("packs.")
+                && value != false
+                && value != "off"
+                && self
+                    .expected
+                    .layers
+                    .get(key)
+                    .is_none_or(|now| effective(def, now) != value)
+            {
+                return Err(err(
+                    "denied",
+                    format!(
+                        "Undo or redo would change {key} to a value that asks for your consent. Change it in Settings, where it asks first."
+                    ),
+                ));
+            }
             if let Some(client) = self.restore.client.as_deref() {
                 if settings::scope_of(key) != "client" || !settings::client_ok(client) {
                     return Err(stale("The client setting"));
