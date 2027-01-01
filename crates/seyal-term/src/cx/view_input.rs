@@ -266,3 +266,35 @@ fn enter(app: &mut App) {
         }
     }
 }
+
+pub(super) fn view_line(app: &App) -> crate::app::field_editor::Line<'_> {
+    crate::app::field_editor::Line {
+        text: &app.cx.view.query,
+        edit: &app.cx.view.query_edit,
+        preedit: (app.cx.view.focus == Column::List
+            && menu_closed(app)
+            && !(app.cx.view.page == Page::Kubernetes && kube_page::namespace_focused(app)))
+        .then_some(&app.preedit),
+    }
+}
+
+pub(in crate::app::cx) fn text(app: &mut App, line: &str) {
+    if app.cx.view.menu.is_none() && (cards::text(app, line) || panel::text(app, line)) {
+        return;
+    }
+    if app.cx.view.menu.is_some() || app.cx.view.page.search_words().is_none() {
+        return;
+    }
+    if line.is_empty() {
+        return;
+    }
+    let view = &mut app.cx.view;
+    if !view
+        .query_edit
+        .insert(&mut view.query, line, super::super::HOLD_MAX)
+    {
+        return report(app, super::super::NOT_ADDED.to_owned());
+    }
+    app.cx.view.searching = true;
+    changed(app);
+}

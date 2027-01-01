@@ -36,6 +36,10 @@ mod popup;
 mod reads;
 #[path = "pages_scroll.rs"]
 mod scrolling;
+#[path = "pages_search.rs"]
+mod search;
+pub(super) use search::text;
+use search::{activity_text, reset_search_row, searching};
 pub(super) use open::turn_on;
 use open::{close_forward, connected, launch_once, open_forward, release};
 #[path = "pages_wait.rs"]
@@ -988,53 +992,6 @@ fn scroll(app: &mut App, delta: MouseScrollDelta) {
     }
     scrolling::keep_row_in_view(app);
     redraw(app);
-}
-
-/// The activity page searches as it is typed into; nothing is asked.
-fn searching(scope: &Scope) -> bool {
-    matches!(scope, Scope::Page(Page::Activity))
-}
-
-/// Typed, committed or pasted text. True when a page took it.
-pub(super) fn text(app: &mut App, page: Page, line: &str) -> bool {
-    let scope = Scope::Page(page);
-    if !searching(&scope) {
-        return false;
-    }
-    show(app, &scope);
-    if line.is_empty() {
-        return true;
-    }
-    let changed = {
-        let mut state = app.cx.pages.0.borrow_mut();
-        let Inner {
-            query, query_edit, ..
-        } = &mut *state;
-        query_edit.insert_chars(query, line, super::TEXT_MAX)
-    };
-    if !changed {
-        app.failed("Not added", super::NOT_ADDED);
-        return true;
-    }
-    reset_search_row(app);
-    redraw(app);
-    true
-}
-
-fn activity_text(app: &mut App, value: &str) {
-    match crate::app::form::connection_line(value) {
-        Ok(line) => {
-            text(app, Page::Activity, &line);
-        }
-        Err(why) => app.failed("Not added", why),
-    }
-}
-
-fn reset_search_row(app: &mut App) {
-    let mut state = app.cx.pages.0.borrow_mut();
-    (state.row, state.held) = (0, None);
-    state.column = 0;
-    state.scroll = 0.0;
 }
 
 fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {

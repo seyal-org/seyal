@@ -30,6 +30,8 @@ mod a11y;
 mod data;
 #[path = "view_input.rs"]
 mod input;
+pub(super) use input::text;
+use input::view_line;
 #[path = "view_list.rs"]
 mod list;
 #[path = "view_menus.rs"]
@@ -1067,38 +1069,6 @@ pub(super) fn import_alias(app: &mut App, alias: &str, file: &str) {
 
 pub(super) fn menu_closed(app: &App) -> bool {
     app.cx.view.menu.is_none()
-}
-
-fn view_line(app: &App) -> crate::app::field_editor::Line<'_> {
-    crate::app::field_editor::Line {
-        text: &app.cx.view.query,
-        edit: &app.cx.view.query_edit,
-        preedit: (app.cx.view.focus == Column::List
-            && menu_closed(app)
-            && !(app.cx.view.page == Page::Kubernetes && kube_page::namespace_focused(app)))
-        .then_some(&app.preedit),
-    }
-}
-
-pub(super) fn text(app: &mut App, line: &str) {
-    if app.cx.view.menu.is_none() && (cards::text(app, line) || panel::text(app, line)) {
-        return;
-    }
-    if app.cx.view.menu.is_some() || app.cx.view.page.search_words().is_none() {
-        return;
-    }
-    if line.is_empty() {
-        return;
-    }
-    let view = &mut app.cx.view;
-    if !view
-        .query_edit
-        .insert(&mut view.query, line, super::HOLD_MAX)
-    {
-        return report(app, super::NOT_ADDED.to_owned());
-    }
-    app.cx.view.searching = true;
-    changed(app);
 }
 
 fn slide_up(app: &mut App) {
