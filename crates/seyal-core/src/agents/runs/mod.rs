@@ -172,6 +172,7 @@ mod record;
 mod reply;
 mod retention;
 mod store;
+mod title_store;
 
 pub(crate) use git::Prepared;
 pub(crate) use record::Book;

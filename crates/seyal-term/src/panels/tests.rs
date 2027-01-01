@@ -901,7 +901,7 @@ fn activity_lists_background_work_but_not_agents() {
         let mut scene = UiScene::default();
         draw_right(&mut scene, rect, &state, [0.0, 0.0], colors(dark));
         let texts = texts_of(&scene);
-        for want in ["Processes & jobs", "cargo test", "Running", "dev · 9m ago"] {
+        for want in ["Running without an agent", "cargo test", "dev, 9 min"] {
             assert!(has(&texts, want), "{want} missing from {texts:?}");
         }
         for absent in ["Agents", "release", "Approval"] {
@@ -915,7 +915,7 @@ fn activity_lists_background_work_but_not_agents() {
     assert_eq!(
         state.act_items(),
         [
-            right::ActItem::Caption("Processes & jobs"),
+            right::ActItem::Caption(right::ActGroup::Background, 1),
             right::ActItem::Row(0)
         ]
     );
@@ -929,7 +929,7 @@ fn a_process_row_names_its_owner_before_where_it_runs() {
         {"label":"npm run dev","agent":"dev","secs":120,"pane":"p1","workspace":"w1","tab":"t1"}]}}));
     let sub = &state.act_rows()[0].sub;
     assert!(sub.starts_with("dev"), "owner leads the subtitle: {sub}");
-    assert!(sub.ends_with("2m ago"), "age closes it: {sub}");
+    assert!(sub.ends_with("2 min"), "age closes it: {sub}");
 }
 
 #[test]
@@ -937,7 +937,7 @@ fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
     let items = act_items_for(20, 5);
     assert!(matches!(
         items[0],
-        right::ActItem::Caption("Processes & jobs")
+        right::ActItem::Caption(right::ActGroup::Background, 20)
     ));
     let height = 200.0;
     let window = right::act_window(&items, 0, height);
@@ -947,7 +947,7 @@ fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
         y + if matches!(last, right::ActItem::Row(_)) {
             ACT_ROW
         } else {
-            24.0
+            crate::app::kit::GROUP_HEIGHT
         } <= height
     );
     let first = act_keep_visible(&items, 0, 12, height);
@@ -964,7 +964,10 @@ fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
 }
 
 fn act_items_for(background: usize, runs: usize) -> Vec<right::ActItem> {
-    right::act_items(background, runs)
+    right::act_items(&[
+        (right::ActGroup::Background, background),
+        (right::ActGroup::Today, runs),
+    ])
 }
 
 #[test]
@@ -980,22 +983,14 @@ fn agent_runs_use_plain_words_and_hide_raw_ids_and_state_tokens() {
     ]}));
     let rows = state.act_rows();
     let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "alpha \u{b7} Live",
-            "beta \u{b7} Done",
-            "gamma \u{b7} Ended at restart",
-            "delta \u{b7} Live"
-        ]
-    );
+    assert_eq!(names, ["alpha", "delta", "beta", "gamma"]);
     let chips: Vec<_> = rows
         .iter()
         .map(|r| r.chip.as_ref().map(|(label, _)| label.as_str()))
         .collect();
     assert_eq!(
         chips,
-        [Some("Running"), None, Some("Failed"), Some("Unknown")]
+        [Some("Running"), Some("Unknown"), None, Some("Failed")]
     );
     for row in &rows {
         for raw in ["run-", "root-", "closed", "orphaned", "mystery"] {
@@ -1009,7 +1004,7 @@ fn agent_runs_use_plain_words_and_hide_raw_ids_and_state_tokens() {
     }
     assert_eq!(
         state.act_items()[0],
-        right::ActItem::Caption("Agent runs \u{b7} E exports")
+        right::ActItem::Caption(right::ActGroup::Live, 2)
     );
 }
 
@@ -1022,13 +1017,22 @@ fn closed_runs_say_failed_for_a_failed_outcome_and_ended_for_any_other() {
         {"run_id":"run-o","agent":"beta","state":"mystery","disposition":"closed","started_ms":2},
         {"run_id":"run-i","agent":"gamma","state":"idle","disposition":"closed","started_ms":1}
     ]}));
-    let names: Vec<_> = state.act_rows().into_iter().map(|r| r.name).collect();
+    let rows = state.act_rows();
+    let words: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.name.as_str(),
+                r.chip.as_ref().map(|(word, _)| word.as_str()),
+            )
+        })
+        .collect();
     assert_eq!(
-        names,
+        words,
         [
-            "alpha \u{b7} Failed",
-            "beta \u{b7} Ended",
-            "gamma \u{b7} Ended"
+            ("alpha", Some("Failed")),
+            ("beta", Some("Ended")),
+            ("gamma", Some("Ended"))
         ]
     );
 }

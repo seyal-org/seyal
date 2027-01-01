@@ -155,10 +155,22 @@ pub(in crate::app) fn disposition_label(disposition: &str, state: RunState) -> S
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) struct RunItem {
     pub run_id: String,
     pub started_ms: u64,
+    /// When the run ended, as Core recorded it; absent while it lives or for older service data.
+    pub ended_ms: Option<u64>,
+    /// What kind of agent it is, as Core names it; empty when not reported.
+    pub kind: String,
+    /// How many files the run's Git evidence says it changed; absent when Core did not say.
+    pub files: Option<u64>,
+    /// The title of the task the run was given, when Core kept it.
+    pub title: Option<String>,
+    /// Whether a task receipt names this run as the one a task was given to.
+    pub task_given: bool,
+    /// Whether a task given to this run is recorded as failed.
+    pub task_failed: bool,
     pub agent: String,
     pub state: RunState,
     pub disposition: String,
@@ -181,6 +193,12 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
             Some(RunItem {
                 run_id: opt(&item["run_id"], 96)?,
                 started_ms: item["started_ms"].as_u64().unwrap_or(0),
+                ended_ms: item["ended_ms"].as_u64(),
+                kind: opt(&item["kind"], 24).unwrap_or_default(),
+                files: item["files_touched"].as_u64(),
+                title: opt(&item["title"], 48),
+                task_given: item["task_given"] == true,
+                task_failed: item["task_failed"] == true,
                 agent: opt(&item["agent"], 48).unwrap_or_else(|| "Run".into()),
                 state: RunState::parse(opt(&item["state"], 32).as_deref().unwrap_or("")),
                 disposition: opt(&item["disposition"], 24).unwrap_or_else(|| "live".into()),
