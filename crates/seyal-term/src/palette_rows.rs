@@ -399,7 +399,8 @@ fn same(a: &Value, b: &Value) -> bool {
 
 /// Orders rows for display and sets each row's `section`: with no query, Favorites (in the
 /// person's order, advanced ones too) and then Recent; then groups in the order Core ranked them,
-/// primary rows before advanced ones. A row is listed once. A favorite no row matches is skipped.
+/// primary rows before advanced ones. In search, title matches lead without changing the
+/// relative order of either the title matches or the remaining rows.
 /// With no query, no favorites and no history the list is the popular starting points instead
 /// (`empty_state` is true).
 pub(super) fn arrange(
@@ -481,6 +482,24 @@ pub(super) fn arrange(
                 r["section"] = json!(section);
                 out.push(r);
             }
+        }
+    }
+    if !browsing {
+        // Grouping can move a weak result ahead of a title match in another section. Promote
+        // title matches across the finished list, including variants and window-only rows.
+        let query = super::palette::normalize(query);
+        let words: Vec<_> = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        if !words.is_empty() {
+            out.sort_by_cached_key(|row| {
+                let title = super::palette::normalize(row["title"].as_str().unwrap_or(""));
+                let title_words = || title.split(|c: char| !c.is_alphanumeric());
+                !words
+                    .iter()
+                    .all(|word| title_words().any(|part| part.starts_with(word)))
+            });
         }
     }
     (out, empty_state)
@@ -716,6 +735,34 @@ mod tests {
         let names: Vec<_> = shown.iter().map(|r| r["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["a", "d", "b", "c"]);
         assert_eq!(shown[3]["section"], "Advanced");
+    }
+
+    #[test]
+    fn title_words_lead_across_sections_and_keep_the_grouped_order() {
+        let mut description_match = row("Open Layout", "Panes", false);
+        description_match["description"] = json!("Rename a pane.");
+        let mut alias_match = row("Retitle", "Help", false);
+        alias_match["keywords"] = json!("rename pane");
+        let rows = vec![
+            row("Rename Pane…", "Panes", false),
+            description_match,
+            alias_match,
+            row("Rename Current Pane", "Help", false),
+            row("Pane: Rename Group…", "Connections", true),
+            row("Rearrange Pane", "Panes", true),
+        ];
+        let (shown, _) = arrange(rows, "pane rena...", &[], &[], true);
+        assert_eq!(
+            sections(&shown),
+            [
+                ("Panes", "Rename Pane…"),
+                ("Help", "Rename Current Pane"),
+                ("Advanced", "Pane: Rename Group…"),
+                ("Panes", "Open Layout"),
+                ("Help", "Retitle"),
+                ("Advanced", "Rearrange Pane"),
+            ]
+        );
     }
 
     #[test]

@@ -114,6 +114,28 @@ fn search_ranks_word_starts_first_and_filters_by_visibility() {
 }
 
 #[test]
+fn catalogue_search_promotes_title_words_before_paging() {
+    let r = Runtime::new();
+    let search = |offset| {
+        ok(
+            &r,
+            "actions.search",
+            json!({"query":"e", "visibility":["primary","advanced"], "catalogued":true,
+                "limit":2, "offset":offset, "brief":true}),
+        )
+    };
+    let page = search(0);
+    let next = search(2);
+    assert_eq!(page["results"][0]["id"], "pane.terminate");
+    assert_eq!(page["results"][1]["id"], "privacy.export");
+    assert_eq!(
+        next["results"][0]["id"], "core.stop",
+        "the title word End puts Quit Seyal and End All Shells above substring and alias matches"
+    );
+    assert_eq!(next["results"][1]["id"], "edit.redo");
+}
+
+#[test]
 fn unavailable_rows_carry_a_machine_readable_code() {
     let r = Runtime::new();
     let z = ok(&r, "actions.search", json!({"query": "zoom pane"}));

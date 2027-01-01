@@ -723,7 +723,21 @@ impl Runtime {
             v.sort_by_key(|(k, _, _)| (k.split(' ').count(), k.len(), k.clone()));
             v
         };
-        let mut rows: Vec<(usize, usize, Value)> = Vec::new();
+        // Keep title matches in front before cutting a catalogue page. The existing scores
+        // still decide order among title matches and among the other matches.
+        let title_query = crate::schema::normalize_query(if a.catalogued { &query } else { "" });
+        let words: Vec<_> = title_query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        let has_title_words = |title: &str| {
+            let title = crate::schema::normalize_query(title);
+            let parts = title.split(|c: char| !c.is_alphanumeric());
+            words
+                .iter()
+                .all(|word| parts.clone().any(|part| part.starts_with(word)))
+        };
+        let mut rows = Vec::new();
         for plugin in self.plugin_action_specs() {
             if a.catalogued {
                 continue;
@@ -767,7 +781,7 @@ impl Runtime {
                 row["unavailable_code"] = json!(code);
                 row["unavailable_detail"] = json!(detail);
             }
-            rows.push((best, 900_000, row));
+            rows.push(((false, best, 900_000), row));
         }
         for spec in ACTIONS.iter() {
             let shown = crate::presentation::resolve(spec, &user);
@@ -833,22 +847,28 @@ impl Runtime {
             row["unavailable_reason"] = json!(why.as_ref().map(|w| w.1.clone()));
             row["unavailable_code"] = json!(why.as_ref().map(|w| w.0));
             row["unavailable_detail"] = json!(why.as_ref().and_then(|w| w.2.clone()));
+            let fallback = !words.is_empty()
+                && !has_title_words(&shown.title)
+                && !shown.variants.iter().any(|v| has_title_words(&v.title));
             let tier = VISIBILITIES.iter().position(|v| *v == shown.visibility);
             rows.push((
-                best,
-                tier.unwrap_or(9) * 100_000 + shown.order.min(99_999),
+                (
+                    fallback,
+                    best,
+                    tier.unwrap_or(9) * 100_000 + shown.order.min(99_999),
+                ),
                 row,
             ));
         }
-        rows.sort_by(|x, y| {
-            (x.0, x.1, x.2["name"].as_str()).cmp(&(y.0, y.1, y.2["name"].as_str()))
+        rows.sort_by(|(x_rank, x), (y_rank, y)| {
+            (x_rank, x["name"].as_str()).cmp(&(y_rank, y["name"].as_str()))
         });
         let total = rows.len();
         let shown: Vec<Value> = rows
             .into_iter()
             .skip(a.offset)
             .take(a.limit.unwrap_or(30).min(100))
-            .map(|r| r.2)
+            .map(|(_, row)| row)
             .collect();
         Ok(json!({"results": shown, "matches": total}))
     }

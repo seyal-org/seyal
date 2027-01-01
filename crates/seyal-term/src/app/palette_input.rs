@@ -8,6 +8,10 @@ use super::palette_rows::{self, SEARCH_LIMIT};
 use super::*;
 use std::sync::atomic::Ordering;
 
+#[cfg(test)]
+#[path = "palette_input/search_order_tests.rs"]
+mod search_order_tests;
+
 /// The most of a plain search, and of any query the command search is asked about.
 pub(super) const SEARCH_QUERY_CHARS: usize = 200;
 pub(super) const SEARCH_QUERY_BYTES: usize = SEARCH_QUERY_CHARS * 4;
