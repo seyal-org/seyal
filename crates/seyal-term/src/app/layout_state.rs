@@ -30,6 +30,11 @@ impl App {
                 ));
                 return;
             }
+            layout_boot::Bootstrap::CreateFailed(reason) => {
+                self.layout_notice =
+                    Some(format!("Could not create the first workspace ({reason})"));
+                return;
+            }
             layout_boot::Bootstrap::Slow => {
                 // The layout is unknown, not bad: no advice to discard it. The refresh below
                 // reads whatever the service has by now, and a good read clears this.

@@ -409,6 +409,36 @@ fn recording_a_binding_moves_it_and_the_same_chord_keeps_it() {
 }
 
 #[test]
+fn moving_find_opens_the_search_field_on_the_new_chord() {
+    let mut app = open();
+    goto(&mut app, "Shortcuts");
+    let index = binding_index(&app, "session.find");
+    app.settings_rebind(index, "ctrl+alt+j");
+    app.close_settings();
+
+    let old_modifiers = if kit::MAC {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL | ModifiersState::SHIFT
+    };
+    for (key, modifiers) in [
+        ("f", old_modifiers),
+        ("j", ModifiersState::CONTROL | ModifiersState::ALT),
+    ] {
+        app.modifiers = modifiers;
+        let key = WinitKey::Character(key.into());
+        app.handle_key(&keyboard::KeyInput {
+            logical: key.clone(),
+            bare: key,
+            text: None,
+            repeat: false,
+        });
+        assert_eq!(app.find.is_some(), modifiers != old_modifiers);
+    }
+    assert!(app.overlay == Overlay::Find);
+}
+
+#[test]
 fn moving_a_custom_binding_keeps_the_window_default_from_reappearing() {
     let mut app = open();
     goto(&mut app, "Shortcuts");

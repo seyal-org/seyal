@@ -257,7 +257,7 @@ impl App {
             .filter(|binding| binding["default"] == false && matches(binding))
             .filter_map(|binding| binding["chord"].as_str())
             .filter(|chord| {
-                if palette_rows::taken_before_bindings(mac, chord) {
+                if palette_rows::unavailable_binding(mac, chord) {
                     return false;
                 }
                 if let KeySequenceStep::Exact(binding) = step(chord) {
@@ -1017,6 +1017,38 @@ mod tests {
             app.command_chord(Command::NewTab).as_deref(),
             Some(kit::format_chord(chord, kit::MAC).as_str())
         );
+    }
+
+    #[test]
+    fn a_shortcut_hint_requires_every_step_to_reach_the_binding() {
+        let mut app = App::with_runtime(None, crate::app::Runtime::new());
+        for (mac, chord, shown) in [
+            (true, "ctrl+b cmd+v", false),
+            (true, "ctrl+b cmd+shift+p x", false),
+            (true, "ctrl+b ctrl+cmd+f", false),
+            (true, "ctrl+b ctrl+escape", false),
+            (true, "ctrl+b f12", false),
+            (true, "ctrl+b insert", false),
+            (true, "ctrl+b delete", true),
+            (true, "ctrl+b cmd+w", true),
+            (false, "ctrl+b ctrl+shift+v", false),
+            (false, "ctrl+b ctrl+shift+w", true),
+        ] {
+            app.user_bindings = vec![json!({
+                "default":false, "chord":chord, "action":"pane.close",
+            })];
+            let expected = if shown {
+                chord.to_owned()
+            } else {
+                let (mods, key) = keys::chord_of_command(mac, Command::ClosePane).unwrap();
+                palette_rows::chord_string(mods, key)
+            };
+            assert_eq!(
+                app.effective_command_key(Command::ClosePane, mac),
+                Some(expected),
+                "{chord}"
+            );
+        }
     }
 
     #[test]

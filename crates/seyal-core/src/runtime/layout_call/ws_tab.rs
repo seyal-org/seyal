@@ -153,6 +153,11 @@ impl Runtime {
             }
             "workspace.create" => {
                 let a: NewWs = params(p)?;
+                if a.suppress_initial_notice.as_deref().is_some_and(|notice| {
+                    !crate::running::valid_notice(notice) || notice == "service-interruption"
+                }) {
+                    return Err(err("invalid_params", "expected a persistent notice name"));
+                }
                 if let Some(c) = &a.cwd
                     && !(Path::new(c).is_absolute() && Path::new(c).is_dir())
                 {
@@ -185,6 +190,7 @@ impl Runtime {
                 // A new workspace does not take the person's focus unless asked, or it is the first.
                 let was = model.active_workspace;
                 let first = model.workspaces.is_empty();
+                let initial = first && model.id_mark() == 0;
                 let names: std::collections::HashSet<_> =
                     model.workspaces.iter().map(|w| w.name.as_str()).collect();
                 let name = match requested {
@@ -215,6 +221,9 @@ impl Runtime {
                 let w = model.ws_mut(&id).map_err(le)?;
                 w.cwd = a.cwd;
                 w.env = a.env.unwrap_or_default();
+                if initial {
+                    model.initial_suppressed_notice = a.suppress_initial_notice;
+                }
                 json!({"workspace": id, "focused": a.focus || first})
             }
             "workspace.activate" => {

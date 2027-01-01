@@ -261,19 +261,19 @@ pub(crate) fn waits_for_keymap(mac: bool, mods: Mods, key: Key) -> bool {
         return true;
     }
     use Command::*;
-    matches!(
-        command(mac, mods, key),
+    match command(mac, mods, key) {
         Some(
-            Undo | Redo
-                | ZoomPane
-                | FocusPane(_)
-                | PreviousPrompt
-                | NextPrompt
-                | JumpToAttention
-                | ReopenClosed
-                | ToggleBroadcast
-        )
-    )
+            Undo
+            | Redo
+            | ZoomPane
+            | FocusPane("up" | "down")
+            | PreviousPrompt
+            | NextPrompt
+            | ReopenClosed,
+        ) => true,
+        Some(ToggleBroadcast) => !mac,
+        _ => false,
+    }
 }
 
 /// The registry action (and the one fixed parameter that tells variants apart) a default-key
@@ -594,6 +594,43 @@ mod tests {
         let (mods, key) = released_reopen_key(true).unwrap();
         assert!(waits_for_keymap(true, mods, key));
         assert!(!waits_for_keymap(false, CTRL_SHIFT, Key::Enter));
+    }
+
+    #[test]
+    fn only_shortcuts_reassigned_since_1_0_0_wait_for_the_keymap() {
+        let linux_alt = Mods {
+            alt: true,
+            ..CTRL_SHIFT
+        };
+        let changed_mac = [
+            (CMD, c('z')),
+            (CMD_SHIFT, c('z')),
+            (CMD_SHIFT, c('t')),
+            (CMD_SHIFT, Key::Enter),
+            (CMD_SHIFT, Key::Up),
+            (CMD_SHIFT, Key::Down),
+            (CMD_ALT, Key::Up),
+            (CMD_ALT, Key::Down),
+        ];
+        let changed_linux = [
+            (CTRL_SHIFT, c('z')),
+            (linux_alt, c('z')),
+            (linux_alt, c('t')),
+            (linux_alt, c('i')),
+            (linux_alt, Key::Up),
+            (linux_alt, Key::Down),
+            (linux_alt, Key::PageUp),
+            (linux_alt, Key::PageDown),
+        ];
+        for (mac, changed) in [(true, changed_mac), (false, changed_linux)] {
+            for &(command, mods, key) in default_commands(mac) {
+                assert_eq!(
+                    waits_for_keymap(mac, mods, key),
+                    changed.contains(&(mods, key)),
+                    "mac={mac}: {command:?} {mods:?} {key:?}"
+                );
+            }
+        }
     }
 
     #[test]

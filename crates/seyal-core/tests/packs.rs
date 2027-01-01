@@ -283,6 +283,11 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 /// edited; a change that is not additive fails here.
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
+        "workspace.create",
+        "unique_name?:bool}",
+        "unique_name?:bool, suppress_initial_notice?:string}",
+    ),
+    (
         "session.send_key",
         "logo?, text?}",
         "logo?, text?, option_as_alt?:bool}",

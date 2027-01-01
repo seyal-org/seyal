@@ -159,7 +159,7 @@ fn p08c_changed_keys_are_dropped_until_the_keymap_loads() {
 }
 
 #[test]
-fn p08_removed_tab_shortcut_stays_disabled_until_the_keymap_loads() {
+fn an_unchanged_tab_shortcut_works_until_the_map_loads_its_removal() {
     let (mut app, _) = app_with_real_tabs(1);
     let (mods, key) = chord_for(keys::Command::NewTab);
     let chord = keyboard::key_chord(&WinitKey::Character(key.to_string().into()), mods).unwrap();
@@ -173,13 +173,95 @@ fn p08_removed_tab_shortcut_stays_disabled_until_the_keymap_loads() {
     app.reload_user_bindings();
     press_chord(&mut app, keys::Command::NewTab);
     app.refresh_layout();
-    assert_eq!(tab_count(&app), 1, "the shortcut is still disabled");
+    assert_eq!(
+        tab_count(&app),
+        2,
+        "the usual shortcut works during startup"
+    );
 
     app.read_fault = None;
     app.reload_user_bindings();
     press_chord(&mut app, keys::Command::NewTab);
     app.refresh_layout();
-    assert_eq!(tab_count(&app), 1, "the loaded map keeps it disabled");
+    assert_eq!(tab_count(&app), 2, "the loaded map disables it");
+}
+
+#[test]
+fn window_shortcuts_dispatch_with_an_unread_keymap() {
+    use keys::Command::*;
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.viewport_size = (1300, 820);
+    app.cell = (8.0, 16.0);
+    app.sync();
+    app.reread.bindings_loaded = false;
+    app.read_fault = Some(("keys.list", "busy"));
+    app.user_bindings.clear();
+
+    let mut larger = app.font_size;
+    for command in [
+        ClosePane,
+        FontLarger,
+        FontSmaller,
+        FontLarger,
+        FontReset,
+        NewTab,
+        Find,
+        OpenSettings,
+    ] {
+        let tabs = tab_count(&app);
+        let font = app.font_size;
+        press_chord(&mut app, command);
+        app.refresh_layout();
+        match command {
+            FontLarger => {
+                assert!(app.font_size > font);
+                larger = app.font_size;
+            }
+            FontSmaller => assert!(app.font_size < font),
+            FontReset => assert!(app.font_size < larger),
+            NewTab => assert_eq!(tab_count(&app), tabs + 1),
+            ClosePane => {
+                assert!(
+                    app.strip.is_some(),
+                    "Close Pane asks about the running program"
+                );
+                press_named(&mut app, NamedKey::Escape);
+                assert_eq!(tab_count(&app), tabs);
+            }
+            Find => {
+                assert!(app.overlay == Overlay::Find);
+                app.close_find();
+            }
+            OpenSettings => assert!(app.settings_open()),
+            _ => unreachable!(),
+        }
+        assert!(!app.reread.bindings_loaded);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_n_and_q_work_with_an_unread_keymap() {
+    let (mut app, _) = super::quit_tests::app_with(0, 1, None);
+    app.snapshot_mode = true;
+    app.reread.bindings_loaded = false;
+    app.read_fault = Some(("keys.list", "busy"));
+    app.user_bindings.clear();
+
+    let workspace = app.workspace.clone();
+    press_char(&mut app, ModifiersState::SUPER, "n");
+    assert_ne!(app.workspace, workspace);
+    assert!(!app.reread.bindings_loaded);
+
+    app.rt
+        .call(
+            "settings.set",
+            json!({"key":"quit.behavior","value":"keep"}),
+        )
+        .unwrap();
+    press_char(&mut app, ModifiersState::SUPER, "q");
+    assert!(app.close_window);
 }
 
 #[test]

@@ -238,7 +238,12 @@ impl App {
     /// Prefer a working custom sequence. When the default was claimed by another action,
     /// there is no default hint to display.
     pub(super) fn reopen_chord(&self) -> Option<String> {
-        self.command_chord(keys::Command::ReopenClosed)
+        let default = keys::chord_of_command(kit::MAC, keys::Command::ReopenClosed);
+        self.effective_window_key(kit::MAC, default, |binding| {
+            self.binding_matches_control(binding, "pane.reopen", None)
+                || self.binding_matches_control(binding, pick::recently_closed::REOPEN_LAST, None)
+        })
+        .map(|chord| kit::format_chord(&chord, kit::MAC))
     }
 
     pub(super) fn toast_layout(&self) -> Option<pane_close::ToastLayout> {

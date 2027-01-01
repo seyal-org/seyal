@@ -8,7 +8,7 @@ use keys::Command;
 use std::time::{Duration, Instant};
 
 const QUIET: Duration = Duration::from_millis(750);
-const NOTICE_ID: &str = "keyboard-update";
+pub(in crate::app) const NOTICE_ID: &str = "keyboard-update";
 const TITLE: &str = "What’s New · Shortcuts";
 
 pub(in crate::app) fn claim_args() -> serde_json::Value {

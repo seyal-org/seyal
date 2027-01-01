@@ -236,6 +236,8 @@ fn copy_mode_keys_run_the_actions_they_name() {
 #[test]
 fn command_plus_enlarges_the_font_and_command_q_asks_to_quit() {
     let mut app = fresh();
+    app.reread.bindings_loaded = false;
+    app.read_fault = Some(("keys.list", "busy"));
     let before = app.font_size;
     press_char(&mut app, CMD, "+");
     assert!(app.font_size > before, "Command+plus is the larger font");
@@ -243,6 +245,21 @@ fn command_plus_enlarges_the_font_and_command_q_asks_to_quit() {
     // Only idle shells are open, so quitting closes the window without asking.
     press_char(&mut app, CMD | ModifiersState::SHIFT, "q");
     assert!(!app.close_window, "Command+Shift+Q is not the quit chord");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let running = app.read_running();
+        if running
+            .as_ref()
+            .is_some_and(|r| r["idle_shells"] == 1 && quit::running_count(r) == 0)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the shell never registered as idle: {running:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
     press_char(&mut app, CMD, "q");
     assert!(app.close_window, "Command+Q quits");
 }
@@ -252,6 +269,8 @@ fn command_plus_enlarges_the_font_and_command_q_asks_to_quit() {
 fn command_c_copies_the_selection_and_command_v_pastes_through_the_clipboard() {
     use crate::clipboard::{Clipboard, RealClipboard};
     let mut app = fresh();
+    app.reread.bindings_loaded = false;
+    app.read_fault = Some(("keys.list", "busy"));
     let session = app.active_session().unwrap().to_owned();
     type_text(&mut app, "echo SELME");
     render_until(&mut app, "SELME");

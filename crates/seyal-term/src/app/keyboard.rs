@@ -441,27 +441,7 @@ pub(super) fn key_sequence_step(bindings: &[Value], candidate: &str) -> KeySeque
 pub(super) fn key_chord(key: &WinitKey, mods: ModifiersState) -> Option<String> {
     let key = match key {
         WinitKey::Character(c) => c.chars().next()?.to_lowercase().to_string(),
-        WinitKey::Named(named) => match named {
-            NamedKey::Space => "space".into(),
-            NamedKey::Enter => "enter".into(),
-            NamedKey::Tab => "tab".into(),
-            NamedKey::Escape => "escape".into(),
-            NamedKey::ArrowUp => "up".into(),
-            NamedKey::ArrowDown => "down".into(),
-            NamedKey::ArrowLeft => "left".into(),
-            NamedKey::ArrowRight => "right".into(),
-            NamedKey::Home => "home".into(),
-            NamedKey::End => "end".into(),
-            NamedKey::PageUp => "pageup".into(),
-            NamedKey::PageDown => "pagedown".into(),
-            NamedKey::Backspace => "backspace".into(),
-            NamedKey::Delete => "delete".into(),
-            NamedKey::F2 => "f2".into(),
-            NamedKey::F3 => "f3".into(),
-            NamedKey::F4 => "f4".into(),
-            NamedKey::F11 => "f11".into(),
-            _ => return None,
-        },
+        WinitKey::Named(named) => commands::binding_key_name(*named)?.to_owned(),
         _ => return None,
     };
     let mut parts: Vec<String> = Vec::new();
@@ -688,10 +668,6 @@ impl App {
             && !self.user_binding_claims(&key)
             && (key == input.bare || !self.user_binding_claims(&input.bare))
         {
-            // An unread map may contain an explicit removal of this shortcut.
-            if !self.reread.bindings_loaded {
-                return;
-            }
             // A held chord opens, closes and starts nothing more.
             if input.repeat && !repeats_command(&command) {
                 return;
@@ -1171,9 +1147,6 @@ impl App {
         if let Some(chord) = keys::window::pane_chord(mac, mods, press_of(&key))
             && !self.window_default_disabled(&key, base)
         {
-            if !self.reread.bindings_loaded {
-                return;
-            }
             use keys::window::PaneAction::*;
             match chord.action {
                 WindowMode => self.arrange_panes(),

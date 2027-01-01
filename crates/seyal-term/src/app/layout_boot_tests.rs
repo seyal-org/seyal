@@ -14,17 +14,27 @@ fn run_with_schema(
     remote: bool,
     schema: Value,
 ) -> (Bootstrap, Vec<(String, Value)>) {
+    run_script(remote, |name, _| {
+        Ok(match name {
+            "layout.get" => layout.clone(),
+            "session.list" => live.clone(),
+            "api.schema" => schema.clone(),
+            "workspace.create" => json!({"workspace":"w1"}),
+            _ => json!({}),
+        })
+    })
+}
+
+fn run_script(
+    remote: bool,
+    action: impl Fn(&str, &Value) -> backend::CallResult,
+) -> (Bootstrap, Vec<(String, Value)>) {
     let calls = RefCell::new(Vec::new());
     let result = bootstrap_layout(
         &|name, params| {
+            let reply = action(name, &params);
             calls.borrow_mut().push((name.to_owned(), params));
-            match name {
-                "layout.get" => layout.clone(),
-                "session.list" => live.clone(),
-                "api.schema" => schema.clone(),
-                "workspace.create" => json!({"workspace":"w1"}),
-                _ => json!({}),
-            }
+            reply
         },
         remote,
     );
@@ -54,31 +64,106 @@ fn an_empty_layout_creates_one_workspace_and_one_tab() {
         );
         assert_eq!(
             names(&calls),
-            [
-                "layout.get",
-                "notice.claim",
-                "workspace.create",
-                "tab.create"
-            ]
+            ["layout.get", "workspace.create", "tab.create"]
         );
-        assert_eq!(calls[1].1, notices::whats_new::claim_args());
-        assert_eq!(calls[3].1["workspace"], "w1");
+        assert_eq!(
+            calls[1].1["suppress_initial_notice"],
+            notices::whats_new::NOTICE_ID
+        );
+        assert_eq!(calls[2].1["workspace"], "w1");
     }
 }
 
 #[test]
-fn p08c_fresh_install_has_no_shortcut_update_on_the_second_window() {
+fn an_older_service_creates_the_initial_workspace_with_its_existing_contract() {
+    let (result, calls) = run_script(true, |name, params| match name {
+        "layout.get" => Ok(json!({"model":{"workspaces":[]}})),
+        "workspace.create" if params.get("suppress_initial_notice").is_some() => {
+            Err(seyal_protocol::ErrorBody::new(
+                "invalid_params",
+                "workspace.create has no parameter \"suppress_initial_notice\"; it takes name, cwd, env, focus, unique_name",
+            ))
+        }
+        "workspace.create" => Ok(json!({"workspace":"w1"})),
+        "api.schema" => panic!("compatibility needs no schema call"),
+        _ => Ok(json!({})),
+    });
+    assert_eq!(
+        result,
+        Bootstrap::Ready {
+            created: Some("w1".into())
+        }
+    );
+    assert_eq!(
+        names(&calls),
+        [
+            "layout.get",
+            "workspace.create",
+            "notice.claim",
+            "workspace.create",
+            "tab.create"
+        ]
+    );
+    assert_eq!(calls[2].1, notices::whats_new::claim_args());
+    assert_eq!(calls[3].1, json!({"name":DEFAULT_WORKSPACE_NAME}));
+    assert_eq!(calls[4].1["workspace"], "w1");
+}
+
+#[test]
+fn workspace_creation_failure_never_starts_the_tab_or_retries() {
+    for reply in [
+        Err(seyal_protocol::ErrorBody::new(
+            "invalid_params",
+            "unrelated validation error",
+        )),
+        Err(seyal_protocol::ErrorBody::new(
+            "unavailable",
+            "connection lost",
+        )),
+        Ok(json!({})),
+        Ok(json!({"workspace":""})),
+    ] {
+        let (result, calls) = run_script(true, |name, _| match name {
+            "layout.get" => Ok(json!({"model":{"workspaces":[]}})),
+            "workspace.create" => reply.clone(),
+            _ => panic!("unexpected action {name}"),
+        });
+        assert!(matches!(result, Bootstrap::CreateFailed(_)), "{result:?}");
+        assert_eq!(names(&calls), ["layout.get", "workspace.create"]);
+    }
+}
+
+#[test]
+fn a_fresh_install_suppresses_the_shortcut_update_even_if_notice_storage_fails() {
     let dir = crate::test_support::unique_dir("fresh-shortcuts");
     let state = dir.join("terminal-runtime.json");
-    let mut first = App::with_runtime(None, Runtime::with_state(Some(state.clone())));
+    let notices = dir.join("notices");
+    std::fs::write(
+        &notices,
+        b"prevent the notices directory from being created",
+    )
+    .unwrap();
+    let rt = Runtime::with_state(Some(state.clone()));
+    assert!(
+        rt.call("notice.claim", notices::whats_new::claim_args())
+            .is_err()
+    );
+    let mut first = App::with_runtime(None, rt);
     assert!(matches!(
         first.take_bootstrap(),
         Bootstrap::Ready { created: Some(_) }
     ));
     drop(first);
+    std::fs::remove_file(notices).unwrap();
 
-    let mut second = App::with_runtime(None, Runtime::with_state(Some(state)));
+    let rt = Runtime::with_state(Some(state));
+    let mut second = App::with_runtime(None, rt.clone());
     assert_eq!(second.take_bootstrap(), Bootstrap::Ready { created: None });
+    assert_eq!(
+        rt.call("notice.claim", notices::whats_new::claim_args())
+            .unwrap(),
+        json!({"first":false,"kept":true})
+    );
     second.window_focused = true;
     second.begin_whats_new();
     second.whats_new_tick(Instant::now() + Duration::from_secs(1));

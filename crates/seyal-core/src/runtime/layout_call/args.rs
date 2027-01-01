@@ -22,6 +22,7 @@ pub(super) struct NewWs {
     pub(super) env: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub(super) focus: bool,
+    pub(super) suppress_initial_notice: Option<String>,
 }
 #[derive(Deserialize)]
 pub(super) struct ActivateWorkspace {

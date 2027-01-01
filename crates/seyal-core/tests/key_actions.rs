@@ -577,6 +577,48 @@ fn a_notice_is_claimed_once_across_restarts_of_the_same_state() {
 }
 
 #[test]
+fn only_the_initial_workspace_can_suppress_a_persistent_notice() {
+    let dir = common::unique_dir("initial-workspace-notice");
+    let rt = Runtime::with_state(Some(dir.join("layout.json")));
+    let create = |notice| {
+        rt.call(
+            "workspace.create",
+            json!({"name":"Main","suppress_initial_notice":notice}),
+        )
+    };
+    for notice in ["../x", "service-interruption"] {
+        assert_eq!(create(notice).unwrap_err().code, "invalid_params");
+    }
+    assert_eq!(
+        rt.call("layout.get", json!({})).unwrap()["model"]["workspaces"],
+        json!([])
+    );
+    let workspace = rt
+        .call("workspace.create", json!({"name":"Existing"}))
+        .unwrap()["workspace"]
+        .clone();
+    let second = create("keyboard-update").unwrap()["workspace"].clone();
+    assert_eq!(
+        rt.call("notice.claim", json!({"notice":"keyboard-update"}))
+            .unwrap()["first"],
+        true
+    );
+    for workspace in [workspace, second] {
+        rt.call(
+            "workspace.close",
+            json!({"workspace":workspace,"confirm":true}),
+        )
+        .unwrap();
+    }
+    create("another-update").unwrap();
+    assert_eq!(
+        rt.call("notice.claim", json!({"notice":"another-update"}))
+            .unwrap()["first"],
+        true
+    );
+}
+
+#[test]
 fn quit_behavior_defaults_to_ask_and_takes_only_its_choices() {
     let rt = Runtime::new();
     let get = || {

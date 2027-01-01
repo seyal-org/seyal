@@ -99,15 +99,23 @@ pub(super) fn chord_string(mods: Mods, key: Key) -> String {
     parts.join("+")
 }
 
-/// Whether the first step belongs to the window before the user's binding is consulted.
-pub(super) fn taken_before_bindings(mac: bool, chord: &str) -> bool {
+/// Whether a step cannot be matched or is taken before the user's binding is consulted.
+pub(super) fn unavailable_binding(mac: bool, chord: &str) -> bool {
+    chord.split(' ').enumerate().any(|(index, step)| {
+        let key = step.rsplit_once('+').map_or(step, |(_, key)| key);
+        (key.chars().count() != 1 && super::commands::named_binding_key(key).is_none())
+            || (index > 0 && key == "escape")
+            || step_taken_before_bindings(mac, step)
+    })
+}
+
+fn step_taken_before_bindings(mac: bool, step: &str) -> bool {
     use keys::window::{Named, Press, WindowChord};
-    let first = chord.split(' ').next().unwrap_or("");
-    if keys::window::system_takes(mac, first) {
+    if keys::window::system_takes(mac, step) {
         return true;
     }
     // Backspace has a conditional shortcut. It runs only when a popup is visible.
-    if let Some((mods, key)) = super::commands::parse_chord(first) {
+    if let Some((mods, key)) = super::commands::parse_chord(step) {
         let keys::Key::Char(letter) = key else {
             return false;
         };
@@ -117,7 +125,7 @@ pub(super) fn taken_before_bindings(mac: bool, chord: &str) -> bool {
             || keys::window::clipboard(mac, mods, press).is_some()
             || keys::window::window_chord(mac, mods, press).is_some();
     }
-    if let Some(prefix) = first.strip_suffix("backspace")
+    if let Some(prefix) = step.strip_suffix("backspace")
         && let Some((mods, _)) = super::commands::parse_chord(&format!("{prefix}a"))
     {
         return keys::window::window_chord(mac, mods, Press::Named(Named::Backspace))
@@ -167,7 +175,7 @@ pub(super) fn chips(
         all.clone()
             .filter(|s| s["source"] != "default")
             .filter_map(|s| s["chord"].as_str())
-            .filter(|chord| !taken_before_bindings(mac, chord)),
+            .filter(|chord| !unavailable_binding(mac, chord)),
         keys::default_chord(mac, id, variant),
         claimed,
         all.filter(|s| s["source"] == "default")

@@ -39,26 +39,10 @@ fn shortcut_key(chord: &str) -> Option<(ModifiersState, Key)> {
         state.set(ModifiersState::ALT, mods.alt);
         state.set(ModifiersState::SUPER, mods.logo);
     }
-    let key = match suffix {
-        "backspace" => Key::Named(NamedKey::Backspace),
-        "tab" => Key::Named(NamedKey::Tab),
-        "space" => Key::Named(NamedKey::Space),
-        "escape" => Key::Named(NamedKey::Escape),
-        "enter" => Key::Named(NamedKey::Enter),
-        "home" => Key::Named(NamedKey::Home),
-        "end" => Key::Named(NamedKey::End),
-        "left" => Key::Named(NamedKey::ArrowLeft),
-        "right" => Key::Named(NamedKey::ArrowRight),
-        "up" => Key::Named(NamedKey::ArrowUp),
-        "down" => Key::Named(NamedKey::ArrowDown),
-        "pageup" => Key::Named(NamedKey::PageUp),
-        "pagedown" => Key::Named(NamedKey::PageDown),
-        "f2" => Key::Named(NamedKey::F2),
-        "f3" => Key::Named(NamedKey::F3),
-        "f4" => Key::Named(NamedKey::F4),
-        "f11" => Key::Named(NamedKey::F11),
-        _ if suffix.chars().count() == 1 => Key::Character(suffix.into()),
-        _ => Key::Unidentified(winit::keyboard::NativeKey::Unidentified),
+    let key = match commands::named_binding_key(suffix) {
+        Some(key) => Key::Named(key),
+        None if suffix.chars().count() == 1 => Key::Character(suffix.into()),
+        None => Key::Unidentified(winit::keyboard::NativeKey::Unidentified),
     };
     Some((state, key))
 }

@@ -136,6 +136,39 @@ pub(super) fn parse_chord(text: &str) -> Option<(Mods, BaseKey)> {
     key.map(|key| (mods, key))
 }
 
+const NAMED_BINDING_KEYS: &[(&str, NamedKey)] = &[
+    ("space", NamedKey::Space),
+    ("enter", NamedKey::Enter),
+    ("tab", NamedKey::Tab),
+    ("escape", NamedKey::Escape),
+    ("up", NamedKey::ArrowUp),
+    ("down", NamedKey::ArrowDown),
+    ("left", NamedKey::ArrowLeft),
+    ("right", NamedKey::ArrowRight),
+    ("home", NamedKey::Home),
+    ("end", NamedKey::End),
+    ("pageup", NamedKey::PageUp),
+    ("pagedown", NamedKey::PageDown),
+    ("backspace", NamedKey::Backspace),
+    ("delete", NamedKey::Delete),
+    ("f2", NamedKey::F2),
+    ("f3", NamedKey::F3),
+    ("f4", NamedKey::F4),
+    ("f11", NamedKey::F11),
+];
+
+pub(super) fn named_binding_key(name: &str) -> Option<NamedKey> {
+    NAMED_BINDING_KEYS
+        .iter()
+        .find_map(|&(label, key)| (name == label).then_some(key))
+}
+
+pub(super) fn binding_key_name(key: NamedKey) -> Option<&'static str> {
+    NAMED_BINDING_KEYS
+        .iter()
+        .find_map(|&(label, named)| (key == named).then_some(label))
+}
+
 /// Sessions typed input goes to: the focused pane's, or every selected pane's when the focused
 /// pane is one of two or more selected (broadcast).
 pub(super) fn input_targets(

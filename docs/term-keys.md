@@ -95,7 +95,7 @@ In **Settings > Shortcuts**, use **Press a key to find what it does**. The looku
 
 Choose **Arrange Panes** from the palette or **View** menu on macOS. The hint appears after 500 ms without input. It lists every available next key, including Esc and Tab to finish. The window reads those labels and dispatches the keys from the same table.
 
-After an upgrade, **What’s New** lists changed shortcuts in the notification area once you pause and finish composing text. It identifies keys that kept a personal binding. Typing again or dismissing it closes the notice for good.
+After an upgrade, **What’s New** lists changed shortcuts in the notification area once you pause and finish composing text. It identifies keys that kept a personal binding. Typing again or dismissing it closes the notice for good. At startup, only shortcuts reassigned since 1.0.0 wait for the saved keymap.
 
 ## Text fields in forms (**Not in release 0.0.1-beta.6**)
 

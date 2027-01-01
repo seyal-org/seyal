@@ -15,6 +15,8 @@ const BOOTSTRAP_DEADLINE: Duration = Duration::from_secs(10);
 pub(super) enum Bootstrap {
     /// The layout could not be read; nothing was created. Carries the reason.
     Unreadable(String),
+    /// No initial workspace id was returned. Carries the reason.
+    CreateFailed(String),
     /// The service did not answer within the wait. Nothing is known about the layout (it is
     /// not "unreadable"), and the bootstrap thread may still finish.
     Slow,
@@ -22,8 +24,12 @@ pub(super) enum Bootstrap {
     Ready { created: Option<String> },
 }
 
-/// The one decision. `call` runs an action and returns its result, or `{"error": ..}`.
-pub(super) fn bootstrap_layout(call: &dyn Fn(&str, Value) -> Value, remote: bool) -> Bootstrap {
+/// The one decision. `action` runs on the bootstrap connection.
+pub(super) fn bootstrap_layout(
+    action: &dyn Fn(&str, Value) -> backend::CallResult,
+    remote: bool,
+) -> Bootstrap {
+    let call = |name: &str, params| reply_value(name, action(name, params));
     let l = call("layout.get", json!({}));
     // A layout that could not be read is not an empty one: nothing is created over it.
     if let Some(e) = l.get("error") {
@@ -33,19 +39,40 @@ pub(super) fn bootstrap_layout(call: &dyn Fn(&str, Value) -> Value, remote: bool
         .as_array()
         .is_none_or(|a| a.is_empty())
     {
-        let _ = call("notice.claim", notices::whats_new::claim_args());
-        let workspace: String =
-            call("workspace.create", json!({"name":DEFAULT_WORKSPACE_NAME}))["workspace"]
-                .as_str()
-                .unwrap_or("")
-                .into();
+        let created = action(
+            "workspace.create",
+            json!({
+                "name": DEFAULT_WORKSPACE_NAME,
+                "suppress_initial_notice": notices::whats_new::NOTICE_ID,
+            }),
+        );
+        let created = if remote
+            && created.as_ref().is_err_and(|error| {
+                error.code == "invalid_params"
+                    && error.message.starts_with(
+                        "workspace.create has no parameter \"suppress_initial_notice\";",
+                    )
+            }) {
+            // An older registry rejected the parameter before dispatching the action.
+            let _ = call("notice.claim", notices::whats_new::claim_args());
+            action("workspace.create", json!({"name":DEFAULT_WORKSPACE_NAME}))
+        } else {
+            created
+        };
+        let created = match created {
+            Ok(created) => created,
+            Err(error) => return Bootstrap::CreateFailed(error.message),
+        };
+        let Some(workspace) = created["workspace"].as_str().filter(|id| !id.is_empty()) else {
+            return Bootstrap::CreateFailed("the service did not return a workspace ID".into());
+        };
         let _ = call("tab.create", json!({"workspace":workspace}));
         return Bootstrap::Ready {
-            created: Some(workspace),
+            created: Some(workspace.to_owned()),
         };
     }
     // A service restored its shells itself; only panes without a live one get a fresh shell.
-    restore_missing_panes(call, remote, &l["model"]["panes"]);
+    restore_missing_panes(&call, remote, &l["model"]["panes"]);
     Bootstrap::Ready { created: None }
 }
 
@@ -109,9 +136,8 @@ impl Pending {
             .spawn(move || {
                 let remote = rt.is_remote();
                 let conn = std::cell::RefCell::new(None);
-                let call = |n: &str, p: Value| {
-                    reply_value(n, rt.call_background_with(&mut conn.borrow_mut(), n, p))
-                };
+                let call =
+                    |n: &str, p: Value| rt.call_background_with(&mut conn.borrow_mut(), n, p);
                 let _ = tx.send(bootstrap_layout(&call, remote));
             })
             .ok()
@@ -143,7 +169,7 @@ impl App {
             Some(pending) => pending.wait(BOOTSTRAP_DEADLINE),
             None => {
                 let remote = self.rt.is_remote();
-                bootstrap_layout(&|n, p| self.call(n, p), remote)
+                bootstrap_layout(&|n, p| self.rt.call(n, p), remote)
             }
         }
     }
