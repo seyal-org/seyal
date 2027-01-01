@@ -189,7 +189,7 @@ impl App {
                 let accept = self.paste_focus == Target::Send;
                 finish(self, accept);
             }
-            WinitKey::Character(c) if c.eq_ignore_ascii_case("y") => finish(self, true),
+            _ if keys::window::accepts_paste(press_of(key)) => finish(self, true),
             _ => finish(self, false),
         }
     }
@@ -369,14 +369,27 @@ fn prefer_image(mode: &str, has_text: bool) -> bool {
 
 /// Command+Left / Command+Right on macOS belong to the program (start / end of the line), so
 /// they do not move pane focus; Command+Option+Left / Right do.
-pub(super) fn command_line_edit_arrow(key: &WinitKey, mods: ModifiersState) -> bool {
-    cfg!(target_os = "macos")
-        && mods.super_key()
-        && !mods.alt_key()
-        && matches!(
-            key,
-            WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
-        )
+/// A pressed key as the key table reads it.
+pub(super) fn press_of(key: &WinitKey) -> keys::window::Press<'_> {
+    use keys::window::{Named, Press};
+    match key {
+        WinitKey::Character(c) => Press::Text(c.as_str()),
+        WinitKey::Named(named) => Press::Named(match named {
+            NamedKey::Tab => Named::Tab,
+            NamedKey::Backspace => Named::Backspace,
+            NamedKey::Escape => Named::Escape,
+            NamedKey::ArrowLeft => Named::Left,
+            NamedKey::ArrowRight => Named::Right,
+            NamedKey::ArrowUp => Named::Up,
+            NamedKey::ArrowDown => Named::Down,
+            NamedKey::PageUp => Named::PageUp,
+            NamedKey::PageDown => Named::PageDown,
+            NamedKey::Home => Named::Home,
+            NamedKey::End => Named::End,
+            _ => Named::Other,
+        }),
+        _ => Press::Named(Named::Other),
+    }
 }
 pub(super) fn key_sequence_expired(started: Instant, now: Instant) -> bool {
     now.saturating_duration_since(started) >= Duration::from_millis(900)
@@ -452,20 +465,17 @@ pub(super) fn key_chord(key: &WinitKey, mods: ModifiersState) -> Option<String> 
     Some(parts.join("+"))
 }
 pub(super) fn window_mode_action(key: &WinitKey) -> Option<&'static str> {
-    match key {
-        WinitKey::Named(NamedKey::Escape | NamedKey::Tab) => Some("exit"),
-        WinitKey::Character(c) => match c.to_lowercase().as_str() {
-            "h" => Some("focus.left"),
-            "j" => Some("focus.down"),
-            "k" => Some("focus.up"),
-            "l" => Some("focus.right"),
-            "d" => Some("split.right"),
-            "s" => Some("split.down"),
-            "z" => Some("zoom"),
-            _ => None,
-        },
-        _ => None,
-    }
+    use keys::window::WindowModeKey::*;
+    Some(match keys::window::window_mode_key(press_of(key))? {
+        Exit => "exit",
+        Focus("left") => "focus.left",
+        Focus("down") => "focus.down",
+        Focus("up") => "focus.up",
+        Focus(_) => "focus.right",
+        Split("right") => "split.right",
+        Split(_) => "split.down",
+        Zoom => "zoom",
+    })
 }
 
 impl App {
@@ -595,7 +605,7 @@ impl App {
             self.request_quit(quit::Verb::Quit);
             return;
         }
-        if key == WinitKey::Named(NamedKey::Escape) && self.review_drag_cancel() {
+        if keys::window::cancels(press_of(&key)) && self.review_drag_cancel() {
             return self.sync();
         }
         // A comment being written has its keys before any window or pane command.
@@ -618,9 +628,7 @@ impl App {
                 self.settings_record_key(&key);
                 return;
             }
-            let chord = self.modifiers.super_key()
-                || (self.modifiers.control_key() && !self.modifiers.alt_key());
-            if chord && let WinitKey::Character(_) = &key {
+            if keys::window::settings_chord(commands::mods_of(self.modifiers), press_of(&key)) {
                 let bare = input.bare.to_text().unwrap_or("").to_owned();
                 self.settings_chord(&bare, &mut crate::clipboard::RealClipboard);
                 return;
@@ -641,11 +649,8 @@ impl App {
             && !self.window_mode
             && self.pending_paste.is_none()
             && let Some(base) = base
-            && let Some(command) = keys::command(
-                cfg!(target_os = "macos"),
-                commands::mods_of(self.modifiers),
-                base,
-            )
+            && let Some(command) =
+                keys::command(keys::window::MAC, commands::mods_of(self.modifiers), base)
             && !self.user_binding_claims(&key)
         {
             // A held chord opens, closes and starts nothing more.
@@ -662,93 +667,77 @@ impl App {
             self.sync();
             return;
         }
-        let leader = if cfg!(target_os = "macos") {
-            self.modifiers.super_key() && !self.modifiers.shift_key()
-        } else {
-            self.modifiers.control_key() && self.modifiers.shift_key()
-        };
-        let palette_leader = if cfg!(target_os = "macos") {
-            self.modifiers.super_key() && self.modifiers.shift_key()
-        } else {
-            leader
-        };
-        if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("p"))
-        {
-            self.set_overlay(Overlay::Palette);
-            self.force_dirty = true;
-            self.query.clear();
-            self.reset_palette_items();
-            self.selected = 0;
-            self.sync();
-            return;
+        let mac = keys::window::MAC;
+        let mods = commands::mods_of(self.modifiers);
+        let leader = keys::window::leader(mac, mods);
+        use keys::window::{Clip, WindowChord};
+        match keys::window::window_chord(mac, mods, press_of(&key)) {
+            Some(WindowChord::Palette) => {
+                self.set_overlay(Overlay::Palette);
+                self.force_dirty = true;
+                self.query.clear();
+                self.reset_palette_items();
+                self.selected = 0;
+                self.sync();
+                return;
+            }
+            Some(WindowChord::Zoom) => {
+                self.toggle_zoom();
+                return;
+            }
+            Some(WindowChord::RotateSplit) => {
+                let _ = self
+                    .rt
+                    .call("pane.rotate_split", json!({"pane":self.focused}));
+                self.refresh_layout();
+                self.force_dirty = true;
+                self.sync();
+                return;
+            }
+            Some(WindowChord::Sessions) => {
+                self.query.clear();
+                self.selected = 0;
+                self.overflow_first = 0;
+                self.set_overlay(Overlay::Sessions);
+                self.sync();
+                return;
+            }
+            Some(WindowChord::Attention) => {
+                self.attention_focused = true;
+                self.selected = 0;
+                self.attention_query.clear();
+                self.set_overlay(Overlay::Attention);
+                self.reload_pending(true);
+                self.force_dirty = true;
+                self.sync();
+                return;
+            }
+            // Dismiss the newest pop-up from the keyboard (Esc belongs to the terminal here).
+            // With no pop-up up, the chord goes on to whatever else wants it.
+            Some(WindowChord::DismissPopup) => {
+                if self.overlay == Overlay::None
+                    && let Some(popup) = self.popup_layout().first().map(|p| p.id)
+                {
+                    self.notices.dismiss_popup(popup);
+                    self.force_dirty = true;
+                    self.sync();
+                    return;
+                }
+            }
+            Some(WindowChord::Hints) => {
+                self.open_hints();
+                self.force_dirty = true;
+                self.sync();
+                return;
+            }
+            None => {}
         }
-        if leader && matches!(key, WinitKey::Character(ref c) if c.eq_ignore_ascii_case("z")) {
-            self.toggle_zoom();
-            return;
-        }
-        if leader && matches!(key, WinitKey::Character(ref c) if c.eq_ignore_ascii_case("r")) {
-            let _ = self
-                .rt
-                .call("pane.rotate_split", json!({"pane":self.focused}));
-            self.refresh_layout();
-            self.force_dirty = true;
-            self.sync();
-            return;
-        }
-        if palette_leader
-            && matches!(key, WinitKey::Character(ref c) if c.eq_ignore_ascii_case("s"))
-        {
-            self.query.clear();
-            self.selected = 0;
-            self.overflow_first = 0;
-            self.set_overlay(Overlay::Sessions);
-            self.sync();
-            return;
-        }
-        if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("a"))
-        {
-            self.attention_focused = true;
-            self.selected = 0;
-            self.attention_query.clear();
-            self.set_overlay(Overlay::Attention);
-            self.reload_pending(true);
-            self.force_dirty = true;
-            self.sync();
-            return;
-        }
-        // Dismiss the newest pop-up from the keyboard (Esc belongs to the terminal here): the
-        // palette leader with Backspace, a chord nothing else uses on any platform. With no pop-up
-        // up, the chord goes on to whatever else wants it.
-        if palette_leader
-            && self.overlay == Overlay::None
-            && matches!(key, WinitKey::Named(NamedKey::Backspace))
-            && let Some(popup) = self.popup_layout().first().map(|p| p.id)
-        {
-            self.notices.dismiss_popup(popup);
-            self.force_dirty = true;
-            self.sync();
-            return;
-        }
-        if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("h"))
-        {
-            self.open_hints();
-            self.force_dirty = true;
-            self.sync();
-            return;
-        }
-        let shortcut_text = key.to_text().unwrap_or("");
-        let copy_shortcut = (cfg!(target_os = "macos") && self.modifiers.super_key())
-            || (!cfg!(target_os = "macos")
-                && self.modifiers.control_key()
-                && self.modifiers.shift_key());
         if self.overlay == Overlay::None
-            && copy_shortcut
-            && (shortcut_text.eq_ignore_ascii_case("c") || shortcut_text.eq_ignore_ascii_case("v"))
+            && let Some(clip) = keys::window::clipboard(mac, mods, press_of(&key))
         {
-            if shortcut_text.eq_ignore_ascii_case("c") {
-                self.copy_selection(&mut crate::clipboard::RealClipboard);
-            } else {
-                self.handle_paste();
+            match clip {
+                Clip::Copy => self.copy_selection(&mut crate::clipboard::RealClipboard),
+                Clip::Paste => self.handle_paste(),
             }
             return;
         }
@@ -759,9 +748,7 @@ impl App {
             return;
         }
         if self.overlay == Overlay::None && !input.repeat {
-            if key == WinitKey::Named(NamedKey::Escape)
-                && self.pending_key_sequence.take().is_some()
-            {
+            if keys::window::cancels(press_of(&key)) && self.pending_key_sequence.take().is_some() {
                 self.force_dirty = true;
                 self.sync();
                 return;
@@ -881,28 +868,27 @@ impl App {
                         self.copy_hint(&text);
                     }
                 }
-                WinitKey::Character(ref c) if c.eq_ignore_ascii_case("o") => {
-                    if let Some(item) = self.hint_results.get(self.selected) {
-                        let url = item["text"].as_str().unwrap_or("");
-                        if hint_can_open(item) {
-                            let _ = super::links::open_web(url);
+                _ => match keys::window::hint_key(press_of(&key)) {
+                    Some(keys::window::HintKey::Open) => {
+                        if let Some(item) = self.hint_results.get(self.selected) {
+                            let url = item["text"].as_str().unwrap_or("");
+                            if hint_can_open(item) {
+                                let _ = super::links::open_web(url);
+                            }
                         }
                     }
-                }
-                WinitKey::Character(ref c)
-                    if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() && c != "0" =>
-                {
-                    let index = c.parse::<usize>().unwrap_or(0).saturating_sub(1);
-                    if let Some(text) = self
-                        .hint_results
-                        .get(index)
-                        .and_then(|item| item["text"].as_str())
-                        .map(str::to_owned)
-                    {
-                        self.copy_hint(&text);
+                    Some(keys::window::HintKey::Copy(index)) => {
+                        if let Some(text) = self
+                            .hint_results
+                            .get(index)
+                            .and_then(|item| item["text"].as_str())
+                            .map(str::to_owned)
+                        {
+                            self.copy_hint(&text);
+                        }
                     }
-                }
-                _ => {}
+                    None => {}
+                },
             }
             self.force_dirty = true;
             self.sync();
@@ -981,16 +967,15 @@ impl App {
                     self.selected = 0;
                     self.overflow_first = 0;
                 }
-                WinitKey::Character(ref text) if self.modifiers.super_key() || leader => {
-                    if text.eq_ignore_ascii_case("n") || text.eq_ignore_ascii_case("t") {
-                        self.new_tab();
-                    } else if let Some(index) = text
-                        .parse::<usize>()
-                        .ok()
-                        .filter(|index| (1..=9).contains(index))
-                        && let Some(tab) = tabs.get(index - 1)
-                    {
-                        self.activate_tab(&tab.id);
+                WinitKey::Character(ref text) if keys::window::session_modifier(mac, mods) => {
+                    match keys::window::session_chord(mac, mods, text) {
+                        Some(keys::window::SessionChord::NewTab) => self.new_tab(),
+                        Some(keys::window::SessionChord::Tab(index)) => {
+                            if let Some(tab) = tabs.get(index - 1) {
+                                self.activate_tab(&tab.id);
+                            }
+                        }
+                        None => {}
                     }
                 }
                 WinitKey::Character(ref text) if !self.modifiers.control_key() => {
@@ -1030,11 +1015,8 @@ impl App {
         if self.overlay == Overlay::Bell {
             // The chord that opens the inbox closes it.
             if base.is_some_and(|base| {
-                keys::command(
-                    cfg!(target_os = "macos"),
-                    commands::mods_of(self.modifiers),
-                    base,
-                ) == Some(keys::Command::ToggleInbox)
+                keys::command(keys::window::MAC, commands::mods_of(self.modifiers), base)
+                    == Some(keys::Command::ToggleInbox)
             }) {
                 self.show_notifications();
                 return;
@@ -1046,8 +1028,7 @@ impl App {
         // A request card that has not taken the keys does not send the panel's to the pane.
         if self.panel_unobstructed()
             && self.panels.focus.is_some()
-            && !self.modifiers.super_key()
-            && !self.modifiers.control_key()
+            && keys::window::panel_gets_keys(mods)
             && self.panel_key(&key)
         {
             return;
@@ -1101,245 +1082,113 @@ impl App {
         }
         if self.copy_mode {
             let sessions = self.copy_sessions.clone();
-            let motion = match key {
-                WinitKey::Named(NamedKey::ArrowLeft) => Some("left"),
-                WinitKey::Named(NamedKey::ArrowRight) => Some("right"),
-                WinitKey::Named(NamedKey::ArrowUp) => Some("up"),
-                WinitKey::Named(NamedKey::ArrowDown) => Some("down"),
-                WinitKey::Named(NamedKey::Home) => Some("line_start"),
-                WinitKey::Named(NamedKey::End) => Some("line_end"),
-                WinitKey::Named(NamedKey::PageUp) => Some("page_up"),
-                WinitKey::Named(NamedKey::PageDown) => Some("page_down"),
-                WinitKey::Character(ref c) => match c.to_lowercase().as_str() {
-                    "h" => Some("left"),
-                    "j" => Some("down"),
-                    "k" => Some("up"),
-                    "l" => Some("right"),
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let Some(motion) = motion {
-                for session in &sessions {
-                    let _ = self
-                        .rt
-                        .call("copymode.move", json!({"session":session,"motion":motion}));
+            match keys::window::copy_mode_key(mods, press_of(&key)) {
+                Some(keys::window::CopyModeKey::Move(motion)) => {
+                    for session in &sessions {
+                        let _ = self
+                            .rt
+                            .call("copymode.move", json!({"session":session,"motion":motion}));
+                    }
                 }
-            } else if let WinitKey::Character(ref c) = key {
-                match c.to_lowercase().as_str() {
-                    "v" => {
-                        for session in &sessions {
-                            let mode = if self.modifiers.control_key() {
-                                "rect"
-                            } else if self.modifiers.shift_key() {
-                                "line"
-                            } else {
-                                "char"
-                            };
-                            let _ = self
-                                .rt
-                                .call("copymode.select", json!({"session":session,"mode":mode}));
+                Some(keys::window::CopyModeKey::Select(mode)) => {
+                    for session in &sessions {
+                        let _ = self
+                            .rt
+                            .call("copymode.select", json!({"session":session,"mode":mode}));
+                    }
+                }
+                Some(keys::window::CopyModeKey::Yank) => {
+                    let mut copied = Vec::new();
+                    for session in &sessions {
+                        if let Ok(value) = self.rt.call("copymode.yank", json!({"session":session}))
+                            && let Some(text) = value["text"].as_str()
+                            && !text.is_empty()
+                        {
+                            copied.push(text.to_owned());
+                        }
+                        let _ = self.rt.call("copymode.cancel", json!({"session":session}));
+                    }
+                    // Nothing yanked leaves the clipboard as it was.
+                    if !copied.is_empty() {
+                        let text = copied.join("\n");
+                        if self.copy_text(
+                            &mut crate::clipboard::RealClipboard,
+                            "The yanked text",
+                            &text,
+                        ) {
+                            self.confirm("Copied");
                         }
                     }
-                    "y" => {
-                        let mut copied = Vec::new();
-                        for session in &sessions {
-                            if let Ok(value) =
-                                self.rt.call("copymode.yank", json!({"session":session}))
-                                && let Some(text) = value["text"].as_str()
-                                && !text.is_empty()
-                            {
-                                copied.push(text.to_owned());
-                            }
-                            let _ = self.rt.call("copymode.cancel", json!({"session":session}));
-                        }
-                        // Nothing yanked leaves the clipboard as it was.
-                        if !copied.is_empty() {
-                            let text = copied.join("\n");
-                            if self.copy_text(
-                                &mut crate::clipboard::RealClipboard,
-                                "The yanked text",
-                                &text,
-                            ) {
-                                self.confirm("Copied");
-                            }
-                        }
-                        self.copy_mode = false;
-                        self.copy_sessions.clear();
+                    self.copy_mode = false;
+                    self.copy_sessions.clear();
+                }
+                Some(keys::window::CopyModeKey::Cancel) => {
+                    for session in &sessions {
+                        let _ = self.rt.call("copymode.cancel", json!({"session":session}));
                     }
-                    _ => {}
+                    self.copy_mode = false;
+                    self.copy_sessions.clear();
                 }
-            } else if key == WinitKey::Named(NamedKey::Escape) {
-                for session in &sessions {
-                    let _ = self.rt.call("copymode.cancel", json!({"session":session}));
-                }
-                self.copy_mode = false;
-                self.copy_sessions.clear();
+                None => {}
             }
             self.force_dirty = true;
             self.sync();
             return;
         }
-        if leader && key == WinitKey::Named(NamedKey::Tab) {
-            self.window_mode = true;
-            self.force_dirty = true;
-            self.sync();
-            return;
-        }
-        if leader {
-            let mut handled = false;
-            if let WinitKey::Character(ref c) = key {
-                match c.to_lowercase().as_str() {
-                    "d" => self.action("pane.split", json!({"pane":self.focused,"dir":"right"})),
-                    "s" => self.action("pane.split", json!({"pane":self.focused,"dir":"down"})),
-                    "w" => self.confirm_focused_pane_close(),
-                    "z" => self.toggle_zoom(),
-                    "t" => self.create_tab(json!({"workspace":self.workspace,"name":"tab"})),
-                    "[" | "{" => {
-                        self.switch_relative(0, -1);
-                    }
-                    "]" | "}" => {
-                        self.switch_relative(0, 1);
-                    }
-                    "," => {
-                        self.switch_relative(-1, 0);
-                    }
-                    "." => {
-                        self.switch_relative(1, 0);
-                    }
-                    "n" => self.new_workspace(),
-                    "b" => self.action("pane.balance", json!({"tab":self.tab})),
-                    "r" => self.action("pane.rotate_split", json!({"pane":self.focused})),
-                    "p" => self.action("pane.reopen", json!({})),
-                    "0" => self.toggle_panel("activity"),
-                    "/" => self.open_pane_search(),
-                    "?" => self.open_keymap(),
-                    "m" => self.open_palette_for("layout.master_stack"),
-                    "c" => self.open_palette_for("layout.columns"),
-                    "x" => self.open_palette_for("pane.swap"),
-                    "v" => self.open_palette_for("pane.multifocus"),
-                    "=" => self.open_palette_for("pane.resize"),
-                    "+" => self.open_palette_for("pane.resize_percent"),
-                    "q" => self.open_palette_for("pane.reorder"),
-                    "i" => self.open_palette_for("pane.move"),
-                    "a" => self.open_palette_for("tab.reorder"),
-                    "u" => self.confirm_action("pane.close_others", "pane", &self.focused.clone()),
-                    "e" => self.confirm_action("pane.terminate", "pane", &self.focused.clone()),
-                    "h" | "j" | "k" | "l" => {
-                        let direction = match c.to_lowercase().as_str() {
-                            "h" => "left",
-                            "j" => "down",
-                            "k" => "up",
-                            _ => "right",
-                        };
-                        self.action(
-                            "pane.focus_directional",
-                            json!({"pane":self.focused,"direction":direction}),
-                        );
-                    }
-                    "y" => {
-                        self.copy_sessions =
-                            multifocus_copy_sessions(&self.last_layout, &self.views, &self.focused);
-                        for session in &self.copy_sessions {
-                            let _ = self.rt.call("copymode.enter", json!({"session":session}));
-                        }
-                        self.copy_mode = !self.copy_sessions.is_empty();
-                        self.force_dirty = true;
-                    }
-                    slot if slot.len() == 1 && slot.chars().all(|ch| ('1'..='9').contains(&ch)) => {
-                        if let Ok(slot) = c.parse::<u8>() {
-                            self.action("workspace.activate_slot", json!({"slot":slot}));
-                        }
-                    }
-                    _ => {}
+        if let Some(chord) = keys::window::pane_chord(mac, mods, press_of(&key)) {
+            use keys::window::PaneAction::*;
+            match chord.action {
+                WindowMode => {
+                    self.window_mode = true;
+                    self.force_dirty = true;
+                    self.sync();
                 }
-                handled = matches!(
-                    c.to_lowercase().as_str(),
-                    "d" | "s"
-                        | "w"
-                        | "z"
-                        | "f"
-                        | "t"
-                        | "n"
-                        | "["
-                        | "]"
-                        | "{"
-                        | "}"
-                        | ","
-                        | "."
-                        | "b"
-                        | "r"
-                        | "p"
-                        | "m"
-                        | "c"
-                        | "g"
-                        | "x"
-                        | "v"
-                        | "u"
-                        | "e"
-                        | "y"
-                        | "h"
-                        | "j"
-                        | "k"
-                        | "l"
-                        | "="
-                        | "+"
-                        | "q"
-                        | "i"
-                        | "o"
-                        | "a"
-                );
-                if let WinitKey::Character(ref slot) = key {
-                    handled |= slot.len() == 1 && slot.chars().all(|ch| ('1'..='9').contains(&ch));
+                Split(dir) => self.action("pane.split", json!({"pane":self.focused,"dir":dir})),
+                ClosePane => self.confirm_focused_pane_close(),
+                Zoom => self.toggle_zoom(),
+                NewTab => self.create_tab(json!({"workspace":self.workspace,"name":"tab"})),
+                StepTab(delta) => self.switch_relative(0, delta),
+                StepWorkspace(delta) => self.switch_relative(delta, 0),
+                NewWorkspace => self.new_workspace(),
+                Balance => self.action("pane.balance", json!({"tab":self.tab})),
+                RotateSplit => self.action("pane.rotate_split", json!({"pane":self.focused})),
+                Reopen => self.action("pane.reopen", json!({})),
+                Activity => self.toggle_panel("activity"),
+                PaneSearch => self.open_pane_search(),
+                Keymap => self.open_keymap(),
+                Palette(name) => self.open_palette_for(name),
+                CloseOthers => {
+                    self.confirm_action("pane.close_others", "pane", &self.focused.clone());
                 }
-            } else if let WinitKey::Named(
-                NamedKey::ArrowLeft
-                | NamedKey::ArrowRight
-                | NamedKey::ArrowUp
-                | NamedKey::ArrowDown,
-            ) = key
-                && !command_line_edit_arrow(&key, self.modifiers)
-            {
-                handled = true;
-                let direction = match key {
-                    WinitKey::Named(NamedKey::ArrowLeft) => "left",
-                    WinitKey::Named(NamedKey::ArrowRight) => "right",
-                    WinitKey::Named(NamedKey::ArrowUp) => "up",
-                    _ => "down",
-                };
-                self.action(
+                Terminate => self.confirm_action("pane.terminate", "pane", &self.focused.clone()),
+                Focus(direction) => self.action(
                     "pane.focus_directional",
                     json!({"pane":self.focused,"direction":direction}),
-                );
-            } else if let WinitKey::Named(
-                NamedKey::PageUp | NamedKey::PageDown | NamedKey::Home | NamedKey::End,
-            ) = key
-            {
-                handled = true;
-                match key {
-                    WinitKey::Named(NamedKey::PageUp) => {
-                        self.action("tab.navigate", json!({"direction":"previous"}));
+                ),
+                CopyMode => {
+                    self.copy_sessions =
+                        multifocus_copy_sessions(&self.last_layout, &self.views, &self.focused);
+                    for session in &self.copy_sessions {
+                        let _ = self.rt.call("copymode.enter", json!({"session":session}));
                     }
-                    WinitKey::Named(NamedKey::PageDown) => {
-                        self.action("tab.navigate", json!({"direction":"next"}));
-                    }
-                    WinitKey::Named(NamedKey::Home) => self.switch_relative(-1, 0),
-                    _ => self.switch_relative(1, 0),
+                    self.copy_mode = !self.copy_sessions.is_empty();
+                    self.force_dirty = true;
                 }
+                WorkspaceSlot(slot) => {
+                    self.action("workspace.activate_slot", json!({"slot":slot}));
+                }
+                NavigateTab(direction) => {
+                    self.action("tab.navigate", json!({"direction":direction}));
+                }
+                Swallow => {}
             }
-            if handled {
+            if chord.consumed {
                 return;
             }
         }
         // Command is the window's key on macOS; only the line-editing keys go on to the
         // program (Command+Left/Right start/end of line, Command+Backspace kill line).
-        if cfg!(target_os = "macos")
-            && self.modifiers.super_key()
-            && !matches!(
-                key,
-                WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Backspace)
-            )
-        {
+        if keys::window::command_is_the_window_s(mac, mods, press_of(&key)) {
             return;
         }
         if self.recovery_takes(&key, input.repeat) {
