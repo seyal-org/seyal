@@ -89,7 +89,7 @@ visibility = "primary"
 title = "Reopen Closed Pane"
 description = "Bring back the pane you just closed."
 group = "Panes"
-visibility = "primary"
+visibility = "advanced"
 keywords = ["recover", "undo close", "restore pane", "bring back"]
 
 ["pane.zoom_toggle"]
