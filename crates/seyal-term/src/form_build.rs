@@ -450,6 +450,21 @@ pub(super) mod catalogue {
                 field.text = ctx.cwd.clone().unwrap_or_default();
                 field
             }
+            ("pane.swap", "a" | "b") if !ctx.panes.is_empty() && super::default_flow(row) => {
+                let label = if name == "a" { "Pane" } else { "Swap with" };
+                let mut field = Field::new(name, label, Control::Pick(ctx.panes.clone()));
+                field.kind = Some("pane".into());
+                field.unset = name == "b";
+                if name == "a"
+                    && let Some(at) = ctx
+                        .panes
+                        .iter()
+                        .position(|c| Some(&c.value) == ctx.pane.as_ref())
+                {
+                    field.index = at;
+                }
+                field
+            }
             ("diff.view", "file") => {
                 let mut field = Field::new(name, "Changed file", Control::Text);
                 field.hint = Some("string".into());

@@ -186,6 +186,8 @@ mod palette;
 #[cfg(test)]
 #[path = "app/palette_flow_tests.rs"]
 mod palette_flow_tests;
+#[path = "palette_here.rs"]
+mod palette_here;
 #[path = "app/palette_input.rs"]
 mod palette_input;
 #[path = "app/palette_pick.rs"]

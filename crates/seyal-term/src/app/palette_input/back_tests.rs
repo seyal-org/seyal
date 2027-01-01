@@ -154,3 +154,69 @@ fn p20_choosing_a_tried_theme_keeps_it_and_closing_the_palette_reverts() {
     app.set_overlay(Overlay::None);
     assert!(previewing(&app).is_null(), "closing reverts too");
 }
+
+fn headings(app: &App) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for row in &app.filtered {
+        let s = row["section"].as_str().unwrap_or("").to_owned();
+        if seen.last() != Some(&s) {
+            seen.push(s);
+        }
+    }
+    seen
+}
+
+#[test]
+fn p20_search_with_nothing_typed_leads_with_what_fits_a_plain_shell() {
+    let app = opened("");
+    let here: Vec<&Value> = app
+        .filtered
+        .iter()
+        .filter(|r| r["section"] == "For this shell")
+        .collect();
+    assert!(!here.is_empty() && here.len() <= 5, "{:?}", headings(&app));
+    assert_eq!(app.filtered[0]["section"], "For this shell", "it leads");
+    assert!(here.iter().all(|r| r["available"] != false));
+    let mut keys: Vec<&str> = app
+        .filtered
+        .iter()
+        .filter(|r| !r["tab"].is_object())
+        .map(palette_rows::key_of)
+        .collect();
+    let n = keys.len();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), n, "a command never stands twice");
+    assert!(
+        app.filtered
+            .iter()
+            .any(|r| r["section"] == palette_rows::JUMP_SECTION),
+        "tabs are still listed"
+    );
+}
+
+#[test]
+fn p20_search_on_the_connections_page_leads_with_its_commands() {
+    let mut app = opened("");
+    app.set_overlay(Overlay::ConnectionsView);
+    app.cx_keep_under();
+    app.set_overlay(Overlay::Palette);
+    assert!(app.cx_is_under(), "the page stays under the palette");
+    app.query.clear();
+    app.refilter_now();
+    app.settle_palette();
+    assert_eq!(app.palette_place(), palette_here::Place::Connections);
+    // This fixture has the Remote pack off, so Core offers none of the page's commands: the
+    // shell's rows are not shown instead.
+    assert!(app.filtered.iter().all(|r| r["section"] != "For this shell"));
+}
+
+#[test]
+fn p20_typing_removes_the_place_rows() {
+    let app = opened("split");
+    assert!(
+        app.filtered
+            .iter()
+            .all(|r| !r["section"].as_str().unwrap_or("").starts_with("For "))
+    );
+}

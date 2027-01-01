@@ -1240,6 +1240,7 @@ impl App {
             && index != self.selected
         {
             self.selected = index;
+            self.pick_preview();
             self.list_is_mine();
             self.force_dirty = true;
             self.sync();

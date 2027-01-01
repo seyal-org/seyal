@@ -9,6 +9,10 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 #[cfg(test)]
+#[path = "palette_input/forms_audit_tests.rs"]
+mod forms_audit_tests;
+
+#[cfg(test)]
 #[path = "palette_input/back_tests.rs"]
 mod back_tests;
 
@@ -56,6 +60,31 @@ impl App {
             }
         }
         Value::Object(context)
+    }
+
+    /// Where the person is, for the rows that fit it (`palette_here`).
+    fn palette_place(&self) -> palette_here::Place {
+        use palette_here::Place;
+        if self.cx_is_under() {
+            return Place::Connections;
+        }
+        let Some(row) = self.panels.pane_metadata(&self.focused) else {
+            return Place::Shell;
+        };
+        if row.agent.is_some() {
+            Place::Agent
+        } else if row.kube.is_some() || row.kube_tool {
+            Place::Cluster(
+                row.kube
+                    .clone()
+                    .flatten()
+                    .map(|place| panels::plain(&place.context, 40)),
+            )
+        } else if row.host.is_some() {
+            Place::Server
+        } else {
+            Place::Shell
+        }
     }
 
     /// Rows only this window can run, matching `query`.
@@ -411,6 +440,7 @@ impl App {
         rows.extend(pane_rows);
         // The row named by what was typed comes first; sections follow their best row.
         rows.sort_by_key(|row| super::palette::title_rank(row, &query));
+        let all_rows = query.is_empty().then(|| rows.clone());
         let (mut rows, empty_state) = palette_rows::arrange(
             rows,
             &query,
@@ -440,8 +470,24 @@ impl App {
                     row
                 })
                 .collect();
+            // What fits this place leads; a command already under Favorites or Recent, or
+            // listed here, is not repeated lower down.
+            let taken: Vec<String> = rows
+                .iter()
+                .filter(|row| matches!(row["section"].as_str(), Some("Favorites" | "Recent")))
+                .map(|row| palette_rows::key_of(row).to_owned())
+                .collect();
+            let here =
+                palette_here::rows(&self.palette_place(), &all_rows.unwrap_or_default(), &taken);
+            rows.retain(|row| {
+                matches!(row["section"].as_str(), Some("Favorites" | "Recent"))
+                    || !here
+                        .iter()
+                        .any(|h| palette_rows::key_of(h) == palette_rows::key_of(row))
+            });
             all.append(&mut rows);
-            rows = all;
+            rows = here;
+            rows.append(&mut all);
         }
         let left = self.palette_matches.saturating_sub(self.palette_raw.len());
         if left > 0 && !empty_state {
@@ -644,7 +690,7 @@ impl App {
     }
 
     /// The full row of `name` in a `actions.search` reply (with its parameters).
-    fn row_in_search(found: &Value, name: &str) -> Option<Value> {
+    pub(super) fn row_in_search(found: &Value, name: &str) -> Option<Value> {
         found["results"]
             .as_array()?
             .iter()

@@ -1093,5 +1093,47 @@ fn run_label(form: &Form) -> String {
     if form.busy {
         return "Working\u{2026}".into();
     }
-    form.submit.clone()
+    named_submit(form).unwrap_or_else(|| form.submit.clone())
+}
+
+/// Commands whose button names who or what it happens to once that is chosen: "Hand Over to api".
+/// Data: the action, the words before the name, and the field that holds it.
+const NAMED_SUBMIT: &[(&str, &str, &str)] = &[
+    ("agent.handover", "Hand Over to", "to"),
+    ("agent.close", "Stop", "agent"),
+    ("agent.interrupt", "Interrupt", "agent"),
+    ("layout.template.load", "Open", "name"),
+];
+
+fn named_submit(form: &Form) -> Option<String> {
+    let (_, words, key) = NAMED_SUBMIT.iter().find(|(a, _, _)| *a == form.action)?;
+    let label = &form.fields.iter().find(|f| f.key == *key)?.picked()?.label;
+    let short: String = label.chars().take(24).collect();
+    let ellipsis = if label.chars().count() > 24 {
+        "\u{2026}"
+    } else {
+        ""
+    };
+    Some(format!("{words} {short}{ellipsis}"))
+}
+
+#[cfg(test)]
+mod submit_tests {
+    use super::*;
+
+    #[test]
+    fn the_button_names_who_gets_the_handover_once_chosen() {
+        let mut to = crate::app::form::Field::new(
+            "to",
+            "Hand over to",
+            crate::app::form::Control::Pick(vec![crate::app::form::Choice::new("a1", "api")]),
+        );
+        to.unset = true;
+        let mut form = Form::new("agent.handover", "Hand Off Work", "Hand Off Work", vec![]);
+        form.fields = vec![to.clone()];
+        assert_eq!(run_label(&form), "Hand Off Work");
+        to.unset = false;
+        form.fields = vec![to];
+        assert_eq!(run_label(&form), "Hand Over to api");
+    }
 }

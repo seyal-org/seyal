@@ -76,6 +76,8 @@ On Linux, undo and redo use **Ctrl+Shift+Z** and **Ctrl+Alt+Shift+Z**. **Ctrl+Sh
 
 Use the palette for actions such as resizing or choosing a layout. See [moving a running terminal](/terminal/layout/#move-a-running-terminal) to move a pane to another tab.
 
+**Not in release 1.0.0.** With nothing typed, the palette first lists up to five commands that suit where you are, under a heading such as **For this shell**, **For this agent**, **For this server** or the name of the cluster. A command that cannot run there is not listed. Favorites, Recent and Tabs follow as before. **Esc** from a choice or a form returns to the same list, text and row. While you move through **Terminal Theme**, each theme is shown in the terminal; **Esc** puts back the one you had. A button names what it will do, for example **Hand Over to api**.
+
 Hold **Cmd** on macOS or **Ctrl+Shift** elsewhere for about half a second. Badges appear on visible tabs 1–9 of the active workspace, workspaces with quick slots, and the Sidebar, Changes, Notifications and New Tab controls when shown. Press another key, click, or switch away to hide them. Turn them off with `ui.shortcut_hints`.
 
 ## Navigate and copy
