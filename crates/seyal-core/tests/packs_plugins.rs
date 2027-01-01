@@ -702,6 +702,11 @@ fn a_refused_plugin_pane_reports_its_grid_without_opening_a_process() {
         "pane.new",
         json!({"argv":["/bin/sh","-c","exec sleep 60"]}),
     );
+    ok(
+        &r,
+        "session.resize",
+        json!({"session":first["session"],"cols":80,"rows":24}),
+    );
     let before = ok(&r, "layout.get", json!({}));
     let caller = Caller {
         scopes: vec!["control".into()],

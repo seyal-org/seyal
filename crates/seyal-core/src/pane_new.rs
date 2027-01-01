@@ -41,13 +41,6 @@ impl Runtime {
                 .and_then(|t| t.focus.clone());
             (ws.map(|w| w.id.clone()), focus)
         };
-        if workspace.is_none()
-            && let Some(result) = self
-                .preview_first_workspace_pane()?
-                .filter(|result| result.refused())
-        {
-            return Ok(json!({"placement": result}));
-        }
         let workspace = match workspace {
             Some(w) => w,
             None => self.call("workspace.create", json!({"name": "main"}))?["workspace"]

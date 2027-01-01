@@ -269,3 +269,79 @@ fn a_tools_bound_receipt_restores_its_previous_small_pane() {
     assert_eq!(restored["restored"], true, "{restored}");
     assert_eq!(ok(&rt, "layout.get", json!({}))["rects"], before["rects"]);
 }
+
+#[test]
+fn a_tool_move_reports_the_destination_tabs_size() {
+    for report_destination in [true, false] {
+        let rt = Runtime::new();
+        let ws = ok(&rt, "workspace.create", json!({"name":"mixed"}))["workspace"].clone();
+        let source = ok(
+            &rt,
+            "tab.create",
+            json!({"workspace":ws,"argv":ARGV,"cols":100,"rows":40}),
+        );
+        let moved = ok(
+            &rt,
+            "pane.split",
+            json!({"pane":source["pane"],"dir":"right","argv":ARGV}),
+        );
+        let destination = ok(
+            &rt,
+            "tab.create",
+            json!({"workspace":ws,"argv":ARGV,"cols":200,"rows":40}),
+        );
+        let (sized, cols) = if report_destination {
+            (&destination, 200)
+        } else {
+            (&source, 100)
+        };
+        ok(
+            &rt,
+            "session.resize",
+            json!({"session":sized["session"],"cols":cols,"rows":40}),
+        );
+        let result = tool_move(
+            &rt,
+            json!({"source":{"kind":"pane","pane":moved["pane"]},
+                "destination":{"kind":"beside","pane":destination["pane"],"edge":"right"}}),
+        );
+        let placement = &result["placement"];
+        let reason = if report_destination {
+            "placed"
+        } else {
+            "size_unknown"
+        };
+        assert_eq!(placement["reason"], reason, "{result}");
+        assert_eq!(
+            placement["placed"],
+            json!({"kind":"layout","tab":destination["tab"]})
+        );
+    }
+}
+
+#[test]
+fn a_tool_break_out_reports_the_new_tabs_unknown_size() {
+    use seyal_core::access::{self, Caller};
+
+    let rt = Runtime::new();
+    let ws = ok(&rt, "workspace.create", json!({"name":"breakout"}))["workspace"].clone();
+    let source = ok(&rt, "tab.create", json!({"workspace":ws,"argv":ARGV}));
+    let child = ok(
+        &rt,
+        "pane.split",
+        json!({"pane":source["pane"],"dir":"right","argv":ARGV}),
+    );
+    let caller = Caller {
+        scopes: vec!["control".into()],
+        ..Caller::full()
+    };
+    let result = access::with_caller(Some(caller), || {
+        ok(&rt, "pane.break_out", json!({"pane":child["pane"]}))
+    });
+    assert_ne!(result["tab"], source["tab"]);
+    assert_eq!(result["placement"]["reason"], "size_unknown");
+    assert_eq!(
+        result["placement"]["placed"],
+        json!({"kind":"layout","tab":result["tab"]})
+    );
+}

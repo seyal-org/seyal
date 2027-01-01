@@ -160,6 +160,20 @@ fn payload_census_stays_within_budgets() {
     record("layout.get (1/12/50 panes)", "layout.get", layout);
     record("session.list (1/12/50 sessions)", "session.list", list);
 
+    let first_tab = rt.call("layout.get", json!({})).unwrap()["model"]["workspaces"][0]["tabs"][0]
+        ["id"]
+        .clone();
+    let moved = rt
+        .call(
+            "layout.move",
+            json!({"source":{"kind":"tab","tab":first_tab},
+            "destination":{"kind":"new_tab","workspace":ws,"index":49}}),
+        )
+        .unwrap();
+    record("layout.move (tab)", "layout.move", vec![size(&moved)]);
+    rt.call("layout.move", json!({"restore":moved["undo"]}))
+        .unwrap();
+
     // Screens: plain 80x24, large 200x60, huge 400x120, all cells attributed.
     let mut sync_sizes = vec![];
     for (cols, nrows) in [(80u16, 24u16), (200, 60), (400, 120)] {

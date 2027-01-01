@@ -311,8 +311,8 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `agents.autodetect` | `true` | app data | Automatically create agent records when processes matching the manifest appear in a pane |
 | `agents.auto_tab_cap` | `4` | app data | Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) |
 | `agents.auto_scheme` | `"longest_side"` | app data | Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme |
-| `agents.min_pane_columns` | `50` | app data | Minimum width in columns for a pane a tool places. Only a person can change or reset it |
-| `agents.min_pane_lines` | `10` | app data | Minimum height in lines for a pane a tool places. Only a person can change or reset it |
+| `agents.min_pane_columns` | `50` | app data | Minimum width in columns for tool placement after a client reports the tab size. Only a person can change or reset it |
+| `agents.min_pane_lines` | `10` | app data | Minimum height in lines for tool placement after a client reports the tab size. Only a person can change or reset it |
 | `agents.max_parallel_turns` | `4` | app data | Most tasks one orchestrating agent tree may have running at once; more needs a person's approval |
 | `agents.approval_rules` | `""` | app data | JSON list of rules that answer a child agent's approval prompt without asking: {"rule": the screen rule that recognised the prompt, "digest": that rule's digest, "kind"?, "root"?, "decision": "approve"|"deny"}. It applies only to a rule its author marked auto and anchored; an approving rule must name the rule and its digest (agent.blocked shows both). Only a person (scope approve) can change it, in the window or in the config file after approving the held change |
 | `agents.cross_workspace` | `true` | app data | Allow handoffs outside the sender’s run folders. An agent needs approval for the exact destination, profile, task and selected context. |

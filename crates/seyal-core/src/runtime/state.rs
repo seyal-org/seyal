@@ -317,7 +317,7 @@ impl SessMeta {
 
 pub struct State {
     pub revision: AtomicU64,
-    /// Last known whole-tab grids, used while the PTYs catch up with a topology change.
+    /// Last client-reported whole-tab grids. Runtime-only, including after a client disconnects.
     pub(crate) placement_grids: Mutex<HashMap<String, super::layout_call::PlacementGrid>>,
     pub gate: crate::lockrank::Ranked<()>,
     pub persist: crate::lockrank::Ranked<persist::Status>,

@@ -219,9 +219,10 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
                     "tab.create",
                     json!({"workspace": a.workspace, "name": name, "cwd": w.path}),
                 )?;
-                if t["placement"]["reason"] == "minimum_size" {
-                    out["placement"] = t["placement"].clone();
-                } else {
+                if let Some(placement) = t.get("placement") {
+                    out["placement"] = placement.clone();
+                }
+                if !crate::agents::lifecycle::placement_refused(&t) {
                     if a.focus {
                         rt.call("tab.activate", json!({"tab": t["tab"]}))?;
                         rt.call("pane.focus", json!({"pane": t["pane"]}))?;

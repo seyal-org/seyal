@@ -41,6 +41,7 @@ pub(crate) struct Placed {
 pub(crate) enum PlacementReason {
     Placed,
     MinimumSize,
+    SizeUnknown,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -62,7 +63,7 @@ pub(crate) enum PlacementWhere {
 pub(crate) struct PlacementResult {
     pub reason: PlacementReason,
     pub needed: PaneCells,
-    pub available: PaneCells,
+    pub available: Option<PaneCells>,
     pub placed: PlacementWhere,
 }
 
@@ -275,26 +276,14 @@ impl Runtime {
                     m.workspaces.get(m.active_workspace).map(|w| w.id.clone())
                 }
             };
-            let refusal = if workspace.is_none() {
-                self.preview_first_workspace_pane()?
-                    .filter(|result| result.refused())
-            } else {
-                None
+            let workspace = match workspace {
+                Some(id) => json!(id),
+                None => self.call("workspace.create", json!({"name":"main"}))?["workspace"].clone(),
             };
-            if let Some(refusal) = refusal {
-                json!({"placement": refusal})
-            } else {
-                let workspace = match workspace {
-                    Some(id) => json!(id),
-                    None => {
-                        self.call("workspace.create", json!({"name":"main"}))?["workspace"].clone()
-                    }
-                };
-                place(
-                    "tab.create",
-                    json!({"workspace": workspace, "name": name, "argv": argv, "cwd": pl.cwd}),
-                )?
-            }
+            place(
+                "tab.create",
+                json!({"workspace": workspace, "name": name, "argv": argv, "cwd": pl.cwd}),
+            )?
         };
         let made = if !made["placement"].is_null() {
             let mut outcome: PlacementResult = params(made["placement"].clone())?;

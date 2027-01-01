@@ -139,11 +139,11 @@ impl Runtime {
                         .auto_split_with(&a.pane, sid, a.cols.zip(a.rows), a.scheme)
                         .map_err(le)
                 };
-                let placement = self.preview_pane_placement(None, edit)?;
+                let placement = self.preview_pane_placement(edit)?;
                 if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
                     return answer(json!({"placement": refusal}));
                 }
-                let grid = placement.as_ref().map(|result| result.size());
+                let grid = placement.as_ref().and_then(|result| result.size());
                 let mut pane = None;
                 let sid = self.new_session_in_pane(
                     &a.argv,
@@ -353,11 +353,11 @@ impl Runtime {
                         .split_toward(&a.pane, &a.dir, a.ratio.unwrap_or(0.5), sid)
                         .map_err(le)
                 };
-                let placement = self.preview_pane_placement(None, edit)?;
+                let placement = self.preview_pane_placement(edit)?;
                 if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
                     return answer(json!({"placement": refusal}));
                 }
-                let grid = placement.as_ref().map(|result| result.size());
+                let grid = placement.as_ref().and_then(|result| result.size());
                 let mut pane = None;
                 let sid = self.new_session_in_pane(
                     &a.argv,

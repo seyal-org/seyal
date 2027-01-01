@@ -25,7 +25,7 @@ impl Runtime {
         drop(queue);
         // The existing reopen path handles expired entries and stale snapshots. Only a
         // candidate that would have restored is subject to the minimum-size decision.
-        let proposed = self.preview_pane_placement(None, |model, _| {
+        let proposed = self.preview_pane_placement(|model, _| {
             let restored = match (last.tab_info, panes) {
                 (Some(info), Some(panes)) => model.restore_closed_tab(
                     &info.workspace,

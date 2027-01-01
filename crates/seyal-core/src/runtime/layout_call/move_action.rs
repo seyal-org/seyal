@@ -3,6 +3,10 @@
 use super::*;
 use crate::layout::Workspace;
 
+const MAX_PREVIOUS_RECTS: usize = 256;
+// Leave room for the protocol envelope and the wrapper when a move runs through approval.run.
+const MAX_MOVE_RESULT_BYTES: usize = 48 * 1024;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -66,6 +70,8 @@ struct Previous<'a> {
     tab: &'a str,
     tab_index: usize,
     rects: Vec<PreviousRect>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    rects_truncated: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -161,13 +167,21 @@ impl Runtime {
         };
         let mut result = result;
         // A same-caller receipt at the exact revision restores an already admitted layout.
-        if inverse.is_some()
-            && let Some(placement) = self.placement_guard(&original, &candidate, Default::default())
+        if let Some(tab) = result["tab"].as_str()
+            && let Some(placement) =
+                self.placement_guard(&original, &candidate, Some(PlacementTarget::Tab(tab)))
         {
             if placement.refused() {
                 return answer(json!({"placement":placement}));
             }
             result["placement"] = json!(placement);
+        }
+        if serde_json::to_vec(&result)
+            .map_err(|e| err("internal", format!("could not encode layout move: {e}")))?
+            .len()
+            > MAX_MOVE_RESULT_BYTES
+        {
+            return Err(err("too_large", "the layout move result exceeds 48 KiB"));
         }
         self.publish_layout_candidate(&original, candidate)?;
         *undo = inverse;
@@ -305,7 +319,7 @@ fn previous_place<'a>(
         .ok_or_else(|| err("not_found", format!("no tab {tab}")))?;
     let mut unzoomed = model.clone();
     unzoomed.workspaces[workspace_index].tabs[tab_index].zoomed = None;
-    let rects = unzoomed
+    let mut rects: Vec<_> = unzoomed
         .tab_rects(&tab.id)
         .map_err(le)?
         .into_iter()
@@ -313,13 +327,72 @@ fn previous_place<'a>(
             Source::Pane { pane } => id == pane,
             Source::Tab { .. } => true,
         })
+        .take(MAX_PREVIOUS_RECTS + 1)
         .map(|(pane, rect)| PreviousRect { pane, rect })
         .collect();
+    let rects_truncated = rects.len() > MAX_PREVIOUS_RECTS;
+    rects.truncate(MAX_PREVIOUS_RECTS);
     Ok(Previous {
         workspace: &workspace.id,
         workspace_index,
         tab: &tab.id,
         tab_index,
         rects,
+        rects_truncated,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_tab_move_bounds_the_reply_and_restores_all_panes() {
+        let rt = Runtime::new();
+        let (workspace, tab, original) = {
+            let mut model = rt.model.locked();
+            let workspace = model.create_workspace("original").unwrap();
+            let (tab, pane) = model
+                .create_tab_with_default(&workspace, None, "shell", "s0")
+                .unwrap();
+            let mut panes = vec![pane];
+            for n in 0..MAX_PREVIOUS_RECTS {
+                panes.push(
+                    model
+                        .split(
+                            &panes[n / 2],
+                            crate::layout::Dir::Right,
+                            0.5,
+                            &format!("s{}", n + 1),
+                        )
+                        .unwrap(),
+                );
+            }
+            (workspace, tab, model.workspaces.clone())
+        };
+        let moved = rt
+            .call(
+                "layout.move",
+                json!({"source":{"kind":"tab","tab":tab},
+            "destination":{"kind":"new_workspace","name":"elsewhere"}}),
+            )
+            .unwrap();
+        assert_ne!(moved["workspace"], workspace);
+        assert_eq!(
+            moved["previous"]["rects"].as_array().unwrap().len(),
+            MAX_PREVIOUS_RECTS
+        );
+        assert_eq!(moved["previous"]["rects_truncated"], true);
+        let response = crate::proto::Response::success(u64::MAX, moved.clone());
+        assert!(
+            serde_json::to_vec(&response).unwrap().len()
+                < seyal_protocol::limits::CONTROL_FRAME_BYTES
+        );
+
+        let restored = rt
+            .call("layout.move", json!({"restore":moved["undo"]}))
+            .unwrap();
+        assert_eq!(restored["restored"], true);
+        assert_eq!(rt.model.locked().workspaces, original);
+    }
 }

@@ -11,11 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 type Grid = (u16, u16);
 type Rect = [f32; 4];
 
-#[derive(Default)]
-pub(crate) struct PlacementProbe<'a> {
-    pub pane: Option<&'a str>,
-    /// A new tab's explicitly requested grid, or the initial grid when no view exists.
-    pub grid: Option<Grid>,
+pub(super) enum PlacementTarget<'a> {
+    Pane(&'a str),
+    Tab(&'a str),
 }
 
 pub(crate) struct PlacementGrid {
@@ -23,11 +21,6 @@ pub(crate) struct PlacementGrid {
     rects: Vec<(String, Rect)>,
     pending: BTreeSet<String>,
     sizes: BTreeMap<String, Grid>,
-}
-
-struct TabGrid {
-    workspace: String,
-    grid: Option<Grid>,
 }
 
 impl Runtime {
@@ -39,14 +32,14 @@ impl Runtime {
             .unwrap_or(true)
     }
 
-    /// The only size policy for a tool's layout proposal. A pane already small may stay at
-    /// its present size. A new pane, a pane moved to a different tab, or any pane made smaller
-    /// must meet both minimums. Compare settled trees so balancing and gaps are accounted for.
-    pub(crate) fn placement_guard(
+    /// The only size policy for a tool's layout proposal, using tabs sized by a client.
+    /// A pane already small may stay at its present size. A new pane, a pane moved to a
+    /// different tab, or any pane made smaller must meet both minimums.
+    pub(super) fn placement_guard(
         &self,
         before: &Model,
         after: &Model,
-        probe: PlacementProbe<'_>,
+        target: Option<PlacementTarget<'_>>,
     ) -> Option<PlacementResult> {
         if !self.tool_placement() {
             return None;
@@ -81,56 +74,54 @@ impl Runtime {
             .iter()
             .map(|p| (p.id.as_str(), p.session.as_str()))
             .collect::<BTreeMap<_, _>>();
-        let tab_grids: BTreeMap<_, _> = tabs(before)
-            .map(|(workspace, tab)| {
-                let grid = self.placement_tab_grid(before, tab, &sessions);
-                (
-                    tab.id.as_str(),
-                    TabGrid {
-                        workspace: workspace.to_owned(),
-                        grid,
-                    },
-                )
-            })
-            .collect();
-        let active_grid = before
-            .workspaces
-            .get(before.active_workspace)
-            .and_then(|workspace| workspace.tabs.get(workspace.active_tab))
-            .and_then(|tab| tab_grids.get(tab.id.as_str())?.grid);
-        let mut passed = None;
-        for (workspace, tab) in changed {
-            let fallback = || {
-                before
-                    .workspaces
-                    .iter()
-                    .find(|w| w.id == workspace)
-                    .and_then(|w| w.tabs.get(w.active_tab))
-                    .and_then(|t| tab_grids.get(t.id.as_str())?.grid)
-                    .or(active_grid)
+        let new_pane = match target {
+            Some(PlacementTarget::Pane(pane)) => Some(pane),
+            _ => None,
+        };
+        let pane_tab = new_pane.and_then(|pane| after.tab_id_of_pane(pane));
+        let target_tab = match target {
+            Some(PlacementTarget::Tab(tab)) => Some(tab),
+            _ => pane_tab.as_deref(),
+        };
+        let mut preferred = None;
+        let mut other = None;
+        for (_, tab) in changed {
+            // All affected reports can refuse the edit. On success prefer the destination.
+            let tab_is_target = target_tab.is_none_or(|id| id == tab.id);
+            let passed = if tab_is_target {
+                &mut preferred
+            } else {
+                &mut other
             };
-            let measured = tab_grids
-                .get(tab.id.as_str())
-                .filter(|view| view.workspace == workspace)
-                .and_then(|view| view.grid);
-            let grid = match (measured, probe.grid) {
-                (Some(grid), _) => grid,
-                (None, Some(requested)) => {
-                    fallback().map_or(requested, |view| min_grid(view, requested))
+            let old = previous.get(tab.id.as_str()).and_then(|(_, tab)| {
+                Some((*tab, self.placement_tab_grid(before, tab, &sessions)?))
+            });
+            let Some(grid) = old.map(|(_, grid)| grid) else {
+                // A startup grid and another tab's report tell us nothing about this tab.
+                let pane = new_pane.filter(|_| pane_tab.as_deref() == Some(&tab.id));
+                if pane.is_some() || (passed.is_none() && tab.root.is_some()) {
+                    *passed = Some(PlacementResult {
+                        reason: PlacementReason::SizeUnknown,
+                        needed: needed.clone(),
+                        available: None,
+                        placed: match pane {
+                            Some(pane) => PlacementWhere::Pane { pane: pane.into() },
+                            None => PlacementWhere::Layout {
+                                tab: tab.id.clone(),
+                            },
+                        },
+                    });
                 }
-                (None, None) => fallback().unwrap_or((80, 24)),
+                continue;
             };
             let rects = placement_rects(after, tab, grid);
-            let old = previous.get(tab.id.as_str()).and_then(|(_, tab)| {
-                let old_grid = tab_grids.get(tab.id.as_str())?.grid?;
-                Some((old_grid, placement_rects(before, tab, old_grid)))
-            });
+            let old = old.map(|(tab, grid)| placement_rects(before, tab, grid));
 
             for (pane, rect) in rects {
                 let available = cells(rect, grid);
                 let shrank = old
                     .as_ref()
-                    .and_then(|(grid, rects)| Some(cells(*rects.get(&pane)?, *grid)))
+                    .and_then(|rects| Some(cells(*rects.get(&pane)?, grid)))
                     .is_none_or(|old| {
                         available.columns < old.columns || available.lines < old.lines
                     });
@@ -141,16 +132,16 @@ impl Runtime {
                     return Some(PlacementResult {
                         reason: PlacementReason::MinimumSize,
                         needed,
-                        available,
+                        available: Some(available),
                         placed: PlacementWhere::Unplaced,
                     });
                 }
-                let is_new = probe.pane == Some(pane.as_str());
+                let is_new = new_pane == Some(pane.as_str());
                 if is_new || passed.is_none() {
-                    passed = Some(PlacementResult {
+                    *passed = Some(PlacementResult {
                         reason: PlacementReason::Placed,
                         needed: needed.clone(),
-                        available,
+                        available: Some(available),
                         placed: if is_new {
                             PlacementWhere::Pane { pane }
                         } else {
@@ -162,7 +153,7 @@ impl Runtime {
                 }
             }
         }
-        passed
+        preferred.or(other)
     }
 
     /// Use the same insertion scheme as pane.split_auto, even for a pane token
@@ -195,13 +186,6 @@ impl Runtime {
         Ok((split_direction(dir, before), split_direction(other, before)))
     }
 
-    /// Keep the last whole-tab grid when the PTYs still represent an earlier layout.
-    pub(crate) fn seed_placement_grid(&self, tab: &str, session: &str) {
-        if let Some(grid) = self.session(session).and_then(|s| s.placement_grid()) {
-            self.store_placement_grid(tab, grid, None);
-        }
-    }
-
     pub(crate) fn observe_placement_resize(&self, session: &str, size: Grid) {
         if !crate::access::acts_for_person(&crate::access::current()) {
             return;
@@ -215,10 +199,10 @@ impl Runtime {
         };
         let pane = pane.id.clone();
         drop(model);
-        self.store_placement_grid(&tab, size, Some(&pane));
+        self.store_placement_grid(&tab, size, &pane);
     }
 
-    fn store_placement_grid(&self, tab: &str, size: Grid, pane: Option<&str>) {
+    fn store_placement_grid(&self, tab: &str, size: Grid, pane: &str) {
         let cap = self.max_sessions();
         let model = self.model.locked();
         let Some(rects) = view_rects(&model, tab) else {
@@ -228,21 +212,6 @@ impl Runtime {
         if cache.len() >= cap {
             cache.retain(|id, _| model.tab_ref(id).is_ok_and(|tab| tab.root.is_some()));
         }
-        let Some(pane) = pane else {
-            // A tab is seeded with its first pane's actual startup dimensions.
-            let sizes = rects
-                .iter()
-                .filter(|(_, rect)| rect[2..] == [1.0, 1.0])
-                .map(|(id, _)| (id.clone(), size))
-                .collect();
-            cache.entry(tab.to_owned()).or_insert(PlacementGrid {
-                grid: size,
-                rects,
-                pending: BTreeSet::new(),
-                sizes,
-            });
-            return;
-        };
         let Some((_, rect)) = rects.iter().find(|(id, _)| id == pane) else {
             return;
         };
@@ -299,27 +268,27 @@ impl Runtime {
         tab: &Tab,
         sessions: &BTreeMap<&str, &str>,
     ) -> Option<Grid> {
-        let basis = self
-            .st
-            .placement_grids
-            .locked()
-            .get(&tab.id)
-            .map(|basis| basis.grid);
-        // Measure the kernel as well: a queued resize has yet to take effect, and
-        // an admitted managed resize can make the PTY smaller than the last view.
-        let measured = view_rects(model, &tab.id)?
+        let (grid, reported) = {
+            let cache = self.st.placement_grids.locked();
+            let basis = cache.get(&tab.id)?;
+            (
+                basis.grid,
+                basis.sizes.keys().cloned().collect::<BTreeSet<_>>(),
+            )
+        };
+        // A managed resize can make a reported pane's live PTY smaller. Startup
+        // dimensions of panes the client has never sized cannot constrain the report.
+        let grid = view_rects(model, &tab.id)?
             .into_iter()
+            .filter(|(pane, _)| reported.contains(pane))
             .filter_map(|(pane, rect)| {
                 let size = self
                     .session(sessions.get(pane.as_str())?)?
                     .placement_grid()?;
                 (size.0 != 0 && size.1 != 0).then(|| full_grid(size, rect))
             })
-            .reduce(min_grid);
-        match (basis, measured) {
-            (Some(basis), Some(live)) => Some(min_grid(basis, live)),
-            (basis, measured) => measured.or(basis),
-        }
+            .fold(grid, min_grid);
+        Some(grid)
     }
 }
 
@@ -328,8 +297,10 @@ impl PlacementResult {
         matches!(self.reason, PlacementReason::MinimumSize)
     }
 
-    pub(crate) fn size(&self) -> Grid {
-        (self.available.columns, self.available.lines)
+    pub(crate) fn size(&self) -> Option<Grid> {
+        self.available
+            .as_ref()
+            .map(|grid| (grid.columns, grid.lines))
     }
 
     pub(crate) fn set_pane(&mut self, pane: &str) {

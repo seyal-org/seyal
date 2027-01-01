@@ -78,7 +78,7 @@ impl Runtime {
                 if !a.create {
                     json!({"workspace":self.model.locked().activate_slot(a.slot).map_err(le)?})
                 } else {
-                    let placement = self.preview_pane_placement(None, |model, session| {
+                    let placement = self.preview_pane_placement(|model, session| {
                         let (id, _) = model.slot_workspace_or_create(a.slot).map_err(le)?;
                         if model.ws_mut(&id).map_err(le)?.tabs.is_empty() {
                             model
@@ -92,7 +92,7 @@ impl Runtime {
                     if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
                         return answer(json!({"placement": refusal}));
                     }
-                    let grid = placement.as_ref().map(|result| result.size());
+                    let grid = placement.as_ref().and_then(|result| result.size());
                     // One caller at a time: two clients switching to an empty slot get one shell.
                     static FIRST_SHELL: Mutex<()> = Mutex::new(());
                     let _one = FIRST_SHELL.locked();
@@ -294,9 +294,7 @@ impl Runtime {
                     .or(ws_cwd);
                 // Before the program starts: a refused name must not have run anything.
                 crate::layout::check_name(a.name.as_deref().unwrap_or("tab")).map_err(le)?;
-                let grid = (a.cols.is_some() || a.rows.is_some())
-                    .then(|| (a.cols.unwrap_or(80), a.rows.unwrap_or(24)));
-                let placement = self.preview_pane_placement(grid, |model, session| {
+                let placement = self.preview_pane_placement(|model, session| {
                     if let Some(o) = crate::pane_spawn::origin() {
                         o.check_workspace(model, &a.workspace).map_err(le)?;
                     }
@@ -308,7 +306,7 @@ impl Runtime {
                 if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
                     return answer(json!({"placement": refusal}));
                 }
-                let grid = placement.as_ref().map(|result| result.size());
+                let grid = placement.as_ref().and_then(|result| result.size());
                 // Nor may one whose tab and pane ids cannot be issued.
                 // Both ids are taken together before the program starts (refused as a pair), and
                 // only for a workspace that exists.

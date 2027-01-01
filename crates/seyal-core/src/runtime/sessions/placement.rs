@@ -74,7 +74,7 @@ impl Runtime {
         metadata: crate::runtime::state::SessMeta,
     ) -> Result<PlacementAttempt, ErrorBody> {
         let revision = self.layout_revision();
-        let outcome = self.preview_pane_placement(None, |model, session| {
+        let outcome = self.preview_pane_placement(|model, session| {
             let held = match &placement {
                 PanePlacement::Split { .. } => HeldIds {
                     pane: model
@@ -98,27 +98,19 @@ impl Runtime {
                 .map(|entry| entry.pane)
         })?;
         let Some(mut outcome) = outcome else {
-            let new_tab = matches!(placement, PanePlacement::NewTab { .. });
             let placed = self.spawn_placed_session(id, argv, placement, metadata)?;
-            if new_tab {
-                self.seed_placement_grid(&placed.tab, id);
-            }
             return Ok(PlacementAttempt::Placed(placed, None));
         };
         if outcome.refused() {
             return Ok(PlacementAttempt::Refused(outcome));
         }
-        let new_tab = matches!(placement, PanePlacement::NewTab { .. });
         let placed = self.spawn_checked_placed_session(
             id,
             argv,
             placement,
             metadata,
-            Some((outcome.size(), revision)),
+            outcome.size().map(|size| (size, revision)),
         )?;
-        if new_tab {
-            self.seed_placement_grid(&placed.tab, id);
-        }
         outcome.set_pane(&placed.pane);
         Ok(PlacementAttempt::Placed(placed, Some(outcome)))
     }

@@ -198,6 +198,10 @@ pub(super) const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "one path of at most 1024 bytes: control frame",
     ),
     (
+        "layout.move",
+        "control frame; one location and undo receipt, at most 256 previous rectangles, and a 48 KiB result limit checked before publishing",
+    ),
+    (
         "token.issue",
         "control frame (the word is `kube_contexts`, a list of context names)",
     ),

@@ -150,9 +150,9 @@ version = 1
 # auto_tab_cap = 4
 # Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme (one of longest_side, tab)
 # auto_scheme = "longest_side"
-# Minimum width in columns for a pane a tool places (whole number 1 to 500)
+# Minimum width in columns for tool placement after a client reports the tab size (whole number 1 to 500)
 # min_pane_columns = 50
-# Minimum height in lines for a pane a tool places (whole number 1 to 200)
+# Minimum height in lines for tool placement after a client reports the tab size (whole number 1 to 200)
 # min_pane_lines = 10
 # Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval (whole number 0 to 64)
 # spawn_max_children = 4

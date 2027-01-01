@@ -83,11 +83,10 @@ fn idle(r: &Arc<Runtime>, agent: &str) {
 }
 /// A plain shell pane (no agent) and a client holding only its pane token.
 fn orchestrator(rt: &Arc<Runtime>, sock: &Path) -> Client {
-    let workspace = ok(rt, "workspace.create", json!({"name":"orchestration"}));
     let pane = ok(
         rt,
-        "tab.create",
-        json!({"workspace":workspace["workspace"],"cols":320,"rows":40,"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 600"]}),
+        "pane.new",
+        json!({"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 600"]}),
     );
     let token = until("token printed", || {
         let t = ok(rt, "session.read", json!({"session": pane["session"]}));

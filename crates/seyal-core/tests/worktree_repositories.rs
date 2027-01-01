@@ -471,7 +471,7 @@ fn bare_worktree(repo: &Path, name: &str) -> PathBuf {
 }
 
 #[test]
-fn a_worktree_open_refusal_still_returns_the_created_checkout() {
+fn a_worktree_open_uses_normal_placement_for_a_new_tab_without_a_report() {
     use seyal_core::access::{self, Caller};
 
     let directory = repo("placement-refusal");
@@ -497,10 +497,6 @@ fn a_worktree_open_refusal_still_returns_the_created_checkout() {
         .unwrap()
     });
     assert!(Path::new(created["path"].as_str().unwrap()).is_dir());
-    assert!(created["opened"].is_null());
-    assert_eq!(created["placement"]["reason"], "minimum_size");
-    assert_eq!(
-        created["placement"]["available"],
-        json!({"columns":40,"lines":24})
-    );
+    assert!(created["opened"].is_object(), "{created}");
+    assert_eq!(created["placement"]["reason"], "size_unknown");
 }

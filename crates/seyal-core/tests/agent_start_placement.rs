@@ -37,11 +37,22 @@ fn tool(rt: &Arc<Runtime>) -> Caller {
 
 fn initial(rt: &Arc<Runtime>, cols: u16, rows: u16) -> Value {
     let ws = ok(rt, "workspace.create", json!({"name":"placement"}));
-    ok(
+    let first = ok(
         rt,
         "tab.create",
         json!({"workspace":ws["workspace"],"argv":ARGV,"cols":cols,"rows":rows}),
-    )
+    );
+    report_grid(rt, &first, cols, rows);
+    first
+}
+
+fn report_grid(rt: &Arc<Runtime>, pane: &Value, cols: u16, rows: u16) {
+    ok(
+        rt,
+        "session.resize",
+        json!({"session":pane["session"],"cols":cols,"rows":rows}),
+    );
+    wait_for_grid(rt, &pane["session"], cols, rows);
 }
 
 fn start(
@@ -188,9 +199,29 @@ fn people_can_split_smaller_and_keep_the_resize_minimum() {
     assert_eq!(below_min.code, "invalid_params");
 }
 
+fn serve_once(rt: Arc<Runtime>, listener: std::os::unix::net::UnixListener) {
+    use seyal_core::server;
+    use std::os::unix::net::UnixListener;
+    struct Once(UnixListener, std::sync::atomic::AtomicBool);
+    impl server::Accept for Once {
+        fn accept(&self) -> std::io::Result<Option<std::os::unix::net::UnixStream>> {
+            if self.1.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                return Ok(None);
+            }
+            self.0.accept().map(|(stream, _)| Some(stream))
+        }
+    }
+    server::serve_accepting(
+        rt,
+        &Once(listener, false.into()),
+        seyal_core::limits::global(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn socket_grant_uses_the_same_tool_placement_policy() {
-    use seyal_core::{client::Client, server};
+    use seyal_core::client::Client;
     use std::os::unix::net::UnixListener;
     let rt = Runtime::new();
     let first = initial(&rt, 80, 24);
@@ -202,22 +233,8 @@ fn socket_grant_uses_the_same_tool_placement_policy() {
     );
     let sock = common::unique_dir("placement-socket").join("core.sock");
     let listener = UnixListener::bind(&sock).expect("bind real Core test socket");
-    struct Once(UnixListener, std::sync::atomic::AtomicBool);
-    impl server::Accept for Once {
-        fn accept(&self) -> std::io::Result<Option<std::os::unix::net::UnixStream>> {
-            if self.1.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                return Ok(None);
-            }
-            self.0.accept().map(|(stream, _)| Some(stream))
-        }
-    }
     let serving = thread::spawn(move || {
-        server::serve_accepting(
-            rt,
-            &Once(listener, false.into()),
-            seyal_core::limits::global(),
-        )
-        .unwrap();
+        serve_once(rt, listener);
     });
     let mut c = Client::connect(&sock).unwrap();
     c.call("core.auth", json!({"token":grant["token"]}))
@@ -245,6 +262,7 @@ fn every_explicit_layout_entry_leaves_a_refused_tool_proposal_unpublished() {
         json!({"pane":first["pane"],"dir":"down","argv":ARGV}),
     );
     let other = ok(&rt, "tab.create", json!({"workspace":ws,"argv":ARGV}));
+    report_grid(&rt, &other, 80, 24);
     let to_merge = ok(&rt, "tab.create", json!({"workspace":ws,"argv":ARGV}));
     let side_by_side = ok(
         &rt,
@@ -291,10 +309,6 @@ fn every_explicit_layout_entry_leaves_a_refused_tool_proposal_unpublished() {
             "layout.move",
             json!({"source":{"kind":"tab","tab":to_merge["tab"]},
             "destination":{"kind":"beside","pane":other["pane"],"edge":"right"}}),
-        ),
-        (
-            "tab.create",
-            json!({"workspace":ws,"cols":49,"rows":24,"argv":command}),
         ),
     ];
     for (action, params) in cases {
@@ -421,7 +435,7 @@ fn a_split_tab_can_shrink_then_grow_again() {
 }
 
 #[test]
-fn a_restarted_split_tab_uses_a_full_tab_estimate() {
+fn a_restarted_split_tab_is_unknown_until_a_client_reports_again() {
     let path = common::unique_dir("placement-restart").join("layout.json");
     let first = {
         let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
@@ -449,8 +463,18 @@ fn a_restarted_split_tab_uses_a_full_tab_estimate() {
         "split",
         "down",
     );
-    assert_eq!(started["placement"]["placed"]["kind"], "pane", "{started}");
-    assert_grid(&rt, &started["session"], 80, 12);
+    assert_eq!(started["placement"]["reason"], "size_unknown", "{started}");
+    assert_grid(&rt, &started["session"], 80, 24);
+    report_grid(&rt, &first, 40, 12);
+    let checked = start(
+        &rt,
+        &tool(&rt),
+        "after-report",
+        &first["pane"],
+        "split",
+        "down",
+    );
+    assert_eq!(checked["placement"]["reason"], "minimum_size");
 }
 
 #[test]
@@ -578,6 +602,7 @@ fn seyalctl_run_checks_refusals_in_text_json_and_wait_modes() {
         json!({"workspace":ws["workspace"],"cols":80,"rows":24,
         "argv":["/bin/sh","-c",r#"printf 'TOK=%s\n' "$SEYAL_PANE_TOKEN"; exec sleep 60"#]}),
     );
+    report_grid(&rt, &pane, 80, 24);
     let deadline = Instant::now() + Duration::from_secs(5);
     let token = loop {
         let result = ok(&rt, "session.read", json!({"session":pane["session"]}));
@@ -658,6 +683,84 @@ fn seyalctl_run_checks_refusals_in_text_json_and_wait_modes() {
         );
     }
     serving.join().unwrap();
+}
+
+#[test]
+fn a_startup_grid_without_a_client_report_keeps_normal_placement() {
+    let rt = Runtime::new();
+    let ws = ok(&rt, "workspace.create", json!({"name":"headless"}));
+    let reported = ok(
+        &rt,
+        "tab.create",
+        json!({"workspace":ws["workspace"],"argv":ARGV}),
+    );
+    report_grid(&rt, &reported, 40, 24);
+
+    let caller = tool(&rt);
+    let requested = access::with_caller(Some(caller.clone()), || {
+        ok(
+            &rt,
+            "tab.create",
+            json!({"workspace":ws["workspace"],"argv":ARGV,"cols":40,"rows":24}),
+        )
+    });
+    assert_eq!(
+        requested["placement"]["reason"], "size_unknown",
+        "{requested}"
+    );
+    assert_grid(&rt, &requested["session"], 40, 24);
+
+    let default = ok(
+        &rt,
+        "tab.create",
+        json!({"workspace":ws["workspace"],"argv":ARGV}),
+    );
+    for (name, first) in [("requested", requested), ("default", default)] {
+        let result = start(&rt, &caller, name, &first["pane"], "split", "right");
+        assert!(result["pane"].is_string(), "{result}");
+        assert_eq!(
+            result["placement"],
+            json!({"reason":"size_unknown","needed":{"columns":50,"lines":10},
+                "available":null,"placed":{"kind":"pane","pane":result["pane"]}})
+        );
+        assert_grid(&rt, &result["session"], 80, 24);
+    }
+}
+
+#[test]
+fn a_client_report_still_applies_after_the_client_disconnects() {
+    let rt = Runtime::new();
+    let ws = ok(&rt, "workspace.create", json!({"name":"client"}));
+    let first = ok(
+        &rt,
+        "tab.create",
+        json!({"workspace":ws["workspace"],"argv":ARGV}),
+    );
+    let sock = common::unique_socket("placement-last-client");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).expect("bind Core test socket");
+    let serving = thread::spawn({
+        let rt = rt.clone();
+        move || serve_once(rt, listener)
+    });
+    let mut client = seyal_core::client::Client::connect(&sock).unwrap();
+    client
+        .call(
+            "session.resize",
+            json!({"session":first["session"],"cols":80,"rows":24}),
+        )
+        .unwrap();
+    drop(client);
+    serving.join().unwrap();
+
+    let result = start(
+        &rt,
+        &tool(&rt),
+        "after-disconnect",
+        &first["pane"],
+        "split",
+        "right",
+    );
+    assert_eq!(result["placement"]["reason"], "minimum_size", "{result}");
 }
 
 #[test]

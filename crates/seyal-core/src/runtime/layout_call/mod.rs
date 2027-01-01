@@ -15,6 +15,7 @@ mod reopen_guard;
 mod ws_tab;
 
 use args::*;
+use placement_guard::PlacementTarget;
 
 /// What a group did with an action.
 pub(super) enum Flow {
@@ -131,17 +132,6 @@ impl Runtime {
             Flow::Plain(v) => return Ok(v),
             Flow::Settled(v) => v,
         };
-        if matches!(method, "tab.create" | "workspace.activate_slot") {
-            let opened = if method == "tab.create" {
-                &out
-            } else {
-                &out["shell"]
-            };
-            if let (Some(tab), Some(session)) = (opened["tab"].as_str(), opened["session"].as_str())
-            {
-                self.seed_placement_grid(tab, session);
-            }
-        }
         if method != "layout.rects" {
             if method != "tab.history" {
                 self.model.locked().remember_active_tab();
@@ -169,10 +159,19 @@ impl Runtime {
         }
         let original = self.model.locked().clone();
         let mut edited = original.clone();
+        let target_tab = match method {
+            "pane.move" | "tab.move" => p["tab"].as_str().map(str::to_owned),
+            "pane.retile" => p["target"]
+                .as_str()
+                .and_then(|pane| original.tab_id_of_pane(pane)),
+            _ => None,
+        };
         let mut out = self.geometry_edit(&mut edited, method, p, inputs)?;
         let mut settled = edited.clone();
         settled.settle_topology(&original.shapes(), self.autobalance());
-        let placement = self.placement_guard(&original, &settled, Default::default());
+        let destination = out["tab"].as_str().or(target_tab.as_deref());
+        let placement =
+            self.placement_guard(&original, &settled, destination.map(PlacementTarget::Tab));
         if let Some(placement) = placement {
             if placement.refused() {
                 return answer(json!({"placement": placement}));
@@ -202,7 +201,6 @@ impl Runtime {
     /// before the side effect. The preview shares the same size policy as geometry edits.
     fn preview_layout_edit(
         &self,
-        grid: Option<(u16, u16)>,
         edit: impl FnOnce(&mut Model) -> Result<Option<String>, ErrorBody>,
     ) -> Result<Option<crate::agents::lifecycle::PlacementResult>, ErrorBody> {
         if !self.tool_placement() {
@@ -217,31 +215,15 @@ impl Runtime {
         Ok(self.placement_guard(
             &original,
             &candidate,
-            placement_guard::PlacementProbe {
-                pane: pane.as_deref(),
-                grid,
-            },
+            pane.as_deref().map(PlacementTarget::Pane),
         ))
     }
 
     pub(crate) fn preview_pane_placement(
         &self,
-        grid: Option<(u16, u16)>,
         edit: impl FnOnce(&mut Model, &str) -> Result<String, ErrorBody>,
     ) -> Result<Option<crate::agents::lifecycle::PlacementResult>, ErrorBody> {
-        self.preview_layout_edit(grid, |model| edit(model, "").map(Some))
-    }
-
-    pub(crate) fn preview_first_workspace_pane(
-        &self,
-    ) -> Result<Option<crate::agents::lifecycle::PlacementResult>, ErrorBody> {
-        self.preview_pane_placement(None, |model, session| {
-            let workspace = model.create_workspace("main").map_err(le)?;
-            model
-                .create_tab_with_default(&workspace, None, "tab", session)
-                .map(|(_, pane)| pane)
-                .map_err(le)
-        })
+        self.preview_layout_edit(|model| edit(model, "").map(Some))
     }
 
     /// The layout before `method`, for [`Self::layout_changed`]. A copy of the whole model, so it is

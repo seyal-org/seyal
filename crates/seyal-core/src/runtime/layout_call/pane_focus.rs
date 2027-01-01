@@ -56,7 +56,7 @@ impl Runtime {
                     dir: Dir,
                 }
                 let a: A = params(p)?;
-                let placement = self.preview_pane_placement(None, |model, _| {
+                let placement = self.preview_pane_placement(|model, _| {
                     model.split(&a.pane, a.dir, 0.5, &a.session).map_err(le)
                 })?;
                 if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
