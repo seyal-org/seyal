@@ -13,10 +13,10 @@ The menu bar includes Seyal’s workspace, pane and notification commands alongs
 |---|---|
 | Seyal | About, **Settings…**, **Keep Mac Awake**, Services, Hide, Hide Others, Show All, Quit |
 | File | New workspace, tab and agent task, split pane, command palette, go to workspace, close pane, tab, other tabs, workspace or window |
-| Edit | Copy, Paste, Find |
-| View | Sidebar, changed files, folder, activity (agents and background work), Quick Connect, Connections, next and previous tab and pane, text size (Enter Full Screen is macOS's own item) |
+| Edit | Copy, Paste, Find. **Not in release 1.0.0**: **Undo** and **Redo** name the edit they would reverse, such as **Undo Delete Layout** |
+| View | Sidebar, changed files, folder, activity (agents and background work), Quick Connect, Connections, next and previous tab and pane, text size. **Not in release 1.0.0**: **Arrange Panes**, **Choose Layout…** and **Move Pane…** (Enter Full Screen is macOS's own item) |
 | Notifications | Show Notifications, Jump to Agent That Needs You, Mark All as Read, Clear All Notices |
-| History | [Undo a pane close](/terminal/session-state/) |
+| History | [**Reopen Last Closed**](/terminal/session-state/), the new name of **Reopen Closed Pane**, which now also brings back a closed tab (**Not in release 1.0.0**). **Recently Closed…** lists closed panes and tabs (**Not in release 1.0.0**) |
 | Window | Minimize, Zoom, Bring All to Front and the list of windows |
 | Help | Getting started, configuration and keyboard shortcuts on this site |
 
@@ -24,7 +24,7 @@ The menu bar includes Seyal’s workspace, pane and notification commands alongs
 
 Some items are greyed out when unavailable: there is nothing to copy without a pane, no other tab to close with one tab, nothing to mark as read when you have seen everything.
 
-Seyal’s menu items show and register no shortcuts, including Hide, Hide Others, Minimize and Quit. macOS adds Enter Full Screen (⌃⌘F) to the View menu, and Emoji & Symbols (⌃⌘Space) and Start Dictation to the Edit menu. If you bind ⌃⌘F or ⌃⌘Space in `[keys]`, macOS receives the chord first. By default ⌃⌘F already toggles full screen. Whether Start Dictation and Emoji & Symbols work with Seyal's text input has not been verified. See [Keyboard shortcuts](/start/keyboard/).
+Seyal’s menu items register no shortcuts, including Hide, Hide Others, Minimize and Quit. **Not in release 1.0.0.** Where an item has a shortcut, its effective key appears after the name as plain text, so it follows your own bindings. macOS adds Enter Full Screen (⌃⌘F) to the View menu, and Emoji & Symbols (⌃⌘Space) and Start Dictation to the Edit menu. If you bind ⌃⌘F or ⌃⌘Space in `[keys]`, macOS receives the chord first. By default ⌃⌘F already toggles full screen. Whether Start Dictation and Emoji & Symbols work with Seyal's text input has not been verified. See [Keyboard shortcuts](/start/keyboard/).
 
 **Cmd+,** opens **Settings…** even though its menu item has no shortcut label.
 
