@@ -408,6 +408,7 @@ pub const UNTARGETED: &[&str] = &[
     "pane.focus_previous",
     // A nested move may touch both tabs and workspaces, including its stored inverse.
     "layout.move",
+    "layout.choose",
     "layout.template.cycle",
     "tab.close",
     "tab.close_others",

@@ -582,6 +582,7 @@ impl Runtime {
             || ((super::layout_call::is_geometry_edit(m) || m == "workspace.activate_slot")
                 && self.tool_placement())
             || m == "layout.move"
+            || (m == super::layout_call::chooser::ACTION && super::layout_call::chooser::mutates(p))
         {
             return Some(self.serialized_layout(m, p.clone()));
         }
@@ -655,7 +656,9 @@ impl Runtime {
         self.refuse_layout_if_handed_off()?;
         // Declared first, so it drops last: events emitted under the gate are dispatched to
         // plugins, notifications and alerts only after the gate is released.
-        if SESSION_CREATING.contains(&m) {
+        if SESSION_CREATING.contains(&m)
+            || (m == super::layout_call::chooser::ACTION && p["new_tab"] == true)
+        {
             self.prewarm_session_probes(&p);
         }
         let _late_dispatch = self.defer_dispatch();

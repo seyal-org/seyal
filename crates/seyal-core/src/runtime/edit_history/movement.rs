@@ -9,6 +9,7 @@ use crate::layout::Workspace;
 pub(in crate::runtime) enum MoveKind {
     Pane,
     Tab,
+    Layout,
 }
 
 pub(super) fn handles(method: &str) -> bool {
@@ -97,6 +98,7 @@ impl Movement {
         match self.kind {
             MoveKind::Pane => "Move Pane",
             MoveKind::Tab => "Move Tab",
+            MoveKind::Layout => "Choose Layout",
         }
     }
 

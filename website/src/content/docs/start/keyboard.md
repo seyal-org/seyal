@@ -128,3 +128,5 @@ The Keymap uses palette titles with keys on the right. Search Panes lists all pa
 ## Inspect and customize
 
 Choose **Keyboard Shortcuts…** in the palette (**Cmd+Shift+P**) to see the effective bindings. Prefix sequences such as **Ctrl+B**, then **D**, are not installed by default. To add them, search the palette for and choose the prefix preset under **Keyboard Shortcut Style…**. It installs sequences for the first configured prefix and replaces any previous preset, including Modal. Add explicit bindings for any additional prefixes you still use. See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/main/docs/term-keys.md) for other defaults and platform differences.
+
+**Not in release 1.0.0.** **Cmd+Shift+L** on macOS or **Ctrl+Shift+L** on Linux opens the [layout chooser](/terminal/layout/#choose-a-layout-scheme). Use the arrow keys to preview, **Enter** to keep, **Option+Enter** or **Alt+Enter** to open in a new tab, and **Esc** to cancel.

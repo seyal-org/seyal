@@ -1,0 +1,200 @@
+use super::*;
+
+#[test]
+fn layout_picker_keeps_warning_and_controls_in_a_narrow_large_text_card() {
+    let state = State {
+        open: Some(Offer {
+            id: 1,
+            count: 4,
+            presets: PRESETS
+                .iter()
+                .map(|(id, _, _)| Choice {
+                    id: (*id).into(),
+                    picture: Vec::new(),
+                    columns: Some(36),
+                    minimum_rect: None,
+                    overflow: 0,
+                    unavailable: None,
+                })
+                .collect(),
+            saved: Vec::new(),
+        }),
+        focus: Some(Hit::Preset(6)),
+        lease: Some("lease".into()),
+        ..State::default()
+    };
+    let layout = card::Layout::new([0.0, 345.0, 345.0, 415.0], 21.0, &state);
+    assert!(layout.columns < 4);
+    assert!(
+        layout
+            .controls
+            .iter()
+            .any(|(_, hit)| *hit == Hit::Preset(6))
+    );
+    assert!(layout.controls.iter().any(|(_, hit)| *hit == Hit::Cancel));
+    for (rect, hit) in &layout.controls {
+        let [x, y, w, h] = *rect;
+        assert_eq!(layout.hit([x + w / 2.0, y + h / 2.0]).as_ref(), Some(hit));
+    }
+}
+
+#[cfg(feature = "embedded")]
+fn window() -> App {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.viewport_size = (1280, 720);
+    app.cell = (9.0, 18.0);
+    let workspace = app
+        .rt
+        .call("workspace.create", json!({"name":"test"}))
+        .unwrap();
+    let tab = app
+        .rt
+        .call(
+            "tab.create",
+            json!({"workspace":workspace["workspace"],"argv":["/bin/sh","-c","exec sleep 30"]}),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        app.rt
+            .call(
+                "pane.split",
+                json!({"pane":tab["pane"],"dir":"right","argv":["/bin/sh","-c","exec sleep 30"]}),
+            )
+            .unwrap();
+    }
+    app.refresh_layout();
+    app
+}
+
+#[cfg(feature = "embedded")]
+#[test]
+fn layout_picker_keyboard_preview_and_focus_loss_preserve_terminal_state() {
+    let mut app = window();
+    app.sync();
+    let before = app.last_layout.clone();
+    let sizes = app.pane_sizes.clone();
+    app.run_command(keys::Command::ChooseLayout);
+    assert_eq!(app.overlay, Overlay::ChooseLayout);
+    let warning = |app: &App| {
+        app.layout_picker.open.as_ref().unwrap().presets[6].warning_columns(app.geometry())
+    };
+    assert!(warning(&app).is_some());
+    app.viewport_size.0 = 2000;
+    assert!(warning(&app).is_none());
+    app.viewport_size.0 = 1280;
+    let key = |key| keyboard::KeyInput {
+        logical: WinitKey::Named(key),
+        bare: WinitKey::Named(key),
+        text: None,
+        repeat: false,
+    };
+    app.handle_key(&key(NamedKey::ArrowRight));
+    assert!(app.layout_picker_previewing());
+    assert_eq!(app.last_layout, before);
+    app.sync();
+    assert_eq!(app.pane_sizes, sizes);
+    app.handle_key(&key(NamedKey::Escape));
+    assert!(!app.layout_picker_previewing());
+    assert_eq!(app.rt.call("layout.get", json!({})).unwrap(), before);
+
+    app.overlay = Overlay::None;
+    app.run_command(keys::Command::ChooseLayout);
+    app.handle_key(&key(NamedKey::ArrowRight));
+    assert!(app.layout_picker_previewing());
+    app.window_focus_changed(false);
+    assert!(!app.layout_picker_previewing());
+    assert_eq!(app.rt.call("layout.get", json!({})).unwrap(), before);
+}
+
+#[cfg(feature = "embedded")]
+#[test]
+fn layout_picker_saves_renames_and_undoes_a_deletion_with_the_shared_editor() {
+    let mut app = window();
+    app.run_command(keys::Command::ChooseLayout);
+    app.press_layout_control(Hit::Save);
+    app.layout_picker_text(&"é".repeat(100));
+    assert!(app.layout_picker.editing.as_ref().unwrap().text.len() <= NAME_LIMIT);
+    app.layout_picker_key(&WinitKey::Named(NamedKey::Escape), None);
+    app.press_layout_control(Hit::Save);
+    app.ime_commit("Pair".into());
+    app.layout_picker_key(&WinitKey::Named(NamedKey::Enter), None);
+    assert_eq!(app.layout_picker.open.as_ref().unwrap().saved[0].id, "Pair");
+    app.focus_layout_control(Hit::Saved(0));
+    app.press_layout_control(Hit::Rename);
+    app.ime_commit("Review".into());
+    app.layout_picker_key(&WinitKey::Named(NamedKey::Enter), None);
+    assert_eq!(
+        app.layout_picker.open.as_ref().unwrap().saved[0].id,
+        "Review"
+    );
+    app.focus_layout_control(Hit::Saved(0));
+    app.press_layout_control(Hit::Delete);
+    assert!(app.layout_picker.open.as_ref().unwrap().saved.is_empty());
+    app.press_layout_control(Hit::Undo);
+    assert_eq!(
+        app.layout_picker.open.as_ref().unwrap().saved[0].id,
+        "Review"
+    );
+}
+
+#[cfg(feature = "embedded")]
+#[test]
+fn layout_picker_scene_draws_light_tokens_width_and_status() {
+    let mut app = window();
+    app.rt
+        .call(
+            "settings.set",
+            json!({"key":"ui.appearance","value":"light"}),
+        )
+        .unwrap();
+    app.rt
+        .call("settings.set", json!({"key":"ui.text_size","value":20}))
+        .unwrap();
+    app.settings();
+    app.run_command(keys::Command::ChooseLayout);
+    app.focus_layout_control(Hit::Preset(6));
+    let mut scene = UiScene::default();
+    app.draw_layout_picker(&mut scene);
+    let colors = app.chrome_colors();
+    assert!(!colors.dark);
+    let texts = scene.texts();
+    let title = texts.iter().find(|text| text.text == TITLE).unwrap();
+    assert_eq!(title.color, colors.text);
+    assert!(title.size >= 24.0);
+    assert!(texts.iter().any(|text| text.text == "Three columns"));
+    let warning = app.layout_picker.open.as_ref().unwrap().presets[6]
+        .warning_columns(app.geometry())
+        .unwrap();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.text == format!("{warning} letters"))
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.text.contains("No saved layouts"))
+    );
+
+    app.layout_picker.open = None;
+    app.layout_picker.pending = Some((1, Operation::Open));
+    let mut loading = UiScene::default();
+    app.draw_layout_picker(&mut loading);
+    assert!(
+        loading
+            .texts()
+            .iter()
+            .any(|text| text.text == "Loading layouts…")
+    );
+
+    app.layout_picker.pending = None;
+    app.layout_picker.message = Some("The service could not list layouts.".into());
+    let mut failed = UiScene::default();
+    app.draw_layout_picker(&mut failed);
+    assert!(
+        failed
+            .texts()
+            .iter()
+            .any(|text| text.text == "The service could not list layouts.")
+    );
+}

@@ -1,5 +1,7 @@
 use super::*;
 
+mod chooser;
+
 #[derive(Clone)]
 pub(super) enum RenameTarget {
     Workspace(String),

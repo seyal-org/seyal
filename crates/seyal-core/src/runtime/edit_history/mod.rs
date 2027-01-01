@@ -9,6 +9,7 @@ use std::{
 
 use super::*;
 
+mod chooser;
 mod hosts;
 mod layout;
 
@@ -66,6 +67,7 @@ enum Edit {
     Move(Movement),
     DeleteLayout(layout::Template),
     Close(layout::Close),
+    OpenedLayout(layout::Close),
     Setting(Box<settings::Change>),
     Host(Box<hosts::Change>),
 }
@@ -77,6 +79,7 @@ impl Edit {
             Self::Move(movement) => movement.label(),
             Self::DeleteLayout(_) => "Delete Layout",
             Self::Close(close) => close.label(),
+            Self::OpenedLayout(_) => "Open Layout in New Tab",
             Self::Setting(setting) if setting.reset => "Reset Settings",
             Self::Setting(_) => "Change Setting",
             Self::Host(host) => host.label(),
@@ -218,6 +221,7 @@ impl Runtime {
                     | "workspace.rename"
                     | "tab.rename"
                     | "pane.title"
+                    | super::layout_call::chooser::ACTION
                     | "layout.template.save"
                     | "layout.template.delete"
                     | "settings.set"
@@ -337,7 +341,7 @@ impl Runtime {
         let labels = {
             let mut entries = self.edit_history.entries.locked();
             let was = entries.undo.len() + entries.redo.len();
-            let keep = |edit: &Edit| !matches!(edit, Edit::Close(close) if close.reopens(id));
+            let keep = |edit: &Edit| !matches!(edit, Edit::Close(close) | Edit::OpenedLayout(close) if close.reopens(id));
             entries.undo.retain(keep);
             entries.redo.retain(keep);
             if was == entries.undo.len() + entries.redo.len() {
@@ -395,8 +399,13 @@ impl Runtime {
                     },
                 )
             })?;
+            if let Some(question) =
+                chooser::new_tab_undo_question(&edit, undo, &params, entries.revision)
+            {
+                return Ok(question);
+            }
             let reopen = match &edit {
-                Edit::Close(close) => close.record_id(),
+                Edit::Close(close) | Edit::OpenedLayout(close) => close.record_id(),
                 _ => None,
             };
             entries.reopening = reopen.is_some();
@@ -412,6 +421,7 @@ impl Runtime {
             Edit::Move(movement) => movement.replay(self).map(Edit::Move),
             Edit::DeleteLayout(template) => template.apply(self).map(Edit::DeleteLayout),
             Edit::Close(close) => close.apply(self, confirm).map(Edit::Close),
+            Edit::OpenedLayout(close) => close.apply(self, confirm).map(Edit::OpenedLayout),
             Edit::Setting(setting) => setting
                 .apply(self, confirm)
                 .map(|edit| Edit::Setting(Box::new(edit))),
@@ -443,7 +453,7 @@ impl Runtime {
             };
             let removed = if let Some(id) = reopen {
                 let was = stack.len();
-                stack.retain(|edit| !matches!(edit, Edit::Close(close) if close.reopens(id)));
+                stack.retain(|edit| !matches!(edit, Edit::Close(close) | Edit::OpenedLayout(close) if close.reopens(id)));
                 stack.len() != was
             } else {
                 stack.pop_back().is_some()
