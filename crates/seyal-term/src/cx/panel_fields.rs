@@ -308,29 +308,6 @@ pub(in crate::app) fn check(record: &Record, field: Field, text: &str) -> Check 
     }
 }
 
-/// What puts a field back as it was saved, for the edit about to replace it.
-pub(in crate::app) fn undo_of(record: &Record, field: Field) -> Option<Value> {
-    let old = record.saved(field);
-    let or_null = || {
-        if old.is_empty() {
-            Value::Null
-        } else {
-            json!(old)
-        }
-    };
-    match field {
-        Field::Address => Some(json!({"host": old})),
-        Field::User => Some(json!({"user": or_null()})),
-        Field::Port => Some(json!({"port": record.port})),
-        Field::UploadDir => Some(json!({"upload_dir": or_null()})),
-        Field::Key => Some(json!({"identity_file": record.identity_file})),
-        Field::Through => Some(json!({"proxy_jump": record.proxy_jump})),
-        Field::Tags => Some(json!({"tags": record.tags})),
-        Field::IdentitiesOnly => Some(json!({"identities_only": record.identities_only})),
-        Field::Group | Field::Environment | Field::ForwardAgent => None,
-    }
-}
-
 /// Core's words for a refusal, as the line under a field.
 pub(in crate::app) fn refusal(message: &str) -> String {
     let why = plain(message, 200);

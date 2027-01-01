@@ -112,10 +112,8 @@ pub(in crate::app) struct State {
     scroll: f32,
     /// Hosts changed in a way that open panes do not have yet.
     applies: BTreeSet<String>,
-    /// The last edit that was saved, and what undoes it: `(host, field, params, saved)`.
-    /// `saved` is what the field held right after that edit, read back; undo only goes on while
-    /// the field still holds it, so that another window's change is never overwritten.
-    undo: Option<(String, Field, Value, Option<Value>)>,
+    /// The host whose settings this window saved last: its Cmd-Z asks Core's shared undo.
+    saved: Option<String>,
 }
 
 // ---------------------------------------------------------------- what is shown
@@ -386,10 +384,9 @@ fn commit(app: &mut App, host: &str, field: Field) {
         Check::Invalid(rule) => refuse(app, host, field, rule.to_owned()),
         Check::Send(mut params) => {
             params["host_id"] = json!(host);
-            let before = fields::undo_of(&record, field);
             match view::panel_call(app, "host.edit", params) {
                 Ok(_) => {
-                    app.cx.panel.undo = before.map(|p| (host.to_owned(), field, p, None));
+                    saved_edit(app, host);
                     app.cx.panel.drafts.drop(host, field);
                     changed(app, host, field);
                 }
@@ -457,7 +454,6 @@ fn refuse(app: &mut App, host: &str, field: Field, why: String) {
 /// A value was saved: read it back.
 fn changed(app: &mut App, host: &str, field: Field) {
     view::reload(app);
-    seal_undo(app, host);
     if field.of_the_connection()
         && view::hosts(app)
             .iter()
@@ -468,96 +464,54 @@ fn changed(app: &mut App, host: &str, field: Field) {
     app.force_dirty = true;
 }
 
-pub(super) fn remember_choice(app: &mut App, host: &str, field: Field, before: Value) {
-    app.cx.panel.undo = Some((host.to_owned(), field, before, None));
+/// This window saved a change to the host's settings.
+pub(super) fn saved_edit(app: &mut App, host: &str) {
+    app.cx.panel.saved = Some(host.to_owned());
 }
 
-/// What the field holds now, in one shape whoever saved it.
-fn held(app: &App, host: &str, field: Field) -> Option<Value> {
-    match field {
-        Field::Group => view::hosts(app)
-            .iter()
-            .find(|h| h.id == host)
-            .map(|h| json!(h.group)),
-        Field::Environment => Some(json!(view::own_label(app, host))),
-        _ => view::record(app, host).and_then(|record| fields::undo_of(record, field)),
-    }
-}
+const UNDO_HOST: &str = "Undo Edit Saved Host";
 
-/// The hosts were read back after a save: the field's value now is what undo may overwrite.
-pub(super) fn seal_undo(app: &mut App, host: &str) {
-    let Some((_, field, ..)) = app.cx.panel.undo.clone().filter(|u| u.0 == host) else {
-        return;
-    };
-    let now = held(app, host, field);
-    if let Some(undo) = app.cx.panel.undo.as_mut() {
-        undo.3 = now;
-    }
-}
-
-pub(super) fn choice_undone(app: &mut App, host: &str, field: Field) {
-    app.cx
-        .panel
-        .undo
-        .take_if(|(id, saved, ..)| id == host && *saved == field);
-    app.announce(format!("Undid the change to {}.", field.label()));
-}
-
-/// Puts back what the last saved edit of this host replaced. False when there is none.
+/// Cmd-Z: Core's shared undo, when the edit on top is this host's. Core refuses by revision when
+/// something newer changed, so another window's change is never overwritten. False when it is
+/// not ours to undo, so the usual undo runs.
 fn undo_last(app: &mut App, host: &str) -> bool {
-    let Some((_, field, mut params, saved)) = app.cx.panel.undo.clone().filter(|(h, ..)| h == host)
+    if app.cx.panel.saved.as_deref() != Some(host) {
+        return false;
+    }
+    let top = view::panel_call(app, "edit.history", json!({})).ok();
+    let label = top.as_ref().and_then(|t| t["undo"]["label"].as_str());
+    let Some(revision) = top
+        .as_ref()
+        .filter(|_| label == Some(UNDO_HOST))
+        .map(|t| &t["revision"])
     else {
+        app.cx.panel.saved = None;
         return false;
     };
-    view::reload(app);
-    if saved.is_none() || held(app, host, field) != saved {
-        app.cx.panel.undo = None;
-        app.announce(format!(
-            "{} changed since, so it was not undone.",
-            field.label()
-        ));
-        app.force_dirty = true;
-        return true;
-    }
-    if matches!(field, Field::Group | Field::Environment) {
-        view::undo_choice(app, host, field, &params);
-        return true;
-    }
-    params["host_id"] = json!(host);
-    match view::panel_call(app, "host.edit", params) {
+    let asked = json!({"expected_revision": revision});
+    match view::panel_call(app, "edit.undo", asked) {
         Ok(_) => {
-            changed(app, host, field);
-            choice_undone(app, host, field);
+            view::reload(app);
+            app.announce(format!("Undid {}.", UNDO_HOST.trim_start_matches("Undo ")));
         }
-        Err(e) => refuse(app, host, field, fields::refusal(&e.message)),
+        Err(e) => app.announce(crate::app::panels::plain(&e.message, 200)),
     }
+    app.cx.panel.saved = None;
     true
 }
 
-/// Whether the last saved edit of the host can be undone.
+/// Whether this window saved the host's last edit, which Cmd-Z can then undo.
 fn can_undo(app: &App, host: &str) -> bool {
-    app.cx.panel.undo.as_ref().is_some_and(|(h, ..)| h == host)
+    app.cx.panel.saved.as_deref() == Some(host)
 }
 
 /// `host.edit` of one value chosen or switched, not typed.
 fn set(app: &mut App, host: &str, field: Field, mut params: Value) {
     params["host_id"] = json!(host);
     app.cx.panel.drafts.drop(host, field);
-    let before = view::record(app, host).and_then(|record| fields::undo_of(record, field));
-    let before = before.filter(|old| {
-        old.as_object().is_some_and(|fields| {
-            fields
-                .iter()
-                .any(|(key, value)| params.get(key) != Some(value))
-        })
-    });
     match view::panel_call(app, "host.edit", params) {
         Ok(_) => {
-            if let Some(before) = before {
-                remember_choice(app, host, field, before);
-            } else if field == Field::ForwardAgent {
-                app.cx.panel.undo.take_if(|(id, ..)| id == host);
-            }
+            saved_edit(app, host);
             changed(app, host, field);
         }
         Err(e) => {

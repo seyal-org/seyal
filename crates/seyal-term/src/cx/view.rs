@@ -588,10 +588,6 @@ pub(super) fn record<'a>(app: &'a App, id: &str) -> Option<&'a panel::fields::Re
     app.cx.view.data.records.iter().find(|r| r.id == id)
 }
 
-pub(super) fn own_label(app: &App, id: &str) -> Option<String> {
-    app.cx.view.data.own_label.get(id).cloned()
-}
-
 pub(super) fn labels(app: &App) -> &[Label] {
     &app.cx.view.data.labels
 }
@@ -644,7 +640,7 @@ pub(super) fn connect_host(app: &mut App, id: &str, how: How) {
     }
 }
 
-pub(super) use menus::{set_environment, set_group, undo_choice};
+pub(super) use menus::{set_environment, set_group};
 
 // ---------------------------------------------------------------- layout
 

@@ -713,72 +713,38 @@ fn ask_to_unprotect(app: &mut App, count: usize, label: &str, action: &str, para
 }
 
 pub(in crate::app::cx) fn set_group(app: &mut App, id: &str, group: Option<&str>) {
-    settings_choice(app, id, panel::Field::Group, group, false);
+    settings_choice(app, id, panel::Field::Group, group);
 }
 
 pub(in crate::app::cx) fn set_environment(app: &mut App, id: &str, label: Option<&str>) {
-    settings_choice(app, id, panel::Field::Environment, label, false);
+    settings_choice(app, id, panel::Field::Environment, label);
 }
 
-pub(in crate::app::cx) fn undo_choice(app: &mut App, id: &str, field: panel::Field, saved: &Value) {
-    let key = if field == panel::Field::Group {
-        "group"
-    } else {
-        "environment"
-    };
-    settings_choice(app, id, field, saved[key].as_str(), true);
-}
-
-fn settings_choice(app: &mut App, id: &str, field: panel::Field, value: Option<&str>, undo: bool) {
+fn settings_choice(app: &mut App, id: &str, field: panel::Field, value: Option<&str>) {
     let (action_name, key) = if field == panel::Field::Group {
         (SET_GROUP, "group")
     } else {
         (SET_LABEL, "environment")
     };
-    let mut params = json!({"ids": [id], "settings_undo": undo});
+    let mut params = json!({"ids": [id]});
     params[key] = json!(value.unwrap_or(""));
     action(app, action_name, &params);
 }
 
 /// `host.edit` for each host; the first refusal is shown.
-fn edit_each(app: &mut App, ids: &[String], key: &str, value: &Value, undo: Option<bool>) {
+fn edit_each(app: &mut App, ids: &[String], key: &str, value: &Value) {
     // Every refusal names its host.
     let mut failed: Vec<(String, ErrorBody)> = Vec::new();
     for id in ids {
         let mut params = json!({"host_id": id});
         params[key] = value.clone();
-        let (field, old) = if key == "group" {
-            let old = app
-                .cx
-                .view
-                .data
-                .hosts
-                .iter()
-                .find(|h| &h.id == id)
-                .and_then(|h| h.group.as_deref());
-            (panel::Field::Group, json!(old))
-        } else {
-            (
-                panel::Field::Environment,
-                json!(app.cx.view.data.own_label.get(id)),
-            )
-        };
         match call(app, "host.edit", params) {
-            Ok(_) if undo == Some(true) => panel::choice_undone(app, id, field),
-            Ok(_) if undo == Some(false) && old != *value => {
-                let mut before = json!({});
-                before[key] = old;
-                panel::remember_choice(app, id, field, before);
-            }
-            Ok(_) => {}
+            Ok(_) => panel::saved_edit(app, id),
             Err(e) => failed.push((id.clone(), e)),
         }
     }
     read_hosts(app);
     read_labels(app);
-    for id in ids {
-        panel::seal_undo(app, id);
-    }
     app.cx.view.error = None;
     if failed.is_empty() {
         return;
@@ -819,7 +785,6 @@ pub(super) fn action(app: &mut App, name: &str, params: &Value) -> bool {
         .map(str::to_owned)
         .collect();
     let confirmed = params["confirmed"] == true;
-    let undo = params["settings_undo"].as_bool();
     match name {
         SET_GROUP => {
             let group = params["group"].as_str().map(str::trim).unwrap_or("");
@@ -830,7 +795,7 @@ pub(super) fn action(app: &mut App, name: &str, params: &Value) -> bool {
                     params["confirmed"] = json!(true);
                     ask_to_unprotect(app, count, &label, SET_GROUP, params);
                 }
-                _ => edit_each(app, &ids, "group", &json!(to), undo),
+                _ => edit_each(app, &ids, "group", &json!(to)),
             }
         }
         SET_LABEL => {
@@ -842,7 +807,7 @@ pub(super) fn action(app: &mut App, name: &str, params: &Value) -> bool {
                     params["confirmed"] = json!(true);
                     ask_to_unprotect(app, count, &shown, SET_LABEL, params);
                 }
-                _ => edit_each(app, &ids, "environment", &json!(own), undo),
+                _ => edit_each(app, &ids, "environment", &json!(own)),
             }
         }
         RENAME_GROUP => {
