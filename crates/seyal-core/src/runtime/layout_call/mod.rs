@@ -342,6 +342,7 @@ mod coverage_tests {
             "pane.split_auto",
             "pane.attach",
             "pane.reopen",
+            "layout.choose",
             "tab.create",
             "workspace.activate_slot",
         ];

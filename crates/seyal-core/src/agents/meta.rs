@@ -135,6 +135,9 @@ impl Runtime {
         {
             let mut a = self.agents.locked();
             self.rename_agent_locked(&mut a, from, to)?;
+            if crate::access::acts_for_person(&crate::access::current()) {
+                self.mark_agent_manually_renamed(to, &a[to].session);
+            }
         }
         self.emit("agent.renamed", json!({"from": from, "to": to}));
         Ok(json!({"agent": to, "was": from}))

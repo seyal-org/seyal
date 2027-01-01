@@ -29,6 +29,10 @@ const CEILING: &[(&str, usize)] = &[
     ("agents/manifest.rs", 10),
     ("agents/integ.rs", 1),
     ("runtime/idle_tests.rs", 3),
+    // The hook-privacy test needs a built-in kind that ships a prompt-correlating hook profile.
+    ("agents/task_store/tests.rs", 2),
+    // The privacy test names the shipped kinds whose submit event and turn field it pins.
+    ("hooks/report/tests.rs", 2),
     ("agent_cli.rs", 2),
 ];
 

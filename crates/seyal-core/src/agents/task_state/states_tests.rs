@@ -178,6 +178,7 @@ fn agent_list_exposes_waiting_when_an_agent_awaits_children() {
         json!({"name":"lead","kind":"generic","argv":["/bin/sh","-c","while :; do sleep 1; done"]}),
         None,
         None,
+        false,
     )
     .unwrap();
     let sid = rt.x_session("lead").unwrap();
@@ -270,7 +271,7 @@ fn await_word_and_events_follow_the_session_across_rename() {
             waiting.join().unwrap().unwrap()["done"][0]["state_word"],
             "Done"
         );
-        assert_eq!(original["state_word"], "Waiting");
+        assert_eq!(original["state_word"], "Waiting for task t1");
         assert_eq!(replacement["session"], fresh["session"]);
         assert!(replacement["state_word"].is_null());
     });
@@ -454,4 +455,32 @@ fn p04_three_agent_chain_has_the_same_wait_targets_in_list_and_window() {
         .unwrap();
     assert_eq!(api["state_word"], "Working");
     let _ = rt.shutdown(std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn p04c_wait_view_names_all_verified_dependencies_including_a_long_name() {
+    let rt = Runtime::new();
+    let long = "abcdefghijklmnopqrstuvwxyz012345";
+    for name in ["lead", long, "api"] {
+        rt.call("agent.start", json!({
+            "name":name, "kind":"generic", "argv":["/bin/cat"], "placement":"tab"
+        })).unwrap();
+    }
+    let ids = [long, "api"].map(|worker| {
+        rt.call("agent.task", json!({"to":worker,"task":"Review fixture","access":"read"}))
+            .unwrap()["task"].as_str().unwrap().to_owned()
+    });
+    let session = rt.x_session("lead").unwrap();
+    rt.x_team(|team| team.orch.awaiting.push((1, Some(crate::agents::task::Awaiter {
+        name: "lead".into(), session: Some(session),
+    }), ids.to_vec())));
+    let expected = format!("Waiting for {long}, api");
+    let listed = rt.call("agent.list", json!({})).unwrap();
+    let lead = listed.as_array().unwrap().iter().find(|row| row["agent"] == "lead").unwrap();
+    let panel = rt.call("panel.state", json!({"processes":false})).unwrap();
+    let pane = panel["rows"].as_array().unwrap().iter()
+        .find(|row| row["agent"]["agent"] == "lead").unwrap();
+    assert_eq!(lead["state_word"], expected);
+    assert_eq!(pane["agent"]["state_word"], expected);
+    rt.shutdown(std::time::Duration::from_secs(2));
 }

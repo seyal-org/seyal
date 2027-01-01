@@ -184,7 +184,67 @@ fn p04_window_uses_task_title_then_task_words_for_unnamed_agents() {
             .find(|t| t["pane"] == task["placement"]["pane"])
             .unwrap();
         assert_eq!(pane["title"], "Refund API");
-        assert!(pane.get("agent_title").is_none(), "{pane}");
+        assert_eq!(pane["agent_title"], "Refund API", "{pane}");
+        assert_eq!(pane["agent_title_source"], "manual", "{pane}");
     }
+    let _ = rt.shutdown(Duration::from_secs(2));
+}
+
+#[test]
+fn p04b_panel_reports_who_chose_the_agent_title() {
+    let rt = Runtime::new();
+    let start = |name: Option<&str>| {
+        let mut request = json!({"kind":"generic","argv":["/bin/cat"],"placement":"tab"});
+        if let Some(name) = name {
+            request["name"] = json!(name);
+        }
+        rt.call("agent.start", request).unwrap()
+    };
+    let automatic = start(None);
+    let named = start(Some("refunds"));
+    let row = |started: &Value| {
+        rt.call("panel.state", json!({"processes":false})).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == started["pane"])
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row(&automatic)["agent_title_source"], "generated");
+    assert_eq!(row(&named)["agent_title_source"], "manual");
+    assert_eq!(row(&named)["agent_title"], "refunds");
+
+    rt.call("agent.rename", json!({"agent":"refunds","to":"payments"}))
+        .unwrap();
+    assert_eq!(row(&named)["agent_title_source"], "manual");
+    assert_eq!(row(&named)["agent_title"], "payments");
+    rt.call(
+        "pane.title",
+        json!({"pane":named["pane"],"title":"Payment Review"}),
+    )
+    .unwrap();
+    rt.call("agent.rename", json!({"agent":"payments","to":"billing"}))
+        .unwrap();
+    assert_eq!(row(&named)["agent_title"], "Payment Review");
+
+    // Reusing the exact same spelling is still a deliberate title override.
+    rt.call(
+        "pane.title",
+        json!({"pane":automatic["pane"],"title":automatic["agent"]}),
+    )
+    .unwrap();
+    assert_eq!(row(&automatic)["agent_title_source"], "manual");
+    assert_eq!(row(&automatic)["agent_title"], automatic["agent"]);
+
+    rt.call("pane.title", json!({"pane":automatic["pane"],"title":null}))
+        .unwrap();
+    rt.call(
+        "agent.rename",
+        json!({"agent":automatic["agent"],"to":"reconciliation"}),
+    )
+    .unwrap();
+    assert_eq!(row(&automatic)["agent_title_source"], "manual");
+    assert_eq!(row(&automatic)["agent_title"], "reconciliation");
     let _ = rt.shutdown(Duration::from_secs(2));
 }
