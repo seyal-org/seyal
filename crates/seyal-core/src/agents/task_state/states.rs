@@ -130,116 +130,149 @@ fn decisive_agent_state(view: &Value) -> Option<State> {
 struct PublishedState(Option<State>);
 
 impl Runtime {
-    fn agent_state_word(&self, view: &Value) -> Option<State> {
-        decisive_agent_state(view).or_else(|| {
-            let from_task = |status: Option<&str>, attention: bool| {
-                if attention {
-                    Some(NEEDS_YOU)
-                } else {
-                    status
-                        .and_then(state)
-                        .filter(|state| matches!(*state, WAITING | ON_HOLD | FAILED | NEEDS_YOU))
-                }
-            };
-            let current = &view["current_task"];
-            let task_status = if current["state_id"] == "failed" {
-                Some("failed")
-            } else {
-                current["status"].as_str()
-            };
-            let visible_task = from_task(task_status, current["needs_attention"].is_object());
-            if visible_task.is_some() {
-                return visible_task;
+    /// Choose a task label from durable status and evidence bound to its submitted turn.
+    pub(crate) fn task_state_basis<'a>(
+        status: &'a str,
+        ext: &super::super::TaskExt,
+        unreported: bool,
+        live: Option<&Value>,
+    ) -> &'a str {
+        if super::is_terminal(status)
+            || matches!(status, "closed" | "parent_closed" | "uncertain")
+            || ext.close_pending.is_some()
+        {
+            return status;
+        }
+        let live = live.filter(|view| {
+            ext.run_id.as_deref() == view["run_id"].as_str()
+                && ext.submission.is_some()
+                && ext.submission == view["submission"]["generation"].as_u64()
+        });
+        let state = live.and_then(decisive_agent_state);
+        if state == Some(NEEDS_YOU) {
+            "blocked"
+        } else if ext.has_failed_turn() {
+            "failed"
+        } else if unreported || status == super::super::super::task_borrowed::HANDOVER_UNREPORTED {
+            super::super::super::task_borrowed::HANDOVER_UNREPORTED
+        } else if ext.attention.is_some() {
+            "needs_attention"
+        } else {
+            status
+        }
+    }
+
+    pub(crate) fn task_projection_agent(
+        &self,
+        status: &str,
+        ext: &super::super::TaskExt,
+        child: &str,
+        session: &str,
+    ) -> Option<Value> {
+        if super::is_terminal(status)
+            || matches!(
+                status,
+                "closed" | "parent_closed" | "child_finished_without_result"
+            )
+            || ext.close_pending.is_some()
+            || ext.submission.is_none()
+            || session.is_empty()
+        {
+            return None;
+        }
+        if self.is_acp(child) {
+            let agents = self.agents.locked();
+            let agent = agents.get(child).filter(|agent| {
+                agent.session == session && agent.last_display_state == crate::agent::State::Blocked
+            })?;
+            Some(json!({"run_id":agent.run.id, "state":"blocked",
+                "submission":{"generation":agent.submission_generation}}))
+        } else {
+            self.agent_json_with_evidence_projection(child, false, Some(session), false)
+                .ok()
+                .map(|(view, _)| view)
+        }
+    }
+
+    fn agent_state_word(&self, view: &Value, task: Option<State>) -> Option<State> {
+        let live = decisive_agent_state(view);
+        if matches!(live, Some(NEEDS_YOU | FAILED)) {
+            return live;
+        }
+        if matches!(task, Some(NEEDS_YOU | FAILED)) {
+            return task;
+        }
+        if live.is_some() {
+            return live;
+        }
+        if matches!(task, Some(WAITING | ON_HOLD)) {
+            return task;
+        }
+        let awaiting = self.pack_state("teamwork") == crate::packs::PackState::On
+            && view["session"].as_str().is_some_and(|session| {
+                self.x_team(|team| {
+                    team.orch.awaiting.iter().any(|(_, waiter, tasks)| {
+                        !tasks.is_empty()
+                            && waiter
+                                .as_ref()
+                                .is_some_and(|who| who.session.as_deref() == Some(session))
+                    })
+                })
+            });
+        if awaiting || view["wait"]["kind"] == "background" {
+            Some(WAITING)
+        } else {
+            (view["state"] == "done" || view["lifecycle_state"] == "done").then_some(DONE)
+        }
+    }
+
+    fn assignment_state(&self, view: &Value) -> Option<State> {
+        if self.pack_state("teamwork") != crate::packs::PackState::On {
+            return None;
+        }
+        let (name, session, run) = (
+            view["agent"].as_str()?,
+            view["session"].as_str()?,
+            view["run_id"].as_str()?,
+        );
+        self.x_team(|team| {
+            let (_, task) = team.assignment_for_state(name, session)?;
+            let ext = task.ext.as_deref()?;
+            let generation = view["submission"]["generation"].as_u64().unwrap_or(0);
+            if ext.run_id.as_deref() != Some(run)
+                || ext.submission.is_some_and(|stamp| stamp != generation)
+            {
+                return None;
             }
-            let team_enabled = self.pack_state("teamwork") == crate::packs::PackState::On;
-            let see_assignment = crate::access::acts_for_person(&crate::access::current());
-            let task_or_wait =
-                view["session"]
-                    .as_str()
-                    .filter(|_| team_enabled)
-                    .and_then(|session| {
-                        self.x_team(|team| {
-                            let current = view["agent"]
-                                .as_str()
-                                .filter(|_| see_assignment)
-                                .zip(view["run_id"].as_str())
-                                .and_then(|(name, run)| {
-                                    let (_, task) = team.current_assignment(name, session)?;
-                                    let ext = task.ext.as_ref()?;
-                                    let generation =
-                                        view["submission"]["generation"].as_u64().unwrap_or(0);
-                                    (ext.run_id.as_deref() == Some(run)
-                                        && ext.submission.is_none_or(|stamp| stamp == generation))
-                                    .then(|| from_task(Some(&task.status), ext.attention.is_some()))
-                                    .flatten()
-                                });
-                            current.or_else(|| {
-                                team.orch
-                                    .awaiting
-                                    .iter()
-                                    .any(|(_, waiter, tasks)| {
-                                        !tasks.is_empty()
-                                            && waiter.as_ref().is_some_and(|who| {
-                                                who.session.as_deref() == Some(session)
-                                            })
-                                    })
-                                    .then_some(WAITING)
-                            })
-                        })
-                    });
-            task_or_wait.or_else(|| {
-                if view["wait"]["kind"] == "background" {
-                    Some(WAITING)
-                } else {
-                    (view["state"] == "done" || view["lifecycle_state"] == "done").then_some(DONE)
-                }
-            })
+            state(Self::task_state_basis(
+                &task.status,
+                ext,
+                super::super::super::task_borrowed::settled_handover_reply(task).is_some(),
+                Some(view),
+            ))
         })
     }
 
     /// The task keeps its own state. An agent can work on another turn after the task ends.
     pub(crate) fn add_agent_state_projection(&self, view: &mut Value) {
-        if view["current_task"].is_object() {
-            if self.current_task_has_failed_turn(view) {
-                add_fields(&mut view["current_task"], Some(FAILED));
+        let row = &view["current_task"];
+        let task = self.assignment_state(view).or_else(|| {
+            if row["needs_attention"].is_object() {
+                Some(NEEDS_YOU)
             } else {
-                add_state_fields(&mut view["current_task"]);
+                row["status"].as_str().and_then(state)
             }
+        });
+        if row.is_object() {
+            add_fields(&mut view["current_task"], task);
         }
-        let projected = self.agent_state_word(view);
+        let projected = self.agent_state_word(view, task);
         add_fields(view, projected);
         if projected == Some(WAITING)
             && let Some(word) = self.agent_wait_title(view)
         {
             view["state_word"] = json!(word);
         }
-    }
-
-    fn current_task_has_failed_turn(&self, view: &Value) -> bool {
-        if view["submission_settled"] != true || view["driver"] == "acp" {
-            return false;
-        }
-        let (Some(name), Some(session), Some(id)) = (
-            view["agent"].as_str(),
-            view["session"].as_str(),
-            view["current_task"]["id"].as_str(),
-        ) else {
-            return false;
-        };
-        let agents = self.agents.locked();
-        let Some(agent) = agents
-            .get(name)
-            .filter(|agent| agent.session == session && view["run_id"] == agent.run.id)
-        else {
-            return false;
-        };
-        self.x_team(|team| {
-            team.tasks
-                .get(id)
-                .filter(|task| task.child_session == session && !super::is_terminal(&task.status))
-                .and_then(|task| task.ext.as_deref())
-                .is_some_and(|ext| ext.failed_turn_matches(agent))
-        })
     }
 
     pub(crate) fn publish_await_state(&self, session: &str) {
@@ -259,7 +292,11 @@ impl Runtime {
         event: &mut Value,
         snapshot: Option<&Value>,
     ) -> bool {
-        let projected = self.agent_state_word(snapshot.unwrap_or(event));
+        let view = snapshot.unwrap_or(event);
+        let projected = match decisive_agent_state(view) {
+            attention @ Some(NEEDS_YOU | FAILED) => attention,
+            _ => self.agent_state_word(view, self.assignment_state(view)),
+        };
         let name = event["agent"].as_str().unwrap_or_default();
         let session = event["session"].as_str().unwrap_or_default();
         let changed = self.x_per(name, session, |per| {

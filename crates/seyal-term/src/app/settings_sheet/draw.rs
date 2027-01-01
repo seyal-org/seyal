@@ -171,6 +171,7 @@ pub(super) fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
 
 pub(super) struct Out<'a> {
     pub(super) scene: Option<&'a mut UiScene>,
+    pub(super) preedit: &'a str,
     pub(super) hits: Vec<Hit>,
     pub(super) c: ChromeColors,
     pub(super) pointer: Option<[f32; 2]>,
@@ -428,71 +429,6 @@ impl Out<'_> {
         }
     }
 
-    /// The content of a text field: what was typed, else its hint. A focused empty field shows
-    /// the caret at the start with the dimmed hint after it; an unfocused one only the hint.
-    pub(super) fn field_text(
-        &mut self,
-        rect: UiRect,
-        typed: &str,
-        hint: &str,
-        focused: bool,
-        (color, hint_color): (UiColor, UiColor),
-        size: f32,
-    ) {
-        let rect = self.aligned(rect);
-        if !typed.is_empty() {
-            if !focused || self.outside(rect) {
-                self.text(rect, typed, color, size, false);
-                return;
-            }
-            // A focused field shows its caret after what was typed.
-            let color = self.faded(color);
-            let clip = self
-                .clip
-                .filter(|_| self.clipped(rect))
-                .map(|[t, b]| [rect[0], t, rect[2], b - t]);
-            if let Some(scene) = self.scene.as_deref_mut() {
-                scene.text(UiText {
-                    clip,
-                    rect,
-                    text: crate::app::text_safe::clean(typed),
-                    color,
-                    size,
-                    caret: true,
-                    caret_index: Some(typed.len()),
-                    ..Default::default()
-                });
-            }
-            return;
-        }
-        if !focused {
-            self.text(rect, hint, hint_color, size, false);
-            return;
-        }
-        if self.outside(rect) {
-            return;
-        }
-        let (color, hint_color) = (self.faded(color), self.faded(hint_color));
-        let clip = self
-            .clip
-            .filter(|_| self.clipped(rect))
-            .map(|[t, b]| [rect[0], t, rect[2], b - t]);
-        if let Some(scene) = self.scene.as_deref_mut() {
-            scene.caret_and_hint(
-                UiText {
-                    clip,
-                    rect,
-                    color,
-                    size,
-                    caret: true,
-                    ..Default::default()
-                },
-                &crate::app::text_safe::clean(hint),
-                hint_color,
-            );
-        }
-    }
-
     pub(super) fn anchor(&self, key: &str) -> Option<UiRect> {
         self.anchors.iter().find(|(k, _)| k == key).map(|(_, r)| *r)
     }
@@ -682,7 +618,8 @@ pub(super) fn colors_of(value: &Value, slots: usize) -> Vec<String> {
     v
 }
 
-pub(super) struct Env {
+pub(super) struct Env<'a> {
+    pub preedit: &'a str,
     pub chrome: ChromeColors,
     pub size: [f32; 2],
     pub pointer: Option<[f32; 2]>,
@@ -697,7 +634,7 @@ pub(super) struct Env {
     pub cursor_on: bool,
 }
 
-pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene>) -> Built {
+pub(super) fn build(sheet: &SettingsSheet, env: &Env<'_>, scene: Option<&mut UiScene>) -> Built {
     build_with(sheet, env, scene, false)
 }
 
@@ -800,7 +737,7 @@ fn detected_height(names: &[String], width: f32) -> f32 {
 /// the content (and the tab order) can be read whatever the page is scrolled to. Not drawn.
 pub(super) fn build_with(
     sheet: &SettingsSheet,
-    env: &Env,
+    env: &Env<'_>,
     scene: Option<&mut UiScene>,
     full: bool,
 ) -> Built {
@@ -813,6 +750,7 @@ pub(super) fn build_with(
     let nav_w = if narrow { RAIL_WIDTH } else { NAV_WIDTH };
     let mut out = Out {
         scene,
+        preedit: env.preedit,
         hits: Vec::new(),
         c,
         pointer: env.pointer,
@@ -885,10 +823,12 @@ pub(super) fn build_with(
     );
     out.field_text(
         [search[0] + 28.0, search[1], search[2] - 34.0, search[3]],
-        &sheet.query,
+        crate::app::field_editor::Line {
+            text: &sheet.query,
+            edit: &sheet.query_edit,
+            preedit: (base && sheet.focus == Target::Search).then_some(env.preedit),
+        },
         "Search",
-        sheet.focus == Target::Search,
-        (c.text, c.muted),
         13.0,
     );
     out.hit(
@@ -1266,10 +1206,13 @@ pub(super) fn build_with(
                     );
                     out.field_text(
                         [field[0] + 14.0, field[1], field[2] - 28.0, field[3]],
-                        &sheet.binding_filter,
+                        crate::app::field_editor::Line {
+                            text: &sheet.binding_filter,
+                            edit: &sheet.binding_edit,
+                            preedit: (base && sheet.focus == Target::BindingFilter)
+                                .then_some(env.preedit),
+                        },
                         "Filter shortcuts",
-                        sheet.focus == Target::BindingFilter,
-                        (c.text, c.muted),
                         13.0,
                     );
                     out.hit(
@@ -1436,7 +1379,7 @@ pub(super) fn build_with(
 
     // Popups.
     if let Some(popup) = &sheet.popup {
-        draw_popup(&mut out, sheet, popup, panel);
+        draw_popup(&mut out, sheet, popup, panel, env.preedit);
     }
     if let Some(n) = &sheet.notice {
         out.notes.push(n.clone());
@@ -1477,3 +1420,6 @@ use draw_homes::*;
 pub(super) use draw_homes::{STATUS_HELP, chip, chip_width};
 pub(super) use draw_rows::integration_name;
 use draw_rows::*;
+
+#[path = "draw_field.rs"]
+mod draw_field;

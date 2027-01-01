@@ -742,6 +742,7 @@ impl Runtime {
                 reply,
                 via: "token",
             };
+            let previous_generation = agent.submission_generation;
             agent.record_report(
                 report,
                 correlated,
@@ -749,6 +750,11 @@ impl Runtime {
                 work_screen,
                 approval_screen,
             );
+            let expired = if state == State::Working {
+                self.recheck_failed_turns(agent, previous_generation, true)
+            } else {
+                Vec::new()
+            };
             self.run_report(agent, correlated);
             let completion = if correlated {
                 self.get(sid).ok().and_then(|session| {
@@ -767,6 +773,7 @@ impl Runtime {
             }
             drop(agents);
             drop(dispatch);
+            self.persist_expired_failures(expired);
             if let Some((dir, turn)) = checkpoint {
                 self.queue_checkpoint(name, state.to_string_lower(), dir, turn);
             }

@@ -545,7 +545,7 @@ pub(super) fn run(app: &mut App, at: usize) {
             if let Some(record) = view::record(app, &host.id).cloned() {
                 typed(app, &record, Field::Through, hop);
                 commit(app, &host.id, Field::Through);
-                app.cx.panel.caret = 0;
+                app.cx.panel.reset_editor("", 0);
             }
         }
         Act::Key(path) => set(app, &host.id, Field::Key, json!({"identity_file": path})),
@@ -601,7 +601,7 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
                 && let Some(host) = app.cx.panel.menu.as_ref().map(|m| m.host.clone())
             {
                 app.cx.panel.drafts.drop(&host, Field::Through);
-                app.cx.panel.caret = 0;
+                app.cx.panel.reset_editor("", 0);
             }
             close(app);
         }

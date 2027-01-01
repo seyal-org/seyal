@@ -145,6 +145,7 @@ impl Runtime {
                 };
                 profile::patch(&mut prof, &p).map_err(|e| err("invalid_params", e))?;
                 let mut h = self.rx().edit_hosts()?;
+                self.apply_saved_host_history(None, Some(&mut prof))?;
                 if h.profiles.len() >= MAX_PROFILES {
                     return Err(err("busy", "too many host profiles"));
                 }
@@ -175,8 +176,14 @@ impl Runtime {
                 let id = need(&p, "host_id")?;
                 // Read, patched, checked and written under one lock: a check against an earlier
                 // copy would let a whole-profile write put back what someone else just changed.
-                let (old, new) = {
+                let (old, new, dropped, close_only) = {
                     let mut h = self.rx().edit_hosts()?;
+                    if h.closing.contains(id) {
+                        return Err(err(
+                            "busy",
+                            "The previous connection is closing. Try this host again shortly.",
+                        ));
+                    }
                     let at = h
                         .profiles
                         .iter()
@@ -185,6 +192,7 @@ impl Runtime {
                     let old = h.profiles[at].clone();
                     let mut new = old.clone();
                     profile::patch(&mut new, &p).map_err(|e| err("invalid_params", e))?;
+                    self.apply_saved_host_history(Some(&old), Some(&mut new))?;
                     reject_grant_host_reconfig(&old, &new)?;
                     if h.profiles
                         .iter()
@@ -196,38 +204,47 @@ impl Runtime {
                         ));
                     }
                     h.profiles[at] = new.clone();
-                    // Under the lock that saves: a connect either read the new host or stops.
-                    if profile::connection_changed(&old, &new) {
-                        h.cancel_connects(&new.id);
+                    // Cancel in-flight connects and reserve the old socket before publishing
+                    // the new route. Other hosts and unrelated edits can proceed during teardown.
+                    let changed = profile::connection_changed(&old, &new);
+                    let dropped = changed && matches!(h.conns.get(id), Some(Conn::Up(_)));
+                    let close_only =
+                        changed && matches!(h.conns.get(id), Some(Conn::Failed { .. }));
+                    if changed {
+                        h.cancel_connects(id);
+                    }
+                    if dropped || close_only {
+                        h.closing.insert(id.to_owned());
+                    }
+                    if dropped {
+                        h.conns.insert(id.to_owned(), Conn::Down);
                     }
                     self.rx().save_hosts(&h);
-                    (old, new)
+                    (old, new, dropped, close_only)
                 };
-                // A changed connection identity must drop the old machine's ssh master, whose
-                // control socket is named by the host id: left in place, the repointed profile
-                // would reuse it and run on the PREVIOUS machine. This includes the `failed` state
-                // (e.g. after a drop), which can still have a lingering master; only `down` never
-                // has one. A failed state stays, with its block on retries.
-                let changed = profile::connection_changed(&old, &new);
-                let (dropped, close_only) = match self.rx().hosts.locked().conns.get(&old.id) {
-                    Some(Conn::Up(_)) => (changed, false),
-                    Some(Conn::Failed { .. }) => (false, changed),
-                    _ => (false, false),
-                };
-                if dropped {
-                    self.disconnect(&old);
-                } else if close_only {
-                    self.close_master(&old);
+                if dropped || close_only {
+                    let rt = Arc::clone(self);
+                    self.after_saved_host_edit(move || {
+                        rt.close_master(&old);
+                        if dropped {
+                            rt.emit(
+                                "host.state",
+                                json!({"host_id":old.id,"state":"disconnected"}),
+                            );
+                        }
+                        rt.rx().hosts.locked().closing.remove(&old.id);
+                    });
                 }
                 let mut v = self.host_view(&new);
                 v["disconnected_for_edit"] = json!(dropped);
+                if dropped || close_only {
+                    v["forwards_open"] = json!(0);
+                }
                 Ok(v)
             }
             "host.remove" => {
                 let prof = self.host(need(&p, "host_id")?)?;
-                // Refused before anything is disconnected, and again under the lock it saves with.
-                drop(self.rx().edit_hosts()?);
-                self.disconnect(&prof);
+                self.apply_saved_host_history(Some(&prof), None)?;
                 let mut h = self.rx().edit_hosts()?;
                 h.profiles.retain(|x| x.id != prof.id);
                 h.cancel_connects(&prof.id);
@@ -235,6 +252,14 @@ impl Runtime {
                 self.rx().save_hosts(&h);
                 drop(h);
                 self.forget_ends(&prof.id);
+                let rt = Arc::clone(self);
+                self.after_saved_host_edit(move || {
+                    rt.close_master(&prof);
+                    rt.emit(
+                        "host.state",
+                        json!({"host_id":prof.id,"state":"disconnected"}),
+                    );
+                });
                 Ok(Value::Null)
             }
             "connections.environments" => Ok(self.environments_view()),

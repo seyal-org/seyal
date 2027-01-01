@@ -7,7 +7,7 @@ use super::{
 };
 use crate::app::appearance::ChromeColors;
 use crate::app::chrome::{self, Icon};
-use crate::app::gpu::{UiColor, UiShape, UiText};
+use crate::app::gpu::{UiColor, UiShape};
 use crate::app::kit::{self, ButtonKind, ButtonState, Weight};
 use crate::app::menu_glyphs::{self, Glyph};
 use crate::app::tokens;
@@ -394,8 +394,12 @@ fn ring(app: &App, scene: &mut UiScene, mode: Width, hit: &Hit, rect: UiRect, c:
     }
 }
 
+pub(super) fn search_area([x, y, w, h]: UiRect) -> UiRect {
+    [x + 33.0, y + (h - 19.0) * 0.5, (w - 42.0).max(0.0), 19.0]
+}
+
 fn draw_search(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColors) {
-    let [x, y, w, h] = rect;
+    let [x, y, _, h] = rect;
     let mode = super::frame(app).mode;
     let Some(placeholder) = search_words(&app.cx.view.page, mode) else {
         return;
@@ -403,32 +407,7 @@ fn draw_search(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColor
     fill(scene, rect, 9.0, tokens::field(colors.dark));
     let second = tokens::text_secondary(colors.dark);
     chrome::icon(scene, [x + 18.0, y + h * 0.5], Icon::Search, second);
-    let typed = &app.cx.view.query;
-    // The caret shows while typing goes here: always but from another column.
-    let here = app.cx.view.focus == Column::List && app.cx.view.menu.is_none();
-    let empty = typed.is_empty() && app.preedit.is_empty();
-    let field = UiText {
-        rect: [x + 33.0, y + (h - 19.0) * 0.5, (w - 42.0).max(0.0), 19.0],
-        text: format!("{typed}{}", app.preedit),
-        color: colors.text,
-        size: 13.0,
-        caret: here && !empty,
-        caret_index: Some(typed.chars().count() + app.preedit.chars().count()),
-        ellipsize_start: true,
-        ..UiText::default()
-    };
-    if empty {
-        words(
-            scene,
-            field.rect,
-            kit::fit_end(placeholder, 13.0, Weight::Regular, field.rect[2]),
-            13.0,
-            second,
-            Weight::Regular,
-        );
-    } else {
-        scene.text(field);
-    }
+    super::view_line(app).draw(scene, search_area(rect), 13.0, placeholder, colors);
 }
 
 fn draw_page_menu(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColors) {

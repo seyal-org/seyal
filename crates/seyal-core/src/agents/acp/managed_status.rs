@@ -1,5 +1,7 @@
 //! ACP lifecycle projection used by managed runs and their permission bridge.
 
+use std::sync::Arc;
+
 use serde_json::json;
 
 use super::{Binding, Managed, Runtime};
@@ -79,18 +81,27 @@ impl Runtime {
         state: State,
         wait: Option<crate::agent::WaitKind>,
     ) -> bool {
+        let driver =
+            {
+                let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+                let Some(managed) = registry.by_run.get(&binding.run_id).filter(|managed| {
+                    matches_binding(managed, binding) && managed.status == expected
+                }) else {
+                    return false;
+                };
+                managed.driver.clone()
+            };
+        let live = driver.process_is_running().ok();
         let _dispatch = self.defer_dispatch();
         let mut agents = self.agents.locked();
         let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(managed) = registry.by_run.get(&binding.run_id).filter(|managed| {
-            managed.connection_id == binding.connection_id
-                && managed.session == binding.session
-                && managed.provider_session == binding.provider_session
-                && managed.generation == binding.generation
+        if !registry.by_run.get(&binding.run_id).is_some_and(|managed| {
+            matches_binding(managed, binding)
                 && managed.status == expected
-        }) else {
+                && Arc::ptr_eq(&managed.driver, &driver)
+        }) {
             return false;
-        };
+        }
         let Some(agent) = agents.get_mut(name).filter(|agent| {
             agent.run.id == binding.run_id
                 && agent.session == binding.session
@@ -104,34 +115,59 @@ impl Runtime {
         agent.last_state = state;
         agent.last_display_state = state;
         agent.last_wait = wait;
-        let status = current_status(managed);
         drop(registry);
-        if let Some(status) = status {
-            self.emit_acp_state(agent, status, binding.generation);
+        if let Some(live) = live {
+            self.emit_acp_state(agent, projected_status(expected, live), binding.generation);
         }
         true
     }
 
     /// Samples the authoritative ACP binding for await transitions and the supervisor.
     pub(crate) fn publish_acp_state(&self, name: &str, session: &str) -> bool {
+        let (binding, driver) = {
+            let agents = self.agents.locked();
+            let Some(agent) = agents.get(name).filter(|agent| agent.session == session) else {
+                return false;
+            };
+            let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(managed) = registry
+                .by_run
+                .get(&agent.run.id)
+                .filter(|run| run.session == session)
+            else {
+                return false;
+            };
+            (
+                Binding {
+                    run_id: agent.run.id.clone(),
+                    session: managed.session.clone(),
+                    connection_id: managed.connection_id.clone(),
+                    provider_session: managed.provider_session.clone(),
+                    generation: managed.generation,
+                },
+                managed.driver.clone(),
+            )
+        };
+        let live = driver.process_is_running().ok();
         let _dispatch = self.defer_dispatch();
         let agents = self.agents.locked();
-        let Some(agent) = agents.get(name).filter(|agent| agent.session == session) else {
+        let Some(agent) = agents.get(name).filter(|agent| {
+            agent.session == session
+                && agent.run.id == binding.run_id
+                && agent.submission_generation == binding.generation
+        }) else {
             return false;
         };
         let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(managed) = registry
-            .by_run
-            .get(&agent.run.id)
-            .filter(|run| run.session == session)
-        else {
+        let Some(managed) = registry.by_run.get(&binding.run_id).filter(|managed| {
+            matches_binding(managed, &binding) && Arc::ptr_eq(&managed.driver, &driver)
+        }) else {
             return false;
         };
-        let generation = managed.generation;
-        let status = current_status(managed);
+        let status = managed.status;
         drop(registry);
-        if let Some(status) = status {
-            self.emit_acp_state(agent, status, generation);
+        if let Some(live) = live {
+            self.emit_acp_state(agent, projected_status(status, live), binding.generation);
         }
         true
     }
@@ -150,11 +186,17 @@ impl Runtime {
     }
 }
 
-fn current_status(managed: &Managed) -> Option<&'static str> {
-    let live = managed.driver.process_is_running().ok()?;
-    Some(if !live && !managed.status.submission_settled() {
+fn matches_binding(managed: &Managed, binding: &Binding) -> bool {
+    managed.connection_id == binding.connection_id
+        && managed.session == binding.session
+        && managed.provider_session == binding.provider_session
+        && managed.generation == binding.generation
+}
+
+fn projected_status(status: Status, live: bool) -> &'static str {
+    if !live && !status.submission_settled() {
         "unknown"
     } else {
-        managed.status.projected()
-    })
+        status.projected()
+    }
 }

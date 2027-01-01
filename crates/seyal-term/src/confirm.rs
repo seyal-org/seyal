@@ -130,6 +130,7 @@ pub(crate) struct Typed {
     pub word: String,
     pub input: String,
     pub prompt: String,
+    pub(super) edit: super::text_edit::TextEditState,
 }
 
 impl Rich {
@@ -150,11 +151,22 @@ impl Rich {
 }
 
 impl Typed {
+    pub(super) const LIMIT: usize = 64;
+
     pub(crate) fn new(word: &str, prompt: String) -> Self {
         Self {
             word: word.to_owned(),
             input: String::new(),
+            edit: Default::default(),
             prompt,
+        }
+    }
+
+    pub(super) fn line<'a>(&'a self, preedit: &'a str) -> super::field_editor::Line<'a> {
+        super::field_editor::Line {
+            text: &self.input,
+            edit: &self.edit,
+            preedit: Some(preedit),
         }
     }
 
@@ -328,22 +340,31 @@ impl Confirm {
     /// why nothing was added.
     pub(crate) fn type_text(&mut self, text: &str) -> Result<(), &'static str> {
         let line = super::form::field_line(text)?;
-        if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
-            if t.input.chars().count() + line.chars().count() > 64 {
-                return Err(crate::app::cx::NOT_ADDED);
-            }
-            t.input.push_str(&line);
+        let matched = self.accept_enabled();
+        if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut())
+            && !line.is_empty()
+            && !t.edit.insert_chars(&mut t.input, &line, Typed::LIMIT)
+        {
+            return Err(crate::app::cx::NOT_ADDED);
         }
-        self.follow_typed();
+        self.follow_typed(matched);
         Ok(())
+    }
+
+    pub(super) fn edit_typed(&mut self, command: super::text_edit::EditCommand) {
+        let matched = self.accept_enabled();
+        if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
+            t.edit.apply(&mut t.input, command, 4 * Typed::LIMIT);
+        }
+        self.follow_typed(matched);
     }
 
     /// The button is the default as soon as the word matches (Tab or Esc still reach Cancel);
     /// it stops being the default when the word stops matching.
-    fn follow_typed(&mut self) {
+    fn follow_typed(&mut self, previously_matched: bool) {
         let matched = self.accept_enabled();
-        if let Some(typed) = self.rich.as_ref().and_then(|r| r.typed.as_ref()) {
-            self.focus = usize::from(typed.matches() && matched);
+        if matched != previously_matched {
+            self.focus = usize::from(matched);
         }
     }
 
@@ -390,21 +411,31 @@ impl Confirm {
             }
         }
         if self.rich.as_ref().is_some_and(|r| r.typed.is_some()) {
+            if let Some(command) = super::text_edit::edit_command(
+                key,
+                if shift {
+                    winit::keyboard::ModifiersState::SHIFT
+                } else {
+                    winit::keyboard::ModifiersState::empty()
+                },
+                false,
+                super::text_edit::Platform::current(),
+            ) {
+                self.edit_typed(command);
+                return Outcome::Pending;
+            }
             match key {
                 WinitKey::Character(s) => {
                     // A key's own text; one that cannot be shown adds nothing.
                     let _ = self.type_text(s);
                     return Outcome::Pending;
                 }
-                // Enter does nothing until the word matches (Esc and Tab still reach Cancel).
-                WinitKey::Named(NamedKey::Enter) if !self.accept_enabled() => {
+                WinitKey::Named(NamedKey::Space) => {
+                    let _ = self.type_text(" ");
                     return Outcome::Pending;
                 }
-                WinitKey::Named(NamedKey::Backspace) => {
-                    if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
-                        t.input.pop();
-                    }
-                    self.follow_typed();
+                // Enter does nothing until the word matches (Esc and Tab still reach Cancel).
+                WinitKey::Named(NamedKey::Enter) if !self.accept_enabled() => {
                     return Outcome::Pending;
                 }
                 _ => {}

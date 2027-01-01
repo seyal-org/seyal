@@ -61,6 +61,10 @@ mod editor_keys;
 mod events;
 #[path = "failed_marks.rs"]
 mod failed_marks;
+#[path = "app/field_accessibility.rs"]
+mod field_accessibility;
+#[path = "app/field_editor.rs"]
+mod field_editor;
 #[path = "app/folder_picker.rs"]
 mod folder_picker;
 #[path = "form.rs"]
@@ -727,6 +731,7 @@ struct App {
     overlay: Overlay,
     attention_focused: bool,
     attention_query: String,
+    attention_edit: text_edit::TextEditState,
     focus_follows_pointer: bool,
     option_as_alt: bool,
     #[cfg(target_os = "macos")]
@@ -771,10 +776,9 @@ struct App {
     /// When the confirmation now showing fades; the window redraws once, then.
     fade_due: Option<Instant>,
     query: String,
+    query_edit: text_edit::TextEditState,
     preedit: String,
     pending_action: Option<String>,
-    workspace_name_selected: bool,
-    workspace_name_caret: usize,
     /// The parameter form of the palette's chosen action, when one is open.
     form: Option<form::Form>,
     /// The palette choosing one thing in place (see `pick.rs`), instead of a form.

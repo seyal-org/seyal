@@ -10,6 +10,7 @@ use super::super::cx::cards::{Ctl, IMPORT_ROW, Pen};
 use super::super::gpu::UiRect;
 use super::super::kit::{self, ButtonKind, Weight};
 use super::App;
+use crate::app::field_editor::Line;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::app) enum Phase {
@@ -276,7 +277,7 @@ fn draw_in(
     view: &ImportView,
     pen: &mut Pen<'_>,
     area: UiRect,
-    (group, naming, scroll): (&str, bool, f32),
+    (group, naming, scroll): (Line<'_>, bool, f32),
 ) {
     let [_, y, _, h] = area;
     let colors = pen.colors;
@@ -435,10 +436,10 @@ fn draw_in(
     let pick = [left, buttons - 1.0, 190.0_f32.min(inner * 0.4), 34.0];
     let chosen = if naming {
         "New group\u{2026}"
-    } else if group.is_empty() {
+    } else if group.text.is_empty() {
         "None"
     } else {
-        group
+        group.text
     };
     pen.ground(Ctl::Group, pick, pen.ring == Some(Ctl::Group), false);
     pen.cut(
@@ -462,21 +463,15 @@ fn draw_in(
         ];
         let here = pen.ring == Some(Ctl::Name);
         pen.ground(Ctl::Name, field, here, false);
-        pen.cut(
-            [field[0] + 11.0, field[1] + 8.0, field[2] - 16.0, 18.0],
-            if group.is_empty() {
-                "Group name"
-            } else {
-                group
-            },
-            13.0,
-            if group.is_empty() {
-                second
-            } else {
-                colors.text
-            },
-            Weight::Regular,
-        );
+        if let Some(scene) = pen.scene.as_deref_mut() {
+            group.draw(
+                scene,
+                super::group_field_area(field),
+                13.0,
+                "Group name",
+                colors,
+            );
+        }
     }
     let count = view.picked().len();
     let label = save_label(count);
@@ -528,7 +523,7 @@ impl App {
         &self,
         pen: &mut Pen<'_>,
         area: UiRect,
-        group: &str,
+        group: Line<'_>,
         naming: bool,
         scroll: f32,
     ) {

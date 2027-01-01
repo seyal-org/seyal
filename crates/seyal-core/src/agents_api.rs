@@ -454,6 +454,7 @@ impl Runtime {
             generation,
             hint: report.as_ref().map(report_identity),
             correlated: submission_report.as_ref().map(report_identity),
+            failed_report_id: None,
             approval_guard,
             discovered_pgid,
             foreground,
@@ -510,6 +511,9 @@ impl Runtime {
                             })))),
             lim,
         );
+        if (action_state, action_source) == (State::Failed, Source::Reported) {
+            evidence.failed_report_id = submission_report.as_ref().map(|report| report.id);
+        }
         if (action_state, action_source) == (State::Idle, Source::Reported) {
             evidence.idle_report_deadline =
                 submission_report.as_ref().map(|report| report.at + lim.ttl);
@@ -765,6 +769,7 @@ impl Runtime {
             }
             if native_turn_ended && let Some(report) = &report {
                 (action_state, action_source) = (report.state, Source::Reported);
+                evidence.failed_report_id = (report.state == State::Failed).then_some(report.id);
             }
         }
         if ag.approval_guard.is_some() && !snap.exited {
@@ -1171,6 +1176,7 @@ impl Runtime {
             via,
         };
         let starts_turn = submission.is_none() && x.starts_reported_turn(a.state);
+        let previous_generation = x.submission_generation;
         x.record_report(
             report,
             correlated,
@@ -1183,6 +1189,11 @@ impl Runtime {
         }
         self.run_report(x, correlated);
         drop(model);
+        let expired = if a.state == State::Working {
+            self.recheck_failed_turns(x, previous_generation, true)
+        } else {
+            Vec::new()
+        };
         let completion = if correlated {
             session_handle
                 .as_deref()
@@ -1204,6 +1215,7 @@ impl Runtime {
         }
         drop(ag);
         drop(dispatch);
+        self.persist_expired_failures(expired);
         self.publish_team_wait();
         self.agent_wait
             .publish_target(&crate::agent_wait::WaitTarget {

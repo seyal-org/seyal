@@ -271,12 +271,7 @@ fn the_find_bar_shows_a_search_and_its_status() {
     assert!(app.overlay == Overlay::Find);
     framed(&mut app);
     let before = chrome_text(&app);
-    app.find
-        .as_mut()
-        .expect("find state")
-        .query
-        .push_str("needle");
-    app.find_run(None);
+    app.find_text("needle");
     framed(&mut app);
     let after = chrome_text(&app);
     assert!(

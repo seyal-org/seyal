@@ -242,6 +242,8 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "kube.contexts",
             "kube.pane_context",
             "kube.pods",
+            "closed.list",
+            "edit.history",
         ],
     ),
     (
@@ -488,6 +490,10 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
     (
         Effect::Execute,
         &[
+            "closed.reopen",
+            "closed.reopen_last",
+            "edit.undo",
+            "edit.redo",
             "workspace.activate_slot",
             "agent.handover",
             "agent.task",

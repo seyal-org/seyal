@@ -112,7 +112,7 @@ pub fn scope_of(key: &str) -> &'static str {
 pub const PALETTE_FAVORITES_MAX: usize = 20;
 
 /// Most clients and settings per client that keep their own values.
-const MAX_CLIENTS: usize = 32;
+pub(crate) const MAX_CLIENTS: usize = 32;
 
 pub(crate) fn is_rgb_hex(value: &str) -> bool {
     value
@@ -475,7 +475,7 @@ struct Reset {
     confirm: bool,
 }
 
-fn client_ok(c: &str) -> bool {
+pub(crate) fn client_ok(c: &str) -> bool {
     !c.is_empty() && c.len() <= 64 && !c.chars().any(char::is_control)
 }
 
@@ -544,7 +544,7 @@ fn self_get(st: &Settings, key: &str) -> Value {
     st.get(key).unwrap_or(Value::Null)
 }
 
-fn portable_key<'a>(
+pub(crate) fn portable_key<'a>(
     key: &'a str,
     client: Option<&str>,
 ) -> Result<(&'a str, &'a str), crate::proto::ErrorBody> {
@@ -566,6 +566,20 @@ impl Runtime {
     ) -> Result<(), crate::proto::ErrorBody> {
         let stored: Vec<String> = self.settings.locked().values.keys().cloned().collect();
         stored.iter().try_for_each(|k| require_consent(k))
+    }
+
+    /// Validates a stored value against the current setting definition and caller authority.
+    pub(crate) fn check_setting_value(
+        &self,
+        definition: &Def,
+        value: &Value,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        validate(definition, value).map_err(|why| err("invalid_params", why))?;
+        require_consent(definition.key)?;
+        if let Some(refusal) = self.device_policy.refusal(definition.key, definition.key) {
+            return Err(refusal);
+        }
+        Ok(())
     }
 
     pub(crate) fn settings_call(
@@ -699,13 +713,7 @@ impl Runtime {
                     .iter()
                     .find(|d| d.key == a.key)
                     .ok_or_else(|| err("not_found", format!("no setting {}", a.key)))?;
-                validate(d, &a.value).map_err(|e| err("invalid_params", e))?;
-                // Consent switches are a person's: a caller without `approve` (every profile and
-                // token) cannot turn one on, whatever else it may do to settings.
-                require_consent(d.key)?;
-                if let Some(e) = self.device_policy.refusal(d.key, d.key) {
-                    return Err(e);
-                }
+                self.check_setting_value(d, &a.value)?;
                 if let Some(new) = a.value.as_str() {
                     self.pack_switch_allowed(d.key, new, a.confirm)?;
                 }

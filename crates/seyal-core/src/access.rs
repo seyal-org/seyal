@@ -809,6 +809,18 @@ impl Runtime {
                 "key bindings run with your own authority when you press the key, so they can only be changed by you, not by a token or an agent: change them in the Seyal window, or run seyalctl from a terminal outside Seyal",
             ));
         }
+        // The caller names a history item, not pane/session IDs it can substitute.
+        // These handlers resolve every closed target and filter or refuse it before any effect.
+        if matches!(
+            method,
+            "closed.list" | "closed.reopen" | "closed.reopen_last"
+        ) {
+            return if caller.has(&scope) {
+                Ok(())
+            } else {
+                Err(err("denied", format!("{method} needs scope {scope}")))
+            };
+        }
         if let Some(denied) = self.route_input_gate(caller, method, params) {
             return Err(denied);
         }

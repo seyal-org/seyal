@@ -9,7 +9,7 @@ use super::{App, Overlay};
 use serde_json::Value;
 
 #[path = "popover_confirm.rs"]
-mod confirm_draw;
+pub(super) mod confirm_draw;
 #[path = "popover_overflow.rs"]
 pub(super) mod overflow;
 #[path = "popover_quit.rs"]
@@ -245,32 +245,6 @@ fn heading(scene: &mut UiScene, rect: UiRect, title: &str, colors: &Colors) {
     );
 }
 
-fn input(
-    scene: &mut UiScene,
-    rect: UiRect,
-    query: &str,
-    preedit: &str,
-    placeholder: &str,
-    colors: &Colors,
-) {
-    shape(scene, rect, colors.inset, colors.border, 8.0, 0.0);
-    let label = inset(rect, GUTTER, 0.0);
-    let value = format!("{query}{preedit}");
-    let field = UiText {
-        rect: label,
-        text: value.clone(),
-        color: colors.primary,
-        size: 14.0,
-        caret: true,
-        ..Default::default()
-    };
-    if value.is_empty() {
-        scene.caret_and_hint(field, placeholder, colors.muted);
-    } else {
-        paint_text(scene, field);
-    }
-}
-
 /// How many `row`-tall rows fit under `fixed_height` of other content in a window `height` tall.
 fn row_capacity(height: f32, fixed_height: f32, row: f32, max_rows: usize) -> usize {
     (((height - 2.0 * (MARGIN + PAD) - fixed_height) / row).floor() as usize).min(max_rows)
@@ -374,43 +348,8 @@ fn draw_inline_rename(app: &App, scene: &mut UiScene, field: UiRect) {
         radii: [radius; 4],
         ..UiShape::default()
     });
-    let mut name = app.query.clone();
-    let mut caret = app.workspace_name_caret.min(name.len());
-    if !app.preedit.is_empty() {
-        if app.workspace_name_selected {
-            name.clone_from(&app.preedit);
-            caret = name.len();
-        } else {
-            name.insert_str(caret, &app.preedit);
-            caret += app.preedit.len();
-        }
-    }
-    let text_rect = inset(field, 8.0, 0.0);
-    if app.workspace_name_selected && app.preedit.is_empty() && !name.is_empty() {
-        // Typing replaces the selected name: show it selected.
-        let width = (name.chars().count() as f32 * 7.2 + 2.0).min(text_rect[2]);
-        let mut wash = colors.accent;
-        wash[3] = 70;
-        scene.shape(UiShape {
-            rect: [text_rect[0] - 1.0, field[1] + 4.0, width, field[3] - 8.0],
-            fill: wash,
-            radii: [3.0; 4],
-            ..UiShape::default()
-        });
-    }
-    paint_text(
-        scene,
-        UiText {
-            rect: text_rect,
-            text: name,
-            color: colors.text,
-            size: 13.0,
-            weight: true,
-            caret: !app.workspace_name_selected || !app.preedit.is_empty(),
-            caret_index: Some(caret),
-            ..Default::default()
-        },
-    );
+    app.query_line(true)
+        .draw(scene, inset(field, 8.0, 0.0), 13.0, "", colors);
 }
 
 fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
@@ -438,40 +377,8 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
     };
     shape(scene, layout.field, colors.inset, field_border, 7.0, 0.0);
     let caption = inset(layout.field, 10.0, 0.0);
-    let mut name = app.query.clone();
-    let mut caret = app.workspace_name_caret;
-    if !app.preedit.is_empty() {
-        if app.workspace_name_selected {
-            name.clone_from(&app.preedit);
-            caret = name.len();
-        } else {
-            name.insert_str(caret, &app.preedit);
-            caret += app.preedit.len();
-        }
-    }
-    if app.workspace_name_selected && app.selected == 0 && app.preedit.is_empty() {
-        // Color the edit field to signal that typing replaces the prefilled name.
-        shape(
-            scene,
-            inset(layout.field, 3.0, 3.0),
-            tokens::accent_tint(colors.surface, colors.chrome.accent),
-            CLEAR,
-            4.0,
-            0.0,
-        );
-    }
-    paint_text(
-        scene,
-        UiText {
-            rect: caption,
-            text: name,
-            color: colors.primary,
-            size: 14.0,
-            caret: app.selected == 0 && (!app.workspace_name_selected || !app.preedit.is_empty()),
-            caret_index: Some(caret),
-            ..Default::default()
-        },
-    );
+    app.query_line(app.selected == 0)
+        .draw(scene, caption, 14.0, "", colors.chrome);
     let enabled = app.sidebar_edit_can_apply();
     let action = if app.editing_workspace_color() {
         "Apply"
@@ -525,14 +432,10 @@ fn draw_parameters(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         14.0,
         false,
     );
-    input(
-        scene,
-        panel.band(56.0, 36.0),
-        &app.query,
-        &app.preedit,
-        "",
-        colors,
-    );
+    let field = panel.band(56.0, 36.0);
+    shape(scene, field, colors.inset, colors.border, 8.0, 0.0);
+    app.query_line(true)
+        .draw(scene, inset(field, GUTTER, 0.0), 14.0, "", colors.chrome);
     text(
         scene,
         inset(panel.band(98.0, 24.0), 2.0, 0.0),
@@ -597,7 +500,7 @@ fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
     };
     let layout = ConfirmLayout::of(card, width, height);
     if card.rich.is_some() {
-        confirm_draw::draw(scene, card, &layout, colors);
+        confirm_draw::draw(scene, card, &layout, &app.preedit, colors);
         return;
     }
     let panel = Panel::new(layout.panel);
@@ -711,8 +614,7 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
         kit::filter_field(
             scene,
             panel.band(28.0, kit::FIELD_HEIGHT),
-            &app.query,
-            &app.preedit,
+            app.query_line(true),
             "Filter panes\u{2026}",
             colors.chrome,
         );
@@ -937,8 +839,19 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
     }
     if (app.cx_is_under() || app.cx_review_is_under()) && width > 0.0 && height > 0.0 {
         app.cx_draw_under(scene, width, height);
+        scene.field_caret = None;
+        scene.field_hit = None;
     }
-    if matches!(app.overlay, Overlay::None | Overlay::Find) || width <= 0.0 || height <= 0.0 {
+    if app.overlay == Overlay::Find {
+        if let Some(find) = &app.find {
+            let (rect, _) = super::chrome::find_controls(app.geometry().workspace);
+            find.query
+                .line(&app.preedit)
+                .draw(scene, rect, 13.0, "", app.chrome_colors());
+        }
+        return;
+    }
+    if app.overlay == Overlay::None || width <= 0.0 || height <= 0.0 {
         return;
     }
     if app.overlay == Overlay::WorkspaceMenu {

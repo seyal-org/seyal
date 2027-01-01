@@ -42,6 +42,30 @@ impl VtEngine {
         Ok((text, total))
     }
 
+    /// A prompt mark is still live on a continuation line. Check the prompt record because
+    /// the public shell phase preserves the previous exit status across the next prompt.
+    /// The caller also verifies that the local login shell owns the foreground PTY.
+    pub(crate) fn modified_return_at_prompt(&self, press: &KeyPress) -> bool {
+        let Mods {
+            shift,
+            ctrl,
+            alt,
+            logo,
+        } = press.mods;
+        press.key == Key::Enter
+            && (shift || ctrl)
+            // zsh and other prompt editors can bind Option-Return themselves.
+            && !alt
+            && !logo
+            && !self.kitty_keys()
+            && self.other_keys.level() == 0
+            && matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary))
+            && self
+                .prompts
+                .last()
+                .is_some_and(|p| !p.ran && p.exit.is_none())
+    }
+
     /// Whether the other (full screen) screen is up.
     #[cfg(test)]
     pub(crate) fn alt_screen(&self) -> bool {

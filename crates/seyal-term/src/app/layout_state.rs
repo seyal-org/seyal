@@ -10,6 +10,10 @@ impl App {
         let result = self.take_bootstrap();
         self.apply_bootstrap(result);
         self.refresh_hosts();
+        #[cfg(target_os = "macos")]
+        if self.proxy.is_some() {
+            self.launch_action("edit.history".into(), json!({}));
+        }
     }
     pub(super) fn apply_bootstrap(&mut self, result: layout_boot::Bootstrap) {
         match result {
@@ -207,6 +211,20 @@ impl App {
         let mut clipboard_written = false;
         let mut program_refused = false;
         for e in items {
+            #[cfg(target_os = "macos")]
+            match e["kind"].as_str() {
+                Some("edit.history") => {
+                    macos_menu::update_edit_labels(self.rt.restarts(), &e["data"]);
+                    self.force_dirty = true;
+                }
+                Some(backend::GAP_KIND) => self.launch_action("edit.history".into(), json!({})),
+                _ => {}
+            }
+            if e["kind"] == "closed.storage_warning"
+                && let Some(message) = e["data"]["message"].as_str()
+            {
+                self.failed("Recently Closed storage", message);
+            }
             let replayed = e["replayed"] == true;
             match e["kind"].as_str().filter(|_| !replayed) {
                 Some("clipboard.written") => clipboard_written = true,
@@ -302,9 +320,9 @@ impl App {
             // run, an undo expiring) leaves the layout alone.
             if e["kind"] == "session.closed"
                 && let Some(session) = e["data"]["session"].as_str()
-                && self.layout_has_session(session)
             {
-                reap_after = true;
+                self.recently_closed_session_ended(session);
+                reap_after |= self.layout_has_session(session);
             }
             if e["kind"] == "session.bell" {
                 self.bell_until = Some(Instant::now() + Duration::from_millis(900));

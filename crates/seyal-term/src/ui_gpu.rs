@@ -1,4 +1,6 @@
-use std::borrow::Cow;
+#[path = "ui_gpu/text_input.rs"]
+mod text_input;
+use text_input::text_for_shaping;
 
 use bytemuck::{Pod, Zeroable};
 use cosmic_text::{
@@ -193,6 +195,8 @@ pub(crate) struct UiScene {
     commands: Vec<Command>,
     layer: UiLayer,
     pane_transform: [f32; 4],
+    pub(crate) field_caret: Option<UiRect>,
+    pub(crate) field_hit: Option<(UiRect, f32)>,
 }
 
 impl Default for UiScene {
@@ -201,6 +205,8 @@ impl Default for UiScene {
             commands: Vec::new(),
             layer: UiLayer::Static,
             pane_transform: IDENTITY_TRANSFORM,
+            field_caret: None,
+            field_hit: None,
         }
     }
 }
@@ -422,32 +428,6 @@ impl UiScene {
 
     pub(crate) fn text(&mut self, text: UiText) {
         self.push(Primitive::Text(text));
-    }
-
-    /// An empty text field's content: the caret at the start of `text.rect` (when `text.caret`)
-    /// and `hint` after it in `hint_color`, so the hint never reads as typed text. The hint is
-    /// drawn without a caret; every other property comes from `text`.
-    pub(crate) fn caret_and_hint(&mut self, text: UiText, hint: &str, hint_color: UiColor) {
-        let shift = CARET_ADVANCE.min(text.rect[2]);
-        if text.caret {
-            self.text(UiText {
-                text: String::new(),
-                ..text.clone()
-            });
-        }
-        self.text(UiText {
-            rect: [
-                text.rect[0] + shift,
-                text.rect[1],
-                text.rect[2] - shift,
-                text.rect[3],
-            ],
-            text: hint.to_owned(),
-            color: hint_color,
-            caret: false,
-            caret_index: None,
-            ..text
-        });
     }
 
     pub(crate) fn set_layer(&mut self, layer: UiLayer) {
@@ -823,38 +803,6 @@ fn instance_buffer(device: &wgpu::Device, required: u64) -> wgpu::Buffer {
     })
 }
 
-/// Bound shaping work while keeping an editable line's caret and nearby text in the input.
-fn text_for_shaping(text: &str, caret: Option<usize>) -> (Cow<'_, str>, Option<usize>) {
-    use super::super::text_safe::{clean, needs_clean};
-
-    const MAX_CHARS: usize = 2048;
-    let limit = |line: &str| {
-        line.char_indices()
-            .nth(MAX_CHARS)
-            .map_or(line.len(), |(index, _)| index)
-    };
-    let caret = caret.map(|at| text.floor_char_boundary(at.min(text.len())));
-    let start = caret.map_or(0, |at| {
-        text[..at]
-            .char_indices()
-            .nth_back(MAX_CHARS / 2)
-            .map_or(0, |(index, ch)| index + ch.len_utf8())
-    });
-    let mut line = &text[start..];
-    let caret = caret.map(|at| at - start);
-    if caret.is_some() {
-        line = &line[..limit(line)];
-    }
-    if needs_clean(line) {
-        let caret = caret.map(|at| clean(&line[..at]).len());
-        let mut normalized = clean(line);
-        normalized.truncate(limit(&normalized));
-        (Cow::Owned(normalized), caret)
-    } else {
-        (Cow::Borrowed(&line[..limit(line)]), caret)
-    }
-}
-
 struct Raster<'a> {
     queue: &'a wgpu::Queue,
     atlas: &'a mut GlyphAtlas,
@@ -913,8 +861,14 @@ impl Raster<'_> {
                 }
             };
         }
+        // The renderer uses the same boundary for adjacent glyphs and an in-text caret.
         let caret_width = scale.min(clip[2]);
-        let caret_gap = 2.0 * scale;
+        let at_end = text.caret_index.is_none_or(|at| at >= text.text.len());
+        let mut caret_gap = if at_end {
+            super::super::tokens::FIELD_CARET_END_GAP * scale
+        } else {
+            0.0
+        };
         let reserve = if text.caret {
             caret_width + caret_gap
         } else {
@@ -1001,6 +955,11 @@ impl Raster<'_> {
                     caret_at.unwrap_or(line.len()).min(line.len()),
                 ))
                 .unwrap_or(run.line_w);
+            if at_end {
+                caret_gap =
+                    super::super::tokens::field_caret_gap(caret / scale, run.line_w / scale)
+                        * scale;
+            }
             let origin_x = clip[0]
                 + if text.caret_index.is_some() {
                     -(caret - width * 0.8).clamp(0.0, (run.line_w - width).max(0.0))
@@ -1061,7 +1020,9 @@ impl Raster<'_> {
             let height = size.min(clip[3]);
             let x = (caret_x + caret_gap).min(clip[0] + clip[2] - caret_width);
             let rect = [x, clip[1] + (clip[3] - height) * 0.5, caret_width, height];
-            if let Some(rect) = intersect(rect, clip) {
+            if let Some(rect) = intersect(rect, clip)
+                .and_then(|rect| extra_clip.map_or(Some(rect), |extra| intersect(rect, extra)))
+            {
                 out.push(Instance {
                     rect,
                     fill: color,
@@ -1247,6 +1208,7 @@ impl UiRenderer {
 
     /// Draws `UiText::mono` text with `family` from now on (None: the generic monospace face).
     pub(super) fn set_mono_family(&mut self, family: Option<String>) {
+        super::text_measure::set_mono_family(family.clone());
         if self.mono_family != family {
             self.mono_family = family;
             self.shapes = ShapeCache::default();
@@ -1427,3 +1389,6 @@ pub(super) fn ascii_em_table(
 #[cfg(test)]
 #[path = "ui_gpu/tests.rs"]
 mod tests;
+
+#[path = "ui_gpu/field_hint.rs"]
+mod field_hint;

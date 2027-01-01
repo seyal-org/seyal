@@ -844,7 +844,11 @@ pub(super) fn accessibility_tree(
                 nodes.push((id, node));
                 kids.push(id);
             }
-            focus = focused
+            // The combo keeps the option highlight while its filter takes the text keys.
+            focus = controls
+                .iter()
+                .position(|hit| hit.target == super::settings_sheet::Target::OptionFilter)
+                .or(focused)
                 .and_then(|i| kids.get(i).copied())
                 .unwrap_or(dialog_id);
             // Notices and warnings, so they are heard with the controls they belong to.

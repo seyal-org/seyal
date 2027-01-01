@@ -23,7 +23,7 @@ use crate::{access, policy_retry, policy_table, runtime::ActionSpec};
 /// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
 /// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
 /// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
-pub const POLICY_REVISION: u32 = 31;
+pub const POLICY_REVISION: u32 = 33;
 
 /// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
 /// request; the effect also says what an approval or schedule would be authorizing.
@@ -166,11 +166,17 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     );
     // Opens a pane for a person to type a password in: nobody would be there for a schedule.
     let person_present = name == "host.install_key";
+    let personal_history = matches!(name, "edit.history" | "edit.undo" | "edit.redo");
+    // The newest closed item can change before redemption, so approval must name a single item.
+    // Either reopen can connect to a host, which needs the person to be present.
+    let reopen = matches!(name, "closed.reopen" | "closed.reopen_last");
     let approvable = !privileged
         && !name.starts_with("approval.")
         && !owned_by_connection
         && !special_dispatch
-        && !owner_recovery;
+        && !owner_recovery
+        && !personal_history
+        && name != "closed.reopen_last";
     let schedulable = (!privileged || brokered)
         && !name.starts_with("schedule.")
         && !name.starts_with("script.")
@@ -178,6 +184,8 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
         && !owned_by_connection
         && !special_dispatch
         && !owner_recovery
+        && !personal_history
+        && !reopen
         && !person_present
         && name != "core.stop";
     (approvable, schedulable)

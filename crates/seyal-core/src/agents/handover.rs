@@ -920,18 +920,23 @@ impl Runtime {
                         ext.is_some_and(|ext| ext.orphaned_at_restart),
                         ext.and_then(|ext| ext.status_before_uncertain.as_deref()),
                     );
-                    let failure = ext
-                        .filter(|ext| ext.has_failed_turn() && !super::task::is_terminal(status))
-                        .map(|ext| (ext.clone(), t.child.clone(), t.child_session.clone()));
-                    (t.created_ms, row, failure)
+                    let evidence = ext.map(|ext| {
+                        (basis.to_owned(), ext.clone(), t.child.clone(), t.child_session.clone())
+                    });
+                    (t.created_ms, row, evidence)
                 })
                 .collect()
         });
-        for (_, row, failure) in &mut rows {
-            if let Some((ext, child, session)) = failure
-                && self.task_failure_is_current(ext, child, session)
-            {
-                add_task_state_fields(row, "failed", false, None);
+        for (_, row, evidence) in &mut rows {
+            if let Some((basis, ext, child, session)) = evidence {
+                let live = self.task_projection_agent(basis, ext, child, session);
+                let basis = Self::task_state_basis(basis, ext, false, live.as_ref());
+                add_task_state_fields(
+                    row,
+                    basis,
+                    ext.orphaned_at_restart,
+                    ext.status_before_uncertain.as_deref(),
+                );
             }
             if let Some(summary) = row["summary"].as_str() {
                 row["summary"] = json!(self.scrub_text(summary));

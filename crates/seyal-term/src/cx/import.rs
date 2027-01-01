@@ -6,8 +6,10 @@ use winit::keyboard::{Key as WinitKey, NamedKey};
 
 use super::super::view;
 use super::{App, Choice, Ctl, Pen, UiRect, UiScene, words};
+use crate::app::field_editor::{Line, LineKey};
 use crate::app::gpu::UiText;
 use crate::app::kit::{self, ButtonKind, Weight};
+use crate::app::text_edit::TextEditState;
 use crate::app::tokens;
 
 const IMPORT: &str = "host.import_ssh_config";
@@ -20,6 +22,7 @@ const PREPARING: &str = "Preparing the export\u{2026}";
 const NEW_GROUP: &str = "New group\u{2026}";
 /// The most of an export that is shown and copied.
 const TEXT_MAX: usize = 256 * 1024;
+const GROUP_NAME_MAX: usize = 48;
 const LINE: f32 = 18.0;
 
 /// An export's text and each refused host with Core's reason, or why there is none.
@@ -30,6 +33,7 @@ pub(in crate::app) enum Page {
         /// Which request of the config the page waits for.
         asked: u64,
         group: String,
+        group_edit: TextEditState,
         /// The group's name is being typed.
         naming: bool,
         scroll: f32,
@@ -58,6 +62,7 @@ pub(in super::super) fn open_import_of(app: &mut App, path: Option<&str>) {
     app.cx.sheets.page = Some(Page::Import {
         asked: n,
         group: String::new(),
+        group_edit: TextEditState::default(),
         naming: false,
         scroll: 0.0,
     });
@@ -311,16 +316,30 @@ pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
     if !naming {
         return false;
     }
-    match key {
-        WinitKey::Named(NamedKey::Backspace) => {
-            if let Some(Page::Import { group, .. }) = app.cx.sheets.page.as_mut() {
-                group.pop();
+    let selected = group_line(app).and_then(Line::selected);
+    if let Some(edit) = app.line_key(key, selected) {
+        match edit {
+            LineKey::Paste(text) => app.cx_text(&text),
+            LineKey::Edit(command) => {
+                if let Some(Page::Import {
+                    group, group_edit, ..
+                }) = app.cx.sheets.page.as_mut()
+                {
+                    group_edit.apply(group, command, 4 * GROUP_NAME_MAX);
+                }
+                app.force_dirty = true;
             }
+            LineKey::Consumed => {}
         }
+        return true;
+    }
+    match key {
         WinitKey::Named(NamedKey::Enter) => activate(app, Ctl::SaveHosts),
         WinitKey::Named(NamedKey::Escape) => return false,
         _ => {
-            if let Some(text) = text {
+            if let Some(text) =
+                text.or_else(|| (*key == WinitKey::Named(NamedKey::Space)).then_some(" "))
+            {
                 app.cx_text(text);
             }
         }
@@ -333,17 +352,46 @@ pub(super) fn text(app: &mut App, line: &str) {
     let focused = app.cx.sheets.focus == Some(Ctl::Name);
     if let Some(Page::Import {
         group,
+        group_edit,
         naming: true,
         ..
     }) = app.cx.sheets.page.as_mut()
         && focused
     {
         // A group's name is saved: all of an insert or none of it.
-        if group.chars().count() + line.chars().count() <= 48 {
-            group.push_str(line);
-        } else {
-            app.failed("Not added", super::super::NOT_ADDED);
+        if !line.is_empty() && !group_edit.insert_chars(group, line, GROUP_NAME_MAX) {
+            app.failed("Not added", format!("The group name can have at most {GROUP_NAME_MAX} characters. Nothing was added."));
         }
+    }
+    app.force_dirty = true;
+}
+
+fn group_line(app: &App) -> Option<Line<'_>> {
+    let Page::Import {
+        group, group_edit, ..
+    } = app.cx.sheets.page.as_ref()?
+    else {
+        return None;
+    };
+    Some(Line {
+        text: group,
+        edit: group_edit,
+        preedit: (app.cx.sheets.focus == Some(Ctl::Name) && app.cx.sheets.picker.is_none())
+            .then_some(&app.preedit),
+    })
+}
+
+pub(super) fn point_name(app: &mut App, rect: UiRect, x: f32) {
+    let Some(line) = group_line(app) else { return };
+    let at = line.hit(crate::app::connections::group_field_area(rect), 13.0, x);
+    let extend = app.cx.sheets.focus == Some(Ctl::Name) && app.modifiers.shift_key();
+    if let Some(Page::Import {
+        group, group_edit, ..
+    }) = app.cx.sheets.page.as_mut()
+    {
+        group_edit.with_editor(group, false, 4 * GROUP_NAME_MAX, |editor| {
+            editor.point(at, false, extend);
+        });
     }
     app.force_dirty = true;
 }
@@ -359,7 +407,14 @@ fn group_rows(app: &App) -> Vec<(String, Choice)> {
 }
 
 pub(super) fn chosen(app: &mut App, choice: Choice) {
-    if let Some(Page::Import { group, naming, .. }) = app.cx.sheets.page.as_mut() {
+    if let Some(Page::Import {
+        group,
+        group_edit,
+        naming,
+        ..
+    }) = app.cx.sheets.page.as_mut()
+    {
+        *group_edit = TextEditState::default();
         *naming = choice == Choice::New;
         *group = match choice {
             Choice::Value(name) => name,
@@ -512,12 +567,11 @@ pub(super) fn layout(app: &App, scene: Option<&mut UiScene>, area: UiRect) -> Ve
         pen.ring = None;
     }
     match &app.cx.sheets.page {
-        Some(Page::Import {
-            group,
-            naming,
-            scroll,
-            ..
-        }) => app.ssh_import_draw_in(&mut pen, area, group, *naming, *scroll),
+        Some(Page::Import { naming, scroll, .. }) => {
+            if let Some(group) = group_line(app) {
+                app.ssh_import_draw_in(&mut pen, area, group, *naming, *scroll);
+            }
+        }
         Some(Page::Export { .. }) => place_export(app, &mut pen, area),
         None => {}
     }

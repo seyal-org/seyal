@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
-use winit::keyboard::{ModifiersState, NamedKey};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::fields::{ADDRESS_RULE, Field, PORT_RULE};
 use super::{App, Card, Overlay, Stop, draw, menu};
@@ -63,7 +63,8 @@ fn retype(app: &mut App, field: Field, text: &str) {
     press(app, Stop::Field(field));
     // A field that adds is empty already: a Backspace there takes the last one away.
     if !field.adds() {
-        for _ in 0..64 {
+        press_key(app, primary_mod(), WinitKey::Character("a".into()), None);
+        if text.is_empty() {
             named(app, NamedKey::Backspace);
         }
     }
@@ -114,6 +115,35 @@ fn an_invalid_port_is_never_sent_and_the_draft_stays() {
         assert!(app.overlay == Overlay::ConnectionsView);
         assert!(edits(&app).is_empty());
     }
+}
+
+#[test]
+fn the_host_address_click_and_preedit_share_the_painted_caret() {
+    let mut app = on(stub(), "h1");
+    let stop = Stop::Field(Field::Address);
+    press(&mut app, stop);
+    let record = super::shown(&app).unwrap().1;
+    let address = super::text_of(&app, &record, Field::Address);
+    let caret = app.cx.panel.edit.caret(&address);
+    assert!(caret > 0 && caret < address.len(), "{caret} in {address}");
+    app.preedit = "x".into();
+    let panel = super::view::panel_rect(&app).unwrap();
+    let mut scene = crate::app::gpu::UiScene::default();
+    draw::draw(&app, &mut scene, panel);
+    let shown = format!("{}x{}", &address[..caret], &address[caret..]);
+    assert!(scene.texts().iter().any(|text| text.text == shown));
+    let (area, _) = draw::text_area(&app, stop).unwrap();
+    let painted = scene.field_caret.unwrap();
+    assert!(painted[0] > area[0] && painted[0] < area[0] + area[2]);
+    app.cx.panel.scroll = 1000.0;
+    let mut clipped = crate::app::gpu::UiScene::default();
+    draw::draw(&app, &mut clipped, panel);
+    assert!(clipped.field_caret.is_none());
+    app.ime_commit("x".into());
+    assert_eq!(
+        app.cx.panel.drafts.get("h1", Field::Address).unwrap().text,
+        shown
+    );
 }
 
 #[test]

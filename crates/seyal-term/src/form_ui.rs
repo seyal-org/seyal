@@ -469,18 +469,6 @@ pub(in crate::app) fn text_area(form: &Form, boxed: &FieldBox) -> Option<TextAre
     })
 }
 
-/// The text a field shows and where its caret is in it: an input method's unfinished text sits
-/// at the caret of the focused field.
-fn shown(field: &Field, focused: bool, preedit: &str) -> (String, usize) {
-    let mut value = field.text.clone();
-    let mut caret = field.caret();
-    if focused {
-        value.insert_str(caret, preedit);
-        caret += preedit.len();
-    }
-    (value, caret)
-}
-
 /// The wrapped lines of a field, and the first line and horizontal scroll that show. Drawing and
 /// the pointer both read it, so a click lands on what is seen; both are kept on the field, moved
 /// only as far as the caret needs.
@@ -490,8 +478,35 @@ pub(in crate::app) fn view(
     focused: bool,
     preedit: &str,
 ) -> (EditLayout, usize, f32) {
-    let (value, caret) = shown(field, focused, preedit);
-    let mut layout = EditLayout::new(&value, area.wrap, area.line_height, area.face);
+    let (layout, first, scroll, _) = editing_view(field, area, focused, preedit, false);
+    (layout, first, scroll)
+}
+
+pub(in crate::app) fn editing_view(
+    field: &Field,
+    area: TextArea,
+    focused: bool,
+    preedit: &str,
+    select_all: bool,
+) -> (EditLayout, usize, f32, usize) {
+    let preedit = if focused { preedit } else { "" };
+    let selection = if select_all {
+        Some(0..field.text.len())
+    } else {
+        field.selection()
+    };
+    let (value, caret) =
+        crate::app::field_editor::composed_text(&field.text, field.caret(), selection, preedit);
+    let mut layout = if field.multiline() {
+        EditLayout::new(&value, area.wrap, area.line_height, area.face)
+    } else {
+        EditLayout::field_line(
+            &value,
+            focused.then_some(caret),
+            area.line_height,
+            area.face,
+        )
+    };
     layout.page_rows = area.rows;
     let mut first = field.window.get();
     let mut scroll = 0.0;
@@ -506,11 +521,13 @@ pub(in crate::app) fn view(
     } else {
         first = 0;
         if focused {
-            scroll = layout.scroll_x(field.scroll.get(), caret, area.rect[2]);
+            scroll = layout.field_scroll(&field.scroll, &field.scroll_start, caret, area.rect[2]);
+        } else {
+            field.scroll.set(0.0);
+            field.scroll_start.set(0);
         }
-        field.scroll.set(scroll);
     }
-    (layout, first, scroll)
+    (layout, first, scroll, caret)
 }
 
 /// A field's text, with its selection and caret when focused.
@@ -525,7 +542,8 @@ pub(in crate::app) fn edited_text(
     color: UiColor,
     wash: UiColor,
 ) {
-    let (layout, first, scroll_x) = view(field, area, focused, preedit);
+    let (layout, first, scroll_x, caret) =
+        editing_view(field, area, focused, preedit, form.selected);
     let selection = if !focused || !preedit.is_empty() {
         None
     } else if form.selected {
@@ -533,7 +551,7 @@ pub(in crate::app) fn edited_text(
     } else {
         field.selection()
     };
-    let caret = focused.then(|| (shown(field, focused, preedit).1, field.upstream()));
+    let caret = focused.then_some((caret, field.upstream()));
     layout.draw(
         scene,
         &Draw {
@@ -546,6 +564,7 @@ pub(in crate::app) fn edited_text(
             caret,
             color,
             wash,
+            compact_selection: !field.multiline(),
         },
     );
 }
@@ -584,7 +603,7 @@ fn input_box(
         };
         return scene.caret_and_hint(text, hint, colors.muted);
     }
-    let wash = tokens::accent_tint(colors.inset, colors.chrome.accent);
+    let wash = tokens::field_selection(colors.chrome.accent, colors.chrome.dark);
     edited_text(
         scene,
         area,

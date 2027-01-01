@@ -16,6 +16,7 @@ use crate::app::cx::quick::{
     Item, draw_line as scope_line, draw_pills, draw_row as scope_row, row_height,
 };
 use crate::app::kit::{self, Leading, RowSpec, RowState};
+use crate::app::pick::recently_closed;
 use crate::app::process_tile::TileKind;
 use crate::app::tokens;
 
@@ -44,6 +45,7 @@ const CAPTION: &str = "Every action is a typed Core action";
 pub(super) enum Line {
     Section(String),
     Row(usize),
+    Closed(usize, f32),
     /// A row of a scope pill, or of its offer, with its own height.
     Scope(usize, f32),
 }
@@ -58,14 +60,14 @@ impl Line {
         match self {
             Line::Section(_) => SECTION,
             Line::Row(_) => ROW,
-            Line::Scope(_, height) => *height,
+            Line::Closed(_, height) | Line::Scope(_, height) => *height,
         }
     }
 
     fn row(&self) -> Option<usize> {
         match self {
             Line::Section(_) => None,
-            Line::Row(i) | Line::Scope(i, _) => Some(*i),
+            Line::Row(i) | Line::Closed(i, _) | Line::Scope(i, _) => Some(*i),
         }
     }
 }
@@ -110,6 +112,13 @@ fn lines(app: &App) -> Vec<Line> {
             if !own.is_empty() {
                 out.push(Line::Section(own.to_owned()));
             }
+        }
+        if row["closed_row"] == true {
+            out.push(Line::Closed(
+                i,
+                recently_closed::draw::row_height(text_scale(app)),
+            ));
+            continue;
         }
         out.push(match scope_item(app, row) {
             Some(item) => Line::Scope(i, row_height(item)),
@@ -183,6 +192,18 @@ fn footer_keys(app: &App) -> Option<Vec<(String, &'static str)>> {
     app.scopes_hints(target)
 }
 
+fn is_recently_closed(app: &App) -> bool {
+    app.pick.as_ref().is_some_and(|pick| pick.closed.is_some())
+}
+
+fn text_scale(app: &App) -> f32 {
+    if is_recently_closed(app) {
+        (app.appearance.metrics.text_size / 12.0).clamp(0.85, 2.0)
+    } else {
+        1.0
+    }
+}
+
 pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
     let x = (width - w) * 0.5;
@@ -199,8 +220,18 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     } else {
         FOOT
     };
-    let room_total = (height - top - MARGIN).max(HEAD + foot);
-    let room = (room_total - HEAD - foot - 2.0 * LIST_PAD - note_h).clamp(ROW, LIST_MAX);
+    let head = if is_recently_closed(app) {
+        HEAD.max(32.0 * text_scale(app))
+    } else {
+        HEAD
+    };
+    let row = if is_recently_closed(app) {
+        recently_closed::draw::row_height(text_scale(app))
+    } else {
+        ROW
+    };
+    let room_total = (height - top - MARGIN).max(head + foot);
+    let room = (room_total - head - foot - 2.0 * LIST_PAD - note_h).clamp(row, LIST_MAX);
     let all = lines(app);
     let first = first_line(&all, app.selected, room);
     // A list that scrolls gives its thumb a lane: the rows end short of it, so the selected row
@@ -210,7 +241,7 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     } else {
         0.0
     };
-    let list_top = top + HEAD + LIST_PAD + note_h;
+    let list_top = top + head + LIST_PAD + note_h;
     let mut y = list_top;
     let mut rows = Vec::new();
     let mut sections = Vec::new();
@@ -219,17 +250,20 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
         // A caption with no row under it is not drawn.
         let needs = line.height()
             + if matches!(line, Line::Section(_)) {
-                ROW
+                row
             } else {
                 0.0
             };
         if used + needs > room {
+            if is_recently_closed(app) && matches!(line, Line::Section(_)) {
+                continue;
+            }
             break;
         }
         let rect = [x + LIST_PAD, y, w - 2.0 * LIST_PAD - lane, line.height()];
         match line {
             Line::Section(name) => sections.push((name.clone(), rect)),
-            Line::Row(i) | Line::Scope(i, _) => rows.push((*i, rect)),
+            Line::Row(i) | Line::Closed(i, _) | Line::Scope(i, _) => rows.push((*i, rect)),
         }
         y += line.height();
         used += line.height();
@@ -243,9 +277,9 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     let panel = [x, top, w, footer[1] + foot - top];
     Layout {
         panel,
-        head: [x, top, w, HEAD],
+        head: [x, top, w, head],
         note,
-        notice: (note != Note::None).then_some([x, top + HEAD + LIST_PAD, w, note_h]),
+        notice: (note != Note::None).then_some([x, top + head + LIST_PAD, w, note_h]),
         viewport: [x + LIST_PAD, list_top, w - 2.0 * LIST_PAD - lane, used],
         first_line: first,
         total_lines: all.len(),
@@ -373,6 +407,8 @@ fn hint(
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let chrome = app.chrome_colors();
     let l = layout(app, width, height);
+    let closed = is_recently_closed(app);
+    let text_scale = text_scale(app);
     kit::popover_surface(scene, l.panel, kit::Radius::Dialog, chrome);
     // The header: search icon, the query, the esc cap, a hairline underneath.
     let [hx, hy, hw, hh] = l.head;
@@ -393,7 +429,12 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         kit::keycap_width("esc")
     };
     // Choosing in place: the command's title as a token ("Open Saved Layout ›") before the filter.
-    let token_w = app.pick.as_ref().map_or(0.0, |chosen| {
+    let keep_w = if closed {
+        recently_closed::draw::retention(scene, l.head, chrome, text_scale)
+    } else {
+        0.0
+    };
+    let token_w = app.pick.as_ref().filter(|_| !closed).map_or(0.0, |chosen| {
         let token = format!("{} \u{203a}", chosen.title());
         kit::keycap(
             scene,
@@ -410,32 +451,24 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let field = [
         hx + 44.0 + token_w,
         hy,
-        (hw - 44.0 - token_w - 18.0 - esc_w - 12.0).max(0.0),
+        (hw - 44.0 - token_w - 18.0 - esc_w - keep_w - 12.0).max(0.0),
         hh,
     ];
-    let value = format!("{}{}", app.query, app.preedit);
-    let input = UiText {
-        rect: field,
-        text: value.clone(),
-        color: chrome.text,
-        size: 15.0,
-        caret: true,
-        ..Default::default()
-    };
-    if value.is_empty() {
-        let placeholder = app.pick.as_ref().map_or_else(
-            || {
-                header.as_ref().map_or_else(
-                    || "Jump to a tab, pane or action\u{2026}".to_owned(),
-                    |(_, words)| (*words).to_owned(),
-                )
-            },
-            |chosen| chosen.placeholder(),
-        );
-        scene.caret_and_hint(input, &placeholder, tokens::text_tertiary(chrome.dark));
-    } else {
-        scene.text(input);
+    let placeholder = app.pick.as_ref().map_or_else(
+        || {
+            header.as_ref().map_or_else(
+                || "Jump to a tab, pane or action…".to_owned(),
+                |(_, words)| (*words).to_owned(),
+            )
+        },
+        |chosen| chosen.placeholder(),
+    );
+    crate::app::field_editor::Line {
+        text: &app.query,
+        edit: &app.query_edit,
+        preedit: Some(&app.preedit),
     }
+    .draw(scene, field, 15.0 * text_scale, &placeholder, chrome);
     if app.pick.is_none() && !scoped {
         kit::keycap(
             scene,
@@ -473,15 +506,17 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                         NO_RESULTS_DETAIL.to_owned(),
                     )
                 };
-                kit::empty_state(
-                    scene,
-                    n,
-                    TileKind::Process(None),
-                    &title,
-                    &detail,
-                    None,
-                    chrome,
-                );
+                let tile = if app
+                    .pick
+                    .as_ref()
+                    .and_then(|pick| pick.closed.as_ref())
+                    .is_some_and(|list| matches!(list, recently_closed::RecentlyClosed::Failed(_)))
+                {
+                    TileKind::Problem
+                } else {
+                    TileKind::Process(None)
+                };
+                kit::empty_state(scene, n, tile, &title, &detail, None, chrome);
             }
             _ => {
                 scene.text(UiText {
@@ -517,6 +552,10 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     }
     for (i, rect) in &l.rows {
         let (row, chosen) = (&app.filtered[*i], *i == app.selected);
+        if row["closed_row"] == true {
+            recently_closed::draw::row(scene, *rect, row, chosen, chrome, text_scale);
+            continue;
+        }
         match scope_item(app, row) {
             Some(Item::Row(item)) => {
                 scope_row(app, scene, item, *rect, chosen, &[], chrome);
@@ -551,6 +590,32 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     // header's cap. Nothing to select or run, no hint.
     let mid = l.footer[1] + FOOT * 0.5;
     let mut x = l.footer[0] + 16.0;
+    if closed {
+        if app.filtered.iter().any(|row| row["available"] == true) {
+            x += hint(scene, x, mid, "↵", "bring back", chrome);
+        }
+        if x + 160.0 < l.footer[0] + l.footer[2] - 52.0 {
+            let shortcut = crate::app::keys::chord_of_command(
+                kit::MAC,
+                crate::app::keys::Command::ReopenClosed,
+            );
+            if let Some((mods, key)) = shortcut {
+                let chord = crate::app::palette_rows::chord_string(mods, key);
+                if matches!(
+                    crate::app::keyboard::key_sequence_step(&app.user_bindings, &chord),
+                    crate::app::keyboard::KeySequenceStep::None
+                ) {
+                    let cap = kit::format_chord(&chord, kit::MAC);
+                    hint(scene, x, mid, &cap, "the last one", chrome);
+                }
+            }
+        }
+        if l.footer[2] >= 154.0 {
+            let right = l.footer[0] + l.footer[2] - 16.0 - kit::keycap_width("esc");
+            kit::keycap(scene, right, mid, "esc", kit::CapSurface::Plain, chrome);
+        }
+        return;
+    }
     if let Some(keys) = footer_keys(app) {
         for (cap, label) in keys {
             x += hint(scene, x, mid, &cap, label, chrome);

@@ -124,6 +124,8 @@ pub(super) fn run_action(
         change.call(name, params)
     } else if let Some(cancelled) = connect {
         cx::queued::connect(&cancelled, params, |name, params| worker.call(name, params))
+    } else if name == pick::recently_closed::REOPEN_LAST {
+        pick::recently_closed::reopen_last(|method, params| worker.call(method, params))
     } else if Backend::independent_action(name) {
         worker.call(name, params)
     } else {

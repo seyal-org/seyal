@@ -26,6 +26,14 @@ impl App {
     /// before they destroy run their own confirmation, unless the binding stores `confirm:true`.
     /// Rename actions open their inline field, as they do from the palette.
     pub(super) fn run_user_binding(&mut self, action: &str, params: &Value) {
+        if action == pick::recently_closed::REOPEN_LAST {
+            self.reopen_last_closed();
+            return;
+        }
+        if matches!(action, "edit.undo" | "edit.redo") {
+            self.launch_action(action.into(), self.fill_binding_scope(action, params));
+            return;
+        }
         if self.rename_focused(action, params) {
             return;
         }

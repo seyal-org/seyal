@@ -501,3 +501,79 @@ fn terminal_acp_receipt_serializes_next_prompt_admission() {
         "an admission error and its worker callback share one receipt"
     );
 }
+
+#[test]
+fn acp_state_probe_releases_the_registries_and_rechecks_the_binding() {
+    let runtime = Runtime::new();
+    let started = runtime
+        .call(
+            "agent.start",
+            json!({
+                "name":"probing","kind":"generic","argv":["/bin/sh","-c","read line"]
+            }),
+        )
+        .unwrap();
+    // Keep the supervisor from running a second probe while this one is staged.
+    runtime
+        .adoption_pending
+        .store(true, std::sync::atomic::Ordering::Release);
+    let run_id = started["run_id"].as_str().unwrap();
+    let session = started["session"].as_str().unwrap();
+    let profile = super::super::Profile {
+        command: vec!["/bin/sh".into(), "-c".into(), "sleep 60".into()],
+        ..Default::default()
+    };
+    let driver = Arc::new(Driver::spawn(&profile, "/", &HashMap::new(), &[]).unwrap());
+    runtime.acp.lock().unwrap().by_run.insert(
+        run_id.into(),
+        Managed {
+            name: "probing".into(),
+            run: Identity::new(run_id.into(), None),
+            session: session.into(),
+            connection_id: "original-connection".into(),
+            pane_task: None,
+            provider_session: "provider".into(),
+            cancel: driver.cancel_handle(),
+            control: Arc::default(),
+            driver: driver.clone(),
+            generation: 0,
+            status: Status::Working,
+            stop_reason: None,
+            reply: String::new(),
+            reply_truncated: false,
+            reply_message_id: None,
+            seen_reply_message_ids: HashSet::new(),
+            events: VecDeque::new(),
+            updated_ms: 0,
+        },
+    );
+    let holders = Arc::strong_count(&driver);
+    let child = driver.transport.child.lock().unwrap();
+    std::thread::scope(|threads| {
+        let probe = threads.spawn(|| runtime.publish_acp_state("probing", session));
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        while Arc::strong_count(&driver) == holders && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        let probing = Arc::strong_count(&driver) > holders;
+        if probing {
+            // This update must complete with the child lock still held.
+            let _agents = runtime.agents.locked();
+            runtime
+                .acp
+                .lock()
+                .unwrap()
+                .by_run
+                .get_mut(run_id)
+                .unwrap()
+                .connection_id = "replacement-connection".into();
+        }
+        drop(child);
+        let published = probe.join().unwrap();
+        assert!(
+            probing,
+            "the probe did not release the registries before waiting on the child"
+        );
+        assert!(!published, "a superseded binding was published");
+    });
+}

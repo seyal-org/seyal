@@ -634,6 +634,16 @@ impl Runtime {
                         "only a person can decide a structured agent permission",
                     ));
                 }
+                if r.review
+                    .as_ref()
+                    .is_some_and(|v| v["kind"] == "closed_reopen")
+                    && !crate::access::acts_for_person(&crate::access::current())
+                {
+                    return Err(err(
+                        "denied",
+                        "Only a person can approve reopening a saved connection.",
+                    ));
+                }
                 // A routed agent prompt is answered by a person; an agent must not be able to
                 // dismiss it so that nobody is asked.
                 if a.cancel

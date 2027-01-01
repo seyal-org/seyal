@@ -63,6 +63,16 @@ pub(in crate::app) fn draw_pills(
     })
 }
 
+pub(super) fn field_area([x, y, w, h]: UiRect, pills: &[String]) -> UiRect {
+    let taken: f32 = pills.iter().map(|pill| kit::keycap_width(pill) + 8.0).sum();
+    [
+        x + 36.0 + taken,
+        y + (h - 20.0) * 0.5,
+        (w - 49.0 - taken).max(0.0),
+        20.0,
+    ]
+}
+
 fn draw_field(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColors) {
     let [x, y, w, h] = rect;
     fill(scene, rect, 12.0, tokens::field(colors.dark));
@@ -80,34 +90,13 @@ fn draw_field(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColors
         tokens::text_secondary(colors.dark),
     );
     let pills = app.scopes.pills.tokens();
-    let taken = draw_pills(scene, x + 36.0, y + h * 0.5, &pills, colors);
+    draw_pills(scene, x + 36.0, y + h * 0.5, &pills, colors);
     let hint = app
         .scopes
         .pills
         .level()
         .map_or(PLACEHOLDER, scopes::placeholder);
-    let typed = &app.cx.quick.field;
-    let empty = typed.is_empty() && app.preedit.is_empty();
-    let field = UiText {
-        rect: [
-            x + 36.0 + taken,
-            y + (h - 20.0) * 0.5,
-            (w - 49.0 - taken).max(0.0),
-            20.0,
-        ],
-        text: format!("{typed}{}", app.preedit),
-        color: colors.text,
-        size: 14.0,
-        caret: true,
-        caret_index: Some(typed.chars().count() + app.preedit.chars().count()),
-        ellipsize_start: true,
-        ..UiText::default()
-    };
-    if empty {
-        scene.caret_and_hint(field, hint, tokens::text_secondary(colors.dark));
-    } else {
-        scene.text(field);
-    }
+    super::quick_line(app).draw(scene, field_area(rect, &pills), 14.0, hint, colors);
 }
 
 /// A small filled tile with a white glyph, for the rows no program or host tile stands for.

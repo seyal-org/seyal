@@ -19,8 +19,10 @@ use crate::app::chrome;
 use crate::app::connections_kube::{Context, State as Listing};
 use crate::app::connections_pods::{self as pods, Act, PageRow};
 use crate::app::environment_tag::{self, EnvTag};
+use crate::app::field_editor::{Line, LineKey};
 use crate::app::gpu::{UiShape, UiText};
 use crate::app::kit::{self, ButtonKind, ButtonState, Weight};
+use crate::app::text_edit::{EditCommand, Face, TextEditState};
 use crate::app::tokens;
 
 #[path = "kube_a11y.rs"]
@@ -31,12 +33,15 @@ mod choice;
 mod env_labels;
 #[path = "kube_places.rs"]
 mod layout;
+#[path = "kube_draw.rs"]
+mod paint;
 pub(super) use a11y::keys as a11y_keys;
 pub(super) use a11y::{accessible, accessible_click};
 use choice::{chosen_is_gone, own_namespace, selected, shown};
 use env_labels::{labels, take_labels};
 pub(super) use env_labels::{refresh, tick};
 use layout::{Places, places};
+use paint::{draw_list, draw_panel};
 #[cfg(test)]
 #[path = "kube_page_tests.rs"]
 mod tests;
@@ -128,6 +133,7 @@ struct Inner {
     /// What is typed in the namespace field, when it is not the context's own, with the
     /// context it was typed for: it is never used for another one.
     typed: Option<(String, String)>,
+    namespace_edit: Option<(String, TextEditState)>,
     error: Option<&'static str>,
     /// The lit namespace of the open suggestions, by name.
     suggesting: Option<String>,
@@ -491,408 +497,6 @@ fn words(
     }
 }
 
-/// The context tile: a seven-sided mark on the cluster's hue.
-fn tile(scene: &mut UiScene, [x, y]: [f32; 2], size: f32) {
-    scene.shape(UiShape {
-        rect: [x, y, size, size],
-        fill: [0x7d, 0x87, 0xea, 255],
-        fill_end: Some([0x4c, 0x57, 0xc4, 255]),
-        radii: [size * 0.28; 4],
-        ..UiShape::default()
-    });
-    let k = size * 0.62 / 16.0;
-    let o = [x + size * 0.19, y + size * 0.19];
-    let p = |a: f32, b: f32| [o[0] + a * k, o[1] + b * k];
-    let ring = [
-        p(8.0, 1.5),
-        p(13.2, 4.1),
-        p(14.3, 9.5),
-        p(10.7, 14.0),
-        p(5.3, 14.0),
-        p(1.7, 9.5),
-        p(2.8, 4.1),
-    ];
-    for i in 0..ring.len() {
-        let next = ring[(i + 1) % ring.len()];
-        scene.shape(UiShape::stroke(ring[i], next, 1.3, tokens::ON_LENS));
-    }
-    let centre = p(8.0, 8.2);
-    scene.shape(UiShape {
-        rect: [centre[0] - 2.0 * k, centre[1] - 2.0 * k, 4.0 * k, 4.0 * k],
-        border: tokens::ON_LENS,
-        border_width: Some(1.3),
-        radii: [2.0 * k; 4],
-        ..UiShape::default()
-    });
-}
-
-fn button(
-    hot: bool,
-    scene: &mut UiScene,
-    rect: UiRect,
-    label: &str,
-    kind: ButtonKind,
-    colors: ChromeColors,
-) {
-    let state = ButtonState {
-        hot,
-        ..ButtonState::default()
-    };
-    kit::pill_button(scene, rect, label, kind, state, None, colors);
-}
-
-fn draw_list(
-    app: &App,
-    scene: &mut UiScene,
-    at: &Places,
-    list: UiRect,
-    labels: &[(String, EnvTag)],
-    colors: ChromeColors,
-) {
-    let [x, y, w, _] = list;
-    let second = tokens::text_secondary(colors.dark);
-    words(
-        scene,
-        [x + 18.0, y + 10.0, w - 36.0, 18.0],
-        CAPTION,
-        12.0,
-        second,
-        Weight::Semibold,
-    );
-    for (i, (line, bad)) in notice_lines(app, w).into_iter().enumerate() {
-        let rect = [x + 18.0, y + 32.0 + i as f32 * 18.0, w - 36.0, 18.0];
-        let color = if bad { colors.danger } else { second };
-        words(scene, rect, &line, 12.0, color, Weight::Regular);
-    }
-    let hovered = at.context_at(app.logical_pointer());
-    let contexts = shown(app);
-    let here = selected(app).map(|c| c.name);
-    let (focus, ring) = {
-        let s = app.cx.kube.0.borrow();
-        (s.focus, s.ring)
-    };
-    if contexts.is_empty() {
-        words(
-            scene,
-            [x + 18.0, y + rows_top(app, w) + 6.0, w - 36.0, 18.0],
-            NO_MATCH,
-            12.0,
-            second,
-            Weight::Regular,
-        );
-    }
-    let start = scene.len();
-    for (i, rect) in &at.rows {
-        let context = &contexts[*i];
-        let [rx, ry, rw, rh] = *rect;
-        let on = is_here(context, here.as_deref());
-        if on {
-            scene.shape(super::view::raised_row(*rect, 10.0, colors.dark));
-            if ring && focus == Focus::List {
-                kit::focus_ring(scene, *rect, colors);
-            }
-        } else if hovered == Some(*i) {
-            chrome::shape(scene, *rect, 10.0, tokens::hover(colors.dark), [0; 4]);
-        }
-        let mid = ry + rh * 0.5;
-        tile(scene, [rx + 10.0, mid - 12.0], 24.0);
-        let mut right = rx + rw - 10.0;
-        if let Some(tag) = tag_of(labels, &context.name) {
-            let wide = environment_tag::compact_width(tag);
-            right -= wide;
-            environment_tag::draw(scene, [right, mid - 10.0, wide, 20.0], tag, colors);
-            right -= 10.0;
-        }
-        if context.current {
-            let wide = kit::text_width(DEFAULT, 12.0) + 4.0;
-            right -= wide;
-            words(
-                scene,
-                [right, mid - 9.0, wide, 18.0],
-                DEFAULT,
-                12.0,
-                second,
-                Weight::Regular,
-            );
-            right -= 10.0;
-        }
-        let left = rx + 44.0;
-        let room = (right - left).max(0.0);
-        words(
-            scene,
-            [left, ry + 9.0, room, 18.0],
-            &kit::fit_end(&context.name, 13.0, Weight::Medium, room),
-            13.0,
-            colors.text,
-            Weight::Medium,
-        );
-        let namespace = match &context.unusable {
-            Some(why) => format!("Cannot be used: {why}"),
-            None => format!("Namespace {}", own_namespace(context)),
-        };
-        words(
-            scene,
-            [left, ry + 28.0, room, 16.0],
-            &kit::fit_end(&namespace, 12.0, Weight::Regular, room),
-            12.0,
-            second,
-            Weight::Regular,
-        );
-    }
-    scene.clip_rows_from(start, at.context_rows);
-}
-
-fn draw_field(app: &App, scene: &mut UiScene, at: &Places, value: &str, colors: ChromeColors) {
-    let (focus, bad) = {
-        let s = app.cx.kube.0.borrow();
-        (s.focus, s.error.is_some())
-    };
-    let focused = focus == Focus::Namespace;
-    let border = if bad {
-        colors.danger
-    } else if focused {
-        colors.accent
-    } else {
-        [0; 4]
-    };
-    let [x, y, w, h] = at.field;
-    scene.shape(UiShape {
-        rect: at.field,
-        fill: tokens::field(colors.dark),
-        border,
-        border_width: Some(if border == [0; 4] { 0.0 } else { 1.5 }),
-        radii: [9.0; 4],
-        ..UiShape::default()
-    });
-    let text = UiText {
-        rect: [x + 11.0, y, (w - 18.0).max(0.0), h],
-        text: if focused {
-            format!("{value}{}", app.preedit)
-        } else {
-            value.to_owned()
-        },
-        color: colors.text,
-        size: 13.0,
-        mono: true,
-        caret: focused,
-        ..UiText::default()
-    };
-    scene.text(text);
-}
-
-fn draw_panel(
-    app: &App,
-    scene: &mut UiScene,
-    at: &Places,
-    panel: UiRect,
-    labels: &[(String, EnvTag)],
-    colors: ChromeColors,
-) {
-    let Some(context) = selected(app) else {
-        return;
-    };
-    let second = tokens::text_secondary(colors.dark);
-    let [px, py, pw, _] = panel;
-    let left = px + 14.0;
-    let mut right = px + pw - 14.0;
-    tile(scene, [left, py + 16.0], 32.0);
-    if let Some(tag) = tag_of(labels, &context.name) {
-        let wide = environment_tag::compact_width(tag);
-        right -= wide;
-        environment_tag::draw(scene, [right, py + 22.0, wide, 20.0], tag, colors);
-        right -= 10.0;
-    }
-    let room = (right - left - 42.0).max(0.0);
-    words(
-        scene,
-        [left + 42.0, py + 14.0, room, 20.0],
-        &kit::fit_end(&context.name, 16.0, Weight::Semibold, room),
-        16.0,
-        colors.text,
-        Weight::Semibold,
-    );
-    let cluster = context
-        .cluster
-        .as_ref()
-        .map_or_else(|| "No cluster named".to_owned(), |c| format!("Cluster {c}"));
-    words(
-        scene,
-        [left + 42.0, py + 35.0, room, 16.0],
-        &kit::fit_end(&cluster, 12.0, Weight::Regular, room),
-        12.0,
-        second,
-        Weight::Regular,
-    );
-    words(
-        scene,
-        [left, at.field[1] - 20.0, at.field[2], 16.0],
-        "Namespace",
-        12.0,
-        second,
-        Weight::Semibold,
-    );
-    let value = namespace(app, &context);
-    draw_field(app, scene, at, &value, colors);
-    let hot = contains(at.open, app.logical_pointer());
-    button(hot, scene, at.open, OPEN_SHELL, ButtonKind::Primary, colors);
-    let error = app.cx.kube.0.borrow().error;
-    for (rect, line) in &at.help {
-        let color = if Some(line.as_str()) == error {
-            colors.danger
-        } else {
-            second
-        };
-        words(scene, *rect, line, 12.0, color, Weight::Regular);
-    }
-    scene.shape(UiShape {
-        rect: [left, at.rule, pw - 28.0, 1.0],
-        fill: tokens::line(colors.dark),
-        ..UiShape::default()
-    });
-    let pods = shown_pods(app, &context);
-    let read = match &pods {
-        Shown::Listed(read) => Some(read),
-        _ => None,
-    };
-    let [hx, hy, hw, hh] = at.heading;
-    words(
-        scene,
-        [hx, hy, hw, hh],
-        &heading(read),
-        12.0,
-        second,
-        Weight::Semibold,
-    );
-    let label = if last_read(app, &context).is_some() {
-        REFRESH
-    } else {
-        SHOW_PODS
-    };
-    let hot = contains(at.load, app.logical_pointer());
-    button(hot, scene, at.load, label, ButtonKind::Secondary, colors);
-    let (focus, ring, pod) = {
-        let s = app.cx.kube.0.borrow();
-        (s.focus, s.ring, s.pod)
-    };
-    let line_at = |scene: &mut UiScene, top: f32, value: &str, color| {
-        for (i, row) in kit::wrap_lines(value, pw - 28.0, 12.0, 6)
-            .iter()
-            .enumerate()
-        {
-            let rect = [left, top + i as f32 * 18.0, pw - 28.0, 18.0];
-            words(scene, rect, row, 12.0, color, Weight::Regular);
-        }
-    };
-    match &pods {
-        Shown::Reading => line_at(scene, at.below, READING_PODS, second),
-        Shown::NotAsked => line_at(scene, at.below, LOOK, second),
-        Shown::Failed(why) => line_at(scene, at.below, why, colors.danger),
-        Shown::Listed(p) if p.rows.is_empty() => {
-            line_at(scene, at.below, &no_pods(&p.namespace), second);
-        }
-        Shown::Listed(p) => {
-            let start = scene.len();
-            let hovered = at.pod_button_at(app.logical_pointer());
-            for (i, rect) in &at.pods {
-                let Some(row) = p.rows.get(*i) else { continue };
-                let [rx, ry, rw, rh] = *rect;
-                let on = *i == pod;
-                if on {
-                    scene.shape(super::view::raised_row(*rect, 10.0, colors.dark));
-                }
-                let tone = colors.status_color(pods::status_of(&row.status));
-                let mid = ry + rh * 0.5;
-                chrome::shape(scene, [rx + 10.0, mid - 4.0, 8.0, 8.0], 4.0, tone, [0; 4]);
-                let end = match at.buttons.first().filter(|_| on) {
-                    Some(first) => first[0] - 8.0,
-                    None => rx + rw - 10.0,
-                };
-                let text_left = rx + 28.0;
-                let room = (end - text_left).max(0.0);
-                words(
-                    scene,
-                    [text_left, ry + 7.0, room, 18.0],
-                    &kit::fit_end(&row.name, 13.0, Weight::Medium, room),
-                    13.0,
-                    colors.text,
-                    Weight::Medium,
-                );
-                let status_w = kit::text_width(&row.status, 12.0) + 2.0;
-                words(
-                    scene,
-                    [text_left, ry + 26.0, status_w.min(room), 16.0],
-                    &row.status,
-                    12.0,
-                    tone,
-                    Weight::Regular,
-                );
-                if !row.rest.is_empty() && room > status_w {
-                    let rest = format!(" \u{b7} {}", row.rest);
-                    let left = room - status_w;
-                    words(
-                        scene,
-                        [text_left + status_w, ry + 26.0, left, 16.0],
-                        &kit::fit_end(&rest, 12.0, Weight::Regular, left),
-                        12.0,
-                        second,
-                        Weight::Regular,
-                    );
-                }
-                if on {
-                    for (k, (rect, act)) in at.buttons.iter().zip(pods::ACTS).enumerate() {
-                        let kind = if act == Act::Shell {
-                            ButtonKind::Primary
-                        } else {
-                            ButtonKind::Secondary
-                        };
-                        button(hovered == Some(k), scene, *rect, act.label(), kind, colors);
-                        if ring && focus == Focus::Pods(k) {
-                            kit::focus_ring(scene, *rect, colors);
-                        }
-                    }
-                }
-            }
-            if p.omitted > 0 {
-                let end = at.below + p.rows.len() as f32 * POD - app.cx.kube.0.borrow().scroll;
-                line_at(scene, end + 4.0, &omitted_words(p.omitted), second);
-            }
-            scene.clip_rows_from(start, at.pod_rows);
-        }
-    }
-    if ring {
-        match focus {
-            Focus::Open => kit::focus_ring(scene, at.open, colors),
-            Focus::Load => kit::focus_ring(scene, at.load, colors),
-            _ => {}
-        }
-    }
-    let suggesting = app.cx.kube.0.borrow().suggesting.clone();
-    if let (Some(lit), Some(first), Some(last)) =
-        (suggesting, at.suggest.first(), at.suggest.last())
-    {
-        let surface = [
-            first.1[0],
-            first.1[1] - 4.0,
-            first.1[2],
-            last.1[1] + last.1[3] - first.1[1] + 8.0,
-        ];
-        kit::popover_surface(scene, surface, kit::Radius::Popover, colors);
-        for ((_, rect), (name, note)) in at.suggest.iter().zip(suggestions(app, &context)) {
-            let row = [rect[0] + 4.0, rect[1], rect[2] - 8.0, rect[3]];
-            let spec = kit::RowSpec {
-                hint: Some(&note),
-                ..kit::RowSpec::new(&name)
-            };
-            let state = if name == lit || contains(row, app.logical_pointer()) {
-                kit::RowState::Selected
-            } else {
-                kit::RowState::Normal
-            };
-            kit::menu_row(scene, row, &spec, state, colors);
-        }
-    }
-}
-
 /// `context` is the one `connections.show` named; [`selected`] reads it from the request.
 pub(super) fn draw(
     app: &App,
@@ -1004,6 +608,7 @@ fn choose(app: &App, name: &str) {
     if state.selected.as_deref() != Some(name) {
         state.selected = Some(name.to_owned());
         state.typed = None;
+        state.namespace_edit = None;
         state.error = None;
         state.pod = 0;
         state.kept_pod = None;
@@ -1012,7 +617,46 @@ fn choose(app: &App, name: &str) {
     state.suggesting = None;
 }
 
+const NAMESPACE_LIMIT: usize = 63;
+const NAMESPACE_LENGTH: &str = "A namespace can have at most 63 characters.";
+const NAMESPACE_FACE: Face = Face {
+    size: 13.0,
+    mono: true,
+};
+
+fn namespace_area([x, y, w, h]: UiRect) -> UiRect {
+    [x + 11.0, y, (w - 18.0).max(0.0), h]
+}
+
+fn namespace_editor<'a>(
+    state: &'a mut Inner,
+    context: &Context,
+    value: &mut String,
+) -> &'a mut TextEditState {
+    let (name, edit) = state.namespace_edit.get_or_insert_with(Default::default);
+    if *name != context.name {
+        name.clone_from(&context.name);
+        *edit = TextEditState::default();
+        edit.apply(value, EditCommand::SelectAll, 4 * NAMESPACE_LIMIT);
+    }
+    edit
+}
+
+pub(super) fn namespace_focused(app: &App) -> bool {
+    app.cx.kube.0.borrow().focus == Focus::Namespace
+}
+
+pub(super) fn focus_search(app: &App) {
+    focus_on(app, Focus::List);
+}
+
 fn focus_on(app: &App, focus: Focus) {
+    if focus == Focus::Namespace
+        && let Some(context) = selected(app)
+    {
+        let mut value = namespace(app, &context);
+        namespace_editor(&mut app.cx.kube.0.borrow_mut(), &context, &mut value);
+    }
     let mut state = app.cx.kube.0.borrow_mut();
     state.focus = focus;
     state.suggesting = None;
@@ -1022,13 +666,17 @@ fn focus_on(app: &App, focus: Focus) {
 /// has the keyboard and nothing is asked.
 fn checked_namespace(app: &mut App, context: &Context) -> Option<String> {
     let value = namespace(app, context);
-    let ok = pods::namespace_ok(&value);
-    app.cx.kube.0.borrow_mut().error = (!ok).then_some(NAMESPACE_RULE);
-    if !ok {
+    let error = if value.chars().count() > NAMESPACE_LIMIT {
+        Some(NAMESPACE_LENGTH)
+    } else {
+        (!pods::namespace_ok(&value)).then_some(NAMESPACE_RULE)
+    };
+    app.cx.kube.0.borrow_mut().error = error;
+    if let Some(why) = error {
         focus_on(app, Focus::Namespace);
-        app.announce(NAMESPACE_RULE.to_owned());
+        app.announce(why.to_owned());
     }
-    ok.then_some(value)
+    error.is_none().then_some(value)
 }
 
 /// Whether `value` is another namespace than the one the context uses by itself (its own, or
@@ -1231,14 +879,18 @@ fn suggest_key(app: &mut App, key: &WinitKey) -> bool {
 }
 
 fn pick(app: &mut App, name: Option<String>) {
-    let context = selected(app).map(|c| c.name);
-    {
+    if let Some((context, name)) = selected(app).zip(name) {
+        let mut value = namespace(app, &context);
+        namespace_editor(&mut app.cx.kube.0.borrow_mut(), &context, &mut value).apply(
+            &mut value,
+            EditCommand::SelectAll,
+            4 * NAMESPACE_LIMIT,
+        );
+        replace_namespace(app, &context, value, &name);
+    } else {
         let mut state = app.cx.kube.0.borrow_mut();
         state.suggesting = None;
         state.error = None;
-        if let Some(picked) = context.zip(name) {
-            state.typed = Some(picked);
-        }
     }
     redraw(app);
 }
@@ -1251,12 +903,48 @@ fn activate(app: &mut App, focus: Focus, split: bool) {
     }
 }
 
+fn namespace_key(app: &mut App, key: &WinitKey) -> bool {
+    let Some(context) = selected(app) else {
+        return false;
+    };
+    let mut value = namespace(app, &context);
+    let selected = namespace_editor(&mut app.cx.kube.0.borrow_mut(), &context, &mut value)
+        .selection(&value)
+        .map(|range| value[range].to_owned());
+    let Some(edit) = app.line_key(key, selected) else {
+        return false;
+    };
+    match edit {
+        LineKey::Edit(command) => {
+            let before = value.clone();
+            let mut state = app.cx.kube.0.borrow_mut();
+            namespace_editor(&mut state, &context, &mut value).apply(
+                &mut value,
+                command,
+                4 * NAMESPACE_LIMIT,
+            );
+            if value != before {
+                state.typed = Some((context.name, value));
+                state.error = None;
+                state.suggesting = None;
+            }
+        }
+        LineKey::Paste(text) => app.cx_text(&text),
+        LineKey::Consumed => {}
+    }
+    redraw(app);
+    true
+}
+
 pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
     follow_search(app);
     if suggest_key(app, key) {
         return true;
     }
     let focus = app.cx.kube.0.borrow().focus;
+    if focus == Focus::Namespace && namespace_key(app, key) {
+        return true;
+    }
     let shift = app.modifiers.shift_key();
     let split = app.modifiers.alt_key();
     match key {
@@ -1298,16 +986,6 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
         {
             activate(app, focus, split);
         }
-        WinitKey::Named(NamedKey::Backspace) if focus == Focus::Namespace => {
-            let Some(context) = selected(app) else {
-                return true;
-            };
-            let mut value = namespace(app, &context);
-            value.pop();
-            let mut state = app.cx.kube.0.borrow_mut();
-            state.typed = Some((context.name, value));
-            state.error = None;
-        }
         WinitKey::Named(NamedKey::Escape) if focus != Focus::List => {
             focus_on(app, Focus::List);
         }
@@ -1317,41 +995,53 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
     true
 }
 
+fn replace_namespace(app: &App, context: &Context, mut value: String, line: &str) {
+    if line.is_empty() {
+        return;
+    }
+    let before = value.clone();
+    let mut state = app.cx.kube.0.borrow_mut();
+    let fits = namespace_editor(&mut state, context, &mut value).insert_chars(
+        &mut value,
+        line,
+        NAMESPACE_LIMIT,
+    );
+    state.error = (!fits).then_some(NAMESPACE_LENGTH);
+    if fits && value != before {
+        state.typed = Some((context.name.clone(), value));
+    }
+    state.suggesting = None;
+}
+
 /// Typed or pasted text, for the namespace field. False leaves it to the header's search.
 pub(super) fn text(app: &mut App, line: &str) -> bool {
-    if app.cx.kube.0.borrow().focus != Focus::Namespace {
+    if !namespace_focused(app) {
         return false;
     }
     let Some(context) = selected(app) else {
         return false;
     };
-    // The first key replaces the value the field started with.
-    let typed_here = app
-        .cx
-        .kube
-        .0
-        .borrow()
-        .typed
-        .as_ref()
-        .is_some_and(|t| t.0 == context.name);
-    let fresh = !typed_here;
-    let mut value = if fresh {
-        String::new()
-    } else {
-        namespace(app, &context)
-    };
-    // All of an insert or none of it: a cut namespace would name another one.
-    let fits = value.chars().count() + line.chars().count() <= 63;
-    if fits {
-        value.push_str(line);
-    }
-    let mut state = app.cx.kube.0.borrow_mut();
-    state.typed = Some((context.name, value));
-    state.error = (!fits).then_some(NAMESPACE_RULE);
-    state.suggesting = None;
-    drop(state);
+    replace_namespace(app, &context, namespace(app, &context), line);
     redraw(app);
     true
+}
+
+fn point_namespace(app: &mut App, rect: UiRect, x: f32) {
+    let Some(context) = selected(app) else {
+        return;
+    };
+    let mut value = namespace(app, &context);
+    let mut state = app.cx.kube.0.borrow_mut();
+    let edit = namespace_editor(&mut state, &context, &mut value);
+    let at = Line {
+        text: &value,
+        edit,
+        preedit: Some(&app.preedit),
+    }
+    .hit_face(namespace_area(rect), NAMESPACE_FACE, x);
+    edit.with_editor(&mut value, false, 4 * NAMESPACE_LIMIT, |editor| {
+        editor.point(at, false, app.modifiers.shift_key());
+    });
 }
 
 pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
@@ -1388,6 +1078,7 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
         }
     } else if inside(at.field) {
         focus_on(app, Focus::Namespace);
+        point_namespace(app, at.field, point[0]);
         open_suggestions(app);
     } else if inside(at.open) {
         focus_on(app, Focus::Open);

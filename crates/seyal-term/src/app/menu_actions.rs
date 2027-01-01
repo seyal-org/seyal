@@ -12,6 +12,7 @@ impl App {
             .as_array()
             .map_or(0, Vec::len);
         MenuState {
+            edits: macos_menu::edit_labels(self.rt.restarts()),
             has_pane: !self.focused.is_empty(),
             tabs: active_workspace_tabs(&self.last_layout).len(),
             workspaces,
@@ -107,6 +108,9 @@ impl App {
             MenuAction::Command(command) => self.run_command(command),
             MenuAction::Palette => self.open_palette_list(""),
             MenuAction::GoToWorkspace => self.open_palette_list("workspace."),
+            MenuAction::UndoEdit => self.launch_action("edit.undo".into(), json!({})),
+            MenuAction::RedoEdit => self.launch_action("edit.redo".into(), json!({})),
+            MenuAction::RecentlyClosed => self.open_palette_for(pick::recently_closed::LIST),
             MenuAction::Copy => self.copy_selection(&mut crate::clipboard::RealClipboard),
             MenuAction::Paste => self.handle_paste(),
             MenuAction::CloseTab => {

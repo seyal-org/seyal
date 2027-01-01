@@ -248,6 +248,12 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "",
     ),
     row(
+        "closed.reopen",
+        Session,
+        "ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a|-A [-o ServerAliveInterval=<n>] -- <dest>",
+        "Reconnect an ended pane to its saved host, after a person confirms. **Not in release 1.0.0.**",
+    ),
+    row(
         "remote.open_typed",
         Session,
         "ssh <your words>",
@@ -370,6 +376,16 @@ const fn via(action: &'static str, via: &'static str, when: &'static str) -> Del
 }
 
 pub const DELEGATES: &[Delegate] = &[
+    via(
+        "closed.reopen_last",
+        "closed.reopen",
+        "same confirmation for the newest item. **Not in release 1.0.0.**",
+    ),
+    via(
+        "edit.undo",
+        "closed.reopen",
+        "when undoing a close that needs to reconnect. **Not in release 1.0.0.**",
+    ),
     via(
         "remote.open_url",
         "forward.open",

@@ -18,6 +18,7 @@ use crate::{agents_api::StateEvidence, proto::ErrorBody, runtime::Runtime};
 #[path = "task_watch/failure.rs"]
 mod failure;
 pub(super) use failure::FailedTurn;
+use failure::FailureDecision;
 #[cfg(test)]
 #[path = "task_watch/failure_tests.rs"]
 mod failure_tests;
@@ -32,6 +33,7 @@ impl Runtime {
             self.x_state_in_session(child, Some(session))
                 .map(|(view, _)| (view, None))
         } else {
+            self.expire_failed_turns_before_sample(child, session);
             self.x_state_with_evidence(child, Some(session))
                 .map(|(view, _, evidence)| (view, Some(evidence)))
         }
@@ -64,6 +66,7 @@ impl Runtime {
         if view["driver"] != "acp" {
             if let Some(evidence) = evidence
                 && self.resolve_pty_failure_at(id, ext, view, evidence, Instant::now())
+                    != FailureDecision::Unhandled
             {
                 return true;
             }
@@ -205,6 +208,9 @@ impl Runtime {
                 true
             }) {
                 return true;
+            }
+            if view["driver"] != "acp" {
+                return false;
             }
         } else if super::ended(&view) {
             self.set_status(id, "orphaned", Some("the recipient ended without settling"));
@@ -365,31 +371,27 @@ impl Runtime {
             source,
             at_ms: now_ms(),
         };
-        let stored = self.x_team(|i| {
-            let Some(task) = i.tasks.get_mut(id) else {
-                return false;
-            };
+        let publish_handover = self.x_team(|i| {
+            let task = i.tasks.get_mut(id)?;
             if task.child != child
                 || task.child_session != session
                 || task.result.is_some()
                 || task.status == "cancel_requested"
                 || is_terminal(&task.status)
             {
-                return false;
+                return None;
             }
-            let Some(e) = task.ext.as_mut() else {
-                return false;
-            };
-            if e.submission != Some(generation) || e.inference_claimed {
-                return false;
+            let e = task.ext.as_mut()?;
+            if e.submission != Some(generation) || e.inference_claimed || e.has_failed_turn() {
+                return None;
             }
             e.inferred.get_or_insert_with(|| found.clone());
-            true
-        });
-        if !stored {
-            return None;
-        }
+            Some(super::task_borrowed::settled_handover_reply(task).is_some())
+        })?;
         self.persist_task(id);
+        if publish_handover {
+            self.publish_await_state(session);
+        }
         Some(found)
     }
 
@@ -534,6 +536,7 @@ impl Runtime {
             if current.run_id != ext.run_id
                 || current.submission != ext.submission
                 || current.inference_claimed
+                || current.has_failed_turn()
                 || view["run_id"].as_str() != ext.run_id.as_deref()
                 || view["submission"]["generation"].as_u64() != ext.submission
             {

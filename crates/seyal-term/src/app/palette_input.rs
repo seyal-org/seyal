@@ -9,7 +9,8 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 /// The most of a plain search, and of any query the command search is asked about.
-const SEARCH_QUERY_CHARS: usize = 200;
+pub(super) const SEARCH_QUERY_CHARS: usize = 200;
+pub(super) const SEARCH_QUERY_BYTES: usize = SEARCH_QUERY_CHARS * 4;
 
 pub(super) fn bounded_pane_query(query: &str) -> String {
     query
@@ -677,6 +678,8 @@ impl App {
     /// `from_list`: Esc in the form returns to the list rather than closing the palette.
     pub(super) fn start_palette_action(&mut self, name: String, row: &Value, from_list: bool) {
         match name.as_str() {
+            pick::recently_closed::LIST => return self.request_recently_closed(from_list),
+            pick::recently_closed::REOPEN_LAST => return self.reopen_last_closed(),
             "Settings…" => {
                 self.set_overlay(Overlay::None);
                 return self.open_settings(None);
@@ -717,6 +720,7 @@ impl App {
         }
         self.list_before = pick::Saved {
             query: self.query.clone(),
+            query_edit: self.query_edit.clone(),
             rows: self.filtered.clone(),
             selected: self.selected,
         };
@@ -810,6 +814,9 @@ impl App {
 
     /// Builds the form of a chosen command from what the worker fetched.
     fn finish_palette_action(&mut self, name: String, row: Value, from_list: bool, fetched: Value) {
+        if name == pick::recently_closed::LIST {
+            return self.recently_closed_loaded(fetched);
+        }
         if let Some(agents) = fetched["agents"].as_array() {
             self.palette_agents = agents.clone();
         }

@@ -50,14 +50,14 @@ impl App {
     }
 
     pub(super) fn enter_pick(&mut self, chosen: pick::Pick) {
-        self.query.clear();
+        self.clear_overlay_query();
         self.preedit.clear();
         self.pick = Some(chosen);
         self.show_pick_rows();
     }
 
     /// The rows for what is typed. With nothing typed the current choice is highlighted.
-    fn show_pick_rows(&mut self) {
+    pub(super) fn show_pick_rows(&mut self) {
         let Some(chosen) = &self.pick else {
             return;
         };
@@ -81,6 +81,12 @@ impl App {
 
     /// Runs the choice shown in row `index`; a choice that cannot be picked does nothing.
     pub(super) fn pick_choose(&mut self, index: usize) {
+        if let Some(closed) = self.pick.as_ref().and_then(|pick| pick.closed.clone()) {
+            if let Some(row) = self.filtered.get(index).cloned() {
+                self.activate_recently_closed(&closed, &row);
+            }
+            return;
+        }
         let Some(option) = self
             .filtered
             .get(index)
@@ -103,12 +109,16 @@ impl App {
         let Some(chosen) = self.pick.take() else {
             return;
         };
+        if chosen.closed.is_some() {
+            self.form_prep = None;
+        }
         if !chosen.can_back {
             self.set_overlay(Overlay::None);
             return;
         }
         let saved = chosen.saved;
         self.query = saved.query;
+        self.query_edit = saved.query_edit;
         self.filtered = saved.rows;
         self.selected = saved.selected;
         // A menu opened from a pick list returns to that list, as it was.
@@ -125,14 +135,30 @@ impl App {
 
     /// Typed or pasted text goes to the filter.
     pub(super) fn pick_text(&mut self, text: &str) {
-        self.push_palette_query(text);
-        self.show_pick_rows();
+        self.type_palette_query(text);
     }
 
     pub(super) fn pick_key(&mut self, key: &WinitKey, leader: bool) {
+        if self.pick.as_ref().is_some_and(|pick| pick.closed.is_some())
+            && let Some((mods, reopen)) =
+                keys::chord_of_command(cfg!(target_os = "macos"), keys::Command::ReopenClosed)
+            && keyboard::key_chord(key, self.modifiers).as_deref()
+                == Some(&palette_rows::chord_string(mods, reopen))
+            && !self.user_binding_claims(key)
+        {
+            return self.reopen_last_closed();
+        }
+        if matches!(key, WinitKey::Named(NamedKey::Backspace)) && self.query.is_empty() {
+            self.pick_back();
+            self.force_dirty = true;
+            return;
+        }
         if self.is_actions_key(key) {
             self.open_row_actions();
             self.force_dirty = true;
+            return;
+        }
+        if self.palette_edit_key(key) {
             return;
         }
         if self.chord_held() {
@@ -151,11 +177,6 @@ impl App {
                 self.selected = (self.selected + 1).min(self.filtered.len().saturating_sub(1));
             }
             WinitKey::Named(NamedKey::ArrowUp) => self.selected = self.selected.saturating_sub(1),
-            WinitKey::Named(NamedKey::Backspace) if self.query.is_empty() => self.pick_back(),
-            WinitKey::Named(NamedKey::Backspace) => {
-                self.query.pop();
-                self.show_pick_rows();
-            }
             // The key after the leader is a shortcut of its own, never text.
             WinitKey::Character(t) if !leader => self.pick_text(t),
             _ => {}

@@ -28,6 +28,7 @@ pub(crate) struct StateEvidence {
     pub(crate) generation: u64,
     pub(crate) hint: Option<ReportIdentity>,
     pub(crate) correlated: Option<ReportIdentity>,
+    pub(crate) failed_report_id: Option<u64>,
     pub(crate) approval_guard: Option<ApprovalGuard>,
     pub(crate) discovered_pgid: Option<i32>,
     pub(crate) foreground: Option<i32>,
