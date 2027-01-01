@@ -51,6 +51,10 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 
 **Not in release 1.0.0.** Pass `create_if_absent: true` to `layout.template.save` to save only when the name is unused. An existing name returns a `conflict` error. By default, this action replaces an existing layout of the same name.
 
+**Not in release 1.0.0.** `layout.move` moves a pane or a tab to a new tab, beside another pane, into another tab or to a new workspace. It needs the `control` scope and returns where the item was, with a receipt that puts it back.
+
+**Not in release 1.0.0.** `session.command_results` lists the finished commands of a shell that reports them, newest first, with line count, duration and exit status. `session.copy_command` reads the kept output of one, its command, or both. Both need only the `read` scope.
+
 ## Agents and coordination
 
 | What it is for | Actions |
@@ -83,6 +87,7 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | Group tasks, agents, checkouts and files | `work.archive`, `work.close`, `work.create`, `work.decide`, `work.get`, `work.link`, `work.list`, `work.search` |
 | The command that verifies a task | `verify.configure`, `verify.get` |
 | Review links, summaries and decisions | `review.comment`, `review.decide`, `review.link`, `review.list`, `review.send`, `review.summary` |
+| Edit, resolve and delete review comments, mark them as fixed, and undo one change in a file | `changes.revert_hunk`, `review.delete`, `review.edit`, `review.fixed`, `review.resolve` (**Not in release 1.0.0.**) |
 | Checks a worktree must pass | `gate.record`, `gate.require`, `gate.run`, `gate.status` |
 | Records of what an operation did | `receipt.finish`, `receipt.get`, `receipt.list`, `receipt.resolve`, `receipt.start` |
 | Registered files and whether they changed | `artifact.get`, `artifact.list`, `artifact.prune`, `artifact.register`, `artifact.remove`, `artifact.retain`, `artifact.verify` |
@@ -95,6 +100,8 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | Turn a remote address into a repository name | `repo.identity` |
 | Commit, push, open a pull request and merge, each with approval | `ship.commit`, `ship.merge`, `ship.merge_check`, `ship.pr`, `ship.preview`, `ship.push` |
 | Commit and push a confirmed revision | `publish.commit`, `publish.confirm`, `publish.push`, `publish.status` |
+
+**Not in release 1.0.0.** Saved workflows have their own actions, for the CLI, MCP and socket API: `workflow.list`, `workflow.get`, `workflow.check`, `workflow.import` and `workflow.runs` need `read`; `workflow.save`, `workflow.delete`, `workflow.run`, `workflow.stop` and `workflow.resume` need `control`. See [Workflows](/terminal/workflows/). The window has no workflow screen yet.
 
 ## Requests and permissions
 
@@ -138,8 +145,9 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | Open a saved host in a pane | `remote.exec`, `remote.fetch_open`, `remote.open_session`, `remote.open_typed`, `remote.open_url`, `remote.read_file`, `remote.reopen_session`, `remote.session`, `remote.write_file` |
 | Port forwards | `forward.close`, `forward.list`, `forward.open`, `forward.rule_add`, `forward.rule_edit`, `forward.rule_list`, `forward.rule_remove`, `forward.socket` |
 | SSH keys | `sshkey.add_to_agent`, `sshkey.generate`, `sshkey.list`, `sshkey.public_key` |
-| Kubernetes contexts, pods and logs | `kube.contexts`, `kube.exec_pane`, `kube.label_context`, `kube.logs_pane`, `kube.open_pane`, `kube.pane_context`, `kube.pane_set`, `kube.pods`, `kube.port_forward` |
+| Kubernetes contexts, pods and logs | `kube.contexts`, `kube.exec_pane`, `kube.logs_pane`, `kube.open_pane`, `kube.pane_context`, `kube.pods`, `kube.port_forward` |
 | List up to 300 namespaces in the named Kubernetes `context` (**Not in release 1.0.0**) | `kube.namespaces` |
+| Give a Kubernetes context a label such as `prod`, or change one pane’s context or namespace (**Not in release 1.0.0**) | `kube.label_context`, `kube.pane_set` |
 | Find listening ports on this machine | `port.discover` |
 | Print a config snippet for an SSH server you run yourself | `service.ssh_config` |
 | Processor and memory use of sessions and this machine | `resource.host`, `resource.sessions` |

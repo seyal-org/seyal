@@ -44,7 +44,7 @@ See [session state and restore](/terminal/session-state/) before ending the serv
 
 ## Save and run a workflow through Core
 
-**Not in release 1.0.0.** These actions are available in builds that include the saved workflow action registry. Run `seyal --ctl help workflow.run` to check your build.
+**Not in release 1.0.0.** These actions are available in builds that include the saved workflow action registry. Run `seyal --ctl help workflow.run` to check your build. Workflows are reached through the CLI, MCP and agents only. The window has no workflow list, picker or run card yet, and a run always uses its own child process, never your pane.
 
 A workflow is a TOML definition with a name, a place and ordered steps. This example asks for one value and passes it to the command as one shell argument.
 

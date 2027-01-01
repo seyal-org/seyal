@@ -42,6 +42,7 @@ Pull requests run hygiene, docs, website and Linux tests. The `ci macos` workflo
 ## Planned (designed, not built)
 
 - **Workflows and Team Packs**: a portable description of a team of agents, its workflow, permissions and budgets. [Design](design/agent-teams.md).
+- **Workflows in the window**: the workflow engine exists in Core (`workflow.*`, not in release 1.0.0); the window has no screen for it yet.
 
 ## Open
 
