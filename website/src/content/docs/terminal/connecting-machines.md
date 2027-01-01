@@ -169,6 +169,8 @@ seyal --ctl host.rename_group '{"from":"Production","to":"Prod Web"}'
 
 `remote.open_session` needs the stable `host_id` from `host.list`, a live pane anchor, and an explicit placement. `split` accepts `dir: right` or `down`; `new_tab` creates a tab in the anchor's workspace and does not take `dir`.
 
+**Not in release 1.0.0.** If the anchor pane closes while SSH is starting, Seyal stops the new session and reports that the placement was cancelled. You can still split and focus panes in another workspace during startup.
+
 The palette does not list `remote.open_session`; choose a saved host in Quick Connect or Connections, which supplies the required host and pane IDs.
 
 | Placement | Example |

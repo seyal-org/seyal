@@ -79,6 +79,7 @@ impl Runtime {
             crate::agents::lifecycle::Placed {
                 session,
                 pane: None,
+                placement: None,
             }
         } else {
             self.place_agent(&a.name, &launch, &a.place, automatic_name)?
@@ -235,6 +236,10 @@ impl Runtime {
         );
         let session = self.agents.locked().get(&a.name).map(|x| x.session.clone());
         self.note_owned("agent", &a.name, session);
-        self.agent_json(&a.name, false, None)
+        let mut result = self.agent_json(&a.name, false, None)?;
+        if let Some(placement) = placed.placement {
+            result["placement"] = json!(placement);
+        }
+        Ok(result)
     }
 }

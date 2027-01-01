@@ -110,7 +110,7 @@ impl Runtime {
         Ok(short_title(&masked))
     }
 
-    pub(super) fn set_agent_placement_title(
+    pub(in crate::agents) fn set_agent_placement_title(
         self: &Arc<Self>,
         pane: &str,
         name: &str,

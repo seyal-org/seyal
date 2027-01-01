@@ -134,6 +134,15 @@ impl Model {
         Err(LayoutError::Invalid("no earlier focus in this tab".into()))
     }
 
+    pub(crate) fn tab_history_snapshot(&self) -> (Vec<String>, usize) {
+        (self.tab_history.clone(), self.tab_cursor)
+    }
+
+    pub(crate) fn restore_tab_history(&mut self, snapshot: &(Vec<String>, usize)) {
+        self.tab_history.clone_from(&snapshot.0);
+        self.tab_cursor = snapshot.1;
+    }
+
     /// Records the shown tab in the back/forward history (call after any change of tab).
     pub fn remember_active_tab(&mut self) {
         let Some(id) = self
@@ -475,17 +484,6 @@ impl Model {
                 "pane edge drops must stay within one tab".into(),
             ));
         }
-        let (dir, before) = match edge {
-            "left" => (Dir::Right, true),
-            "right" => (Dir::Right, false),
-            "top" => (Dir::Down, true),
-            "bottom" => (Dir::Down, false),
-            _ => {
-                return Err(LayoutError::Invalid(
-                    "edge must be left, right, top or bottom".into(),
-                ));
-            }
-        };
         let tab = self
             .workspaces
             .iter_mut()
@@ -499,13 +497,7 @@ impl Model {
         let Some(mut remaining) = original.clone().remove(pane) else {
             return Err(LayoutError::Invalid("cannot move the only pane".into()));
         };
-        let target_depth = remaining
-            .depth_of(target)
-            .ok_or_else(|| LayoutError::NotFound(format!("no target pane {target}")))?;
-        Node::check_split_depth(target_depth)?;
-        if !remaining.insert_edge(target, pane, dir, before) {
-            return Err(LayoutError::NotFound(format!("no target pane {target}")));
-        }
+        remaining.insert_branch(target, &Node::Pane { pane: pane.into() }, edge)?;
         tab.root = Some(remaining);
         Ok(())
     }
@@ -784,25 +776,28 @@ impl Model {
         let destination = &mut self.workspaces[dwi].tabs[dti];
         Node::append(&mut destination.root, pane.into())?;
         destination.focus = Some(pane.into());
-        {
-            let t = &mut self.workspaces[swi].tabs[sti];
-            t.root = t.root.take().and_then(|r| r.remove(pane));
-            let mut remain = Vec::new();
-            if let Some(r) = &t.root {
-                r.panes(&mut remain);
-            }
-            if t.focus.as_deref() == Some(pane) {
-                t.focus = remain.first().cloned();
-            }
-            if t.zoomed.as_deref() == Some(pane) {
-                t.zoomed = None;
-            }
-            if t.floating.as_ref().is_some_and(|f| f.pane == pane) {
-                t.floating = None;
-            }
-            let keep = remain.into_iter().collect();
-            t.previous_root = t.previous_root.as_ref().and_then(|r| r.retained(&keep));
+        let source = self.workspaces[swi].tabs[sti].id.clone();
+        self.remove_moved_pane(&source, pane)
+    }
+
+    pub(super) fn remove_moved_pane(&mut self, source: &str, pane: &str) -> R<()> {
+        let t = self.tab_mut(source)?;
+        t.root = t.root.take().and_then(|r| r.remove(pane));
+        let mut remain = Vec::new();
+        if let Some(r) = &t.root {
+            r.panes(&mut remain);
         }
+        if t.focus.as_deref() == Some(pane) {
+            t.focus = remain.first().cloned();
+        }
+        if t.zoomed.as_deref() == Some(pane) {
+            t.zoomed = None;
+        }
+        if t.floating.as_ref().is_some_and(|f| f.pane == pane) {
+            t.floating = None;
+        }
+        let keep = remain.into_iter().collect();
+        t.previous_root = t.previous_root.as_ref().and_then(|r| r.retained(&keep));
         Ok(())
     }
 

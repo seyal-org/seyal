@@ -252,6 +252,96 @@ fn need<T>(v: Option<T>, what: &str) -> Result<T, ErrorBody> {
 }
 
 impl Runtime {
+    pub(crate) fn layout_ext_geometry(
+        &self,
+        model: &mut crate::layout::Model,
+        method: &str,
+        p: Value,
+        minimum_cells: u16,
+        presets: Vec<f32>,
+    ) -> CallResult {
+        let a: A = params(p)?;
+        match method {
+            "pane.break_out" => {
+                let tab = model
+                    .break_out_pane_with_name(&need(a.pane, "pane")?, a.name.as_deref())
+                    .map_err(le)?;
+                Ok(json!({"tab": tab}))
+            }
+            "pane.nudge" => {
+                let swapped = model
+                    .nudge(&need(a.pane, "pane")?, &need(a.direction, "direction")?)
+                    .map_err(le)?;
+                Ok(json!({"swapped_with": swapped}))
+            }
+            "pane.float" => {
+                let pane = need(a.pane, "pane")?;
+                let rect = model.float_pane(&pane, a.rect).map_err(le)?;
+                let tab = model.tab_id_of_pane(&pane);
+                Ok(json!({"pane": pane, "tab": tab, "floating": true, "rect": rect}))
+            }
+            "pane.dock" => {
+                let pane = need(a.pane, "pane")?;
+                model.dock_pane(&pane).map_err(le)?;
+                let tab = model.tab_id_of_pane(&pane);
+                Ok(json!({"pane": pane, "tab": tab, "floating": false}))
+            }
+            "pane.float_rect" => {
+                let pane = need(a.pane, "pane")?;
+                let rect = model
+                    .set_float_rect(&pane, need(a.rect, "rect")?)
+                    .map_err(le)?;
+                Ok(json!({"pane": pane, "rect": rect}))
+            }
+            "pane.float_toggle" => {
+                let pane = match a.pane {
+                    Some(p) => p,
+                    None => model
+                        .focused_pane()
+                        .ok_or_else(|| err("invalid_state", "no focused pane to pop out"))?,
+                };
+                let floating = model.toggle_float(&pane).map_err(le)?;
+                let tab = model.tab_id_of_pane(&pane);
+                Ok(json!({"pane": pane, "tab": tab, "floating": floating}))
+            }
+            "pane.resize_edge" => {
+                let min = a.min_cells.unwrap_or(minimum_cells);
+                let grid = (need(a.cols, "cols")?, need(a.rows, "rows")?);
+                if grid.0 == 0 || grid.1 == 0 {
+                    return Err(err("invalid_params", "cols and rows must be nonzero"));
+                }
+                let out = model
+                    .resize_edge(
+                        &need(a.pane, "pane")?,
+                        &need(a.edge, "edge")?,
+                        need(a.delta_cells, "delta_cells")?,
+                        grid,
+                        min,
+                    )
+                    .map_err(le)?;
+                Ok(out)
+            }
+            "layout.columns.cycle" => {
+                if presets.is_empty() {
+                    return Err(err(
+                        "invalid_state",
+                        "mux.column_presets has no valid width",
+                    ));
+                }
+                let tab = need(a.tab, "tab")?;
+                let now = model.tab_ref(&tab).map_err(le)?.column_width;
+                let next = presets
+                    .iter()
+                    .copied()
+                    .find(|w| *w > now + 1e-4)
+                    .unwrap_or(presets[0]);
+                model.set_columns(&tab, next).map_err(le)?;
+                Ok(json!({"width": next, "presets": presets}))
+            }
+            _ => Err(err("unknown_method", format!("no layout edit {method}"))),
+        }
+    }
+
     pub(crate) fn layout_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         let a: A = params(p)?;
         let shape_before = self.model.locked().shapes();
@@ -323,22 +413,6 @@ impl Runtime {
                     .set_autobalance(&need(a.tab, "tab")?, a.on)
                     .map_err(le)?;
                 changed(Value::Null)
-            }
-            "pane.break_out" => {
-                let tab = self
-                    .model
-                    .locked()
-                    .break_out_pane_with_name(&need(a.pane, "pane")?, a.name.as_deref())
-                    .map_err(le)?;
-                changed(json!({"tab": tab}))
-            }
-            "pane.nudge" => {
-                let swapped = self
-                    .model
-                    .locked()
-                    .nudge(&need(a.pane, "pane")?, &need(a.direction, "direction")?)
-                    .map_err(le)?;
-                changed(json!({"swapped_with": swapped}))
             }
             "pane.split_preview" => Ok(self
                 .model
@@ -475,94 +549,6 @@ impl Runtime {
                 }
                 drop(model);
                 changed(json!({"pane": pane, "tab": tab, "zoomed": on}))
-            }
-            "pane.float" => {
-                let pane = need(a.pane, "pane")?;
-                let mut model = self.model.locked();
-                let rect = model.float_pane(&pane, a.rect).map_err(le)?;
-                let tab = model.tab_id_of_pane(&pane);
-                drop(model);
-                changed(json!({"pane": pane, "tab": tab, "floating": true, "rect": rect}))
-            }
-            "pane.dock" => {
-                let pane = need(a.pane, "pane")?;
-                let mut model = self.model.locked();
-                model.dock_pane(&pane).map_err(le)?;
-                let tab = model.tab_id_of_pane(&pane);
-                drop(model);
-                changed(json!({"pane": pane, "tab": tab, "floating": false}))
-            }
-            "pane.float_rect" => {
-                let pane = need(a.pane, "pane")?;
-                let rect = self
-                    .model
-                    .locked()
-                    .set_float_rect(&pane, need(a.rect, "rect")?)
-                    .map_err(le)?;
-                changed(json!({"pane": pane, "rect": rect}))
-            }
-            "pane.float_toggle" => {
-                let mut model = self.model.locked();
-                let pane = match a.pane {
-                    Some(p) => p,
-                    None => model
-                        .focused_pane()
-                        .ok_or_else(|| err("invalid_state", "no focused pane to pop out"))?,
-                };
-                let floating = model.toggle_float(&pane).map_err(le)?;
-                let tab = model.tab_id_of_pane(&pane);
-                drop(model);
-                changed(json!({"pane": pane, "tab": tab, "floating": floating}))
-            }
-            "pane.resize_edge" => {
-                let min = a.min_cells.unwrap_or_else(|| {
-                    self.settings
-                        .locked()
-                        .get("mux.minimum_pane_cells")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(8) as u16
-                });
-                let grid = (need(a.cols, "cols")?, need(a.rows, "rows")?);
-                if grid.0 == 0 || grid.1 == 0 {
-                    return Err(err("invalid_params", "cols and rows must be nonzero"));
-                }
-                let out = self
-                    .model
-                    .locked()
-                    .resize_edge(
-                        &need(a.pane, "pane")?,
-                        &need(a.edge, "edge")?,
-                        need(a.delta_cells, "delta_cells")?,
-                        grid,
-                        min,
-                    )
-                    .map_err(le)?;
-                changed(out)
-            }
-            "layout.columns.cycle" => {
-                let presets: Vec<f32> = self
-                    .setting_str("mux.column_presets")
-                    .split(',')
-                    .filter_map(|x| x.trim().parse::<f32>().ok())
-                    .filter(|w| (0.2..=1.0).contains(w))
-                    .collect();
-                if presets.is_empty() {
-                    return Err(err(
-                        "invalid_state",
-                        "mux.column_presets has no valid width",
-                    ));
-                }
-                let tab = need(a.tab, "tab")?;
-                let mut model = self.model.locked();
-                let now = model.tab_ref(&tab).map_err(le)?.column_width;
-                let next = presets
-                    .iter()
-                    .copied()
-                    .find(|w| *w > now + 1e-4)
-                    .unwrap_or(presets[0]);
-                model.set_columns(&tab, next).map_err(le)?;
-                drop(model);
-                changed(json!({"width": next, "presets": presets}))
             }
             "workspace.defaults" => {
                 let id = need(a.workspace, "workspace")?;

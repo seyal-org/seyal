@@ -16,6 +16,16 @@ impl Model {
         grid: Option<(u16, u16)>,
         scheme: Option<InsertScheme>,
     ) -> R<String> {
+        let (dir, before) = self.auto_insertion(pane, grid, scheme)?;
+        self.split_toward(pane, split_direction(dir, before), 0.5, session)
+    }
+
+    pub(crate) fn auto_insertion(
+        &self,
+        pane: &str,
+        grid: Option<(u16, u16)>,
+        scheme: Option<InsertScheme>,
+    ) -> R<(Dir, bool)> {
         let tab_id = self
             .workspaces
             .iter()
@@ -39,8 +49,8 @@ impl Model {
             })?;
         let tab = self
             .workspaces
-            .iter_mut()
-            .flat_map(|w| &mut w.tabs)
+            .iter()
+            .flat_map(|w| &w.tabs)
             .find(|t| t.id == tab_id)
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {tab_id}")))?;
         let mut panes = Vec::new();
@@ -62,17 +72,7 @@ impl Model {
                 grid,
             ),
         };
-        let keep_master = tab.layout_mode == LayoutMode::MasterStack
-            && panes.first().is_some_and(|first| first == pane);
-        let id = self.split(pane, dir, 0.5, session)?;
-        // Splitting the master adds to the stack even when the scheme inserts before it.
-        if before
-            && !keep_master
-            && let Some(root) = &mut self.tab_of_pane(&id)?.root
-        {
-            root.swap_new_first(&id);
-        }
-        Ok(id)
+        Ok((dir, before))
     }
 
     pub fn set_insert_scheme(&mut self, tab: &str, scheme: InsertScheme) -> R<()> {
@@ -453,5 +453,14 @@ impl Model {
         let ratio = cells as f32 / available as f32;
         self.resize(pane, ratio)?;
         Ok(ratio)
+    }
+}
+
+pub(crate) fn split_direction(dir: Dir, before: bool) -> &'static str {
+    match (dir, before) {
+        (Dir::Right, false) => "right",
+        (Dir::Right, true) => "left",
+        (Dir::Down, false) => "down",
+        (Dir::Down, true) => "up",
     }
 }

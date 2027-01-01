@@ -396,43 +396,160 @@ fn undoing_both_pane_closes_keeps_the_original_split_and_tab() {
     assert_eq!(panes.len(), 2);
 }
 
-#[test]
-fn typed_move_stand_in_checks_the_place_and_returns_the_opposite_move() {
-    use layout::{MovePlace, Movement};
+fn move_fixture(rt: &Runtime) -> (String, String, String, String, String) {
+    let mut model = rt.model.locked();
+    let from = model.create_workspace("Source").unwrap();
+    let to = model.create_workspace("Destination").unwrap();
+    let (tab, pane) = model
+        .create_tab_with_default(&from, None, "Source tab", "s1")
+        .unwrap();
+    let (other, _) = model
+        .create_tab_with_default(&to, None, "Destination tab", "s2")
+        .unwrap();
+    (from, to, tab, other, pane)
+}
 
-    let place_a = MovePlace::Tab {
-        workspace: "w1".into(),
-        index: 0,
-    };
-    let place_b = MovePlace::Tab {
-        workspace: "w2".into(),
-        index: 3,
-    };
-    let mut current = place_b.clone();
-    let mut move_at = |id: &str, expected: &MovePlace, target: &MovePlace| {
-        assert_eq!(id, "t1");
-        if &current != expected {
-            return Err(stale("The tab's location"));
-        }
-        current = target.clone();
-        Ok(())
-    };
-    let inverse = Movement {
-        id: "t1".into(),
-        expected: place_b.clone(),
-        restore: place_a.clone(),
-    };
-    assert!(
-        inverse
-            .clone()
-            .replay(|_, _, _| Err(stale("The tab's location")))
-            .is_err()
+#[test]
+fn a_typed_move_undo_removes_its_new_tab_and_redo_restores_it() {
+    let rt = Runtime::new();
+    let (_, to, tab, other, pane) = move_fixture(&rt);
+    let original = rt.model.locked().workspaces.clone();
+
+    let moved = call(
+        &rt,
+        "layout.move",
+        json!({"source":{"kind":"pane","pane":pane},
+               "destination":{"kind":"new_tab","workspace":to,"index":0}}),
     );
-    let opposite = inverse.replay(&mut move_at).unwrap();
-    assert_eq!(opposite.expected, place_a);
-    assert_eq!(opposite.restore, place_b);
-    let original = opposite.replay(&mut move_at).unwrap();
-    assert_eq!(current, original.expected);
+    let created = moved["tab"].as_str().unwrap();
+    assert!(moved["undo"].is_u64());
+    assert!(rt.model.locked().tab_ref(&tab).is_err());
+    let after_first = rt.model.locked().workspaces.clone();
+
+    // The next move supersedes the immediate receipt. Both inverses remain in edit history.
+    call(
+        &rt,
+        "layout.move",
+        json!({"source":{"kind":"tab","tab":created},"destination":{"kind":"tab","tab":other}}),
+    );
+    let after_second = rt.model.locked().workspaces.clone();
+    assert_eq!(history(&rt)["undo"]["label"], "Undo Move Tab");
+    call(&rt, "edit.undo", json!({}));
+    assert_eq!(rt.model.locked().workspaces, after_first);
+    assert_eq!(history(&rt)["undo"]["label"], "Undo Move Pane");
+    call(&rt, "edit.undo", json!({}));
+    assert!(rt.model.locked().tab_ref(created).is_err());
+    assert_eq!(rt.model.locked().workspaces, original);
+    assert_eq!(history(&rt)["redo"]["label"], "Redo Move Pane");
+
+    call(&rt, "edit.redo", json!({}));
+    assert_eq!(rt.model.locked().workspaces, after_first);
+    assert_eq!(history(&rt)["redo"]["label"], "Redo Move Tab");
+    call(&rt, "edit.redo", json!({}));
+    assert_eq!(rt.model.locked().workspaces, after_second);
+    assert!(rt.model.locked().panes.iter().any(|p| p.id == pane && p.session == "s1"));
+    assert!(rt.closed_store.list().is_empty());
+}
+
+#[test]
+fn legacy_pane_and_tab_moves_keep_their_replies_and_join_history() {
+    let rt = Runtime::new();
+    let (from, _, tab, other, pane) = move_fixture(&rt);
+    let original = rt.model.locked().workspaces.clone();
+    assert!(call(&rt, "pane.move", json!({"pane":pane,"tab":other})).is_null());
+    assert!(rt.model.locked().tab_ref(&tab).unwrap().root.is_none());
+    assert_eq!(history(&rt)["undo"]["label"], "Undo Move Pane");
+    assert!(call(&rt, "tab.move", json!({"tab":other,"workspace":from})).is_null());
+    let moved = rt.model.locked().workspaces.clone();
+    assert_eq!(history(&rt)["undo"]["label"], "Undo Move Tab");
+
+    call(&rt, "edit.undo", json!({}));
+    call(&rt, "edit.undo", json!({}));
+    assert_eq!(rt.model.locked().workspaces, original);
+    call(&rt, "edit.redo", json!({}));
+    call(&rt, "edit.redo", json!({}));
+    assert_eq!(rt.model.locked().workspaces, moved);
+}
+
+#[test]
+fn pane_drag_moves_are_undoable_after_the_window_follows_the_pane() {
+    let rt = Runtime::new();
+    let (_, _, tab, other, pane) = move_fixture(&rt);
+    call(&rt, "tab.activate", json!({"tab":tab}));
+    let original = rt.model.locked().workspaces.clone();
+
+    call(&rt, "pane.multifocus", json!({"pane":pane,"selected":true}));
+    // The window follows a drag to another tab with its own activation and focus calls.
+    call(&rt, "pane.move", json!({"pane":pane,"tab":other}));
+    call(&rt, "tab.activate", json!({"tab":other}));
+    call(&rt, "pane.focus", json!({"pane":pane}));
+    let landed = rt.model.locked().clone();
+    call(&rt, "edit.undo", json!({}));
+    assert_eq!(rt.model.locked().workspaces, original);
+    assert!(rt.model.locked().panes.iter().all(|p| !p.selected));
+    call(&rt, "edit.redo", json!({}));
+    assert_eq!(rt.model.locked().workspaces, landed.workspaces);
+    assert_eq!(rt.model.locked().tab_history_snapshot(), landed.tab_history_snapshot());
+
+    let reply = call(&rt, "pane.break_out", json!({"pane":pane}));
+    let created = reply["tab"].as_str().unwrap();
+    assert!(reply.get("revision").is_none());
+    call(&rt, "pane.focus", json!({"pane":pane}));
+    assert_eq!(history(&rt)["undo"]["label"], "Undo Move Pane");
+    call(&rt, "edit.undo", json!({}));
+    assert!(rt.model.locked().tab_ref(created).is_err());
+    assert_eq!(rt.model.locked().workspaces, landed.workspaces);
+    call(&rt, "edit.redo", json!({}));
+    assert!(rt.model.locked().tab_ref(created).is_ok());
+    assert!(rt.closed_store.list().is_empty());
+}
+
+#[test]
+fn move_undo_respects_a_later_broadcast_deselection() {
+    let rt = Runtime::new();
+    let (from, _, tab, _, pane) = move_fixture(&rt);
+    call(&rt, "tab.activate", json!({"tab":tab}));
+    call(&rt, "pane.multifocus", json!({"pane":pane,"selected":true}));
+    call(
+        &rt,
+        "layout.move",
+        json!({"source":{"kind":"pane","pane":pane},
+               "destination":{"kind":"new_tab","workspace":from,"index":0}}),
+    );
+    call(&rt, "pane.multifocus", json!({"pane":pane,"selected":false}));
+    let after_clear = rt.model.locked().clone();
+    let error = person(|| rt.call("edit.undo", json!({}))).unwrap_err();
+    assert_eq!(error.code, "edit_conflict");
+    assert!(error.message.contains("broadcast selection"));
+    assert_eq!(*rt.model.locked(), after_clear);
+}
+
+#[test]
+fn an_agents_move_is_not_recorded_and_a_stale_move_leaves_layout_untouched() {
+    let rt = Runtime::new();
+    let (from, to, tab, _, _) = move_fixture(&rt);
+    call(&rt, "tab.move", json!({"tab":tab,"workspace":to}));
+    let before = history(&rt);
+
+    let mut agent = Caller::full();
+    agent.scopes = vec!["control".into()];
+    with_caller(Some(agent), || {
+        rt.call(
+            "layout.move",
+            json!({"source":{"kind":"tab","tab":tab},
+                   "destination":{"kind":"new_tab","workspace":from,"index":0}}),
+        )
+    })
+    .unwrap();
+    assert_eq!(history(&rt), before);
+    let snapshot = rt.model.locked().clone();
+    let revision = rt.layout_revision();
+    let error = person(|| rt.call("edit.undo", json!({}))).unwrap_err();
+    assert_eq!(error.code, "edit_conflict");
+    assert!(error.message.contains("changed since this edit"));
+    assert_eq!(*rt.model.locked(), snapshot);
+    assert_eq!(rt.layout_revision(), revision);
+    assert!(history(&rt)["undo"].is_null());
 }
 
 #[test]

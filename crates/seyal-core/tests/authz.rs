@@ -408,7 +408,7 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
         widen,
         [
             "access.rs",
-            "agents/lifecycle.rs",
+            "agents/lifecycle/placement.rs",
             "agents/ops.rs",
             // AGT-060: task verification and exact session-bound close/cancel steps run as runtime.
             "agents/task.rs",

@@ -37,7 +37,7 @@ pub(super) fn next_group() -> u64 {
 }
 
 impl ClosedPane {
-    fn group(&self) -> Option<u64> {
+    pub(super) fn group(&self) -> Option<u64> {
         self.tab_info.as_ref().map(|info| info.group)
     }
 }

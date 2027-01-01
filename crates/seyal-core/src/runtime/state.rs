@@ -317,6 +317,8 @@ impl SessMeta {
 
 pub struct State {
     pub revision: AtomicU64,
+    /// Last client-reported whole-tab grids. Runtime-only, including after a client disconnects.
+    pub(crate) placement_grids: Mutex<HashMap<String, super::layout_call::PlacementGrid>>,
     pub gate: crate::lockrank::Ranked<()>,
     pub persist: crate::lockrank::Ranked<persist::Status>,
     pub meta: Mutex<HashMap<String, SessMeta>>,
@@ -386,6 +388,7 @@ impl State {
             pane_route: std::sync::OnceLock::new(),
             layout_outcome: crate::persistence::lifecycle::layout_outcome(&status),
             revision: AtomicU64::new(revision),
+            placement_grids: Mutex::new(HashMap::new()),
             gate: crate::lockrank::Ranked::new(crate::lockrank::rank::GATE, "st.gate", ()),
             persist: crate::lockrank::Ranked::new(
                 crate::lockrank::rank::PERSIST,
@@ -575,8 +578,24 @@ impl Runtime {
         if handles(m) {
             return Some(self.state_call(m, p.clone()));
         }
-        if LAYOUT_MUTATIONS.contains(&m) {
+        if LAYOUT_MUTATIONS.contains(&m)
+            || ((super::layout_call::is_geometry_edit(m) || m == "workspace.activate_slot")
+                && self.tool_placement())
+            || m == "layout.move"
+        {
             return Some(self.serialized_layout(m, p.clone()));
+        }
+        if super::layout_call::is_geometry_edit(m) || m == "tab.autobalance" {
+            // These actions keep their reply shapes and share the layout gate used to
+            // reserve and publish a saved-host placement.
+            let _late_dispatch = self.defer_dispatch();
+            let _one = self.st.gate.lock().unwrap_or_else(|e| e.into_inner());
+            let before = self.capture_legacy_move(m);
+            let out = self.call_core(m, p.clone());
+            if let Ok(reply) = &out {
+                self.record_layout_move(m, before.as_ref(), reply);
+            }
+            return Some(out);
         }
         match m {
             "layout.get" => Some(self.call_core(m, p.clone()).map(|mut v| {
@@ -630,7 +649,7 @@ impl Runtime {
     }
 
     /// Topology edits run one at a time; `expected_revision` makes a stale edit fail cleanly.
-    fn serialized_layout(self: &Arc<Self>, m: &str, mut p: Value) -> CallResult {
+    fn serialized_layout(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         // After a handoff nothing is acknowledged and no id is issued here: the successor issues
         // the ids, and this daemon would hand out the same ones.
         self.refuse_layout_if_handed_off()?;
@@ -641,6 +660,56 @@ impl Runtime {
         }
         let _late_dispatch = self.defer_dispatch();
         let _one = self.st.gate.lock().unwrap_or_else(|e| e.into_inner());
+        self.apply_serialized_layout(m, p, |p| self.call_core(m, p))
+    }
+
+    /// Resolve the agent's session to its current pane while detach, attach and replacement
+    /// are excluded. The implied termination keeps the caller's ownership and target checks.
+    pub(crate) fn terminate_agent_session(
+        self: &Arc<Self>,
+        session: &str,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        let _late_dispatch = self.defer_dispatch();
+        let _one = self.st.gate.lock().unwrap_or_else(|e| e.into_inner());
+        self.refuse_layout_if_handed_off()?;
+        let pane = self
+            .model
+            .locked()
+            .panes
+            .iter()
+            .find(|pane| pane.session == session)
+            .map(|pane| pane.id.clone());
+        let Some(pane) = pane else {
+            self.forget_undo_for_session(session);
+            self.end_session(session);
+            return Ok(());
+        };
+        let method = "pane.terminate";
+        let p = json!({"pane":pane,"confirm":true});
+        // For pane tokens, agent.close admits a descendant session. The direct pane action
+        // instead admits the originally spawned pane ID, which may have changed on reattach.
+        if crate::access::spawn_source(&crate::access::current()).is_some() {
+            return self
+                .apply_serialized_layout(method, p, |p| {
+                    self.layout_call_for_agent_terminate(p, session)
+                })
+                .map(|_| ());
+        }
+        crate::access::with_implied_step(method, || {
+            let caller = crate::access::current();
+            self.gate(&caller, method, &p)?;
+            self.protected_gate(&caller, method, &p)?;
+            self.apply_serialized_layout(method, p, |p| self.call_core(method, p))
+                .map(|_| ())
+        })
+    }
+
+    fn apply_serialized_layout(
+        self: &Arc<Self>,
+        m: &str,
+        mut p: Value,
+        edit: impl FnOnce(Value) -> CallResult,
+    ) -> CallResult {
         let expected = p
             .as_object_mut()
             .and_then(|o| o.remove("expected_revision"))
@@ -655,8 +724,12 @@ impl Runtime {
             ));
         }
         let before = self.layout_before(m);
+        let move_before = before.is_none().then(|| self.capture_legacy_move(m)).flatten();
         let close = self.capture_close(m, &p);
-        let mut out = self.call_core(m, p)?;
+        let mut out = edit(p)?;
+        if crate::agents::lifecycle::placement_refused(&out) {
+            return Ok(out);
+        }
         if m == "pane.reopen" {
             self.forget_reopened_close(&out);
         }
@@ -689,6 +762,7 @@ impl Runtime {
         if let Some(o) = out.as_object_mut() {
             o.insert("revision".into(), json!(rev));
         }
+        self.record_layout_move(m, before.as_ref().or(move_before.as_ref()), &out);
         Ok(out)
     }
 
