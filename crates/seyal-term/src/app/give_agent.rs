@@ -14,6 +14,8 @@ const BUDGET: usize = 3000;
 const SENTENCE: usize = 500;
 /// The most agents listed.
 const MAX_AGENTS: usize = 40;
+/// The most kinds offered as a new agent.
+const MAX_KINDS: usize = 6;
 /// A waiting message is one line: this stands where a line ended.
 const BREAK: &str = " \u{23CE} ";
 
@@ -41,15 +43,16 @@ impl Lines {
     }
 }
 
-/// Characters that are not shown or that hide what is shown: controls, zero-width and
-/// direction marks, the byte order mark.
+/// Characters that are not shown or that hide what is shown: controls (but for line breaks and
+/// tabs) and Core's one list of invisible characters.
 fn hidden(c: char) -> bool {
-    (c.is_control() && c != '\n' && c != '\t')
-        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    (c.is_control() && c != '\n' && c != '\t') || seyal_core::redact::is_invisible(c)
 }
 
 /// `text` as it will be sent: no control characters, tabs as spaces, whole lines up to the budget.
 pub(super) fn prepare(text: &str) -> Lines {
+    // What Core's waiting-message path would strip anyway is stripped here, so the card is exact.
+    let text = seyal_core::redact::strip_url_userinfo(text);
     let clean: String = text
         .chars()
         .filter(|c| !hidden(*c) || *c == '\r')
@@ -134,7 +137,7 @@ pub(super) struct Give {
     /// The whole output of the command, when the card was opened on a selection of it.
     pub whole: Option<Lines>,
     /// The agent kind a new agent starts as, and the repository it gets its own copy of.
-    pub new_kind: Option<String>,
+    pub new_kinds: Vec<String>,
     pub repo: Option<String>,
     /// Where the lines come from, when the pane is marked (D12.3).
     pub origin: Option<String>,
@@ -188,20 +191,33 @@ fn agent_choices(agents: &Value, give: &Give) -> Vec<Choice> {
     }
     // Free agents first, then working ones; a stable sort keeps Core's order within each.
     out.sort_by_key(|c| c.disabled);
-    let mut fresh = Choice::new(json!({"t": "new"}).to_string(), "New agent");
-    fresh.badge = Some("Now".into());
-    match (&give.repo, &give.new_kind) {
-        (Some(_), Some(_)) => fresh.detail = Some("In its own copy of the project".into()),
-        (None, _) => {
-            fresh.detail = Some("Not in a git repository, so no copy can be made".into());
-            fresh.disabled = true;
+    // One row for each installed kind, so the row says which agent will start.
+    match (&give.repo, give.new_kinds.is_empty()) {
+        (Some(_), false) => {
+            for kind in give.new_kinds.iter().take(MAX_KINDS) {
+                let mut fresh = Choice::new(
+                    json!({"t": "new", "kind": kind}).to_string(),
+                    format!("New {}", panels::plain(kind, 32)),
+                );
+                fresh.badge = Some("Now".into());
+                fresh.detail = Some("In its own copy of the project".into());
+                out.push(fresh);
+            }
         }
-        (_, None) => {
-            fresh.detail = Some("No agent is installed".into());
+        (repo, _) => {
+            let mut fresh = Choice::new(json!({"t": "new"}).to_string(), "New agent");
+            fresh.detail = Some(
+                if repo.is_none() {
+                    "Not in a git repository, so no copy can be made"
+                } else {
+                    "No agent is installed"
+                }
+                .into(),
+            );
             fresh.disabled = true;
+            out.push(fresh);
         }
     }
-    out.push(fresh);
     out
 }
 
@@ -312,6 +328,29 @@ impl App {
         }
     }
 
+    /// A capture scene: the card on synthetic lines. `text` is the lines, `whole` a count of
+    /// output lines for the "All of the output" switch, `origin` the marked pane's words.
+    pub(super) fn give_scene(&mut self, v: &Value) {
+        let text = v["text"].as_str().unwrap_or("");
+        let whole = v["whole"].as_u64().map(|n| {
+            prepare(
+                &(1..=n)
+                    .map(|i| format!("output line {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        });
+        self.open_give(prepare(text), whole);
+        if let Some(form) = self.form.as_mut()
+            && let Kind::Give(give) = &mut form.kind
+        {
+            if let Some(origin) = v["origin"].as_str() {
+                give.origin = Some(origin.to_owned());
+            }
+            changed(form);
+        }
+    }
+
     fn open_give(&mut self, chosen: Lines, whole: Option<Lines>) {
         if chosen.total == 0 {
             return self.confirm("There is nothing to give");
@@ -328,17 +367,18 @@ impl App {
             ))
         });
         let presets = self.call("agent.presets", json!({}));
-        let new_kind = presets
+        let new_kinds: Vec<String> = presets
             .as_array()
             .into_iter()
             .flatten()
-            .find(|p| p["installed"] == true)
-            .and_then(|p| p["kind"].as_str().map(str::to_owned));
+            .filter(|p| p["installed"] == true)
+            .filter_map(|p| p["kind"].as_str().map(str::to_owned))
+            .collect();
         let give = Give {
             now: false,
             chosen,
             whole,
-            new_kind,
+            new_kinds,
             repo,
             origin,
         };
@@ -415,9 +455,15 @@ impl App {
             (false, true) => format!("{say}{BREAK}{body}"),
             (false, false) => format!("{say}\n\n{body}"),
         };
+        if timing != Timing::New && self.give_changed(&form, &give.clone()) {
+            return;
+        }
         let (method, params) = match timing {
             Timing::New => {
-                let (Some(repo), Some(kind)) = (&give.repo, &give.new_kind) else {
+                let kind = value["kind"]
+                    .as_str()
+                    .filter(|k| give.new_kinds.iter().any(|n| n == k));
+                let (Some(repo), Some(kind)) = (&give.repo, kind) else {
                     return self
                         .give_refused("No copy of the project can be made here".into(), "agent");
                 };
@@ -461,6 +507,45 @@ impl App {
                 "agent",
             ),
         }
+    }
+
+    /// The agent, its run or its state changed since the card was made: the list is read again,
+    /// the card shows it, and nothing is sent. True when that happened.
+    fn give_changed(&mut self, form: &Form, give: &Give) -> bool {
+        let agents = self.call("agent.list", json!({}));
+        let now = agent_choices(&agents, give);
+        let Some(at) = form.fields.iter().position(|f| f.key == "agent") else {
+            return false;
+        };
+        let Some(chosen) = form.fields[at].picked().cloned() else {
+            return false;
+        };
+        if now.iter().any(|c| c.value == chosen.value && !c.disabled) {
+            return false;
+        }
+        let name = |v: &str| {
+            serde_json::from_str::<Value>(v)
+                .ok()
+                .and_then(|v| v["agent"].as_str().map(str::to_owned))
+        };
+        let wanted = name(&chosen.value);
+        let keep = now
+            .iter()
+            .position(|c| wanted.is_some() && name(&c.value) == wanted && !c.disabled);
+        let first = now.iter().position(|c| !c.disabled).unwrap_or(0);
+        if let Some(open) = self.form.as_mut()
+            && let Some(field) = open.fields.get_mut(at)
+        {
+            field.control = Control::Pick(now);
+            field.index = keep.unwrap_or(first);
+            field.error = Some(
+                "That agent changed, so nothing was sent. Check the choice and send again".into(),
+            );
+            changed(open);
+            open.focus = at;
+        }
+        self.force_dirty = true;
+        true
     }
 
     fn give_refused(&mut self, message: String, key: &str) {

@@ -145,6 +145,8 @@ impl App {
                     .is_some_and(|row| row.agent.is_some())
                 {
                     actions.push(HandoffAgent);
+                } else {
+                    actions.push(GiveToAgent);
                 }
                 if self.transfer_host(id).is_some() {
                     actions.push(DownloadFromHost);
@@ -440,6 +442,13 @@ impl App {
                     {
                         self.open_cross_folder_handoff(&agent, &id);
                     }
+                }
+                (GiveToAgent, NavigationTarget::Pane(id)) => {
+                    if self.focused != id {
+                        self.terminal_input("pane.focus", json!({"pane": id}));
+                        self.focused = id;
+                    }
+                    self.give_to_agent();
                 }
                 (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),
                 (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {

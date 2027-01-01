@@ -16,11 +16,21 @@ pub(super) fn candidates(first: i64, command: i64) -> Vec<i64> {
 
 /// A cell that shows nothing: no text, and the pane's own background.
 fn blank(screen: &Screen, row: usize, col: usize) -> bool {
-    screen
-        .rows
-        .get(row)
-        .and_then(|cells| cells.get(col))
-        .is_some_and(|cell| cell.text.trim().is_empty() && cell.bg == screen.background)
+    !under_image(screen, row, col)
+        && screen
+            .rows
+            .get(row)
+            .and_then(|cells| cells.get(col))
+            .is_some_and(|cell| cell.text.trim().is_empty() && cell.bg == screen.background)
+}
+
+/// An inline image covers the cell: the buttons never go over a picture.
+fn under_image(screen: &Screen, row: usize, col: usize) -> bool {
+    let (row, col) = (row as i64, col as i64);
+    screen.images.iter().any(|i| {
+        (i64::from(i.row)..i64::from(i.row) + i64::from(i.rows)).contains(&row)
+            && (i64::from(i.col)..i64::from(i.col) + i64::from(i.cols)).contains(&col)
+    })
 }
 
 /// The first row of `rows` (in the view) where the last `cells` columns and one more column
@@ -118,6 +128,27 @@ mod tests {
         let mut s = screen(&["$ x"], 30);
         s.cursor = Some(seyal_protocol::screen::Cursor { x: 3, y: 0 });
         assert_eq!(place(&s, &[0], 10), None);
+    }
+
+    #[test]
+    fn a_cell_under_an_inline_image_is_not_free() {
+        let mut s = screen(&["$ x", "next"], 30);
+        s.images.push(seyal_protocol::screen::ImagePlacement {
+            id: 1,
+            generation: 1,
+            col: 24,
+            row: 0,
+            x_offset: 0,
+            y_offset: 0,
+            width: 60,
+            height: 20,
+            cols: 4,
+            rows: 1,
+            source: [0, 0, 60, 20],
+            z: 0,
+        });
+        assert_eq!(place(&s, &[0], 10), None);
+        assert_eq!(place(&s, &[0, 1], 10), Some((1, 20)));
     }
 
     #[test]

@@ -776,6 +776,8 @@ impl App {
             None => {}
         }
         if self.overlay == Overlay::None
+            && !self.user_binding_claims(&key)
+            && (key == input.bare || !self.user_binding_claims(&input.bare))
             && let Some(copy) = keys::window::command_copy(mac, mods, press_of(&key))
                 .or_else(|| keys::window::command_copy(mac, mods, press_of(&input.bare)))
             && self.command_copy_key(copy)

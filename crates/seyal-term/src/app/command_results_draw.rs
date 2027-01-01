@@ -59,15 +59,44 @@ pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
     let arrow = next(widths[1], GAP);
     let again = next(widths[2], GAP);
     let time = next(widths[3], 0.0);
-    Some(Laid {
-        rect: [left, y, total, height],
+    let rect = [left, y, total, height];
+    if under_floating_card(app, target, rect) {
+        return None;
+    }
+    let laid = Laid {
+        rect,
         copy,
         arrow,
         again,
         time,
         time_text,
         size,
-    })
+    };
+    let menu_open = app
+        .commands
+        .menu
+        .as_ref()
+        .is_some_and(|m| m.pane == target.view.pane && m.id == target.item.id);
+    if menu_open && under_floating_card(app, target, menu_rect(app, &laid)) {
+        return None;
+    }
+    Some(laid)
+}
+
+/// A popped-out pane lies over the pane: the buttons never go under its card, and a pane that is
+/// itself popped out keeps its own.
+pub(super) fn under_floating_card(app: &App, target: &Target, rect: Rect) -> bool {
+    let geometry = app.geometry();
+    app.views
+        .iter()
+        .filter(|v| v.floating && v.pane != target.view.pane)
+        .any(|v| {
+            let card = geometry.view(v).card;
+            rect[0] < card[0] + card[2]
+                && card[0] < rect[0] + rect[2]
+                && rect[1] < card[1] + card[3]
+                && card[1] < rect[1] + rect[3]
+        })
 }
 
 fn menu_rect(app: &App, laid: &Laid) -> Rect {

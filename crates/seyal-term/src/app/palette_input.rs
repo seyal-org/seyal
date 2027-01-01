@@ -752,6 +752,10 @@ impl App {
                 self.set_overlay(Overlay::None);
                 return self.open_settings(None);
             }
+            "Give to Agent\u{2026}" => {
+                self.set_overlay(Overlay::None);
+                return self.give_to_agent();
+            }
             "Keyboard Shortcuts…" => {
                 self.set_overlay(Overlay::None);
                 return self.open_settings_page("shortcuts");

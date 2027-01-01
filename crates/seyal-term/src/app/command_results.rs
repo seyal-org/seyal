@@ -84,6 +84,8 @@ pub(super) struct Copied {
     pub text: String,
     pub lines: usize,
     pub beginning_gone: bool,
+    /// The command the lines belong to, for the notice (one line, bounded).
+    pub command: Option<String>,
 }
 
 /// The open Copy Output dropdown.
@@ -98,13 +100,15 @@ pub(super) struct State {
     cache: HashMap<String, (CacheKey, Vec<Item>)>,
     pub hover: Option<(String, u64)>,
     pub chosen: Option<(String, u64)>,
+    /// `commands_finished` of the session when `chosen` was set: a newer command ends the choice.
+    pub chosen_at: u64,
     pub menu: Option<Menu>,
     /// What the accessibility tree says about the strip now (set when it is drawn).
     pub a11y: Option<super::command_results_a11y::Shown>,
 }
 
 /// What moves a session's finished commands: finished count, history, columns, rows.
-type CacheKey = (u64, u64, u16, u16);
+type CacheKey = (u64, u64, u16, u16, u64);
 
 /// A command the window is showing buttons for.
 pub(super) struct Target {
@@ -112,6 +116,15 @@ pub(super) struct Target {
     pub geo: PaneGeometry,
     pub screen: Arc<Screen>,
     pub item: Item,
+}
+
+/// Moves whenever a prompt mark appears, goes or moves (Ctrl+L, clear, a command starting), which
+/// the finished count and the history do not always show.
+fn marks_key(screen: &Screen) -> u64 {
+    screen.marks.iter().fold(screen.marks.len() as u64, |h, m| {
+        h.wrapping_mul(1_000_003)
+            .wrapping_add(u64::from(m.row) << 8 | u64::from(m.exit.is_some()))
+    })
 }
 
 pub(super) fn viewport_top(screen: &Screen) -> i64 {
@@ -127,6 +140,7 @@ impl App {
     /// own screen. A full-screen program, an agent's screen and a shell that says nothing get none.
     fn command_pane_ok(&self, pane: &str, screen: &Screen) -> bool {
         !screen.alt_screen
+            && !screen.mouse
             && (screen.commands_finished > 0 || !screen.marks.is_empty())
             && !self
                 .panels
@@ -142,6 +156,7 @@ impl App {
             screen.scroll.history,
             screen.cols,
             screen.rows.len() as u16,
+            marks_key(screen),
         );
         if let Some((have, items)) = self.commands.cache.get(session)
             && *have == key
@@ -229,8 +244,10 @@ impl App {
     /// pointer, else the one chosen with the keys.
     pub(super) fn command_target(&mut self) -> Option<Target> {
         if self.overlay != Overlay::None || self.cx_open() {
+            self.commands.menu = None;
             return None;
         }
+        self.close_stale_menu();
         if let Some(menu) = &self.commands.menu {
             let session = self
                 .views
@@ -244,8 +261,25 @@ impl App {
         if let Some(target) = self.command_under_pointer() {
             return Some(target);
         }
-        let (session, id) = self.commands.chosen.clone()?;
+        let (session, id) = self.chosen_now()?;
         self.command_target_of(&session, id)
+    }
+
+    /// An open dropdown whose command is gone, or whose pane no longer shows buttons, closes.
+    fn close_stale_menu(&mut self) {
+        let Some((pane, id)) = self.commands.menu.as_ref().map(|m| (m.pane.clone(), m.id)) else {
+            return;
+        };
+        let alive = self
+            .views
+            .iter()
+            .find(|v| v.pane == pane)
+            .map(|v| v.session.clone())
+            .is_some_and(|session| self.command_target_of(&session, id).is_some());
+        if !alive {
+            self.commands.menu = None;
+            self.force_dirty = true;
+        }
     }
 
     /// The pointer moved: draw again only when the command it is on changed.
@@ -268,6 +302,11 @@ impl App {
 
     /// Pressing a button of the command shown, or the dropdown. True when the press was used.
     pub(super) fn command_press(&mut self) -> bool {
+        if self.overlay != Overlay::None || self.cx_open() {
+            self.commands.menu = None;
+            return false;
+        }
+        self.close_stale_menu();
         let point = self.logical_pointer();
         if self.commands.menu.is_some() {
             let hit = self
@@ -331,6 +370,11 @@ impl App {
 
     /// Keys while the dropdown is open. True when the key was used.
     pub(super) fn command_menu_key(&mut self, key: &WinitKey) -> bool {
+        if self.overlay != Overlay::None || self.cx_open() {
+            self.commands.menu = None;
+            return false;
+        }
+        self.close_stale_menu();
         let Some(menu) = &mut self.commands.menu else {
             return false;
         };
@@ -375,9 +419,25 @@ impl App {
                 .find(|i| i.rows(top).0 == 0)
             {
                 self.commands.chosen = Some((session.to_owned(), item.id));
+                self.commands.chosen_at = screen.commands_finished;
             }
         }
         self.force_dirty = true;
+    }
+
+    /// The command chosen with the keys while the choice still holds: a newer command ended, or
+    /// the view is back at the live bottom (typing goes there too), and it is forgotten.
+    fn chosen_now(&mut self) -> Option<(String, u64)> {
+        let (session, id) = self.commands.chosen.clone()?;
+        let still = self.rt.screen(&session).is_some_and(|(screen, _)| {
+            screen.commands_finished == self.commands.chosen_at && screen.scroll.offset > 0
+        });
+        if !still {
+            self.commands.chosen = None;
+            self.force_dirty = true;
+            return None;
+        }
+        Some((session, id))
     }
 
     /// The command the keys mean in the focused pane: the chosen one, else the newest.
@@ -389,11 +449,11 @@ impl App {
             return None;
         }
         let items = self.command_items(&session, &screen);
-        if let Some((s, id)) = &self.commands.chosen
-            && *s == session
-            && items.iter().any(|i| i.id == *id)
+        if let Some((s, id)) = self.chosen_now()
+            && s == session
+            && items.iter().any(|i| i.id == id)
         {
-            return Some((session, *id));
+            return Some((session, id));
         }
         items.first().map(|i| (session.clone(), i.id))
     }
@@ -415,10 +475,6 @@ impl App {
                     Part::Output
                 };
                 self.copy_part(&session, Some(id), part);
-                true
-            }
-            None if copy == CommandCopy::Both => {
-                self.confirm("No command here reported its result, so there is nothing to copy");
                 true
             }
             None => false,
@@ -475,14 +531,26 @@ impl App {
             lines: first["lines"].as_u64().unwrap_or(0) as usize,
             beginning_gone: first["beginning_gone"].as_bool().unwrap_or(false),
             text: joined,
+            command: None,
         })
     }
 
     /// Puts one part of a command on the clipboard and says what was copied.
     pub(super) fn copy_part(&mut self, session: &str, id: Option<u64>, part: Part) {
         match self.read_command(session, id, part) {
-            Ok(copied) => {
+            Ok(mut copied) => {
                 let what = part.title();
+                if part != Part::Command
+                    && let Some(id) = id
+                    && let Ok(c) = self.read_command(session, Some(id), Part::Command)
+                {
+                    copied.command = c
+                        .text
+                        .lines()
+                        .next()
+                        .map(|l| crate::app::panels::plain(l.trim(), 48))
+                        .filter(|l| !l.is_empty());
+                }
                 if self.copy_text(&mut crate::clipboard::RealClipboard, what, &copied.text) {
                     self.confirm(copied_notice(what, &copied));
                 }
@@ -533,7 +601,10 @@ fn lines_word(n: usize) -> String {
 
 /// The words after a copy. A result whose beginning was no longer kept says so.
 pub(super) fn copied_notice(what: &str, copied: &Copied) -> String {
-    let base = format!("Copied {what}, {}", lines_word(copied.lines));
+    let mut base = format!("Copied {what}, {}", lines_word(copied.lines));
+    if let Some(command) = &copied.command {
+        base += &format!(" of {command}");
+    }
     if copied.beginning_gone {
         format!(
             "{base}. The beginning is gone: Seyal keeps only the latest output \
@@ -584,8 +655,19 @@ mod tests {
             text: String::new(),
             lines: 1,
             beginning_gone: false,
+            command: None,
         };
         assert_eq!(copied_notice("Output", &c), "Copied Output, 1 line");
+        let named = Copied {
+            command: Some("npm run build".into()),
+            text: String::new(),
+            ..c
+        };
+        assert_eq!(
+            copied_notice("Output", &named),
+            "Copied Output, 1 line of npm run build"
+        );
+        let c = named;
         let c = Copied {
             lines: 8000,
             beginning_gone: true,

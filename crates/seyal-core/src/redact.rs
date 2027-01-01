@@ -89,7 +89,7 @@ pub fn strip_url_userinfo(text: &str) -> String {
         match tail[..end].rfind('@') {
             Some(at) => {
                 out.push_str("***");
-                out.push_str(&tail[at..]);
+                out.push_str(&tail[at..end]);
             }
             None => out.push_str(&tail[..end]),
         }
@@ -260,7 +260,9 @@ pub fn install_panic_hook() {
 pub fn is_invisible(c: char) -> bool {
     matches!(c,
         '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}'
-        | '\u{FEFF}' | '\u{2028}' | '\u{2029}' | '\u{00AD}' | '\u{061C}' | '\u{180E}')
+        | '\u{FEFF}' | '\u{2028}' | '\u{2029}' | '\u{00AD}' | '\u{061C}' | '\u{180E}'
+        // Tag characters and the supplementary variation selectors carry text no one sees.
+        | '\u{E0000}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}')
 }
 
 /// Replaces every case-insensitive occurrence of any of `literals` in `text` with `with`. Each

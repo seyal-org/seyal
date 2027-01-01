@@ -401,3 +401,79 @@ fn the_strip_is_three_named_buttons_with_a_press_action_and_the_menu_rows_too() 
     );
     assert!(app.commands.menu.is_none());
 }
+
+#[test]
+fn a_chord_the_person_bound_is_not_taken_for_copying_a_command() {
+    use winit::keyboard::{Key as WinitKey, ModifiersState};
+    RealClipboard::reset();
+    let mut app = window();
+    run(&mut app, "echo mine");
+    let mods = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER | ModifiersState::ALT | ModifiersState::SHIFT
+    } else {
+        ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT
+    };
+    app.modifiers = mods;
+    let chord = if cfg!(target_os = "macos") {
+        "alt+shift+cmd+c"
+    } else {
+        "ctrl+alt+shift+c"
+    };
+    app.user_bindings = vec![json!({
+        "default": false,
+        "chord": chord,
+        "action": "workspace.create"
+    })];
+    let key = WinitKey::Character("c".into());
+    app.handle_key(&KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text: None,
+        repeat: false,
+    });
+    app.modifiers = ModifiersState::empty();
+    assert_eq!(
+        RealClipboard::peek(),
+        None,
+        "the bound key is left to its binding"
+    );
+}
+
+#[test]
+fn a_key_with_nothing_to_copy_is_not_consumed() {
+    let mut app = window();
+    assert!(!app.command_copy_key(keys::window::CommandCopy::Both));
+    assert!(!app.command_copy_key(keys::window::CommandCopy::Output));
+}
+
+#[test]
+fn the_strip_never_goes_under_a_popped_out_pane() {
+    let mut app = window();
+    let (session, _) = run(&mut app, "echo hello-buttons");
+    let pane = app.focused.clone();
+    let view = app.views.iter().find(|v| v.pane == pane).unwrap().clone();
+    let geo = app.geometry().view(&view);
+    let (screen, _) = app.rt.screen(&session).unwrap();
+    let top = command_results::viewport_top(&screen);
+    let items = app.command_items(&session, &screen);
+    let (_, command, _) = items[0].rows(top);
+    let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from((geo.content[0] + 4.0 * cw) * app.scale),
+        f64::from((geo.content[1] + (command as f32 + 0.5) * ch) * app.scale),
+    ));
+    wait_for(&mut app, "a free place for the strip", |a| {
+        a.command_target()
+            .is_some_and(|t| command_results_draw::lay_out(a, &t).is_some())
+    });
+    let target = app.command_target().expect("pointer on a command");
+    // Another pane, popped out over this one.
+    let mut card = view.clone();
+    card.pane = "popped-out".into();
+    card.floating = true;
+    app.views.push(card);
+    assert!(
+        command_results_draw::lay_out(&app, &target).is_none(),
+        "no strip and so no click taken under the card"
+    );
+}

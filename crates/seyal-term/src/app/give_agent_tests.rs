@@ -5,7 +5,7 @@ fn give() -> Give {
         now: false,
         chosen: prepare("a\nb"),
         whole: None,
-        new_kind: Some("generic".into()),
+        new_kinds: vec!["generic".into()],
         repo: Some("/work".into()),
         origin: None,
     }
@@ -63,7 +63,7 @@ fn agents_offer_the_timing_their_state_allows() {
     assert_eq!(t("u"), ("now".into(), false));
     assert_eq!(t("q"), ("asking".into(), false));
     assert!(t("x").1);
-    assert_eq!(c.last().unwrap().label, "New agent");
+    assert_eq!(c.last().unwrap().label, "New generic");
     assert!(!c.last().unwrap().disabled);
 }
 
@@ -145,5 +145,133 @@ fn the_card_gives_to_a_real_agent_through_the_typed_actions() {
         app.form
             .as_ref()
             .map(|f| f.fields.iter().map(|f| f.error.clone()).collect::<Vec<_>>())
+    );
+}
+
+#[test]
+fn from_a_pane_labelled_prod_the_card_names_the_server() {
+    let (mut app, _) = super::ui_tests::app_with_real_tabs(1);
+    let pane = app.focused.clone();
+    let rows = panels::pane_rows(&json!({"rows":[{
+        "pane": pane, "tab": "t", "workspace": "w", "title": "orders",
+        "host": "ops@db.example.com",
+        "environment": {"name": "prod", "protected": true}
+    }]}));
+    app.panels.replace_pane_rows(rows);
+    app.open_give(prepare("error: x"), None);
+    let help = app.form.as_ref().unwrap().fields[0].help.clone().unwrap();
+    assert!(
+        help.contains("ops@db.example.com") && help.contains("prod"),
+        "{help}"
+    );
+    assert!(help.contains("local agent"), "{help}");
+}
+
+#[test]
+fn a_new_agent_starts_in_its_own_copy_of_a_real_repository() {
+    let (mut app, _) = super::ui_tests::app_with_real_tabs(1);
+    app.call(
+        "agent.manifest_load",
+        json!({"json": r#"{"version":1,"kinds":{"standin":{"command":["/bin/cat"],"process_names":["cat"],"identify":["standin"]}}}"#}),
+    );
+    let dir = std::env::temp_dir().join(format!("seyal-give-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        )
+    };
+    git(&["init", "-q"]);
+    std::fs::write(dir.join("f"), "x").unwrap();
+    git(&["add", "f"]);
+    git(&["commit", "-q", "-m", "init"]);
+    let repo = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+    app.open_give(prepare("boom\nat line 3"), None);
+    let mut form = app.form.clone().unwrap();
+    // A stand-in agent kind: the generic kind with a program that only reads.
+    let Kind::Give(give) = &mut form.kind else {
+        panic!()
+    };
+    give.repo = Some(repo.clone());
+    give.new_kinds = vec!["standin".into()];
+    let choices = agent_choices(&json!([]), give);
+    let at = form.fields.iter().position(|f| f.key == "agent").unwrap();
+    let last = choices.len() - 1;
+    assert_eq!(
+        choices[last].label, "New standin",
+        "the row names the agent"
+    );
+    form.fields[at].control = Control::Pick(choices);
+    form.fields[at].index = last;
+    app.form = Some(form.clone());
+    app.give_run(form);
+    let errors = app.form.as_ref().map(|f| {
+        f.fields
+            .iter()
+            .filter_map(|f| f.error.clone())
+            .collect::<Vec<_>>()
+    });
+    let listed = app.call("worktree.list", json!({"repo": repo}));
+    let copies = listed["worktrees"].as_array().map_or(0, Vec::len);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(app.form.is_none(), "{errors:?}");
+    assert!(copies >= 2, "its own copy exists: {listed}");
+}
+
+#[test]
+fn every_invisible_character_of_core_is_removed() {
+    let hidden = "a\u{00AD}b\u{061C}c\u{180E}d\u{2028}e\u{E0041}f\u{E0100}g\u{200B}h\u{202E}i";
+    assert_eq!(prepare(hidden).kept, vec!["abcdefghi"]);
+    assert_eq!(
+        prepare("see https://user:pw@example.com/x").kept,
+        vec!["see https://***@example.com/x"]
+    );
+}
+
+#[test]
+fn an_agent_that_changed_since_the_card_was_made_gets_nothing() {
+    let (mut app, _) = super::ui_tests::app_with_real_tabs(1);
+    app.rt
+        .call(
+            "agent.start",
+            json!({"name":"shifty","kind":"generic","placement":"tab","argv":["/bin/cat"]}),
+        )
+        .unwrap();
+    app.open_give(prepare("one"), None);
+    let mut form = app.form.clone().unwrap();
+    let at = form.fields.iter().position(|f| f.key == "agent").unwrap();
+    let Control::Pick(options) = &mut form.fields[at].control else {
+        panic!()
+    };
+    let shifty = options.iter().position(|c| c.label == "shifty").unwrap();
+    // The card was made for another run of that name.
+    let mut stale: Value = serde_json::from_str(&options[shifty].value).unwrap();
+    stale["run_id"] = json!("an-older-run");
+    options[shifty].value = stale.to_string();
+    form.fields[at].index = shifty;
+    app.form = Some(form.clone());
+    app.give_run(form);
+    let open = app.form.as_ref().expect("the card stays");
+    assert!(
+        open.fields[at]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("changed")
+    );
+    let queued = app.call("agent.queue_list", json!({"agent":"shifty"}));
+    assert_eq!(queued["items"].as_array().map_or(0, Vec::len), 0);
+    let picked = open.fields[at].picked().unwrap();
+    assert!(
+        !picked.value.contains("an-older-run"),
+        "refreshed to the live run"
     );
 }

@@ -496,6 +496,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 repeat: false,
             });
             app.modifiers = ModifiersState::empty();
+        } else if let Some(give) = step.get("give") {
+            app.give_scene(give);
         } else if step["arrange_panes"].as_bool() == Some(true) {
             app.run_command(keys::Command::ArrangePanes);
         } else if step["hints_elapse"].as_bool() == Some(true) {
