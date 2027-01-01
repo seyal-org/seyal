@@ -113,8 +113,12 @@ it('runs the Pages publication step with paginated API results and stops on an A
   }
 });
 
-it('deploys through the beta and stable publication job and requires the production readiness switch', () => {
-  expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
+it('deploys from a release or by hand for a named tag, only from main and with the production readiness switch', () => {
+  expect(Object.keys(workflow.on).sort()).toEqual(['workflow_call', 'workflow_dispatch']);
+  for (const trigger of Object.values(workflow.on)) {
+    expect(trigger).toMatchObject({ inputs: { release_tag: { required: true, type: 'string' } } });
+  }
+  expect(workflow.jobs.deploy.if).toContain("github.ref == 'refs/heads/main'");
   expect(workflow.jobs.deploy.if).toContain("vars.CLOUDFLARE_PRODUCTION_READY == '1'");
   const path = new URL('../../.github/workflows/release.yml', import.meta.url);
   const release: { jobs: { website: { needs: string; if: string; uses: string } } } = parse(readFileSync(path, 'utf8'));
@@ -123,6 +127,18 @@ it('deploys through the beta and stable publication job and requires the product
     if: "inputs.channel == 'beta' || inputs.channel == 'stable'",
     uses: './.github/workflows/pages.yml',
   });
+});
+
+it('publishes only the website: read-only token, no app build and no release step', () => {
+  expect(Object.keys(workflow.jobs)).toEqual(['deploy']);
+  const { permissions, steps } = workflow.jobs.deploy as unknown as {
+    permissions: Record<string, string>;
+    steps: { run?: string; uses?: string; with?: { command?: string } }[];
+  };
+  expect(permissions).toEqual({ contents: 'read', issues: 'read' });
+  expect(steps.map((step) => step.run ?? '').join('\n')).not.toMatch(/\b(cargo|make|codesign|notarytool)\b|gh release/);
+  const upload = steps.find((step) => step.uses?.startsWith('cloudflare/wrangler-action@'));
+  expect(upload?.with?.command).toMatch(/^pages deploy website\/out /);
 });
 
 it('keeps the site build on the deploy runner and validates the project before upload', () => {

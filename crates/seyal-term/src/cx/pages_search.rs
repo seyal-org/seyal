@@ -7,8 +7,23 @@ pub(super) fn searching(scope: &Scope) -> bool {
     matches!(scope, Scope::Page(Page::Activity))
 }
 
+/// The header search took focus away from a port in the page.
+pub(in crate::app::cx) fn focus_search(app: &App) {
+    if app.cx.view.page == Page::Forwards {
+        inline::focus(app, None);
+        let mut state = app.cx.pages.0.borrow_mut();
+        state.row = 0;
+        state.column = 0;
+        state.held = None;
+        state.ring = false;
+    }
+}
+
 /// Typed, committed or pasted text. True when a page took it.
 pub(in crate::app::cx) fn text(app: &mut App, page: Page, line: &str) -> bool {
+    if page == Page::Forwards {
+        return inline::text(app, line);
+    }
     let scope = Scope::Page(page);
     if !searching(&scope) {
         return false;
