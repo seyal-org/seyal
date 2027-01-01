@@ -531,6 +531,8 @@ impl Runtime {
                 session,
                 title: String::new(),
                 title_override: (info.title != "Pane").then(|| info.title.clone()),
+                // Who chose the title was not kept: it counts as the saved one.
+                agent_placement_title: None,
                 objective: None,
                 selected: false,
                 note: None,

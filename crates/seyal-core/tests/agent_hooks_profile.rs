@@ -1059,7 +1059,24 @@ fn asking_what_an_event_needs_lists_the_fields_and_applies_nothing() {
     assert_eq!(got["applied"], false);
     let mut names: Vec<String> = serde_json::from_value(got["needs"].clone()).unwrap();
     names.sort();
-    assert_eq!(names, ["ask_type", "tool"]);
+    // The rule's field, the profile's tool field, and the fixed receipt fields a declared event
+    // may carry (paths, tool names, push refs): listed fields only, never typed text.
+    assert_eq!(
+        names,
+        [
+            "ask_type",
+            "cwd",
+            "file",
+            "push_branch",
+            "push_new",
+            "push_old",
+            "push_remote",
+            "tool",
+            "tool_input.path",
+            "tool_name",
+            "tool_use_id"
+        ]
+    );
     let mut compared: Vec<String> = serde_json::from_value(got["match"].clone()).unwrap();
     compared.sort();
     assert_eq!(compared, ["ask_type"]);

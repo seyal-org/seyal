@@ -191,6 +191,12 @@ impl FrameClass {
 /// Methods whose reply is metadata (a listing, a layout, an event batch): bigger than a control
 /// reply, still bounded.
 const METADATA_METHODS: &[&str] = &[
+    "workflow.get",
+    "workflow.check",
+    "workflow.import",
+    "workflow.run",
+    "workflow.resume",
+    "workflow.runs",
     "run.get",
     "run.reply",
     "run.timeline",

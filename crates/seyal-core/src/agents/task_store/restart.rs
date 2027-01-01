@@ -25,9 +25,23 @@ pub(super) struct TaskRecords {
 
 impl TaskRecords {
     pub(super) fn read(file: &Path) -> Self {
-        let Ok(text) = std::fs::read_to_string(file) else {
-            return Self::default();
-        };
+        // Recovery has historically read the journal through a link while leaving writes
+        // fenced. A live handoff requires a journal the successor can safely own.
+        crate::private::read_bounded_following(file, super::MAX_TASK_FILE * 16)
+            .and_then(Self::parse_bytes)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn read_checked(file: &Path) -> std::io::Result<Self> {
+        crate::private::read_bounded(file, super::MAX_TASK_FILE * 16).and_then(Self::parse_bytes)
+    }
+
+    fn parse_bytes(bytes: Vec<u8>) -> std::io::Result<Self> {
+        let text = std::str::from_utf8(&bytes).map_err(std::io::Error::other)?;
+        Ok(Self::parse(text))
+    }
+
+    fn parse(text: &str) -> Self {
         let mut latest: BTreeMap<u64, (Value, bool)> = BTreeMap::new();
         for line in text.lines() {
             let Ok(mut row) = serde_json::from_str::<Value>(line) else {
@@ -58,6 +72,9 @@ impl TaskRecords {
                     .filter(|parent| !parent.is_empty())
             {
                 row["restart_parent_session"] = json!(parent);
+            }
+            if let Some(previous) = previous {
+                super::retained_text::preserve(previous, &mut row);
             }
             latest.insert(number, (row, inferred));
         }
