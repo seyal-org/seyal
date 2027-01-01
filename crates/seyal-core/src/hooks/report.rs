@@ -9,6 +9,9 @@ use serde_json::{Map, Value, json};
 
 use super::HookProfile;
 
+mod submit;
+pub(crate) use submit::intake_submit;
+
 /// Smallest text a field is cut to while the request is still too large; below it the field goes.
 const FLOOR: usize = 64;
 
@@ -122,7 +125,7 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
             matched.push(&w.field);
         }
     }
-    json!({
+    let mut answer = json!({
         "applied": false,
         "revision": profile_revision(profile),
         "needs": fields_read(profile, event),
@@ -134,7 +137,11 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
         "digest_envelope": profile.correlation.as_ref()
             .filter(|c| c.submit_event == event)
             .and_then(|c| c.prompt_envelope.as_deref()),
-    })
+    });
+    if let Some(metadata) = submit::metadata(profile, event) {
+        answer["submit_metadata"] = json!(metadata);
+    }
+    answer
 }
 
 /// What the hook process learns from `needs_answer`.
@@ -160,6 +167,9 @@ pub struct Needs {
     /// Optional strict wrapper parser for the digest field.
     #[serde(default)]
     pub digest_envelope: Option<String>,
+    /// The session, turn and path fields allowed on a prompt submission.
+    #[serde(default)]
+    pub submit_metadata: Option<Vec<String>>,
 }
 
 /// Why a hook event was not reported. Nothing is sent rather than a report whose cut fields could
@@ -319,13 +329,37 @@ pub(super) fn fit(
     true
 }
 
-/// The report for a hook `event` of `kind` with the JSON `payload` the hook received, always
-/// within one control frame. When the bounded fields (`bound_fields`) leave nothing out and fit,
-/// they go as they are. Otherwise `needed` (asked for only then) says which fields the event's
-/// rules read and how; they are taken from the whole payload and cut only where the cut cannot
-/// change the mapped state (`fit`). The other bounded fields follow, smallest first, while they
-/// fit. An error when the event cannot be reported so.
+/// Builds one control frame using the active profile's field requirements. The profile must be
+/// known before forwarding any payload so custom prompt-submit events receive the same filtering
+/// as the standard spellings.
 pub fn hook_report(
+    pane: &str,
+    kind: &str,
+    event: &str,
+    payload: &Value,
+    needed: impl FnOnce() -> Option<Needs>,
+) -> Result<Value, NotReported> {
+    let Some(needs) = needed() else {
+        return Err(if fits(&request(pane, kind, event, &Map::new(), None)) {
+            NotReported::NeedsUnknown
+        } else {
+            NotReported::NameTooLong
+        });
+    };
+    let safe;
+    let payload = if submit::is_prompt_submit(event)
+        || needs.submit_metadata.is_some()
+        || needs.digest.is_some()
+    {
+        safe = submit::outgoing(payload, &needs);
+        &safe
+    } else {
+        payload
+    };
+    fit_report(pane, kind, event, payload, || Some(needs))
+}
+
+fn fit_report(
     pane: &str,
     kind: &str,
     event: &str,
@@ -416,26 +450,7 @@ pub fn send_hook_report(
         let needs: Needs = serde_json::from_value(answer)
             .map_err(|_| SendFailure::NotReported(NotReported::NeedsUnknown))?;
         let revision = needs.revision.clone();
-        let mut safe_payload = payload.clone();
-        if let Some(fields) = safe_payload.as_object_mut() {
-            // A declared correlation field is replaced before it crosses the hook boundary.
-            let digest_field = needs.digest.as_deref();
-            if let Some(field) = digest_field {
-                if let Some(Value::String(prompt)) = fields.get(field) {
-                    if let Some(prompt) = digest_prompt(prompt, needs.digest_envelope.as_deref()) {
-                        let digest = crate::work::sha256_hex(prompt.as_bytes());
-                        fields.insert(field.to_owned(), Value::String(digest));
-                    } else {
-                        // Keep the lifecycle event but refuse the join. The raw prompt never
-                        // crosses the hook boundary when its declared envelope is ambiguous.
-                        fields.remove(field);
-                    }
-                } else {
-                    fields.remove(field);
-                }
-            }
-        }
-        let mut report = hook_report(pane, kind, event, &safe_payload, || Some(needs))
+        let mut report = hook_report(pane, kind, event, payload, || Some(needs))
             .map_err(SendFailure::NotReported)?;
         if let Some(revision) = revision.filter(|r| r.len() <= 64) {
             report["hook"]["revision"] = Value::String(revision);

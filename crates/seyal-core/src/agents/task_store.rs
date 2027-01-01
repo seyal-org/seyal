@@ -1005,8 +1005,7 @@ impl Runtime {
         }
     }
 
-    #[cfg(test)]
-    fn read_task_records(file: &std::path::Path) -> Vec<Value> {
+    pub(super) fn read_task_records(file: &std::path::Path) -> Vec<Value> {
         TaskRecords::read(file).rows
     }
 

@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::agents::titles::AgentPlacementTitle;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Dir {
@@ -52,6 +54,9 @@ pub struct Pane {
     pub title: String,
     #[serde(default)]
     pub title_override: Option<String>,
+    /// A placement label tracks the agent name until someone sets the pane title explicitly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) agent_placement_title: Option<AgentPlacementTitle>,
     /// Explicitly retained, user-provided objective/context. It is private pane state: broad
     /// layout projections, templates and exports intentionally omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

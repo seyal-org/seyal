@@ -64,6 +64,7 @@ mod task_cancel;
 mod task_close;
 mod task_launch;
 mod task_limits;
+mod task_live_text;
 mod task_model;
 mod task_ready;
 mod task_receipt;

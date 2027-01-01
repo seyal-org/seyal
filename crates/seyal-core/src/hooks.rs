@@ -31,6 +31,7 @@ mod named;
 mod plugin;
 mod report;
 pub(crate) use json_spans::Removals;
+pub(crate) use report::intake_submit;
 pub use report::{
     Needs, NotReported, SendFailure, fields_read, hook_report, needs_answer, profile_revision,
     send_hook_report,

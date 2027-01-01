@@ -35,6 +35,7 @@ impl Model {
             session: session.into(),
             title: String::new(),
             title_override: None,
+            agent_placement_title: None,
             objective: None,
             note: None,
             icon: None,
@@ -510,6 +511,15 @@ impl Model {
     }
 
     pub fn set_title(&mut self, pane: &str, title: Option<String>) -> R<()> {
+        self.set_title_with_provenance(pane, title, None)
+    }
+
+    pub(crate) fn set_title_with_provenance(
+        &mut self,
+        pane: &str,
+        title: Option<String>,
+        placement_title: Option<super::AgentPlacementTitle>,
+    ) -> R<()> {
         if title
             .as_deref()
             .is_some_and(|t| t.len() > MAX_TITLE || t.chars().any(char::is_control))
@@ -521,6 +531,7 @@ impl Model {
         self.tab_of_pane(pane)?;
         if let Some(p) = self.panes.iter_mut().find(|p| p.id == pane) {
             p.title_override = title;
+            p.agent_placement_title = placement_title;
         }
         Ok(())
     }

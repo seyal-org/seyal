@@ -516,14 +516,12 @@ fn f_c1_a_task_id_that_was_issued_is_not_issued_again_after_a_restart() {
     let st: Value = serde_json::from_str(seyald(&sock, &["--status"]).1.trim()).unwrap();
     d.extra.push(st["pid"].as_i64().unwrap());
     let mut c = Client::connect(&sock).unwrap();
-    // Since the core refactor (#612) the old task is restored across a restart. Either an unknown
-    // id or the original task is acceptable; another task under it is not.
-    if let Ok(v) = c.call("agent.handovers", json!({"task": first})) {
-        assert!(
-            v["summary"].as_str().unwrap_or("").contains("alpha job"),
-            "the old id answered with another task: {v}"
-        );
-    }
+    // A cold restart keeps the old task identity without its text under the default settings.
+    let restored = c.call("agent.handovers", json!({"task": first})).unwrap();
+    assert_eq!(restored["from"], "lead");
+    assert_eq!(restored["to"], "w1");
+    assert_eq!(restored["status"], "orphaned");
+    assert_eq!(restored["summary"], "");
 
     start_standin(&mut c, "lead");
     start_standin(&mut c, "w2");
@@ -598,7 +596,9 @@ fn f_c2_a_task_id_that_was_issued_is_not_issued_again_after_a_live_update() {
 
     let mut c = Client::connect(&sock).unwrap();
     assert!(c.call("agent.get", json!({"agent": "w1"})).is_ok());
-    assert!(c.call("agent.handovers", json!({"task": first})).is_ok());
+    let retained = c.call("agent.handovers", json!({"task": first})).unwrap();
+    assert_eq!(retained["summary"], "alpha job");
+    assert_eq!(retained["result"]["text"], "alpha done");
     start_standin(&mut c, "lead2");
     start_standin(&mut c, "w2");
     let second = hand(&mut c, "lead2", "w2", "beta job");
@@ -609,4 +609,65 @@ fn f_c2_a_task_id_that_was_issued_is_not_issued_again_after_a_live_update() {
     assert_not_new_task(&row, "beta job", "w2");
     drop(c);
     stop(&sock);
+}
+
+#[test]
+fn p04b_a_live_update_with_a_waiting_task_leaves_delivery_with_the_incumbent() {
+    const TEXT: &str = "Check the synthetic cobalt telescope";
+    let dir = tmp("p04b");
+    let sock = dir.join("core.sock");
+    let _daemon = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    start_standin(&mut c, "lead");
+    start_standin(&mut c, "w1");
+    let token = printed(&mut c, "w1", "TOK=");
+    let prerequisite = hand(&mut c, "lead", "w1", "Prepare the fixture");
+    let waiting = c.call("agent.task", json!({
+        "task":TEXT, "after":[prerequisite], "access":"read",
+        "new":{"name":"w2","kind":"standin","argv":["/bin/sh","-c",STANDIN],"placement":"tab"}
+    })).unwrap();
+    let id = waiting["task"].as_str().unwrap();
+    assert_eq!(waiting["status"], "waiting");
+    let refusal = c.call("handoff.live", json!({})).unwrap_err();
+    assert!(refusal.to_string().contains("busy"), "{refusal}");
+    assert_eq!(
+        c.call("agent.await", json!({"tasks":[id],"timeout_ms":0}))
+            .unwrap()["pending"][0]["status"],
+        "waiting"
+    );
+    assert!(!screen(&mut c, "w2").contains(TEXT));
+    assert!(
+        std::fs::read_to_string(dir.join("runs/tasks.jsonl"))
+            .unwrap()
+            .lines()
+            .all(|line| !line.contains(TEXT))
+    );
+
+    let result = c
+        .call(
+            "agent.result",
+            json!({
+                "task":prerequisite,"result":"Fixture ready","token":token
+            }),
+        )
+        .unwrap();
+    assert_eq!(result["accepted"], true);
+    wait_for("the old daemon's waiting task delivery", 30, || {
+        screen(&mut c, "w2").contains(&format!("got: {TEXT}"))
+    });
+    assert_eq!(
+        c.call("agent.await", json!({"tasks":[id],"timeout_ms":0}))
+            .unwrap()["pending"][0]["delivery"],
+        "delivered"
+    );
+    // The stand-in echoes receipt separately from the PTY's own input echo.
+    assert_eq!(
+        screen(&mut c, "w2")
+            .matches(&format!("got: {TEXT}"))
+            .count(),
+        1
+    );
+    drop(c);
+    stop(&sock);
+    common::remove_own(dir).unwrap();
 }

@@ -178,6 +178,7 @@ fn agent_list_exposes_waiting_when_an_agent_awaits_children() {
         json!({"name":"lead","kind":"generic","argv":["/bin/sh","-c","while :; do sleep 1; done"]}),
         None,
         None,
+        false,
     )
     .unwrap();
     let sid = rt.x_session("lead").unwrap();

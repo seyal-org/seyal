@@ -454,6 +454,7 @@ impl Model {
             session: session.into(),
             title: String::new(),
             title_override: None,
+            agent_placement_title: None,
             objective: None,
             note: None,
             icon: None,

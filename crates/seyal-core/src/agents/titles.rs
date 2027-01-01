@@ -1,15 +1,36 @@
 //! Display titles for agent panes use explicit assignments and OSC metadata.
 
-use std::path::Path;
+use std::{cell::Cell, path::Path, sync::Arc};
 
 use super::{Runtime, err};
-use crate::{proto::ErrorBody, sync::LockExt};
-use serde_json::Value;
+use crate::{proto::ErrorBody, runtime::CallResult, sync::LockExt};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 const TITLE_CHARS: usize = 40;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum AgentPlacementTitle {
+    Manual,
+    Generated,
+}
+
 #[derive(Default)]
-struct AutomaticName(String);
+struct ManuallyRenamed(bool);
+
+thread_local! {
+    // Keep provenance private while the normal pane.title action applies its authorization and
+    // saves the text and its origin together.
+    static PLACEMENT_TITLE: Cell<Option<(String, AgentPlacementTitle)>> = const { Cell::new(None) };
+}
+
+pub(crate) fn placement_title(pane: &str) -> Option<AgentPlacementTitle> {
+    PLACEMENT_TITLE.with(|slot| {
+        let (expected, source) = slot.take()?;
+        (expected == pane).then_some(source)
+    })
+}
 
 fn display_char(c: char) -> bool {
     !c.is_control()
@@ -59,12 +80,10 @@ pub(crate) fn short_title(text: &str) -> Option<String> {
     Some(format!("{}…", &cleaned[..end]))
 }
 
-#[derive(Default)]
 pub(crate) struct PaneAgentTitle {
-    pub generated: bool,
+    pub manual: Option<String>,
     pub assignment: Option<String>,
     pub fallback: Option<String>,
-    pub renamed: Option<String>,
 }
 
 impl Runtime {
@@ -91,44 +110,70 @@ impl Runtime {
         Ok(short_title(&masked))
     }
 
-    pub(super) fn remember_automatic_agent_name(&self, reply: &Value) {
-        if let Some((name, session)) = reply["agent"].as_str().zip(reply["session"].as_str()) {
-            self.x_per_of(name, session, |per| {
-                per.slots.get_mut::<AutomaticName>().0 = name.into()
-            });
+    pub(super) fn set_agent_placement_title(
+        self: &Arc<Self>,
+        pane: &str,
+        name: &str,
+        automatic: bool,
+    ) -> CallResult {
+        struct ResetPlacement;
+        impl Drop for ResetPlacement {
+            fn drop(&mut self) {
+                PLACEMENT_TITLE.with(|slot| slot.set(None));
+            }
         }
+        let _reset = ResetPlacement;
+        let source = if automatic {
+            AgentPlacementTitle::Generated
+        } else {
+            AgentPlacementTitle::Manual
+        };
+        PLACEMENT_TITLE.with(|slot| slot.set(Some((pane.to_owned(), source))));
+        self.call("pane.title", json!({"pane":pane,"title":name}))
+    }
+
+    pub(super) fn mark_agent_manually_renamed(&self, name: &str, session: &str) {
+        self.x_per_of(name, session, |per| {
+            per.slots.get_mut::<ManuallyRenamed>().0 = true
+        });
     }
 
     pub(crate) fn pane_agent_title(
         &self,
         pane: &str,
         session: &str,
-        manual_title: Option<&str>,
+        title_override: Option<&str>,
+        placement_title: Option<AgentPlacementTitle>,
         cwd: Option<&str>,
-    ) -> PaneAgentTitle {
+    ) -> Option<PaneAgentTitle> {
         let agents = self.agents.locked();
-        let Some(agent) = agents
+        let agent = agents
             .values()
-            .find(|a| a.session == session && a.pane.as_deref() == Some(pane))
-        else {
-            return PaneAgentTitle::default();
+            .find(|a| a.session == session && a.pane.as_deref() == Some(pane))?;
+        let placement_name = match placement_title {
+            Some(AgentPlacementTitle::Manual) => Some(agent.name.clone()),
+            Some(AgentPlacementTitle::Generated) => None,
+            None => title_override.map(str::to_owned),
         };
-        let original = self.x_inner(|inner| {
-            let per = inner
-                .per
-                .get(&agent.name)
-                .filter(|p| p.session == session)?;
-            per.slots.get::<AutomaticName>().map(|name| name.0.clone())
+        let manual = placement_name.or_else(|| {
+            self.x_inner(|inner| {
+                let per = inner
+                    .per
+                    .get(&agent.name)
+                    .filter(|p| p.session == session)?;
+                per.slots
+                    .get::<ManuallyRenamed>()
+                    .filter(|renamed| renamed.0)
+                    .map(|_| agent.name.clone())
+            })
         });
-        let generated = original
-            .as_deref()
-            .is_some_and(|original| manual_title == Some(original));
-        if manual_title.is_some() && !generated {
-            return PaneAgentTitle::default();
+        if manual.is_some() {
+            return Some(PaneAgentTitle {
+                manual,
+                assignment: None,
+                fallback: None,
+            });
         }
-        let renamed = original
-            .filter(|name| name != &agent.name)
-            .map(|_| agent.name.clone());
         let assignment = if crate::access::acts_for_person(&crate::access::current())
             && self.pack_state("teamwork") == crate::packs::PackState::On
         {
@@ -152,11 +197,10 @@ impl Runtime {
             .and_then(|cwd| Path::new(cwd).file_name().and_then(|n| n.to_str()))
             .and_then(|folder| short_title(&self.scrub_text(&format!("{kind} in {folder}"))))
             .or_else(|| short_title(&kind));
-        PaneAgentTitle {
-            generated,
+        Some(PaneAgentTitle {
+            manual,
             assignment,
             fallback,
-            renamed,
-        }
+        })
     }
 }

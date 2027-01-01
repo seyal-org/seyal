@@ -622,7 +622,7 @@ impl Runtime {
             Ok(session)
         };
         let mut hooked_session = None;
-        let supplied_wait = a.details.wait.take();
+        let mut supplied_wait = a.details.wait.take();
         let mut mapped_wait = None;
         let mut hook_correlation: Option<(
             String,
@@ -630,10 +630,11 @@ impl Runtime {
             crate::agents::manifest::HookCorrelation,
             Value,
             String,
+            Option<String>,
         )> = None;
         // Only a declared, mapped provider hook can carry this identity.
         let mut hook_identity = None;
-        if let Some(h) = a.hook.take() {
+        if let Some(mut h) = a.hook.take() {
             if h.ancestry_suppressed {
                 let Some(session) = self.caller_pane_token_session() else {
                     return Err(err(
@@ -688,6 +689,16 @@ impl Runtime {
             }
             if h.needs {
                 return Ok(crate::hooks::needs_answer(&profile, &h.event));
+            }
+            let mut submit_digest = None;
+            if let Some((safe_fields, digest)) =
+                crate::hooks::intake_submit(&profile, &h.event, &h.fields)
+            {
+                h.fields = safe_fields;
+                submit_digest = digest;
+                a.message = None;
+                a.reply = None;
+                supplied_wait = None;
             }
             let session = report_session()?;
             let kind_mismatch = self.agents.locked().values().any(|agent| {
@@ -760,6 +771,7 @@ impl Runtime {
                     correlation,
                     fields.clone(),
                     crate::hooks::profile_revision(&profile),
+                    submit_digest,
                 ));
             }
             // Metadata receipts require a declared event and an existing pane occupant. They
@@ -892,7 +904,7 @@ impl Runtime {
         let mut result =
             self.apply_agent_report(report, Some((&a.pane, &session, created, hook_identity)))?;
         if result["applied"] == true
-            && let Some((kind, event, c, fields, revision)) = hook_correlation
+            && let Some((kind, event, c, fields, revision, submit_digest)) = hook_correlation
             && self.agents.locked().get(&name).is_some_and(|agent| {
                 agent.created == created && agent.session == session && agent.kind == kind
             })
@@ -909,8 +921,9 @@ impl Runtime {
                 profile_revision: &revision,
             };
             if event == c.submit_event {
-                let digest = fields[&c.prompt_field].as_str().unwrap_or("");
-                self.accept_hook_join_submit(event_binding, digest);
+                if let Some(digest) = submit_digest {
+                    self.accept_hook_join_submit(event_binding, &digest);
+                }
             } else {
                 let reply = fields[&c.reply_field].as_str().unwrap_or("");
                 self.accept_hook_join_stop(event_binding, reply);

@@ -31,7 +31,7 @@ pub(crate) mod typed_ssh;
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "panel.state",
-        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), template (expanded from the title template) or none (no title was set; title is then the pane id). An agent on a row carries its kind, stable run and lineage IDs, driver, and the current explicit managed task when available; task attention is included only when Core reports it. If a terminal title contains a recognised spinner or repeats the folder, agent_title carries the cleaned title for the agent row. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
+        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), template (expanded from the title template) or none (no title was set; title is then the pane id). An agent on a row carries its kind, stable run and lineage IDs, driver, and the current explicit managed task when available; task attention is included only when Core reports it. An agent row carries the display label in agent_title and its provenance in agent_title_source (manual or generated). processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
         scope: "read",
         params: "{processes?}",
     },
@@ -332,6 +332,7 @@ impl Runtime {
                 && let Some(title) = t["agent_title"].as_str()
             {
                 row["agent_title"] = json!(title);
+                row["agent_title_source"] = t["agent_title_source"].clone();
             }
             if let Some(host) = remote_host {
                 // Where this pane runs: the ssh destination it was opened with.

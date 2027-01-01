@@ -116,7 +116,11 @@ impl Runtime {
                 let a: PaneTitle = params(p)?;
                 self.model
                     .locked()
-                    .set_title(&a.pane, a.title)
+                    .set_title_with_provenance(
+                        &a.pane,
+                        a.title,
+                        crate::agents::titles::placement_title(&a.pane),
+                    )
                     .map_err(le)?;
                 Value::Null
             }

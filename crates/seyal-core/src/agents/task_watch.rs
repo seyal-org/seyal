@@ -607,7 +607,7 @@ mod claim_tests {
     use serde_json::json;
 
     fn seed(rt: &Arc<Runtime>, has_explicit: bool) -> (TaskExt, Value) {
-        rt.start_agent_pty(json!({"name":"worker","kind":"generic","argv":["/bin/sh","-c","while :; do sleep 1; done"]}), None, None).unwrap();
+        rt.start_agent_pty(json!({"name":"worker","kind":"generic","argv":["/bin/sh","-c","while :; do sleep 1; done"]}), None, None, false).unwrap();
         let (run_id, child_session, generation) = rt
             .agents
             .locked()

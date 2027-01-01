@@ -21,6 +21,9 @@ use crate::{
 #[serde(deny_unknown_fields)]
 pub(crate) struct LiveAgentAdoption {
     agents: Vec<AdoptedAgent>,
+    // An older predecessor has no attachment and restores from its journal as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    task_text: Vec<super::task_live_text::TaskLiveText>,
 }
 
 impl LiveAgentAdoption {
@@ -263,7 +266,10 @@ pub(crate) fn snapshot_for_sessions(
             turn,
         });
     }
-    Ok(LiveAgentAdoption { agents: records })
+    Ok(LiveAgentAdoption {
+        agents: records,
+        task_text: super::task_live_text::snapshot(rt),
+    })
 }
 
 /// Restore the receipt only after the PTY receiver confirms these exact sessions were accepted.
@@ -410,6 +416,9 @@ pub(crate) fn restore_for_accepted_sessions(
         per.control_seq = record.control_seq;
         per.turn = record.turn;
     }
+    drop(inner);
+    drop(agents);
+    super::task_live_text::restore(rt, adoption.task_text);
     Ok(())
 }
 
@@ -620,6 +629,7 @@ mod tests {
                 control_seq: 3,
                 turn: Some("turn-a".into()),
             }],
+            task_text: Vec::new(),
         };
         let run = receipt.agents[0].run.clone();
         let mut wrong_id = receipt.clone();
@@ -667,5 +677,146 @@ mod tests {
         drop(inner);
         let _ = child.kill();
         let _ = child.wait();
+    }
+}
+
+#[cfg(test)]
+mod task_text_tests {
+    use super::*;
+    use crate::agents::team::Task;
+
+    #[test]
+    fn p04b_live_adoption_restores_text_for_completed_task_receipts_without_saving_it() {
+        const SUMMARY: &str = "Review the synthetic green lantern";
+        const REPLY: &str = "The synthetic green lantern works";
+        let dir = crate::test_support::unique_dir("p04b-task-handoff");
+        let path = dir.join("state.json");
+        let incumbent = Runtime::try_with_state(Some(path.clone())).unwrap();
+        assert!(!incumbent.run_setting("runs.save_text"));
+        incumbent.x_team(|team| {
+            team.tasks.insert(
+                "t1".into(),
+                Task {
+                    parent: "lead".into(),
+                    child: "worker".into(),
+                    parent_session: "lead-session".into(),
+                    child_session: "worker-session".into(),
+                    depth: 1,
+                    status: "done".into(),
+                    result: Some((REPLY.into(), 42)),
+                    created_ms: 12,
+                    summary: SUMMARY.into(),
+                    delivery: "delivered".into(),
+                    kind: "task",
+                    ext: Some(Box::default()),
+                },
+            );
+        });
+        incumbent.persist_task_checked("t1").unwrap();
+        let file = incumbent.tasks_file().unwrap();
+        let journal = std::fs::read_to_string(&file).unwrap();
+        assert!(!journal.contains(SUMMARY) && !journal.contains(REPLY));
+        let wire = serde_json::to_vec(&snapshot_for_sessions(&incumbent, &[]).unwrap()).unwrap();
+        incumbent.shutdown(std::time::Duration::from_secs(2));
+        drop(incumbent);
+
+        let successor = Runtime::try_with_state(Some(path)).unwrap();
+        // Starting the runtime on its own models a cold restart.
+        successor.x_team(|team| {
+            let task = &team.tasks["t1"];
+            assert!(task.summary.is_empty());
+            assert!(task.result.is_none());
+        });
+        restore_for_accepted_sessions(&successor, serde_json::from_slice(&wire).unwrap(), &[])
+            .unwrap();
+        successor.x_team(|team| {
+            let task = &team.tasks["t1"];
+            assert_eq!(task.summary, SUMMARY);
+            assert_eq!(task.result, Some((REPLY.into(), 42)));
+        });
+        successor.persist_task_checked("t1").unwrap();
+        let journal = std::fs::read_to_string(&file).unwrap();
+        assert!(!journal.contains(SUMMARY) && !journal.contains(REPLY));
+        // Receipts with Save Text on need no new envelope fields. A 1.0.0 peer can still
+        // adopt them, and the old envelope shape is read without altering the saved receipt.
+        successor
+            .call(
+                "settings.set",
+                serde_json::json!({
+                    "key":"runs.save_text","value":true,"confirm":true
+                }),
+            )
+            .unwrap();
+        successor.persist_task_checked("t1").unwrap();
+        let legacy = serde_json::to_value(snapshot_for_sessions(&successor, &[]).unwrap()).unwrap();
+        assert_eq!(legacy, serde_json::json!({"agents":[]}));
+        successor.shutdown(std::time::Duration::from_secs(2));
+        drop(successor);
+        let next = Runtime::try_with_state_for_adoption(Some(dir.join("state.json"))).unwrap();
+        restore_for_accepted_sessions(&next, serde_json::from_value(legacy).unwrap(), &[]).unwrap();
+        next.x_team(|team| assert_eq!(team.tasks["t1"].result, Some((REPLY.into(), 42))));
+        next.shutdown(std::time::Duration::from_secs(2));
+        drop(next);
+        crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[test]
+    fn p04b_cold_recovery_keeps_only_metadata_of_waiting_queued_and_delivered_tasks() {
+        let dir = crate::test_support::unique_dir("p04b-task-recovery");
+        let path = dir.join("state.json");
+        let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
+        let states = [
+            ("waiting", "waiting"),
+            ("queued", "queued"),
+            ("running", "delivered"),
+        ];
+        for (i, (status, delivery)) in states.into_iter().enumerate() {
+            let id = format!("t{}", i + 1);
+            rt.x_team(|team| {
+                team.tasks.insert(
+                    id.clone(),
+                    Task {
+                        parent: "lead".into(),
+                        child: "worker".into(),
+                        parent_session: "lead-session".into(),
+                        child_session: "worker-session".into(),
+                        depth: 1,
+                        status: status.into(),
+                        result: None,
+                        created_ms: 12,
+                        summary: "Do not retain this synthetic task".into(),
+                        delivery: delivery.into(),
+                        kind: "task",
+                        ext: Some(Box::default()),
+                    },
+                );
+            });
+            rt.persist_task_checked(&id).unwrap();
+        }
+        assert!(!rt.packs.handoff_blockers(&rt).is_empty());
+        assert!(
+            snapshot_for_sessions(&rt, &[])
+                .unwrap()
+                .task_text
+                .is_empty()
+        );
+        rt.shutdown(std::time::Duration::from_secs(2));
+        drop(rt);
+
+        let restarted = Runtime::try_with_state(Some(path)).unwrap();
+        restarted.x_team(|team| {
+            for task in team.tasks.values() {
+                assert_eq!(task.status, "orphaned");
+                assert_eq!(task.delivery, "restored");
+                assert!(task.summary.is_empty());
+                assert!(task.parent_session.is_empty());
+                assert_eq!(task.child_session, "worker-session");
+                assert!(task.ext.as_ref().unwrap().text.is_empty());
+            }
+            assert_eq!(team.tasks.len(), states.len());
+        });
+        restarted.shutdown(std::time::Duration::from_secs(2));
+        drop(restarted);
+        crate::test_support::remove_own(&dir).unwrap();
     }
 }
