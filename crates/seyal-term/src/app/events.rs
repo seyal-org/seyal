@@ -197,6 +197,16 @@ impl ApplicationHandler<UserEvent> for App {
                     self.sync();
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
+                    if self.overlay == Overlay::ChooseLayout =>
+                {
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.layout_picker_a11y_click(request.target_node.0)
+                    {
+                        self.sync();
+                    }
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
                         && self.renaming_sidebar_item()
@@ -526,6 +536,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::ChooseFolder(at) => self.run_folder_chooser(at),
             UserEvent::ActionComplete(name, value) => {
+                if self.layout_picker_answer(&value) {
+                    return self.sync();
+                }
                 if self.worktree_form_complete(&name, &value) {
                     self.force_dirty = true;
                     #[cfg(target_os = "macos")]
@@ -635,13 +648,23 @@ impl ApplicationHandler<UserEvent> for App {
                     self.sync();
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                trace::key_pressed();
-                if self.input_transition.holds_input() {
-                    self.input_transition
-                        .push(DeferredInput::Key(event, self.modifiers));
-                } else {
-                    self.key_pressed(event);
+            WindowEvent::KeyboardInput { event, .. } => {
+                let taking_keys =
+                    self.overlay == Overlay::ChooseLayout && !self.input_transition.holds_input();
+                let consumed = self.layout_picker_keys.consumes(
+                    event.physical_key,
+                    event.state,
+                    event.repeat,
+                    taking_keys,
+                );
+                if event.state == ElementState::Pressed && !consumed {
+                    trace::key_pressed();
+                    if self.input_transition.holds_input() {
+                        self.input_transition
+                            .push(DeferredInput::Key(event, self.modifiers));
+                    } else {
+                        self.key_pressed(event);
+                    }
                 }
             }
             WindowEvent::Ime(Ime::Commit(t)) => {
@@ -649,6 +672,13 @@ impl ApplicationHandler<UserEvent> for App {
                     self.input_transition.push(DeferredInput::Text(t));
                 } else {
                     self.ime_commit(t);
+                }
+            }
+            WindowEvent::Ime(Ime::Preedit(text, _)) if self.overlay == Overlay::ChooseLayout => {
+                if self.layout_picker_editable_line().is_some() {
+                    self.preedit = text;
+                    self.force_dirty = true;
+                    self.sync();
                 }
             }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
@@ -665,7 +695,10 @@ impl ApplicationHandler<UserEvent> for App {
                 state,
                 button: MouseButton::Left,
                 ..
-            } if state == ElementState::Pressed && self.link_modifier_held() => {
+            } if state == ElementState::Pressed
+                && self.overlay != Overlay::ChooseLayout
+                && self.link_modifier_held() =>
+            {
                 self.press_with_modifier();
             }
             WindowEvent::MouseInput {
@@ -673,7 +706,9 @@ impl ApplicationHandler<UserEvent> for App {
                 button: MouseButton::Left,
                 ..
             } => {
-                super::kit::set_press(Some(self.logical_pointer()));
+                if self.overlay != Overlay::ChooseLayout {
+                    super::kit::set_press(Some(self.logical_pointer()));
+                }
                 self.force_dirty = true;
                 self.left_press();
             }
@@ -681,13 +716,15 @@ impl ApplicationHandler<UserEvent> for App {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } => self.open_workspace_row_menu(),
+            } if self.overlay != Overlay::ChooseLayout => self.open_workspace_row_menu(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Middle,
                 ..
             } => {
-                self.middle_press();
+                if self.overlay != Overlay::ChooseLayout {
+                    self.middle_press();
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_moved(position);

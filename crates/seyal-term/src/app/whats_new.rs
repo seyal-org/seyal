@@ -104,6 +104,7 @@ fn release_rows(app: &App, mac: bool) -> String {
         (Command::JumpToAttention, "Go to what needs you"),
         (Command::ToggleBroadcast, "Type in all panes"),
         (Command::ReopenClosed, "Reopen last closed"),
+        (Command::ChooseLayout, "Choose Layout…"),
     ];
     let mut rows: Vec<_> = changes
         .iter()
@@ -160,6 +161,7 @@ fn p08b_whats_new_preserves_custom_keys_and_waits_for_idle() {
         "{text}"
     );
     assert!(text.contains("⌘P available"), "{text}");
+    assert!(text.contains("Choose Layout… ⇧⌘L"), "{text}");
     let start = Instant::now();
     assert_eq!(quiet_until(start, Some(start)), start + QUIET);
 

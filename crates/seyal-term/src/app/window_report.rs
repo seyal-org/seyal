@@ -15,6 +15,7 @@ impl App {
             self.mark_focused_seen();
             self.take_over_sizing();
         } else {
+            self.close_layout_picker();
             self.end_sidebar_drag(false);
             self.end_right_drag(false);
             self.review_drag_cancel();

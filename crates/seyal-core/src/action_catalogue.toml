@@ -66,7 +66,7 @@ title = "Recently Closed"
 description = "Find a tab or pane you closed in the last seven days."
 group = "Panes"
 visibility = "primary"
-keywords = ["recover", "restore", "bring back", "history"]
+keywords = ["recover", "restore", "bring back", "history", "undo"]
 
 ["closed.reopen_last"]
 title = "Reopen Last Closed"
@@ -522,6 +522,14 @@ group = "Layout"
 visibility = "primary"
 row = [{ kind = "layout", rank = 1, title = "Replace This Tab", description = "Apply the layout to the current tab." }]
 submit = "Open Layout"
+
+["layout.choose"]
+title = "Choose Layout…"
+description = "Preview an arrangement for the current tab."
+group = "Layout"
+visibility = "advanced"
+form = "run"
+preset = { operation = "open" }
 
 ["layout.template.delete"]
 title = "Delete Saved Layout…"
@@ -998,6 +1006,7 @@ description = "Remove a key you assigned."
 group = "Settings"
 visibility = "advanced"
 settings_home = "shortcuts:Bindings"
+require = ["chord"]
 
 ["keys.reset"]
 title = "Reset Keyboard Shortcuts"

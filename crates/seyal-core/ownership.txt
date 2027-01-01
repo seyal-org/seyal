@@ -94,11 +94,18 @@ userconfig_edit.rs workspace
 runtime/layout_call workspace
 runtime/layout_call/legacy_move.rs workspace
 runtime/layout_call/reopen_pane.rs workspace
+runtime/layout_call/chooser workspace
+runtime/layout_call/chooser/mod.rs workspace
+runtime/layout_call/chooser/arrange.rs workspace
+runtime/layout_call/chooser/lease.rs workspace
+runtime/layout_call/chooser/new_tab.rs workspace
 runtime/closed_items.rs workspace
 runtime/closed_restore.rs workspace
 runtime/closed_store.rs workspace
 runtime/closed_tabs.rs workspace
 runtime/edit_history workspace
+runtime/edit_history/chooser.rs workspace
+runtime/edit_history/layout/chooser.rs workspace
 runtime/edit_history/movement.rs workspace
 runtime/edit_history/tests/joined_move_tests.rs workspace
 runtime/closed_tabs_tests.rs workspace
@@ -267,3 +274,10 @@ frozen-dirs
 # seyal-term/src/app/panel_tests/bell_legacy.rs terminal
 # seyal-term/src/panels/owned_tasks.rs terminal
 # seyal-term/src/panel_ctl/inbox_attention.rs terminal
+# seyal-term/src/app/compose/accessibility.rs terminal
+# seyal-term/src/app/layout_picker_modal.rs terminal
+# seyal-term/src/layout_picker.rs terminal
+# seyal-term/src/layout_picker/card.rs terminal
+# seyal-term/src/layout_picker/input.rs terminal
+# seyal-term/src/layout_picker/tests.rs terminal
+# tests/layout_chooser.rs workspace

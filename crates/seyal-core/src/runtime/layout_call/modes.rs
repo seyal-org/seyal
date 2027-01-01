@@ -2,6 +2,12 @@
 
 use super::*;
 
+#[derive(Deserialize)]
+struct DeleteTemplate {
+    name: String,
+    lease: Option<String>,
+}
+
 impl Runtime {
     pub(super) fn modes_arms(self: &Arc<Self>, method: &str, p: Value) -> Result<Flow, ErrorBody> {
         let out = match method {
@@ -64,8 +70,8 @@ impl Runtime {
                 ));
             }
             "layout.template.delete" => {
-                let a: Named = params(p)?;
-                self.model.locked().template_delete(&a.name).map_err(le)?;
+                let a: DeleteTemplate = params(p)?;
+                self.delete_layout_template(&a.name, a.lease.as_deref())?;
                 Value::Null
             }
             other => return Err(err("unknown_method", format!("no action {other}"))),

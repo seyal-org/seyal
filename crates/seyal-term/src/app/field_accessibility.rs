@@ -7,6 +7,7 @@ const PALETTE_INPUT: NodeId = NodeId(2);
 const RENAME_INPUT: NodeId = NodeId(12);
 const CONFIRM_INPUT: NodeId = NodeId(A11Y_CONFIRM_BODY + 101);
 const FIND_INPUT: NodeId = NodeId(0x7D00_4000);
+const LAYOUT_INPUT: NodeId = NodeId(0x7D00_4100);
 const LINE_RUN_BASE: u64 = 1 << 60;
 
 impl App {
@@ -33,6 +34,25 @@ impl App {
                 else {
                     return;
                 };
+                line
+            }
+            Overlay::ChooseLayout => {
+                let Some(line) = self.layout_picker_editable_line() else {
+                    return;
+                };
+                if let Some((_, root)) = tree.nodes.iter_mut().find(|(id, _)| *id == NodeId(0)) {
+                    let mut children = root.children().to_vec();
+                    children.push(LAYOUT_INPUT);
+                    root.set_children(children);
+                }
+                let mut field = Node::new(Role::TextInput);
+                field.set_label("Layout name");
+                if let Some(([x, y, w, h], _)) = self.chrome.field_hit {
+                    let px = |v: f32| f64::from(v * self.scale);
+                    field.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
+                }
+                tree.focus = LAYOUT_INPUT;
+                tree.nodes.push((LAYOUT_INPUT, field));
                 line
             }
             Overlay::Find => {

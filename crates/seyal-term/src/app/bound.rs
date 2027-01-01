@@ -36,6 +36,12 @@ impl App {
             self.open_find();
             return;
         }
+        if action == layout_picker::ACTION
+            && (params.is_null() || params.as_object().is_some_and(|params| params.is_empty()))
+        {
+            self.open_layout_picker();
+            return;
+        }
         if matches!(action, "edit.undo" | "edit.redo" | "keys.mode") {
             self.launch_action(action.into(), self.fill_binding_scope(action, params));
             return;

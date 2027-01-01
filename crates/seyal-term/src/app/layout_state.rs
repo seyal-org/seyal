@@ -93,6 +93,7 @@ impl App {
     }
 
     pub(super) fn apply_layout(&mut self, l: Value) {
+        self.layout_picker_check_source(&l);
         self.layout_serial = self.layout_serial.wrapping_add(1);
         let old: HashMap<_, _> = self
             .views

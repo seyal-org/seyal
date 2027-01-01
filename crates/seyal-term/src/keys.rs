@@ -51,6 +51,7 @@ pub(crate) enum Command {
     ToggleInbox,
     /// Quick Connect: open it, or close it.
     ToggleConnections,
+    ChooseLayout,
     /// The Connections view: open it, or close it.
     OpenConnections,
     /// Full sidebar and compact rail, one after the other (the sidebar stays on screen).
@@ -164,6 +165,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, false, Key::Char('j')) => Some(JumpToAttention),
             (false, true, Key::Char('b')) => Some(ToggleInbox),
             (false, true, Key::Char('k')) => Some(ToggleConnections),
+            (false, true, Key::Char('l')) => Some(ChooseLayout),
             (true, true, Key::Char('k')) => Some(OpenConnections),
             (false, false, Key::Char('\\')) => Some(CompactSidebar),
             (true, false, Key::Char('\\')) => Some(ToggleSidebar),
@@ -237,6 +239,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (true, Key::PageUp) => Some(PreviousPrompt),
             (true, Key::PageDown) => Some(NextPrompt),
             (true, Key::Char('k')) => Some(OpenConnections),
+            (true, Key::Char('l')) => Some(ChooseLayout),
             (true, Key::Char('i')) => Some(ToggleBroadcast),
             (true, Key::Char('t')) => Some(ReopenClosed),
             (true, Key::Char('z')) => Some(Redo),
@@ -248,7 +251,6 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
         };
     }
     // Pending picker packages. Install each default when its typed picker is available:
-    // Choose a Layout: Shift+Cmd+L (Ctrl+Alt+Shift+L; Ctrl+Shift+L still focuses right).
     // Run a Workflow: Shift+Cmd+R (Ctrl+Alt+Shift+R; Ctrl+Shift+R still rotates a split).
     // Move This Pane: Cmd+I (Ctrl+Shift+I) replaces the existing pane.move form.
     None
@@ -263,7 +265,8 @@ pub(crate) fn waits_for_keymap(mac: bool, mods: Mods, key: Key) -> bool {
     use Command::*;
     match command(mac, mods, key) {
         Some(
-            Undo
+            ChooseLayout
+            | Undo
             | Redo
             | ZoomPane
             | FocusPane("up" | "down")
@@ -309,6 +312,7 @@ fn command_action(
         PreviousPrompt => ("session.prompt_jump", Some(("direction", "previous"))),
         NextPrompt => ("session.prompt_jump", Some(("direction", "next"))),
         ToggleBroadcast => ("tab.broadcast", None),
+        ChooseLayout => ("layout.choose", None),
         ToggleConnections => ("connections.show", Some(("view", "quick"))),
         OpenConnections => ("connections.show", Some(("view", "manage"))),
         _ => return None,
@@ -432,6 +436,7 @@ pub(crate) fn command_title(command: Command) -> String {
         PopOutPane => "Pop Out Pane",
         JumpToAttention => "Go to What Needs You",
         ToggleInbox => "Notifications",
+        ChooseLayout => "Choose Layout…",
         ToggleConnections => "Quick Connect",
         OpenConnections => "Connections",
         CompactSidebar => "Sidebar Rail",
@@ -570,7 +575,7 @@ mod tests {
                 None
             );
         }
-        for (mods, key) in [(CMD, 'p'), (CMD_SHIFT, 'l'), (CMD_SHIFT, 'r')] {
+        for (mods, key) in [(CMD, 'p'), (CMD_SHIFT, 'r')] {
             assert_eq!(command(true, mods, c(key)), None);
         }
         assert_eq!(
@@ -603,6 +608,7 @@ mod tests {
             ..CTRL_SHIFT
         };
         let changed_mac = [
+            (CMD_SHIFT, c('l')),
             (CMD, c('z')),
             (CMD_SHIFT, c('z')),
             (CMD_SHIFT, c('t')),
@@ -613,6 +619,7 @@ mod tests {
             (CMD_ALT, Key::Down),
         ];
         let changed_linux = [
+            (linux_alt, c('l')),
             (CTRL_SHIFT, c('z')),
             (linux_alt, c('z')),
             (linux_alt, c('t')),
@@ -699,6 +706,7 @@ mod tests {
         assert_eq!(mac(CMD, c('j')), Some(JumpToAttention));
         assert_eq!(mac(CMD_SHIFT, c('b')), Some(ToggleInbox));
         assert_eq!(mac(CMD_SHIFT, c('k')), Some(ToggleConnections));
+        assert_eq!(mac(CMD_SHIFT, c('l')), Some(ChooseLayout));
         assert_eq!(mac(CMD, c('\\')), Some(CompactSidebar));
         assert_eq!(mac(CMD_ALT, c('\\')), Some(ToggleSidebar));
         assert_eq!(mac(CMD_SHIFT, c('g')), Some(ToggleChanges));
@@ -767,6 +775,17 @@ mod tests {
         assert_eq!(other(CTRL_SHIFT, c('j')), Some(JumpToAttention));
         assert_eq!(other(CTRL_SHIFT, c('b')), Some(ToggleInbox));
         assert_eq!(other(CTRL_SHIFT, c('k')), Some(ToggleConnections));
+        assert_eq!(other(CTRL_SHIFT, c('l')), None);
+        assert_eq!(
+            other(
+                Mods {
+                    alt: true,
+                    ..CTRL_SHIFT
+                },
+                c('l')
+            ),
+            Some(ChooseLayout)
+        );
         assert_eq!(other(CTRL_SHIFT, c('z')), Some(Undo));
         assert_eq!(other(CTRL_SHIFT, c('f')), Some(Find));
         assert_eq!(other(CTRL_SHIFT, c('g')), Some(ToggleChanges));

@@ -312,6 +312,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                 cmd("Next Tab", Command::NextTab, several_tabs),
                 cmd("Previous Tab", Command::PreviousTab, several_tabs),
                 cmd("Arrange Panes", Command::ArrangePanes, pane),
+                cmd("Choose Layout…", Command::ChooseLayout, state.tabs > 0),
                 cmd("Next Pane", Command::NextPane, pane),
                 cmd("Previous Pane", Command::PreviousPane, pane),
                 Separator,

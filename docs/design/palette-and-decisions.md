@@ -24,7 +24,7 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Split Pane Down | Panes | — | ⇧⌘D / Ctrl+Shift+E | `pane.split#Split Pane Down` |
 | Close Pane | Panes | — | ⌘W / Ctrl+Shift+W | `pane.close` |
 | Close Other Panes | Panes | — | — | `pane.close_others` |
-| Recently Closed | Panes | recover, restore, bring back, history | — | `closed.list` |
+| Recently Closed | Panes | recover, restore, bring back, history, undo | — | `closed.list` |
 | Reopen Closed Pane | Panes | recover, undo close, restore pane, bring back | — | `pane.reopen` |
 | Reopen Last Closed | Panes | recover, undo close, restore pane, bring back | ⇧⌘T / Ctrl+Alt+Shift+T | `closed.reopen_last` |
 | Undo | Workspaces | — | ⌘Z / Ctrl+Shift+Z | `edit.undo` |
@@ -130,6 +130,10 @@ appearance presets are generated from the current window.
 | Clear Pane Objective | Keep | Search | — | `pane.objective.clear` |
 | Change Pane Icon… | Stays until P10 | Search | — | `pane.icon` |
 | Focus Pane Left/Right/Up/Down | Keep | Search | — | `pane.focus_directional` |
+| Focus Pane Down | Keep | Search | — | `pane.focus_directional#Focus Pane Down` |
+| Focus Pane Left | Keep | Search | — | `pane.focus_directional#Focus Pane Left` |
+| Focus Pane Right | Keep | Search | — | `pane.focus_directional#Focus Pane Right` |
+| Focus Pane Up | Keep | Search | — | `pane.focus_directional#Focus Pane Up` |
 | Next Pane | Keep | Default | — | `pane.cycle` |
 | Last Pane | Keep | Default | — | `pane.focus_previous` |
 | Focus Pane | Agent-only | Hidden | — | `pane.focus` |
@@ -166,6 +170,9 @@ appearance presets are generated from the current window.
 | Go to Workspace by Number | Agent-only | Hidden | — | `workspace.activate_slot` |
 | Assign Workspace Number… | Stays until P10 | Search | — | `workspace.slot` |
 | Collapse Workspace | Agent-only | Hidden | — | `workspace.collapse` |
+| Arrange Panes | Keep | Default | — | `keys.mode` |
+| Move Pane or Tab | Agent-only | Hidden | — | `layout.move` |
+| Choose Layout… | Make easy | Search | — | `layout.choose` |
 | Layout: Main and Stack | Keep | Default | — | `layout.master_stack` |
 | Layout: Columns | Keep | Default | — | `layout.columns` |
 | Cycle Column Width | Keep | Search | — | `layout.columns.cycle` |
@@ -180,6 +187,8 @@ appearance presets are generated from the current window.
 | Reset Terminal | Keep | Default | — | `session.reset` |
 | Scroll | Agent-only | Hidden | — | `session.scroll` |
 | Previous / Next Prompt | Keep | Default | — | `session.prompt_jump` |
+| Previous Prompt | Keep | Default | — | `session.prompt_jump#Previous Prompt` |
+| Next Prompt | Keep | Default | — | `session.prompt_jump#Next Prompt` |
 | Insert File Path… | Make easy | Default | — | `session.insert_path` |
 | Paste | Agent-only | Hidden | — | `session.paste` |
 | Paste Image | Keep | Search | — | `session.paste_image` |

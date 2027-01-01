@@ -508,6 +508,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "power.keep_awake",
             "session.resume",
             "tab.create",
+            "layout.choose",
             "task.verify",
             "tool.discover",
             "agent.delegate",

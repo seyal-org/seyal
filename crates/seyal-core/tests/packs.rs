@@ -287,6 +287,18 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "{name, tab}",
         "{name, tab, create_if_absent?:bool}",
     ),
+    ("layout.template.delete", "{name}", "{name, lease?:string}"),
+    (
+        "keys.list",
+        "{context?, unavailable?}",
+        "{context?, unavailable?, include_disabled?:boolean}",
+    ),
+    ("keys.bind", "repeat?}", "repeat?, move?:object}"),
+    (
+        "keys.unbind",
+        "{chord, context?}",
+        "{chord?, context?, disable_default?:string}",
+    ),
     (
         "theme.import",
         "{text, format?, name?, save?}",

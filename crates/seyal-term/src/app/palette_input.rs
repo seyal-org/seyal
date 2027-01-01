@@ -756,6 +756,7 @@ impl App {
                 self.set_overlay(Overlay::None);
                 return self.open_settings_page("shortcuts");
             }
+            layout_picker::ACTION => return self.open_layout_picker(),
             "workspace.create" => return self.new_workspace(),
             "workspace.rename" | "tab.rename" | "pane.title" => {
                 self.rename_focused(&name, &Value::Null);

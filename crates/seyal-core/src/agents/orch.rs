@@ -7,7 +7,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -85,7 +85,13 @@ impl Runtime {
                 })
                 .collect()
         };
-        let agents = self.agents.locked();
+        Self::lead_for_panes(&panes, &self.agents.locked())
+    }
+
+    pub(crate) fn lead_for_panes(
+        panes: &[(String, String)],
+        agents: &HashMap<String, crate::agent::Agent>,
+    ) -> Option<String> {
         let here: Vec<_> = panes
             .iter()
             .filter_map(|(pane, session)| {

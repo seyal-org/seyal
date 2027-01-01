@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "compose/accessibility.rs"]
+mod frame_accessibility;
+
 /// Three cycles of the needs-you pulse (1.25 s each).
 pub(super) const NEEDS_PULSE: Duration = Duration::from_millis(3750);
 
@@ -219,6 +222,7 @@ impl App {
         let window = self.window.clone();
         if self.rt.is_remote() {
             let mut shown: Vec<String> = self.views.iter().map(|v| v.session.clone()).collect();
+            shown.extend(self.layout_picker_preview_sessions().map(str::to_owned));
             shown.sort();
             shown.dedup();
             self.rt.follow(shown);
@@ -232,6 +236,7 @@ impl App {
         if restarted {
             // A different service run: its screen generations cannot be reused.
             self.seen_restarts = restarts;
+            self.close_layout_picker();
             self.restore_notices = restore_notice::Notices::default();
             self.themed_sessions.clear();
             self.pane_sizes.clear();
@@ -240,8 +245,10 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         self.sync_option_as_alt_setting(restarted);
-        let current_generations: Vec<_> = self
-            .views
+        let layout_preview = self.layout_picker_views();
+        let current_generations: Vec<_> = layout_preview
+            .as_deref()
+            .unwrap_or(&self.views)
             .iter()
             .filter_map(|v| {
                 self.rt
@@ -304,11 +311,14 @@ impl App {
         // the focus. Drawn over the text in the chrome layer, so it costs no cell instance.
         let mut hollow_cursors: Vec<([f32; 4], [f32; 4], bool)> = Vec::new();
         let mut unthemed = Vec::new();
-        for view in &self.views {
+        let frame_views = layout_preview.as_deref().unwrap_or(&self.views);
+        let previewing_layout = self.layout_picker_previewing();
+        let frame_focus = self.layout_picker_focused().to_owned();
+        for view in frame_views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
             };
-            if !self.themed_sessions.contains(&view.session) {
+            if !previewing_layout && !self.themed_sessions.contains(&view.session) {
                 if self.set_session_theme(
                     &view.session,
                     (!self.shell_palette).then(|| self.current_theme.clone()),
@@ -321,8 +331,8 @@ impl App {
             let snap = ScreenSnap { screen, generation };
             gs.push((view.session.clone(), snap.generation));
             let pane = geometry.view(view);
-            if view.pane == self.focused
-                && (self.views.len() > 1
+            if view.pane == frame_focus
+                && (frame_views.len() > 1
                     || self
                         .panels
                         .pane_metadata(&view.pane)
@@ -366,7 +376,11 @@ impl App {
             }
             let [x, y] = pane.slot;
             let [cw, ch] = pane.size;
-            let pane_transform = self.pane_transform(view, &pane);
+            let pane_transform = if previewing_layout {
+                identity
+            } else {
+                self.pane_transform(view, &pane)
+            };
             let motion = [
                 pane_transform[0],
                 pane_transform[1],
@@ -464,7 +478,8 @@ impl App {
                 continue;
             }
             let target_size = (cw as u16, ch as u16);
-            if self.pane_sizes.get(&view.pane) != Some(&target_size)
+            if !previewing_layout
+                && self.pane_sizes.get(&view.pane) != Some(&target_size)
                 && !self.cx_keeps_size(&view.pane)
             {
                 let cell = (self.cell.0.round() as u32, self.cell.1.round() as u32);
@@ -519,7 +534,7 @@ impl App {
                 s.rows[y + yy][x..x + len].clone_from_slice(&row[..len]);
                 cell_offsets[start..start + len].fill(Some(pane.offset));
             }
-            if view.pane == self.focused {
+            if view.pane == frame_focus {
                 s.cursor = snap.screen.cursor.and_then(|cursor| {
                     let (xx, yy) = (usize::from(cursor.x), usize::from(cursor.y));
                     let slot = cell_index(xx, yy);
@@ -984,272 +999,6 @@ impl App {
             }
         }
         self.profiler.sync_end();
-    }
-    /// The accessibility tree of the current frame.
-    pub(super) fn accessible_tree(
-        &self,
-        ids: &mut AccessibilityIds,
-        accessible_panes: &[AccessiblePane],
-        geometry: &Geometry,
-    ) -> TreeUpdate {
-        // The same request the popover draws and the keys answer; the screen reader gets the
-        // same escaped text, in reading order.
-        let shown = self.eligible_request().map(|request| {
-            let [_, _, w, h] = geometry.viewport;
-            let (card, laid) = self.lay_out_card(request, w, h);
-            let text = laid
-                .items
-                .iter()
-                .filter_map(|item| match item {
-                    super::request_layout::Item::Text { text, .. } if !text.is_empty() => {
-                        Some(text.as_str())
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join(". ");
-            let drawn = self
-                .drawn_approval
-                .borrow()
-                .as_ref()
-                .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""));
-            let question = !matches!(
-                card.kind,
-                super::request_card::Kind::Approve(_) | super::request_card::Kind::AgentPrompt(_)
-            );
-            let _ = drawn;
-            (text, laid.controls, question)
-        });
-        let (approval_text, card_controls, question) =
-            shown.unwrap_or((String::new(), vec![], false));
-        // The paste prompt is read the same way: its text and its two buttons.
-        let paste = (self.overlay == Overlay::Paste)
-            .then_some(self.paste_summary.as_ref())
-            .flatten()
-            .map(|summary| {
-                let [_, _, w, h] = geometry.viewport;
-                let laid = super::paste_card::lay_out(summary, self.paste_focus, (w, h));
-                let text = laid
-                    .items
-                    .iter()
-                    .filter_map(|item| match item {
-                        super::request_layout::Item::Text { text, .. } if !text.is_empty() => {
-                            Some(text.as_str())
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join(". ");
-                (text, laid.controls)
-            });
-        // The wide view covers the right panel: a screen reader meets the view instead.
-        let right = geometry.right_panel.is_some() && self.overlay != Overlay::ReviewView;
-        let mut panel_nodes = panels::accessible_panels(&self.panels, right, ids);
-        if right {
-            panel_nodes.extend(panels::accessible_review(&self.panels));
-        }
-        // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
-        let popups = self.popup_layout();
-        if !popups.is_empty() {
-            panel_nodes.push(panels::AccessiblePanel {
-                id: accessibility::A11Y_POPUPS,
-                label: "Notifications".into(),
-                rows: popups
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(i, p)| {
-                        let first = (
-                            accessibility::A11Y_POPUPS + 1 + i as u64,
-                            format!(
-                                "{}. {} Press to {}.",
-                                p.title,
-                                p.rows.join(" "),
-                                if p.attention {
-                                    "close it for later"
-                                } else {
-                                    "dismiss"
-                                }
-                            ),
-                            false,
-                        );
-                        let jump = p.jump.map(|_| {
-                            (
-                                accessibility::A11Y_POPUPS + 9 + i as u64,
-                                format!("Jump to the agent: {}", p.rows.join(" ")),
-                                false,
-                            )
-                        });
-                        let settings = p.agent_settings.map(|_| {
-                            (
-                                accessibility::A11Y_POPUPS + 9 + i as u64,
-                                "Open Agent Settings".to_owned(),
-                                false,
-                            )
-                        });
-                        std::iter::once(first).chain(jump).chain(settings)
-                    })
-                    .collect(),
-            });
-        }
-        if self.overlay == Overlay::Bell {
-            panel_nodes.push(self.accessible_inbox());
-        }
-        if let Some(panel) = self.cx_or_recovery_accessible() {
-            panel_nodes.push(panel);
-        }
-        let window_controls = chrome::window_control_rows(self);
-        if !window_controls.is_empty() {
-            panel_nodes.push(panels::AccessiblePanel {
-                id: chrome::A11Y_WINDOW_CONTROLS,
-                label: "Window controls".into(),
-                rows: window_controls,
-            });
-        }
-        if geometry
-            .left_panel
-            .is_some_and(|rect| self.panels.sidebar_view(rect).host[2] > 0.0)
-        {
-            panel_nodes.push(self.accessible_host_chip());
-        }
-        if let Some(rect) = geometry.left_panel
-            && self.panels.rail_shown()
-            && self.panels.sidebar_view(rect).agents.empty.is_some()
-        {
-            // The rail's quiet tile has no text: say what it stands for.
-            panel_nodes.push(panels::AccessiblePanel {
-                id: A11Y_RAIL_EMPTY - 1,
-                label: "Agents".into(),
-                rows: vec![(A11Y_RAIL_EMPTY, RAIL_EMPTY_TEXT.into(), false)],
-            });
-        }
-        if geometry.left_panel.is_some() {
-            panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
-        } else {
-            ids.clear_navigation();
-        }
-        let accessible_tabs: Vec<AccessibleTab> = active_workspace_tabs(&self.last_layout)
-            .iter()
-            .enumerate()
-            .filter_map(|(index, tab)| {
-                let selected = tab["id"] == self.tab.as_str();
-                Some(AccessibleTab {
-                    key: tab["id"].as_str()?.to_owned(),
-                    label: super::tab_jump::title_of(self, tab, index),
-                    selected,
-                    status: self
-                        .panels
-                        .tab_status(tab["id"].as_str()?)
-                        .filter(|_| self.appearance.show_status)
-                        .map(super::appearance::Status::label),
-                })
-            })
-            .collect();
-        let (settings_controls, settings_notes) = if self.overlay == Overlay::Settings {
-            self.settings_tree()
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let settings_focus = self.settings_sheet.as_ref().and_then(|sheet| {
-            settings_controls
-                .iter()
-                .position(|hit| hit.target == sheet.focus)
-        });
-        // A closed pane's undo notice is announced like any other status change.
-        let toast_announcement = self.undo_toast.as_ref().map(|t| {
-            let undo = if t.toast.can_undo {
-                " Undo is available."
-            } else {
-                ""
-            };
-            format!("{}. {}{undo}", t.toast.title, t.toast.body)
-        });
-        let mut tree = accessibility_tree_with_keys(
-            ids,
-            accessible_panes,
-            &self.focused,
-            self.scale,
-            match self.overlay {
-                Overlay::Palette if self.renaming_sidebar_item() => {
-                    AccessibleOverlay::WorkspaceRename {
-                        labels: self.sidebar_rename_labels(),
-                        action: if self.editing_workspace_color() {
-                            "Apply"
-                        } else {
-                            "Rename"
-                        },
-                        enabled: self.sidebar_edit_can_apply(),
-                        name: &self.query,
-                        selected: self.selected,
-                    }
-                }
-                Overlay::Palette if self.form.is_some() => self
-                    .form
-                    .as_ref()
-                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Form),
-                Overlay::Palette => AccessibleOverlay::Palette {
-                    query: &self.query,
-                    actions: &self.filtered,
-                    selected: self.selected,
-                    choosing: self.pick.as_ref().map(|p| p.announcement()),
-                },
-                Overlay::Attention => AccessibleOverlay::Attention {
-                    approval_text: if approval_text.is_empty() {
-                        "Request"
-                    } else {
-                        &approval_text
-                    },
-                    controls: &card_controls,
-                    focus: self.card_focus,
-                    question,
-                    focused: self.attention_focused,
-                },
-                Overlay::Paste => match &paste {
-                    Some((text, controls)) => AccessibleOverlay::Attention {
-                        approval_text: text,
-                        controls,
-                        focus: self.paste_focus,
-                        question: false,
-                        focused: true,
-                    },
-                    None => AccessibleOverlay::None,
-                },
-                Overlay::WorkspaceMenu => self
-                    .panels
-                    .workspace_menu
-                    .as_ref()
-                    .map_or(AccessibleOverlay::None, |menu| {
-                        AccessibleOverlay::SidebarMenu(menu, self.selected)
-                    }),
-                Overlay::Settings => AccessibleOverlay::Settings {
-                    controls: &settings_controls,
-                    focused: settings_focus,
-                    notes: &settings_notes,
-                },
-                Overlay::Quit => self
-                    .quit
-                    .as_ref()
-                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Quit),
-                Overlay::Confirm => self
-                    .confirm
-                    .as_ref()
-                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Confirm),
-                _ => self
-                    .strip
-                    .as_ref()
-                    .filter(|s| self.views.iter().any(|v| v.pane == s.pane))
-                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Strip),
-            },
-            toast_announcement
-                .as_deref()
-                .unwrap_or_else(|| self.announcement_now()),
-            AccessibleLists {
-                panels: &panel_nodes,
-                tabs: &accessible_tabs,
-            },
-            &|command| self.command_chord(command),
-        );
-        self.describe_editors(&mut tree);
-        tree
     }
     pub(super) fn draw(&mut self) {
         self.profiler.frame_begin(perf::WakeReason::Other);

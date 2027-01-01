@@ -629,6 +629,7 @@ impl Runtime {
                 self.closed_reopen_last(p["confirm"].as_bool().unwrap_or(false))
             }
             m if edit_history::handles(m) => self.edit_call(m, p),
+            layout_call::chooser::ACTION => self.layout_choose(p),
             m if layout_call::handles(m) => self.layout_call(m, p),
             m if crate::layout_api::handles(m) => self.layout_ext_call(m, p),
             m if crate::activity::handles(m) => self.activity_call(m, p),

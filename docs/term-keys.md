@@ -30,6 +30,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Scroll page / top / bottom | ⇧PageUp / ⇧PageDown / ⇧Home / ⇧End | same |
 | Find in scrollback | ⌘F | Ctrl+Shift+F |
 | Quick Connect | ⌘⇧K | Ctrl+Shift+K |
+| Choose Layout… (**Not in release 1.0.0**) | ⌘⇧L | Ctrl+Alt+Shift+L |
 | Connections view | ⌘⌥⇧K | Ctrl+Alt+Shift+K |
 | Undo / redo a Seyal edit (**Not in release 1.0.0**) | ⌘Z / ⇧⌘Z | Ctrl+Shift+Z / Ctrl+Alt+Shift+Z |
 | Zoom or restore a pane (**Not in release 1.0.0**) | ⇧⌘↵ | None by default |
@@ -59,6 +60,7 @@ Linux reserves bare Ctrl+Z, Ctrl+I and Ctrl+Shift+Enter for terminal programs. C
 - Find: type to search (the view jumps to the first match and marks it), Enter / Shift+Enter next / previous, Alt+C toggles case, Esc closes. The bar shows the match position (`3/12`) and `Aa` highlights when case matters.
 - Broadcast marks every pane of the shown tab with a BROADCAST badge; typed text and IME input go to all of them. Paste still goes to the focused pane (use `pane.broadcast_text`).
 - ⌘J / Ctrl+Shift+J cycles through blocked agents and panes with pending requests. A toast says when no target is waiting.
+- **Choose Layout…** opens a preview for the current tab. Use the arrow keys to preview, Enter to keep, Option+Enter (Alt+Enter on Linux) to open in a new tab, or Esc to cancel. The palette and the macOS View menu also open it.
 - **Quick Connect and Connections**. ⌘⇧K / Ctrl+Shift+K opens or closes Quick Connect, a card over the window. ⌘⌥⇧K / Ctrl+Alt+Shift+K opens or closes Connections, a view over the panes; the host chip in the sidebar footer opens it too. The palette has **Connections** (Quick Connect) and **Manage Connections**. While either is open, or a pane chip's menu is, keys, typed and pasted text, dropped files, clicks and the wheel reach no pane. ⌘ in this list is Ctrl on Linux and ⌥ is Alt.
 
 | Where | Key | Does |
@@ -95,7 +97,7 @@ In **Settings > Shortcuts**, use **Press a key to find what it does**. The looku
 
 Choose **Arrange Panes** from the palette or **View** menu on macOS. The hint appears after 500 ms without input. It lists every available next key, including Esc and Tab to finish. The window reads those labels and dispatches the keys from the same table.
 
-After an upgrade, **What’s New** lists changed shortcuts in the notification area once you pause and finish composing text. It identifies keys that kept a personal binding. Typing again or dismissing it closes the notice for good. At startup, only shortcuts reassigned since 1.0.0 wait for the saved keymap.
+After an upgrade, **What’s New** lists changed shortcuts in the notification area once you pause and finish composing text. It identifies keys that kept a personal binding. Typing again or dismissing it closes the notice for good. At startup, only new or reassigned shortcuts since 1.0.0 wait for the saved keymap.
 
 ## Text fields in forms (**Not in release 0.0.1-beta.6**)
 

@@ -120,6 +120,15 @@ impl App {
 
     /// Puts the focused pane's selected text on the clipboard (nothing when nothing is selected).
     pub(super) fn copy_selection(&mut self, clipboard: &mut impl Clipboard) {
+        if self.overlay == Overlay::ChooseLayout {
+            if let Some(text) = self
+                .layout_picker_editable_line()
+                .and_then(|line| line.selected())
+            {
+                self.copy_text(clipboard, "The selection", &text);
+            }
+            return;
+        }
         // A comment being written has the selection the person means.
         if self.composer_focused() {
             if let Some(text) = self.composer_selection() {
@@ -136,6 +145,14 @@ impl App {
     }
 
     pub(super) fn handle_paste(&mut self) {
+        if self.overlay == Overlay::ChooseLayout {
+            if self.layout_picker_editable_line().is_some()
+                && let Ok(text) = crate::clipboard::RealClipboard.get_text()
+            {
+                self.layout_picker_text(&text);
+            }
+            return;
+        }
         if self.composer_focused() {
             return self.composer_paste();
         }
@@ -520,7 +537,11 @@ impl App {
 
 impl App {
     pub(super) fn key_pressed(&mut self, event: winit::event::KeyEvent) {
+        let was_picker = self.overlay == Overlay::ChooseLayout;
         self.handle_key(&KeyInput::from(&event));
+        if !was_picker && self.overlay == Overlay::ChooseLayout {
+            self.layout_picker_keys.hold(event.physical_key);
+        }
     }
 
     /// Whether keys go to something of the window's own, not to the focused pane's program.
@@ -606,6 +627,10 @@ impl App {
         if self.is_quit_chord(base) {
             self.request_quit(quit::Verb::Quit);
             return;
+        }
+        if self.overlay == Overlay::ChooseLayout {
+            self.layout_picker_key(&key, input.text.as_deref());
+            return self.sync();
         }
         if keys::window::cancels(press_of(&key)) && self.review_drag_cancel() {
             return self.sync();
@@ -1210,6 +1235,10 @@ impl App {
 impl App {
     pub(super) fn ime_commit(&mut self, t: String) {
         self.preedit.clear();
+        if self.overlay == Overlay::ChooseLayout {
+            self.layout_picker_text(&t);
+            return self.sync();
+        }
         if self.composer_focused() {
             return self.composer_text(&t);
         }

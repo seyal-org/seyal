@@ -23,6 +23,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Zoom the pane, or restore the split | Cmd+Z in 1.0.0. Cmd+Shift+Return (**Not in release 1.0.0**) |
 | Undo / redo a Seyal edit (**Not in release 1.0.0**) | Cmd+Z / Cmd+Shift+Z |
 | Move the pane to another tab | Cmd+I |
+| [Choose Layout…](/terminal/layout/#choose-a-layout-scheme) (**Not in release 1.0.0**) | Cmd+Shift+L |
 | Close the pane | Cmd+W |
 | Full screen | Ctrl+Cmd+F or F11 |
 | Pop the focused pane out to float, or back in | Cmd+Option+O |
@@ -45,6 +46,8 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 **Not in release 1.0.0**. A shortcut you set stays bound to your chosen action when a default changes. Outside a text field, **Cmd+Z** undoes the latest Seyal edit, which can include closing a pane or tab. Use **Cmd+Shift+T** to go straight to the most recently closed item.
 
 On Linux, undo and redo use **Ctrl+Shift+Z** and **Ctrl+Alt+Shift+Z**. **Ctrl+Shift+Enter** goes to the terminal program. Choose **Zoom Pane** from the palette or assign it a shortcut. Reopen with **Ctrl+Alt+Shift+T** and toggle **Type in All Panes** with **Ctrl+Alt+Shift+I**. Focus the pane above or below with **Ctrl+Alt+Shift+Up/Down** and jump between prompts with **Ctrl+Alt+Shift+Page Up/Page Down**. **Ctrl+Shift+T** opens a tab, **Ctrl+Shift+I** opens the move form and **Ctrl+Shift+Up/Down** scroll a line.
+
+**Not in release 1.0.0.** On Linux, **Ctrl+Alt+Shift+L** opens the layout chooser. Use the arrow keys to preview, **Enter** to keep, **Option+Enter** or **Alt+Enter** to open in a new tab, and **Esc** to cancel.
 
 ## Search and text fields
 
@@ -148,6 +151,6 @@ The Keymap uses palette titles with keys on the right. Search Panes lists all pa
 
 **Not in release 1.0.0**. After upgrading, **What’s New** lists shortcut changes in the notification area when you pause and finish composing text. It identifies bindings you already set. Typing again or dismissing it closes the notice for good. Close notices show your shortcut for reopening, including key sequences. Pane-header tooltips, the command palette, and the macOS menu bar also show effective shortcuts where available.
 
-**Not in release 1.0.0**. During startup, shortcuts reassigned since 1.0.0 wait for your saved bindings to load. The other built-in shortcuts are available as soon as the window opens.
+**Not in release 1.0.0**. During startup, new or reassigned shortcuts since 1.0.0 wait for your saved bindings to load. The other built-in shortcuts are available as soon as the window opens.
 
 Choose **Keyboard Shortcuts…** in the palette (**Cmd+Shift+P**) to see the effective bindings. Prefix sequences such as **Ctrl+B**, then **D**, are not installed by default. To add them, choose **Prefix** under **Settings → Shortcuts → Shortcut style**. In release 1.0.0, you can also find this by searching the palette for **Keyboard Shortcut Style…**. It installs sequences for the first configured prefix and replaces any previous preset, including Modal. Add explicit bindings for any additional prefixes you still use. See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/main/docs/term-keys.md) for other defaults and platform differences.

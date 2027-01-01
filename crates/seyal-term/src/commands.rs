@@ -361,6 +361,27 @@ impl App {
             }
             return;
         }
+        if name == "edit.undo"
+            && value["layout_close_confirmation"] == true
+            && let Some(revision) = value["revision"].as_u64()
+        {
+            self.confirm = Some(super::confirm::Confirm {
+                title: "Close the new layout tab?".into(),
+                subject: String::new(),
+                detail: "This closes the new tab and its shells.".into(),
+                agents: None,
+                action: name.into(),
+                params: json!({"expected_revision":revision}),
+                label: "Close Tab".into(),
+                focus: 0,
+                remember: None,
+                dont_ask: false,
+                confirm_value: Some(json!(true)),
+                rich: None,
+            });
+            self.set_overlay(Overlay::Confirm);
+            return;
+        }
         if name == pick::recently_closed::REOPEN_LAST && value["reopen_confirmation"].is_object() {
             if let Some(reason) = value["skipped"].as_str() {
                 self.confirm(text_safe::clean(reason));
@@ -542,6 +563,7 @@ impl App {
                 Err(e) => self.fail("attention.jump", &e.code, &e.message),
             },
             Command::ToggleInbox => self.show_notifications(),
+            Command::ChooseLayout => self.open_layout_picker(),
             Command::ToggleConnections => self.cx_request(super::cx::View::Quick),
             Command::OpenConnections => self.cx_request(super::cx::View::Manage),
             Command::CompactSidebar => self.compact_sidebar(),

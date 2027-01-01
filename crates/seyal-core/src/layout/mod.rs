@@ -197,6 +197,13 @@ pub struct Model {
     next: u64,
     #[serde(default)]
     pub templates: std::collections::BTreeMap<String, Option<Node>>,
+    /// Keep the 1.0.0 slot-tree map readable in both directions.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    scrolling_templates: std::collections::BTreeMap<String, f32>,
+    #[serde(skip)]
+    template_versions: std::collections::BTreeMap<String, u64>,
+    #[serde(skip)]
+    next_template_version: u64,
     #[serde(default)]
     pub session_names: std::collections::BTreeMap<String, String>,
     /// A notice suppressed when the initial workspace was created.
@@ -366,6 +373,7 @@ pub(crate) use modes::split_direction;
 mod movement;
 mod ops;
 mod templates;
+pub(crate) use templates::SavedTemplate;
 mod tree;
 mod workspace;
 

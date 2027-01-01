@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::{App, dragpos};
+use super::{App, Overlay, dragpos};
 
 /// How often the pointer is asked for while files hover (the OS sends no pointer events).
 const POLL: Duration = Duration::from_millis(50);
@@ -49,7 +49,7 @@ impl App {
 
     /// Files entered the window or moved over it.
     pub(super) fn drop_hover(&mut self) {
-        if self.cx_drop(None) {
+        if self.overlay == Overlay::ChooseLayout || self.cx_drop(None) {
             return;
         }
         let now = Instant::now();
@@ -94,7 +94,7 @@ impl App {
 
     /// A file was dropped on the window.
     pub(super) fn dropped_file(&mut self, path: &Path) {
-        if self.cx_drop(Some(path)) {
+        if self.overlay == Overlay::ChooseLayout || self.cx_drop(Some(path)) {
             return;
         }
         self.drop_hover_ended();

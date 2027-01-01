@@ -1,5 +1,7 @@
 use super::*;
 
+mod chooser;
+
 #[derive(Clone)]
 pub(super) enum RenameTarget {
     Workspace(String),
@@ -126,43 +128,46 @@ impl Rename {
 #[derive(Clone)]
 pub(super) struct Template {
     name: String,
-    tree: Option<Node>,
-    restore: bool,
+    template: SavedTemplate,
+    restored_version: Option<u64>,
 }
 
 impl Template {
-    pub(super) fn inverse(rt: &Runtime, name: String, tree: Option<Node>) -> Option<Self> {
+    pub(super) fn inverse(rt: &Runtime, name: String, template: SavedTemplate) -> Option<Self> {
         (!rt.model.locked().templates.contains_key(&name)).then_some(Self {
             name,
-            tree,
-            restore: true,
+            template,
+            restored_version: None,
         })
     }
 
     pub(super) fn apply(mut self, rt: &Runtime) -> Result<Self, ErrorBody> {
-        let action = if self.restore {
+        let action = if self.restored_version.is_none() {
             "layout.template.restore"
         } else {
             "layout.template.delete"
         };
         rt.apply_history_layout("layout.changed", action, |model| {
-            let current = model.templates.get(&self.name);
-            if self.restore {
-                if current.is_some() {
-                    return Err(stale("The saved layout"));
-                }
-                model.templates.insert(self.name.clone(), self.tree.clone());
-            } else {
-                if current != Some(&self.tree) {
+            let current = model.saved_template(&self.name);
+            if let Some(version) = self.restored_version {
+                if model.template_version(&self.name) != Some(version)
+                    || current.as_ref() != Some(&self.template)
+                {
                     return Err(stale("The saved layout"));
                 }
                 model
                     .template_delete(&self.name)
                     .map_err(LayoutError::into_error)?;
+                self.restored_version = None;
+            } else {
+                if current.is_some() {
+                    return Err(stale("The saved layout"));
+                }
+                model.put_template(self.name.clone(), self.template.clone());
+                self.restored_version = model.template_version(&self.name);
             }
             Ok(())
         })?;
-        self.restore = !self.restore;
         Ok(self)
     }
 }

@@ -4,6 +4,7 @@
 use super::*;
 
 mod args;
+pub(super) mod chooser;
 mod geometry;
 mod legacy_move;
 mod modes;

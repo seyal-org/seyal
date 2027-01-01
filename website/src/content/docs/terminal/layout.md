@@ -83,6 +83,14 @@ Drag a clear area of the floating pane’s header to move it, or drag an edge or
 
 ## Choose a layout scheme
 
+**Not in release 1.0.0.** Press **Cmd+Shift+L** on macOS or **Ctrl+Alt+Shift+L** on Linux to open **Choose a layout**. You can also select **Choose Layout…** in the action palette or the macOS **View** menu. The arrow keys show an arrangement behind the card. **Enter** keeps it and **Esc** restores the view. Leaving the window also dismisses the preview.
+
+A dimmed picture shows how many letters would fit when a pane would be narrower than 50 columns. You can still choose it. Panes that the arrangement leaves out get their own tabs and keep their shells and scrollback. Undo restores the previous arrangement in the source and spill tabs in one step.
+
+Press **Option+Enter** (**Alt+Enter** on Linux) to open the layout in a new tab with fresh shells. Your existing tab and its programs stay in place.
+
+Under **Yours**, pick a saved layout or choose **Save This Tab as a Layout…** to save the arrangement, including scrolling columns. Use **Tab** to reach **Rename…** and **Delete** for the selected saved layout. **Undo** restores a deleted layout. Applying a saved layout to this tab needs enough panes to fill its slots. You can open it with fresh shells in a new tab. If the tab or selected saved layout changes while the card is open, reopen **Choose a layout** to see the updated choices. Seyal warns when it cannot save an edit to disk.
+
 Open the palette and choose a command below. When a command asks for values, its form starts with the current tab or pane.
 
 | Palette command | What it does |

@@ -295,6 +295,7 @@
     "kube.pane_context": "scope=read effect=observe sens=normal idem=safe cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true family=-",
     "kube.pods": "scope=read effect=observe sens=normal idem=safe cancel=none class=targeted targets=[context:kube_context] approvable=true schedulable=true family=kube.read",
     "kube.port_forward": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[context:kube_context] approvable=true schedulable=true family=kube.exec",
+    "layout.choose": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "layout.columns": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "layout.columns.cycle": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "layout.columns.scroll": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -478,6 +479,8 @@
     "session.clear": "scope=control effect=input sens=normal idem=once cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "session.click_cursor": "scope=input effect=input sens=normal idem=once cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "session.close": "scope=control effect=destroy sens=normal idem=once cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
+    "session.command_results": "scope=read effect=observe sens=content idem=safe cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
+    "session.copy_command": "scope=read effect=observe sens=content idem=safe cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "session.create": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=true family=-",
     "session.find": "scope=read effect=observe sens=content idem=safe cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "session.foreground": "scope=read effect=observe sens=content idem=safe cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
@@ -628,5 +631,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 34
+  "policy_revision": 35
 }

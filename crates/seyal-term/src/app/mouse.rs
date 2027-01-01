@@ -49,6 +49,9 @@ impl App {
     pub(super) fn move_pointer(&mut self, position: (f64, f64)) {
         let old = self.logical_pointer();
         self.pointer = position;
+        if self.overlay == Overlay::ChooseLayout {
+            return;
+        }
         let new = self.logical_pointer();
         if old != new {
             self.hints_pointer_moved();
@@ -717,6 +720,14 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
+        if self.overlay == Overlay::ChooseLayout {
+            let [x, y] = self.logical_pointer();
+            let (progress, opening) = self.popover_progress(Instant::now());
+            if opening {
+                self.layout_picker_click([x, y + POPOVER_TRAVEL * (1.0 - progress)]);
+            }
+            return self.sync();
+        }
         // A release that never came: that drag is over.
         self.review_drag_cancel();
         self.composer_release();
@@ -865,6 +876,9 @@ impl App {
 impl App {
     pub(super) fn cursor_moved(&mut self, position: winit::dpi::PhysicalPosition<f64>) {
         self.move_pointer((position.x, position.y));
+        if self.overlay == Overlay::ChooseLayout {
+            return;
+        }
         self.hover_selects_row();
         // A drag over diff lines, or in a form's text, has the pointer until the button comes up.
         if self.panels.review.drag.is_some() {
@@ -1074,6 +1088,11 @@ impl App {
     }
 
     pub(super) fn wheel_phased(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        if self.overlay == Overlay::ChooseLayout {
+            self.wheel_remainder = WheelRemainder::default();
+            self.layout_picker_wheel(delta);
+            return self.sync();
+        }
         self.wheel_scroll(delta, phase);
         // Lines scrolled under a held drag: the range follows the pointer.
         self.review_drag_moved();
@@ -1311,6 +1330,9 @@ impl App {
     }
 
     pub(super) fn left_release(&mut self) {
+        if self.overlay == Overlay::ChooseLayout {
+            return;
+        }
         self.form_release();
         if self.settings_open() {
             self.settings_release();
