@@ -130,7 +130,11 @@ impl Runtime {
                     revision,
                     caller,
                     movement: Movement::between(
-                        if moved_pane.is_some() { MoveKind::Pane } else { MoveKind::Tab },
+                        if moved_pane.is_some() {
+                            MoveKind::Pane
+                        } else {
+                            MoveKind::Tab
+                        },
                         &original,
                         &candidate,
                     ),

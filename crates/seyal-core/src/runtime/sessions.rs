@@ -1082,7 +1082,8 @@ impl Runtime {
             let mut sessions = self.sessions.locked();
             // A pane can reattach between extracting an expired undo entry and ending its
             // session. Attach holds this same session lock through publication of its pane.
-            if detached_only && self.model.locked().panes.iter().any(|p| p.session == id) {
+            // A hidden agent keeps its held id and is not ended by the timer either.
+            if detached_only && self.model.locked().seats_session(id) {
                 return;
             }
             let mut tokens = self.tokens();

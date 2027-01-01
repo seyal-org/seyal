@@ -107,6 +107,19 @@ impl Model {
             .map(|(session, _)| session.as_str())
     }
 
+    /// Whether the session has a pane in the layout or an id held for it (it is not detached).
+    pub(crate) fn seats_session(&self, session: &str) -> bool {
+        self.panes.iter().any(|p| p.session == session) || self.reserved.contains_key(session)
+    }
+
+    /// (session, pane id) of every id held for a session.
+    pub(crate) fn held_entries(&self) -> Vec<(String, String)> {
+        self.reserved
+            .iter()
+            .map(|(s, p)| (s.clone(), p.clone()))
+            .collect()
+    }
+
     /// Every id held for a session (hidden agents and panes about to be created).
     pub(crate) fn held_ids(&self) -> Vec<String> {
         self.reserved.values().cloned().collect()

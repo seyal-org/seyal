@@ -430,6 +430,37 @@ impl Runtime {
                 .map_err(le)?),
             "pane.reveal" => {
                 let pane_id = need(a.pane, "pane")?;
+                // The id a hidden agent holds (a request, a question or a notice carries it):
+                // the person's reveal shows that agent, by the rules of agent.show. A tool is
+                // told there is no such pane.
+                let hidden = {
+                    let model = self.model.locked();
+                    (!model.panes.iter().any(|p| p.id == pane_id))
+                        .then(|| model.held_session(&pane_id).map(str::to_owned))
+                        .flatten()
+                };
+                if let Some(session) = hidden
+                    && crate::access::acts_for_person(&crate::access::current())
+                {
+                    if a.expected_session
+                        .as_deref()
+                        .is_some_and(|expected| expected != session)
+                    {
+                        return Err(err(
+                            "conflict",
+                            "the pane session changed; reopen the request",
+                        ));
+                    }
+                    let name = self
+                        .agents
+                        .locked()
+                        .values()
+                        .find(|agent| agent.session == session)
+                        .map(|agent| agent.name.clone());
+                    if let Some(name) = name {
+                        self.call("agent.show", json!({"agent": name}))?;
+                    }
+                }
                 let out = {
                     let mut model = self.model.locked();
                     let pane = model

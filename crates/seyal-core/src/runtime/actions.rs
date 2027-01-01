@@ -20,7 +20,11 @@ pub static ACTIONS: std::sync::LazyLock<Vec<ActionSpec>> = std::sync::LazyLock::
         .chain(crate::remote::hosts::SPECS)
         .chain(crate::runtime::scripting::SPECS)
         .chain(crate::runtime::families::specs())
-        .chain([&super::layout_call::chooser::SPEC, &super::layout_call::show_agent::SPEC, &super::layout_call::REPORT_GRID_SPEC])
+        .chain([
+            &super::layout_call::chooser::SPEC,
+            &super::layout_call::show_agent::SPEC,
+            &super::layout_call::REPORT_GRID_SPEC,
+        ])
         .chain(crate::layout_api::SPECS)
         .chain(crate::panel_api::SPECS)
         .chain(crate::activity::SPECS)

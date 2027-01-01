@@ -489,4 +489,47 @@ mod tests {
             "then the next, not the same"
         );
     }
+
+    /// A permission request of an agent that is hidden: it carries the id held for the agent.
+    fn hidden_request(rt: &Arc<Runtime>, s: &[String]) -> (String, Value) {
+        rt.call("agent.show", json!({"agent":"w2"})).unwrap();
+        let pane = rt.call("agent.get", json!({"agent":"w1"})).unwrap()["pane"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(!shown_sessions(rt).contains(&s[1]), "w1 is hidden");
+        // A real request, asked by the hidden agent: it carries the id held for it.
+        let request = rt
+            .call(
+                "request.create",
+                json!({"kind":"approve","title":"w1 is asking for permission","detail":"Proceed?",
+                       "agent":"w1","pane":pane}),
+            )
+            .unwrap();
+        (pane, request)
+    }
+
+    #[test]
+    fn the_jump_and_show_reach_a_hidden_agent_that_asks_for_permission() {
+        for by_jump in [true, false] {
+            let (rt, mut app, s) = request();
+            let (pane, _request) = hidden_request(&rt, &s);
+            app.refresh_pending();
+            app.input_transition.pending = false;
+            if by_jump {
+                app.run_command(crate::app::keys::Command::JumpToAttention);
+            } else {
+                app.reveal_pane(pane.clone());
+            }
+            assert!(
+                shown_sessions(&rt).contains(&s[1]),
+                "by_jump={by_jump}: shown"
+            );
+            assert_eq!(app.focused, pane, "by_jump={by_jump}");
+            // What is typed reaches that agent, not another.
+            app.ime_commit("yes\n".into());
+            wait_for(&rt, &s[1], "yes");
+            assert!(!text_of(&rt, &s[0]).contains("yes"));
+        }
+    }
 }

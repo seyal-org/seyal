@@ -1321,6 +1321,7 @@ impl Runtime {
 
     fn write_layout(&self, mut snap: Model, ticket: u64) {
         let Some(f) = &self.state_file else { return };
+        self.add_hidden_agents(&mut snap);
         self.note_cwds(&mut snap);
         // Leaf lock: serialises the disk writes and nothing else.
         let mut written = self.save_written.locked();

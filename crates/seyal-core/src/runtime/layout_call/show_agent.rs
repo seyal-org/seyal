@@ -248,6 +248,7 @@ impl Runtime {
                 if pane_of(&row.session).is_some() {
                     continue;
                 }
+                self.hold_undone_id(&mut edited, &row.session);
                 last = edited
                     .split(&last, Dir::Right, 0.5, &row.session)
                     .map_err(le)?;
@@ -263,6 +264,7 @@ impl Runtime {
                 edited.hold_pane(&session, old);
                 target = lead_pane.clone();
             }
+            self.hold_undone_id(&mut edited, &chosen.session);
             new_pane = edited
                 .split(&target, Dir::Right, 0.5, &chosen.session)
                 .map_err(le)?;
@@ -301,6 +303,19 @@ impl Runtime {
     /// pane it has now (a hidden agent keeps the id held for it: its hooks report through it).
     fn publish_shown(&self, original: &Model, edited: Model, root: &str) -> Result<(), ErrorBody> {
         self.publish_layout_candidate(original, edited)?;
+        // Whatever Undo still offered for an agent that is on screen again is gone, so the
+        // timer cannot end it and Undo cannot add a second pane for the session.
+        {
+            let sessions: Vec<String> = self
+                .model
+                .locked()
+                .panes
+                .iter()
+                .map(|p| p.session.clone())
+                .collect();
+            let mut undo = self.undo_closed.locked();
+            undo.retain(|c| !sessions.contains(&c.pane.session));
+        }
         {
             let mut agents = self.agents.locked();
             let model = self.model.locked();
@@ -316,6 +331,25 @@ impl Runtime {
         self.save_layout();
         self.emit("layout.changed", json!({"action": ACTION}));
         Ok(())
+    }
+
+    /// An agent whose pane the person just closed still runs while Undo offers it. Showing it
+    /// again gives it that pane's id, so the id its hooks and token use stays the same.
+    fn hold_undone_id(&self, model: &mut Model, session: &str) {
+        if !self.sessions.locked().contains_key(session) {
+            return;
+        }
+        let id = self
+            .undo_closed
+            .locked()
+            .iter()
+            .find(|c| c.pane.session == session)
+            .map(|c| c.pane.id.clone());
+        if let Some(id) = id
+            && !model.panes.iter().any(|p| p.id == id)
+        {
+            model.hold_pane(session, &id);
+        }
     }
 
     /// Takes the person to a pane that exists: its tab in front, the pane focused.
@@ -367,6 +401,7 @@ impl Runtime {
             })
             .ok_or_else(|| err("not_found", "no workspace is open to show the agent in"))?;
         let mut edited = original.clone();
+        self.hold_undone_id(&mut edited, &chosen.session);
         let (tab, pane) = edited
             .create_tab(&workspace, &chosen.name, &chosen.session)
             .map_err(le)?;
@@ -513,6 +548,7 @@ impl Runtime {
             );
         }
         let mut edited = original.clone();
+        self.hold_undone_id(&mut edited, &chosen.session);
         let new_pane = edited
             .split(&in_tab[0], Dir::Right, 0.5, &chosen.session)
             .map_err(le)?;

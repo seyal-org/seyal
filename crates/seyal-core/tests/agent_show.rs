@@ -538,3 +538,68 @@ fn after_a_cold_restart_a_hidden_agent_the_person_reopens_has_a_pane() {
     assert!(panes(&rt).iter().any(|p| p.1 == session_of(&rt, "w3")));
     assert_eq!(front_focus(&rt), focus["pane"]);
 }
+
+#[test]
+fn after_a_cold_restart_the_lead_and_every_agent_are_back_and_the_file_is_an_ordinary_layout() {
+    let path = common::unique_dir("show-restart4").join("layout.json");
+    let (lead_pane, held) = {
+        let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
+        let ws = ok(&rt, "workspace.create", json!({"name":"request"}));
+        let lead = ok(
+            &rt,
+            "agent.start",
+            json!({"name":"lead","kind":"fixture","argv":ARGV,"workspace":ws["workspace"],"placement":"tab"}),
+        );
+        ok(
+            &rt,
+            "agent.start",
+            json!({"name":"w1","kind":"fixture","argv":ARGV,"parent":"lead","placement":"split","anchor":lead["pane"],"focus":false}),
+        );
+        let mut held = Vec::new();
+        for name in ["w2", "w3"] {
+            let out = as_tool(&rt, |rt| {
+                ok(
+                    rt,
+                    "agent.start",
+                    json!({"name":name,"kind":"fixture","argv":ARGV,"parent":"lead","placement":"split","anchor":lead["pane"]}),
+                )
+            });
+            held.push(out["pane"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(panes(&rt).len(), 2, "two agents are hidden");
+        rt.shutdown(std::time::Duration::from_secs(5));
+        (lead["pane"].as_str().unwrap().to_owned(), held)
+    };
+    // A reader of the older format: the same keys, schema and shapes as any layout.
+    let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["schema"], 3, "{file}");
+    for key in file["model"].as_object().unwrap().keys() {
+        assert!(
+            [
+                "workspaces",
+                "panes",
+                "active_workspace",
+                "next",
+                "templates",
+                "scrolling_templates",
+                "session_names",
+                "initial_suppressed_notice",
+            ]
+            .contains(&key.as_str()),
+            "a key an older reader does not know: {key}"
+        );
+    }
+    let rt = Runtime::try_with_state(Some(path)).unwrap();
+    rt.cold_restore();
+    let now = panes(&rt);
+    assert_eq!(now.len(), 4, "{now:?}");
+    for id in held.iter().chain([&lead_pane]) {
+        assert!(now.iter().any(|p| &p.0 == id), "{id} is back: {now:?}");
+    }
+    // Each is listed in a tab and can be clicked to.
+    let tabs = ok(&rt, "tab.list", json!({}));
+    assert!(tabs.as_array().unwrap().len() >= 3, "{tabs}");
+    for id in &held {
+        ok(&rt, "pane.reveal", json!({"pane":id}));
+    }
+}

@@ -340,6 +340,17 @@ fn a_hidden_agent_reports_and_the_same_id_comes_back_when_it_is_shown() {
     let _ = s2;
 }
 
+/// The tab in front.
+fn front_tab(rt: &Arc<Runtime>) -> Value {
+    ok(rt, "tab.list", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["active"] == true)
+        .map(|t| t["tab"].clone())
+        .unwrap()
+}
+
 /// What a program in a pane sends to start a helper beside itself.
 fn helper_params(name: &str, parent: &str) -> Value {
     json!({"name": name, "kind": "zeta", "argv": ["/bin/sh"], "parent": parent,
@@ -381,6 +392,11 @@ fn a_hidden_agent_uses_its_pane_identity_where_it_makes_sense_and_is_refused_pla
     let (p1, t1) = identity(&rt, &s1);
     ok(&rt, "agent.show", json!({"agent": "w2"}));
     let mut c = client_with(&sock, &t1);
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.spawn_max_children","value":20}),
+    );
     let before = layout_panes(&rt);
     // Works, without a pane: helpers (agent.start, agent.task new), sessions, listings, guide.
     for (m, p) in [
@@ -409,24 +425,62 @@ fn a_hidden_agent_uses_its_pane_identity_where_it_makes_sense_and_is_refused_pla
         before,
         "nothing of it touched the layout"
     );
-    // Refused with the reason: there is no pane to open beside.
+    // Panes and tabs a hidden agent opens: real ids, in its lead's workspace, in the
+    // background, never closing or replacing a pane of the person's.
+    let front = front_tab(&rt);
+    let ws = ok(&rt, "agent.get", json!({"agent": "lead"}))["workspace"].clone();
+    assert!(ws.is_string(), "{ws}");
+    let panes_before = layout_panes(&rt);
+    let mut made = Vec::new();
     for (m, p) in [
         (
             "pane.split",
             json!({"pane": p1, "dir": "right", "argv": ["/bin/sh"]}),
         ),
         ("pane.new", json!({"argv": ["/bin/sh"]})),
-        (
-            "tab.create",
-            json!({"workspace": "w1", "argv": ["/bin/sh"]}),
-        ),
+        ("pane.new", json!({"argv": ["/bin/sh"], "tab": true})),
+        ("tab.create", json!({"workspace": ws, "argv": ["/bin/sh"]})),
     ] {
-        let e = c.call(m, p).unwrap_err().to_string();
+        let r = c.call(m, p).unwrap_or_else(|e| panic!("{m}: {e}"));
+        let pane = r["pane"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{m}: {r}"))
+            .to_owned();
+        assert!(layout_panes(&rt).contains(&pane), "{m}: a real pane");
+        made.push((pane, r["session"].as_str().unwrap().to_owned()));
+    }
+    assert_eq!(front_tab(&rt), front, "the focus stayed where it was");
+    for pane in &panes_before {
         assert!(
-            e.starts_with("denied") && e.contains("not shown"),
-            "{m}: {e}"
+            layout_panes(&rt).contains(pane),
+            "a pane of the person was closed"
         );
     }
+    // It can read, type into and close what it made.
+    let (pane, session) = made[0].clone();
+    c.call(
+        "session.send_text",
+        json!({"session": session, "text": "echo MADE\n"}),
+    )
+    .unwrap();
+    until("its output", || {
+        screen(&rt, &session).contains("MADE").then_some(())
+    });
+    assert!(c.call("session.read", json!({"session": session})).is_ok());
+    c.call("pane.close", json!({"pane": pane, "confirm": true}))
+        .unwrap();
+    // Another workspace is not its place.
+    let e = c
+        .call(
+            "tab.create",
+            json!({"workspace": "w99", "argv": ["/bin/sh"]}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.starts_with("denied") && e.contains("lead's workspace"),
+        "{e}"
+    );
     // A pane report and the pane id in a browser grant keep working while hidden.
     c.call(
         "pane.report",
@@ -476,5 +530,91 @@ fn the_jump_and_the_focus_reach_a_hidden_agent_for_the_person_and_pass_it_over_f
     assert!(!layout_panes(&rt).contains(&p1));
     let focus = ok(&rt, "agent.focus", json!({"agent": "w1"}));
     assert_eq!(focus["focused"], true, "{focus}");
+    assert!(layout_panes(&rt).contains(&p1));
+}
+
+#[test]
+fn showing_an_agent_whose_pane_was_just_closed_keeps_its_id_and_drops_the_undo_entry() {
+    let (rt, _sock) = serve();
+    request(&rt);
+    let s1 = session_of(&rt, "w1");
+    let (p1, _) = identity(&rt, &s1);
+    ok(&rt, "pane.close", json!({"pane": p1, "confirm": true}));
+    assert!(!layout_panes(&rt).contains(&p1));
+    let shown = ok(&rt, "agent.show", json!({"agent": "w1"}));
+    assert_eq!(
+        shown["pane"],
+        p1.as_str(),
+        "the same id, so its hooks stay accepted: {shown}"
+    );
+    // Undo has nothing left to add: one session is never in two panes.
+    let _ = rt.call("pane.reopen", json!({}));
+    let sessions: Vec<String> = ok(&rt, "layout.get", json!({}))["model"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["session"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        sessions.iter().filter(|s| **s == s1).count(),
+        1,
+        "{sessions:?}"
+    );
+}
+
+#[test]
+fn an_agent_shown_after_its_pane_was_closed_and_paged_away_is_not_ended_by_the_undo_timer() {
+    let (rt, sock) = serve();
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key": "mux.undo_close_secs", "value": 1}),
+    );
+    request(&rt);
+    let s1 = session_of(&rt, "w1");
+    let (p1, _) = identity(&rt, &s1);
+    ok(&rt, "pane.close", json!({"pane": p1, "confirm": true}));
+    ok(&rt, "agent.show", json!({"agent": "w1"}));
+    ok(&rt, "agent.show", json!({"agent": "w2"}));
+    assert!(!layout_panes(&rt).contains(&p1), "paged away");
+    thread::sleep(Duration::from_millis(3000));
+    let read = ok(&rt, "session.read", json!({"session": s1}));
+    assert_eq!(read["exited"], false, "{read}");
+    working(&rt, &sock, &s1, 1);
+    wait_state(&rt, "w1", "working");
+}
+
+#[test]
+fn a_person_revealing_the_id_held_for_an_agent_shows_it_and_a_tool_is_told_no_such_pane() {
+    let (rt, _sock) = serve();
+    request(&rt);
+    let s1 = session_of(&rt, "w1");
+    let (p1, _) = identity(&rt, &s1);
+    ok(&rt, "agent.show", json!({"agent": "w2"}));
+    assert!(!layout_panes(&rt).contains(&p1));
+    let grant = ok(
+        &rt,
+        "token.issue",
+        json!({"label":"r","kind":"agent","subject":"r","scopes":["read","control"],"ttl_secs":300}),
+    );
+    let tool = seyal_core::access::Caller {
+        token: Some(grant["token_id"].as_str().unwrap().to_owned()),
+        scopes: ["read", "control"].map(str::to_owned).into(),
+        ..seyal_core::access::Caller::full()
+    };
+    let refused =
+        seyal_core::access::with_caller(Some(tool), || rt.call("pane.reveal", json!({"pane": p1})));
+    assert_eq!(refused.unwrap_err().code, "not_found");
+    assert!(!layout_panes(&rt).contains(&p1));
+    let wrong = rt.call(
+        "pane.reveal",
+        json!({"pane": p1, "expected_session": "s99"}),
+    );
+    assert_eq!(wrong.unwrap_err().code, "conflict");
+    ok(
+        &rt,
+        "pane.reveal",
+        json!({"pane": p1, "expected_session": s1}),
+    );
     assert!(layout_panes(&rt).contains(&p1));
 }
