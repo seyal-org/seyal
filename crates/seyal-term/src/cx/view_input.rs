@@ -96,10 +96,41 @@ fn keyed(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
         return true;
     }
     let page = app.cx.view.page.clone();
-    if !page.lists_hosts() && app.cx.view.focus == Column::List && pages::key(app, page, key) {
+    if !page.lists_hosts()
+        && app.cx.view.focus == Column::List
+        && pages::key_with_text(app, page, key, text)
+    {
         return true;
     }
     if app.cx.view.focus == Column::Panel && panel::key(app, key) {
+        return true;
+    }
+    if app.cx.view.focus == Column::List
+        && (page_search_active(app) || matches!(key, WinitKey::Named(NamedKey::Backspace)))
+        && let Some(edit) = app.line_key(key, view_line(app).selected())
+    {
+        use crate::app::field_editor::LineKey;
+        match edit {
+            LineKey::Paste(text) => app.cx_text(&text),
+            LineKey::Edit(command) => {
+                let view = &mut app.cx.view;
+                let changed_text = view.query_edit.with_editor(
+                    &mut view.query,
+                    false,
+                    super::super::HOLD_MAX,
+                    |editor| {
+                        let before = editor.text().to_owned();
+                        editor.apply(command);
+                        editor.text() != before
+                    },
+                );
+                if changed_text {
+                    changed(app);
+                }
+            }
+            LineKey::Consumed => {}
+        }
+        app.force_dirty = true;
         return true;
     }
     let favorite_chord = keyboard::key_chord(key, app.modifiers).as_deref()
@@ -144,11 +175,6 @@ fn keyed(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
         {
             enter(app);
         }
-        WinitKey::Named(NamedKey::Backspace) => {
-            if app.cx.view.query.pop().is_some() {
-                changed(app);
-            }
-        }
         WinitKey::Named(NamedKey::Escape) => return escape(app),
         WinitKey::Character(_) | WinitKey::Named(NamedKey::Space) if !chorded => {
             if let Some(text) = text {
@@ -158,6 +184,11 @@ fn keyed(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
         _ => return false,
     }
     true
+}
+
+fn page_search_active(app: &App) -> bool {
+    let view = &app.cx.view;
+    view.page.search_words().is_some() && (view.searching || !view.query.is_empty())
 }
 
 /// Left and Right: a group header collapses or expands; in the header they move along it.

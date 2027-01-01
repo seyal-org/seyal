@@ -111,7 +111,6 @@ pub(super) struct View<'a> {
     pub cursor: usize,
     pub checked: &'a BTreeSet<usize>,
     pub input: &'a str,
-    pub preedit: &'a str,
     pub focus: Target,
     pub details_open: bool,
     /// How far the body is scrolled, when the card is taller than the window.
@@ -553,7 +552,7 @@ fn build(view: &View, refusal: bool) -> Laid {
                         });
                         b.items.push(Item::Text {
                             rect: [field[0] + 12.0, field[1], field[2] - 24.0, field[3]],
-                            text: format!("{}{}", view.input, view.preedit),
+                            text: view.input.to_owned(),
                             size: 14.0,
                             bold: false,
                             tone: Tone::Primary,
@@ -1092,6 +1091,15 @@ fn options(b: &mut Builder, view: &View, max_h: f32, multi: bool) {
 }
 
 /// The target under a point, most specific first.
+pub(super) fn answer_rect(laid: &Laid) -> Option<Rect> {
+    laid.items.iter().find_map(|item| match item {
+        Item::Text {
+            rect, caret: true, ..
+        } => Some(*rect),
+        _ => None,
+    })
+}
+
 pub(super) fn hit_at(laid: &Laid, point: [f32; 2]) -> Option<Target> {
     let inside = |r: Rect| {
         point[0] >= r[0] && point[0] < r[0] + r[2] && point[1] >= r[1] && point[1] < r[1] + r[3]

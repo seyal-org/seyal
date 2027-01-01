@@ -46,6 +46,9 @@ impl App {
             Some(multiline) => {
                 rules::repeats_in_text(key, self.modifiers, multiline, Platform::current())
             }
+            None if self.chrome.field_caret.is_some() => {
+                rules::repeats_in_text(key, self.modifiers, false, Platform::current())
+            }
             None => rules::repeats(key, self.modifiers),
         }
     }
@@ -55,9 +58,9 @@ impl App {
     /// but is not on screen, nothing: the candidates stay where its caret last was rather than
     /// follow the terminal, which gets none of this text.
     pub(super) fn ime_area(&self, cursor: Option<[f64; 4]>) -> Option<[f64; 4]> {
-        match self.editor_caret() {
+        match self.editor_caret().or(self.chrome.field_caret) {
             Some(caret) => Some(caret.map(|v| f64::from(v * self.scale))),
-            None if self.composer_focused() => None,
+            None if self.composer_focused() || self.overlay == Overlay::ConnectionsView => None,
             None => cursor,
         }
     }
@@ -101,8 +104,8 @@ impl App {
                 .into_iter()
                 .find(|(at, _)| *at == form.focus)?;
             let field = &form.fields[form.focus];
-            let (layout, first, scroll) = form_ui::view(field, area, true, &self.preedit);
-            let caret = field.caret() + self.preedit.len();
+            let (layout, first, scroll, caret) =
+                form_ui::editing_view(field, area, true, &self.preedit, form.selected);
             let by = [scroll, first as f32 * area.line_height];
             return Some(place(
                 area.rect,
@@ -116,7 +119,7 @@ impl App {
                 let parts = self.sheet_parts()?;
                 let text = parts.text;
                 let message = &sheet.message;
-                let caret = message.caret() + preedit.len();
+                let caret = sheet.shown(preedit).1;
                 let laid = sheet.layout(text[2], parts.lines, preedit);
                 (text, laid, caret, message.upstream())
             }

@@ -23,6 +23,7 @@ impl App {
             self.palette_closed();
         }
         let next = self.cx_leaving(next);
+        self.preedit.clear();
         self.lit_list = Default::default();
         if next != Overlay::Confirm {
             self.confirm_arrived = None;
@@ -37,6 +38,7 @@ impl App {
             *self.drawn_approval.borrow_mut() = None;
             self.attention_focused = false;
             self.attention_query.clear();
+            self.attention_edit = Default::default();
             self.attention_shown_at = None;
             if self.motion_allowed()
                 && !matches!(
@@ -230,8 +232,10 @@ impl App {
         self.pending_action = Some(action.to_owned());
         self.query = initial;
         self.selected = 0;
-        self.workspace_name_selected = true;
-        self.workspace_name_caret = self.query.len();
+        self.query_edit = Default::default();
+        let limit = self.rename_limit();
+        self.query_edit
+            .apply(&mut self.query, text_edit::EditCommand::SelectAll, limit);
         self.popover_transition = None;
         self.inline_rename = None;
         self.force_dirty = true;
@@ -390,8 +394,15 @@ impl App {
             // The field edits in place: a press inside moves the caret, a press anywhere else
             // leaves it, which keeps the edit (or drops an empty one).
             if contains(field, self.logical_pointer()) {
-                self.workspace_name_selected = false;
-                self.workspace_name_caret = self.query.len();
+                self.point_rename(
+                    [
+                        field[0] + 8.0,
+                        field[1],
+                        (field[2] - 16.0).max(0.0),
+                        field[3],
+                    ],
+                    13.0,
+                );
                 self.force_dirty = true;
                 self.sync();
             } else {
@@ -407,8 +418,8 @@ impl App {
             self.finish_workspace_rename(index == 1);
         } else if contains(layout.field, point) {
             self.selected = 0;
-            self.workspace_name_selected = false;
-            self.workspace_name_caret = self.query.len();
+            let [x, y, w, h] = layout.field;
+            self.point_rename([x + 10.0, y, (w - 20.0).max(0.0), h], 14.0);
             self.force_dirty = true;
             self.sync();
         }
@@ -430,128 +441,95 @@ impl App {
             self.query.clear();
             self.set_overlay(Overlay::None);
         }
-        self.workspace_name_selected = false;
+        self.query_edit = Default::default();
         self.inline_rename = None;
         self.overlay = Overlay::None;
         self.popover_transition = None;
         self.sync();
     }
 
+    fn point_rename(&mut self, rect: Rect, size: f32) {
+        let at = self
+            .query_line(true)
+            .hit(rect, size, self.logical_pointer()[0]);
+        let limit = self.rename_limit();
+        self.query_edit
+            .with_editor(&mut self.query, false, limit, |editor| {
+                editor.point(at, false, self.modifiers.shift_key());
+            });
+    }
+
     pub(super) fn workspace_rename_key(&mut self, key: &WinitKey) {
-        let command = self.modifiers.super_key() || self.modifiers.control_key();
-        match key {
-            WinitKey::Named(NamedKey::Escape) => return self.finish_workspace_rename(false),
-            WinitKey::Named(NamedKey::Enter) => {
-                return self.finish_workspace_rename(self.selected != 1);
-            }
-            WinitKey::Named(NamedKey::Space) if self.selected != 0 => {
-                return self.finish_workspace_rename(self.selected == 2);
-            }
-            // An inline field has no buttons to tab to: Tab keeps the name, like a click away.
-            WinitKey::Named(NamedKey::Tab) if self.inline_rename_rect().is_some() => {
-                let keep = self.sidebar_edit_can_apply();
-                return self.finish_workspace_rename(keep);
-            }
-            WinitKey::Named(NamedKey::Tab) => {
-                self.selected =
-                    (self.selected + if self.modifiers.shift_key() { 2 } else { 1 }) % 3;
-            }
-            WinitKey::Named(NamedKey::Backspace | NamedKey::Delete) if self.selected == 0 => {
-                if std::mem::take(&mut self.workspace_name_selected) {
-                    self.query.clear();
-                    self.workspace_name_caret = 0;
-                } else {
-                    let caret = self.workspace_name_caret;
-                    if *key == WinitKey::Named(NamedKey::Backspace) {
-                        let previous = self.workspace_name_previous();
-                        self.query.drain(previous..caret);
-                        self.workspace_name_caret = previous;
-                    } else {
-                        self.query.drain(caret..self.workspace_name_next());
-                    }
+        if self.selected == 0
+            && let Some(edit) = self.line_key(key, self.query_line(true).selected())
+        {
+            use field_editor::LineKey;
+            match edit {
+                LineKey::Paste(text) => self.workspace_rename_text(&text),
+                LineKey::Edit(command) => {
+                    let limit = self.rename_limit();
+                    self.query_edit.apply(&mut self.query, command, limit);
                 }
+                LineKey::Consumed => {}
             }
-            WinitKey::Named(
-                named @ (NamedKey::ArrowLeft
-                | NamedKey::ArrowRight
-                | NamedKey::End
-                | NamedKey::Home),
-            ) if self.selected == 0 => {
-                let selected = std::mem::take(&mut self.workspace_name_selected);
-                self.workspace_name_caret = match named {
-                    NamedKey::Home => 0,
-                    NamedKey::End => self.query.len(),
-                    NamedKey::ArrowLeft if selected => 0,
-                    NamedKey::ArrowLeft => self.workspace_name_previous(),
-                    NamedKey::ArrowRight if selected => self.query.len(),
-                    _ => self.workspace_name_next(),
-                };
-            }
-            WinitKey::Character(c) if command && c.eq_ignore_ascii_case("a") => {
-                self.selected = 0;
-                self.workspace_name_selected = true;
-            }
-            WinitKey::Character(c) if command && c.eq_ignore_ascii_case("v") => {
-                use crate::clipboard::Clipboard;
-                if let Ok(text) = crate::clipboard::RealClipboard.get_text() {
-                    self.workspace_rename_text(&text);
+        } else {
+            match key {
+                WinitKey::Named(NamedKey::Escape) => return self.finish_workspace_rename(false),
+                WinitKey::Named(NamedKey::Enter) => {
+                    return self.finish_workspace_rename(self.selected != 1);
                 }
+                WinitKey::Named(NamedKey::Space) if self.selected != 0 => {
+                    return self.finish_workspace_rename(self.selected == 2);
+                }
+                // An inline field has no buttons to tab to: Tab keeps the name, like a click away.
+                WinitKey::Named(NamedKey::Tab) if self.inline_rename_rect().is_some() => {
+                    return self.finish_workspace_rename(self.sidebar_edit_can_apply());
+                }
+                WinitKey::Named(NamedKey::Tab) => {
+                    self.selected =
+                        (self.selected + if self.modifiers.shift_key() { 2 } else { 1 }) % 3;
+                }
+                WinitKey::Character(c)
+                    if self.selected == 0
+                        && !self.modifiers.super_key()
+                        && !self.modifiers.control_key()
+                        && !text_edit::alt_shortcut(
+                            self.modifiers,
+                            text_edit::Platform::current(),
+                        ) =>
+                {
+                    self.workspace_rename_text(c);
+                }
+                WinitKey::Named(NamedKey::Space) if self.selected == 0 => {
+                    self.workspace_rename_text(" ")
+                }
+                _ => {}
             }
-            WinitKey::Character(c) if !command && self.selected == 0 => {
-                self.workspace_rename_text(c);
-            }
-            WinitKey::Named(NamedKey::Space) if !command && self.selected == 0 => {
-                self.workspace_rename_text(" ");
-            }
-            _ => {}
         }
         self.force_dirty = true;
         self.sync();
     }
 
-    fn workspace_name_previous(&self) -> usize {
-        self.query[..self.workspace_name_caret]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i)
-    }
-
-    fn workspace_name_next(&self) -> usize {
-        let caret = self.workspace_name_caret;
-        self.query[caret..]
-            .chars()
-            .next()
-            .map_or(caret, |c| caret + c.len_utf8())
+    fn rename_limit(&self) -> usize {
+        // These byte bounds mirror Core's workspace name and pane title limits.
+        match self.pending_action.as_deref() {
+            Some("pane.title") => 256,
+            Some("pane.objective.set") => 1024,
+            _ => 128,
+        }
     }
 
     pub(super) fn workspace_rename_text(&mut self, text: &str) {
         if self.selected != 0 {
             return;
         }
-        let Some(text) = self.field_text(text) else {
+        let Some(text) = self.field_text(text).filter(|line| !line.is_empty()) else {
             return;
         };
-        // These byte bounds mirror Core's workspace name and pane title limits.
-        let limit: usize = match self.pending_action.as_deref() {
-            Some("pane.title") => 256,
-            Some("pane.objective.set") => 1024,
-            _ => 128,
-        };
-        // A selected name is replaced. Return saves it: the whole text goes in, or none.
-        let held = if self.workspace_name_selected {
-            0
-        } else {
-            self.query.len()
-        };
-        if held + text.len() > limit {
-            return self.failed("Not added", crate::app::cx::NOT_ADDED);
+        let limit = self.rename_limit();
+        if !self.query_edit.insert(&mut self.query, &text, limit) {
+            self.failed("Not added", cx::NOT_ADDED);
         }
-        if std::mem::take(&mut self.workspace_name_selected) {
-            self.query.clear();
-            self.workspace_name_caret = 0;
-        }
-        self.query.insert_str(self.workspace_name_caret, &text);
-        self.workspace_name_caret += text.len();
     }
 
     pub(super) fn confirm_action(&mut self, name: &str, target_key: &str, target: &str) {
@@ -630,13 +608,24 @@ impl App {
         self.force_dirty = true;
     }
     pub(super) fn confirm_key(&mut self, key: &WinitKey) {
-        let paste = if cfg!(target_os = "macos") {
-            self.modifiers.super_key()
-        } else {
-            self.modifiers.control_key() && self.modifiers.shift_key()
-        };
-        if paste && matches!(key, WinitKey::Character(s) if s.eq_ignore_ascii_case("v")) {
-            self.confirm_paste_text();
+        if let Some(typed) = self
+            .confirm
+            .as_ref()
+            .and_then(|c| c.rich.as_ref()?.typed.as_ref())
+            && let Some(edit) = self.line_key(key, typed.line("").selected())
+        {
+            if let Some(card) = &mut self.confirm {
+                match edit {
+                    field_editor::LineKey::Paste(text) => {
+                        if let Err(why) = card.type_text(&text) {
+                            self.failed("Not added", why);
+                        }
+                    }
+                    field_editor::LineKey::Edit(command) => card.edit_typed(command),
+                    field_editor::LineKey::Consumed => {}
+                }
+            }
+            self.force_dirty = true;
             self.sync();
             return;
         }
@@ -683,6 +672,24 @@ impl App {
     pub(super) fn confirm_click(&mut self) {
         let point = self.logical_pointer();
         let layout = self.confirm_layout();
+        if let (Some(layout), Some(card)) = (&layout, &mut self.confirm)
+            && let Some(typed) = card.rich.as_mut().and_then(|r| r.typed.as_mut())
+            && contains(layout.input, point)
+        {
+            let at = typed.line(&self.preedit).hit(
+                popover::confirm_draw::typed_area(layout.input),
+                14.0,
+                point[0],
+            );
+            typed
+                .edit
+                .with_editor(&mut typed.input, false, 4 * confirm::Typed::LIMIT, |e| {
+                    e.point(at, false, self.modifiers.shift_key());
+                });
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
         if let (Some(layout), Some(card)) = (&layout, self.confirm.as_mut())
             && card.remember.is_some()
             && layout.checkbox_at(point)

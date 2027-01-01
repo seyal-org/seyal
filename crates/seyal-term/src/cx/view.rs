@@ -208,6 +208,7 @@ pub(in crate::app) struct State {
     data: Data,
     /// What is typed in the search field.
     pub(in crate::app) query: String,
+    query_edit: crate::app::text_edit::TextEditState,
     cursor: Option<Cursor>,
     /// Hosts selected together; empty when only the cursor is.
     marked: Vec<String>,
@@ -1064,6 +1065,15 @@ pub(super) fn import_alias(app: &mut App, alias: &str, file: &str) {
     app.ssh_import_only(alias);
 }
 
+fn view_line(app: &App) -> crate::app::field_editor::Line<'_> {
+    crate::app::field_editor::Line {
+        text: &app.cx.view.query,
+        edit: &app.cx.view.query_edit,
+        preedit: (app.cx.view.focus == Column::List && app.cx.view.menu.is_none())
+            .then_some(&app.preedit),
+    }
+}
+
 pub(super) fn text(app: &mut App, line: &str) {
     if app.cx.view.menu.is_none() && (cards::text(app, line) || panel::text(app, line)) {
         return;
@@ -1074,10 +1084,13 @@ pub(super) fn text(app: &mut App, line: &str) {
     if line.is_empty() {
         return;
     }
-    if app.cx.view.query.len() + line.len() > super::HOLD_MAX {
+    let view = &mut app.cx.view;
+    if !view
+        .query_edit
+        .insert(&mut view.query, line, super::HOLD_MAX)
+    {
         return report(app, super::NOT_ADDED.to_owned());
     }
-    app.cx.view.query.push_str(line);
     app.cx.view.searching = true;
     changed(app);
 }
@@ -1098,7 +1111,19 @@ fn press(app: &mut App, hit: Hit) {
         Hit::More => menus::open(app, MenuKind::More, None),
         Hit::PageMenu => menus::open(app, MenuKind::Pages, None),
         Hit::Back => back_to_list(app),
-        Hit::Search => app.cx.view.focus = Column::List,
+        Hit::Search => {
+            app.cx.view.focus = Column::List;
+            app.cx.view.searching = true;
+            if let Some(rect) = rail::head(app, &frame(app)).search {
+                let position =
+                    view_line(app).hit(rail::search_area(rect), 13.0, app.logical_pointer()[0]);
+                let view = &mut app.cx.view;
+                view.query_edit
+                    .with_editor(&mut view.query, false, super::HOLD_MAX, |editor| {
+                        editor.point(position, false, app.modifiers.shift_key());
+                    });
+            }
+        }
         Hit::SearchIcon => app.cx.view.searching = !app.cx.view.searching,
         Hit::Rail(page) => {
             // A press leaves the rail where it is.

@@ -406,6 +406,40 @@ fn the_keyboard_reaches_every_control_and_activates_the_focused_one() {
 }
 
 #[test]
+fn settings_search_uses_shared_grapheme_aware_editing() {
+    let mut app = open();
+    app.settings_activate(Target::Search);
+    app.settings_text("one two");
+    app.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::ALT
+    } else {
+        ModifiersState::CONTROL
+    };
+    app.settings_key(&WinitKey::Named(NamedKey::ArrowLeft), None, false);
+    app.modifiers = ModifiersState::empty();
+    app.settings_text("x");
+    assert_eq!(sheet(&app).query, "one xtwo");
+    app.settings_key(&WinitKey::Named(NamedKey::Backspace), None, false);
+    assert_eq!(sheet(&app).query, "one two");
+}
+
+#[test]
+fn a_full_settings_query_can_be_replaced_over_its_selection() {
+    let mut app = open();
+    app.settings_activate(Target::Search);
+    app.settings_text(&"a".repeat(120));
+    app.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    app.settings_key(&WinitKey::Character("a".into()), None, false);
+    app.modifiers = ModifiersState::empty();
+    app.settings_text("b");
+    assert_eq!(sheet(&app).query, "b");
+}
+
+#[test]
 fn a_click_on_a_control_runs_it_and_a_click_outside_closes_the_sheet() {
     let mut app = open();
     goto(&mut app, "Interface");
@@ -739,8 +773,25 @@ fn command_chords_never_type_and_keep_their_meaning() {
     press_with(&mut app, ModifiersState::SUPER, "q");
     press_with(&mut app, ModifiersState::CONTROL, "a");
     assert_eq!(sheet(&app).query, "abc", "no chord inserted a letter");
-    // Command+V pastes one line into the field; several are refused whole.
-    for (pasted, then) in [("def\nmore", "abc"), ("def\n", "abcdef")] {
+    assert_eq!(
+        sheet(&app).query_edit.selection("abc"),
+        if cfg!(target_os = "macos") {
+            None
+        } else {
+            Some(0..3)
+        }
+    );
+    assert_eq!(
+        sheet(&app).query_edit.caret("abc"),
+        if cfg!(target_os = "macos") { 0 } else { 3 }
+    );
+    // Paste edits at the caret (or replaces the selection). Several lines are refused whole.
+    let valid = if cfg!(target_os = "macos") {
+        "defabc"
+    } else {
+        "def"
+    };
+    for (pasted, then) in [("def\nmore", "abc"), ("def\n", valid)] {
         let mut clip = crate::clipboard::FakeClipboard {
             text: Some(pasted.into()),
             image: None,

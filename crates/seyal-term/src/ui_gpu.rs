@@ -193,6 +193,8 @@ pub(crate) struct UiScene {
     commands: Vec<Command>,
     layer: UiLayer,
     pane_transform: [f32; 4],
+    pub(crate) field_caret: Option<UiRect>,
+    pub(crate) field_hit: Option<(UiRect, f32)>,
 }
 
 impl Default for UiScene {
@@ -201,6 +203,8 @@ impl Default for UiScene {
             commands: Vec::new(),
             layer: UiLayer::Static,
             pane_transform: IDENTITY_TRANSFORM,
+            field_caret: None,
+            field_hit: None,
         }
     }
 }

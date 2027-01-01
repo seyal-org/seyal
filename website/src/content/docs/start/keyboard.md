@@ -91,7 +91,11 @@ On macOS, **Settings → Terminal → Use Option as Alt** makes Option send Alt 
 | Paste, copy, cut with Insert and Delete (**Not in release 0.0.1-beta.6**) | | Shift+Insert / Ctrl+Insert / Shift+Delete |
 | Run the form from a multiline box | Cmd+Return | Ctrl+Enter |
 
-Add **Shift** to a movement to select. On macOS, **Ctrl+A**, **E**, **F**, **B**, **N**, **P**, **D**, **H** and **K** work as in other macOS text boxes. In a multiline box, **Return** adds a line, **Up** and **Down** move between lines and **Tab** goes to the next control. The palette search, the Settings search and the rename boxes do not have these keys yet.
+Add **Shift** to a movement to select. On macOS, **Ctrl+A**, **E**, **F**, **B**, **N**, **P**, **D**, **H** and **K** work as in other macOS text boxes. In a multiline box, **Return** adds a line, **Up** and **Down** move between lines and **Tab** goes to the next control.
+
+**Not in release 0.0.1-beta.6.** In the command palette, Settings search, Find in Terminal, Quick Connect and Connections search, click a position to place the caret. Use the editing keys above to move within the text and replace a selection. Long text scrolls as the caret moves. Spaces stay where you type them, and input methods show composing text in the field.
+
+**Not in release 0.0.1-beta.6.** When shell integration reports a prompt, **Shift+Return**, **Ctrl+Return** and **Option+Return** submit the line like **Return**. The same keys work on continuation lines. A foreground program that requests modified Return receives its requested key sequence.
 
 **Not in release 0.0.1-beta.6.** The comment box and the send sheet's message edit the same way. In them and in form boxes, holding a key repeats typing, new lines, undo and redo, movement and delete, but never sends or presses a button. An input method shows its candidates at the text caret. The wheel over a comment longer than its box scrolls the comment, and at its end the diff. On Linux, **Alt** with a letter types nothing; **AltGr** characters type as usual.
 

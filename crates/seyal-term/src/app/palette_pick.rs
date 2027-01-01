@@ -130,6 +130,16 @@ impl App {
     }
 
     pub(super) fn pick_key(&mut self, key: &WinitKey, leader: bool) {
+        if matches!(key, WinitKey::Named(NamedKey::Backspace)) && self.query.is_empty() {
+            self.pick_back();
+            self.force_dirty = true;
+            return;
+        }
+        if self.palette_edit_key(key) {
+            self.show_pick_rows();
+            self.force_dirty = true;
+            return;
+        }
         if self.is_actions_key(key) {
             self.open_row_actions();
             self.force_dirty = true;
@@ -151,9 +161,14 @@ impl App {
                 self.selected = (self.selected + 1).min(self.filtered.len().saturating_sub(1));
             }
             WinitKey::Named(NamedKey::ArrowUp) => self.selected = self.selected.saturating_sub(1),
-            WinitKey::Named(NamedKey::Backspace) if self.query.is_empty() => self.pick_back(),
             WinitKey::Named(NamedKey::Backspace) => {
-                self.query.pop();
+                self.query_edit.apply(
+                    &mut self.query,
+                    crate::app::text_edit::EditCommand::Delete(
+                        crate::app::text_edit::Motion::CharLeft,
+                    ),
+                    super::palette_input::SEARCH_QUERY_BYTES,
+                );
                 self.show_pick_rows();
             }
             // The key after the leader is a shortcut of its own, never text.

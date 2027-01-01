@@ -71,13 +71,11 @@ pub(super) fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
     if !app.scopes.pilled() {
         return false;
     }
-    if app.chord_held() {
-        if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
-            && let Some(text) = app.clipboard_text()
-        {
-            app.push_palette_query(&text);
-            app.refilter();
-        }
+    if matches!(key, WinitKey::Named(NamedKey::Backspace)) && app.query.is_empty() {
+        pop(app);
+        return true;
+    }
+    if app.palette_edit_key(key) || app.chord_held() {
         return true;
     }
     if matches!(
@@ -97,13 +95,6 @@ pub(super) fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
         WinitKey::Named(NamedKey::ArrowUp) => {
             app.selected =
                 crate::app::palette_rows::step_selection(&app.filtered, app.selected, -1);
-        }
-        WinitKey::Named(NamedKey::Backspace) => {
-            if app.query.pop().is_some() {
-                app.refilter();
-            } else {
-                pop(app);
-            }
         }
         WinitKey::Named(NamedKey::Space) => {
             app.push_palette_query(" ");

@@ -499,18 +499,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.cx_text(step["text"].as_str().unwrap_or(""));
         } else if step["type"].as_str() == Some("text") {
             if app.overlay == Overlay::Find {
-                if let Some(find) = &mut app.find {
-                    find.query.push_str(step["text"].as_str().unwrap_or(""));
-                }
-                app.find_run(None);
-                app.force_dirty = true;
-                app.sync();
+                app.find_text(step["text"].as_str().unwrap_or(""));
                 continue;
             }
             if app.overlay == Overlay::Search {
-                app.query.push_str(step["text"].as_str().unwrap_or(""));
-                app.selected = 0;
-                app.refresh_search_results();
+                app.overlay_query_text(step["text"].as_str().unwrap_or(""));
                 app.settle_palette();
                 app.force_dirty = true;
                 app.sync();
@@ -586,12 +579,20 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
             if app.settings_open() {
                 let named = named.or(match key {
-                    "Space" => Some(NamedKey::Space),
+                    "Shift+Left" => Some(NamedKey::ArrowLeft),
+                    "Shift+Right" => Some(NamedKey::ArrowRight),
                     "Shift+Tab" => Some(NamedKey::Tab),
                     _ => None,
                 });
                 if let Some(named) = named {
-                    app.settings_key(&WinitKey::Named(named), None, key == "Shift+Tab");
+                    let shift = key.starts_with("Shift+");
+                    app.modifiers = if shift {
+                        ModifiersState::SHIFT
+                    } else {
+                        ModifiersState::empty()
+                    };
+                    app.settings_key(&WinitKey::Named(named), None, shift);
+                    app.modifiers = ModifiersState::empty();
                     continue;
                 }
             }

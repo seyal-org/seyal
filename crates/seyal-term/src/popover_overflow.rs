@@ -171,8 +171,7 @@ pub(in crate::app) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f
     kit::filter_field(
         scene,
         layout.field,
-        &app.query,
-        &app.preedit,
+        app.query_line(true),
         "Filter tabs\u{2026}",
         colors,
     );

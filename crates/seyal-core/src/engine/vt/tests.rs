@@ -107,6 +107,48 @@ fn keys_follow_terminal_modes() {
 }
 
 #[test]
+fn modified_return_normalization_requires_a_live_primary_prompt_and_no_keyboard_protocol() {
+    let mut e = VtEngine::new(80, 24).unwrap();
+    let keys = [
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+        Mods {
+            alt: true,
+            ..Mods::default()
+        },
+    ]
+    .map(|mods| press(Key::Enter, mods, Some("\r")));
+    let eligible = |e: &VtEngine| {
+        keys.iter()
+            .map(|key| e.modified_return_at_prompt(key))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(eligible(&e), [false; 3]);
+    e.feed(b"\x1b]133;A\x07");
+    assert_eq!(eligible(&e), [true; 3]);
+    e.feed(b"\x1b]133;C\x07");
+    assert_eq!(eligible(&e), [false; 3]);
+    e.feed(b"\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07");
+    assert_eq!(eligible(&e), [true; 3]);
+    for mode in [
+        b"\x1b[>1u".as_slice(),
+        b"\x1b[>4;1m",
+        b"\x1b[>4;2m",
+        b"\x1b[?1049h",
+    ] {
+        e.feed(mode);
+        assert_eq!(eligible(&e), [false; 3], "{mode:?}");
+        e.feed(b"\x1b[<u\x1b[>4;0m\x1b[?1049l");
+    }
+}
+
+#[test]
 fn alt_with_a_character_sends_escape_and_the_character_unless_the_text_was_composed() {
     let mut e = VtEngine::new(80, 24).unwrap();
     let none = Mods::default();

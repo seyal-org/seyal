@@ -3,7 +3,7 @@
 //! wrapped layout that turns a pointer position into a byte and back. Nothing here reads a window,
 //! a clipboard or a clock; the caller owns those.
 
-use std::ops::Range;
+use std::{cell::Cell, ops::Range};
 
 use unicode_segmentation::UnicodeSegmentation;
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
@@ -231,6 +231,109 @@ pub(crate) struct TextEdit {
     multiline: bool,
     max_bytes: usize,
     history: History,
+}
+
+/// Caret, selection and undo state for a string owned by another model. A change made by that
+/// model (for example, replacing a query on opening a picker) invalidates the old edit history.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TextEditState {
+    caret: Option<usize>,
+    anchor: Option<usize>,
+    history: History,
+    text_hash: Option<u64>,
+    pub(super) scroll: Cell<f32>,
+}
+
+impl TextEditState {
+    fn hash(text: &str) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    pub(crate) fn collapse_selection(&mut self) {
+        self.anchor = None;
+        self.history.run = None;
+    }
+
+    pub(crate) fn caret(&self, text: &str) -> usize {
+        if self.text_hash == Some(Self::hash(text)) {
+            floor(text, self.caret.unwrap_or(text.len()))
+        } else {
+            text.len()
+        }
+    }
+
+    pub(crate) fn selection(&self, text: &str) -> Option<Range<usize>> {
+        (self.text_hash == Some(Self::hash(text)))
+            .then_some((self.caret?, self.anchor?))
+            .and_then(|(caret, anchor)| {
+                (caret != anchor).then_some(caret.min(anchor)..caret.max(anchor))
+            })
+    }
+
+    /// Applies one shared editor operation while leaving string ownership with the caller.
+    pub(crate) fn with_editor<R>(
+        &mut self,
+        text: &mut String,
+        multiline: bool,
+        max_bytes: usize,
+        edit: impl FnOnce(&mut TextEdit) -> R,
+    ) -> R {
+        let hash = Self::hash(text);
+        let current = self.text_hash == Some(hash);
+        if !current {
+            self.scroll.set(0.0);
+        }
+        let caret = if current {
+            self.caret.unwrap_or(text.len()).min(text.len())
+        } else {
+            text.len()
+        };
+        let anchor = self.anchor.filter(|_| current).unwrap_or(caret);
+        let mut editor = TextEdit::resume(
+            std::mem::take(text),
+            caret,
+            anchor,
+            multiline,
+            max_bytes,
+            if current {
+                std::mem::take(&mut self.history)
+            } else {
+                History::default()
+            },
+        );
+        let result = edit(&mut editor);
+        let (next, caret, anchor, history) = editor.into_parts();
+        self.text_hash = Some(Self::hash(&next));
+        self.caret = Some(caret);
+        self.anchor = (caret != anchor).then_some(anchor);
+        self.history = history;
+        *text = next;
+        result
+    }
+
+    pub(crate) fn insert(&mut self, text: &mut String, value: &str, max_bytes: usize) -> bool {
+        self.with_editor(text, false, max_bytes, |editor| editor.insert(value))
+    }
+
+    pub(crate) fn insert_chars(&mut self, text: &mut String, value: &str, limit: usize) -> bool {
+        let removed = self.selection(text).map_or(0, |r| text[r].chars().count());
+        if text.chars().count().saturating_sub(removed) + value.chars().count() > limit {
+            return false;
+        }
+        self.insert(text, value, limit.saturating_mul(4))
+    }
+
+    pub(crate) fn apply(
+        &mut self,
+        text: &mut String,
+        command: EditCommand,
+        max_bytes: usize,
+    ) -> bool {
+        self.with_editor(text, false, max_bytes, |editor| editor.apply(command))
+    }
 }
 
 /// `s` as it may enter a field: line endings normalised and control and direction characters

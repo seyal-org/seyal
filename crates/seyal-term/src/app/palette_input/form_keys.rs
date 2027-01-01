@@ -1,10 +1,49 @@
 use super::super::*;
-use super::SEARCH_QUERY_CHARS;
 use super::form::{Control, FormKey, Outcome};
 use super::palette_rows;
-use crate::app::text_edit::{Platform, alt_shortcut};
+use super::{SEARCH_QUERY_BYTES, SEARCH_QUERY_CHARS};
+use crate::app::text_edit::{EditCommand, Platform, alt_shortcut, edit_command};
 
 impl App {
+    /// Edits the search line with the same command map and grapheme-aware state as a form field.
+    pub(crate) fn palette_edit_key(&mut self, key: &WinitKey) -> bool {
+        let Some(command) = edit_command(key, self.modifiers, false, Platform::current()) else {
+            return false;
+        };
+        match command {
+            EditCommand::Paste => {
+                if let Some(text) = self.clipboard_text() {
+                    self.push_palette_query(&text);
+                }
+            }
+            EditCommand::Copy | EditCommand::Cut => {
+                let text = self.query_edit.with_editor(
+                    &mut self.query,
+                    false,
+                    SEARCH_QUERY_BYTES,
+                    |editor| editor.selected_text().map(str::to_owned),
+                );
+                if let Some(text) = text
+                    && self.put_clipboard(&text)
+                    && command == EditCommand::Cut
+                {
+                    self.query_edit
+                        .apply(&mut self.query, EditCommand::Cut, SEARCH_QUERY_BYTES);
+                }
+            }
+            command => {
+                self.query_edit
+                    .apply(&mut self.query, command, SEARCH_QUERY_BYTES);
+            }
+        }
+        if self.overlay == Overlay::Palette && self.pending_action.is_none() {
+            self.refilter();
+        }
+        self.force_dirty = true;
+        self.sync();
+        true
+    }
+
     /// Whether Cmd (macOS) or Ctrl (elsewhere) is held: a shortcut, never text.
     pub(crate) fn chord_held(&self) -> bool {
         self.modifiers.super_key() || self.modifiers.control_key()
@@ -104,15 +143,31 @@ impl App {
                 return self.failed("Not pasted", if command { form::PASTE_ONE } else { why });
             }
         };
-        let runs = |line: &str| self.scopes_runs(&format!("{}{line}", self.query));
+        let selected = self.query_edit.selection(&self.query);
+        let (before, after) = selected.as_ref().map_or_else(
+            || {
+                let caret = self.query_edit.caret(&self.query);
+                (&self.query[..caret], &self.query[caret..])
+            },
+            |range| (&self.query[..range.start], &self.query[range.end..]),
+        );
+        let runs = |line: &str| self.scopes_runs(&format!("{before}{line}{after}"));
         if runs(&line) {
-            if self.query.len() + line.len() > crate::app::cx::HOLD_MAX {
+            let retained_bytes = self.query.len() - selected.as_ref().map_or(0, |r| r.len());
+            if retained_bytes + line.len() > crate::app::cx::HOLD_MAX {
                 return self.failed("Not pasted", crate::app::cx::NOT_ADDED);
             }
-            self.query.push_str(&line);
+            self.query_edit
+                .insert(&mut self.query, &line, crate::app::cx::HOLD_MAX);
         } else {
-            let room = SEARCH_QUERY_CHARS.saturating_sub(self.query.chars().count());
-            self.query.extend(line.chars().take(room));
+            let selected_chars = selected
+                .as_ref()
+                .map_or(0, |range| self.query[range.clone()].chars().count());
+            let current_chars = self.query.chars().count().saturating_sub(selected_chars);
+            let room = SEARCH_QUERY_CHARS.saturating_sub(current_chars);
+            let bounded = line.chars().take(room).collect::<String>();
+            self.query_edit
+                .insert(&mut self.query, &bounded, SEARCH_QUERY_BYTES);
             // The rows then answer something shorter than what was asked: none is picked.
             if line.chars().count() > room {
                 self.scopes.unselected = Some(self.query.clone());
@@ -133,6 +188,9 @@ impl App {
             if matches!(key, WinitKey::Named(NamedKey::Escape)) {
                 self.set_overlay(Overlay::None);
             }
+            return;
+        }
+        if self.palette_edit_key(key) {
             return;
         }
         if self.is_actions_key(key) {
@@ -172,7 +230,11 @@ impl App {
             }
             WinitKey::Named(NamedKey::Tab) => self.palette_tab(),
             WinitKey::Named(NamedKey::Backspace) => {
-                self.query.pop();
+                self.query_edit.apply(
+                    &mut self.query,
+                    EditCommand::Delete(crate::app::text_edit::Motion::CharLeft),
+                    SEARCH_QUERY_BYTES,
+                );
                 self.refilter();
             }
             // The key after the leader is a shortcut of its own, never text.
@@ -193,11 +255,10 @@ impl App {
                 self.set_overlay(Overlay::None);
             }
             WinitKey::Named(NamedKey::Enter) => self.accept_param_field(),
-            WinitKey::Named(NamedKey::Backspace) => {
-                self.query.pop();
+            WinitKey::Character(_) if leader && !self.chord_held() => {}
+            _ => {
+                self.overlay_query_key(key, None);
             }
-            WinitKey::Character(t) if !leader => self.push_palette_query(t),
-            _ => {}
         }
     }
 
@@ -246,6 +307,9 @@ impl App {
                 None => return false,
             }
             self.force_dirty = true;
+            return true;
+        }
+        if self.point_query(pointer) {
             return true;
         }
         match super::popover::palette_hit(self, width, height, pointer) {

@@ -4,19 +4,25 @@ use super::colors::Cause;
 use super::*;
 use crate::engine::api::{MouseAction, MouseButton};
 
+fn login_shell_is_foreground(
+    login_shell: &std::sync::atomic::AtomicBool,
+    shell_pid: Option<u32>,
+    pty: &crate::lockrank::Ranked<Pty>,
+) -> bool {
+    login_shell.load(std::sync::atomic::Ordering::Acquire)
+        && shell_pid
+            .and_then(|pid| i32::try_from(pid).ok())
+            .is_some_and(|pid| pty.locked().foreground() == Some(pid))
+}
+
 fn recover_local_shell_modes(
     engine: &mut VtEngine,
     login_shell: &std::sync::atomic::AtomicBool,
     shell_pid: Option<u32>,
     pty: &crate::lockrank::Ranked<Pty>,
 ) -> bool {
-    if login_shell.load(std::sync::atomic::Ordering::Acquire)
-        && engine.shell_modes_may_need_recovery()
-        && shell_pid.is_some_and(|pid| {
-            i32::try_from(pid)
-                .ok()
-                .is_some_and(|pid| pty.locked().foreground() == Some(pid))
-        })
+    if engine.shell_modes_may_need_recovery()
+        && login_shell_is_foreground(login_shell, shell_pid, pty)
     {
         return engine.recover_shell_modes();
     }
@@ -125,7 +131,13 @@ pub(super) fn run(
                     eof = true; // publish now, not after a held-back repaint
                     dirty = true;
                 }
-                Msg::Key(k, option_as_alt, draft_revision) => {
+                Msg::Key(mut k, option_as_alt, draft_revision) => {
+                    if engine.modified_return_at_prompt(&k)
+                        && login_shell_is_foreground(&login_shell, shell_pid, pty)
+                    {
+                        k.mods = Default::default();
+                        k.text = None;
+                    }
                     engine.set_option_as_alt(option_as_alt);
                     let encoded = engine.encode_key(&k);
                     engine.set_option_as_alt(false);

@@ -602,8 +602,7 @@ pub(super) const FIELD_HEIGHT: f32 = 38.0;
 pub(super) fn filter_field(
     scene: &mut UiScene,
     rect: UiRect,
-    query: &str,
-    preedit: &str,
+    line: super::field_editor::Line<'_>,
     placeholder: &str,
     colors: ChromeColors,
 ) {
@@ -615,21 +614,13 @@ pub(super) fn filter_field(
         Icon::Search,
         tokens::text_tertiary(colors.dark),
     );
-    let empty = query.is_empty() && preedit.is_empty();
-    let field = UiText {
-        rect: [x + 36.0, y, (w - 48.0).max(0.0), h],
-        text: format!("{query}{preedit}"),
-        color: colors.text,
-        size: 13.5,
-        caret: true,
-        ..UiText::default()
-    };
-    if empty {
-        // The caret waits at the start; the placeholder sits after it, dimmed.
-        scene.caret_and_hint(field, placeholder, tokens::text_tertiary(colors.dark));
-    } else {
-        scene.text(field);
-    }
+    line.draw(
+        scene,
+        [x + 36.0, y, (w - 48.0).max(0.0), h],
+        13.5,
+        placeholder,
+        colors,
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -675,7 +675,14 @@ pub(super) const PRESETS: [&str; 12] = [
     "#7a8b99", "#8a6d3b", "#1d1d1f", "#f4f4f4",
 ];
 
-pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, panel: UiRect) {
+pub(super) fn draw_popup(
+    out: &mut Out,
+    sheet: &SettingsSheet,
+    popup: &Popup,
+    panel: UiRect,
+    preedit: &str,
+) {
+    use crate::app::field_editor::Line;
     let c = out.c;
     match popup {
         Popup::Select {
@@ -726,20 +733,29 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             if searchable {
                 let field = [box_[0] + 8.0, box_[1] + 8.0, width - 16.0, 30.0];
                 out.shape(field, mix(c.surface, c.text, 0.07), c.accent, 8.0, 0.0);
-                out.text(
+                let hint = if sheet.fonts_loading() {
+                    "Loading fonts…"
+                } else {
+                    "Search"
+                };
+                out.field_text(
                     [field[0] + 10.0, field[1], field[2] - 20.0, field[3]],
-                    if filter.is_empty() {
-                        if sheet.fonts_loading() {
-                            "Loading fonts\u{2026}"
-                        } else {
-                            "Search"
-                        }
-                    } else {
-                        filter.as_str()
+                    Line {
+                        text: filter,
+                        edit: &sheet.popup_edit,
+                        preedit: Some(preedit),
                     },
-                    if filter.is_empty() { c.muted } else { c.text },
+                    hint,
                     13.0,
-                    false,
+                );
+                out.hit(
+                    field,
+                    Target::OptionFilter,
+                    "Search options",
+                    HitKind::TextInput,
+                    filter,
+                    None,
+                    true,
                 );
             }
             if list.is_empty() {
@@ -912,17 +928,15 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                 8.0,
                 0.0,
             );
-            let shown = if hex.is_empty() {
-                "#rrggbb"
-            } else {
-                hex.as_str()
-            };
-            out.text(
+            out.field_text(
                 [field[0] + 10.0, field[1], field[2] - 16.0, field[3]],
-                shown,
-                if hex.is_empty() { c.muted } else { c.text },
+                Line {
+                    text: hex,
+                    edit: &sheet.popup_edit,
+                    preedit: (sheet.focus == Target::Hex).then_some(preedit),
+                },
+                "#rrggbb",
                 13.0,
-                false,
             );
             out.hit(
                 field,

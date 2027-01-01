@@ -78,6 +78,133 @@ fn the_palette_search_takes_a_line_as_it_is_or_not_at_all() {
 }
 
 #[test]
+fn palette_search_edits_at_the_caret_and_keeps_spaces() {
+    let mut app = palette();
+    app.push_palette_query("one two");
+    app.refilter_now();
+    let word = if cfg!(target_os = "macos") {
+        ModifiersState::ALT
+    } else {
+        ModifiersState::CONTROL
+    };
+    key(&mut app, WinitKey::Named(NamedKey::ArrowLeft), word);
+    key(
+        &mut app,
+        WinitKey::Character("x".into()),
+        ModifiersState::empty(),
+    );
+    assert_eq!(app.query, "one xtwo");
+    let undo = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    app.modifiers = undo;
+    assert!(app.palette_edit_key(&WinitKey::Character("z".into())));
+    app.modifiers = ModifiersState::empty();
+    assert_eq!(app.query, "one two");
+    let line = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    key(&mut app, WinitKey::Named(NamedKey::End), line);
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::ArrowLeft),
+        word | ModifiersState::SHIFT,
+    );
+    let cut = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    key(&mut app, WinitKey::Character("x".into()), cut);
+    assert_eq!(app.query, "one ");
+    key(&mut app, WinitKey::Named(NamedKey::End), line);
+    app.push_palette_query(" ");
+    assert_eq!(app.query, "one  ");
+}
+
+#[test]
+fn search_fields_use_the_shared_editor() {
+    // These entry points used to append, delete or shift characters outside the shared editor.
+    for (name, source) in [
+        ("Find", include_str!("../commands.rs")),
+        ("request answer", include_str!("request_ui.rs")),
+        ("Connections Activity", include_str!("../cx/pages.rs")),
+        ("Connections search", include_str!("../cx/view.rs")),
+        (
+            "Connections search keys",
+            include_str!("../cx/view_input.rs"),
+        ),
+        ("Quick Connect", include_str!("../cx/quick.rs")),
+        ("New Host", include_str!("../cx/new_host.rs")),
+        ("Host details", include_str!("../cx/panel.rs")),
+        ("Sidebar rename", include_str!("overlays.rs")),
+        ("typed confirmation", include_str!("../confirm.rs")),
+        (
+            "Settings input",
+            include_str!("settings_sheet/search_input.rs"),
+        ),
+        ("Settings keys", include_str!("settings_sheet/input.rs")),
+    ] {
+        for operation in ["chars.splice(caret", "chars.remove(caret"] {
+            assert!(!source.contains(operation), "{name}: {operation}");
+        }
+        for field in [
+            "query",
+            "attention_query",
+            "input",
+            "binding_filter",
+            "filter",
+            "buffer",
+            "field",
+        ] {
+            for operation in [".push(", ".push_str(", ".pop(", ".drain(", ".insert_str("] {
+                assert!(
+                    !source.contains(&format!(" {field}{operation}"))
+                        && !source.contains(&format!(".{field}{operation}")),
+                    "{name}: {field}{operation}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn composed_search_text_keeps_combining_marks_and_non_latin_scripts() {
+    let mut app = palette();
+    let composed = "e\u{301} 日本 العربية";
+    app.ime_commit(composed.to_owned());
+    assert_eq!(app.query, composed);
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Backspace),
+        ModifiersState::empty(),
+    );
+    assert_eq!(app.query, "e\u{301} 日本 العربي");
+}
+
+#[test]
+fn a_full_palette_query_can_be_replaced_over_its_selection() {
+    let mut app = palette();
+    app.push_palette_query(&"a".repeat(200));
+    let select_all = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    key(&mut app, WinitKey::Character("a".into()), select_all);
+    key(
+        &mut app,
+        WinitKey::Character("b".into()),
+        ModifiersState::empty(),
+    );
+    assert_eq!(app.query, "b");
+}
+
+#[test]
 fn a_pane_and_tab_picker_takes_a_line_as_it_is_or_not_at_all() {
     for overlay in [Overlay::Search, Overlay::Sessions, Overlay::Workspaces] {
         for text in UNFIT {
@@ -119,6 +246,32 @@ fn the_word_that_allows_an_action_takes_nothing_it_would_have_to_change() {
         let typed = card.rich.as_ref().and_then(|r| r.typed.as_ref());
         assert_eq!(typed.expect("typed").input, "", "{text:?}");
     }
+}
+
+#[test]
+fn moving_the_caret_does_not_refocus_a_destructive_confirmation_on_accept() {
+    use winit::keyboard::NamedKey;
+    let mut app = app();
+    app.open_confirm("privacy.delete", json!({"what": ["history"]}));
+    let card = app.confirm.as_mut().expect("confirmation");
+    let word = card
+        .rich
+        .as_ref()
+        .unwrap()
+        .typed
+        .as_ref()
+        .unwrap()
+        .word
+        .clone();
+    card.type_text(&word).unwrap();
+    assert_eq!(card.focus, 1);
+    card.key(&WinitKey::Named(NamedKey::Tab), false);
+    card.key(&WinitKey::Named(NamedKey::ArrowLeft), false);
+    card.edit_typed(text_edit::EditCommand::SelectAll);
+    assert_eq!(
+        card.key(&WinitKey::Named(NamedKey::Enter), false),
+        confirm::Outcome::Cancel
+    );
 }
 
 #[test]
@@ -264,7 +417,6 @@ fn a_field_that_has_no_room_takes_none_of_the_text() {
     rename.set_overlay(Overlay::Palette);
     rename.pending_action = Some("tab.rename".into());
     rename.query = "db".into();
-    rename.workspace_name_caret = 2;
     rename.selected = 0;
     rename.workspace_rename_text(&long);
     assert_eq!(rename.query, "db");
@@ -441,4 +593,145 @@ fn an_open_setting_fields_limit_is_said_in_its_own_unit() {
     app.settings_text(&"é".repeat(600));
     let said = app.notices.latest().expect("refused").text.clone();
     assert!(said.contains("1024 bytes"), "{said}");
+}
+
+#[test]
+fn shared_field_draws_and_hits_the_scrolled_caret_and_selection_at_twenty_points() {
+    use crate::app::field_editor::Line;
+    use crate::app::text_edit::{EditCommand, Motion, TextEditState};
+
+    let app = app();
+    let mut colors = app.chrome_colors();
+    let rect = [12.0, 8.0, 75.0, 28.0];
+    let mut text = "abcdefghijklmnopqrstu".repeat(5);
+    let mut edit = TextEditState::default();
+    edit.apply(&mut text, EditCommand::Extend(Motion::CharLeft), 512);
+    for dark in [true, false] {
+        colors.dark = dark;
+        let mut scene = gpu::UiScene::default();
+        let line = Line {
+            text: &text,
+            edit: &edit,
+            preedit: Some(""),
+        };
+        line.draw(&mut scene, rect, 20.0, "", colors);
+        let caret = scene.field_caret.expect("visible caret");
+        assert!(caret[0] > rect[0] && caret[0] + caret[2] <= rect[0] + rect[2]);
+        assert_eq!(line.hit(rect, 20.0, caret[0]), text.len() - 1);
+        let drawn = scene.texts().into_iter().find(|t| t.caret).unwrap();
+        assert_eq!(drawn.size, 20.0);
+        assert_eq!(drawn.clip, Some(rect));
+        assert_eq!(drawn.caret_index, Some(text.len() - 1));
+        let wash = tokens::line_select(colors.accent, dark);
+        assert!(
+            scene
+                .shapes()
+                .into_iter()
+                .any(|s| s.fill == wash && s.rect[2] > 0.0)
+        );
+
+        edit.apply(&mut text, EditCommand::Move(Motion::LineStart), 512);
+        let mut start = gpu::UiScene::default();
+        Line {
+            text: &text,
+            edit: &edit,
+            preedit: Some(""),
+        }
+        .draw(&mut start, rect, 20.0, "", colors);
+        assert_eq!(start.field_caret.unwrap()[0], rect[0]);
+        edit.apply(&mut text, EditCommand::Move(Motion::LineEnd), 512);
+        edit.apply(&mut text, EditCommand::Extend(Motion::CharLeft), 512);
+    }
+}
+
+#[test]
+fn settings_click_preedit_cancel_and_commit_follow_the_real_caret() {
+    use crate::app::settings_sheet::Target;
+    use winit::keyboard::NamedKey;
+
+    let mut app = app();
+    app.viewport_size = (640, 500);
+    app.scale = 1.0;
+    app.open_settings(None);
+    app.settings_text("ab");
+    let search = app
+        .settings_hits()
+        .into_iter()
+        .find(|h| h.target == Target::Search)
+        .unwrap();
+    // A click at the start must place the caret before both letters.
+    app.pointer = (
+        f64::from(search.rect[0] + 28.0),
+        f64::from(search.rect[1] + 12.0),
+    );
+    app.settings_click();
+    let draw = |app: &mut App| {
+        let mut scene = gpu::UiScene::default();
+        app.draw_settings(&mut scene);
+        let t = scene
+            .texts()
+            .into_iter()
+            .find(|item| item.caret)
+            .expect("Settings search caret");
+        let value = (t.text.clone(), t.caret_index);
+        app.chrome = scene;
+        (value, app.ime_area(None).unwrap())
+    };
+    let (value, start) = draw(&mut app);
+    assert_eq!(value, ("ab".into(), Some(0)));
+
+    // WindowEvent::Ime::Preedit stores the unfinished text here, including empty on cancellation.
+    app.preedit = "日本".into();
+    let (value, composing) = draw(&mut app);
+    assert_eq!(value, ("日本ab".into(), Some("日本".len())));
+    assert!(composing[0] > start[0]);
+    assert_eq!(composing[1], start[1]);
+    assert_eq!(app.settings_sheet.as_ref().unwrap().query, "ab");
+    app.preedit.clear();
+    assert_eq!(draw(&mut app), (("ab".into(), Some(0)), start));
+
+    app.modifiers = ModifiersState::SHIFT;
+    app.settings_key(&WinitKey::Named(NamedKey::ArrowRight), None, true);
+    app.modifiers = ModifiersState::empty();
+    app.preedit = "日".into();
+    assert_eq!(draw(&mut app).0, ("日b".into(), Some("日".len())));
+    app.ime_commit("e\u{301}".into());
+    assert_eq!(app.settings_sheet.as_ref().unwrap().query, "e\u{301}b");
+    assert!(app.preedit.is_empty());
+    assert_eq!(
+        draw(&mut app).0,
+        ("e\u{301}b".into(), Some("e\u{301}".len()))
+    );
+    app.settings_key(&WinitKey::Named(NamedKey::Backspace), None, false);
+    assert_eq!(app.settings_sheet.as_ref().unwrap().query, "b");
+}
+
+#[test]
+fn terminal_find_replaces_a_selection_with_composed_text_and_keeps_spaces() {
+    use winit::keyboard::NamedKey;
+    let mut app = app();
+    app.open_find();
+    key(
+        &mut app,
+        WinitKey::Character("ab".into()),
+        ModifiersState::empty(),
+    );
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Space),
+        ModifiersState::empty(),
+    );
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::ArrowLeft),
+        ModifiersState::SHIFT,
+    );
+    app.ime_commit("日本".into());
+    assert_eq!(&*app.find.as_ref().unwrap().query, "ab日本");
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Space),
+        ModifiersState::empty(),
+    );
+    assert_eq!(&*app.find.as_ref().unwrap().query, "ab日本 ");
 }

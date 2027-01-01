@@ -153,6 +153,7 @@ const READ_AGAIN: Duration = Duration::from_millis(30);
 pub(in crate::app) struct State {
     /// What is typed, one line.
     pub field: String,
+    pub(super) field_edit: crate::app::text_edit::TextEditState,
     data: Data,
     read: Read,
     /// The text `read` answers for.
@@ -1227,13 +1228,32 @@ pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
     if chord_on_host(app, key) {
         return true;
     }
+    let selected = quick_line(app).selected();
+    if let Some(edit) = app.line_key(key, selected) {
+        use crate::app::field_editor::LineKey;
+        match edit {
+            LineKey::Paste(text) => app.cx_text(&text),
+            LineKey::Edit(command) => {
+                let quick = &mut app.cx.quick;
+                let changed_text =
+                    quick
+                        .field_edit
+                        .with_editor(&mut quick.field, false, HOLD_MAX, |editor| {
+                            let before = editor.text().to_owned();
+                            editor.apply(command);
+                            editor.text() != before
+                        });
+                if changed_text {
+                    changed(app);
+                }
+            }
+            LineKey::Consumed => {}
+        }
+        app.force_dirty = true;
+        return true;
+    }
     let chorded = app.modifiers.control_key() || app.modifiers.super_key();
     match key {
-        WinitKey::Named(NamedKey::Backspace) => {
-            if app.cx.quick.field.pop().is_some() {
-                changed(app);
-            }
-        }
         WinitKey::Named(NamedKey::ArrowDown) => select_step(app, true),
         WinitKey::Named(NamedKey::ArrowUp) => select_step(app, false),
         WinitKey::Named(NamedKey::Enter) => enter(app),
@@ -1257,12 +1277,20 @@ pub(super) fn text(app: &mut App, line: &str) {
     if line.is_empty() {
         return;
     }
-    if app.cx.quick.field.len() + line.len() > HOLD_MAX {
-        app.cx.quick.error = Some(super::NOT_ADDED.to_owned());
+    let quick = &mut app.cx.quick;
+    if !quick.field_edit.insert(&mut quick.field, line, HOLD_MAX) {
+        quick.error = Some(super::NOT_ADDED.to_owned());
         return;
     }
-    app.cx.quick.field.push_str(line);
     changed(app);
+}
+
+pub(super) fn quick_line(app: &App) -> crate::app::field_editor::Line<'_> {
+    crate::app::field_editor::Line {
+        text: &app.cx.quick.field,
+        edit: &app.cx.quick.field_edit,
+        preedit: Some(&app.preedit),
+    }
 }
 
 pub(super) fn click(app: &mut App) {
@@ -1270,6 +1298,16 @@ pub(super) fn click(app: &mut App) {
     let layout = draw::layout(app, &items(app));
     if !contains(layout.card, point) {
         app.cx_close();
+    } else if contains(layout.field, point) {
+        let rect = paint::field_area(layout.field, &app.scopes.pills.tokens());
+        let at = quick_line(app).hit(rect, 14.0, point[0]);
+        let quick = &mut app.cx.quick;
+        quick
+            .field_edit
+            .with_editor(&mut quick.field, false, HOLD_MAX, |e| {
+                e.point(at, false, app.modifiers.shift_key());
+            });
+        app.force_dirty = true;
     } else if let Some(at) = layout.hit(point) {
         hit(app, at);
     }

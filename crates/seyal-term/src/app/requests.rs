@@ -23,6 +23,7 @@ impl App {
         if before != after {
             self.selected = 0;
             self.attention_query.clear();
+            self.attention_edit = Default::default();
             self.card_checked.clear();
             self.card_details = false;
             self.card_scroll = 0.0;

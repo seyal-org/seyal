@@ -1,68 +1,34 @@
 use super::*;
+use crate::app::field_editor::Line;
 
 impl Out<'_> {
-    /// The content of a text field: what was typed, else its hint. A focused empty field shows
-    /// the caret at the start with the dimmed hint after it; an unfocused one only the hint.
     pub(in crate::app::settings_sheet) fn field_text(
         &mut self,
         rect: UiRect,
-        typed: &str,
+        line: Line<'_>,
         hint: &str,
-        focused: bool,
-        (color, hint_color): (UiColor, UiColor),
         size: f32,
     ) {
         let rect = self.aligned(rect);
-        if !typed.is_empty() {
-            if !focused || self.outside(rect) {
-                self.text(rect, typed, color, size, false);
-                return;
-            }
-            // A focused field shows its caret after what was typed.
-            let color = self.faded(color);
-            let clip = self
-                .clip
-                .filter(|_| self.clipped(rect))
-                .map(|[t, b]| [rect[0], t, rect[2], b - t]);
-            if let Some(scene) = self.scene.as_deref_mut() {
-                scene.text(UiText {
-                    clip,
-                    rect,
-                    text: crate::app::text_safe::clean(typed),
-                    color,
-                    size,
-                    caret: true,
-                    caret_index: Some(typed.len()),
-                    ..Default::default()
-                });
-            }
-            return;
-        }
-        if !focused {
-            self.text(rect, hint, hint_color, size, false);
-            return;
-        }
         if self.outside(rect) {
             return;
         }
-        let (color, hint_color) = (self.faded(color), self.faded(hint_color));
-        let clip = self
-            .clip
-            .filter(|_| self.clipped(rect))
-            .map(|[t, b]| [rect[0], t, rect[2], b - t]);
+        let row_clip = self.clip.filter(|_| self.clipped(rect));
+        let mut c = self.c;
+        c.text = self.faded(c.text);
         if let Some(scene) = self.scene.as_deref_mut() {
-            scene.caret_and_hint(
-                UiText {
-                    clip,
-                    rect,
-                    color,
-                    size,
-                    caret: true,
-                    ..Default::default()
-                },
-                &crate::app::text_safe::clean(hint),
-                hint_color,
-            );
+            let start = scene.len();
+            line.draw(scene, rect, size, hint, c);
+            if let Some([top, bottom]) = row_clip {
+                scene.clip_rows_from(start, [rect[0], top, rect[2], bottom - top]);
+                if line.preedit.is_some()
+                    && let Some([_, y, _, h]) = &mut scene.field_caret
+                {
+                    let end = (*y + *h).min(bottom);
+                    *y = (*y).max(top);
+                    *h = (end - *y).max(1.0);
+                }
+            }
         }
     }
 }

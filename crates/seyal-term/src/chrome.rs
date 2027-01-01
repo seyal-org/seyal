@@ -1053,12 +1053,22 @@ pub(super) fn banner(scene: &mut UiScene, workspace: Rect, colors: ChromeColors,
     );
 }
 
+pub(super) fn find_controls(workspace: Rect) -> (Rect, Rect) {
+    let w = (workspace[2] - 16.0).clamp(0.0, 380.0);
+    let x = workspace[0] + workspace[2] - w - 8.0;
+    let y = workspace[1] + 8.0;
+    (
+        [x + 52.0, y, (w - 164.0).max(0.0), 34.0],
+        [x + w - 38.0, y + 5.0, 28.0, 24.0],
+    )
+}
+
 /// The find-in-scrollback bar: query, match position and the case toggle.
 pub(super) fn find_bar(
     scene: &mut UiScene,
     workspace: Rect,
     colors: ChromeColors,
-    query: &str,
+    _query: &str,
     status: &str,
     case_sensitive: bool,
 ) {
@@ -1079,14 +1089,7 @@ pub(super) fn find_bar(
         colors.muted,
         false,
     );
-    label(
-        scene,
-        [x + 52.0, y, w - 52.0 - 112.0, 34.0],
-        &format!("{query}\u{258f}"),
-        13.0,
-        colors.text,
-        false,
-    );
+    let (_, toggle) = find_controls(workspace);
     label(
         scene,
         [x + w - 112.0, y, 70.0, 34.0],
@@ -1095,7 +1098,6 @@ pub(super) fn find_bar(
         colors.muted,
         false,
     );
-    let toggle = [x + w - 38.0, y + 5.0, 28.0, 24.0];
     // The case switch is a kit button: lit (primary) while case matters, quiet otherwise.
     super::kit::pill_button(
         scene,

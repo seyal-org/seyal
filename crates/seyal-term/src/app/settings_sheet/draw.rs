@@ -171,6 +171,7 @@ pub(super) fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
 
 pub(super) struct Out<'a> {
     pub(super) scene: Option<&'a mut UiScene>,
+    pub(super) preedit: &'a str,
     pub(super) hits: Vec<Hit>,
     pub(super) c: ChromeColors,
     pub(super) pointer: Option<[f32; 2]>,
@@ -617,7 +618,8 @@ pub(super) fn colors_of(value: &Value, slots: usize) -> Vec<String> {
     v
 }
 
-pub(super) struct Env {
+pub(super) struct Env<'a> {
+    pub preedit: &'a str,
     pub chrome: ChromeColors,
     pub size: [f32; 2],
     pub pointer: Option<[f32; 2]>,
@@ -632,7 +634,7 @@ pub(super) struct Env {
     pub cursor_on: bool,
 }
 
-pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene>) -> Built {
+pub(super) fn build(sheet: &SettingsSheet, env: &Env<'_>, scene: Option<&mut UiScene>) -> Built {
     build_with(sheet, env, scene, false)
 }
 
@@ -735,7 +737,7 @@ fn detected_height(names: &[String], width: f32) -> f32 {
 /// the content (and the tab order) can be read whatever the page is scrolled to. Not drawn.
 pub(super) fn build_with(
     sheet: &SettingsSheet,
-    env: &Env,
+    env: &Env<'_>,
     scene: Option<&mut UiScene>,
     full: bool,
 ) -> Built {
@@ -748,6 +750,7 @@ pub(super) fn build_with(
     let nav_w = if narrow { RAIL_WIDTH } else { NAV_WIDTH };
     let mut out = Out {
         scene,
+        preedit: env.preedit,
         hits: Vec::new(),
         c,
         pointer: env.pointer,
@@ -820,10 +823,12 @@ pub(super) fn build_with(
     );
     out.field_text(
         [search[0] + 28.0, search[1], search[2] - 34.0, search[3]],
-        &sheet.query,
+        crate::app::field_editor::Line {
+            text: &sheet.query,
+            edit: &sheet.query_edit,
+            preedit: (base && sheet.focus == Target::Search).then_some(env.preedit),
+        },
         "Search",
-        sheet.focus == Target::Search,
-        (c.text, c.muted),
         13.0,
     );
     out.hit(
@@ -1201,10 +1206,13 @@ pub(super) fn build_with(
                     );
                     out.field_text(
                         [field[0] + 14.0, field[1], field[2] - 28.0, field[3]],
-                        &sheet.binding_filter,
+                        crate::app::field_editor::Line {
+                            text: &sheet.binding_filter,
+                            edit: &sheet.binding_edit,
+                            preedit: (base && sheet.focus == Target::BindingFilter)
+                                .then_some(env.preedit),
+                        },
                         "Filter shortcuts",
-                        sheet.focus == Target::BindingFilter,
-                        (c.text, c.muted),
                         13.0,
                     );
                     out.hit(
@@ -1371,7 +1379,7 @@ pub(super) fn build_with(
 
     // Popups.
     if let Some(popup) = &sheet.popup {
-        draw_popup(&mut out, sheet, popup, panel);
+        draw_popup(&mut out, sheet, popup, panel, env.preedit);
     }
     if let Some(n) = &sheet.notice {
         out.notes.push(n.clone());

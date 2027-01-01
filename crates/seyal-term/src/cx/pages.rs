@@ -388,6 +388,7 @@ struct Inner {
     ring: bool,
     scroll: f32,
     query: String,
+    query_edit: crate::app::text_edit::TextEditState,
     caller: u8,
     popup: Option<Popup>,
     error: Option<String>,
@@ -598,12 +599,41 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, page: Page, area: UiRect) {
     }
 }
 
-pub(super) fn key(app: &mut App, page: Page, key: &WinitKey) -> bool {
+#[cfg(test)]
+fn key(app: &mut App, page: Page, key: &WinitKey) -> bool {
+    key_with_text(app, page, key, None)
+}
+
+pub(super) fn key_with_text(
+    app: &mut App,
+    page: Page,
+    key: &WinitKey,
+    typed: Option<&str>,
+) -> bool {
     if page == Page::Kubernetes {
         return kube_page::key(app, page, key);
     }
     let scope = Scope::Page(page);
     show(app, &scope);
+    if searching(&scope)
+        && app.cx.pages.0.borrow().popup.is_none()
+        && !app.modifiers.control_key()
+        && !app.modifiers.super_key()
+        && matches!(
+            key,
+            WinitKey::Character(_) | WinitKey::Named(NamedKey::Space)
+        )
+    {
+        let typed = typed.or_else(|| match key {
+            WinitKey::Character(c) => Some(c.as_str()),
+            WinitKey::Named(NamedKey::Space) => Some(" "),
+            _ => None,
+        });
+        if let Some(typed) = typed {
+            activity_text(app, typed);
+        }
+        return true;
+    }
     key_in(app, &scope, key)
 }
 
@@ -972,34 +1002,45 @@ pub(super) fn text(app: &mut App, page: Page, line: &str) -> bool {
         return false;
     }
     show(app, &scope);
-    let held = app.cx.pages.0.borrow().query.chars().count();
-    if held + line.chars().count() > super::TEXT_MAX {
+    if line.is_empty() {
+        return true;
+    }
+    let changed = {
+        let mut state = app.cx.pages.0.borrow_mut();
+        let Inner {
+            query, query_edit, ..
+        } = &mut *state;
+        query_edit.insert_chars(query, line, super::TEXT_MAX)
+    };
+    if !changed {
         app.failed("Not added", super::NOT_ADDED);
         return true;
     }
-    {
-        let mut state = app.cx.pages.0.borrow_mut();
-        state.query.push_str(line);
-        (state.row, state.held) = (0, None);
-        state.column = 0;
-        state.scroll = 0.0;
-    }
+    reset_search_row(app);
     redraw(app);
     true
+}
+
+fn activity_text(app: &mut App, value: &str) {
+    match crate::app::form::connection_line(value) {
+        Ok(line) => {
+            text(app, Page::Activity, &line);
+        }
+        Err(why) => app.failed("Not added", why),
+    }
+}
+
+fn reset_search_row(app: &mut App) {
+    let mut state = app.cx.pages.0.borrow_mut();
+    (state.row, state.held) = (0, None);
+    state.column = 0;
+    state.scroll = 0.0;
 }
 
 fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
     if app.cx.pages.0.borrow().popup.is_some() {
         popup_key(app, key);
         return true;
-    }
-    let chorded = app.modifiers.control_key() || app.modifiers.super_key();
-    if searching(scope) && !chorded {
-        match key {
-            WinitKey::Character(c) => return text(app, Page::Activity, c),
-            WinitKey::Named(NamedKey::Space) => return text(app, Page::Activity, " "),
-            _ => {}
-        }
     }
     let rows = controls(app, scope);
     let kept = keep_focus(app, &rows);
@@ -1009,8 +1050,60 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
         let row = state.row.min(rows.len().saturating_sub(1));
         (row, state.column.min(last(row)))
     };
+    if searching(scope)
+        && rows
+            .get(row)
+            .and_then(|r| r.get(column))
+            .is_some_and(|control| matches!(control.look, Look::Search))
+    {
+        use crate::app::field_editor::{Line, LineKey};
+        let selected = {
+            let state = app.cx.pages.0.borrow();
+            Line {
+                text: &state.query,
+                edit: &state.query_edit,
+                preedit: None,
+            }
+            .selected()
+        };
+        if let Some(edit) = app.line_key(key, selected) {
+            match edit {
+                LineKey::Paste(text) => activity_text(app, &text),
+                LineKey::Edit(command) => {
+                    let changed = {
+                        let mut state = app.cx.pages.0.borrow_mut();
+                        let Inner {
+                            query, query_edit, ..
+                        } = &mut *state;
+                        query_edit.with_editor(query, false, 4 * super::TEXT_MAX, |editor| {
+                            let before = editor.text().to_owned();
+                            editor.apply(command);
+                            editor.text() != before
+                        })
+                    };
+                    if changed {
+                        reset_search_row(app);
+                    }
+                }
+                LineKey::Consumed => {}
+            }
+            redraw(app);
+            return true;
+        }
+    }
     let mut to = (row, column);
     match key {
+        WinitKey::Named(NamedKey::Tab) if searching(scope) && row == 0 => {
+            let next = if app.modifiers.shift_key() {
+                column.checked_sub(1)
+            } else {
+                Some(column + 1).filter(|next| *next <= last(row))
+            };
+            let Some(next) = next else {
+                return false;
+            };
+            to.1 = next;
+        }
         WinitKey::Named(NamedKey::ArrowDown) => {
             to = ((row + 1).min(rows.len().saturating_sub(1)), 0);
         }
@@ -1033,16 +1126,6 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
                 let area = app.cx.pages.0.borrow().area;
                 run(app, cmd, area);
             }
-        }
-        WinitKey::Named(NamedKey::Backspace) if searching(scope) => {
-            {
-                let mut state = app.cx.pages.0.borrow_mut();
-                state.query.pop();
-                (state.row, state.held) = (0, None);
-                state.column = 0;
-            }
-            redraw(app);
-            return true;
         }
         WinitKey::Named(NamedKey::Escape) => {
             if app.cx.pages.0.borrow().query.is_empty() {
@@ -1122,6 +1205,21 @@ fn click_in(app: &mut App, scope: &Scope, point: [f32; 2]) -> bool {
     for (at, line) in placed.iter().zip(&lines) {
         for (i, (rect, control)) in at.controls.iter().zip(&line.controls).enumerate() {
             if contains(*rect, point) {
+                if matches!(control.look, Look::Search) {
+                    let mut state = app.cx.pages.0.borrow_mut();
+                    let Inner {
+                        query, query_edit, ..
+                    } = &mut *state;
+                    let line = crate::app::field_editor::Line {
+                        text: query,
+                        edit: query_edit,
+                        preedit: Some(&app.preedit),
+                    };
+                    let at = line.hit(paint::search_area(*rect), 13.0, point[0]);
+                    query_edit.with_editor(query, false, 4 * super::TEXT_MAX, |editor| {
+                        editor.point(at, false, app.modifiers.shift_key());
+                    });
+                }
                 {
                     let mut state = app.cx.pages.0.borrow_mut();
                     state.row = focus;

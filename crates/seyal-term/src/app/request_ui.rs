@@ -2,9 +2,13 @@
 //! clicks do to it. Every answer is a typed action Core already has (`request.answer`,
 //! `schedule.approve`, `pane.focus`); nothing here decides what is allowed.
 
+use super::field_editor::{Line, LineKey};
 use super::request_card::{self as card, Card, Kind};
 use super::request_layout::{self as layout, Laid, Target, View};
+use super::text_edit::EditCommand;
 use super::*;
+
+const ANSWER_MAX: usize = 64 * 1024;
 
 /// A card takes keyboard focus on its own only when the person is not typing.
 const TYPING_QUIET: Duration = Duration::from_millis(1500);
@@ -61,7 +65,6 @@ impl App {
             cursor,
             checked: &self.card_checked,
             input: &self.attention_query,
-            preedit: &self.preedit,
             focus: self.card_focus,
             details_open: self.card_details,
             scroll: self.card_scroll,
@@ -87,15 +90,29 @@ impl App {
 
     /// Text for the answer box of an agent's question: added as it is, or refused whole.
     pub(super) fn answer_text(&mut self, text: &str) {
-        match super::form::field_line(text) {
+        let error = match super::form::field_line(text) {
+            Ok(line) if line.is_empty() => return,
             Ok(line) => {
-                self.attention_query.push_str(&line);
-                self.card_error = None;
+                if self
+                    .attention_edit
+                    .insert(&mut self.attention_query, &line, ANSWER_MAX)
+                {
+                    self.card_error = None;
+                    return;
+                }
+                cx::NOT_ADDED
             }
-            Err(why) => {
-                self.card_error = Some(why.to_owned());
-                self.announce(why.to_owned());
-            }
+            Err(why) => why,
+        };
+        self.card_error = Some(error.to_owned());
+        self.announce(error.to_owned());
+    }
+
+    pub(super) fn answer_line(&self) -> Line<'_> {
+        Line {
+            text: &self.attention_query,
+            edit: &self.attention_edit,
+            preedit: self.attention_focused.then_some(&self.preedit),
         }
     }
 
@@ -315,6 +332,19 @@ impl App {
             }
         };
         let typing = matches!(card.kind, Kind::Prompt(_));
+        if typing && let Some(edit) = self.line_key(key, self.answer_line().selected()) {
+            match edit {
+                LineKey::Paste(text) => self.answer_text(&text),
+                LineKey::Edit(command) => {
+                    self.attention_edit
+                        .apply(&mut self.attention_query, command, ANSWER_MAX);
+                    self.card_error = None;
+                }
+                LineKey::Consumed => {}
+            }
+            self.force_dirty = true;
+            return;
+        }
         match key {
             WinitKey::Named(NamedKey::Tab) => step(self, !self.modifiers.shift_key()),
             WinitKey::Named(NamedKey::ArrowLeft) if !typing => step(self, false),
@@ -344,8 +374,7 @@ impl App {
             WinitKey::Named(NamedKey::Space) if typing && !leader => {
                 // winit delivers the space bar as NamedKey::Space, not Character(" "); without this
                 // a free-text answer drops every space ("fix the login test" -> "fixthelogintest").
-                self.attention_query.push(' ');
-                self.card_error = None;
+                self.answer_text(" ");
             }
             WinitKey::Named(NamedKey::Enter) => {
                 let target = if order.contains(&self.card_focus) {
@@ -356,10 +385,6 @@ impl App {
                     Target::Deny
                 };
                 self.activate_card(target, &request, &laid, repeat);
-            }
-            WinitKey::Named(NamedKey::Backspace) if typing => {
-                self.attention_query.pop();
-                self.card_error = None;
             }
             WinitKey::Character(text) if typing && !leader => {
                 self.answer_text(text);
@@ -397,6 +422,22 @@ impl App {
         let [_, _, w, h] = self.geometry().viewport;
         let (_, laid) = self.lay_out_card(&request, w, h);
         let p = self.logical_pointer();
+        if let Some(rect) =
+            layout::answer_rect(&laid).filter(|&r| crate::app::scene::contains(r, p))
+        {
+            let at = self.answer_line().hit(rect, 14.0, p[0]);
+            self.attention_focused = true;
+            let edit = if self.modifiers.shift_key() {
+                EditCommand::ExtendTo(at)
+            } else {
+                EditCommand::SetCaret(at)
+            };
+            self.attention_edit
+                .apply(&mut self.attention_query, edit, ANSWER_MAX);
+            self.force_dirty = true;
+            self.sync();
+            return true;
+        }
         let Some(target) = layout::hit_at(&laid, p) else {
             return false;
         };
@@ -551,6 +592,27 @@ impl App {
         let popups = self.popup_layout();
         let point = self.logical_pointer();
         if !notices::popup_contains(&popups, point) {
+            if self.find_press(point) {
+                return true;
+            }
+            let field_open = matches!(
+                self.overlay,
+                Overlay::Search | Overlay::Workspaces | Overlay::Sessions
+            ) || (self.overlay == Overlay::Palette
+                && self.pending_action.is_some()
+                && self.form.is_none()
+                && self.form_prep.is_none());
+            if field_open {
+                let (progress, opening) = self.popover_progress(Instant::now());
+                if opening {
+                    let travel = if self.overlay == Overlay::Workspaces {
+                        0.0
+                    } else {
+                        POPOVER_TRAVEL * (1.0 - progress)
+                    };
+                    return self.point_query([point[0], point[1] + travel]);
+                }
+            }
             return false;
         }
         match notices::popup_hit(&popups, point) {

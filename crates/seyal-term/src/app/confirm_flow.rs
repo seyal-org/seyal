@@ -319,18 +319,4 @@ impl App {
         self.set_overlay(Overlay::Quit);
         self.force_dirty = true;
     }
-
-    /// Cmd+V in the typed field: a line of text from the clipboard.
-    pub(super) fn confirm_paste_text(&mut self) {
-        use crate::clipboard::Clipboard;
-        if let Ok(text) = crate::clipboard::RealClipboard.get_text()
-            && let Some(card) = self.confirm.as_mut()
-        {
-            // One bounded line, taken as it is or not at all.
-            if let Err(why) = card.type_text(&text) {
-                self.failed("Not pasted", why);
-            }
-            self.force_dirty = true;
-        }
-    }
 }
