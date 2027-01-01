@@ -249,9 +249,9 @@ fn ci_pins_cargo_audit_and_the_linux_fd_receive_closes_on_exec_atomically() {
             "{file} installs an unpinned cargo-audit: {line}"
         );
     }
-    let live = repo_file("crates/seyal-core/src/persistence/live.rs");
+    let live = repo_file("crates/seyal-core/src/persistence/live_wire.rs");
     assert!(
-        live.contains("CMSG_CLOEXEC"),
+        live.contains("RecvFlags::CMSG_CLOEXEC"),
         "recvmsg must ask for close-on-exec with the receive (Linux), not only afterwards"
     );
 }
