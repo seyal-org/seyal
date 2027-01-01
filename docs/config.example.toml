@@ -172,6 +172,8 @@ version = 1
 # autodetect = true
 # How often the supervisor checks for auto-detectable agents; 0 disables detection (whole number 0 to 60000)
 # detect_interval_ms = 1000
+# How long a settled terminal-agent failure without a result can recover before its task ends as failed. Zero ends it immediately. (whole number 0 to 86400)
+# failed_turn_grace_secs = 30
 
 [activity]
 # Program names (comma-separated or JSON array) that Activity and the inbox's Working group leave out of background work, e.g. helper processes an agent starts. The default lists standalone language-server binaries (rust-analyzer, gopls, clangd, lua-language-server); matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces it, so keep any default name you still want hidden (text)

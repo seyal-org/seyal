@@ -1145,7 +1145,7 @@ impl AccessibilityIds {
                     if appearance.show_status {
                         if w.waiting > 0 {
                             name.push_str(&format!(", {} need you", w.waiting));
-                        } else if let Some(status) = w.status.filter(|s| s.priority() >= 2) {
+                        } else if let Some(status) = w.status.filter(|s| s.is_prominent()) {
                             name.push_str(&format!(", {}", status.label()));
                         }
                     }

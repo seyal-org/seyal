@@ -82,6 +82,7 @@ impl Runtime {
             }
             Err(error) => return Err(error),
         };
+        self.add_agent_state_projection(&mut view);
         view["mail_unread"] = json!(0);
         if let Some(session) = view["session"].as_str()
             && let Some(mail) = self.packs.mail_facts(self, name, session)

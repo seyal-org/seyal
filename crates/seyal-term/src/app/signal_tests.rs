@@ -223,7 +223,7 @@ fn a_status_chip_fits_its_words_with_the_same_room_either_side() {
     for word in [
         "Failed (exit 2)",
         "Exited",
-        "Needs input",
+        "Needs you",
         "Failed (exit 127)",
     ] {
         let (before, after) = room(word);

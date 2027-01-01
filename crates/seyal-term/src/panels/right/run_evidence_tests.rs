@@ -187,6 +187,8 @@ fn expanded_receipt_uses_shared_nonselectable_context_geometry() {
             id: "t5".into(),
             kind: "delegate".into(),
             status: "done".into(),
+            state_id: "done".into(),
+            state_word: "Done".into(),
             delivery: "delivered".into(),
             source: "result".into(),
             verified: Some(false),
@@ -368,7 +370,7 @@ fn needs_you_card_is_clickable_and_sits_above_the_rows() {
     let text = texts(&scene);
     for expected in [
         "deploy",
-        "Waiting for you",
+        "Needs you",
         "Needs you",
         "Press K to review",
         "Allow deploy to eu-west-2?",

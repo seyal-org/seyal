@@ -361,8 +361,23 @@ impl PanelsState {
 
     /// The same status the row exposes to assistive technology, with background counts when known.
     pub(in crate::app) fn agent_state_words(&self, agent: &AgentNode) -> (String, Status) {
+        if let Some(mark) = &agent.projection {
+            let word = agent
+                .place
+                .as_ref()
+                .and_then(|place| self.pane_metadata(&place.pane))
+                .filter(|pane| pane.agent_mark() == Some(mark))
+                .map_or_else(
+                    || mark.word.clone(),
+                    |pane| pane.agent_status_detail(mark.status),
+                );
+            return (word, mark.status);
+        }
+        if agent.has_projection {
+            return (String::new(), Status::Idle);
+        }
         match agent.dot {
-            Dot::Unknown => (UNKNOWN_WORD.into(), Status::Idle),
+            Dot::Unknown => (String::new(), Status::Idle),
             Dot::Background => {
                 let count = agent
                     .place
@@ -468,9 +483,21 @@ impl PanelsState {
         &self,
         tab: &super::navigator::TabRow,
     ) -> Option<(Status, String)> {
+        if tab.has_projection {
+            let status = tab.status?;
+            let word = tab
+                .state_mark
+                .as_ref()
+                .map_or_else(|| status.tag(), |mark| mark.word.clone());
+            return Some((status, word));
+        }
+        if let Some(agent) = self.tab_agent(tab).filter(|agent| agent.has_projection) {
+            let mark = agent.projection.as_ref()?;
+            return Some((mark.status, mark.word.clone()));
+        }
         let (word, status) = self
             .tab_agent(tab)
-            .map(chip_word)
+            .map(|agent| dot_word(agent.dot))
             // A live agent pane Core's capped (or not yet read) activity list does not hold: its
             // reported status if the pane has one, else the row's Unknown.
             .or_else(|| tab.status.map(|status| (status.tag(), status)))
@@ -483,6 +510,15 @@ impl PanelsState {
     /// its count ("Waiting on background (3)").
     pub(in crate::app) fn tab_spoken_word(&self, tab: &super::navigator::TabRow) -> Option<String> {
         let (status, word) = self.tab_word(tab)?;
+        if status == Status::Waiting
+            && tab.has_projection
+            && let Some(row) = self
+                .rows
+                .iter()
+                .find(|row| row.tab == tab.id && row.agent_mark() == tab.state_mark.as_ref())
+        {
+            return Some(row.agent_status_detail(status));
+        }
         Some(match (status, tab.status) {
             (Status::Background(_), Some(reported @ Status::Background(_))) => reported.label(),
             (Status::Background(_) | Status::Approval | Status::AwaitingInput, _) => status.label(),
@@ -524,7 +560,11 @@ impl PanelsState {
 
     /// What the agent says its state is: the chip's word and status.
     pub(in crate::app) fn agent_status(agent: &AgentNode) -> Option<Status> {
-        Self::dot_status(agent.dot)
+        if agent.has_projection {
+            agent.projection.as_ref().map(|mark| mark.status)
+        } else {
+            Self::dot_status(agent.dot)
+        }
     }
 
     /// The status a dot stands for; an unknown state has none.
@@ -652,11 +692,6 @@ fn append_agent_location(details: &mut Vec<String>, pane: &PaneRow, kind: Option
 /// The width a state tag needs: it is reserved before anything else on its line.
 pub(in crate::app) fn tag_width(word: &str) -> f32 {
     crate::app::chrome::status_pill_width_for(word)
-}
-
-/// The short state word shared with the sidebar's tab rows.
-pub(in crate::app) fn chip_word(agent: &AgentNode) -> (String, Status) {
-    dot_word(agent.dot)
 }
 
 /// The word of an agent whose state is not known.

@@ -403,6 +403,13 @@ impl TeamState {
         if let Some(v) = self.mail_summary.remove(from) {
             self.mail_summary.insert(to.to_string(), v);
         }
+        for (_, waiter, _) in &mut self.orch.awaiting {
+            if let Some(waiter) = waiter
+                && waiter.name == from
+            {
+                waiter.name = to.into();
+            }
+        }
         for t in self.tasks.values_mut() {
             if t.parent == from {
                 t.parent = to.into();
@@ -447,14 +454,33 @@ impl TeamState {
     /// Only one live assignment can supply a label. A queued follow-up must not
     /// replace an active task, and an uncertain delivery must not guess ownership.
     pub(crate) fn current_assignment(&self, name: &str, session: &str) -> Option<(&String, &Task)> {
+        self.assignment(name, session, false)
+    }
+
+    pub(super) fn assignment_for_state(
+        &self,
+        name: &str,
+        session: &str,
+    ) -> Option<(&String, &Task)> {
+        self.assignment(name, session, true)
+    }
+
+    fn assignment(
+        &self,
+        name: &str,
+        session: &str,
+        include_settled_handover: bool,
+    ) -> Option<(&String, &Task)> {
         let mut active = self.tasks.iter().filter(|(_, task)| {
             task.child == name
                 && task.child_session == session
                 && LIVE_TASK.contains(&task.status.as_str())
-                && task
-                    .ext
-                    .as_ref()
-                    .is_some_and(|e| !e.finished && e.inferred.is_none())
+                && task.ext.as_ref().is_some_and(|e| {
+                    !e.finished
+                        && (e.inferred.is_none()
+                            || (include_settled_handover
+                                && super::task_borrowed::settled_handover_reply(task).is_some()))
+                })
         });
         let first = active.next()?;
         (active.next().is_none()

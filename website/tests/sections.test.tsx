@@ -169,12 +169,12 @@ describe('needs-you board', () => {
     expect(needs).toHaveLength(1);
     const refactor = rows.find((r) => r.getAttribute('data-row') === 'refactor') as HTMLElement;
     expect(needs[0]).toBe(refactor);
-    expect(within(refactor).getByText('Needs input', { selector: '.sr-only' })).toBeInTheDocument();
+    expect(within(refactor).getByText('Needs you', { selector: '.sr-only' })).toBeInTheDocument();
     expect(refactor.textContent).toMatch(/status observed/);
-    expect(flapWords(refactor)).toBe('Needs input');
+    expect(flapWords(refactor)).toBe('Needs you');
     expect(refactor.querySelector('[data-fl]')!.closest('[aria-hidden="true"]')).not.toBeNull();
     const docs = rows.find((r) => r.getAttribute('data-row') === 'docs') as HTMLElement;
-    expect(flapWords(docs)).toBe('Succeeded');
+    expect(flapWords(docs)).toBe('Done');
     expect(docs.textContent).toMatch(/status claimed/);
     for (const id of ['build', 'tests', 'logs']) {
       const r = rows.find((x) => x.getAttribute('data-row') === id) as HTMLElement;
@@ -241,11 +241,11 @@ describe('needs-you board playback', () => {
       see();
       await vi.advanceTimersByTimeAsync(10_000);
     });
-    expect(flapWords(row('refactor'))).toBe('Needs input');
-    expect(flapWords(row('docs'))).toBe('Succeeded');
+    expect(flapWords(row('refactor'))).toBe('Needs you');
+    expect(flapWords(row('docs'))).toBe('Done');
     expect(row('refactor').dataset.state).toBe('needs');
-    expect(screen.getByRole('status')).toHaveTextContent('refactor: Needs input, observed');
-    expect(screen.getByRole('status')).toHaveTextContent('docs: Succeeded, claimed');
+    expect(screen.getByRole('status')).toHaveTextContent('refactor: Needs you, observed');
+    expect(screen.getByRole('status')).toHaveTextContent('docs: Done, claimed');
     expect(button()).toHaveTextContent('Replay sample');
     expect(button()).toHaveAttribute('aria-disabled', 'false');
 
@@ -253,7 +253,7 @@ describe('needs-you board playback', () => {
     await act(async () => {
       seeStale();
     });
-    expect(flapWords(row('refactor'))).toBe('Needs input');
+    expect(flapWords(row('refactor'))).toBe('Needs you');
     await act(async () => {
       fireEvent.click(button());
     });
@@ -262,7 +262,7 @@ describe('needs-you board playback', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
-    expect(flapWords(row('refactor'))).toBe('Needs input');
+    expect(flapWords(row('refactor'))).toBe('Needs you');
     expect(button()).toHaveAttribute('aria-disabled', 'false');
   });
 
@@ -283,14 +283,14 @@ describe('needs-you board playback', () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
     expect(document.activeElement).toBe(button());
-    expect(flapWords(row('refactor'))).toBe('Needs input');
+    expect(flapWords(row('refactor'))).toBe('Needs you');
   });
 
   it('on a narrow screen nothing autoplays: the final state shows and Play starts it', async () => {
     mq(true);
     renderHome();
     expect(observers).toHaveLength(0);
-    expect(flapWords(row('refactor'))).toBe('Needs input');
+    expect(flapWords(row('refactor'))).toBe('Needs you');
     expect(button()).toHaveTextContent('Play sample');
     await act(async () => {
       fireEvent.click(button());
@@ -299,21 +299,21 @@ describe('needs-you board playback', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
-    expect(flapWords(row('refactor'))).toBe('Needs input');
+    expect(flapWords(row('refactor'))).toBe('Needs you');
     expect(button()).toHaveTextContent('Replay sample');
   });
 
   it('with motion off the final state is there at once and never changes', async () => {
     document.documentElement.dataset.motion = 'off';
     renderHome();
-    expect(flapWords(row('refactor'))).toBe('Needs input');
+    expect(flapWords(row('refactor'))).toBe('Needs you');
     expect(row('refactor').dataset.state).toBe('needs');
     await act(async () => {
       see();
       await vi.advanceTimersByTimeAsync(10_000);
     });
-    expect(flapWords(row('refactor'))).toBe('Needs input');
-    expect(flapWords(row('docs'))).toBe('Succeeded');
+    expect(flapWords(row('refactor'))).toBe('Needs you');
+    expect(flapWords(row('docs'))).toBe('Done');
     expect(screen.getByRole('status')).toHaveTextContent('');
   });
 });
