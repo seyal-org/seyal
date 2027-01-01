@@ -8,7 +8,7 @@ export type ClaimsContext = {
   readonly docsRoot: string;
   /** Tag of the public release the site is pinned to, or null while there is none. */
   readonly pinTag: string | null;
-  /** Release the docs mark with "Not in release X", for example 0.0.1-beta.6. */
+  /** Release the docs mark with "Not in release X", for example 1.0.0. */
   readonly docsRelease: string;
 };
 

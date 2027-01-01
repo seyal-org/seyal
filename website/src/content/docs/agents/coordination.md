@@ -33,9 +33,9 @@ The live checks were local trials on development builds before this release. The
 - **Scale:** large numbers of workers were tested with stand-in programs. Real provider sessions at that scale are not qualified.
 - **Accessibility:** the run panel has not been tested with a screen reader.
 
-Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. When a profile uses terminal styling to identify a choice, Seyal offers an approval key only while the one-time option is highlighted. On Droid’s high-impact command menu, Escape can cancel any recognized selection. Seyal rechecks the foreground process and prompt before it queues approval keys. If the prompt or process changes, read the current prompt before answering again. (**Not in release 0.0.1-beta.6**)
+Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for verified handovers and approval menus. When a profile uses terminal styling to identify a choice, Seyal offers an approval key only while the one-time option is highlighted. On Droid’s high-impact command menu, Escape can cancel any recognized selection. Seyal rechecks the foreground process and prompt before it queues approval keys. If the prompt or process changes, read the current prompt before answering again. (**Not in release 1.0.0**)
 
-**Not in release 0.0.1-beta.6.** A verified idle composer can still show a background wait while the provider lists running work in its status row. Screen-inferred background waits have no task count. A narrow pane can shorten the footer or show a running-task row in its place. Codex remains idle at its empty composer when its keyboard hint changes with the pane width.
+**Not in release 1.0.0.** A verified idle composer can still show a background wait while the provider lists running work in its status row. Screen-inferred background waits have no task count. A narrow pane can shorten the footer or show a running-task row in its place. Codex remains idle at its empty composer when its keyboard hint changes with the pane width.
 
 ## Follow multiple agents
 
@@ -93,13 +93,13 @@ The built-in screen profiles recognize the Copilot CLI 1.0.129 and Gemini CLI 0.
 
 Answer folder trust and unfamiliar permission prompts in the agent pane. On the matching shell menu, `agent.answer` can confirm the already selected one-time choice or cancel the prompt. Select the one-time choice in the pane before requesting approval when the highlight is on a different choice.
 
-**Not in release 0.0.1-beta.6.** If Copilot asks you to scroll to review a path access request, review it in the pane before confirming.
+**Not in release 1.0.0.** If Copilot asks you to scroll to review a path access request, review it in the pane before confirming.
 
-**Not in release 0.0.1-beta.6.** Stock Pi never asks for tool approval. Seyal recognizes the dialog tested with the [permission example Pi ships](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/examples/extensions/permission-gate.ts). To opt in, launch Pi with `pi --extension /path/to/permission-gate.ts`. Seyal leaves installation and activation of the extension to you. While **Yes** is selected, `agent.answer` sends Enter to approve this call or Escape to deny it. When **No** is selected, answer in Pi’s pane.
+**Not in release 1.0.0.** Stock Pi never asks for tool approval. Seyal recognizes the dialog tested with the [permission example Pi ships](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/examples/extensions/permission-gate.ts). To opt in, launch Pi with `pi --extension /path/to/permission-gate.ts`. Seyal leaves installation and activation of the extension to you. While **Yes** is selected, `agent.answer` sends Enter to approve this call or Escape to deny it. When **No** is selected, answer in Pi’s pane.
 
 An idle Claude Code pane can receive a handover while an unaccepted prompt suggestion is still visible. Your unsent text holds delivery even after you move the cursor back to the beginning. The handover shows that it is waiting on your draft.
 
-The receiving agent reports with `agent.result` from its own pane. **Not in release 0.0.1-beta.6.** The registered Seyal MCP server can report when it receives the worker’s pane identity. Codex’s default MCP registration does not forward that identity. Use the reporting command in the handover. If the terminal sandbox blocks the command, the worker can request one-time approval for it through the native approval prompt. Seyal retains up to 8 KiB of the redacted claim. A large `agent.handovers` list can shorten previews or show only task identities and status. For a row marked `truncated`, request the individual receipt with `seyal --ctl agent.handovers '{"task":"t1"}'`. Check delivery before resending work.
+The receiving agent reports with `agent.result` from its own pane. **Not in release 1.0.0.** The registered Seyal MCP server can report when it receives the worker’s pane identity. Codex’s default MCP registration does not forward that identity. Use the reporting command in the handover. If the terminal sandbox blocks the command, the worker can request one-time approval for it through the native approval prompt. Seyal retains up to 8 KiB of the redacted claim. A large `agent.handovers` list can shorten previews or show only task identities and status. For a row marked `truncated`, request the individual receipt with `seyal --ctl agent.handovers '{"task":"t1"}'`. Check delivery before resending work.
 
 An accepted `agent.result` is recorded once; a repeated report is ignored. `accepted` describes the task receipt, while `notification` describes whether a separate message reached the parent. A notification failure does not undo the accepted result. For a task sent by the local owner, `agent.await` shows the result after the task settles; no parent mail is created. Without an owned state directory, results are memory-only and do not survive a restart.
 
@@ -123,7 +123,7 @@ Automatic input waits while the pane shows scrollback. Before sending automatic 
 
 A waiting `agent.prompt` returns `outcome: "blocked"` while a permission decision is outstanding, even when a later report claims the turn is over. Inspect the prompt before responding. An unresolved approval prevents another prompt and keeps the turn unsettled.
 
-**Not in release 0.0.1-beta.6.** OpenCode’s interruption hook lets Seyal recognize a cancelled turn when its composer is available again. Copilot’s idle hook and background-shell footer can clear a pending permission report if Copilot allowed the command without showing an approval dialog.
+**Not in release 1.0.0.** OpenCode’s interruption hook lets Seyal recognize a cancelled turn when its composer is available again. Copilot’s idle hook and background-shell footer can clear a pending permission report if Copilot allowed the command without showing an approval dialog.
 
 A direct `agent.prompt` can send to a working agent. It checks the current live screen before enqueueing and retries briefly if the screen changes. A pending approval or question stops the submission. If terminal output is already queued when a working report arrives, the first caught-up screen is the baseline for later observed completion.
 
@@ -208,7 +208,7 @@ If no reply arrives, use the wait outcome to determine the turn's status. When a
 
 Only assistant text comes back, never tool input or output or thinking. Secrets Seyal knows are masked, a message is cut to 8 KiB and a reply to 64 KiB (`truncated` says so), and only the last 1 MiB of the file is looked at. When there is nothing to read, the answer is `{"available": false, "reason": "..."}`: no hook has named a file, the agent kind has none, or the file is not one Seyal will open (outside the directories its kind allows, not a regular `.jsonl` file you own, a link, or gone). The reason never says where the file is. The text is what the provider's file claims the agent said, not proof the work is correct: check tests and diffs.
 
-**Not in release 0.0.1-beta.6.** An export profile runs the provider CLI in the agent’s verified local working directory when you call `thread.transcript`, using the conversation ID reported by the agent’s hook. OpenCode exports local session history. Amp’s export uses your Amp sign-in and contacts its service. Exports have a 10-second deadline and a 4 MiB output limit. The output still contains only assistant text and uses the same masking and reply limits.
+**Not in release 1.0.0.** An export profile runs the provider CLI in the agent’s verified local working directory when you call `thread.transcript`, using the conversation ID reported by the agent’s hook. OpenCode exports local session history. Amp’s export uses your Amp sign-in and contacts its service. Exports have a 10-second deadline and a 4 MiB output limit. The output still contains only assistant text and uses the same masking and reply limits.
 
 ## Wait for results
 

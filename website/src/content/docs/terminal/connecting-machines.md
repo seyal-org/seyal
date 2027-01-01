@@ -248,7 +248,7 @@ seyal --ctl host.status '{"host_id":"HOST_ID"}'
 
 Use `host.connect` to reconnect after a drop. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
 
-**Not in release 0.0.1-beta.6.** If a managed connection does not answer its check during `host.connect`, Seyal keeps the connection and its forwards. Retry Connect when the host responds again.
+**Not in release 1.0.0.** If a managed connection does not answer its check during `host.connect`, Seyal keeps the connection and its forwards. Retry Connect when the host responds again.
 
 ### Known limit
 
@@ -426,7 +426,7 @@ A call made with a token keeps that token's limits on the other machine. It hold
 
 ## Recover a dropped connection
 
-If a remote write returns `outcome_uncertain`, inspect the remote state before retrying. A lost response can follow a successful write. See [CLI error handling](/reference/cli/) and the [upgrade notes](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/upgrade.md).
+If a remote write returns `outcome_uncertain`, inspect the remote state before retrying. A lost response can follow a successful write. See [CLI error handling](/reference/cli/) and the [upgrade notes](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/upgrade.md).
 
 ## Kubernetes and other contexts
 
