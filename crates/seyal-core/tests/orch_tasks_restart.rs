@@ -168,7 +168,9 @@ fn active_agent_task_erasure_is_refused_and_request_retry_keeps_original_id() {
     });
     let file = dir.join("runs/tasks.jsonl");
     let stored = std::fs::read_to_string(&file).unwrap();
-    assert!(stored.contains("opaque private task text"));
+    // With Save Text off (the default) the journal keeps the receipt, never the words.
+    assert!(stored.contains(&original));
+    assert!(!stored.contains("opaque private task text"));
     let _ = first.shutdown(Duration::from_secs(2));
     drop(first);
 
