@@ -65,6 +65,7 @@ struct Entries {
 enum Edit {
     Rename(layout::Rename),
     Move(Movement),
+    ChosenLayout(chooser::ChosenLayout),
     DeleteLayout(layout::Template),
     Close(layout::Close),
     OpenedLayout(layout::Close),
@@ -77,6 +78,7 @@ impl Edit {
         let action = match self {
             Self::Rename(rename) => rename.label(),
             Self::Move(movement) => movement.label(),
+            Self::ChosenLayout(_) => "Choose Layout",
             Self::DeleteLayout(_) => "Delete Layout",
             Self::Close(close) => close.label(),
             Self::OpenedLayout(_) => "Open Layout in New Tab",
@@ -151,13 +153,13 @@ pub(super) struct PendingEdit(Pending);
 
 enum Pending {
     Rename(layout::RenameTarget, layout::Name),
-    Template(String, Option<Node>),
+    Template(String, SavedTemplate),
     Close(layout::CloseTarget),
     Settings(settings::Snapshot),
     Host(Box<hosts::Snapshot>),
 }
 
-use crate::layout::Node;
+use crate::layout::{Node, SavedTemplate};
 
 fn stale(what: &str) -> ErrorBody {
     err(
@@ -285,8 +287,8 @@ impl Runtime {
             }
             "layout.template.delete" => {
                 let name = params["name"].as_str()?;
-                let tree = self.model.locked().templates.get(name)?.clone();
-                Some(Pending::Template(name.to_owned(), tree))
+                let template = self.model.locked().saved_template(name)?;
+                Some(Pending::Template(name.to_owned(), template))
             }
             "pane.close" | "tab.close" => {
                 layout::CloseTarget::before(self, method, params).map(Pending::Close)
@@ -419,6 +421,7 @@ impl Runtime {
         let applied = match edit {
             Edit::Rename(rename) => rename.apply(self).map(Edit::Rename),
             Edit::Move(movement) => movement.replay(self).map(Edit::Move),
+            Edit::ChosenLayout(layout) => layout.replay(self).map(Edit::ChosenLayout),
             Edit::DeleteLayout(template) => template.apply(self).map(Edit::DeleteLayout),
             Edit::Close(close) => close.apply(self, confirm).map(Edit::Close),
             Edit::OpenedLayout(close) => close.apply(self, confirm).map(Edit::OpenedLayout),

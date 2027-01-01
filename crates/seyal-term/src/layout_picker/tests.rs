@@ -6,6 +6,7 @@ fn layout_picker_keeps_warning_and_controls_in_a_narrow_large_text_card() {
         open: Some(Offer {
             id: 1,
             count: 4,
+            bindings: HashMap::new(),
             presets: PRESETS
                 .iter()
                 .map(|(id, _, _)| Choice {
@@ -197,4 +198,65 @@ fn layout_picker_scene_draws_light_tokens_width_and_status() {
             .iter()
             .any(|text| text.text == "The service could not list layouts.")
     );
+}
+
+#[cfg(feature = "embedded")]
+#[test]
+fn layout_picker_leaves_card_open_when_the_same_pane_gets_a_new_session() {
+    let mut app = window();
+    app.open_layout_picker();
+    app.focus_layout_control(Hit::Preset(1));
+    assert!(app.layout_picker_previewing());
+    let mut updated = app.last_layout.clone();
+    updated["model"]["panes"][0]["session"] = json!("s-reconnected");
+    app.apply_layout(updated);
+    assert_eq!(app.overlay, Overlay::ChooseLayout);
+    assert!(!app.layout_picker_previewing());
+    assert!(!app.layout_picker.ready());
+    assert_eq!(app.layout_picker_a11y_status(), STALE_TAB);
+}
+
+#[cfg(feature = "embedded")]
+#[test]
+fn layout_picker_surfaces_unsaved_edits() {
+    let mut app = window();
+    app.open_layout_picker();
+    let mut reply = json!({"saved":"Pair","persisted":false});
+    cx::requests::attach(&mut reply, &cx::requests::tag("layout-picker", 17));
+    app.layout_picker.pending = Some((17, Operation::Save));
+    assert!(app.layout_picker_answer(&reply));
+    assert_eq!(app.overlay, Overlay::ChooseLayout);
+    assert_eq!(app.layout_picker_a11y_status(), UNSAVED_LAYOUT);
+}
+
+#[cfg(feature = "embedded")]
+#[test]
+fn layout_picker_keep_installs_the_destination_and_reports_an_unsaved_change() {
+    let mut app = window();
+    app.open_layout_picker();
+    let previous = app.tab.clone();
+    let mut reply = layout_picker_call(
+        |method, args| app.rt.call(method, args),
+        ACTION,
+        json!({
+            "operation":"apply","lease":app.layout_picker.lease,
+            "preset":"one_pane","new_tab":true,
+        }),
+        true,
+    );
+    let destination = reply["tab"].as_str().unwrap().to_owned();
+    assert_ne!(previous, destination);
+    assert_eq!(app.tab, previous);
+
+    reply["persisted"] = json!(false);
+    let mut tag = cx::requests::tag("layout-picker", 42);
+    tag["apply"] = json!(true);
+    cx::requests::attach(&mut reply, &tag);
+    app.layout_picker.pending = Some((42, Operation::Apply));
+    app.input_transition.pending = true;
+    assert!(app.layout_picker_answer(&reply));
+    assert_eq!(app.tab, destination);
+    assert_eq!(app.overlay, Overlay::None);
+    assert!(!app.input_transition.holds_input());
+    assert!(app.announcement_now().contains(UNSAVED_LAYOUT));
 }

@@ -9,7 +9,6 @@ use crate::layout::Workspace;
 pub(in crate::runtime) enum MoveKind {
     Pane,
     Tab,
-    Layout,
 }
 
 pub(super) fn handles(method: &str) -> bool {
@@ -48,22 +47,26 @@ impl MovePlace {
 
     fn matches_after_navigation(&self, model: &Model) -> bool {
         self.workspaces.len() == model.workspaces.len()
-            && self.workspaces.iter().zip(&model.workspaces).all(|(expected, current)| {
-                if expected == current {
-                    return true;
-                }
-                // Activating a tab or focusing a pane is often part of finishing a drag.
-                // Check the layout while allowing those view changes.
-                let mut expected = expected.clone();
-                expected.active_tab = current.active_tab;
-                for (old, now) in expected.tabs.iter_mut().zip(&current.tabs) {
-                    old.focus.clone_from(&now.focus);
-                    old.focus_history.clone_from(&now.focus_history);
-                    old.zoomed.clone_from(&now.zoomed);
-                    old.zoomed_by.clone_from(&now.zoomed_by);
-                }
-                expected == *current
-            })
+            && self
+                .workspaces
+                .iter()
+                .zip(&model.workspaces)
+                .all(|(expected, current)| {
+                    if expected == current {
+                        return true;
+                    }
+                    // Activating a tab or focusing a pane is often part of finishing a drag.
+                    // Check the layout while allowing those view changes.
+                    let mut expected = expected.clone();
+                    expected.active_tab = current.active_tab;
+                    for (old, now) in expected.tabs.iter_mut().zip(&current.tabs) {
+                        old.focus.clone_from(&now.focus);
+                        old.focus_history.clone_from(&now.focus_history);
+                        old.zoomed.clone_from(&now.zoomed);
+                        old.zoomed_by.clone_from(&now.zoomed_by);
+                    }
+                    expected == *current
+                })
     }
 
     fn selection(model: &Model) -> BTreeSet<String> {
@@ -98,7 +101,6 @@ impl Movement {
         match self.kind {
             MoveKind::Pane => "Move Pane",
             MoveKind::Tab => "Move Tab",
-            MoveKind::Layout => "Choose Layout",
         }
     }
 
@@ -142,8 +144,10 @@ impl Movement {
 
 impl Runtime {
     pub(in crate::runtime) fn capture_legacy_move(&self, method: &str) -> Option<Model> {
-        (MoveKind::legacy(method).is_some() && CALL_DEPTH.with(Cell::get) == 1 && self.edit_person())
-            .then(|| self.model.locked().clone())
+        (MoveKind::legacy(method).is_some()
+            && CALL_DEPTH.with(Cell::get) == 1
+            && self.edit_person())
+        .then(|| self.model.locked().clone())
     }
 
     /// Called while both the edit and layout gates order the move with other history entries
@@ -154,10 +158,7 @@ impl Runtime {
         before: Option<&Model>,
         reply: &Value,
     ) {
-        if !handles(method)
-            || CALL_DEPTH.with(Cell::get) != 1
-            || !self.edit_person()
-        {
+        if !handles(method) || CALL_DEPTH.with(Cell::get) != 1 || !self.edit_person() {
             return;
         }
         let movement = match method {

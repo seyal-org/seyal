@@ -16,7 +16,7 @@ impl App {
             self.force_dirty = true;
             return;
         }
-        if self.layout_picker.applying() {
+        if self.layout_picker.applying() || self.layout_picker.stale {
             return;
         }
         if self.layout_picker.editing.is_some() {
@@ -109,6 +109,7 @@ impl App {
 
     pub(in crate::app) fn layout_picker_text(&mut self, value: &str) {
         if !self.layout_picker.applying()
+            && !self.layout_picker.stale
             && let Some(editing) = &mut self.layout_picker.editing
             && let Ok(value) = form::field_line(value)
         {
@@ -162,7 +163,7 @@ impl App {
     }
 
     pub(super) fn focus_layout_control(&mut self, hit: Hit) {
-        if self.layout_picker.applying() {
+        if self.layout_picker.applying() || self.layout_picker.stale {
             return;
         }
         self.layout_picker.focus = Some(hit.clone());
@@ -182,7 +183,7 @@ impl App {
 
     pub(super) fn preview_layout_picker(&mut self) {
         let state = &self.layout_picker;
-        if state.pending.is_some() {
+        if state.pending.is_some() || state.stale {
             return;
         }
         let (Some(lease), Some((choice, key))) = (&state.lease, state.choice()) else {
@@ -205,7 +206,7 @@ impl App {
             self.layout_picker_key(&WinitKey::Named(NamedKey::Escape), None);
             return;
         }
-        if self.layout_picker.applying() {
+        if self.layout_picker.applying() || self.layout_picker.stale {
             return;
         }
         match hit {
@@ -226,11 +227,13 @@ impl App {
                 }
             }
             Hit::Delete => {
-                if let Some(name) = self.layout_picker.saved().map(|choice| choice.id.clone()) {
+                if let Some(lease) = &self.layout_picker.lease
+                    && let Some(name) = self.layout_picker.saved().map(|choice| choice.id.clone())
+                {
                     self.layout_picker_send(
                         "layout.template.delete",
                         Operation::Delete,
-                        json!({"name":name}),
+                        json!({"lease":lease,"name":name}),
                     );
                 }
             }
@@ -268,6 +271,9 @@ impl App {
     }
 
     pub(super) fn apply_layout_picker(&mut self, new_tab: bool) {
+        if self.input_transition.pending || self.layout_picker.stale {
+            return;
+        }
         if self
             .layout_picker
             .pending
@@ -317,6 +323,9 @@ impl App {
             return;
         }
         if let Some(old) = &editing.old {
+            let Some(lease) = &self.layout_picker.lease else {
+                return;
+            };
             if old == name {
                 self.layout_picker.editing = None;
                 self.force_dirty = true;
@@ -325,7 +334,7 @@ impl App {
             self.layout_picker_send(
                 ACTION,
                 Operation::Rename,
-                json!({"operation":"rename_saved","saved":old,"name":name}),
+                json!({"operation":"rename_saved","lease":lease,"saved":old,"name":name}),
             );
         } else {
             self.layout_picker_send(

@@ -12,6 +12,8 @@ mod tests;
 
 pub(super) const ACTION: &str = "layout.choose";
 pub(super) const TITLE: &str = "Choose a layout";
+const STALE_TAB: &str = "Reopen Choose a Layout to see the changes to this tab.";
+const UNSAVED_LAYOUT: &str = "Seyal could not save this change to disk.";
 const NAME_LIMIT: usize = 128;
 
 const PRESETS: [(&str, &str, &str); 8] = [
@@ -72,6 +74,8 @@ pub(super) struct State {
     pending: Option<(u64, Operation)>,
     message: Option<String>,
     undo: Option<u64>,
+    stale: bool,
+    unsaved: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -94,6 +98,7 @@ struct Editing {
 struct Offer {
     id: u64,
     count: u64,
+    bindings: HashMap<String, String>,
     presets: Vec<Choice>,
     saved: Vec<Choice>,
 }
@@ -167,8 +172,19 @@ impl Offer {
         Some(Self {
             id: cx::requests::next(),
             count: value["pane_count"].as_u64()?,
+            bindings: serde_json::from_value(value["bindings"].clone()).ok()?,
             presets,
             saved: choices(&value["saved"], "name")?,
+        })
+    }
+
+    fn matches_bindings(&self, layout: &Value) -> bool {
+        layout["model"]["panes"].as_array().is_some_and(|panes| {
+            self.bindings.iter().all(|(id, session)| {
+                panes
+                    .iter()
+                    .any(|pane| pane["id"] == *id && pane["session"] == *session)
+            })
         })
     }
 
@@ -181,7 +197,31 @@ impl Offer {
     }
 }
 
+fn layout_picker_call(
+    mut call: impl FnMut(&str, Value) -> backend::CallResult,
+    action: &str,
+    params: Value,
+    apply: bool,
+) -> Value {
+    let mut reply = call(action, params)
+        .unwrap_or_else(|err| json!({"error":{"code":err.code, "message":err.message}}));
+    if apply
+        && reply["tab"].is_string()
+        && let Ok(layout) = call("layout.get", json!({}))
+        && layout["model"]["workspaces"].is_array()
+    {
+        reply["layout_after_apply"] = layout;
+    }
+    reply
+}
+
 impl State {
+    fn status(&self) -> Option<&str> {
+        self.message
+            .as_deref()
+            .or(self.unsaved.then_some(UNSAVED_LAYOUT))
+    }
+
     fn choice(&self) -> Option<(&Choice, &'static str)> {
         self.open.as_ref()?.choice(self.choice.as_ref()?)
     }
@@ -214,16 +254,18 @@ impl State {
     }
 
     fn can_open_new_tab(&self) -> bool {
-        self.ready()
-            || self.lease.is_some()
-                && self.pending.is_none()
-                && self
-                    .saved()
-                    .is_some_and(|choice| choice.unavailable.is_some())
+        !self.stale
+            && (self.ready()
+                || self.lease.is_some()
+                    && self.pending.is_none()
+                    && self
+                        .saved()
+                        .is_some_and(|choice| choice.unavailable.is_some()))
     }
 
     fn ready(&self) -> bool {
-        self.lease.is_some()
+        !self.stale
+            && self.lease.is_some()
             && self
                 .choice()
                 .is_some_and(|(choice, _)| choice.unavailable.is_none())
@@ -301,25 +343,40 @@ impl App {
         self.layout_picker.pending = Some((id, operation));
         self.layout_picker.message = None;
         self.force_dirty = true;
-        let tag = cx::requests::tag("layout-picker", id);
-        let reply = |out: backend::CallResult| {
-            out.unwrap_or_else(|err| json!({"error":{"code":err.code, "message":err.message}}))
-        };
+        let mut tag = cx::requests::tag("layout-picker", id);
+        let apply = operation == Operation::Apply;
+        tag["apply"] = json!(apply);
         if let Some(proxy) = self.proxy.clone() {
             if self.action_queue(action, &params).is_some_and(|queue| {
                 let tag = tag.clone();
                 queue.submit(move |worker| {
-                    let mut value = reply(worker.call(action, params));
+                    let mut value = layout_picker_call(
+                        |method, params| worker.call(method, params),
+                        action,
+                        params,
+                        apply,
+                    );
                     cx::requests::attach(&mut value, &tag);
                     let _ = proxy.send_event(UserEvent::ActionComplete(action.into(), value));
                 })
             }) {
+                if apply {
+                    self.input_transition.pending = true;
+                }
                 return;
             }
             self.layout_picker.pending = None;
             self.layout_picker.message = Some("Seyal is busy. Try again in a moment.".into());
         } else {
-            let mut value = reply(self.rt.call(action, params));
+            if apply {
+                self.input_transition.pending = true;
+            }
+            let mut value = layout_picker_call(
+                |method, params| self.rt.call(method, params),
+                action,
+                params,
+                apply,
+            );
             cx::requests::attach(&mut value, &tag);
             self.layout_picker_answer(&value);
         }
@@ -335,7 +392,9 @@ impl App {
             .pending
             .filter(|(id, _)| cx::requests::answers(reply, "layout-picker", *id));
         let Some((_, op)) = pending.filter(|_| self.overlay == Overlay::ChooseLayout) else {
-            if let Some(lease) = body["lease"].as_str() {
+            if cx::requests::asked(reply)["apply"] == true {
+                self.finish_layout_picker_apply(body, false);
+            } else if let Some(lease) = body["lease"].as_str() {
                 self.release_layout_lease(lease.to_owned());
             }
             return true;
@@ -348,18 +407,22 @@ impl App {
             self.preview_layout_picker();
             return true;
         }
+        if self.layout_picker.stale && matches!(op, Operation::Preview | Operation::Open) {
+            if let Some(lease) = body["lease"].as_str() {
+                self.release_layout_lease(lease.to_owned());
+            }
+            return true;
+        }
         if let Some(error) = body["error"]["message"].as_str() {
             self.layout_picker.preview.clear();
             self.layout_picker.apply_after_preview = None;
-            if op == Operation::Apply
-                || matches!(
-                    body["error"]["code"].as_str(),
-                    Some("layout_preview_expired" | "conflict")
-                ) && op == Operation::Preview
-            {
+            if body["error"]["code"] == "layout_preview_expired" {
                 self.layout_picker.lease = None;
             }
             self.layout_picker.message = Some(text_safe::clean(error));
+            if op == Operation::Apply {
+                self.complete_input_transition(false);
+            }
             return true;
         }
         match op {
@@ -372,6 +435,14 @@ impl App {
                 }
                 self.layout_picker.focus = Some(Hit::Preset(0));
                 self.layout_picker.choice = Some(Hit::Preset(0));
+                if self
+                    .layout_picker
+                    .open
+                    .as_ref()
+                    .is_some_and(|offer| !offer.matches_bindings(&self.last_layout))
+                {
+                    self.mark_layout_picker_stale();
+                }
             }
             Operation::Preview => {
                 self.layout_picker.preview = body["rects"]
@@ -380,13 +451,10 @@ impl App {
                     .flatten()
                     .filter_map(|item| {
                         let id = item["pane"].as_str()?;
-                        let p = self.last_layout["model"]["panes"]
-                            .as_array()?
-                            .iter()
-                            .find(|pane| pane["id"] == id)?;
+                        let session = self.layout_picker.open.as_ref()?.bindings.get(id)?;
                         Some(PaneView {
                             pane: id.into(),
-                            session: p["session"].as_str()?.into(),
+                            session: session.clone(),
                             rect: rect(&item["rect"])?,
                             floating: false,
                         })
@@ -402,29 +470,45 @@ impl App {
                     self.apply_layout_picker(new_tab);
                 }
             }
-            Operation::Apply => {
-                self.layout_picker.lease = None;
-                if body["tab"].is_string() {
-                    self.close_layout_picker();
-                    self.request_layout();
-                } else {
-                    self.layout_picker.preview.clear();
-                    self.layout_picker.message =
-                        Some("The service could not apply this layout.".into());
-                }
-            }
+            Operation::Apply => self.finish_layout_picker_apply(body, true),
             Operation::Save | Operation::Rename | Operation::Delete | Operation::Undo => {
                 if op == Operation::Delete {
                     self.layout_picker.undo = body["undo_revision"].as_u64();
                 } else if op == Operation::Undo {
                     self.layout_picker.undo = None;
                 }
+                self.layout_picker.unsaved = body["persisted"] == false;
                 self.layout_picker.editing = None;
                 self.preedit.clear();
                 self.reload_layout_picker();
             }
         }
         true
+    }
+
+    fn finish_layout_picker_apply(&mut self, body: &Value, card_open: bool) {
+        let mut ready = false;
+        if let Some(tab) = body["tab"].as_str() {
+            if card_open {
+                self.layout_picker.lease = None;
+                self.close_layout_picker();
+            }
+            if body["layout_after_apply"].is_object() {
+                self.apply_layout(body["layout_after_apply"].clone());
+                ready = card_open && self.tab == tab && self.active_session().is_some();
+            }
+            if !body["layout_after_apply"].is_object() {
+                self.layout_dirty = true;
+                self.failed("Couldn't read the new layout", "Seyal will try again.");
+            }
+            if body["persisted"] == false {
+                self.failed("Layout was not saved", UNSAVED_LAYOUT);
+            }
+        } else if card_open {
+            self.layout_picker.preview.clear();
+            self.layout_picker.message = Some("Seyal could not apply this layout.".into());
+        }
+        self.complete_input_transition(ready);
     }
 
     pub(super) fn reload_layout_picker(&mut self) {
@@ -473,8 +557,9 @@ impl App {
             .unwrap_or(&self.focused)
     }
 
-    pub(super) fn layout_picker_forget_if_tab_changed(&mut self, layout: &Value) {
-        if self.overlay != Overlay::ChooseLayout || self.layout_picker.tab.is_empty() {
+    pub(super) fn layout_picker_check_source(&mut self, layout: &Value) {
+        let state = &self.layout_picker;
+        if self.overlay != Overlay::ChooseLayout || state.tab.is_empty() || state.stale {
             return;
         }
         let current = active_workspace(layout).and_then(|workspace| {
@@ -483,10 +568,31 @@ impl App {
         });
         let before = active_workspace_tabs(&self.last_layout)
             .iter()
-            .find(|tab| tab["id"] == self.layout_picker.tab);
-        if current != before {
-            self.close_layout_picker();
+            .find(|tab| tab["id"] == state.tab);
+        if current != before
+            || state
+                .open
+                .as_ref()
+                .is_some_and(|offer| !offer.matches_bindings(layout))
+        {
+            self.mark_layout_picker_stale();
         }
+    }
+
+    fn mark_layout_picker_stale(&mut self) {
+        let state = &mut self.layout_picker;
+        state.stale = true;
+        state.preview.clear();
+        state.preview_focus = None;
+        state.apply_after_preview = None;
+        state.editing = None;
+        state.message = Some(STALE_TAB.into());
+        self.preedit.clear();
+        self.force_dirty = true;
+    }
+
+    pub(in crate::app) fn layout_picker_a11y_status(&self) -> &str {
+        self.layout_picker.status().unwrap_or("")
     }
 
     pub(super) fn layout_picker_editable_line(&self) -> Option<field_editor::Line<'_>> {

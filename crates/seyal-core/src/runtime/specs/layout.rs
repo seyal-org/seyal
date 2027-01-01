@@ -391,6 +391,6 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "layout.template.delete",
         description: "Delete a layout template",
         scope: "control",
-        params: "{name}",
+        params: "{name, lease?:string}",
     },
 ];

@@ -427,8 +427,8 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, layout: Layout) {
             true,
         );
     }
-    let status = if let Some(message) = &state.message {
-        Some(message.as_str())
+    let status = if let Some(message) = state.status() {
+        Some(message)
     } else if state.applying() {
         Some("Working…")
     } else if state

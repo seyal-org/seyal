@@ -1,7 +1,7 @@
 //! Build layouts from live pane identities, and thumbnails from the same split builder.
 
 use super::*;
-use crate::layout::{Node, Tab};
+use crate::layout::{LayoutMode, Node, SavedTemplate, Tab};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,7 +45,9 @@ impl Preset {
         focus: Option<&str>,
     ) -> Arrangement {
         let fallback = panes.first().cloned();
-        let lead = lead.or(fallback.as_deref());
+        let lead = lead
+            .filter(|id| panes.iter().any(|pane| pane == id))
+            .or(fallback.as_deref());
         let wanted = match self {
             Self::OnePane => [focus, None],
             Self::LeadAndOneAgent => [lead, focus.filter(|id| Some(*id) != lead)],
@@ -53,8 +55,8 @@ impl Preset {
             _ => [None, None],
         };
         for (at, id) in wanted.into_iter().enumerate() {
-            if let Some(index) = panes.iter().position(|p| Some(p.as_str()) == id) {
-                panes[at..=index].rotate_right(1);
+            if let Some(index) = panes.iter().skip(at).position(|p| Some(p.as_str()) == id) {
+                panes[at..=at + index].rotate_right(1);
             }
         }
         let slots = self.slots(panes.len()).min(panes.len());
@@ -76,7 +78,8 @@ impl Preset {
         Arrangement {
             root,
             overflow,
-            scroll: matches!(self, Self::LeadAndAllAgents) && panes.len() > 1,
+            column_width: (matches!(self, Self::LeadAndAllAgents) && panes.len() > 1)
+                .then_some(0.5),
         }
     }
 
@@ -89,7 +92,7 @@ impl Preset {
 
     pub(super) fn thumbnail(self) -> Vec<[f32; 4]> {
         let arrangement = self.fresh(4);
-        if arrangement.scroll {
+        if arrangement.column_width.is_some() {
             // Two visible columns, with two more indicated at the clipped edge.
             return vec![
                 [0.0, 0.0, 0.49, 0.44],
@@ -146,11 +149,15 @@ fn main(panes: &[String], first: Dir, rest: Dir, ratio: f32) -> Option<Node> {
 pub(super) struct Arrangement {
     pub(super) root: Option<Node>,
     pub(super) overflow: Vec<String>,
-    pub(super) scroll: bool,
+    pub(super) column_width: Option<f32>,
 }
 
 impl Arrangement {
-    pub(super) fn saved(tree: &Option<Node>, mut panes: Vec<String>) -> Result<Self, ErrorBody> {
+    pub(super) fn saved(
+        template: &SavedTemplate,
+        mut panes: Vec<String>,
+    ) -> Result<Self, ErrorBody> {
+        let tree = &template.root;
         let mut slots = Vec::new();
         if let Some(tree) = tree {
             tree.panes(&mut slots);
@@ -188,18 +195,18 @@ impl Arrangement {
         Ok(Self {
             root,
             overflow,
-            scroll: false,
+            column_width: template.column_width,
         })
     }
 
     pub(super) fn install(&self, tab: &mut Tab) {
         tab.root.clone_from(&self.root);
-        tab.layout_mode = if self.scroll {
+        tab.layout_mode = if self.column_width.is_some() {
             LayoutMode::Columns
         } else {
             LayoutMode::Bsp
         };
-        tab.column_width = 0.5;
+        tab.column_width = self.column_width.unwrap_or(0.5);
         tab.scroll_offset = 0;
         tab.previous_root = None;
         tab.zoomed = None;
@@ -211,7 +218,7 @@ impl Arrangement {
         if tab.focus.as_ref().is_none_or(|id| !panes.contains(id)) {
             tab.focus = panes.first().cloned();
         }
-        if self.scroll {
+        if self.column_width.is_some() {
             // The lead is at the start. Keep the focused pane only when it fits beside it.
             if !panes
                 .iter()
@@ -246,5 +253,20 @@ pub(super) fn map_panes(
             a: Box::new(map_panes(a, map)?),
             b: Box::new(map_panes(b, map)?),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detached_lead_falls_back_before_reordering_a_focused_first_pane() {
+        let arrangement = Preset::LeadAndOneAgent.make(
+            vec!["p1".into(), "p2".into()],
+            Some("detached"),
+            Some("p1"),
+        );
+        assert_eq!(pane_ids(arrangement.root.as_ref()), ["p1", "p2"]);
     }
 }

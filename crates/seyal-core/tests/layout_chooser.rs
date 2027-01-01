@@ -143,16 +143,22 @@ fn saved_layouts_can_be_chosen_renamed_deleted_and_restored() {
         "layout.choose",
         json!({"operation":"apply","lease":lease["lease"],"saved":"pair"}),
     );
+    let lease = open(&rt, &tab, 200);
     call(
         &rt,
         "layout.choose",
-        json!({"operation":"rename_saved","saved":"pair","name":"review"}),
+        json!({"operation":"rename_saved","lease":lease["lease"],"saved":"pair","name":"review"}),
     );
     assert_eq!(
         call(&rt, "layout.template.list", json!({})),
         json!(["review"])
     );
-    let deleted = call(&rt, "layout.template.delete", json!({"name":"review"}));
+    let lease = open(&rt, &tab, 200);
+    let deleted = call(
+        &rt,
+        "layout.template.delete",
+        json!({"name":"review","lease":lease["lease"]}),
+    );
     call(
         &rt,
         "edit.undo",
@@ -254,5 +260,224 @@ fn a_new_tab_can_fill_saved_slots_that_do_not_fit_the_source_tab() {
             .unwrap()
             .len(),
         4
+    );
+}
+
+fn choose_error(rt: &Arc<Runtime>, params: Value) -> String {
+    with_caller(Some(Caller::full()), || rt.call("layout.choose", params))
+        .unwrap_err()
+        .code
+}
+
+#[test]
+fn a_requester_replaces_only_its_own_lease() {
+    use seyal_core::runtime::state::with_ctx;
+    let (rt, tab, _) = four();
+    let other = with_ctx(json!({"origin":"socket","client":"other"}), || {
+        open(&rt, &tab, 160)
+    });
+    let first = open(&rt, &tab, 160);
+    for _ in 0..33 {
+        open(&rt, &tab, 160);
+    }
+    assert_eq!(
+        choose_error(
+            &rt,
+            json!({
+                "operation":"preview","lease":first["lease"],"preset":"one_pane",
+            })
+        ),
+        "layout_preview_expired"
+    );
+    assert_eq!(
+        choose_error(
+            &rt,
+            json!({
+                "operation":"preview","lease":other["lease"],"preset":"one_pane",
+            })
+        ),
+        "layout_preview_expired"
+    );
+    with_ctx(json!({"origin":"socket","client":"other"}), || {
+        step(&rt, &other, "preview", "one_pane");
+    });
+}
+
+#[test]
+fn an_unpreviewable_saved_layout_cannot_be_replaced_under_an_open_card() {
+    let (rt, tab, _) = four();
+    call(
+        &rt,
+        "layout.choose",
+        json!({"operation":"save","tab":tab,"name":"Four"}),
+    );
+    let lease = open(&rt, &tab, 200);
+    step(&rt, &lease, "apply", "one_pane");
+    let stale = open(&rt, &tab, 200);
+    assert!(stale["saved"][0]["unavailable"].is_string());
+    call(
+        &rt,
+        "layout.template.save",
+        json!({"tab":tab,"name":"Four"}),
+    );
+    let before = call(&rt, "layout.get", json!({}));
+    for params in [
+        json!({"operation":"apply","lease":stale["lease"],"saved":"Four","new_tab":true}),
+        json!({"operation":"rename_saved","lease":stale["lease"],"saved":"Four","name":"Other"}),
+    ] {
+        assert_eq!(choose_error(&rt, params), "conflict");
+    }
+    let deletion = with_caller(Some(Caller::full()), || {
+        rt.call(
+            "layout.template.delete",
+            json!({"lease":stale["lease"],"name":"Four"}),
+        )
+    });
+    assert_eq!(deletion.unwrap_err().code, "conflict");
+    assert_eq!(call(&rt, "layout.get", json!({})), before);
+    assert_eq!(step(&rt, &stale, "preview", "one_pane")["overflow"], 0);
+}
+
+#[test]
+fn undo_layout_leaves_new_panes_in_other_tabs_alone() {
+    let (rt, tab, _) = four();
+    let ws = call(&rt, "layout.get", json!({}))["model"]["workspaces"][0]["id"].clone();
+    let other = call(
+        &rt,
+        "tab.create",
+        json!({
+            "workspace":ws,"argv":["/bin/sh","-c","exec sleep 30"],
+        }),
+    );
+    let lease = open(&rt, &tab, 200);
+    step(&rt, &lease, "apply", "one_pane");
+    let extra = call(
+        &rt,
+        "pane.split",
+        json!({
+            "pane":other["pane"],"dir":"right","argv":["/bin/sh","-c","exec sleep 30"],
+        }),
+    );
+    call(&rt, "edit.undo", json!({}));
+    let layout = call(&rt, "layout.get", json!({}));
+    assert_eq!(
+        layout["rects"][tab.as_str().unwrap()]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(
+        layout["rects"][other["tab"].as_str().unwrap()]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(rt.session(extra["session"].as_str().unwrap()).is_some());
+    call(&rt, "edit.redo", json!({}));
+    assert_eq!(
+        call(&rt, "layout.get", json!({}))["rects"][other["tab"].as_str().unwrap()]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn a_saved_scrolling_layout_reopens_in_scrolling_mode() {
+    let (rt, tab, _) = four();
+    let lease = open(&rt, &tab, 200);
+    step(&rt, &lease, "apply", "lead_and_all_agents");
+    call(
+        &rt,
+        "layout.choose",
+        json!({"operation":"save","tab":tab,"name":"Scroll"}),
+    );
+    let lease = open(&rt, &tab, 200);
+    let preview = call(
+        &rt,
+        "layout.choose",
+        json!({
+            "operation":"preview","lease":lease["lease"],"saved":"Scroll",
+        }),
+    );
+    assert_eq!(preview["scrolling"], true);
+    let opened = call(
+        &rt,
+        "layout.choose",
+        json!({
+            "operation":"apply","lease":lease["lease"],"saved":"Scroll","new_tab":true,
+        }),
+    );
+    let layout = call(&rt, "layout.get", json!({}));
+    let tabs = layout["model"]["workspaces"][0]["tabs"].as_array().unwrap();
+    assert_eq!(
+        tabs.iter().find(|t| t["id"] == opened["tab"]).unwrap()["layout_mode"],
+        "columns"
+    );
+}
+
+#[test]
+fn an_identical_template_replacement_has_a_new_version() {
+    let (rt, tab, _) = four();
+    let save = || {
+        call(
+            &rt,
+            "layout.template.save",
+            json!({"tab":tab,"name":"Pair"}),
+        )
+    };
+    save();
+    let stale = open(&rt, &tab, 160);
+    save();
+    assert_eq!(
+        choose_error(
+            &rt,
+            json!({"operation":"preview","lease":stale["lease"],"saved":"Pair"})
+        ),
+        "conflict",
+    );
+    call(&rt, "layout.template.delete", json!({"name":"Pair"}));
+    call(&rt, "edit.undo", json!({}));
+    save();
+    let redo = with_caller(Some(Caller::full()), || rt.call("edit.redo", json!({})));
+    assert_eq!(redo.unwrap_err().code, "edit_conflict");
+    assert_eq!(
+        call(&rt, "layout.template.list", json!({})),
+        json!(["Pair"])
+    );
+}
+
+#[test]
+fn chooser_grant_does_not_inherit_permission_to_delete_a_template() {
+    let (rt, tab, _) = four();
+    call(
+        &rt,
+        "layout.template.save",
+        json!({"tab":tab,"name":"Pair"}),
+    );
+    let mut grant = Caller::full();
+    grant.token = Some("test-layout-grant".into());
+    grant.actions = Some(vec!["layout.choose".into()]);
+    with_caller(Some(grant), || {
+        let lease = rt
+            .call("layout.choose", json!({"operation":"open","tab":tab}))
+            .unwrap();
+        assert_eq!(lease["saved"][0]["name"], "Pair");
+        let error = rt
+            .call(
+                "layout.template.delete",
+                json!({
+                    "name":"Pair","lease":lease["lease"],
+                }),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "denied");
+    });
+    assert_eq!(
+        call(&rt, "layout.template.list", json!({})),
+        json!(["Pair"])
     );
 }

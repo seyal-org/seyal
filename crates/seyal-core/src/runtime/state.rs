@@ -657,7 +657,7 @@ impl Runtime {
         // Declared first, so it drops last: events emitted under the gate are dispatched to
         // plugins, notifications and alerts only after the gate is released.
         if SESSION_CREATING.contains(&m)
-            || (m == super::layout_call::chooser::ACTION && p["new_tab"] == true)
+            || (m == super::layout_call::chooser::ACTION && self.preflight_new_layout_tab(&p)?)
         {
             self.prewarm_session_probes(&p);
         }
@@ -727,7 +727,10 @@ impl Runtime {
             ));
         }
         let before = self.layout_before(m);
-        let move_before = before.is_none().then(|| self.capture_legacy_move(m)).flatten();
+        let move_before = before
+            .is_none()
+            .then(|| self.capture_legacy_move(m))
+            .flatten();
         let close = self.capture_close(m, &p);
         let mut out = edit(p)?;
         if crate::agents::lifecycle::placement_refused(&out) {

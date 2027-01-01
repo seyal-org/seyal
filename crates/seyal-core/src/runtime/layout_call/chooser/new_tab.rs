@@ -5,17 +5,23 @@ use super::*;
 use arrange::map_panes;
 
 impl Runtime {
-    pub(super) fn open_layout_as_tab(
-        &self,
-        lease: &Lease,
-        arrangement: &Arrangement,
-    ) -> CallResult {
+    pub(super) fn authorize_new_layout_tab(&self) -> Result<(), ErrorBody> {
         if !crate::access::acts_for_person(&crate::access::current()) {
             return Err(err(
                 "denied",
                 "Opening a layout in a new tab needs local control of the workspace",
             ));
         }
+        Ok(())
+    }
+
+    pub(super) fn open_layout_as_tab(
+        &self,
+        lease: &Lease,
+        arrangement: &Arrangement,
+        saved: Option<&str>,
+    ) -> CallResult {
+        self.authorize_new_layout_tab()?;
         let root = arrangement
             .root
             .as_ref()
@@ -32,8 +38,9 @@ impl Runtime {
             .and_then(|pane| self.inherited_cwd(pane))
             .or(ws_cwd);
         let (tab, pane_ids) = {
+            let agents = self.agents.locked();
             let mut model = self.model.locked();
-            lease.check(&model)?;
+            lease.check(&model, &agents)?;
             model.ensure_ids(slots.len() as u64 + 1).map_err(le)?;
             let (tab, first) = model.issue_tab_ids().map_err(le)?;
             let mut panes = vec![first];
@@ -48,7 +55,7 @@ impl Runtime {
                 by_slot.get(pane).map(|id| (*id).clone())
             })?),
             overflow: Vec::new(),
-            scroll: arrangement.scroll,
+            column_width: arrangement.column_width,
         };
         let mut started = Vec::new();
         let publish = (|| -> Result<(), ErrorBody> {
@@ -66,6 +73,7 @@ impl Runtime {
             }
             // Lock the staged sessions through publication, just as pane.attach does.
             self.refuse_layout_if_handed_off()?;
+            let agents = self.agents.locked();
             let sessions = self.sessions.locked();
             if started.iter().any(|id| !sessions.contains_key(id)) {
                 return Err(err(
@@ -74,7 +82,10 @@ impl Runtime {
                 ));
             }
             let mut model = self.model.locked();
-            lease.check(&model)?;
+            lease.check(&model, &agents)?;
+            if let Some(name) = saved {
+                lease.check_template(&model, name)?;
+            }
             let mut next = model.clone();
             let pairs = pane_ids.iter().zip(&started);
             for (i, (pane, session)) in pairs.enumerate() {

@@ -2,10 +2,7 @@
 //! to the requester and never publish a topology, change a PTY grid, or emit an event.
 
 use super::*;
-use crate::{
-    access::Caller,
-    layout::{LayoutMode, Node, Tab},
-};
+use crate::{access::Caller, layout::Tab};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -13,11 +10,12 @@ use std::{
 };
 
 mod arrange;
+mod lease;
 mod new_tab;
 use arrange::{Arrangement, Preset, pane_ids};
+use lease::Lease;
+pub(in crate::runtime) use lease::Leases;
 
-const LEASE_IDLE: Duration = Duration::from_secs(120);
-const MAX_LEASES: usize = 32;
 const MIN_COLUMNS: u16 = 50;
 const MAX_REPLY: usize = 48 * 1024;
 
@@ -57,6 +55,7 @@ enum Request {
         name: String,
     },
     RenameSaved {
+        lease: String,
         saved: String,
         name: String,
     },
@@ -69,75 +68,10 @@ pub(in crate::runtime) fn mutates(params: &Value) -> bool {
     )
 }
 
-#[derive(Clone)]
-struct Lease {
-    owner: Caller,
-    tab: Tab,
-    workspace: String,
-    width: Width,
-    lead: Option<String>,
-    saved_preview: Option<(String, Option<Node>)>,
-    expires: Instant,
-}
-
 #[derive(Clone, Copy)]
 struct Width {
     columns: u16,
     padding: u16,
-}
-
-#[derive(Default)]
-pub(in crate::runtime) struct Leases(Mutex<HashMap<String, Lease>>);
-
-impl Leases {
-    fn take(&self, key: &str, remove: bool) -> Result<Lease, ErrorBody> {
-        let now = Instant::now();
-        let mut leases = self.0.locked();
-        leases.retain(|_, lease| lease.expires > now);
-        let owner = crate::access::current();
-        if remove
-            && leases.get(key).is_some_and(|lease| lease.owner == owner)
-            && let Some(lease) = leases.remove(key)
-        {
-            return Ok(lease);
-        }
-        let lease = leases
-            .get_mut(key)
-            .filter(|lease| lease.owner == owner)
-            .ok_or_else(|| {
-                err(
-                    "layout_preview_expired",
-                    "The layout preview expired. Open Choose a Layout again.",
-                )
-            })?;
-        lease.expires = now + LEASE_IDLE;
-        Ok(lease.clone())
-    }
-
-    fn remember_saved(&self, key: &str, preview: Option<(String, Option<Node>)>) {
-        if let Some(lease) = self.0.locked().get_mut(key)
-            && lease.owner == crate::access::current()
-        {
-            lease.saved_preview = preview;
-        }
-    }
-
-    fn open(&self, mut lease: Lease) -> Result<String, ErrorBody> {
-        let key = crate::private::random_hex(16)
-            .map_err(|_| err("unavailable", "Could not open a layout preview"))?;
-        let now = Instant::now();
-        let mut leases = self.0.locked();
-        leases.retain(|_, lease| lease.expires > now);
-        if leases.len() >= MAX_LEASES {
-            return Err(err(
-                "busy",
-                "Too many layout previews are open. Close one and try again.",
-            ));
-        }
-        lease.expires = now + LEASE_IDLE;
-        leases.insert(key.clone(), lease);
-        Ok(key)
-    }
 }
 
 fn workspace_of<'a>(model: &'a Model, tab: &str) -> Option<&'a str> {
@@ -169,20 +103,6 @@ fn bounded(value: Value) -> CallResult {
 }
 
 impl Lease {
-    fn check(&self, model: &Model) -> Result<(), ErrorBody> {
-        if workspace_of(model, &self.tab.id) != Some(&self.workspace)
-            || !model
-                .tab_ref(&self.tab.id)
-                .is_ok_and(|tab| tab == &self.tab)
-        {
-            return Err(err(
-                "conflict",
-                "This tab changed. Open Choose a Layout again.",
-            ));
-        }
-        Ok(())
-    }
-
     fn arrangement(
         &self,
         model: &Model,
@@ -195,11 +115,11 @@ impl Lease {
                 Ok(preset.make(panes, self.lead.as_deref(), self.tab.focus.as_deref()))
             }
             (None, Some(name)) => {
-                let tree = model
-                    .templates
-                    .get(name)
+                self.check_template(model, name)?;
+                let template = model
+                    .saved_template(name)
                     .ok_or_else(|| err("not_found", "The saved layout is no longer available"))?;
-                Arrangement::saved(tree, panes)
+                Arrangement::saved(&template, panes)
             }
             _ => Err(err("invalid_params", "Choose one preset or saved layout")),
         }
@@ -214,14 +134,14 @@ impl Lease {
         match (preset, saved) {
             (Some(preset), None) => Ok(preset.fresh(pane_ids(self.tab.root.as_ref()).len())),
             (None, Some(name)) => {
-                let tree = model
-                    .templates
-                    .get(name)
+                self.check_template(model, name)?;
+                let template = model
+                    .saved_template(name)
                     .ok_or_else(|| err("not_found", "The saved layout is no longer available"))?;
-                let ids = (0..pane_ids(tree.as_ref()).len())
+                let ids = (0..pane_ids(template.root.as_ref()).len())
                     .map(|i| format!("@{i}"))
                     .collect();
-                Arrangement::saved(tree, ids)
+                Arrangement::saved(&template, ids)
             }
             _ => Err(err("invalid_params", "Choose one preset or saved layout")),
         }
@@ -260,7 +180,7 @@ impl Lease {
             narrow: columns < MIN_COLUMNS,
             focus: model.tab_ref(&self.tab.id).map_err(le)?.focus.clone(),
             overflow: arrangement.overflow.len(),
-            scrolling: arrangement.scroll,
+            scrolling: arrangement.column_width.is_some(),
         })
     }
 }
@@ -296,6 +216,42 @@ fn check_name(model: &Model, name: &str) -> Result<(), ErrorBody> {
 }
 
 impl Runtime {
+    pub(in crate::runtime) fn preflight_new_layout_tab(
+        &self,
+        params: &Value,
+    ) -> Result<bool, ErrorBody> {
+        if params["operation"] != "apply" || params["new_tab"] != true {
+            return Ok(false);
+        }
+        let mut args = params.clone();
+        if let Some(revision) = args
+            .as_object_mut()
+            .and_then(|fields| fields.remove("expected_revision"))
+            && revision
+                .as_u64()
+                .is_some_and(|rev| rev != self.layout_revision())
+        {
+            return Err(err(
+                "conflict",
+                "Reopen Choose a Layout to see the changes to the workspace.",
+            ));
+        }
+        let Request::Apply {
+            lease,
+            preset,
+            saved,
+            ..
+        } = super::params(args)?
+        else {
+            return Ok(false);
+        };
+        self.authorize_new_layout_tab()?;
+        let lease = self.layout_choices.get(&lease)?;
+        let model = self.check_layout_choice(&lease)?;
+        lease.fresh_arrangement(&model, preset, saved.as_deref())?;
+        Ok(true)
+    }
+
     pub(in crate::runtime) fn layout_choose(&self, p: Value) -> CallResult {
         match params(p)? {
             Request::Open {
@@ -310,7 +266,8 @@ impl Runtime {
                 },
             ),
             Request::Cancel { lease } => {
-                self.layout_choices.take(&lease, true)?;
+                self.layout_choices.get(&lease)?;
+                self.layout_choices.remove(&lease);
                 Ok(json!({"cancelled":true}))
             }
             Request::Preview {
@@ -318,16 +275,13 @@ impl Runtime {
                 preset,
                 saved,
             } => {
-                let key = lease;
-                let lease = self.layout_choices.take(&key, false)?;
-                let mut model = self.model.locked().clone();
-                lease.check(&model)?;
-                let arrangement = lease.arrangement(&model, preset, saved.as_deref())?;
-                let preview = saved
-                    .and_then(|name| model.templates.get(&name).cloned().map(|tree| (name, tree)));
-                let projection = lease.project(&mut model, &arrangement)?;
-                self.layout_choices.remember_saved(&key, preview);
-                bounded(json!(projection))
+                let snapshot = self.layout_choices.get(&lease)?;
+                let mut model = self.check_layout_choice(&snapshot)?;
+                let arrangement = snapshot.arrangement(&model, preset, saved.as_deref())?;
+                let projection = snapshot.project(&mut model, &arrangement)?;
+                let reply = bounded(json!(projection))?;
+                self.layout_choices.renew(&lease)?;
+                Ok(reply)
             }
             Request::Apply {
                 lease,
@@ -335,8 +289,13 @@ impl Runtime {
                 saved,
                 new_tab,
             } => {
-                let lease = self.layout_choices.take(&lease, true)?;
-                self.apply_layout_choice(&lease, preset, saved.as_deref(), new_tab)
+                let snapshot = self.layout_choices.get(&lease)?;
+                let reply =
+                    self.apply_layout_choice(&snapshot, preset, saved.as_deref(), new_tab)?;
+                if reply["tab"].is_string() {
+                    self.layout_choices.remove(&lease);
+                }
+                Ok(reply)
             }
             Request::Save { tab, name } => {
                 let mut model = self.model.locked();
@@ -349,15 +308,16 @@ impl Runtime {
                 self.emit("layout.changed", json!({"action": ACTION}));
                 Ok(json!({"saved":name}))
             }
-            Request::RenameSaved { saved, name } => {
+            Request::RenameSaved { lease, saved, name } => {
+                let snapshot = self.layout_choices.get(&lease)?;
                 let mut model = self.model.locked();
+                snapshot.check_template(&model, &saved)?;
                 check_name(&model, &name)?;
-                let tree =
-                    model.templates.get(&saved).cloned().ok_or_else(|| {
-                        err("not_found", "The saved layout is no longer available")
-                    })?;
+                let template = model
+                    .saved_template(&saved)
+                    .ok_or_else(|| err("not_found", "The saved layout is no longer available"))?;
                 model.template_delete(&saved).map_err(le)?;
-                model.templates.insert(name.clone(), tree);
+                model.put_template(name.clone(), template);
                 drop(model);
                 self.emit("layout.changed", json!({"action": ACTION}));
                 Ok(json!({"saved":name}))
@@ -365,32 +325,35 @@ impl Runtime {
         }
     }
 
-    fn open_layout_chooser(&self, tab_id: &str, width: Width) -> CallResult {
-        let lead = self.lead_pane(tab_id);
-        let model = self.model.locked().clone();
-        let tab = model.tab_ref(tab_id).map_err(le)?.clone();
-        let panes = pane_ids(tab.root.as_ref());
-        if panes.is_empty() {
-            return Err(err("layout_unavailable", "This tab has no panes yet"));
+    pub(super) fn delete_layout_template(
+        &self,
+        name: &str,
+        lease: Option<&str>,
+    ) -> Result<(), ErrorBody> {
+        let snapshot = lease.map(|key| self.layout_choices.get(key)).transpose()?;
+        let mut model = self.model.locked();
+        if let Some(snapshot) = snapshot {
+            snapshot.check_template(&model, name)?;
         }
-        let workspace = workspace_of(&model, tab_id)
-            .ok_or_else(|| err("not_found", "The tab is no longer open"))?
-            .into();
-        let lease = Lease {
-            owner: crate::access::current(),
-            tab,
-            workspace,
-            width,
-            lead: lead.clone(),
-            saved_preview: None,
-            expires: Instant::now(),
+        model.template_delete(name).map_err(le)
+    }
+
+    fn open_layout_chooser(&self, tab_id: &str, width: Width) -> CallResult {
+        let (lease, model) = {
+            let agents = self.agents.locked();
+            let model = self.model.locked();
+            (
+                Lease::capture(&model, &agents, tab_id, width)?,
+                model.clone(),
+            )
         };
+        let panes = pane_ids(lease.tab.root.as_ref());
         let mut projected = model.clone();
         let presets = Preset::ALL
             .into_iter()
             .map(|preset| {
                 let arrangement =
-                    preset.make(panes.clone(), lead.as_deref(), lease.tab.focus.as_deref());
+                    preset.make(panes.clone(), lease.lead.as_deref(), lease.tab.focus.as_deref());
                 let projection = lease.project(&mut projected, &arrangement)?;
                 Ok(
                     json!({"id":preset,"picture":preset.thumbnail(),"columns":projection.columns,
@@ -400,19 +363,27 @@ impl Runtime {
             .collect::<Result<Vec<_>, ErrorBody>>()?;
         let saved = model
             .templates
-            .iter()
-            .map(|(name, tree)| {
-                let fit = Arrangement::saved(tree, panes.clone())
+            .keys()
+            .filter_map(|name| {
+                let template = model.saved_template(name)?;
+                let fit = Arrangement::saved(&template, panes.clone())
                     .and_then(|arrangement| lease.project(&mut projected, &arrangement));
-                match fit {
+                Some(match fit {
                     Ok(projection) => {
                         json!({"name":name,"columns":projection.columns,"narrow":projection.narrow,"minimum_rect":projection.minimum_rect})
                     }
                     Err(error) => json!({"name":name,"unavailable":error.message}),
-                }
+                })
             })
             .collect::<Vec<_>>();
-        let mut reply = bounded(json!({"presets":presets,"saved":saved,"pane_count":panes.len()}))?;
+        let bindings: std::collections::BTreeMap<_, _> = lease
+            .bindings
+            .iter()
+            .map(|(pane, session)| (pane, session))
+            .collect();
+        let mut reply = bounded(json!({
+            "presets":presets,"saved":saved,"pane_count":panes.len(),"bindings":bindings,
+        }))?;
         reply["lease"] = json!(self.layout_choices.open(lease)?);
         Ok(reply)
     }
@@ -424,20 +395,10 @@ impl Runtime {
         saved: Option<&str>,
         new_tab: bool,
     ) -> CallResult {
-        let original = self.model.locked().clone();
-        lease.check(&original)?;
-        if let Some((name, tree)) = &lease.saved_preview
-            && saved == Some(name)
-            && original.templates.get(name) != Some(tree)
-        {
-            return Err(err(
-                "conflict",
-                "The saved layout changed after it was previewed",
-            ));
-        }
+        let original = self.check_layout_choice(lease)?;
         if new_tab {
             let arrangement = lease.fresh_arrangement(&original, preset, saved)?;
-            return self.open_layout_as_tab(lease, &arrangement);
+            return self.open_layout_as_tab(lease, &arrangement, saved);
         }
         let arrangement = lease.arrangement(&original, preset, saved)?;
         let mut next = original.clone();
@@ -453,9 +414,32 @@ impl Runtime {
         if let Some(refusal) = placement.as_ref().filter(|result| result.refused()) {
             return Ok(json!({"placement":refusal}));
         }
-        if next != original {
-            self.publish_layout_candidate(&original, next.clone())?;
-            self.record_chosen_layout(&original, &next);
+        let changed = next != original;
+        {
+            let agents = self.agents.locked();
+            let mut current = self.model.locked();
+            lease.check(&current, &agents)?;
+            if let Some(name) = saved {
+                lease.check_template(&current, name)?;
+            }
+            if changed {
+                if *current != original {
+                    return Err(err(
+                        "conflict",
+                        "Reopen Choose a Layout to see the changes to the workspace.",
+                    ));
+                }
+                *current = next.clone();
+            }
+        }
+        if changed {
+            self.record_chosen_layout(
+                &lease.workspace,
+                &lease.tab.id,
+                &overflow_tabs,
+                &original,
+                &next,
+            );
             self.emit("layout.changed", json!({"action": ACTION}));
         }
         Ok(placement_reply(

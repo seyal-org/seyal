@@ -74,6 +74,7 @@ runtime/layout_call workspace
 runtime/layout_call/chooser workspace
 runtime/layout_call/chooser/mod.rs workspace
 runtime/layout_call/chooser/arrange.rs workspace
+runtime/layout_call/chooser/lease.rs workspace
 runtime/layout_call/chooser/new_tab.rs workspace
 runtime/closed_items.rs workspace
 runtime/closed_restore.rs workspace
