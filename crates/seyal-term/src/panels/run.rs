@@ -254,6 +254,13 @@ pub(in crate::app) struct RunEvidence {
     pub files_touched: Option<usize>,
     /// Whether the Summary's Details are open. Session-only: a reopened run starts closed.
     pub details_open: bool,
+    /// The failed task the Summary offers choices for, read from Core when it is shown.
+    pub failure: Option<super::failed_task::FailedTask>,
+    /// Failed tasks the person has already dealt with here.
+    pub failure_handled: Vec<String>,
+    /// The task ids and statuses the failed-task card was last read for, and the ones being read.
+    pub failure_read: Vec<(String, String)>,
+    pub failure_reading: Vec<(String, String)>,
 }
 
 impl RunEvidence {

@@ -103,7 +103,11 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
         }
     }
     // Only a declared event may carry structured path and tool receipts.
-    if profile.events.iter().any(|declared| declared.event == event) {
+    if profile
+        .events
+        .iter()
+        .any(|declared| declared.event == event)
+    {
         names.extend(RECEIPT_FIELDS.iter().copied().map(str::to_owned));
     }
     let mut seen = std::collections::HashSet::new();
@@ -112,8 +116,12 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
 }
 
 fn exact_fields<'a>(profile: &'a HookProfile, event: &str) -> Vec<&'a str> {
-    let mut keys: Vec<_> = profile.transcript_field.iter().chain(&profile.session_field)
-        .map(String::as_str).collect();
+    let mut keys: Vec<_> = profile
+        .transcript_field
+        .iter()
+        .chain(&profile.session_field)
+        .map(String::as_str)
+        .collect();
     if let Some(c) = &profile.correlation
         && (event == c.submit_event || event == c.stop_event)
     {
@@ -127,9 +135,18 @@ fn exact_fields<'a>(profile: &'a HookProfile, event: &str) -> Vec<&'a str> {
 }
 
 fn background_fields(profile: &HookProfile, event: &str) -> Vec<String> {
-    profile.rules.iter().filter(|rule| rule.event == event).filter_map(|rule| {
-        if let super::HookOut::Idle { background, .. } = &rule.out { background.clone() } else { None }
-    }).collect()
+    profile
+        .rules
+        .iter()
+        .filter(|rule| rule.event == event)
+        .filter_map(|rule| {
+            if let super::HookOut::Idle { background, .. } = &rule.out {
+                background.clone()
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 fn event_fields(
@@ -429,9 +446,11 @@ pub fn hook_report(
     } else {
         let mut fields = event_fields(payload, &needs.fields, |name| {
             needs.background.as_ref().map_or_else(
-                || !RECEIPT_FIELDS.contains(&name)
-                    && !needs.exact.iter().any(|field| field == name)
-                    && !needs.matched.iter().flatten().any(|field| field == name),
+                || {
+                    !RECEIPT_FIELDS.contains(&name)
+                        && !needs.exact.iter().any(|field| field == name)
+                        && !needs.matched.iter().flatten().any(|field| field == name)
+                },
                 |names| names.iter().any(|field| field == name),
             )
         });
@@ -447,7 +466,9 @@ pub fn hook_report(
         fields
     };
     let revision = needs.revision.as_deref().filter(|r| r.len() <= 64);
-    if !fit(&mut kept, &needs, |fields| fits(&request(pane, kind, event, fields, revision))) {
+    if !fit(&mut kept, &needs, |fields| {
+        fits(&request(pane, kind, event, fields, revision))
+    }) {
         return Err(NotReported::Oversize);
     }
     Ok(request(pane, kind, event, &kept, revision))

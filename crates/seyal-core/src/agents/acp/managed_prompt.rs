@@ -28,6 +28,7 @@ fn begin_agent_prompt(agent: &mut Agent, generation: u64) {
     agent.last_display_state = State::Working;
     agent.last_wait = None;
     agent.state_since = Instant::now();
+    agent.state_since_ms = crate::agents::now_ms();
 }
 
 impl Runtime {

@@ -13,6 +13,11 @@ impl App {
         {
             self.begin_whats_new();
         }
+        if (self.proxy.is_some() || first_steps_snapshot())
+            && matches!(&result, layout_boot::Bootstrap::Ready { created: Some(_) })
+        {
+            self.begin_first_steps();
+        }
         self.apply_bootstrap(result);
         self.refresh_hosts();
         #[cfg(target_os = "macos")]
@@ -370,4 +375,9 @@ impl App {
             .as_array()
             .is_some_and(|panes| panes.iter().any(|p| p["session"] == session))
     }
+}
+
+/// Capture runs ask for the first-open panel by name so that other captures of a fresh state stay as they were.
+fn first_steps_snapshot() -> bool {
+    std::env::var_os("SEYAL_SNAPSHOT_FIRST_STEPS").is_some()
 }

@@ -897,6 +897,8 @@ pub struct Agent {
     pub transcript: Option<TranscriptRef>,
     pub created: Instant,
     pub state_since: Instant,
+    /// When the state began, on the wall clock (the monotonic clock stops while the Mac sleeps).
+    pub state_since_ms: u64,
     /// First recognized idle frame while the prompt settles after observed work.
     pub(crate) observed_work_ended: Option<Instant>,
     pub last_state: State,

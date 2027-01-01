@@ -2,7 +2,9 @@
 //! the screen and in the chrome for a real window.
 
 use super::compose::{NEEDS_PULSE, animation_progress, rect_transform};
-use super::ui_tests::{app_with_real_tabs, pane_of_tab, render_until, serve_for_window_tests, window_on};
+use super::ui_tests::{
+    app_with_real_tabs, pane_of_tab, render_until, serve_for_window_tests, window_on,
+};
 use super::*;
 
 fn chrome_text(app: &App) -> String {
@@ -1135,11 +1137,18 @@ fn an_empty_tab_offers_a_new_tab_and_a_pane_that_still_runs_is_never_ended() {
         .any(|tab| tab["id"] == app.tab.as_str());
     assert!(tab_exists, "the emptied tab stays, with no root");
     {
-        assert_eq!(app.empty_words().2, "New Tab", "the button says what it does");
+        assert_eq!(
+            app.empty_words().2,
+            "New Tab",
+            "the button says what it does"
+        );
         assert_eq!(app.empty_words().1, "Open a new tab, or close this one.");
         let tabs_before = active_workspace_tabs(&app.last_layout).len();
         let button = app.empty_workspace_button().unwrap();
         assert!(app.press_empty_workspace(centre_of(button)));
-        assert_eq!(active_workspace_tabs(&app.last_layout).len(), tabs_before + 1);
+        assert_eq!(
+            active_workspace_tabs(&app.last_layout).len(),
+            tabs_before + 1
+        );
     }
 }

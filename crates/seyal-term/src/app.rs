@@ -7,12 +7,16 @@ mod accessibility;
 mod accessibility_tests;
 #[path = "agent_form.rs"]
 mod agent_form;
+#[path = "app/agent_reports.rs"]
+mod agent_reports;
 #[path = "agent_ui.rs"]
 mod agent_ui;
 #[path = "appearance.rs"]
 mod appearance;
 #[path = "approval.rs"]
 mod approval;
+#[path = "app/away.rs"]
+mod away;
 #[path = "backend.rs"]
 mod backend;
 #[cfg(feature = "embedded")]
@@ -61,10 +65,14 @@ mod editor_keys;
 mod events;
 #[path = "failed_marks.rs"]
 mod failed_marks;
+#[path = "app/failed_task.rs"]
+mod failed_task;
 #[path = "app/field_accessibility.rs"]
 mod field_accessibility;
 #[path = "app/field_editor.rs"]
 mod field_editor;
+#[path = "app/first_steps.rs"]
+mod first_steps;
 #[path = "app/folder_picker.rs"]
 mod folder_picker;
 #[path = "form.rs"]
@@ -509,6 +517,8 @@ enum UserEvent {
     PanelChanges(u64, String, Value),
     /// An answer to a review call made off the UI thread.
     Review(review_flow::Reply),
+    /// The failed-task card of a run, read off the window thread.
+    FailedCard(String, Vec<(String, String)>, failed_task::FailedRead),
     PanelState(Value),
     /// Bounded run detail, timeline, and maintenance work returned by the service worker.
     RunIo(panel_ctl::RunIoReply),
@@ -771,6 +781,13 @@ struct App {
     /// The programs offered for resuming and the card now shown; asked once per window.
     restore_offer: Option<(restore_offer::Offer, usize)>,
     restore_offered: bool,
+    /// The first-open panel of a new profile (B6.1).
+    first_steps: first_steps::State,
+    /// Task text the next hand-over form opens with (a failed task given to another agent).
+    handover_fill: Option<String>,
+    away: away::State,
+    /// The one question about agent reports (A2.4).
+    agent_reports: agent_reports::State,
     /// An unexpected service restart, dismissible after its banner was presented.
     service_interruption: Option<restore_flow::InterruptionNotice>,
     scene_interruption: Option<String>,

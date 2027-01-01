@@ -826,9 +826,15 @@ fn p17_an_answer_is_shown_only_with_the_question_of_its_own_turn() {
         reply_follow_latest: true,
         reply_text_turns: Some(2),
         turns: Some(2),
-        reply_turns: vec![crate::app::panels::ReplyTurn { generation: 1, ..Default::default() }],
+        reply_turns: vec![crate::app::panels::ReplyTurn {
+            generation: 1,
+            ..Default::default()
+        }],
         ..base()
     };
     let blocks = now_summary(&run, NOW).story;
-    assert!(blocks.iter().all(|b| !b.text.contains("turn one")), "{blocks:?}");
+    assert!(
+        blocks.iter().all(|b| !b.text.contains("turn one")),
+        "{blocks:?}"
+    );
 }

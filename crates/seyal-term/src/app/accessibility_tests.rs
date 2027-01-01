@@ -816,6 +816,7 @@ fn every_accessibility_id_base_is_distinct_and_leaves_room_for_its_rows() {
         ("inbox", A11Y_INBOX, 4 * 64 + 8),
         ("confirmation body", A11Y_CONFIRM_BODY, 0x1000),
         ("palette form", A11Y_FORM, 0x1_0000),
+        ("away card", super::away::A11Y_AWAY, 0x200),
     ];
     for (i, (a, base_a, room_a)) in bases.iter().enumerate() {
         for (b, base_b, room_b) in &bases[i + 1..] {

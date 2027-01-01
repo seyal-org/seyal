@@ -19,7 +19,7 @@ To find a pane instead, press **Cmd+/** or choose **Search All Panes** in the pa
 
 ## Jump between commands
 
-Press **Cmd+Option+Up** or **Cmd+Option+Down** in 1.0.0 to scroll to the previous or next prompt. **Not in release 1.0.0**. The new keys are **Cmd+Shift+Up/Down** on macOS and **Ctrl+Alt+Shift+Page Up/Page Down** on Linux. Past the last prompt, the view returns to the live screen. Nothing is sent to your shell.
+Press **Cmd+Shift+Up** or **Cmd+Shift+Down** (**Ctrl+Alt+Shift+Page Up** or **Page Down** on Linux) to scroll to the previous or next prompt. **Not in release 1.0.0**, which used **Cmd+Option+Up/Down** (**Ctrl+Alt+Shift+Up/Down** on Linux); those keys now move focus between panes. Past the last prompt, the view returns to the live screen. Nothing is sent to your shell.
 
 This works in zsh, bash and fish while `terminal.shell_integration` is on, which is the default. The setting affects shells you start after changing it.
 

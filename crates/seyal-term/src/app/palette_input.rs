@@ -916,6 +916,10 @@ impl App {
                 self.set_overlay(Overlay::None);
                 return self.open_settings_page("shortcuts");
             }
+            super::first_steps::HIDE_COMMAND => {
+                self.set_overlay(Overlay::None);
+                return self.hide_first_steps();
+            }
             layout_picker::ACTION => return self.open_layout_picker(),
             "pane.move" => {
                 return match row["preset"]["pane"].as_str() {

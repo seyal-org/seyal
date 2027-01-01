@@ -15,6 +15,8 @@ printf 'Seyal is ready\n'
 
 You should see `Seyal is ready` in the pane.
 
+**Not in release 1.0.0.** The first time you open a new profile, four cards sit at the bottom of the window: **Give an agent a task**, **Connect**, **Split this pane** and **Find anything**, each with its shortcut. Type as usual; typing goes to the terminal and leaves the cards open. Choose a card, or **Hide**, and they do not come back. Updating from an earlier release never shows them.
+
 ## 2. Split the pane
 
 Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new pane and run `pwd`. Each pane is its own shell. Press **Cmd+T**, or the **+** next to the tabs, for a new tab.

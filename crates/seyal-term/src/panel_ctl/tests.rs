@@ -758,6 +758,7 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
         kind: None,
         depth: 0,
         state_secs: None,
+        state_since_ms: None,
         message: None,
         dot: crate::app::agent_ui::Dot::Working,
         has_projection: false,

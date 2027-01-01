@@ -106,6 +106,18 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{task:string, tree?:boolean}",
     },
     ActionSpec {
+        name: "agent.task_start_now",
+        description: "Deliver a task that waits for other tasks, or that stopped only because one of them failed, without waiting for them. Names the exact task and its run. Allowed for a person and for the caller who gave the task",
+        scope: "control",
+        params: "{task:string, run:string}",
+    },
+    ActionSpec {
+        name: "agent.task_retry",
+        description: "Give a failed task again, with the same text, to the same agent, as a new task. Needs the task text Core still holds in memory; after a restart it answers task_text_gone. Allowed for a person and for the caller who gave the task",
+        scope: "control",
+        params: "{task:string, run:string}",
+    },
+    ActionSpec {
         name: "agent.result",
         description: "The receiver of a handover or delegation reports its result to the sender (its own pane identity proves who it is)",
         scope: "input",

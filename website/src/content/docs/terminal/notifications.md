@@ -32,13 +32,13 @@ When an open Seyal window is behind another app or minimized, a new alert asking
 **Not in release 1.0.0.** System notifications and the Dock number come from the same place as the bell, so they never disagree.
 
 - A notification is sent only when Seyal is not in front and an agent needs you or failed. Finished agents stay off until you turn them on.
-- The same question never notifies twice, also after you close and reopen the window or the service restarts.
+- A question notifies once while it is open, also after you close and reopen the window.
 - Answer a question anywhere (in the window, with the command line or in the agent) and it no longer counts. Several open questions become one notification, such as “3 agents need you”.
 - On macOS the Dock icon shows how many need you. It is the same number as the bell.
-- A notification for an approval offers **Review**, which opens the card in Seyal. A server command is never allowed from a notification.
+- A notification is text and a sound only. It has no buttons, so a server command is never allowed from a notification: open Seyal and answer the request there.
 - Turn off **Show the words in notifications** in Settings (`notify.show_words`) before you share your screen. A notification then says only “An agent needs you” and the workspace. It never carries what you typed, secrets or a command line either way.
 
-Seyal asks macOS for permission to send notifications only as before. Clicking a notification to open the exact agent and question needs the system notification centre and is not part of this change.
+Seyal asks macOS for permission to send notifications only as before. Clicking a notification only brings Seyal forward. It does not open the exact agent or question, and a notification already on screen is not withdrawn when the question is answered.
 
 ## Answer a request or approval
 
@@ -111,6 +111,12 @@ Select a run and press **Enter** to open its saved details, even when the run ha
 | **Ended at restart** | The service restarted under it |
 
 Open a live run from its agent row’s **Open Run Details** menu. When the sidebar can’t show the agent list, **Agent runs** also offers the live run directly. A run opens on its **Summary**. It shows the agent’s name, a state such as **Waiting for you** or **Working**, and a line of known facts. A **Needs you** card appears when an approval or question is pending. When the card offers review, click it or press **K**.
+
+When a task failed, the Summary shows a card in that slot with the task's name, the reason Core recorded, and three choices. **Try Again** (key **A**) gives the same text to the same agent as a new task. It is dimmed, with the reason, when Seyal restarted and no longer holds the text, which it keeps in memory only. **Give to Another Agent…** (key **G**) opens the hand-over form with the text filled in. For each task that waited for the failed one, **Start** and the task's name **without it** (key **S**) delivers that task now, even though the failed task would have held it or already stopped it. A task that still waits shows **Next:** and the task's name, who it waits for, and **Start Now** (key **S**). **Not in release 1.0.0.**
+
+### While you were away
+
+**Not in release 1.0.0.** After `ui.away_minutes` minutes (default 30; `0` turns it off) without any input or focus in the window, the next time you move the pointer or return to the window one card lists what needs you, what failed, what finished and what still runs. It is built from the Activity list the window already shows and stores nothing. It appears only when something happened. **Esc** or the first key you type closes it, and it moves to the other half of the window, or waits, rather than cover the line you are typing on. A row's button (**Answer**, **Show**, **Review**) takes you to that agent's place.
 
 Below that are rows for what the run recorded:
 

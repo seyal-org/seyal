@@ -21,6 +21,8 @@ pub(super) const EXACT: &[(&str, Owner)] = &[
     ("agent.await", Pack("teamwork")),
     ("agent.reply", Pack("teamwork")),
     ("agent.task_cancel", Pack("teamwork")),
+    ("agent.task_start_now", Pack("teamwork")),
+    ("agent.task_retry", Pack("teamwork")),
     ("agent.guide", Pack("teamwork")),
     ("agent.delegate", Pack("teamwork")),
     ("agent.delegation", Pack("teamwork")),

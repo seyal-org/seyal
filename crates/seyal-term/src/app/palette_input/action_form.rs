@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// Builds the form of a chosen command from what the worker fetched.
-    pub(super) fn finish_palette_action(
+    pub(in crate::app) fn finish_palette_action(
         &mut self,
         name: String,
         row: Value,
@@ -143,6 +143,12 @@ impl App {
                 options.retain(|c| c.value != from);
             }
             form.preset.insert("from".into(), json!(from));
+        }
+        if name == "agent.handover"
+            && let Some(text) = self.handover_fill.take()
+            && let Some(task) = form.fields.iter_mut().find(|f| f.key == "task")
+        {
+            task.text = form::clean_multiline(&text);
         }
         if pick::wants(&form) {
             let saved = std::mem::take(&mut self.list_before);

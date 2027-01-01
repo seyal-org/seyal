@@ -1026,6 +1026,7 @@ impl App {
             details_open: false,
             ..Default::default()
         });
+        self.refresh_failed_card(false);
         let selected_target = previous_selection
             .as_ref()
             .and_then(|(target, _, _)| target.as_ref());

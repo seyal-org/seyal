@@ -88,7 +88,10 @@ fn bound_home(home: &Value) -> Value {
 fn bound_places(items: &mut [Value]) {
     let mut place_bytes = 0;
     for row in items {
-        let size: usize = PLACE_KEYS.iter().map(|key| row[*key].to_string().len()).sum();
+        let size: usize = PLACE_KEYS
+            .iter()
+            .map(|key| row[*key].to_string().len())
+            .sum();
         if place_bytes + size > MAX_PLACE_BYTES {
             for key in PLACE_KEYS {
                 row[key] = Value::Null;
@@ -110,22 +113,39 @@ mod place_tests {
     /// carries the new folder and the home it started in.
     #[test]
     fn a_cd_in_the_agents_shell_shows_as_current_dir_with_the_home_kept() {
-        let root = crate::test_support::unique_dir("activity-away").canonicalize().unwrap();
+        let root = crate::test_support::unique_dir("activity-away")
+            .canonicalize()
+            .unwrap();
         let (home, away) = (root.join("home"), root.join("away"));
         for dir in [&home, &away] {
             std::fs::create_dir_all(dir).unwrap();
-            assert!(std::process::Command::new("git").current_dir(dir).args(["init", "-q"]).status().unwrap().success());
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(dir)
+                    .args(["init", "-q"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
         }
         let rt = crate::runtime::Runtime::new();
-        rt.call("agent.start", json!({"name":"mover","kind":"worker","placement":"tab","cwd":home,
-            "argv":["/bin/sh","-c",format!("sleep 1; cd {}; exec sleep 60", away.display())]})).unwrap();
+        rt.call(
+            "agent.start",
+            json!({"name":"mover","kind":"worker","placement":"tab","cwd":home,
+            "argv":["/bin/sh","-c",format!("sleep 1; cd {}; exec sleep 60", away.display())]}),
+        )
+        .unwrap();
         let row = |rt: &std::sync::Arc<crate::runtime::Runtime>| {
             rt.call("activity.state", json!({})).unwrap()["agents"]
                 .as_array()
                 .and_then(|a| a.iter().find(|x| x["agent"] == "mover").cloned())
                 .unwrap()
         };
-        assert_eq!(row(&rt)["current_dir"], home.to_str().unwrap(), "still at home");
+        assert_eq!(
+            row(&rt)["current_dir"],
+            home.to_str().unwrap(),
+            "still at home"
+        );
         let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let moved = loop {
             let now = row(&rt);
@@ -143,16 +163,30 @@ mod place_tests {
     fn places_of_many_rows_stay_within_their_share_and_the_first_rows_keep_theirs() {
         let long = "x".repeat(MAX_PLACE);
         let mut rows: Vec<Value> = (0..400)
-            .map(|_| json!({"home": {"path": long, "repo": long, "worktree": {"branch": "b"}},
-                "current_dir": long, "last_other_repo": long}))
+            .map(|_| {
+                json!({"home": {"path": long, "repo": long, "worktree": {"branch": "b"}},
+                "current_dir": long, "last_other_repo": long})
+            })
             .collect();
         bound_places(&mut rows);
-        let kept = rows.iter().take_while(|r| r["place_omitted"] != true).count();
+        let kept = rows
+            .iter()
+            .take_while(|r| r["place_omitted"] != true)
+            .count();
         assert!(kept > 20 && kept < 400, "{kept}");
-        assert!(rows[kept..].iter().all(|r| r["place_omitted"] == true && r["home"].is_null()));
+        assert!(
+            rows[kept..]
+                .iter()
+                .all(|r| r["place_omitted"] == true && r["home"].is_null())
+        );
         let bytes: usize = rows[..kept]
             .iter()
-            .map(|r| PLACE_KEYS.iter().map(|k| r[*k].to_string().len()).sum::<usize>())
+            .map(|r| {
+                PLACE_KEYS
+                    .iter()
+                    .map(|k| r[*k].to_string().len())
+                    .sum::<usize>()
+            })
             .sum();
         assert!(bytes <= MAX_PLACE_BYTES, "{bytes}");
         assert_eq!(cut_path(&"é".repeat(200), 10).chars().count(), 10);
@@ -838,7 +872,9 @@ impl Runtime {
                 // The window's row needs a short place, not every path: full paths come from
                 // `agent.get`. The home is cut to its tail; every string of it is bounded.
                 let home = bound_home(&x["home"]);
-                let current_dir = x["current_dir"].as_str().map(|dir| cut_path(dir, MAX_PLACE));
+                let current_dir = x["current_dir"]
+                    .as_str()
+                    .map(|dir| cut_path(dir, MAX_PLACE));
                 let last_other_repo = x["repos"]
                     .as_array()
                     .and_then(|repos| repos.iter().rev().find(|repo| **repo != x["home"]["repo"]))
@@ -853,7 +889,7 @@ impl Runtime {
                     "run_id": x["run_id"], "parent_run_id": x["parent_run_id"],
                     "root_run_id": x["root_run_id"], "driver": x["driver"],
                     "current_task": x["current_task"],
-                    "state_secs": x["state_secs"], "subagents": sub,
+                    "state_secs": x["state_secs"], "state_since_ms": x["state_since_ms"], "subagents": sub,
                     "home": home, "last_other_repo": last_other_repo,
                     "current_dir": current_dir, "exited": x["process"]["exited"],
                     "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64

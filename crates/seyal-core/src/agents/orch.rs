@@ -287,6 +287,7 @@ impl Runtime {
             "result_pending_settlement":pending_settlement, "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "untrusted": true, "at_ms": at})),
             "observed_evidence": {"screen_tail": evidence, "source": "observed"},
             "note": "the child finishing never marks the parent or the objective done"});
+        self.add_task_choices(id, &basis, &mut row);
         let basis = Self::task_state_basis(
             &basis,
             &ext,
