@@ -23,6 +23,7 @@ pub(super) fn add_panes(
         title,
         tab,
         process_description,
+        place_menu,
     } in panes
     {
         let base = ids.pane_base(name);
@@ -72,6 +73,18 @@ pub(super) fn add_panes(
                 });
             }
             button.add_action(Action::Click);
+            let px = |coord: f32| f64::from(coord * scale);
+            button.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
+            pane_children.push(id);
+            controls.push((id, button));
+        }
+        if *place_menu {
+            let id = NodeId(base + PANE_PLACE_ID_OFFSET);
+            let mut button = Node::new(Role::Button);
+            button.set_label("Change cluster or namespace");
+            button.set_description("Opens a menu to move this pane to another cluster or namespace. Other panes and your kubeconfig do not change.");
+            button.add_action(Action::Click);
+            let [x, y, w, h] = *header;
             let px = |coord: f32| f64::from(coord * scale);
             button.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
             pane_children.push(id);

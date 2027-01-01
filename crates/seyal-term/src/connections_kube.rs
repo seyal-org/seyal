@@ -92,6 +92,9 @@ pub(super) struct State {
     seen: HashMap<String, Seen>,
     /// The pane whose place menu waits for the contexts (`place_menu.rs`).
     pub place_pane: Option<String>,
+    /// The contexts this window asked about once already (`place_menu.rs`): each is asked a
+    /// single time, whatever the answer, so Not now is remembered for it.
+    pub asked: std::collections::HashSet<String>,
     /// Where the last change of a pane was meant to put it, for the offer of a new pane there.
     pub place_wanted: Option<Value>,
 }
@@ -219,6 +222,7 @@ impl App {
         if name == "kube.open_pane" {
             // The new pane is Core's to place; the layout follows.
             self.request_layout();
+            self.place_first_open(value);
             return false;
         }
         if name == "kube.pane_set" || name == "kube.label_context" {

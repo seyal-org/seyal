@@ -41,8 +41,7 @@ pub(super) fn selected(text: &str) -> Option<(String, Option<String>)> {
     let value = |line: &str, key: &str| {
         let rest = line.trim().strip_prefix("- ").unwrap_or(line.trim());
         let rest = rest.strip_prefix(key)?.strip_prefix(':')?.trim();
-        let rest = rest.trim_matches(|c| c == '\'' || c == '"');
-        (!rest.is_empty()).then(|| rest.to_owned())
+        scalar(rest).filter(|v| !v.is_empty())
     };
     let mut current = None;
     let mut in_contexts = false;
@@ -83,6 +82,91 @@ pub(super) fn selected(text: &str) -> Option<(String, Option<String>)> {
     Some((current, namespace))
 }
 
+/// The text of one YAML scalar as kubectl writes it: plain, 'single quoted' (`''` is a quote) or
+/// "double quoted" (with its backslash escapes). `None` when it cannot be decoded exactly, so a
+/// name is never guessed: the place stays unknown and the pane counts as protected.
+fn scalar(raw: &str) -> Option<String> {
+    let mut chars = raw.chars();
+    match chars.next()? {
+        '\'' => {
+            let mut out = String::new();
+            loop {
+                match chars.next()? {
+                    '\'' if chars.as_str().starts_with('\'') => {
+                        chars.next();
+                        out.push('\'');
+                    }
+                    '\'' => break,
+                    c => out.push(c),
+                }
+            }
+            comment_only(chars.as_str()).then_some(out)
+        }
+        '"' => {
+            let mut out = String::new();
+            loop {
+                match chars.next()? {
+                    '"' => break,
+                    '\\' => out.push(escape(&mut chars)?),
+                    c => out.push(c),
+                }
+            }
+            comment_only(chars.as_str()).then_some(out)
+        }
+        '|' | '>' | '&' | '*' | '!' | '[' | '{' | '%' | '@' | '`' => None,
+        _ => {
+            let plain = raw.split(" #").next().unwrap_or(raw).trim_end();
+            Some(plain.to_owned())
+        }
+    }
+}
+
+/// Nothing but a comment follows a closed quote.
+fn comment_only(rest: &str) -> bool {
+    let rest = rest.trim();
+    rest.is_empty() || rest.starts_with('#')
+}
+
+/// One backslash escape of a double-quoted YAML scalar (the backslash is read).
+fn escape(chars: &mut std::str::Chars<'_>) -> Option<char> {
+    let hex = |chars: &mut std::str::Chars<'_>, n: usize| {
+        let digits: String = chars.take(n).collect();
+        (digits.len() == n)
+            .then(|| {
+                u32::from_str_radix(&digits, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            })
+            .flatten()
+    };
+    Some(match chars.next()? {
+        '0' => '\0',
+        'a' => '\u{7}',
+        'b' => '\u{8}',
+        't' | '\t' => '\t',
+        'n' => '\n',
+        'v' => '\u{b}',
+        'f' => '\u{c}',
+        'r' => '\r',
+        'e' => '\u{1b}',
+        ' ' => ' ',
+        '"' => '"',
+        '/' => '/',
+        '\\' => '\\',
+        'N' => '\u{85}',
+        '_' => '\u{a0}',
+        'L' => '\u{2028}',
+        'P' => '\u{2029}',
+        'x' => hex(chars, 2)?,
+        'u' => hex(chars, 4)?,
+        'U' => hex(chars, 8)?,
+        _ => return None,
+    })
+}
+
+/// A context and its namespace.
+type Place = (String, Option<String>);
+
 /// The most bytes read of a front file (Seyal writes a few hundred).
 const MAX_FRONT: u64 = 64 << 10;
 
@@ -122,11 +206,35 @@ impl Runtime {
     /// The context and namespace the pane's front file selects now. `None` when it cannot be
     /// read or selects nothing. Only that one small file is read: no kubectl is run.
     pub(super) fn front_place(&self, k: &PaneKube) -> Option<(String, Option<String>)> {
+        Some(self.front_read(k)?.1)
+    }
+
+    /// The same with the bytes it was read from, so a later write can tell the file is unchanged.
+    fn front_read(&self, k: &PaneKube) -> Option<(Vec<u8>, Place)> {
         if k.intact() {
-            return Some((k.context.clone(), k.namespace.clone()));
+            return Some((k.written.clone(), (k.context.clone(), k.namespace.clone())));
         }
         let bytes = crate::private::read_bounded(&k.file, MAX_FRONT).ok()?;
-        selected(std::str::from_utf8(&bytes).ok()?)
+        let place = selected(std::str::from_utf8(&bytes).ok()?)?;
+        Some((bytes, place))
+    }
+
+    /// Whether the shell of `session` still has a job behind its prompt, stopped or running in
+    /// the background, that started with the place the pane has now and keeps it. `None` when the
+    /// process table cannot be read: the shell is not asked anything more then. Programs the
+    /// person listed in `activity.ignore` do not count.
+    fn shell_jobs_left(&self, session: &Session) -> Option<bool> {
+        let (Some(shell), front) = session.pids() else {
+            return None;
+        };
+        let table = crate::activity::process_rows()?;
+        let ignore = crate::activity::list_setting(self, "activity.ignore");
+        let shell = i32::try_from(shell).ok()?;
+        Some(
+            !crate::activity::Tree::new(&table)
+                .background(shell, front, &ignore, 1)
+                .is_empty(),
+        )
     }
 
     /// Where `session`'s pane is, when `kube.open_pane` opened it. Reads one small file.
@@ -150,8 +258,19 @@ impl Runtime {
     }
 
     /// For a pane `kube.open_pane` opened: `Some(context)` where it is now, `None` when that is
-    /// not known (see [`PaneState::Left`]). `None` outside the `Option` for any other pane.
+    /// not known (see [`PaneState::Left`]). A pane of a pod action (exec, logs, port-forward) is
+    /// on the context it was opened for, whatever label that context has now. `None` outside the
+    /// `Option` for any other pane.
     pub(crate) fn kube_live_context(&self, session: &str) -> Option<Option<String>> {
+        if let Some(job) = self
+            .st
+            .meta
+            .locked()
+            .get(session)
+            .and_then(|m| m.kube_job.as_ref().map(|j| j.context.clone()))
+        {
+            return Some(Some(job));
+        }
         Some(match self.kube_pane_state(session)? {
             PaneState::Known { context, .. } => Some(context),
             PaneState::Left => None,
@@ -196,6 +315,12 @@ impl Runtime {
                 .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
             (pane.session.clone(), pane.id.clone())
         };
+        // The pane itself first, before any work: a grant without protected targets neither
+        // types into a protected pane nor moves it off its cluster, and an agent never moves
+        // the pane it runs in away from a protected place (a person is asked nothing more).
+        let caller = crate::access::current();
+        self.refuse_protected_sessions(&caller, "kube.pane_set", std::slice::from_ref(&session))?;
+        self.refuse_leaving_protected(&caller, "kube.pane_set", &session)?;
         let record = self
             .st
             .meta
@@ -223,8 +348,8 @@ impl Runtime {
                 "a program is running in this pane and keeps the cluster it started with; open a new pane on the context you want",
             ));
         }
-        let now = self
-            .front_place(&record)
+        let (read, now) = self
+            .front_read(&record)
             .ok_or_else(|| err("invalid_state", "this pane's current context is not known"))?;
         let context = a.context.clone().unwrap_or_else(|| now.0.clone());
         let (paths, _) = self.kube_paths();
@@ -249,14 +374,42 @@ impl Runtime {
                 .then(|| now.1.clone())
                 .flatten()
         });
-        self.protected_gate(
-            &crate::access::current(),
-            "kube.pane_set",
-            &json!({"context": context}),
-        )?;
+        self.protected_gate(&caller, "kube.pane_set", &json!({"context": context}))?;
         let written = front::content(&ctx, namespace.as_deref());
         let written = serde_json::to_vec_pretty(&written).map_err(|e| err("io", e.to_string()))?;
+        #[cfg(test)]
+        between::run(self);
+        // The view above ran the user's kubectl, for as long as it took: nothing said before it
+        // holds now. Under the serial lock, right before the write, everything is asked again,
+        // and any change is a refusal that leaves the file as it is.
         let _serial = front::serial();
+        if running.kube_front() == Some(false) {
+            return Err(err(
+                "invalid_state",
+                "this pane's shell no longer uses the kubeconfig Seyal gave it; nothing was changed",
+            ));
+        }
+        if !shell_idle(&running) {
+            return Err(err(
+                "invalid_state",
+                "a program started in this pane meanwhile and keeps the cluster it started with; nothing was changed",
+            ));
+        }
+        if self.shell_jobs_left(&running) == Some(true) {
+            return Err(err(
+                "invalid_state",
+                "this pane's shell has a stopped or background job that keeps the cluster it started with; end it, or open a new pane on the context you want; nothing was changed",
+            ));
+        }
+        if self
+            .front_read(&record)
+            .is_none_or(|(bytes, _)| bytes != read)
+        {
+            return Err(err(
+                "invalid_state",
+                "this pane's kubeconfig changed meanwhile (a switch in its shell); nothing was changed, look at where the pane is and try again",
+            ));
+        }
         crate::private::write(&record.file, &written)
             .map_err(|e| err("io", format!("could not write the pane's kubeconfig: {e}")))?;
         let shown = namespace.clone().or_else(|| ctx.namespace.clone());
@@ -288,6 +441,31 @@ impl Runtime {
             json!({"pane": a.pane, "context": ctx.name, "namespace": shown,
             "environment": environment}),
         )
+    }
+}
+
+/// Test hook: runs once in `kube_pane_set` after the contexts were listed and before the write,
+/// where a program can start or the file change.
+#[cfg(test)]
+pub(super) mod between {
+    use std::{cell::RefCell, sync::Arc};
+
+    use crate::runtime::Runtime;
+
+    type Hook = Box<dyn FnOnce(&Arc<Runtime>)>;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    pub(in crate::kube) fn set(hook: impl FnOnce(&Arc<Runtime>) + 'static) {
+        HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn run(rt: &Arc<Runtime>) {
+        if let Some(hook) = HOOK.with(|h| h.borrow_mut().take()) {
+            hook(rt);
+        }
     }
 }
 

@@ -21,6 +21,9 @@ const NOTE: &str = "Only this pane moves. Your kubeconfig file is not changed.";
 const STAY: &str = "Stay on this cluster";
 const NO_LABEL: &str = "No label";
 const MOST_NAMESPACES: usize = 8;
+/// What the first-time question is called by (the window turns its answer into a label call).
+pub(super) const ASK: &str = "place.ask";
+const NOT_NOW: &str = "Not now";
 
 /// One environment label as `connections.environments` lists it.
 #[derive(Clone, Debug, PartialEq)]
@@ -171,6 +174,46 @@ pub(super) fn menu_form(pane: &str, place: &Place, data: &Data<'_>) -> Form {
     form
 }
 
+/// The question asked once, the first time a pane is opened on a context that has no label: is
+/// it one of the protected kinds? Everything is the labels' own data: the ones that protect come
+/// first and are worded as the yes, whatever they are called.
+pub(super) fn ask_form(context: &str, labels: &[Label]) -> Form {
+    let protecting = labels.iter().filter(|l| l.protected);
+    let first = protecting.clone().next();
+    let mut choices: Vec<Choice> = protecting
+        .map(|l| Choice::new(l.name.clone(), format!("Yes, it's {}", l.display)))
+        .collect();
+    choices.extend(
+        labels
+            .iter()
+            .filter(|l| !l.protected)
+            .map(|l| Choice::new(l.name.clone(), l.display.clone())),
+    );
+    choices.push(Choice::new("", NOT_NOW));
+    let field = Field::new("label", "This cluster is", Control::Choice(choices));
+    let title = match first {
+        Some(l) => format!("Is {context} a {} cluster?", l.display),
+        None => format!("What kind of cluster is {context}?"),
+    };
+    let mut form = Form::new(ASK, &title, "Apply", vec![field]);
+    form.description = Some(match first {
+        Some(l) => format!(
+            "If it is, its tabs say {}, big pastes ask first, and agents need your OK. Asked once.",
+            l.display
+        ),
+        None => "Its tabs will show the label. Asked once.".to_owned(),
+    });
+    form.preset.insert("context".into(), json!(context));
+    form
+}
+
+/// The label call the first-time question stands for; none for Not now.
+pub(super) fn ask_call(values: &Value) -> Option<Value> {
+    let context = values["context"].as_str()?;
+    let label = values["label"].as_str().filter(|l| !l.is_empty())?;
+    Some(json!({"context": context, "environment": label}))
+}
+
 /// The Core calls a submitted menu stands for, in the order they run.
 #[derive(Debug, PartialEq)]
 pub(super) struct Plan {
@@ -298,8 +341,62 @@ impl App {
         self.force_dirty = true;
     }
 
+    /// A pane was just opened on a context (`kube.open_pane` answered `value`): when the context
+    /// has no label and this window has not asked about it yet, asks once. Asking never covers
+    /// another question, and a refusal or an agent's own pane asks nothing.
+    pub(super) fn place_first_open(&mut self, value: &Value) {
+        let Some(context) = value["context"]
+            .as_str()
+            .filter(|_| value.get("error").is_none() && value["environment"].is_null())
+        else {
+            return;
+        };
+        if self.overlay != Overlay::None || !self.conn.kube.asked.insert(context.to_owned()) {
+            return;
+        }
+        let Some(reply) = self.read_answer("connections.environments", json!({})) else {
+            return;
+        };
+        let labels = parse_labels(&reply);
+        if labels.is_empty() {
+            return;
+        }
+        self.query.clear();
+        self.pick = None;
+        self.set_overlay(Overlay::Palette);
+        self.form = Some(ask_form(&plain(context, 253), &labels));
+        self.force_dirty = true;
+    }
+
+    /// The palette's Change Pane's Kubernetes Context or Namespace: for a pane whose place the
+    /// menu knows, the menu itself, so the keyboard reaches what a click on the place does. False
+    /// for any other pane, which keeps the generic form.
+    pub(super) fn place_menu_from_palette(&mut self, row: &Value) -> bool {
+        let Some(pane) = self.place_menu_pane(row) else {
+            return false;
+        };
+        self.open_place_menu(&pane);
+        true
+    }
+
+    /// The pane the palette's command is for, when its place has the menu: the one the row names,
+    /// else the focused one.
+    fn place_menu_pane(&self, row: &Value) -> Option<String> {
+        let named = row["preset"]["pane"].as_str().map(str::to_owned);
+        named
+            .or_else(|| (!self.focused.is_empty()).then(|| self.focused.clone()))
+            .filter(|pane| self.place_menu_on(pane))
+    }
+
     /// The menu was submitted: the calls it stands for. False for any other action.
     pub(super) fn place_action(&mut self, name: &str, params: &Value) -> bool {
+        if name == ASK {
+            // Not now (or nothing chosen) is remembered for this context by having asked.
+            if let Some(call) = ask_call(params) {
+                self.launch_action("kube.label_context".to_owned(), call);
+            }
+            return true;
+        }
         if name != APPLY {
             return false;
         }
@@ -365,7 +462,7 @@ impl App {
             .kube
             .place_wanted
             .take()
-            .filter(|_| said.contains("program is running"))
+            .filter(|_| said.contains("keeps the cluster it started with"))
         else {
             return false;
         };

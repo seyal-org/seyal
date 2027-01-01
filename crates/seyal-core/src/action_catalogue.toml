@@ -1299,7 +1299,7 @@ keywords = ["kubectl", "kubeconfig", "cluster", "namespace"]
 title = "Change Pane's Kubernetes Context or Namespace…"
 description = "Move one pane to another context or namespace without changing your kubeconfig or other panes."
 group = "Connections"
-visibility = "automation"
+visibility = "advanced"
 keywords = ["kubectl", "kubeconfig", "cluster", "namespace", "context", "switch"]
 
 ["kube.label_context"]

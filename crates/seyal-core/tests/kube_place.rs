@@ -21,6 +21,9 @@ const VIEW: &str = r#"{"kind":"Config","clusters":[{"name":"c","cluster":{}}],"u
                 {"name":"live","context":{"cluster":"c","user":"u","namespace":"payments"}}],
     "current-context":"dev"}"#;
 
+/// One test at a time edits the process's config file.
+static CONFIG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn dir(name: &str) -> PathBuf {
     let d = common::unique_dir(&format!("kube-place-{name}"));
     std::fs::create_dir_all(&d).unwrap();
@@ -263,6 +266,7 @@ fn a_switch_in_the_shell_moves_the_name_and_the_label_and_an_unknown_place_is_pr
 
 #[test]
 fn a_context_is_labelled_once_for_every_pane_and_it_survives_a_restart() {
+    let _guard = CONFIG.lock().unwrap_or_else(|e| e.into_inner());
     let d = dir("label");
     // The one config file of this test process (the harness sets it): only this test edits it.
     let file = PathBuf::from(std::env::var_os("SEYAL_CONFIG").expect("common sets SEYAL_CONFIG"));
@@ -359,4 +363,210 @@ fn a_context_is_labelled_once_for_every_pane_and_it_survives_a_restart() {
         )
         .is_err()
     );
+}
+
+// ---- the label is one edit of the file as it is on disk (P15 review) ----
+
+/// A runtime over `text` as the config file, and the file's path; hold the returned guard.
+fn labelled(
+    name: &str,
+    text: &str,
+) -> (
+    std::sync::MutexGuard<'static, ()>,
+    Arc<Runtime>,
+    PathBuf,
+    PathBuf,
+) {
+    let guard = CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+    let d = dir(name);
+    let file = PathBuf::from(std::env::var_os("SEYAL_CONFIG").expect("common sets SEYAL_CONFIG"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    let r = rt(&d, "version = 1\n");
+    std::fs::write(&file, text).unwrap();
+    ok(&r, "config.reload", json!({}));
+    (guard, r, file, d)
+}
+
+fn label(r: &Arc<Runtime>, context: &str, environment: Value) -> Result<Value, String> {
+    r.call(
+        "kube.label_context",
+        json!({"context": context, "environment": environment}),
+    )
+    .map_err(|e| format!("{}: {}", e.code, e.message))
+}
+
+fn members(r: &Arc<Runtime>, name: &str) -> Value {
+    ok(r, "connections.environments", json!({}))["labels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["name"] == name)
+        .map_or(Value::Null, |l| l["contexts"].clone())
+}
+
+#[test]
+fn a_label_edit_adds_this_one_string_and_keeps_every_other_byte() {
+    let text = "version = 1\n# my labels\n[environments.prod]\ncolor = \"#C8463D\" # red\ncontexts = [\n  # the live ones\n  \"live\", # first\n  \"live-eu\",\n]\n\n[environments.staging]\ncontexts = [\"stage\"]\n# the end\n";
+    let (_guard, r, file, _d) = labelled("bytes", text);
+    let done = label(&r, "dev", json!("prod")).unwrap();
+    assert_eq!(done["environment"]["name"], "prod");
+    let now = std::fs::read_to_string(&file).unwrap();
+    // Everything that was there is there, in order; the one string is the only addition.
+    for kept in [
+        "# my labels",
+        "color = \"#C8463D\" # red",
+        "# the live ones",
+        "\"live\", # first",
+        "\"live-eu\"",
+        "[environments.staging]\ncontexts = [\"stage\"]\n# the end\n",
+    ] {
+        assert!(now.contains(kept), "{kept:?} lost: {now}");
+    }
+    assert_eq!(
+        now,
+        text.replacen("  \"live-eu\",\n", "  \"live-eu\",\n  \"dev\",\n", 1),
+        "one line added, the new entry laid out like its neighbours"
+    );
+    assert_eq!(members(&r, "prod"), json!(["live", "live-eu", "dev"]));
+    // Taking it off again restores the file's text exactly.
+    label(&r, "dev", Value::Null).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    assert_eq!(members(&r, "prod"), json!(["live", "live-eu"]));
+}
+
+#[test]
+fn a_label_edit_starts_from_the_file_on_disk_not_from_memory() {
+    let (_guard, r, file, _d) = labelled("fresh", "version = 1\n");
+    // An edit made on disk that no reload has picked up yet.
+    let disk = "version = 1\n# added by hand\n[environments.prod]\ncontexts = [\"live\"]\n[environments.staging]\ncontexts = [\"stage\"]\n";
+    std::fs::write(&file, disk).unwrap();
+    assert_eq!(members(&r, "prod"), json!([]), "memory has not seen it");
+    label(&r, "dev", json!("staging")).unwrap();
+    let now = std::fs::read_to_string(&file).unwrap();
+    assert!(now.contains("# added by hand"), "{now}");
+    assert!(now.contains("\"live\""), "the hand-made entry stays: {now}");
+    assert_eq!(members(&r, "prod"), json!(["live"]));
+    assert_eq!(members(&r, "staging"), json!(["stage", "dev"]));
+}
+
+#[test]
+fn a_move_is_one_write_and_a_bad_table_or_file_is_refused_with_nothing_changed() {
+    let base = "version = 1\n[environments.prod]\ncontexts = [\"dev\"]\n[environments.staging]\ncontexts = []\n";
+    let (_guard, r, file, _d) = labelled("move", base);
+    label(&r, "dev", json!("staging")).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let parsed: toml::Value = toml::from_str(&text).unwrap();
+    assert_eq!(
+        parsed["environments"]["prod"]["contexts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        parsed["environments"]["staging"]["contexts"][0].as_str(),
+        Some("dev")
+    );
+    // Putting it where it is writes nothing.
+    let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
+    assert_eq!(
+        label(&r, "dev", json!("staging")).unwrap()["changed"],
+        false
+    );
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), stamp);
+
+    // An invalid colour in the table of the label: refused, the file is as it was.
+    let bad = "version = 1\n[environments.prod]\ncolor = \"red\"\ncontexts = [\"live\"]\n";
+    std::fs::write(&file, bad).unwrap();
+    ok(&r, "config.reload", json!({}));
+    let e = label(&r, "dev", json!("prod")).unwrap_err();
+    assert!(
+        e.contains("[environments.prod]") && e.contains("fix it first"),
+        "{e}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), bad);
+    // So is taking a context off a label whose table is invalid.
+    let bad2 = "version = 1\n[environments.prod]\ncolor = \"red\"\ncontexts = [\"dev\"]\n";
+    std::fs::write(&file, bad2).unwrap();
+    ok(&r, "config.reload", json!({}));
+    assert!(label(&r, "dev", Value::Null).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), bad2);
+    // A file that does not parse.
+    std::fs::write(&file, "version = 1\n[environments.prod\n").unwrap();
+    assert!(label(&r, "dev", json!("prod")).is_err());
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "version = 1\n[environments.prod\n"
+    );
+}
+
+#[test]
+fn a_label_never_lists_more_than_thirty_two_contexts() {
+    let names: Vec<String> = (0..32).map(|i| format!("\"c{i}\"")).collect();
+    let text = format!(
+        "version = 1\n[environments.prod]\ncontexts = [{}]\n",
+        names.join(", ")
+    );
+    let (_guard, r, file, _d) = labelled("many", &text);
+    let e = label(&r, "dev", json!("prod")).unwrap_err();
+    assert!(e.starts_with("too_large"), "{e}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    assert_eq!(members(&r, "prod").as_array().unwrap().len(), 32);
+}
+
+#[test]
+fn a_failed_write_keeps_the_old_protection_and_an_agent_cannot_lower_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let text = "version = 1\n[environments.prod]\ncontexts = [\"live\"]\n[environments.safe]\nprotected = true\n[environments.loose]\ncontexts = []\n";
+    let (_guard, r, file, _d) = labelled("fail", text);
+    let protected = |r: &Arc<Runtime>| {
+        ok(r, "connections.environments", json!({}))["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| {
+                l["protected"] == true
+                    && l["contexts"]
+                        .as_array()
+                        .is_some_and(|c| c.iter().any(|c| c == "live"))
+            })
+            .count()
+    };
+    assert_eq!(protected(&r), 1);
+    // The window (a person) may move it between protected labels; the write fails here.
+    let parent = file.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let failed = label(&r, "live", json!("safe"));
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(failed.is_err(), "{failed:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    assert_eq!(members(&r, "prod"), json!(["live"]), "still on prod");
+    assert_eq!(members(&r, "safe"), json!([]));
+    assert_eq!(protected(&r), 1);
+
+    // A grant holding approve may label, but never takes protection off.
+    let mut grant = seyal_core::access::Caller::full();
+    grant.token = Some("tok-label".into());
+    let as_grant = |context: &str, environment: Value| {
+        seyal_core::access::with_caller(Some(grant.clone()), || label(&r, context, environment))
+    };
+    for (environment, why) in [(Value::Null, "removing"), (json!("loose"), "lowering")] {
+        let e = as_grant("live", environment).unwrap_err();
+        assert!(
+            e.starts_with("denied") && e.contains("a person's decision"),
+            "{why}: {e}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "{why}");
+    }
+    // Moving to another protected label and labelling a free context are allowed.
+    assert!(as_grant("live", json!("safe")).is_ok());
+    assert!(as_grant("dev", json!("loose")).is_ok());
+    // Without approve it needs a person: the scope is the one config writes need.
+    let mut narrow = seyal_core::access::Caller::full();
+    narrow.token = Some("tok-control".into());
+    narrow.scopes = vec!["read".into(), "control".into()];
+    let e = seyal_core::access::with_caller(Some(narrow), || label(&r, "dev", json!("loose")))
+        .unwrap_err();
+    assert!(e.starts_with("denied"), "{e}");
 }

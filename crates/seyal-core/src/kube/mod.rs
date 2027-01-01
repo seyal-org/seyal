@@ -25,6 +25,8 @@ mod jobs;
 mod label;
 mod pane;
 mod place;
+#[cfg(test)]
+mod place_tests;
 mod recent;
 
 pub(crate) use jobs::audit_command;
@@ -69,14 +71,14 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "kube.pane_set",
-        description: "Change the Kubernetes context and/or namespace of one pane that kube.open_pane opened, for that pane only: its own kubeconfig file is rewritten, the other panes and your kubeconfig files are not touched, and nothing is typed into the pane. Refused while a program runs in front of the pane's shell",
+        description: "Change the Kubernetes context and/or namespace of one pane that kube.open_pane opened, for that pane only: its own kubeconfig file is rewritten, the other panes and your kubeconfig files are not touched, and nothing is typed into the pane. Refused while a program is in front of the pane's shell, and to a grant without protected targets when the pane is on a protected place",
         scope: "control",
         params: "{pane, context?, namespace?}",
     },
     ActionSpec {
         name: "kube.label_context",
-        description: "Give a Kubernetes context an environment label (for example prod), or remove its label with environment null. It is written once to the [environments.<label>] tables of your config file, so every pane on that context and every later session shows it",
-        scope: "control",
+        description: "Give a Kubernetes context an environment label (for example prod), or remove its label with environment null. It is written once to the [environments.<label>] tables of your config file, so every pane on that context and every later session shows it. Writes your config file, so it needs scope approve; taking a protected label off, or moving the context to one that does not protect, is a person's decision and is refused to a token or an agent",
+        scope: "approve",
         params: "{context, environment?|null}",
     },
     ActionSpec {

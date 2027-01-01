@@ -399,3 +399,82 @@ fn a_program_in_front_is_said_and_a_new_pane_is_offered() {
     assert!(!app.connection_read_answered("kube.pane_set", &other));
     assert!(app.confirm.is_none());
 }
+
+#[test]
+fn the_first_open_of_an_unlabelled_context_asks_once_and_not_now_is_remembered() {
+    let opened = |context: &str, environment: Value| json!({"pane": "p9", "context": context, "environment": environment});
+    let mut app = app();
+    // A labelled context, a failed open and a pane that is not on a context ask nothing.
+    app.place_first_open(&opened("prod-eu", json!("prod")));
+    app.place_first_open(&json!({"error": {"code": "not_found", "message": "no context"}}));
+    app.place_first_open(&json!({"pane": "p9"}));
+    assert!(app.form.is_none());
+    assert!(app.conn.kube.asked.is_empty());
+    // An unlabelled one asks, in the words of the picture, with the protecting label first.
+    app.place_first_open(&opened("scratch", Value::Null));
+    let card = app.form.take().expect("the question");
+    assert_eq!(card.action, ASK);
+    assert_eq!(card.title, "Is scratch a prod cluster?");
+    assert!(
+        card.description
+            .as_deref()
+            .unwrap()
+            .contains("big pastes ask first, and agents need your OK")
+    );
+    assert_eq!(card.preset["context"], "scratch");
+    assert_eq!(app.overlay, Overlay::Palette);
+    let Control::Choice(choices) = &card.fields[0].control else {
+        panic!("a choice")
+    };
+    let words: Vec<&str> = choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(words, ["Yes, it's prod", "dev", "staging", "Not now"]);
+    assert_eq!(
+        card.fields[0].index, 0,
+        "Enter says yes, as the picture's primary"
+    );
+    // Not now: the window asks nothing more about that context, whatever happens next.
+    app.overlay = Overlay::None;
+    assert!(app.place_action(ASK, &json!({"context": "scratch", "label": ""})));
+    app.place_first_open(&opened("scratch", Value::Null));
+    assert!(app.form.is_none(), "asked once");
+    // Another context asks; but never over another question.
+    app.overlay = Overlay::Confirm;
+    app.place_first_open(&opened("other", Value::Null));
+    assert!(app.form.is_none());
+    assert!(
+        !app.conn.kube.asked.contains("other"),
+        "asked when it can be"
+    );
+}
+
+#[test]
+fn the_first_open_answer_is_a_label_call_or_nothing() {
+    assert_eq!(
+        ask_call(&json!({"context": "scratch", "label": "prod"})),
+        Some(json!({"context": "scratch", "environment": "prod"}))
+    );
+    assert_eq!(ask_call(&json!({"context": "scratch", "label": ""})), None);
+    assert_eq!(ask_call(&json!({"label": "prod"})), None);
+}
+
+#[test]
+fn the_palette_opens_the_place_menu_of_a_pane_on_a_context_from_the_keyboard() {
+    let mut app = app();
+    app.panels.replace_pane_rows(five_places());
+    app.focused = "a".into();
+    let row = json!({"id": "kube.pane_set"});
+    assert_eq!(app.place_menu_pane(&row).as_deref(), Some("a"));
+    // A pane menu that names its own pane wins over the focused one; a pane that is not on a
+    // context (or a server) keeps the generic form.
+    assert_eq!(
+        app.place_menu_pane(&json!({"preset": {"pane": "c"}}))
+            .as_deref(),
+        Some("c")
+    );
+    app.focused = "d".into();
+    assert_eq!(app.place_menu_pane(&row), None);
+    assert!(!app.place_menu_from_palette(&row));
+    assert_eq!(app.conn.kube.place_pane, None, "nothing was asked");
+    app.focused = String::new();
+    assert_eq!(app.place_menu_pane(&row), None);
+}

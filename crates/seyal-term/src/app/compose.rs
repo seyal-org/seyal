@@ -421,6 +421,7 @@ impl App {
                 zoomed: self.zoomed(&view.pane),
                 title: title.clone(),
                 tab: active_tab_title.clone(),
+                place_menu: self.place_menu_on(&view.pane),
                 process_description: self.with_restore_words(&view.session, {
                     let process = metadata.and_then(|row| {
                         row.process_description(

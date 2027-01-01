@@ -464,6 +464,25 @@ impl crate::runtime::Runtime {
         Ok(())
     }
 
+    /// Refuses a grant without protected targets a call that moves the pane of `session` away
+    /// from the place that protects it (`kube.pane_set`): that would drop the protection and then
+    /// open the pane to input. Unlike input, a pane's own credential does not pass: an agent
+    /// never takes its own pane off a protected place. A person is never refused here.
+    pub(crate) fn refuse_leaving_protected(
+        &self,
+        caller: &crate::access::Caller,
+        method: &str,
+        session: &str,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        if !caller.is_grant() || self.reaches_protected(caller, None) {
+            return Ok(());
+        }
+        match self.session_protection(session) {
+            Some(label) => Err(Self::protected_refusal(method, session, &label)),
+            None => Ok(()),
+        }
+    }
+
     /// The protected-target check of one call, after the gate (`Runtime::call`): input to a
     /// protected pane and commands on a protected host need a grant that includes them.
     pub(crate) fn protected_gate(
