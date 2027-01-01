@@ -80,6 +80,20 @@ impl Hub {
         }
     }
 
+    /// An agent that leaves `blocked` (for working, say) is done with that wait: its next one is
+    /// a new question, even if no poll saw it unblocked.
+    fn saw_state(&self, event: &Value) {
+        if event["kind"] == "agent.state"
+            && event["data"]["state"] != "blocked"
+            && let Some(agent) = event["data"]["agent"].as_str()
+        {
+            self.ledger
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .forget_wait(agent);
+        }
+    }
+
     /// Sends the notification for `alert` unless it was answered meanwhile or is already on
     /// screen; with other questions open it is one notice that counts them.
     fn announce(&self, alert: &Value) {
@@ -176,6 +190,7 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
                 let quiet = !events.is_empty() && toasts_off(&rt);
                 for e in events {
                     after = after.max(e["seq"].as_u64().unwrap_or(0));
+                    hub.saw_state(e);
                     if e["kind"] != "alert.new" || quiet {
                         continue;
                     }
@@ -441,7 +456,7 @@ mod tests {
         };
         // The approval is still open: a second question makes one notification that counts both.
         report("blocked", json!({"kind":"input"}));
-        assert_eq!(note().0, "2 agents need you");
+        assert_eq!(note().0, "2 questions need you");
         call("request.cancel", json!({"id": request_event.data["id"]}));
         report("failed", json!({"kind":"error"}));
         assert_eq!(note().1, "closed-window failed");

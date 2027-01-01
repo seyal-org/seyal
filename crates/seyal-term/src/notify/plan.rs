@@ -13,20 +13,6 @@ pub(crate) const BARE_TITLE: &str = "An agent needs you";
 /// The most open notices kept in mind; the oldest is forgotten past this.
 const LIVE_MAX: usize = 64;
 
-/// What asking is about: one question per agent (a reported wait and the request it made are the
-/// same question), one line of news per agent and kind.
-pub(crate) fn question_key(alert: &Value) -> String {
-    let kind = alert["kind"].as_str().unwrap_or("");
-    match alert["agent"].as_str() {
-        Some(agent) if kind == "request" => format!("ask|{agent}"),
-        Some(agent) => format!("{kind}|{agent}"),
-        None => match alert["request"].as_str() {
-            Some(id) => format!("ask|#{id}"),
-            None => format!("alert|{}", alert["id"].as_str().unwrap_or("")),
-        },
-    }
-}
-
 /// What Core says is open right now: pending requests and blocked agents.
 #[derive(Default)]
 pub(crate) struct Open {
@@ -57,7 +43,9 @@ pub(crate) struct Note {
 }
 
 struct Live {
-    key: String,
+    /// The request this question is (None: the agent reported a wait).
+    request: Option<String>,
+    agent: Option<String>,
     alert: Value,
     workspace: String,
 }
@@ -79,15 +67,43 @@ impl Ledger {
         self.live.retain(|l| open.holds(&l.alert));
     }
 
+    /// The agent went on working: its next wait is a new question.
+    pub(crate) fn forget_wait(&mut self, agent: &str) {
+        self.live
+            .retain(|l| !(l.request.is_none() && l.agent.as_deref() == Some(agent)));
+    }
+
     /// Records the question `alert` and returns what to show, or `None` when it is already on
-    /// screen.
+    /// screen. A request is its own question. A reported wait and a request of the same agent are
+    /// one question when exactly one of them has a request id.
     pub(crate) fn admit(&mut self, alert: &Value, workspace: &str, words: bool) -> Option<Note> {
-        let key = question_key(alert);
-        if self.live.iter().any(|l| l.key == key) {
+        let request = alert["request"].as_str().map(str::to_owned);
+        let agent = alert["agent"].as_str().map(str::to_owned);
+        if let Some(id) = &request
+            && self.live.iter().any(|l| l.request.as_ref() == Some(id))
+        {
             return None;
         }
+        if let Some(name) = &agent {
+            let same = |l: &Live| l.agent.as_ref() == Some(name);
+            if request.is_some() {
+                // Its reported wait already told the person; the request is that question.
+                if let Some(wait) = self
+                    .live
+                    .iter_mut()
+                    .find(|l| same(l) && l.request.is_none())
+                {
+                    wait.request = request;
+                    wait.alert = alert.clone();
+                    return None;
+                }
+            } else if self.live.iter().any(same) {
+                return None;
+            }
+        }
         self.live.push_back(Live {
-            key,
+            request,
+            agent,
             alert: alert.clone(),
             workspace: workspace.to_owned(),
         });
@@ -109,8 +125,21 @@ impl Ledger {
                 places.push(&live.workspace);
             }
         }
+        let mut agents: Vec<&str> = self
+            .live
+            .iter()
+            .filter_map(|l| l.agent.as_deref())
+            .collect();
+        agents.sort_unstable();
+        agents.dedup();
+        // Agents are counted only when each question is from another one.
+        let noun = if agents.len() == self.live.len() {
+            "agents"
+        } else {
+            "questions"
+        };
         Note {
-            title: format!("{} agents need you", self.live.len()),
+            title: format!("{} {noun} need you", self.live.len()),
             body: crate::app::text_safe::clean(&places.join(", "))
                 .chars()
                 .take(200)
@@ -206,6 +235,78 @@ mod tests {
         let note = ledger.admit(&ask("a", Some("r1")), "shop", true).unwrap();
         let all = format!("{} {}", note.title, note.body).to_lowercase();
         assert!(!all.contains("allow") && !all.contains("approve"), "{all}");
+    }
+
+    #[test]
+    fn two_open_requests_of_one_agent_are_two_questions_each_announced_until_answered() {
+        let mut ledger = Ledger::default();
+        assert!(ledger.admit(&ask("a", Some("r1")), "shop", true).is_some());
+        let second = ledger.admit(&ask("a", Some("r2")), "shop", true).unwrap();
+        assert_eq!(second.title, "2 questions need you");
+        // The first is answered: the second is still open and a third comes.
+        let open = Open {
+            requests: vec!["r2".into()],
+            ..Open::default()
+        };
+        ledger.purge(&open);
+        assert!(ledger.admit(&ask("a", Some("r3")), "shop", true).is_some());
+        // Both answered: a later question is new.
+        ledger.purge(&Open::default());
+        assert!(ledger.admit(&ask("a", Some("r4")), "shop", true).is_some());
+        // The same request twice is one question.
+        assert!(ledger.admit(&ask("a", Some("r4")), "shop", true).is_none());
+    }
+
+    #[test]
+    fn a_wait_followed_by_its_request_is_one_question_and_a_new_wait_after_working_is_new() {
+        let mut ledger = Ledger::default();
+        assert!(ledger.admit(&ask("a", None), "shop", true).is_some());
+        assert!(ledger.admit(&ask("a", Some("r1")), "shop", true).is_none());
+        // The request answered, the agent blocks again without a request: a new wait.
+        ledger.purge(&Open::default());
+        assert!(ledger.admit(&ask("a", None), "shop", true).is_some());
+        // blocked, working, blocked between two purges.
+        ledger.forget_wait("a");
+        assert!(ledger.admit(&ask("a", None), "shop", true).is_some());
+        // A request first, then the wait it caused: still one.
+        let mut ledger = Ledger::default();
+        assert!(ledger.admit(&ask("b", Some("r9")), "shop", true).is_some());
+        assert!(ledger.admit(&ask("b", None), "shop", true).is_none());
+    }
+
+    #[test]
+    fn a_reopened_window_with_both_questions_open_says_how_many() {
+        let mut ledger = Ledger::default();
+        let note = ledger.admit(&ask("a", Some("r1")), "shop", true);
+        assert!(note.unwrap().title.starts_with("Needs your decision"));
+        let mut fresh = Ledger::default();
+        fresh.admit(&ask("a", Some("r1")), "shop", true);
+        assert_eq!(
+            fresh
+                .admit(&ask("a", Some("r2")), "shop", true)
+                .unwrap()
+                .title,
+            "2 questions need you"
+        );
+    }
+
+    #[test]
+    fn the_count_names_agents_only_when_each_question_is_from_another_agent() {
+        let mut ledger = Ledger::default();
+        ledger.admit(&ask("a", Some("r1")), "shop", true);
+        assert_eq!(
+            ledger
+                .admit(&ask("b", Some("r2")), "shop", true)
+                .unwrap()
+                .title,
+            "2 agents need you"
+        );
+        let noone = json!({"id": "n9", "kind": "request", "agent": null, "request": "r5",
+            "title": "Needs your decision", "line": "x"});
+        assert_eq!(
+            ledger.admit(&noone, "shop", true).unwrap().title,
+            "3 questions need you"
+        );
     }
 
     #[test]

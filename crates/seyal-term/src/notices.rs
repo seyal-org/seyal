@@ -428,8 +428,7 @@ pub(super) fn failure(action: &str, code: &str, message: &str) -> (String, Optio
         && !text.to_lowercase().contains("try")
         && !text.contains("Settings")
     {
-        text.push(' ');
-        text.push_str(step);
+        text = format!("{text} {step}");
     }
     let mut detail = if action.is_empty() {
         format!("Error code: {code}")
