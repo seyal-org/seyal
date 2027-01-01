@@ -129,10 +129,7 @@ fn registry_failures_are_titled_by_the_catalogue_not_by_a_guess_at_the_verb() {
             assert!(!title.contains(garbled), "{title}");
         }
     }
-    assert_eq!(
-        app.failure_title("no.such_action"),
-        "That did not work"
-    );
+    assert_eq!(app.failure_title("no.such_action"), "That did not work");
     app.fail("power.keep_awake", "failed", "No power assertion.");
     let shown = app.notices.popups(notices::Mode::Important, Instant::now());
     assert!(

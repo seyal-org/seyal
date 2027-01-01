@@ -37,6 +37,8 @@ pub(in crate::app) struct AgentNode {
     pub depth: usize,
     pub message: Option<String>,
     pub state_secs: Option<u64>,
+    /// When the state began on the wall clock (ms since the epoch); absent from a 1.0.0 service.
+    pub state_since_ms: Option<u64>,
     pub dot: Dot,
     pub has_projection: bool,
     pub projection: Option<StateMark>,
@@ -394,6 +396,7 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 owned_tasks: super::owned_tasks::OwnedTasks::parse(&x["owned_tasks"]),
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
                 state_secs: x["state_secs"].as_u64(),
+                state_since_ms: x["state_since_ms"].as_u64(),
                 dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),
                 has_projection: x.get("state_id").is_some(),
                 projection: StateMark::parse(x),

@@ -22,6 +22,8 @@ pub(in crate::app) mod activity_groups;
 pub(in crate::app) use activity_groups::ActGroup;
 #[path = "right/changes_draw.rs"]
 mod changes_draw;
+#[path = "right/failed_draw.rs"]
+mod failed_draw;
 #[path = "right/local_time.rs"]
 pub(in crate::app) mod local_time;
 #[path = "right/review_draw.rs"]

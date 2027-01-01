@@ -551,6 +551,8 @@ impl Runtime {
                 "delivery": t.delivery, "verify_requested": e.verify_required || e.verify.is_some(),
                 "inferred": e.inferred.as_ref().map(|x| json!({"text": save_text.then(|| bounded(&x.text)), "source": x.source, "at_ms": x.at_ms}))});
             record["writer_stop_pending"] = e.writer_stop_pending.clone().unwrap_or(Value::Null);
+            // Read by this build only: an older reader ignores the key.
+            record["retried_as"] = json!(e.retried_as.as_deref().filter(|id| !id.is_empty()));
             if t.status == "orphaned" && e.orphaned_at_restart {
                 record["terminal_cause"] = json!(RESTART_CAUSE);
                 if let Some(session) = &e.restart_parent_session {
@@ -1154,6 +1156,10 @@ impl Runtime {
                         .as_array()
                         .and_then(|v| Some((v.first()?.as_u64()?, v.get(1)?.as_u64()?))),
                     access_read: r["access_read"] == true,
+                    retried_as: r["retried_as"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .map(String::from),
                     writer_held: Some(record_holds_writer(r)),
                     writer_release: r["writer_release"]
                         .as_object()

@@ -31,6 +31,9 @@ impl App {
                 json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
             ));
         }
+        if self.first_steps_shown() {
+            out.push(crate::app::first_steps::palette_row());
+        }
         out.push(palette_rows::local_row(
             super::super::move_flow::TAB_ROW,
             "Put this tab beside a pane, into another tab or into its own workspace.",
@@ -39,6 +42,20 @@ impl App {
         ));
         out.extend(self.transfer_rows());
         out.extend(self.review_palette_rows());
+        out.push(palette_rows::local_row(
+            "Give to Agent\u{2026}",
+            "Give the selected text, or the last command's output, to an agent with a sentence.",
+            "Agents",
+            serde_json::Value::Null,
+        ));
+        if self.waiting_agent(&self.focused).is_some() {
+            out.push(palette_rows::local_row(
+                "Waiting Messages\u{2026}",
+                "Show the messages waiting for this agent: edit, send now or remove them.",
+                "Agents",
+                serde_json::Value::Null,
+            ));
+        }
         out.push(palette_rows::settings_row());
         out.push(palette_rows::shortcuts_row());
         out.push(palette_rows::local_row(
@@ -79,6 +96,7 @@ impl App {
     pub(in crate::app) fn reset_palette_items(&mut self) {
         self.scopes_reset();
         self.form = None;
+        self.revert_open_preview();
         self.pick = None;
         self.probing = false;
         self.pending_action = None;

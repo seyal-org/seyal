@@ -7,12 +7,16 @@ mod accessibility;
 mod accessibility_tests;
 #[path = "agent_form.rs"]
 mod agent_form;
+#[path = "app/agent_reports.rs"]
+mod agent_reports;
 #[path = "agent_ui.rs"]
 mod agent_ui;
 #[path = "appearance.rs"]
 mod appearance;
 #[path = "approval.rs"]
 mod approval;
+#[path = "app/away.rs"]
+mod away;
 #[path = "backend.rs"]
 mod backend;
 #[cfg(feature = "embedded")]
@@ -30,8 +34,32 @@ mod commands;
 #[cfg(test)]
 #[path = "app/compat_tests.rs"]
 mod compat_tests;
+#[path = "app/command_place.rs"]
+mod command_place;
+#[path = "app/command_results.rs"]
+mod command_results;
+#[path = "app/command_results_a11y.rs"]
+mod command_results_a11y;
+#[path = "app/command_results_draw.rs"]
+mod command_results_draw;
+#[path = "app/command_results_sync.rs"]
+mod command_results_sync;
+#[cfg(test)]
+#[path = "app/command_results_tests.rs"]
+mod command_results_tests;
+#[path = "app/waiting.rs"]
+mod waiting;
+#[path = "app/waiting_a11y.rs"]
+mod waiting_a11y;
+#[path = "app/waiting_draw.rs"]
+mod waiting_draw;
+#[cfg(test)]
+#[path = "app/waiting_tests.rs"]
+mod waiting_tests;
 #[path = "app/compose.rs"]
 mod compose;
+#[path = "app/give_agent.rs"]
+mod give_agent;
 #[path = "app/compose_motion.rs"]
 mod compose_motion;
 #[cfg(test)]
@@ -67,10 +95,14 @@ mod editor_keys;
 mod events;
 #[path = "failed_marks.rs"]
 mod failed_marks;
+#[path = "app/failed_task.rs"]
+mod failed_task;
 #[path = "app/field_accessibility.rs"]
 mod field_accessibility;
 #[path = "app/field_editor.rs"]
 mod field_editor;
+#[path = "app/first_steps.rs"]
+mod first_steps;
 #[path = "app/folder_picker.rs"]
 mod folder_picker;
 #[path = "form.rs"]
@@ -200,6 +232,8 @@ mod palette;
 #[cfg(test)]
 #[path = "app/palette_flow_tests.rs"]
 mod palette_flow_tests;
+#[path = "palette_here.rs"]
+mod palette_here;
 #[path = "app/palette_input.rs"]
 mod palette_input;
 #[path = "app/palette_pick.rs"]
@@ -497,6 +531,10 @@ enum UserEvent {
     Transfer(transfer::Step),
     /// A palette search finished on its worker.
     PaletteReady,
+    /// The finished-commands list of a pane arrived on its worker.
+    CommandsReady,
+    /// The waiting messages of an agent arrived on their worker.
+    WaitingReady,
     /// The settings window's page data (shortcuts, agent programs) arrived on its worker.
     SettingsReady,
     /// Open the folder chooser for this form field.
@@ -515,6 +553,8 @@ enum UserEvent {
     PanelChanges(u64, String, Value),
     /// An answer to a review call made off the UI thread.
     Review(review_flow::Reply),
+    /// The failed-task card of a run, read off the window thread.
+    FailedCard(String, Vec<(String, String)>, failed_task::FailedRead),
     PanelState(Value),
     /// Bounded run detail, timeline, and maintenance work returned by the service worker.
     RunIo(panel_ctl::RunIoReply),
@@ -619,6 +659,10 @@ struct App {
     lit_list: rules::Watched,
     /// What the paste prompt shows about `pending_paste`.
     paste_summary: Option<paste_card::Summary>,
+    /// Buttons, chosen command and dropdown of finished commands (`command_results`).
+    commands: command_results::State,
+    /// Messages waiting for agents (`waiting`).
+    waiting: waiting::State,
     paste_focus: request_layout::Target,
     event_seq: u64,
     selecting: Option<String>,
@@ -782,6 +826,13 @@ struct App {
     /// The programs offered for resuming and the card now shown; asked once per window.
     restore_offer: Option<(restore_offer::Offer, usize)>,
     restore_offered: bool,
+    /// The first-open panel of a new profile (B6.1).
+    first_steps: first_steps::State,
+    /// Task text the next hand-over form opens with (a failed task given to another agent).
+    handover_fill: Option<String>,
+    away: away::State,
+    /// The one question about agent reports (A2.4).
+    agent_reports: agent_reports::State,
     /// An unexpected service restart, dismissible after its banner was presented.
     service_interruption: Option<restore_flow::InterruptionNotice>,
     scene_interruption: Option<String>,

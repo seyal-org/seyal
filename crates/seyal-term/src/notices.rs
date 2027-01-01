@@ -1015,10 +1015,7 @@ mod tests {
             failure_title(None, "session.prompt_jump"),
             "That did not work"
         );
-        assert_eq!(
-            failure_title(Some(""), "pane.close"),
-            "That did not work"
-        );
+        assert_eq!(failure_title(Some(""), "pane.close"), "That did not work");
         assert_eq!(failure_title(None, ""), "That did not work");
     }
 

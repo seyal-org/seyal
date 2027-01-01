@@ -201,15 +201,40 @@ fn ev(kind: &str, data: serde_json::Value) -> serde_json::Value {
 #[test]
 fn p17_a_turn_that_did_not_finish_is_not_told_as_finished() {
     for (data, want) in [
-        (json!({"stop_reason":"end_turn","state":"idle","settled":true}), "Finished a request"),
-        (json!({"stop_reason":"cancelled","state":"idle","settled":true}), "Was cancelled"),
-        (json!({"stop_reason":"max_tokens","state":"idle","settled":true}), "Stopped at a limit"),
-        (json!({"stop_reason":"max_turn_requests","state":"idle","settled":true}), "Stopped at a limit"),
-        (json!({"stop_reason":"adapter_error","state":"unknown","settled":false}), "Lost its connection"),
-        (json!({"stop_reason":"refusal","state":"failed","settled":true}), "Stopped with an error"),
-        (json!({"stop_reason":"odd","state":"idle"}), "A request ended"),
+        (
+            json!({"stop_reason":"end_turn","state":"idle","settled":true}),
+            "Finished a request",
+        ),
+        (
+            json!({"stop_reason":"cancelled","state":"idle","settled":true}),
+            "Was cancelled",
+        ),
+        (
+            json!({"stop_reason":"max_tokens","state":"idle","settled":true}),
+            "Stopped at a limit",
+        ),
+        (
+            json!({"stop_reason":"max_turn_requests","state":"idle","settled":true}),
+            "Stopped at a limit",
+        ),
+        (
+            json!({"stop_reason":"adapter_error","state":"unknown","settled":false}),
+            "Lost its connection",
+        ),
+        (
+            json!({"stop_reason":"refusal","state":"failed","settled":true}),
+            "Stopped with an error",
+        ),
+        (
+            json!({"stop_reason":"odd","state":"idle"}),
+            "A request ended",
+        ),
     ] {
-        assert_eq!(say(ev("turn_ended", data.clone()), true).unwrap(), want, "{data}");
+        assert_eq!(
+            say(ev("turn_ended", data.clone()), true).unwrap(),
+            want,
+            "{data}"
+        );
     }
 }
 
@@ -217,7 +242,10 @@ fn p17_a_turn_that_did_not_finish_is_not_told_as_finished() {
 fn p17_a_closed_run_is_ended_not_finished() {
     for (reason, want) in [
         ("pane closed", "Ended. Its pane was closed."),
-        ("detached", "Seyal stopped following it. Its program kept running."),
+        (
+            "detached",
+            "Seyal stopped following it. Its program kept running.",
+        ),
         ("program exited", "Ended. Its program exited."),
         ("", "Ended."),
     ] {
@@ -230,17 +258,39 @@ fn p17_a_closed_run_is_ended_not_finished() {
 #[test]
 fn p17_given_only_with_a_task_receipt_otherwise_started() {
     let managed = json!({"source":"seyal","kind":"managed","data":{"parent_run_id":"r-lead"}});
-    let untasked = Who { tasked: false, ..who(true) };
-    assert_eq!(timeline_line(&managed, &untasked).unwrap().text, "lead started api");
+    let untasked = Who {
+        tasked: false,
+        ..who(true)
+    };
+    assert_eq!(
+        timeline_line(&managed, &untasked).unwrap().text,
+        "lead started api"
+    );
     assert_eq!(say(managed, true).unwrap(), "lead gave this task to api");
 }
 
 #[test]
 fn p17_a_helper_that_ended_is_told_as_ended_with_its_kind() {
-    let ended = say(ev("subagent", json!({"id":"s1","kind":"explorer","active":false})), true);
+    let ended = say(
+        ev(
+            "subagent",
+            json!({"id":"s1","kind":"explorer","active":false}),
+        ),
+        true,
+    );
     assert_eq!(ended.unwrap(), "A helper agent ended");
-    let line = timeline_line(&ev("subagent", json!({"id":"s1","kind":"explorer","active":true})), &who(true)).unwrap();
-    assert_eq!((line.text.as_str(), line.detail.as_deref()), ("Started a helper agent", Some("explorer")));
+    let line = timeline_line(
+        &ev(
+            "subagent",
+            json!({"id":"s1","kind":"explorer","active":true}),
+        ),
+        &who(true),
+    )
+    .unwrap();
+    assert_eq!(
+        (line.text.as_str(), line.detail.as_deref()),
+        ("Started a helper agent", Some("explorer"))
+    );
 }
 
 #[test]
@@ -250,7 +300,11 @@ fn p17_merging_keeps_the_later_reason_and_never_mixes_tasks_or_details() {
     let lines = tell(
         &[
             e(0, "report", json!({"state":"blocked"})),
-            e(10, "state", json!({"state":"blocked","wait":"Which database version?"})),
+            e(
+                10,
+                "state",
+                json!({"state":"blocked","wait":"Which database version?"}),
+            ),
         ],
         &who(true),
         None,
@@ -259,17 +313,37 @@ fn p17_merging_keeps_the_later_reason_and_never_mixes_tasks_or_details() {
     assert_eq!(lines[0].detail.as_deref(), Some("Which database version?"));
     let two_reasons = tell(
         &[
-            e(0, "state", json!({"state":"blocked","wait":"First question"})),
-            e(10, "state", json!({"state":"blocked","wait":"Second question"})),
+            e(
+                0,
+                "state",
+                json!({"state":"blocked","wait":"First question"}),
+            ),
+            e(
+                10,
+                "state",
+                json!({"state":"blocked","wait":"Second question"}),
+            ),
         ],
         &who(true),
         None,
     );
-    assert_eq!(two_reasons.len(), 2, "different details are different facts");
+    assert_eq!(
+        two_reasons.len(),
+        2,
+        "different details are different facts"
+    );
     let tasks = tell(
         &[
-            e(0, "task", json!({"id":"t1","status":"failed","state_word":"failed"})),
-            e(10, "task", json!({"id":"t2","status":"failed","state_word":"failed"})),
+            e(
+                0,
+                "task",
+                json!({"id":"t1","status":"failed","state_word":"failed"}),
+            ),
+            e(
+                10,
+                "task",
+                json!({"id":"t2","status":"failed","state_word":"failed"}),
+            ),
         ],
         &who(true),
         None,
@@ -295,17 +369,32 @@ fn p17_each_completed_request_keeps_its_own_finished_line() {
     let texts: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
     assert_eq!(
         texts,
-        ["Finished a request", "Finished a request", "Finished a request", "Ended. Its pane was closed."]
+        [
+            "Finished a request",
+            "Finished a request",
+            "Finished a request",
+            "Ended. Its pane was closed."
+        ]
     );
 }
 
 #[test]
 fn p17_a_long_question_is_cut_at_the_end_of_a_word() {
     let text = "Please add a refund endpoint that validates the amount and records every attempt in the audit log before anything is sent to the payment provider";
-    let said = say(json!({"source":"seyal","kind":"prompt","data":{"text":text,"text_retained":true}}), true).unwrap();
+    let said = say(
+        json!({"source":"seyal","kind":"prompt","data":{"text":text,"text_retained":true}}),
+        true,
+    )
+    .unwrap();
     assert!(said.ends_with("\u{2026}\u{201d}"), "{said}");
-    let body = said.trim_start_matches("Was asked: \u{201c}").trim_end_matches("\u{201d}").trim_end_matches('\u{2026}');
+    let body = said
+        .trim_start_matches("Was asked: \u{201c}")
+        .trim_end_matches("\u{201d}")
+        .trim_end_matches('\u{2026}');
     assert!(text.starts_with(body), "{body}");
-    assert!(text[body.len()..].starts_with(' '), "not in the middle of a word: {body}");
+    assert!(
+        text[body.len()..].starts_with(' '),
+        "not in the middle of a word: {body}"
+    );
     assert_eq!(cut_at_word("short", 112), "short");
 }

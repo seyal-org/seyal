@@ -5,6 +5,21 @@ description: "Find text, jump between commands, select with the keyboard, type i
 
 The keys on this page are the macOS defaults. Every command is also in the palette: press **Cmd+Shift+P** and type its name.
 
+## Copy one command and its result
+
+**Not in release 1.0.0.** When your shell is bash or zsh with Seyal's shell integration, Seyal knows where each command started and ended. Point at a finished command, or choose it with the previous and next prompt keys, and a small strip shows how long it took (with "failed" after a non-zero exit), **Copy Output**, an arrow and **Run Again**.
+
+- **Copy Output** copies the output. The arrow also offers **Command** (exactly as you typed it, as the shell reported it, several lines, quotes and tabs included) and **Command and Output**, each with its number of lines.
+- What you copy has no prompt, right prompt, colours or line breaks made by the window width, and it holds every line, also those scrolled away. If the start of a very long output is no longer kept (see `term.scrollback_bytes`), the notice says how many lines were copied and that the beginning is gone.
+
+**Not in release 1.0.0.** **Edit > Give to Agent...** gives the selected text (or, with nothing selected, the chosen or last command's output) to an agent with a sentence. The card shows exactly the lines that are sent. Lines that do not fit are cut and not sent, control and hidden characters are removed. A working agent gets it when it is done (as one line, breaks shown as a return mark), a free agent or one whose state Seyal cannot tell gets it now, an agent that is waiting on a question only gets it when done, and **New agent** starts in its own copy of the project. From a pane with an environment label the card names the server the lines come from.
+
+**Not in release 1.0.0.** Messages that wait for an agent show at the bottom of its pane, up to two of them and "and N more", each with **Edit**, **Send Now** and **Remove**. The strip sits only on rows that hold no text and never on the line you type in, so it never covers anything. Where there is no such room (a small pane of about 50 by 10, a full-screen agent, text at the bottom) a count in the pane header opens the same list as a popover; **Waiting Messages...** in the command palette opens it with the keys (arrows move, Return presses, Backspace removes, Esc closes). **Edit** opens the message in a text field: Return saves and Esc leaves it as it was. The message keeps waiting while you edit, so if the agent takes it first it is sent as it was and the change is refused with a note. **Remove** shows a notice with **Undo**. If the agent failed, asks a question, waits for an approval or has ended, the messages stay and the strip says why; **Send Now** is dimmed, and pressing it shows Core's refusal. Nothing is typed into a question, a shell or an ended agent. Waiting messages are kept in memory by the Seyal service: a restarted window shows them again, a restarted service does not. **Give to Agent...** is also in the terminal's right-click menu beside **Copy**; its list shows working agents first and starts on the agent the lines come from, else on a free one.
+- **Run Again** types the command into the prompt line of the same pane. It never presses Return. It passes the same check as a paste, so a protected or remote pane asks first.
+- **Cmd+Shift+C** copies the output of the chosen or last command when no text is selected; with text selected it copies the selection as before. **Cmd+Option+Shift+C** copies the command and its output. On Linux these are **Ctrl+Shift+C** and **Ctrl+Alt+Shift+C**. The **Edit** menu has the same items.
+
+The strip never covers text. If the right side of the command's line is taken, for example by a right prompt, it moves to a free line of that command or above it. If no line has room, nothing is drawn, and the keys and the menu still work. No buttons appear where the shell does not report its commands (an ssh session to a server without integration), in a full-screen program, or on an agent's own screen. Agents and the CLI use the same actions, `session.command_results` and `session.copy_command`, within the access they already have.
+
 ## Find text in a pane
 
 Press **Cmd+F** and type. The view jumps to the first match, and the bar shows your position, such as `3/12`.
@@ -19,7 +34,7 @@ To find a pane instead, press **Cmd+/** or choose **Search All Panes** in the pa
 
 ## Jump between commands
 
-Press **Cmd+Option+Up** or **Cmd+Option+Down** in 1.0.0 to scroll to the previous or next prompt. **Not in release 1.0.0**. The new keys are **Cmd+Shift+Up/Down** on macOS and **Ctrl+Alt+Shift+Page Up/Page Down** on Linux. Past the last prompt, the view returns to the live screen. Nothing is sent to your shell.
+Press **Cmd+Shift+Up** or **Cmd+Shift+Down** (**Ctrl+Alt+Shift+Page Up** or **Page Down** on Linux) to scroll to the previous or next prompt. **Not in release 1.0.0**, which used **Cmd+Option+Up/Down** (**Ctrl+Alt+Shift+Up/Down** on Linux); those keys now move focus between panes. Past the last prompt, the view returns to the live screen. Nothing is sent to your shell.
 
 This works in zsh, bash and fish while `terminal.shell_integration` is on, which is the default. The setting affects shells you start after changing it.
 

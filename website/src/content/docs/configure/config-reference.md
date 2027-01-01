@@ -144,6 +144,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.subagents` | `"suppress"` | Whether Core creates separate alerts for sub-agents. |
 | `notify.show_words` | `true` | Whether system notifications carry the agent’s name and its question or error. Off, a notification says only “An agent needs you” and names the workspace; several at once become “3 agents need you”. Turn it off before you share your screen. **Not in release 1.0.0.** |
 | `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. An agent that needs input and an approval card still appear. Requests remain in the inbox. |
+| `ui.away_minutes` | `30` | After this many minutes without any input or focus in the window, one card lists what needs you, failed, finished and still runs when you come back (0 to 1440; 0 turns it off). Not in release 1.0.0. |
 | `ui.attention_snooze_minutes` | `60` | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Set it in the config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly when the time is up, and at once if the pane shows a new outcome. |
 | `term.bell` | `"visual"` | How a bell from a program is announced: its BEL, or an OSC 9 or OSC 777 notification. |
 
@@ -230,7 +231,7 @@ Environment labels and protected targets. See [Environment labels](/terminal/con
 
 ### Kubernetes
 
-These settings are not shown in the Settings window. See [Kubernetes contexts](/terminal/connecting-machines/#kubernetes-contexts).
+These settings are not shown in the Settings window. See [Kubernetes contexts](/terminal/kubernetes/#kubernetes-contexts).
 
 | Key | Default | Use |
 | --- | --- | --- |

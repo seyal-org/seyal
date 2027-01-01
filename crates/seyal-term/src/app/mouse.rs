@@ -723,7 +723,12 @@ impl App {
         if self.cx_press() || covered_pane {
             return;
         }
-        if self.toast_click() || self.strip_click() || self.restore_notice_click() {
+        if self.toast_click()
+            || self.strip_click()
+            || self.restore_notice_click()
+            || self.first_steps_click()
+            || self.away_click()
+        {
             return;
         }
         if self.renaming_sidebar_item() {
@@ -772,7 +777,9 @@ impl App {
                 return;
             }
         }
-        if self.begin_agents_drag()
+        if self.waiting_press()
+            || self.command_press()
+            || self.begin_agents_drag()
             || self.begin_sidebar_drag()
             || self.begin_right_drag()
             || self.activate_toolbar_at_pointer()
@@ -864,6 +871,8 @@ impl App {
             return;
         }
         self.hover_selects_row();
+        self.command_hover_moved();
+        self.waiting_hover_moved();
         // A drag over diff lines, or in a form's text, has the pointer until the button comes up.
         if self.panels.review.drag.is_some() {
             return self.review_drag_moved();
@@ -1224,6 +1233,7 @@ impl App {
             && index != self.selected
         {
             self.selected = index;
+            self.pick_preview();
             self.list_is_mine();
             self.force_dirty = true;
             self.sync();

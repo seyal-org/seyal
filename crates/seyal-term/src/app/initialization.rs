@@ -10,6 +10,9 @@ impl App {
         let (palette_tx, palette_rx) = std::sync::mpsc::channel();
         let (pane_search_tx, pane_search_rx) = std::sync::mpsc::channel();
         let (prep_tx, prep_rx) = std::sync::mpsc::channel();
+        // A window that ended while a theme was being tried leaves it in the service, where it would
+        // colour every new terminal. A refusal changes nothing: the colours stay as they are.
+        let _ = rt.call("theme.revert", json!({}));
         let keys = reread::answer_of(
             "keys.list",
             rt.call("keys.list", json!({"include_disabled":true})),
@@ -75,6 +78,8 @@ impl App {
             confirm_arrived: None,
             lit_list: Default::default(),
             paste_summary: None,
+            commands: Default::default(),
+            waiting: Default::default(),
             paste_focus: request_layout::Target::NotNow,
             event_seq: 0,
             selecting: None,
@@ -192,6 +197,10 @@ impl App {
             restore_notices: Default::default(),
             restore_offer: None,
             restore_offered: false,
+            first_steps: Default::default(),
+            handover_fill: None,
+            away: Default::default(),
+            agent_reports: Default::default(),
             service_interruption: None,
             scene_interruption: None,
             layout_notice: None,

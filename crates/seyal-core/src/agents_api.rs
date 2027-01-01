@@ -848,6 +848,7 @@ impl Runtime {
         if ag.last_state != action_state && !settling {
             ag.last_state = action_state;
             ag.state_since = now;
+            ag.state_since_ms = crate::agents::now_ms();
         }
         let changed = ag.last_display_state != st || ag.last_wait != kind;
         let approval_guarded = ag.approval_guard.is_some();

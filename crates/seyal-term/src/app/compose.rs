@@ -412,6 +412,7 @@ impl App {
         // the focus. Drawn over the text in the chrome layer, so it costs no cell instance.
         let mut hollow_cursors: Vec<([f32; 4], [f32; 4], bool)> = Vec::new();
         let mut unthemed = Vec::new();
+        self.waiting_frame(&geometry);
         let frame_views = layout_preview.as_deref().unwrap_or(&self.views);
         let previewing_layout = self.layout_picker_previewing();
         let frame_focus = self.layout_picker_focused().to_owned();
@@ -970,10 +971,32 @@ impl App {
             self.draw_arrange_hint(&mut chrome, self.banner_area(&geometry), colors);
         }
         self.draw_restore_strips(&mut chrome, &geometry, colors);
+        self.draw_first_steps(
+            &mut chrome,
+            colors,
+            s.cursor
+                .map(|c| (f32::from(c.y) + 1.0) * self.cell.1 / self.scale),
+        );
+        self.draw_away(
+            &mut chrome,
+            colors,
+            s.cursor
+                .map(|c| (f32::from(c.y) + 1.0) * self.cell.1 / self.scale),
+        );
         self.recovery_refresh();
         self.watch_list();
         self.cx_reads();
         popover::draw_pane_close(self, &mut chrome, &geometry);
+        self.commands_frame();
+        let command = self.command_target();
+        self.commands.a11y = command
+            .as_ref()
+            .map(|target| command_results_a11y::shown(self, target));
+        if let Some(target) = command {
+            command_results_draw::draw(self, &mut chrome, &target, colors);
+        }
+        self.waiting.a11y = super::waiting_a11y::shown(self);
+        super::waiting_draw::draw(self, &mut chrome, colors);
         panels::draw_popups(
             &mut chrome,
             &self.popup_layout(),

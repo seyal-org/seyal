@@ -1119,3 +1119,12 @@ fn p20c_theme_file_row_requires_service_support_for_create_only_import() {
             .all(|row| row["key"] != palette_rows::THEME_FILE_ROW)
     );
 }
+
+#[test]
+fn a_theme_left_by_a_window_that_crashed_is_put_back_when_a_window_starts() {
+    let rt = Runtime::new();
+    rt.call("theme.preview", json!({"name": "sand"})).unwrap();
+    assert!(!rt.call("theme.list", json!({})).unwrap()["preview"].is_null());
+    let _window = App::with_runtime(None, rt.clone());
+    assert!(rt.call("theme.list", json!({})).unwrap()["preview"].is_null());
+}

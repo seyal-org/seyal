@@ -85,7 +85,9 @@ mod tests {
 
     #[test]
     fn head_and_baseline_match_git_for_loose_packed_and_linked_checkouts() {
-        let dir = crate::test_support::unique_dir("meta-files").canonicalize().unwrap();
+        let dir = crate::test_support::unique_dir("meta-files")
+            .canonicalize()
+            .unwrap();
         git(&dir, &["init", "-q"]);
         git(&dir, &["commit", "-qm", "one", "--allow-empty"]);
         let head = git(&dir, &["rev-parse", "HEAD"]);
@@ -94,9 +96,22 @@ mod tests {
         git(&dir, &["pack-refs", "--all"]);
         assert_eq!(head_oid(&dir), Some(head.clone()));
         let linked = dir.join("linked");
-        git(&dir, &["worktree", "add", "-q", "-b", "topic", linked.to_str().unwrap()]);
+        git(
+            &dir,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "topic",
+                linked.to_str().unwrap(),
+            ],
+        );
         git(&linked, &["commit", "-qm", "two", "--allow-empty"]);
-        assert_eq!(head_oid(&linked), Some(git(&linked, &["rev-parse", "HEAD"])));
+        assert_eq!(
+            head_oid(&linked),
+            Some(git(&linked, &["rev-parse", "HEAD"]))
+        );
         assert_ne!(head_oid(&linked), head_oid(&dir));
         assert_eq!(resolve_ref(&dir.join(".git"), "refs/heads/../x"), None);
         std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/nothing\n").unwrap();

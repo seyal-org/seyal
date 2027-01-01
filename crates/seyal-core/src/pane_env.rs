@@ -111,6 +111,7 @@ fn add_pane_agent(
             transcript: None,
             created: now,
             state_since: now,
+            state_since_ms: crate::agents::now_ms(),
             observed_work_ended: None,
             last_state: crate::agent::State::Unknown,
             last_display_state: crate::agent::State::Unknown,
@@ -652,20 +653,20 @@ impl Runtime {
             }
             let (profile, marker, hook_kinds, transcript_anchor) = self
                 .x_inner(|i| {
-                    i.manifest
-                        .active
-                        .kind(&h.kind)
-                        .and_then(|kind| {
-                            let anchor = kind.transcript.as_ref().and_then(|t| t.outcome.as_ref())
-                                .filter(|outcome| outcome.event == h.event)
-                                .map(|outcome| outcome.anchor_field.clone());
-                            Some((
-                                kind.hooks.clone()?,
-                                i.manifest.active_marker.clone(),
-                                i.manifest.active.manifest.hook_profile_kinds(),
-                                anchor,
-                            ))
-                        })
+                    i.manifest.active.kind(&h.kind).and_then(|kind| {
+                        let anchor = kind
+                            .transcript
+                            .as_ref()
+                            .and_then(|t| t.outcome.as_ref())
+                            .filter(|outcome| outcome.event == h.event)
+                            .map(|outcome| outcome.anchor_field.clone());
+                        Some((
+                            kind.hooks.clone()?,
+                            i.manifest.active_marker.clone(),
+                            i.manifest.active.manifest.hook_profile_kinds(),
+                            anchor,
+                        ))
+                    })
                 })
                 .ok_or_else(|| {
                     if h.revision.is_some() {
@@ -702,8 +703,12 @@ impl Runtime {
                     transcript_anchor.as_deref(),
                 ));
             }
-            let (fields, submit_digest, submit) =
-                crate::hooks::intake_fields(&profile, &h.event, &h.fields, transcript_anchor.as_deref());
+            let (fields, submit_digest, submit) = crate::hooks::intake_fields(
+                &profile,
+                &h.event,
+                &h.fields,
+                transcript_anchor.as_deref(),
+            );
             h.fields = fields;
             a.message = None;
             supplied_wait = None;
@@ -812,8 +817,8 @@ impl Runtime {
                 }
                 self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &receipt_fields);
             }
-            if let Some(queued) = self
-                .queue_transcript_outcome(&a.pane, &h.kind, &h.event, fields, &profile)
+            if let Some(queued) =
+                self.queue_transcript_outcome(&a.pane, &h.kind, &h.event, fields, &profile)
             {
                 return queued;
             }

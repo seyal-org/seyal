@@ -748,20 +748,30 @@ fn hovering_a_palette_row_moves_the_selection() {
 }
 
 #[test]
-fn an_empty_query_lists_every_tab_first_with_tile_location_and_slot() {
+fn an_empty_query_lists_every_tab_after_the_place_rows_with_tile_location_and_slot() {
     let (mut app, _) = app_with_real_tabs(2);
     app.snapshot_mode = true;
     app.viewport_size = (1180, 740);
     app.set_overlay(Overlay::Palette);
     app.reset_palette_items();
     app.settle_palette();
-    let jump: Vec<&Value> = app
+    // What fits this place leads (at most five rows), then every tab, together and in order.
+    let first = app
         .filtered
         .iter()
+        .position(|r| r["tab"].is_object())
+        .expect("tabs are listed");
+    assert!(first <= 5, "{:?}", app.filtered);
+    let jump = app.filtered[first..]
+        .iter()
         .take_while(|r| r["tab"].is_object())
-        .collect();
-    assert_eq!(jump.len(), 2, "{:?}", app.filtered);
-    assert!(app.filtered.iter().skip(2).all(|r| !r["tab"].is_object()));
+        .count();
+    assert_eq!(jump, 2, "{:?}", app.filtered);
+    assert!(
+        app.filtered[first + 2..]
+            .iter()
+            .all(|r| !r["tab"].is_object())
+    );
     let texts = drawn(&app, 1180.0, 740.0);
     assert!(has(&texts, "Tabs"), "{texts:?}");
     for tab in crate::app::tab_jump::tabs(&app, true) {
@@ -771,7 +781,7 @@ fn an_empty_query_lists_every_tab_first_with_tile_location_and_slot() {
     assert!(has(&texts, &slot_hint(1)) && has(&texts, &slot_hint(2)));
     // Choosing one switches to it.
     app.animations = false;
-    app.run_palette_entry(1);
+    app.run_palette_entry(first + 1);
     assert!(app.overlay == Overlay::None);
 }
 

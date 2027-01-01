@@ -101,6 +101,8 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 With a pane token that can delegate, use `seyal_agent_guide` with `{"workers":true}` to discover eligible profiles. Use `seyal_agent_task` to assign work in that pane’s own tree or start an authorized child. Wait with `seyal_agent_await`, then read the [reply for the assignment](/agents/coordination/#read-an-agents-reply) with `seyal_agent_reply`. Worker discovery requires a live lead or the local owner. An external client with access to `agent.presets` can use `seyal_call` with `{"action":"agent.presets","params":{}}` to get the same profiles as **New Agent Task**.
 
+**Not in release 1.0.0.** `seyal_agent_task` accepts an optional `title` of up to 40 characters, a verb and a thing such as “Add refund tests”, which names the assignment in the window.
+
 The older `seyal_agent_handover` name still accepts calls subject to the same permissions. Choose the full profile to see its schema in `tools/list`.
 
 ## Long waits and concurrent calls

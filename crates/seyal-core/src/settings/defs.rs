@@ -321,6 +321,12 @@ pub const DEFS: &[Def] = &[
         description: "How long Snooze hides a pane's failed, exited or finished status, in minutes. It comes back quietly when the time is up, and at once if the pane shows a new outcome",
     },
     Def {
+        key: "ui.away_minutes",
+        kind: Kind::Int(0, 1440),
+        default: || json!(30),
+        description: "After this many minutes without any input or focus in the window, one card lists what needs you, failed, finished and still runs when you come back, in minutes. 0 turns it off",
+    },
+    Def {
         key: "ui.pane_padding",
         kind: Kind::Int(0, 24),
         default: || json!(18),

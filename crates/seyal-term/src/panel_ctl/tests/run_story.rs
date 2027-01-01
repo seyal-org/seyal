@@ -53,7 +53,10 @@ fn view(app: &App) -> RunView {
 #[test]
 fn ask_for_a_change_asks_the_same_agent_through_agent_prompt() {
     let mut app = story_app(live_run());
-    app.panels.activity.agents.push(agent_of("api", "run-story"));
+    app.panels
+        .activity
+        .agents
+        .push(agent_of("api", "run-story"));
     click_button(&mut app, 1);
     assert_eq!(app.pending_action.as_deref(), Some("agent.prompt"));
     assert_eq!(app.param_values.get("agent"), Some(&json!("api")));
@@ -179,7 +182,10 @@ fn export_pin_and_prune_are_rows_under_details_and_their_keys_still_act() {
 fn a_screen_reader_presses_the_buttons_and_the_run_actions() {
     use accesskit::NodeId;
     let mut app = story_app(live_run());
-    app.panels.activity.agents.push(agent_of("api", "run-story"));
+    app.panels
+        .activity
+        .agents
+        .push(agent_of("api", "run-story"));
     app.panels.run_evidence.as_mut().unwrap().details_open = true;
     let press = |app: &mut App, label: &str| {
         let panels =
@@ -213,6 +219,7 @@ fn agent_of(name: &str, run_id: &str) -> crate::app::panels::AgentNode {
         kind: None,
         depth: 0,
         state_secs: None,
+        state_since_ms: None,
         message: None,
         dot: crate::app::agent_ui::Dot::Working,
         has_projection: false,
@@ -242,7 +249,10 @@ fn p17_ask_for_a_change_reaches_the_agent_only_while_this_run_is_its_own() {
     use crate::app::panels::run_now::NowButtonKind;
     // Press: the agent of that name works on another run now.
     let mut app = story_app(live_run());
-    app.panels.activity.agents.push(agent_of("api", "run-later"));
+    app.panels
+        .activity
+        .agents
+        .push(agent_of("api", "run-later"));
     app.press_run_button(NowButtonKind::Ask);
     assert_eq!(app.pending_action, None, "refused, no text field opened");
     assert!(
@@ -252,7 +262,10 @@ fn p17_ask_for_a_change_reaches_the_agent_only_while_this_run_is_its_own() {
     );
     // Submit: the run changed between the press and the text being sent.
     let mut app = story_app(live_run());
-    app.panels.activity.agents.push(agent_of("api", "run-story"));
+    app.panels
+        .activity
+        .agents
+        .push(agent_of("api", "run-story"));
     app.press_run_button(NowButtonKind::Ask);
     assert_eq!(app.pending_action.as_deref(), Some("agent.prompt"));
     app.panels.activity.agents[0].run_id = Some("run-later".into());
@@ -284,7 +297,10 @@ fn p17_a_live_run_keeps_its_title_and_failed_task_through_refresh_and_close() {
     assert_eq!(open.pill.words, "Working");
     assert_eq!(open.name, "Add refunds", "the title reaches the open run");
     let failed = refresh(&mut app, row("done", "live", true));
-    assert_eq!(failed.pill.words, "Failed", "live and done, but a task failed");
+    assert_eq!(
+        failed.pill.words, "Failed",
+        "live and done, but a task failed"
+    );
     let closed = refresh(&mut app, row("done", "closed", true));
     assert_eq!(closed.pill.words, "Failed");
     assert!(app.panels.run_evidence.as_ref().unwrap().task_given);

@@ -221,6 +221,8 @@ impl ApplicationHandler<UserEvent> for App {
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
                         && (self.cx_accessible_click(request.target_node)
+                            || self.command_a11y_click(request.target_node)
+                            || self.waiting_a11y_click(request.target_node)
                             || self.accessible_chip_click(request.target_node)) => {}
                 // Pop-up rows first, by their own id range, whatever else is open.
                 accesskit_winit::WindowEvent::ActionRequested(request)
@@ -240,6 +242,13 @@ impl ApplicationHandler<UserEvent> for App {
                         self.settings_activate(hit.target.clone());
                     }
                 }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.overlay == Overlay::None
+                        && request.target_node.0 >= away::A11Y_AWAY
+                        && request.target_node.0 < away::A11Y_AWAY + 0x200
+                        && self.away_access_click(request.target_node.0) => {}
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
@@ -400,6 +409,7 @@ impl ApplicationHandler<UserEvent> for App {
                         )
                     })
                 });
+                self.waiting_events(&events);
                 self.apply_events(events);
                 if mail_changed {
                     self.refresh_agent_status();
@@ -418,6 +428,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ServiceStopped => el.exit(),
             UserEvent::PanelChanges(ticket, repo, value) => {
                 self.apply_changes_response(ticket, repo, value);
+                self.sync();
+            }
+            UserEvent::FailedCard(run_id, key, read) => {
+                self.failed_card_read(&run_id, key, read);
                 self.sync();
             }
             UserEvent::Review(reply) => {
@@ -536,6 +550,14 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
                 self.sync();
             }
+            UserEvent::WaitingReady => {
+                self.waiting_take_replies();
+                self.sync();
+            }
+            UserEvent::CommandsReady => {
+                self.commands_take_replies();
+                self.sync();
+            }
             UserEvent::PaletteReady => {
                 self.poll_palette();
                 self.sync();
@@ -620,6 +642,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::MouseWheel { .. } | WindowEvent::Focused(false) => self.dismiss_hints(),
             _ => {}
+        }
+        if self.away_event(&e) {
+            return;
         }
         if self.window_mode
             && matches!(

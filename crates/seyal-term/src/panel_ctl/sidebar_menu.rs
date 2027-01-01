@@ -123,7 +123,16 @@ impl App {
             .filter(|path| path.is_absolute())
     }
 
-    fn show_sidebar_menu(&mut self, target: NavigationTarget, anchor: super::super::Point) {
+    #[cfg(test)]
+    pub(crate) fn show_sidebar_menu_in_text_for_test(&mut self, pane: &str) {
+        self.show_sidebar_menu_with(NavigationTarget::Pane(pane.to_owned()), [10.0, 10.0], true);
+    }
+
+    pub(in crate::app) fn show_sidebar_menu(
+        &mut self,
+        target: NavigationTarget,
+        anchor: super::super::Point,
+    ) {
         self.show_sidebar_menu_with(target, anchor, false);
     }
 
@@ -179,6 +188,7 @@ impl App {
             ],
             NavigationTarget::Pane(_) if in_text => vec![
                 CopySelection,
+                GiveToAgent,
                 PasteText,
                 FindInPane,
                 SplitPaneRight,
@@ -201,6 +211,8 @@ impl App {
                     .is_some_and(|row| row.agent.is_some())
                 {
                     actions.push(HandoffAgent);
+                } else {
+                    actions.push(GiveToAgent);
                 }
                 if self.transfer_host(id).is_some() {
                     actions.push(DownloadFromHost);
@@ -519,6 +531,13 @@ impl App {
                         self.open_cross_folder_handoff(&agent, &id);
                     }
                 }
+                (GiveToAgent, NavigationTarget::Pane(id)) => {
+                    if self.focused != id {
+                        self.terminal_input("pane.focus", json!({"pane": id}));
+                        self.focused = id;
+                    }
+                    self.give_to_agent();
+                }
                 (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),
                 (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {
                     if let Some(key) = self
@@ -655,6 +674,7 @@ impl App {
                 Some(RightHit::RunSegment(index)) => {
                     self.click_run_segment(index);
                 }
+                Some(RightHit::NeedsCard) if self.failed_card_click(layout.card, point) => {}
                 Some(RightHit::NeedsCard) => {
                     self.open_run_attention();
                 }
@@ -1078,7 +1098,9 @@ impl App {
             });
             return true;
         }
-        if focus == PanelFocus::Right && (self.review_key(key) || self.changes_key(key)) {
+        if focus == PanelFocus::Right
+            && (self.review_key(key) || self.changes_key(key) || self.failed_card_key(key))
+        {
             return true;
         }
         if focus == PanelFocus::Right

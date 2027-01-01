@@ -95,16 +95,21 @@ mod tests {
             .cloned()
             .expect("a run with a title");
         let mut probe = row.clone();
-        assert_eq!(probe.summary(60)["task_given"], true, "the worker has a receipt");
+        assert_eq!(
+            probe.summary(60)["task_given"],
+            true,
+            "the worker has a receipt"
+        );
         assert_eq!(probe.summary(60)["task_failed"], false);
         let id = probe.run_id.clone();
         probe.tasks.insert(
             "t98".into(),
             json!({"id":"t98","status":"undelivered","run_id":id}),
         );
-        probe
-            .tasks
-            .insert("t99".into(), json!({"id":"t99","status":"failed","run_id":"r-other"}));
+        probe.tasks.insert(
+            "t99".into(),
+            json!({"id":"t99","status":"failed","run_id":"r-other"}),
+        );
         assert_eq!(probe.summary(60)["task_failed"], true);
         probe.tasks.retain(|id, _| id != "t98");
         assert_eq!(
@@ -116,7 +121,10 @@ mod tests {
         store::save(&root, &row).unwrap();
         let dir = root.join(&row.run_id);
         let record = fs::read_to_string(dir.join(store::FILE)).unwrap();
-        assert!(!record.contains("Add refund"), "run.json stays as 1.0.0 reads it");
+        assert!(
+            !record.contains("Add refund"),
+            "run.json stays as 1.0.0 reads it"
+        );
         assert!(!record.contains("\"title\""), "{record}");
         assert!(dir.join(super::FILE).exists());
         let (back, _) = store::read_for_test(&root, &row.run_id).unwrap();
@@ -155,19 +163,29 @@ mod tests {
         for (n, status) in [("t9", "failed"), ("t10", "done")] {
             row.tasks.insert(n.into(), receipt(n, status));
         }
-        assert_eq!(row.summary(60)["task_failed"], false, "fail then done reads done");
+        assert_eq!(
+            row.summary(60)["task_failed"],
+            false,
+            "fail then done reads done"
+        );
         row.tasks.clear();
         for (n, status) in [("t9", "done"), ("t10", "failed")] {
             row.tasks.insert(n.into(), receipt(n, status));
         }
-        assert_eq!(row.summary(60)["task_failed"], true, "done then fail reads failed");
+        assert_eq!(
+            row.summary(60)["task_failed"],
+            true,
+            "done then fail reads failed"
+        );
         let _ = rt.shutdown(Duration::from_secs(2));
     }
 
     #[test]
-    fn titles_p17_a_title_that_cannot_be_removed_stops_the_prune_and_an_orphan_is_cleared_at_restore() {
+    fn titles_p17_a_title_that_cannot_be_removed_stops_the_prune_and_an_orphan_is_cleared_at_restore()
+     {
         let dir = crate::test_support::unique_dir("titles-p17-erase");
-        let rt = crate::runtime::Runtime::try_with_state(Some(dir.join("data/layout.json"))).unwrap();
+        let rt =
+            crate::runtime::Runtime::try_with_state(Some(dir.join("data/layout.json"))).unwrap();
         rt.call("settings.set", json!({"key":"runs.save_text","value":true}))
             .unwrap();
         rt.call(
@@ -193,7 +211,10 @@ mod tests {
         fs::remove_file(run_dir.join(super::FILE)).unwrap();
         fs::create_dir(run_dir.join(super::FILE)).unwrap();
         assert!(rt.erase_run_file(&record).is_err());
-        assert!(run_dir.join(store::FILE).exists(), "run.json is not reported gone");
+        assert!(
+            run_dir.join(store::FILE).exists(),
+            "run.json is not reported gone"
+        );
         fs::remove_dir(run_dir.join(super::FILE)).unwrap();
         // A title file left without its run.json is removed at restore.
         let orphan = "d".repeat(32);
@@ -204,7 +225,10 @@ mod tests {
         super::save(&orphan_dir, &other).unwrap();
         assert!(orphan_dir.join(super::FILE).exists());
         rt.restore_runs(false);
-        assert!(!orphan_dir.join(super::FILE).exists(), "words of a gone run are removed");
+        assert!(
+            !orphan_dir.join(super::FILE).exists(),
+            "words of a gone run are removed"
+        );
         let _ = rt.shutdown(Duration::from_secs(2));
     }
 }

@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// Builds the form of a chosen command from what the worker fetched.
-    pub(super) fn finish_palette_action(
+    pub(in crate::app) fn finish_palette_action(
         &mut self,
         name: String,
         row: Value,
@@ -38,6 +38,8 @@ impl App {
             let repo = fetched["repo"].as_str().map(str::to_owned);
             let mut form = agent_form::start_agent(presets, &ctx, repo, &self.agent_task_draft);
             form.can_back = from_list;
+            // Esc brings back the list that was showing: same rows, text and row.
+            self.leave_probe();
             self.form = Some(form);
             self.force_dirty = true;
             return;
@@ -126,8 +128,13 @@ impl App {
         if name == "worktree.remove" {
             worktree_flow::shape_remove(&mut form, &fetched["repositories"]);
         }
+        // The agent of the pane the palette was opened for, not of the one focused now.
+        let handing = row["preset"]["from"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| self.agent_status.get(&self.focused).map(|a| a.0.clone()));
         if name == "agent.handover"
-            && let Some(from) = self.agent_status.get(&self.focused).map(|a| a.0.clone())
+            && let Some(from) = handing
         {
             // The agent handing over is not a choice of who receives.
             if let Some(to) = form.fields.iter_mut().find(|f| f.key == "to")
@@ -136,6 +143,12 @@ impl App {
                 options.retain(|c| c.value != from);
             }
             form.preset.insert("from".into(), json!(from));
+        }
+        if name == "agent.handover"
+            && let Some(text) = self.handover_fill.take()
+            && let Some(task) = form.fields.iter_mut().find(|f| f.key == "task")
+        {
+            task.text = form::clean_multiline(&text);
         }
         if pick::wants(&form) {
             let saved = std::mem::take(&mut self.list_before);
@@ -161,6 +174,12 @@ impl App {
     pub(in crate::app) fn run_form(&mut self, form: form::Form) {
         if form.kind == form::Kind::Handover {
             return self.review_handover(&form);
+        }
+        if matches!(form.kind, form::Kind::Give(_)) {
+            return self.give_run(form);
+        }
+        if matches!(form.kind, form::Kind::Waiting(_)) {
+            return self.waiting_edit_run(form);
         }
         if form.kind == form::Kind::Pods {
             return self.pods_form_run(form);

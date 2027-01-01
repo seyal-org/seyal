@@ -648,6 +648,7 @@ fn mover() -> AgentNode {
         kind: None,
         depth: 0,
         state_secs: None,
+        state_since_ms: None,
         message: None,
         dot: Dot::Working,
         has_projection: false,

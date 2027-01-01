@@ -78,6 +78,8 @@ keyactions/broadcast.rs workspace
 # Term file owners (Core's architecture checks apply to the entries without comments).
 # crates/seyal-term/src/app/window_report.rs desktop event loop
 # crates/seyal-term/src/app/whats_new.rs desktop notices
+# crates/seyal-term/src/app/first_steps.rs desktop notices
+# crates/seyal-term/src/app/agent_reports.rs desktop agents
 # crates/seyal-term/src/app/settings_sheet/page_items.rs desktop settings
 # crates/seyal-term/src/app/settings_sheet/key_lookup.rs desktop settings
 # crates/seyal-term/src/app/settings_sheet/rebind.rs desktop settings
@@ -89,6 +91,11 @@ themes.rs workspace
 themes/save_new.rs workspace
 # Outside Core src: tests/palette_compat.rs owns the headless palette contracts.
 # Outside Core src: crates/seyal-term/src/app/palette_input/action_form.rs owns Term form dispatch.
+# Outside Core src: crates/seyal-term/src/app/palette_input/back_tests.rs owns palette back-navigation coverage.
+# Outside Core src: crates/seyal-term/src/app/palette_input/here_tests.rs owns the coverage of what search lists first for each place.
+# Outside Core src: crates/seyal-term/src/palette_here.rs owns the commands that fit each place.
+# Outside Core src: crates/seyal-term/src/app/palette_input/forms_audit_tests.rs owns the audit of every form.
+# Outside Core src: crates/seyal-term/src/app/palette_input/menus_tests.rs owns the Cmd-K and right-click contract.
 # Outside Core src: crates/seyal-term/src/app/palette_input/saved_rows.rs owns saved Term command lookup.
 # Outside Core src: crates/seyal-term/src/app/palette_input/search_order_tests.rs owns palette search order coverage.
 userconfig.rs workspace
@@ -149,8 +156,10 @@ workflows/tests_p27.rs agents
 workflows agents
 agents/manifest/hook_profile.rs agents
 agents/task_live_text.rs agents
+agents/task_start_now.rs agents
 agents/task_store/retained_text.rs agents
 agents/start.rs agents
+agents/queue_manage.rs agents
 agents/task/completion.rs agents
 agents/titles.rs agents
 agents/task_state/wait_titles.rs agents
@@ -325,3 +334,15 @@ frozen-dirs
 # seyal-term/src/layout_picker/input.rs terminal
 # seyal-term/src/layout_picker/tests.rs terminal
 # tests/layout_chooser.rs workspace
+# seyal-term/src/app/command_place.rs terminal
+# seyal-term/src/app/command_results.rs terminal
+# seyal-term/src/app/command_results_draw.rs terminal
+# seyal-term/src/app/command_results_sync.rs terminal
+# seyal-term/src/app/command_results_tests.rs terminal
+# seyal-term/src/app/command_results_a11y.rs terminal
+# seyal-term/src/app/give_agent.rs terminal
+# seyal-term/src/app/give_agent_tests.rs terminal
+# seyal-term/src/app/waiting.rs terminal
+# seyal-term/src/app/waiting_draw.rs terminal
+# seyal-term/src/app/waiting_a11y.rs terminal
+# seyal-term/src/app/waiting_tests.rs terminal

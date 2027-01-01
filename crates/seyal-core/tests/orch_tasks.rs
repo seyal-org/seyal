@@ -1471,6 +1471,8 @@ mod cancellation;
 #[path = "orch_tasks/consent.rs"]
 mod consent;
 
+#[path = "orch_tasks/start_now.rs"]
+mod start_now;
 #[path = "orch_tasks/scope.rs"]
 mod scope;
 
