@@ -15,7 +15,6 @@ use crate::app::tokens;
 pub(super) const DONE: &str = "Done";
 pub(super) const NEW_HOST_BUTTON: &str = "New Host";
 pub(super) const GROUPS: &str = "Groups";
-pub(super) const MORE: &str = "More";
 /// What the rail is to a screen reader.
 pub(super) const SECTIONS: &str = "Connections sections";
 
@@ -40,10 +39,7 @@ pub(super) enum Entry {
         protected: bool,
     },
     /// The `Groups` caption, with its `+` (on only when hosts are selected).
-    Groups {
-        add: bool,
-    },
-    More,
+    Groups { add: bool },
 }
 
 impl Entry {
@@ -51,7 +47,6 @@ impl Entry {
         match self {
             Entry::Section { .. } => ITEM + GAP,
             Entry::Groups { .. } => 40.0,
-            Entry::More => 37.0,
         }
     }
 }
@@ -96,15 +91,7 @@ pub(super) fn entries(app: &App) -> Vec<Entry> {
             glyph: Glyph::Folder,
         });
     }
-    let forwards = hosts.iter().map(|h| h.forwards_open).sum();
-    out.push(Entry::More);
-    out.extend([
-        section(Page::Kubernetes, "Kubernetes", Glyph::Kube, data.contexts),
-        section(Page::Forwards, "Forwards", Glyph::Arrows, known(forwards)),
-        section(Page::Keys, "SSH Keys", Glyph::Key, data.keys),
-        section(Page::Activity, "Activity", Glyph::Clock, None),
-        section(Page::Agents, "Agent Access", Glyph::Robot, data.grants),
-    ]);
+    // The other pages are in the row above the list, once.
     out
 }
 
@@ -659,14 +646,6 @@ fn draw_section(
                 kit::focus_ring(scene, plus, colors);
             }
         }
-        Entry::More => words(
-            scene,
-            [x + 10.0, y + 14.0, w - 20.0, 18.0],
-            MORE,
-            12.0,
-            second,
-            Weight::Semibold,
-        ),
     }
 }
 

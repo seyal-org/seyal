@@ -125,6 +125,7 @@ impl Page {
         match self {
             p if p.lists_hosts() => Some("Find a host, group or tag"),
             Page::Kubernetes => Some("Find a context"),
+            Page::Forwards => Some("Find a forward"),
             _ => None,
         }
     }

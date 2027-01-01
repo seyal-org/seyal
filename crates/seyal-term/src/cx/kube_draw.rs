@@ -283,10 +283,42 @@ pub(super) fn draw_panel(
     };
     let hot = contains(at.load, app.logical_pointer());
     button(hot, scene, at.load, label, ButtonKind::Secondary, colors);
-    let (focus, ring, pod) = {
+    let (focus, ring, pod, only) = {
         let s = app.cx.kube.0.borrow();
-        (s.focus, s.ring, s.pod)
+        (s.focus, s.ring, s.pod, s.problems_only)
     };
+    if let Some((all, problems)) = pod_counts(app, &context).filter(|(all, _)| *all > 0) {
+        for (k, (rect, text)) in at
+            .filter
+            .iter()
+            .zip(filter_words(all, problems))
+            .enumerate()
+        {
+            let on = only == (k == 1);
+            if on {
+                scene.shape(super::super::view::raised_row(*rect, 8.0, colors.dark));
+            } else if contains(*rect, app.logical_pointer()) {
+                scene.shape(UiShape {
+                    rect: *rect,
+                    fill: tokens::hover(colors.dark),
+                    radii: [8.0; 4],
+                    ..UiShape::default()
+                });
+            }
+            let ink = if on { colors.text } else { second };
+            words(
+                scene,
+                [rect[0] + 11.0, rect[1] + 5.0, rect[2] - 14.0, 18.0],
+                &text,
+                12.0,
+                ink,
+                Weight::Medium,
+            );
+            if ring && focus == Focus::Filter && on {
+                kit::focus_ring(scene, *rect, colors);
+            }
+        }
+    }
     let line_at = |scene: &mut UiScene, top: f32, value: &str, color| {
         for (i, row) in kit::wrap_lines(value, pw - 28.0, 12.0, 6)
             .iter()
@@ -301,7 +333,12 @@ pub(super) fn draw_panel(
         Shown::NotAsked => line_at(scene, at.below, LOOK, second),
         Shown::Failed(why) => line_at(scene, at.below, why, colors.danger),
         Shown::Listed(p) if p.rows.is_empty() => {
-            line_at(scene, at.below, &no_pods(&p.namespace), second);
+            let words = if app.cx.kube.0.borrow().problems_only {
+                no_problems(&p.namespace)
+            } else {
+                no_pods(&p.namespace)
+            };
+            line_at(scene, at.below, &words, second);
         }
         Shown::Listed(p) => {
             let start = scene.len();
@@ -330,17 +367,17 @@ pub(super) fn draw_panel(
                     colors.text,
                     Weight::Medium,
                 );
-                let status_w = kit::text_width(&row.status, 12.0) + 2.0;
+                let status_w = kit::text_width(&row.word, 12.0) + 2.0;
                 words(
                     scene,
                     [text_left, ry + 26.0, status_w.min(room), 16.0],
-                    &row.status,
+                    &row.word,
                     12.0,
                     tone,
                     Weight::Regular,
                 );
-                if !row.rest.is_empty() && room > status_w {
-                    let rest = format!(" \u{b7} {}", row.rest);
+                if !row.detail.is_empty() && room > status_w {
+                    let rest = format!(" {}", row.detail);
                     let left = room - status_w;
                     words(
                         scene,
@@ -358,7 +395,7 @@ pub(super) fn draw_panel(
                         } else {
                             ButtonKind::Secondary
                         };
-                        button(hovered == Some(k), scene, *rect, act.label(), kind, colors);
+                        button(hovered == Some(k), scene, *rect, &act.shown(), kind, colors);
                         if ring && focus == Focus::Pods(k) {
                             kit::focus_ring(scene, *rect, colors);
                         }

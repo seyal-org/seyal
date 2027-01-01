@@ -10,6 +10,7 @@ enum Node {
     Namespace,
     Open,
     Load,
+    Filter(bool),
     Pod(usize, Option<Act>),
 }
 
@@ -88,11 +89,29 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
         SHOW_PODS
     };
     say(Node::Load, label.to_owned(), focus == Focus::Load);
+    if let Some((all, problems)) = pod_counts(app, &context).filter(|(all, _)| *all > 0) {
+        let only = app.cx.kube.0.borrow().problems_only;
+        for (k, words) in filter_words(all, problems).into_iter().enumerate() {
+            let state = if only == (k == 1) { ", selected" } else { "" };
+            say(
+                Node::Filter(k == 1),
+                format!("{words}, button{state}"),
+                focus == Focus::Filter && only == (k == 1),
+            );
+        }
+    }
     match &pods {
         Shown::Reading => say(Node::None, READING_PODS.to_owned(), false),
         Shown::Failed(why) => say(Node::None, why.clone(), false),
         Shown::NotAsked => say(Node::None, LOOK.to_owned(), false),
-        Shown::Listed(p) if p.rows.is_empty() => say(Node::None, no_pods(&p.namespace), false),
+        Shown::Listed(p) if p.rows.is_empty() => {
+            let words = if app.cx.kube.0.borrow().problems_only {
+                no_problems(&p.namespace)
+            } else {
+                no_pods(&p.namespace)
+            };
+            say(Node::None, words, false);
+        }
         Shown::Listed(_) => {}
     }
     let Some(read) = read else {
@@ -163,6 +182,10 @@ pub(in crate::app) fn accessible_click(app: &mut App, at: usize) -> bool {
         Node::Namespace => focus_on(app, Focus::Namespace),
         Node::Open => open_shell(app, false),
         Node::Load => load(app),
+        Node::Filter(only) => {
+            focus_on(app, Focus::Filter);
+            set_filter(app, only);
+        }
         Node::Pod(i, act) => {
             app.cx.kube.0.borrow_mut().pod = i;
             focus_on(app, Focus::Pods(0));

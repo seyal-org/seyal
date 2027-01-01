@@ -86,3 +86,72 @@ fn a_screen_reader_hears_the_row_and_the_chosen_page() {
     assert_eq!(spoken[0], "Hosts, tab, selected");
     assert_eq!(spoken[5], "Agent Access, tab");
 }
+
+#[test]
+fn a_page_name_is_centred_in_its_tab() {
+    for width in [1488, 900, 500] {
+        let mut checked = 0;
+        let app = app(width);
+        let frame = super::frame(&app);
+        let mut scene = crate::app::gpu::UiScene::default();
+        let size = app.geometry().viewport;
+        super::draw(&app, &mut scene, size[2], size[3]);
+        let texts = scene.texts();
+        for (rect, page) in tabs::rects(frame.tabs) {
+            let title = tabs::pages()
+                .into_iter()
+                .find(|(_, p)| *p == page)
+                .map(|(t, _)| t)
+                .unwrap();
+            let Some(text) = texts
+                .iter()
+                .find(|t| t.text == title && t.rect[1] >= rect[1] && t.rect[1] < rect[1] + rect[3])
+            else {
+                continue;
+            };
+            let word =
+                crate::app::kit::text_width_w(&text.text, 12.5, crate::app::kit::Weight::Medium);
+            checked += 1;
+            let mid = text.rect[0] + word * 0.5;
+            assert!(
+                (mid - (rect[0] + rect[2] * 0.5)).abs() <= 1.5,
+                "{width}: {title} is off centre: {mid} against {}",
+                rect[0] + rect[2] * 0.5
+            );
+        }
+        assert!(checked >= 5, "{width}: only {checked} names found");
+    }
+}
+
+#[test]
+fn the_rail_does_not_repeat_the_pages_of_the_row() {
+    let app = app(1488);
+    let rail: Vec<String> = rail::entries(&app)
+        .into_iter()
+        .filter_map(|e| match e {
+            rail::Entry::Section { title, .. } => Some(title),
+            _ => None,
+        })
+        .collect();
+    for page in [
+        "Kubernetes",
+        "Forwards",
+        "SSH Keys",
+        "Activity",
+        "Agent Access",
+    ] {
+        assert!(
+            !rail.iter().any(|t| t == page),
+            "{page} is in the rail: {rail:?}"
+        );
+    }
+    let spoken = app.cx_accessible().rows;
+    let named = |want: &str| {
+        spoken
+            .iter()
+            .filter(|(_, t, _)| t.starts_with(want))
+            .count()
+    };
+    assert_eq!(named("Kubernetes"), 1, "{spoken:#?}");
+    assert_eq!(named("Agent Access"), 1);
+}

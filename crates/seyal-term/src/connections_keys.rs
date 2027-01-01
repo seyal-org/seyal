@@ -225,6 +225,15 @@ pub(super) fn servers_words(key: &KeyRow) -> String {
     }
 }
 
+/// What the key agent does with a key, in one sentence. Empty when the agent was not asked.
+pub(super) fn agent_words(key: &KeyRow) -> &'static str {
+    match (key.in_agent, key.agents_unread) {
+        (true, _) => "Your key agent has it.",
+        (false, true) => "",
+        (false, false) => "Your key agent does not have it.",
+    }
+}
+
 /// `Used by 8 hosts \u{b7} has a passphrase`; the second part only when there is one.
 pub(super) fn used_by(key: &KeyRow) -> String {
     if key.usage_unasked {

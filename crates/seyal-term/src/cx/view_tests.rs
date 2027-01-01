@@ -248,7 +248,25 @@ fn counts(app: &App) -> Vec<(String, Option<usize>)> {
         .collect()
 }
 
+/// The counts the view holds. The pages are in the row above the list and it shows no count, so
+/// those are read from what the view holds; the hosts' sections are in the rail.
 fn count_of(app: &App, title: &str) -> Option<usize> {
+    let data = &app.cx.view.data;
+    match title {
+        "Kubernetes" => return data.contexts,
+        "SSH Keys" => return data.keys,
+        "Agent Access" => return data.grants,
+        "Activity" => return None,
+        "Forwards" => {
+            return data.hosts_known.then(|| {
+                super::current_hosts(app)
+                    .iter()
+                    .map(|h| h.forwards_open)
+                    .sum()
+            });
+        }
+        _ => {}
+    }
     counts(app)
         .into_iter()
         .find(|(t, _)| t == title)
@@ -760,7 +778,7 @@ fn nothing_connects_while_browsing() {
     for hit in [
         Hit::Rail(Page::Recent),
         Hit::Rail(Page::Open),
-        Hit::Rail(Page::Keys),
+        Hit::Tab(Page::Keys),
         Hit::Rail(Page::All),
         Hit::Header("build".into()),
         Hit::Row(Cursor::Host("h2".into())),

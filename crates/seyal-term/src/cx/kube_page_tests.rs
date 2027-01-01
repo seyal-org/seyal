@@ -24,6 +24,10 @@ impl Stub {
     }
 }
 
+/// Pods in plain words, the filter, the letters.
+#[path = "kube_states_tests.rs"]
+mod states;
+
 const AREA: UiRect = [300.0, 90.0, 1000.0, 700.0];
 
 fn contexts() -> Value {
@@ -399,7 +403,7 @@ fn rows_are_announced() {
         .find(|w| w.starts_with("api-x7k2p, "))
         .expect("pod");
     assert!(
-        pod.starts_with("api-x7k2p, Running, 2 of 2 ready, "),
+        pod.starts_with("api-x7k2p, Running 2 of 2 ready, "),
         "{pod}"
     );
     let cache = all
@@ -407,7 +411,7 @@ fn rows_are_announced() {
         .find(|w| w.starts_with("cache-0, "))
         .expect("pod");
     assert!(
-        cache.starts_with("cache-0, CrashLoopBackOff, 14 restarts, "),
+        cache.starts_with("cache-0, Keeps crashing 14 restarts in "),
         "{cache}"
     );
     for button in ["Shell: api-x7k2p", "Logs: api-x7k2p", "Forward: api-x7k2p"] {
@@ -623,7 +627,7 @@ fn opening_a_host_group_does_not_choose_a_context_when_entering_the_kubernetes_p
 
     click_on(
         &mut app,
-        &Hit::Rail(Page::Kubernetes),
+        &Hit::Tab(Page::Kubernetes),
         ModifiersState::empty(),
     );
     assert_eq!(app.cx.view.page, Page::Kubernetes);

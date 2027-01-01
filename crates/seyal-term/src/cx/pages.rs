@@ -171,6 +171,10 @@ pub(super) enum Cmd {
         rule: String,
     },
     Browser(u16),
+    /// Copies a key's public half (Core reads the `.pub` file; the private key is never opened).
+    CopyPublicKey(String),
+    /// Copies `localhost:PORT` of an open forward.
+    CopyAddress(u16),
     /// Moves a rule whose port is taken to the next free one.
     UsePort {
         host: String,
@@ -1257,6 +1261,7 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
                 && row.kind == "local"
                 && let Some(port) = row.listen_port
             {
+                items.push(("Copy Address".to_owned(), Cmd::CopyAddress(port)));
                 items.push(("Open in Browser".to_owned(), Cmd::Browser(port)));
             }
             if let Some(rule) = &row.rule_id {
@@ -1308,6 +1313,16 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
                 app.failed("Couldn\u{2019}t open the browser", e);
             }
         }
+        Cmd::CopyAddress(port) => {
+            let address = format!("localhost:{port}");
+            if app.copy_text(
+                &mut crate::clipboard::RealClipboard,
+                "The address",
+                &address,
+            ) {
+                app.confirm("Copied");
+            }
+        }
         Cmd::ShowUsage => reads::ask_usage(app),
         Cmd::CreateKey => {
             let call = keys::generate_call(&app.focused);
@@ -1317,10 +1332,12 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
             let call = keys::add_to_agent_call(&file, &app.focused, cfg!(target_os = "macos"));
             open_pane(app, call);
         }
+        Cmd::CopyPublicKey(file) => app.copy_public_key(&file),
         Cmd::KeyMenu(file) => {
             let items = vec![
                 (LOAD.to_owned(), Cmd::Load(file.clone())),
-                (INSTALL.to_owned(), Cmd::PickInstall(file)),
+                (INSTALL.to_owned(), Cmd::PickInstall(file.clone())),
+                ("Copy Public Key".to_owned(), Cmd::CopyPublicKey(file)),
             ];
             open_popup(app, "Key actions", items, from);
         }

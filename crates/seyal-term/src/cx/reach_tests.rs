@@ -87,18 +87,20 @@ fn tab_to(app: &mut App, words: &str) -> bool {
 fn the_wheel_over_the_rail_reaches_every_section() {
     let mut app = opened_with(stub_with(grouped(18)));
     let rail = super::frame(&app).rail.expect("a rail");
+    // The pages are in the row above; the rail ends with the last group.
     assert!(!in_rail(&app).iter().any(|(t, _)| t == "Agent Access"));
+    assert!(!in_rail(&app).iter().any(|(t, _)| t == "Team 17"));
     point_at(&mut app, rail);
     wheel(&mut app, 40.0);
     let at = in_rail(&app)
         .into_iter()
-        .find(|(t, _)| t == "Agent Access")
+        .find(|(t, _)| t == "Team 17")
         .expect("the last section shows")
         .1;
     press_at(&mut app, at);
-    assert_eq!(app.cx.view.page, Page::Agents);
+    assert_eq!(app.cx.view.page, Page::Group("team 17".into()));
     assert!(
-        in_rail(&app).iter().any(|(t, _)| t == "Agent Access"),
+        in_rail(&app).iter().any(|(t, _)| t == "Team 17"),
         "the press keeps the place"
     );
     // And back to the top.

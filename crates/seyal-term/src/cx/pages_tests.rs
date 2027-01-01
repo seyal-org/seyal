@@ -375,7 +375,10 @@ fn keyboard_reaches_the_switch_and_the_menu() {
     key(&mut app, Page::Forwards, NamedKey::Enter);
     let popup = app.cx.pages.0.borrow().popup.clone().expect("the menu");
     let items: Vec<&str> = popup.items.iter().map(|i| i.0.as_str()).collect();
-    assert_eq!(items, ["Edit", "Open in Browser", "Remove Rule"]);
+    assert_eq!(
+        items,
+        ["Edit", "Copy Address", "Open in Browser", "Remove Rule"]
+    );
     assert!(key(&mut app, Page::Forwards, NamedKey::Escape));
     assert!(app.cx.pages.0.borrow().popup.is_none());
     assert!(!key(&mut app, Page::Forwards, NamedKey::Tab));
@@ -573,9 +576,14 @@ fn used_by_counts_are_worded() {
     let mut app = app();
     reads::keys_answered(&mut app, &key_list());
     let all = words(&page(&mut app, Page::Keys));
-    assert!(all[1].ends_with("Used by 8 hosts \u{b7} has a passphrase"));
-    assert!(all[2].ends_with("Used by 1 host \u{b7} has a passphrase"));
-    assert!(all[3].ends_with("Used by no host"));
+    // What the key agent does with the key is said after the count.
+    assert!(
+        all[1].contains("Used by 8 hosts \u{b7} has a passphrase \u{b7} Your key agent has it.")
+    );
+    assert!(all[2].contains(
+        "Used by 1 host \u{b7} has a passphrase \u{b7} Your key agent does not have it."
+    ));
+    assert!(all[3].contains("Used by no host \u{b7} Your key agent does not have it."));
 }
 
 #[test]
@@ -976,6 +984,9 @@ mod probe;
 pub(in crate::app::cx) use probe::{activity_probe, forwards_probe, keys_probe, wheel_probe};
 
 /// Pages of the Forwards switch: one press, one request.
+#[path = "pages_find_tests.rs"]
+mod find;
+
 #[path = "pages_once_tests.rs"]
 mod once;
 

@@ -31,6 +31,8 @@ fn stub() -> Stub {
 fn on(stub: Stub, id: &str) -> App {
     let mut app = opened_with(stub);
     select_host(&mut app, id);
+    // These tests are about the saved settings, which are the last tab now.
+    super::switch_tab(&mut app, super::SETTINGS);
     app
 }
 
@@ -217,6 +219,7 @@ fn a_draft_survives_selecting_another_host_and_marks_the_row() {
     app.cx_close();
     app.cx_show(manage());
     select_host(&mut app, "h1");
+    super::switch_tab(&mut app, super::SETTINGS);
     assert!(says(&app, "70000"), "it stays while the view is closed");
     assert!(edits(&app).is_empty());
 }
@@ -359,10 +362,16 @@ fn the_panels_drawn_notes_are_spoken() {
     named(&mut app, NamedKey::Enter);
     let said = spoken_rows(&app);
     assert!(said.iter().any(|r| r == applies), "{said:?}");
-    // Each note is read once, and only where it is drawn.
-    for note in [chain, applies, saves] {
+    // Each note is read once, and only where it is drawn. Once something was saved, the footer
+    // says so and how to undo it, in place of "Edits save as you go".
+    for note in [chain, applies] {
         assert_eq!(said.iter().filter(|r| *r == note).count(), 1, "{note}");
     }
+    assert!(
+        said.iter()
+            .any(|r| r.starts_with("Saved. ") && r.ends_with(" undoes it"))
+    );
+    assert!(!said.iter().any(|r| r == saves));
     super::switch_tab(&mut app, 1);
     let said = spoken_rows(&app);
     for note in [chain, applies, saves] {
@@ -629,7 +638,7 @@ fn fields_are_announced_with_their_values_and_errors() {
     for want in [
         "prod, protected",
         "Host sections, tab list",
-        "Details, tab, 1 of 4, selected",
+        "Settings, tab, 5 of 5, selected",
         "Address, orders-db.example",
         "User, ops",
         "Port, 22",
@@ -704,6 +713,7 @@ fn no_secret_field_exists() {
 fn what_scrolls_never_shows_under_the_footer_or_over_the_tabs() {
     let mut app = app_at(440, stub(), manage());
     select_host(&mut app, "h1");
+    super::switch_tab(&mut app, super::SETTINGS);
     press(&mut app, Stop::MoreOptions);
     let footer = draw::rect_of(&app, Stop::Test).expect("footer")[1];
     let tabs = draw::rect_of(&app, Stop::Tabs).expect("tabs");
@@ -732,6 +742,14 @@ fn what_scrolls_never_shows_under_the_footer_or_over_the_tabs() {
         }
     }
 }
+
+/// A typed edit saves by itself and the last one can be undone.
+#[path = "panel_undo_tests.rs"]
+mod undo;
+
+/// A host opens on what can be done with it; its settings are the last tab.
+#[path = "panel_overview_tests.rs"]
+mod overview;
 
 /// Saved before it is used.
 #[path = "panel_settle_tests.rs"]

@@ -120,7 +120,6 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
                         say(ADD_GROUP_ID, "New group".into(), here);
                     }
                 }
-                Entry::More => say(id, format!("{}, heading", rail::MORE), false),
             }
         }
     }

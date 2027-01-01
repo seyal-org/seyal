@@ -92,6 +92,8 @@ enum Focus {
     Namespace,
     Open,
     Load,
+    /// The choice between all the pods and the ones in trouble.
+    Filter,
     /// A pod row, on one of its three buttons.
     Pods(usize),
 }
@@ -142,6 +144,8 @@ struct Inner {
     loading: Option<(String, String, u64)>,
     /// The lit pod's row; [`NO_POD`] when the one chosen is gone.
     pod: usize,
+    /// Only the pods in trouble are listed.
+    problems_only: bool,
     /// The lit pod's name, kept over a read that failed.
     kept_pod: Option<String>,
     focus: Focus,
@@ -284,6 +288,11 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     true
 }
 
+/// The rows that are listed: all of them, or only the pods in trouble.
+fn visible(rows: &[PageRow], problems_only: bool) -> impl Iterator<Item = &PageRow> {
+    rows.iter().filter(move |r| !problems_only || r.problem)
+}
+
 /// The selection stays with its pod, not with its row number: one that is gone leaves nothing
 /// chosen.
 fn keep_pod(state: &mut Inner, read: &Pods) {
@@ -292,21 +301,22 @@ fn keep_pod(state: &mut Inner, read: &Pods) {
         .as_ref()
         .filter(|p| p.context == read.context && p.namespace == read.namespace);
     let same = before.is_some();
-    let lit = before.and_then(|p| p.rows.get(state.pod));
+    let only = state.problems_only;
+    let lit = before.and_then(|p| visible(&p.rows, only).nth(state.pod));
     let was = lit.map(|r| r.name.clone()).or(state.kept_pod.take());
     if read.problem.is_some() {
         state.kept_pod = was.filter(|_| same);
         return;
     }
     state.pod = match was.filter(|_| same) {
-        Some(name) => read
-            .rows
-            .iter()
+        Some(name) => visible(&read.rows, only)
             .position(|r| r.name == name)
             .unwrap_or(NO_POD),
         None if same && state.pod == NO_POD => NO_POD,
         None if state.pod == NO_POD => 0,
-        None => state.pod.min(read.rows.len().saturating_sub(1)),
+        None => state
+            .pod
+            .min(visible(&read.rows, only).count().saturating_sub(1)),
     };
     if state.pod == NO_POD && matches!(state.focus, Focus::Pods(_)) {
         state.focus = Focus::Load;
@@ -402,8 +412,56 @@ fn shown_pods(app: &App, context: &Context) -> Shown {
         Some(Pods {
             problem: Some(why), ..
         }) => Shown::Failed(why),
-        Some(read) => Shown::Listed(read),
+        Some(mut read) => {
+            let only = app.cx.kube.0.borrow().problems_only;
+            if only {
+                read.rows = visible(&read.rows, true).cloned().collect();
+            }
+            Shown::Listed(read)
+        }
     }
+}
+
+/// How many pods were read, and how many of them are in trouble; none before a read.
+fn pod_counts(app: &App, context: &Context) -> Option<(usize, usize)> {
+    let read = last_read(app, context).filter(|p| p.problem.is_none())?;
+    Some((
+        read.rows.len(),
+        read.rows.iter().filter(|r| r.problem).count(),
+    ))
+}
+
+/// The words of the two choices of the filter.
+fn filter_words(all: usize, problems: usize) -> [String; 2] {
+    [format!("All {all}"), format!("Problems {problems}")]
+}
+
+/// What is said when the filter leaves no pod.
+fn no_problems(namespace: &str) -> String {
+    format!("No pod has a problem in namespace {namespace}.")
+}
+
+/// Shows all the pods, or only those in trouble. The pod chosen stays chosen when it is still
+/// listed.
+fn set_filter(app: &App, problems_only: bool) {
+    let mut state = app.cx.kube.0.borrow_mut();
+    if state.problems_only == problems_only {
+        return;
+    }
+    let was = state
+        .pods
+        .as_ref()
+        .and_then(|p| visible(&p.rows, state.problems_only).nth(state.pod))
+        .map(|r| r.name.clone());
+    state.problems_only = problems_only;
+    state.scroll = 0.0;
+    state.pod = match (&state.pods, was) {
+        (Some(p), Some(name)) => visible(&p.rows, problems_only)
+            .position(|r| r.name == name)
+            .unwrap_or(0),
+        _ => 0,
+    };
+    state.kept_pod = None;
 }
 
 /// The pods that can be seen and acted on.
@@ -435,11 +493,7 @@ fn heading(pods: Option<&Pods>) -> String {
 }
 
 fn pod_line(row: &PageRow) -> String {
-    if row.rest.is_empty() {
-        row.status.clone()
-    } else {
-        format!("{} \u{b7} {}", row.status, row.rest)
-    }
+    pods::state_line(row)
 }
 
 fn omitted_words(n: u64) -> String {
@@ -786,6 +840,9 @@ fn stops(app: &App) -> Vec<Focus> {
         return out;
     };
     out.extend([Focus::Namespace, Focus::Open, Focus::Load]);
+    if pod_counts(app, &context).is_some_and(|(all, _)| all > 0) {
+        out.push(Focus::Filter);
+    }
     let chosen = app.cx.kube.0.borrow().pod != NO_POD;
     if chosen && listed(app, &context).is_some_and(|p| !p.rows.is_empty()) {
         out.extend((0..pods::ACTS.len()).map(Focus::Pods));
@@ -898,6 +955,10 @@ fn pick(app: &mut App, name: Option<String>) {
 fn activate(app: &mut App, focus: Focus, split: bool) {
     match focus {
         Focus::Load => load(app),
+        Focus::Filter => {
+            let only = !app.cx.kube.0.borrow().problems_only;
+            set_filter(app, only);
+        }
         Focus::Pods(k) => run(app, pods::ACTS[k.min(2)], split),
         Focus::List | Focus::Namespace | Focus::Open => open_shell(app, split),
     }
@@ -972,7 +1033,9 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
                 Focus::Pods(_) => move_pod(app, down),
                 Focus::Namespace if down => open_suggestions(app),
                 // With no pod chosen, an arrow from the buttons above the list chooses one.
-                Focus::Open | Focus::Load if app.cx.kube.0.borrow().pod == NO_POD => {
+                Focus::Open | Focus::Load | Focus::Filter
+                    if app.cx.kube.0.borrow().pod == NO_POD =>
+                {
                     app.cx.kube.0.borrow_mut().pod = 0;
                     focus_on(app, Focus::Pods(0));
                 }
@@ -982,9 +1045,32 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
         WinitKey::Named(NamedKey::Enter) => activate(app, focus, split),
         // Space presses the button that has the keyboard; elsewhere it is typed.
         WinitKey::Named(NamedKey::Space)
-            if matches!(focus, Focus::Open | Focus::Load | Focus::Pods(_)) =>
+            if matches!(
+                focus,
+                Focus::Open | Focus::Load | Focus::Filter | Focus::Pods(_)
+            ) =>
         {
             activate(app, focus, split);
+        }
+        // The choice of the filter: left is all, right is the pods in trouble.
+        WinitKey::Named(side @ (NamedKey::ArrowLeft | NamedKey::ArrowRight))
+            if focus == Focus::Filter =>
+        {
+            set_filter(app, *side == NamedKey::ArrowRight);
+        }
+        // The pod's own actions, by letter, on the pod that has the keyboard.
+        WinitKey::Character(letter)
+            if matches!(focus, Focus::Pods(_))
+                && !app.modifiers.control_key()
+                && !app.modifiers.super_key()
+                && !app.modifiers.alt_key() =>
+        {
+            match letter.to_lowercase().as_str() {
+                "s" => run(app, Act::Shell, false),
+                "l" => run(app, Act::Logs, false),
+                "f" => run(app, Act::Forward, false),
+                _ => return false,
+            }
         }
         WinitKey::Named(NamedKey::Escape) if focus != Focus::List => {
             focus_on(app, Focus::List);
@@ -1086,6 +1172,9 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
     } else if inside(at.load) {
         focus_on(app, Focus::Load);
         load(app);
+    } else if let Some(k) = at.filter_at(point) {
+        focus_on(app, Focus::Filter);
+        set_filter(app, k == 1);
     } else if let Some(k) = at.pod_button_at(point) {
         focus_on(app, Focus::Pods(k));
         run(app, pods::ACTS[k], app.modifiers.alt_key());

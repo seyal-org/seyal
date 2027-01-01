@@ -19,8 +19,6 @@ pub(super) enum Glyph {
     Clock,
     /// A terminal prompt.
     Prompt,
-    /// A ring of six with a hub: a cluster.
-    Kube,
     /// Two arrows, one each way: a forward.
     Arrows,
     Key,
@@ -102,16 +100,6 @@ pub(super) fn draw(scene: &mut UiScene, [x, y]: [f32; 2], glyph: Glyph, color: U
             stroke(scene, [-5.0, -3.5], [-1.5, 0.0]);
             stroke(scene, [-1.5, 0.0], [-5.0, 3.5]);
             stroke(scene, [0.5, 4.0], [5.5, 4.0]);
-        }
-        Glyph::Kube => {
-            let point = |i: u8| {
-                let angle = f32::from(i) * std::f32::consts::PI / 3.0;
-                [6.5 * angle.sin(), -6.5 * angle.cos()]
-            };
-            for i in 0..6 {
-                stroke(scene, point(i), point((i + 1) % 6));
-            }
-            frame(scene, [-2.0, -2.0, 4.0, 4.0], 2.0);
         }
         Glyph::Arrows => {
             stroke(scene, [-5.5, -2.5], [5.0, -2.5]);

@@ -146,6 +146,10 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, frame: &Frame, colors: Chrome
         }
         let [x, y, w, h] = *rect;
         let room = (w - 8.0).max(0.0);
+        // Centred in its tab, cut only when the tab is narrower than the word.
+        let shown = kit::fit_end(title, SIZE, Weight::Medium, room);
+        let left =
+            x + 4.0 + ((room - kit::text_width_w(&shown, SIZE, Weight::Medium)) * 0.5).max(0.0);
         let color = if on {
             colors.text
         } else {
@@ -153,8 +157,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, frame: &Frame, colors: Chrome
         };
         words(
             scene,
-            [x + 4.0, y + (h - 20.0) * 0.5, room + 1.0, 20.0],
-            kit::fit_end(title, SIZE, Weight::Medium, room),
+            [
+                left,
+                y + (h - 20.0) * 0.5,
+                room + 1.0 - (left - x - 4.0),
+                20.0,
+            ],
+            shown,
             SIZE,
             color,
             Weight::Medium,

@@ -108,8 +108,21 @@ fn forward_lines(host: &Host, rows: &[Forward]) -> Vec<Line> {
     lines
 }
 
-fn forwards_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
+/// Whether a forward answers what was typed in the search: every word is in its host's name, its
+/// name or its sentence.
+fn forward_found(query: &str, host: &Host, row: &Forward) -> bool {
+    let sentence = forwards::route_words(row, &host.label, &host.address);
+    let hay = format!("{} {} {sentence}", host.label, row.title).to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| hay.contains(&word.to_lowercase()))
+}
+
+pub(super) const NO_FORWARD_MATCH: &str = "No forward matches what you typed.";
+
+fn forwards_lines(data: &Data, only: Option<&str>, query: &str) -> Vec<Line> {
     let mut lines = Vec::new();
+    let searched = !query.trim().is_empty();
     for host in data
         .hosts
         .iter()
@@ -118,10 +131,18 @@ fn forwards_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
         let Some((_, rows)) = data.forwards.iter().find(|(id, _)| *id == host.id) else {
             continue;
         };
+        let rows: Vec<Forward> = rows
+            .iter()
+            .filter(|row| !searched || forward_found(query, host, row))
+            .cloned()
+            .collect();
+        if searched && rows.is_empty() {
+            continue;
+        }
         if only.is_none() {
             lines.push(Line::new(Body::Group(host.label.clone())));
         }
-        lines.extend(forward_lines(host, rows));
+        lines.extend(forward_lines(host, &rows));
     }
     let new = Control::new(
         Cmd::NewForward(only.map(str::to_owned)),
@@ -135,7 +156,10 @@ fn forwards_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
     if none && data.hosts_problem.is_some() {
         return lines;
     }
-    if none {
+    if none && searched {
+        lines.push(Line::new(Body::Quiet(NO_FORWARD_MATCH.to_owned())));
+        lines.push(Line::new(Body::Footer(FOOTER_NOTE.to_owned())).with(new));
+    } else if none {
         let inside = forward_form::this_machine_inside();
         let detail =
             format!("A forward lets {inside} use a port on a host, or the other way round.");
@@ -223,16 +247,26 @@ fn key_lines(app: &App) -> Vec<Line> {
 
 fn key_line(key: &KeyRow) -> Line {
     let state = keys::state_word(key);
+    let used = keys::used_by(key);
+    let agent = keys::agent_words(key);
+    let detail = match (used.is_empty(), agent.is_empty()) {
+        (_, true) => used,
+        (true, false) => agent.to_owned(),
+        (false, false) => format!("{used} \u{b7} {agent}"),
+    };
     let line = Line::new(Body::Key {
         name: key.name.clone(),
         state: state.to_owned(),
-        detail: keys::used_by(key),
+        detail,
         servers: keys::servers_words(key),
     });
     let file = key.file.clone();
-    if state == "No passphrase" {
+    let menu = |file: String| {
         let spoken = format!("Key actions: {}", key.name);
-        line.with(Control::new(Cmd::KeyMenu(file), "\u{b7}\u{b7}\u{b7}", Look::Dots).said(spoken))
+        Control::new(Cmd::KeyMenu(file), "\u{b7}\u{b7}\u{b7}", Look::Dots).said(spoken)
+    };
+    if state == "No passphrase" {
+        line.with(menu(file))
     } else if key.in_agent {
         let spoken = format!("{INSTALL}: {}", key.name);
         line.with(Control::new(Cmd::PickInstall(file), INSTALL, Look::Button).said(spoken))
@@ -402,7 +436,15 @@ pub(super) fn lines(app: &App, scope: &Scope) -> Vec<Line> {
         (Some(Tab::Activity), _) => lines.extend(activity_lines(app, only)),
         // Nothing is said about forwards or access before they were read once.
         (Some(_), None) => lines.push(reading()),
-        (Some(Tab::Forwards), Some(data)) => lines.extend(forwards_lines(data, only)),
+        (Some(Tab::Forwards), Some(data)) => {
+            // The search box of the page; a host's own tab has none.
+            let query = if only.is_none() {
+                app.cx_view_query()
+            } else {
+                ""
+            };
+            lines.extend(forwards_lines(data, only, query));
+        }
         (Some(Tab::Agents), Some(data)) => lines.extend(agent_lines(data, only)),
         (None, _) if matches!(scope, Scope::Page(Page::Keys)) => lines.extend(key_lines(app)),
         (None, _) => {}

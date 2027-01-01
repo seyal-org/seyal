@@ -377,6 +377,10 @@ fn check_reply(failed: Option<usize>, detail: &str) -> Value {
         "verified": {"host_key": failed.is_none(), "authentication": failed.is_none()}})
 }
 
+/// What the test found, in one sentence.
+#[path = "test_verdict_tests.rs"]
+mod verdict;
+
 /// The Test Connection card of h1, asked by a press.
 fn testing() -> App {
     let mut app = opened_with(stub());

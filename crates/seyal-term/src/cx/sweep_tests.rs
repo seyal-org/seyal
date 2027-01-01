@@ -311,6 +311,11 @@ fn keyboard_alone_reaches_every_control() {
         }
         panic!("⇥ never reaches {wanted:?}");
     };
+    // The fields are the last tab: ⇥ to the tabs, → to Settings, then on to the port.
+    reach(&mut app, Stop::Tabs);
+    for _ in 0..4 {
+        key(&mut app, NamedKey::ArrowRight);
+    }
     reach(&mut app, Stop::Field(Field::Port));
     for _ in 0..8 {
         key(&mut app, NamedKey::Backspace);
