@@ -7,6 +7,9 @@ use super::ui_tests::{
 };
 use super::*;
 
+#[path = "key_tests/leader_pins.rs"]
+mod leader_pins;
+
 const BASE_KEYS: &str = "abcdefghijklmnopqrstuvwxyz0123456789[]\\=-,";
 
 fn state_of(mods: keys::Mods) -> ModifiersState {
