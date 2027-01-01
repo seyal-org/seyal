@@ -96,7 +96,7 @@ The service after this change is at policy revision 31.
 
 ## Changes after 1.0.0
 
-Not in release 1.0.0. The policy revision is raised once for this release (see `POLICY_REVISION` in `crates/seyal-core/src/policy.rs`). A token issued under an earlier revision is refused: reissue it with `token.issue`. Agent permissions that were granted by a pane or a grant are re-read against the new action list; an action added in this release is not allowed to an existing agent until its grant is reviewed. Settings, saved layouts, hosts and raw status strings are kept.
+Not in release 1.0.0. The policy revision goes from 30 in 1.0.0 to 36. A token issued under an earlier revision is refused: reissue it with `token.issue`. Agent permissions that were granted by a pane or a grant are re-read against the new action list; an action added in this release is not allowed to an existing agent until its grant is reviewed. Settings, saved layouts, hosts and raw status strings are kept.
 
 **Keys.** The full list is in [keyboard](../website/src/content/docs/start/keyboard.md) and [term-keys](term-keys.md). A shortcut you set yourself stays on the action you chose.
 - macOS: Cmd+Z is now Undo (zoom moved to Cmd+Shift+Return); Cmd+Shift+T reopens the last closed pane or tab (Cmd+P no longer does); Jump to Previous/Next Prompt moved from Cmd+Option+Up/Down to Cmd+Shift+Up/Down, and Cmd+Option+Up/Down now moves focus between panes. New: Cmd+Shift+L (Choose Layout), Cmd+I (Move Pane).
