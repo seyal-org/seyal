@@ -29,6 +29,21 @@ fn finished(app: &mut App, session: &str) -> usize {
         .map_or(0, Vec::len)
 }
 
+/// The screen and the certain list of its commands: waits for the worker's answer for a screen
+/// that stands still (drawing never asks Core itself).
+fn listed(app: &mut App, session: &str) -> (Arc<Screen>, Vec<command_results::Item>) {
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        app.settle_commands();
+        let (screen, _) = app.rt.screen(session).expect("screen");
+        let items = app.command_items(session, &screen);
+        if !items.is_empty() || Instant::now() > end {
+            return (screen, items);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Runs `line` and waits until the shell reported it finished.
 fn run(app: &mut App, line: &str) -> (String, u64) {
     let session = app.active_session().expect("session").to_owned();
@@ -37,7 +52,10 @@ fn run(app: &mut App, line: &str) -> (String, u64) {
         "session.send_text",
         json!({"session":session,"text":format!("{line}\r")}),
     );
-    wait_for(app, line, |a| finished(a, &session) > before);
+    // Core has the command, and so has the window's own copy of the screen.
+    wait_for(app, line, |a| {
+        finished(a, &session) > before && finished_in_window(a, &session) as usize > before
+    });
     let items = app.call("session.command_results", json!({"session":session}));
     let id = items["items"][0]["id"].as_u64().unwrap();
     (session, id)
@@ -130,13 +148,13 @@ fn a_fresh_pane_has_no_buttons_and_no_chosen_command() {
 #[test]
 fn the_buttons_show_on_the_pointed_command_and_cover_no_text() {
     let mut app = window();
+    short_prompt(&mut app);
     let (session, _) = run(&mut app, "echo hello-buttons");
     let pane = app.focused.clone();
     let view = app.views.iter().find(|v| v.pane == pane).unwrap().clone();
     let geo = app.geometry().view(&view);
-    let (screen, _) = app.rt.screen(&session).unwrap();
+    let (screen, items) = listed(&mut app, &session);
     let top = command_results::viewport_top(&screen);
-    let items = app.command_items(&session, &screen);
     let (first, command, _) = items[0].rows(top);
     assert!(first >= 0, "the command is in view");
     let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
@@ -226,6 +244,12 @@ fn no_recorded_prompt_is_covered_at_any_width() {
         }
     }
     assert!(placed > 0, "no recording had a free place");
+}
+
+/// The user's own prompt (a long host name) decides whether a strip fits beside the command, so
+/// these tests use a short one and do not depend on the machine they run on.
+fn short_prompt(app: &mut App) {
+    run(app, "PROMPT='$ '; PS1='$ '");
 }
 
 fn type_now(app: &mut App, line: &str) {
@@ -353,12 +377,12 @@ fn the_strip_is_three_named_buttons_with_a_press_action_and_the_menu_rows_too() 
     use accesskit::{Action, NodeId, Role};
     RealClipboard::reset();
     let mut app = window();
+    short_prompt(&mut app);
     let (_, _) = run(&mut app, "echo spoken");
     let pane = app.focused.clone();
     let session = app.active_session().unwrap().to_owned();
-    let (screen, _) = app.rt.screen(&session).unwrap();
+    let (screen, items) = listed(&mut app, &session);
     let top = command_results::viewport_top(&screen);
-    let items = app.command_items(&session, &screen);
     pointer_on_row(&mut app, &pane, items[0].rows(top).1 as f32);
     app.force_dirty = true;
     app.sync();
@@ -449,13 +473,13 @@ fn a_key_with_nothing_to_copy_is_not_consumed() {
 #[test]
 fn the_strip_never_goes_under_a_popped_out_pane() {
     let mut app = window();
+    short_prompt(&mut app);
     let (session, _) = run(&mut app, "echo hello-buttons");
     let pane = app.focused.clone();
     let view = app.views.iter().find(|v| v.pane == pane).unwrap().clone();
     let geo = app.geometry().view(&view);
-    let (screen, _) = app.rt.screen(&session).unwrap();
+    let (screen, items) = listed(&mut app, &session);
     let top = command_results::viewport_top(&screen);
-    let items = app.command_items(&session, &screen);
     let (_, command, _) = items[0].rows(top);
     let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
     app.cursor_moved(winit::dpi::PhysicalPosition::new(
@@ -476,4 +500,49 @@ fn the_strip_never_goes_under_a_popped_out_pane() {
         command_results_draw::lay_out(&app, &target).is_none(),
         "no strip and so no click taken under the card"
     );
+}
+
+#[test]
+fn a_frame_makes_no_core_call_for_the_list_and_draws_nothing_it_is_unsure_of() {
+    let mut app = window();
+    let (session, _) = run(&mut app, "echo one");
+    let (_, items) = listed(&mut app, &session);
+    assert_eq!(items.len(), 1);
+    command_results_sync::OWN_CALLS.with(|n| n.set(0));
+    // Another command ends: frames only look; the worker fetches the new list.
+    let before = finished(&mut app, &session);
+    app.call(
+        "session.send_text",
+        json!({"session":session,"text":"echo two\r"}),
+    );
+    let end = Instant::now() + Duration::from_secs(15);
+    let mut drawn_unsure = false;
+    loop {
+        app.commands_frame();
+        let _ = app.command_target();
+        let (screen, _) = app.rt.screen(&session).unwrap();
+        let listed_now = app.command_items(&session, &screen);
+        // A list is only ever the one for exactly this screen: never one command too few.
+        drawn_unsure |= !listed_now.is_empty() && listed_now.len() < before.max(1);
+        if finished_in_window(&mut app, &session) >= 2 && listed_now.len() >= 2 {
+            break;
+        }
+        assert!(Instant::now() < end, "the worker never delivered the list");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!drawn_unsure);
+    assert_eq!(
+        command_results_sync::OWN_CALLS.with(std::cell::Cell::get),
+        0,
+        "no frame asked Core for the list"
+    );
+    // Not certain (a newer screen than the answer): nothing is listed.
+    app.commands.cache.clear();
+    let (screen, _) = app.rt.screen(&session).unwrap();
+    assert!(app.command_items(&session, &screen).is_empty());
+    assert!(app.command_target().is_none());
+}
+
+fn finished_in_window(app: &mut App, session: &str) -> u64 {
+    app.rt.screen(session).map_or(0, |(s, _)| s.commands_finished)
 }

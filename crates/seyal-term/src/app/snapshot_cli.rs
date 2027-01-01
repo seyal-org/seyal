@@ -1129,6 +1129,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if let Some(elapsed) = elapsed {
                 app.anchor_animations(elapsed);
             }
+            app.settle_commands();
             app.force_dirty = true;
             app.sync();
             let frame =

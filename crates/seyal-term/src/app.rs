@@ -38,6 +38,8 @@ mod command_results;
 mod command_results_a11y;
 #[path = "app/command_results_draw.rs"]
 mod command_results_draw;
+#[path = "app/command_results_sync.rs"]
+mod command_results_sync;
 #[cfg(test)]
 #[path = "app/command_results_tests.rs"]
 mod command_results_tests;
@@ -491,6 +493,8 @@ enum UserEvent {
     Transfer(transfer::Step),
     /// A palette search finished on its worker.
     PaletteReady,
+    /// The finished-commands list of a pane arrived on its worker.
+    CommandsReady,
     /// The settings window's page data (shortcuts, agent programs) arrived on its worker.
     SettingsReady,
     /// Open the folder chooser for this form field.

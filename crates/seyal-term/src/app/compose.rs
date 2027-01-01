@@ -859,6 +859,7 @@ impl App {
         self.watch_list();
         self.cx_reads();
         popover::draw_pane_close(self, &mut chrome, &geometry);
+        self.commands_frame();
         let command = self.command_target();
         self.commands.a11y = command
             .as_ref()

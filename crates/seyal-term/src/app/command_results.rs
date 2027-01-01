@@ -48,7 +48,7 @@ pub(super) struct Item {
 }
 
 impl Item {
-    fn parse(v: &Value) -> Option<Self> {
+    pub(super) fn parse(v: &Value) -> Option<Self> {
         let row = |key: &str| v[key].as_i64();
         Some(Self {
             id: v["id"].as_u64()?,
@@ -97,7 +97,8 @@ pub(super) struct Menu {
 
 #[derive(Default)]
 pub(super) struct State {
-    cache: HashMap<String, (CacheKey, Vec<Item>)>,
+    pub(super) cache: HashMap<String, (CacheKey, Vec<Item>)>,
+    pub(super) refresh: super::command_results_sync::Refresh,
     pub hover: Option<(String, u64)>,
     pub chosen: Option<(String, u64)>,
     /// `commands_finished` of the session when `chosen` was set: a newer command ends the choice.
@@ -108,7 +109,7 @@ pub(super) struct State {
 }
 
 /// What moves a session's finished commands: finished count, history, columns, rows.
-type CacheKey = (u64, u64, u16, u16, u64);
+pub(super) type CacheKey = (u64, u64, u16, u16, u64);
 
 /// A command the window is showing buttons for.
 pub(super) struct Target {
@@ -127,6 +128,16 @@ fn marks_key(screen: &Screen) -> u64 {
     })
 }
 
+pub(super) fn cache_key(screen: &Screen) -> CacheKey {
+    (
+        screen.commands_finished,
+        screen.scroll.history,
+        screen.cols,
+        screen.rows.len() as u16,
+        marks_key(screen),
+    )
+}
+
 pub(super) fn viewport_top(screen: &Screen) -> i64 {
     screen
         .scroll
@@ -138,7 +149,7 @@ pub(super) fn viewport_top(screen: &Screen) -> i64 {
 impl App {
     /// Whether this pane's commands get buttons and keys: a shell that reports its commands, on its
     /// own screen. A full-screen program, an agent's screen and a shell that says nothing get none.
-    fn command_pane_ok(&self, pane: &str, screen: &Screen) -> bool {
+    pub(super) fn command_pane_ok(&self, pane: &str, screen: &Screen) -> bool {
         !screen.alt_screen
             && !screen.mouse
             && (screen.commands_finished > 0 || !screen.marks.is_empty())
@@ -146,40 +157,6 @@ impl App {
                 .panels
                 .pane_metadata(pane)
                 .is_some_and(|row| row.agent.is_some())
-    }
-
-    /// The finished commands of `session`, newest first; asks Core again only when something that
-    /// moves them changed.
-    pub(super) fn command_items(&mut self, session: &str, screen: &Screen) -> Vec<Item> {
-        let key = (
-            screen.commands_finished,
-            screen.scroll.history,
-            screen.cols,
-            screen.rows.len() as u16,
-            marks_key(screen),
-        );
-        if let Some((have, items)) = self.commands.cache.get(session)
-            && *have == key
-        {
-            return items.clone();
-        }
-        let items: Vec<Item> = self
-            .rt
-            .call("session.command_results", json!({"session":session}))
-            .ok()
-            .and_then(|v| {
-                v["items"]
-                    .as_array()
-                    .map(|rows| rows.iter().filter_map(Item::parse).collect())
-            })
-            .unwrap_or_default();
-        if self.commands.cache.len() > 64 {
-            self.commands.cache.clear();
-        }
-        self.commands
-            .cache
-            .insert(session.to_owned(), (key, items.clone()));
-        items
     }
 
     fn command_target_of(&mut self, session: &str, id: u64) -> Option<Target> {
@@ -414,7 +391,7 @@ impl App {
         if let Some((screen, _)) = self.rt.screen(session) {
             let top = viewport_top(&screen);
             if let Some(item) = self
-                .command_items(session, &screen)
+                .command_items_now(session, &screen)
                 .into_iter()
                 .find(|i| i.rows(top).0 == 0)
             {
@@ -448,7 +425,7 @@ impl App {
         if !self.command_pane_ok(&pane, &screen) {
             return None;
         }
-        let items = self.command_items(&session, &screen);
+        let items = self.command_items_now(&session, &screen);
         if let Some((s, id)) = self.chosen_now()
             && s == session
             && items.iter().any(|i| i.id == id)

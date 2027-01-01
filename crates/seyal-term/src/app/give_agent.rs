@@ -415,6 +415,10 @@ impl App {
         let mut form = Form::new("agent.queue_reply", "Give to an agent", "Send Now", fields);
         form.kind = Kind::Give(Box::new(give));
         changed(&mut form);
+        // The sentence is what a person types; the lines are only read.
+        if let Some(at) = form.fields.iter().position(|f| f.key == "say") {
+            form.focus = at;
+        }
         self.form = Some(form);
         self.set_overlay(Overlay::Palette);
         self.force_dirty = true;

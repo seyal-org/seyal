@@ -147,7 +147,7 @@ pub(crate) struct Outgoing<'a> {
     pub body: &'a str,
 }
 
-const QUEUE_CAP: usize = 16;
+pub(super) const QUEUE_CAP: usize = 16;
 const MAX_ATTEMPTS: usize = 8;
 const MAX_FANS: usize = 32;
 
@@ -217,6 +217,9 @@ impl Runtime {
     }
 
     pub(crate) fn workflow_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
+        if let Some(done) = self.queue_manage_call(m, p) {
+            return Some(done);
+        }
         Some(match m {
             "agent.mail_send" => self.x_mail_send(p),
             "agent.mail_read" => self.x_mail_read(p),

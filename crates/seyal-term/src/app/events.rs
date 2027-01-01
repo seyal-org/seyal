@@ -531,6 +531,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
                 self.sync();
             }
+            UserEvent::CommandsReady => {
+                self.commands_take_replies();
+                self.sync();
+            }
             UserEvent::PaletteReady => {
                 self.poll_palette();
                 self.sync();
