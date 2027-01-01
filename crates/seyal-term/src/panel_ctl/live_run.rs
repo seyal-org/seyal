@@ -18,7 +18,7 @@ pub(super) fn state_projection(agent: Option<&Value>) -> (bool, Option<StateMark
 }
 
 impl App {
-    pub(super) fn refresh_live_run_finished(&mut self, result: Value) {
+    pub(in crate::app) fn refresh_live_run_finished(&mut self, result: Value) {
         let row = &result["run"];
         if row.get("error").is_some() {
             if let Some(run) = self.panels.run_evidence.as_mut() {
@@ -49,6 +49,12 @@ impl App {
         run.pinned = row["pinned"] == true;
         run.pinned_known = row.get("pinned").is_some();
         run.turns = row["turns"].as_u64();
+        run.task_failed = row["task_failed"] == true;
+        run.task_given = row["task_given"] == true;
+        run.title = row["title"]
+            .as_str()
+            .filter(|title| !title.is_empty())
+            .map(|title| crate::app::panels::plain(title, 48));
         run.ended_ms = row["ended_ms"].as_u64();
         run.files_touched = row["files_touched"].as_u64().map(|n| n as usize);
         run.submission_generation = row["submission_generation"].as_u64();

@@ -259,3 +259,27 @@ fn p17_ask_for_a_change_reaches_the_agent_only_while_this_run_is_its_own() {
         notice_text(&app)
     );
 }
+
+#[test]
+fn p17_a_live_run_keeps_its_title_and_failed_task_through_refresh_and_close() {
+    let mut app = story_app(RunEvidence {
+        session: "s1".into(),
+        ..live_run()
+    });
+    let refresh = |app: &mut App, row: serde_json::Value| {
+        app.refresh_live_run_finished(json!({"run": row, "agent": null, "requests": null}));
+        crate::app::panels::run_now::now_summary(app.panels.run_evidence.as_ref().unwrap(), 0)
+    };
+    let row = |state: &str, disposition: &str, failed: bool| {
+        json!({"run_id":"run-story","session":"s1","agent":"api","state":state,
+            "disposition":disposition,"task_given":true,"task_failed":failed,"title":"Add refunds"})
+    };
+    let open = refresh(&mut app, row("working", "live", false));
+    assert_eq!(open.pill.words, "Working");
+    assert_eq!(open.name, "Add refunds", "the title reaches the open run");
+    let failed = refresh(&mut app, row("done", "live", true));
+    assert_eq!(failed.pill.words, "Failed", "live and done, but a task failed");
+    let closed = refresh(&mut app, row("done", "closed", true));
+    assert_eq!(closed.pill.words, "Failed");
+    assert!(app.panels.run_evidence.as_ref().unwrap().task_given);
+}

@@ -89,7 +89,13 @@ pub(in crate::app) fn files_words(files: Option<u64>) -> Option<String> {
 pub(in crate::app) fn run_word(run: &RunItem) -> Option<(String, ChipTone)> {
     let live = run.disposition == "live";
     if live {
-        return run_chip(run.state, run.needs_attention, true);
+        // A run that says Done while a task of it failed says Failed; Working and Needs you stay.
+        return match run_chip(run.state, run.needs_attention, true) {
+            Some((word, _)) if run.task_failed && word == "Done" => {
+                Some(("Failed".into(), ChipTone::Bad))
+            }
+            chip => chip,
+        };
     }
     // A failed task of this run outranks a clean exit of its process.
     if run.task_failed {

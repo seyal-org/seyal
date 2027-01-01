@@ -235,7 +235,19 @@ fn plural(count: u64, one: &str, many: &str) -> String {
 }
 
 /// The exact live agent's projected state, or a retained run's recorded outcome.
-fn state_pill(run: &RunEvidence, _now_ms: u64) -> StatePill {
+fn state_pill(run: &RunEvidence, now_ms: u64) -> StatePill {
+    let pill = state_pill_of(run, now_ms);
+    // A run that would say Done while a task of it failed says Failed.
+    if run.task_failed && pill.words == "Done" {
+        return StatePill {
+            words: "Failed".into(),
+            status: Status::Failed,
+        };
+    }
+    pill
+}
+
+fn state_pill_of(run: &RunEvidence, _now_ms: u64) -> StatePill {
     let pill = |words: &str, status| StatePill {
         words: words.to_owned(),
         status,

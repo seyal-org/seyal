@@ -132,7 +132,13 @@ impl Runtime {
                             total += bytes;
                             book.rows.insert(id, record);
                         }
-                        Err(_) => book.unreadable += 1,
+                        Err(error) => {
+                            // A title without its run.json is words of a run that is gone.
+                            if error.kind() == io::ErrorKind::NotFound {
+                                let _ = super::title_store::remove(&root.join(&id));
+                            }
+                            book.unreadable += 1;
+                        }
                     }
                 }
             } else {

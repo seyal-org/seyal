@@ -14,7 +14,7 @@ use std::path::Path;
 
 const MAX_TASK_RECEIPTS: usize = 64;
 
-fn task_number(id: &str) -> Option<u64> {
+pub(super) fn task_number(id: &str) -> Option<u64> {
     id.strip_prefix('t')?.parse().ok()
 }
 

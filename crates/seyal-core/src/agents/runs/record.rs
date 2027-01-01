@@ -336,12 +336,19 @@ impl Record {
         let own = |data: &&Value| data["run_id"] == self.run_id.as_str();
         summary["task_given"] = json!(self.tasks.values().any(|data| own(&data)));
         // Failed is Core's own word for a task: the statuses its state table maps to it.
-        summary["task_failed"] = json!(self.tasks.values().any(|data| {
-            own(&data)
-                && data["status"]
-                    .as_str()
-                    .is_some_and(crate::agents::task::is_failed_status)
-        }));
+        // Only the run's newest own receipt counts, by task number: a failure that a later task
+        // of the same run followed with success is not the run's outcome.
+        summary["task_failed"] = json!(
+            self.tasks
+                .iter()
+                .filter(|(_, data)| own(data))
+                .max_by_key(|(id, _)| super::capture::task_number(id).unwrap_or(0))
+                .is_some_and(|(_, data)| {
+                    data["status"]
+                        .as_str()
+                        .is_some_and(crate::agents::task::is_failed_status)
+                })
+        );
         summary
     }
 

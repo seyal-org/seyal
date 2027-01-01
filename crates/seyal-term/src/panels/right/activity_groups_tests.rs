@@ -177,3 +177,19 @@ fn p17_the_list_row_shows_the_worst_proven_outcome_and_who_only_started_it() {
     assert_eq!(row("docs").chip, None, "a clean exit with no failed task");
     assert!(row("docs").sub.contains("started by lead"), "{}", row("docs").sub);
 }
+
+#[test]
+fn p17_a_live_done_run_with_a_failed_task_says_failed_but_running_stays() {
+    use crate::app::panels::RunState;
+    let item = |state, task_failed| crate::app::panels::RunItem {
+        run_id: "r".into(),
+        disposition: "live".into(),
+        state,
+        task_failed,
+        ..Default::default()
+    };
+    let word = |run| run_word(&run).map(|c| c.0);
+    assert_eq!(word(item(RunState::Completed, true)).as_deref(), Some("Failed"));
+    assert_eq!(word(item(RunState::Completed, false)).as_deref(), Some("Done"));
+    assert_eq!(word(item(RunState::Running, true)).as_deref(), Some("Running"));
+}

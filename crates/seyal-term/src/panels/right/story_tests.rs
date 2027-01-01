@@ -278,22 +278,24 @@ fn p17_merging_keeps_the_later_reason_and_never_mixes_tasks_or_details() {
 }
 
 #[test]
-fn p17_finished_stands_once() {
+fn p17_each_completed_request_keeps_its_own_finished_line() {
     let at = 1_798_804_800_000u64;
     let e = |ms: u64, kind: &str, data: serde_json::Value| json!({"seq":ms,"at_ms":at + ms,"source":"seyal","kind":kind,"data":data});
+    let turn = json!({"stop_reason":"end_turn","state":"idle","settled":true});
     let lines = tell(
         &[
-            e(0, "turn_ended", json!({"stop_reason":"end_turn","state":"idle","settled":true})),
-            e(60_000, "turn_ended", json!({"stop_reason":"end_turn","state":"idle","settled":true})),
-            e(120_000, "state", json!({"state":"done"})),
+            e(0, "turn_ended", turn.clone()),
+            e(60_000, "turn_ended", turn.clone()),
+            e(120_000, "turn_ended", turn),
+            e(121_000, "closed", json!({"reason":"pane closed"})),
         ],
         &who(true),
         None,
     );
+    let texts: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
     assert_eq!(
-        lines.iter().filter(|l| l.text.contains("Finished")).count(),
-        1,
-        "{lines:?}"
+        texts,
+        ["Finished a request", "Finished a request", "Finished a request", "Ended. Its pane was closed."]
     );
 }
 

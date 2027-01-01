@@ -350,7 +350,6 @@ pub(in crate::app) fn tell(
     prev: Option<&TimelineLine>,
 ) -> Vec<TimelineLine> {
     let mut out: Vec<TimelineLine> = Vec::new();
-    let mut finished = prev.is_some_and(|line| line.text.starts_with("Finished"));
     for line in items.iter().filter_map(|event| timeline_line(event, who)) {
         let earlier = out.last().or(prev);
         let same_moment = earlier.is_some_and(|earlier| {
@@ -378,13 +377,6 @@ pub(in crate::app) fn tell(
                 last.detail = detail;
             }
             continue;
-        }
-        // "Finished" stands once per run.
-        if line.text.starts_with("Finished") {
-            if finished {
-                continue;
-            }
-            finished = true;
         }
         out.push(line);
     }

@@ -242,7 +242,7 @@ impl Runtime {
         })
     }
 
-    fn erase_run_file(&self, r: &Record) -> Result<(), ErrorBody> {
+    pub(super) fn erase_run_file(&self, r: &Record) -> Result<(), ErrorBody> {
         let root = self
             .run_dir()
             .ok_or_else(|| err("io", "run state is unavailable"))?;
@@ -273,9 +273,14 @@ impl Runtime {
         }
         super::git_journal::delete_refs(r)
             .map_err(|_| err("stale_plan", "private Git refs changed or need recovery"))?;
+        // The title holds words of the task: it goes first, and a title that stays is an error,
+        // so a prune or a privacy delete never reports complete with words left on disk.
+        if let Some(dir) = path.parent() {
+            super::title_store::remove(dir)
+                .map_err(|_| err("io", "could not remove the run's saved title"))?;
+        }
         fs::remove_file(&path).map_err(|_| err("io", "could not remove the run record"))?;
         if let Some(dir) = path.parent() {
-            let _ = super::title_store::remove(dir);
             fs::File::open(dir)
                 .and_then(|file| file.sync_all())
                 .map_err(|_| err("io", "run cleanup directory durability is uncertain"))?;
