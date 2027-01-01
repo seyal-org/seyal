@@ -394,17 +394,20 @@ impl App {
         }
         if name == "edit.redo"
             && value["error"]["code"] == "confirmation_required"
-            && let Some(revision) = self.call("edit.history", json!({}))["revision"].as_u64()
+            && let history = self.call("edit.history", json!({}))
+            && let Some(revision) = history["revision"].as_u64()
         {
-            // Closing again would end what has started since the undo: ask as a close does.
+            // Redoing would end what has started since the undo, or change many settings at once:
+            // the card names that edit, never another one.
+            let edit = text_safe::clean(history["redo"]["label"].as_str().unwrap_or("Redo"));
             self.confirm = Some(super::confirm::Confirm {
-                title: "Close it again?".into(),
+                title: format!("{edit}?"),
                 subject: String::new(),
                 detail: text_safe::clean(value["error"]["message"].as_str().unwrap_or("")),
                 agents: None,
                 action: name.into(),
                 params: json!({"expected_revision":revision}),
-                label: "Close".into(),
+                label: edit,
                 focus: 0,
                 remember: None,
                 dont_ask: false,
