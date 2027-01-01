@@ -204,6 +204,31 @@ pub(crate) fn clipboard(mac: bool, mods: Mods, press: Press) -> Option<Clip> {
     }
 }
 
+/// Copying a command's output (`Output`, only when no text is selected: with a selection the
+/// key copies the selection as it always did) or the command and its output (`Both`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommandCopy {
+    Output,
+    Both,
+}
+
+/// Shift+Cmd+C and Option+Shift+Cmd+C on macOS; Ctrl+Shift+C and Ctrl+Alt+Shift+C elsewhere.
+pub(crate) fn command_copy(mac: bool, mods: Mods, press: Press) -> Option<CommandCopy> {
+    let held = if mac {
+        mods.logo && mods.shift && !mods.ctrl
+    } else {
+        mods.ctrl && mods.shift && !mods.logo
+    };
+    match press {
+        Press::Text(t) if held && t.eq_ignore_ascii_case("c") => Some(if mods.alt {
+            CommandCopy::Both
+        } else {
+            CommandCopy::Output
+        }),
+        _ => None,
+    }
+}
+
 /// Escape cancels a review drag, or a started `[keys]` sequence.
 pub(crate) fn cancels(press: Press) -> bool {
     press == Press::Named(Named::Escape)
@@ -567,6 +592,40 @@ mod tests {
             }
             assert_eq!(clipboard(true, mods, Press::Named(Named::Tab)), None);
         }
+    }
+
+    #[test]
+    fn command_copy_keys_need_shift_and_the_leader_and_option_means_both() {
+        let m = |logo, ctrl, alt, shift| Mods {
+            logo,
+            ctrl,
+            alt,
+            shift,
+        };
+        let c = Press::Text("c");
+        assert_eq!(
+            command_copy(true, m(true, false, false, true), c),
+            Some(CommandCopy::Output)
+        );
+        assert_eq!(
+            command_copy(true, m(true, false, true, true), c),
+            Some(CommandCopy::Both)
+        );
+        assert_eq!(command_copy(true, m(true, false, false, false), c), None);
+        assert_eq!(command_copy(true, m(false, true, false, true), c), None);
+        assert_eq!(
+            command_copy(false, m(false, true, false, true), c),
+            Some(CommandCopy::Output)
+        );
+        assert_eq!(
+            command_copy(false, m(false, true, true, true), c),
+            Some(CommandCopy::Both)
+        );
+        assert_eq!(command_copy(false, m(false, true, false, false), c), None);
+        assert_eq!(
+            command_copy(true, m(true, false, false, true), Press::Text("v")),
+            None
+        );
     }
 
     #[test]

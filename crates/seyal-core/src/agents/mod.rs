@@ -47,6 +47,7 @@ pub mod mcp_registration;
 mod meta;
 mod ops;
 mod orch;
+mod queue_manage;
 mod panel_tasks;
 pub(crate) mod places;
 pub mod profile;
@@ -157,6 +158,10 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.snooze",
     "agent.queue_reply",
     "agent.queue_list",
+    "agent.queue_messages",
+    "agent.queue_edit",
+    "agent.queue_remove",
+    "agent.queue_send_now",
     "agent.mail_send",
     "agent.mail_read",
     "agent.mail_ack",

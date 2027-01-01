@@ -560,6 +560,7 @@ pub(super) enum SidebarMenuAction {
     ViewObjective,
     ClearObjective,
     HandoffAgent,
+    GiveToAgent,
     /// Opens Changes for the agent: its home repository, then the others it entered.
     ShowAgentChanges,
     ShowAgentRun,
@@ -627,6 +628,7 @@ impl SidebarMenuAction {
             Self::ViewObjective => "Show What It Is For",
             Self::ClearObjective => "Clear the Note",
             Self::HandoffAgent => "Pass This Task to Another Agent…",
+            Self::GiveToAgent => "Give to Agent…",
             Self::ShowAgentChanges => "Show Changes",
             Self::ShowAgentRun => "Open Run Details",
             Self::DownloadFromHost => "Download from Host…",
@@ -657,6 +659,7 @@ impl SidebarMenuAction {
             | Self::SetObjective
             | Self::ViewObjective
             | Self::HandoffAgent
+            | Self::GiveToAgent
             | Self::DownloadFromHost
             | Self::NewTab
             | Self::ShowAgentChanges

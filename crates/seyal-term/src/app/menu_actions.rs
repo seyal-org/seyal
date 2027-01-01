@@ -153,6 +153,9 @@ impl App {
             MenuAction::RedoEdit => self.launch_action("edit.redo".into(), json!({})),
             MenuAction::RecentlyClosed => self.open_palette_for(pick::recently_closed::LIST),
             MenuAction::Copy => self.copy_selection(&mut crate::clipboard::RealClipboard),
+            MenuAction::CopyOutput => self.copy_chosen_command(command_results::Part::Output),
+            MenuAction::CopyCommandAndOutput => self.copy_chosen_command(command_results::Part::Both),
+            MenuAction::GiveToAgent => self.give_to_agent(),
             MenuAction::Paste => self.handle_paste(),
             MenuAction::CloseTab => {
                 let tab = self.tab.clone();

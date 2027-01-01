@@ -351,6 +351,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "down" if app.link_modifier_held() => app.press_with_modifier(),
                 "down" => {
                     if !app.composer_press()
+                        && !app.command_press()
                         && !app.cx_press()
                         && !app.activate_toolbar_at_pointer()
                         && !app.panel_click_at_pointer()
@@ -368,7 +369,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "move" if app.float_drag.is_some() => app.update_float_drag(),
                 "move" if app.pane_drag.is_some() => app.update_pane_drag_at_pointer(),
                 "move" if app.cx_open() => app.cx_hover(),
-                "move" => app.update_hover_link(),
+                "move" => {
+                    app.update_hover_link();
+                    app.command_hover_moved();
+                }
                 "up" if app.review_drag_release() => app.composer_release(),
                 "up" if app.tab_drag.is_some() => app.finish_tab_drag(),
                 "up" if app.resize_drag.is_some() => app.end_divider_drag(),
@@ -510,6 +514,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 repeat: false,
             });
             app.modifiers = ModifiersState::empty();
+        } else if let Some(give) = step.get("give") {
+            app.give_scene(give);
+        } else if let Some(waiting) = step.get("waiting") {
+            app.waiting_scene(waiting);
         } else if step["arrange_panes"].as_bool() == Some(true) {
             app.run_command(keys::Command::ArrangePanes);
         } else if step["hints_elapse"].as_bool() == Some(true) {
@@ -1148,6 +1156,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if let Some(elapsed) = elapsed {
                 app.anchor_animations(elapsed);
             }
+            app.settle_commands();
+            app.settle_waiting_for_capture();
             app.force_dirty = true;
             app.sync();
             let frame =

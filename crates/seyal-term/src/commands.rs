@@ -645,6 +645,8 @@ impl App {
                         json!({"session":session,"direction":direction}),
                     ) {
                         self.fail("session.prompt_jump", &e.code, &e.message);
+                    } else {
+                        self.command_jumped(&session);
                     }
                 }
             }

@@ -417,10 +417,16 @@ pub(in crate::app) struct TextArea {
 
 /// The text area of the field laid out in `boxed`, when it takes text.
 pub(in crate::app) fn text_area(form: &Form, boxed: &FieldBox) -> Option<TextArea> {
-    let field = &form.fields[boxed.index];
-    if !field.accepts_text() {
+    if !form.fields[boxed.index].accepts_text() {
         return None;
     }
+    area_of(form, boxed)
+}
+
+/// Where a field's text is laid out, for drawing: a read-only field (the lines a card shows) has
+/// one too, though nothing can be typed or picked in it.
+fn area_of(form: &Form, boxed: &FieldBox) -> Option<TextArea> {
+    let field = &form.fields[boxed.index];
     let [x, y, mut w, h] = boxed.control;
     if matches!(form.kind, Kind::Forward(_)) {
         return Some(TextArea {
@@ -437,7 +443,8 @@ pub(in crate::app) fn text_area(form: &Form, boxed: &FieldBox) -> Option<TextAre
     }
     let face = Face {
         size: 14.0,
-        mono: false,
+        // Lines a card only shows (output given to an agent) read as they were printed.
+        mono: field.read_only,
     };
     if matches!(field.control, Control::Multiline { .. }) {
         let inner = inset(boxed.control, GUTTER, 4.0);
@@ -625,7 +632,7 @@ fn multiline_box(
     focused: bool,
     colors: &Colors,
 ) {
-    let Some(area) = text_area(form, boxed) else {
+    let Some(area) = area_of(form, boxed) else {
         return;
     };
     let border = if field.error.is_some() {
