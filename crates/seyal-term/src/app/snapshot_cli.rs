@@ -56,6 +56,41 @@ pub(super) fn default_pane(app: &App, action: &str, params: &mut Value) {
     }
 }
 
+pub(super) fn chord(name: &str) -> Option<(ModifiersState, WinitKey)> {
+    let mac = cfg!(target_os = "macos");
+    let mut parts: Vec<&str> = name.split('+').collect();
+    let last = parts.pop()?;
+    let mut mods = ModifiersState::empty();
+    for part in parts {
+        mods |= match part {
+            "Cmd" | "Ctrl" if mac => ModifiersState::SUPER,
+            "Cmd" | "Ctrl" => ModifiersState::CONTROL,
+            "Alt" => ModifiersState::ALT,
+            "Shift" => ModifiersState::SHIFT,
+            _ => return None,
+        };
+    }
+    let named = |key| Some(WinitKey::Named(key));
+    let key = match last {
+        "Enter" => named(NamedKey::Enter),
+        "Escape" => named(NamedKey::Escape),
+        "Tab" => named(NamedKey::Tab),
+        "Up" => named(NamedKey::ArrowUp),
+        "Down" => named(NamedKey::ArrowDown),
+        "Left" => named(NamedKey::ArrowLeft),
+        "Right" => named(NamedKey::ArrowRight),
+        "Backspace" => named(NamedKey::Backspace),
+        "Home" => named(NamedKey::Home),
+        "End" => named(NamedKey::End),
+        "Space" => named(NamedKey::Space),
+        one if one.chars().count() == 1 => {
+            Some(WinitKey::Character(one.to_ascii_lowercase().into()))
+        }
+        _ => None,
+    }?;
+    Some((mods, key))
+}
+
 pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     let mut output = None;
     let mut logical_size = (1280u32, 800u32);
@@ -501,18 +536,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.cx_text(step["text"].as_str().unwrap_or(""));
         } else if step["type"].as_str() == Some("text") {
             if app.overlay == Overlay::Find {
-                if let Some(find) = &mut app.find {
-                    find.query.push_str(step["text"].as_str().unwrap_or(""));
-                }
-                app.find_run(None);
-                app.force_dirty = true;
-                app.sync();
+                app.find_text(step["text"].as_str().unwrap_or(""));
                 continue;
             }
             if app.overlay == Overlay::Search {
-                app.query.push_str(step["text"].as_str().unwrap_or(""));
-                app.selected = 0;
-                app.refresh_search_results();
+                app.overlay_query_text(step["text"].as_str().unwrap_or(""));
                 app.settle_palette();
                 app.force_dirty = true;
                 app.sync();
@@ -554,6 +582,17 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     )
                     .map_err(|e| e.message)?;
             }
+        } else if let Some(key) = step["edit_key"].as_str() {
+            // Field scenes take the same focus, modifier and editor dispatch as the window.
+            let (mods, logical) = chord(key).ok_or_else(|| format!("unknown edit key: {key}"))?;
+            app.modifiers = mods;
+            app.handle_key(&KeyInput {
+                bare: logical.clone(),
+                logical,
+                text: None,
+                repeat: false,
+            });
+            app.modifiers = ModifiersState::empty();
         } else if let Some(key) = step["key"].as_str() {
             if app.cx_script_key(key) {
                 app.cx_hear(&mut events, &mut events_after);
@@ -588,12 +627,20 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
             if app.settings_open() {
                 let named = named.or(match key {
-                    "Space" => Some(NamedKey::Space),
+                    "Shift+Left" => Some(NamedKey::ArrowLeft),
+                    "Shift+Right" => Some(NamedKey::ArrowRight),
                     "Shift+Tab" => Some(NamedKey::Tab),
                     _ => None,
                 });
                 if let Some(named) = named {
-                    app.settings_key(&WinitKey::Named(named), None, key == "Shift+Tab");
+                    let shift = key.starts_with("Shift+");
+                    app.modifiers = if shift {
+                        ModifiersState::SHIFT
+                    } else {
+                        ModifiersState::empty()
+                    };
+                    app.settings_key(&WinitKey::Named(named), None, shift);
+                    app.modifiers = ModifiersState::empty();
                     continue;
                 }
             }

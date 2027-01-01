@@ -81,6 +81,7 @@ impl App {
     pub(in crate::app) fn request_recently_closed(&mut self, from_list: bool) {
         let saved = pick::Saved {
             query: self.query.clone(),
+            query_edit: self.query_edit.clone(),
             rows: self.filtered.clone(),
             selected: self.selected,
         };

@@ -154,12 +154,17 @@ pub(super) fn draw_list(
     scene.clip_rows_from(start, at.context_rows);
 }
 
-fn draw_field(app: &App, scene: &mut UiScene, at: &Places, value: &str, colors: ChromeColors) {
-    let (focus, bad) = {
-        let s = app.cx.kube.0.borrow();
-        (s.focus, s.error.is_some())
-    };
-    let focused = focus == Focus::Namespace;
+fn draw_field(
+    app: &App,
+    scene: &mut UiScene,
+    at: &Places,
+    context: &Context,
+    colors: ChromeColors,
+) {
+    let value = namespace(app, context);
+    let state = app.cx.kube.0.borrow();
+    let focused = state.focus == Focus::Namespace && super::super::view::menu_closed(app);
+    let bad = state.error.is_some();
     let border = if bad {
         colors.danger
     } else if focused {
@@ -167,7 +172,6 @@ fn draw_field(app: &App, scene: &mut UiScene, at: &Places, value: &str, colors: 
     } else {
         [0; 4]
     };
-    let [x, y, w, h] = at.field;
     scene.shape(UiShape {
         rect: at.field,
         fill: tokens::field(colors.dark),
@@ -176,20 +180,18 @@ fn draw_field(app: &App, scene: &mut UiScene, at: &Places, value: &str, colors: 
         radii: [9.0; 4],
         ..UiShape::default()
     });
-    let text = UiText {
-        rect: [x + 11.0, y, (w - 18.0).max(0.0), h],
-        text: if focused {
-            format!("{value}{}", app.preedit)
-        } else {
-            value.to_owned()
-        },
-        color: colors.text,
-        size: 13.0,
-        mono: true,
-        caret: focused,
-        ..UiText::default()
-    };
-    scene.text(text);
+    let unfocused = TextEditState::default();
+    let edit = state
+        .namespace_edit
+        .as_ref()
+        .filter(|(name, _)| *name == context.name)
+        .map_or(&unfocused, |(_, edit)| edit);
+    Line {
+        text: &value,
+        edit,
+        preedit: focused.then_some(&app.preedit),
+    }
+    .draw_face(scene, namespace_area(at.field), NAMESPACE_FACE, "", colors);
 }
 
 pub(super) fn draw_panel(
@@ -243,8 +245,7 @@ pub(super) fn draw_panel(
         second,
         Weight::Semibold,
     );
-    let value = namespace(app, &context);
-    draw_field(app, scene, at, &value, colors);
+    draw_field(app, scene, at, &context, colors);
     let hot = contains(at.open, app.logical_pointer());
     button(hot, scene, at.open, OPEN_SHELL, ButtonKind::Primary, colors);
     let error = app.cx.kube.0.borrow().error;

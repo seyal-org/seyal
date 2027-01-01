@@ -322,6 +322,7 @@ fn draw_box(scene: &mut UiScene, look: &Look, composer: &Composer, rect: Rect) {
             caret: in_text.then(|| (caret, composer.editor.upstream())),
             color: colors.text,
             wash: tokens::line_select(colors.accent, colors.dark),
+            compact_selection: false,
         },
     );
     if let Some(error) = &composer.error {

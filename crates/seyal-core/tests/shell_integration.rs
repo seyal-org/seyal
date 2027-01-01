@@ -1107,3 +1107,158 @@ fn a_kube_pane_reports_a_changed_kubeconfig_in_real_shells() {
         }
     }
 }
+
+fn modified_returns_in_shell(name: &str) {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let Some(shell) = std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_absolute() && path.is_file())
+    else {
+        common::skipped(&format!("{name} is not installed on PATH"));
+        return;
+    };
+    let root = tmp("modified-return");
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join(".config/fish")).unwrap();
+    std::fs::write(home.join(".zshrc"), "bindkey -e\nPS1='return-ready> '\n").unwrap();
+    std::fs::write(home.join(".bash_profile"), "PS1='return-ready> '\n").unwrap();
+    std::fs::write(
+        home.join(".config/fish/config.fish"),
+        "set -g fish_greeting\nfunction fish_prompt; echo -n 'return-ready> '; end\n",
+    )
+    .unwrap();
+    use_shell(shell.to_str().unwrap(), &home);
+    let rt = Runtime::new();
+    let ws = s(&ok(&rt, "workspace.create", json!({"name": "return"}))["workspace"]);
+    let sid = s(&ok(&rt, "tab.create", json!({"workspace": ws}))["session"]);
+    let prompt_count = || {
+        ok(&rt, "session.prompts", json!({"session": sid}))["prompts"]
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    let typed = |text: &str| {
+        ok(
+            &rt,
+            "session.type_text",
+            json!({"session": sid, "text": text}),
+        );
+    };
+    let enter = |modifier: &str| {
+        ok(
+            &rt,
+            "session.send_key",
+            json!({"session": sid, "key": "Enter", (modifier): true}),
+        );
+    };
+    wait_text(&rt, &sid, "return-ready>");
+    assert!(prompt_count() > 0, "{name} did not report its prompt");
+    for modifier in ["shift", "ctrl"] {
+        let output = root.join(modifier);
+        let old = prompt_count();
+        typed(&format!("printf '%s' ready > '{}'", output.display()));
+        enter(modifier);
+        until(modifier, || {
+            std::fs::read(&output).is_ok_and(|b| b == b"ready")
+        });
+        until("fresh prompt", || prompt_count() > old);
+
+        let output = root.join(format!("{modifier}-continuation"));
+        let old = prompt_count();
+        typed("printf '%s' 'first");
+        enter(modifier);
+        typed(&format!("second' > '{}'", output.display()));
+        enter(modifier);
+        until("continuation", || {
+            std::fs::read(&output).is_ok_and(|b| b == b"first\nsecond")
+        });
+        until("fresh prompt", || prompt_count() > old);
+    }
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn modified_return_submits_zsh_prompt_and_continuation() {
+    modified_returns_in_shell("zsh");
+}
+
+#[test]
+fn modified_return_submits_bash_prompt_and_continuation() {
+    modified_returns_in_shell("bash");
+}
+
+#[test]
+fn modified_return_submits_fish_prompt_and_continuation() {
+    modified_returns_in_shell("fish");
+}
+
+#[test]
+fn zsh_prompt_widget_and_inline_picker_receive_their_keys() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let Some(shell) = std::env::split_paths(&path)
+        .map(|dir| dir.join("zsh"))
+        .find(|path| path.is_absolute() && path.is_file())
+    else {
+        common::skipped("zsh is not installed on PATH");
+        return;
+    };
+    let root = tmp("prompt-keys");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let widget = root.join("widget");
+    let picker = root.join("picker");
+    let ready = root.join("ready");
+    std::fs::write(
+        home.join(".zshrc"),
+        format!(
+            "bindkey -e\nPS1='prompt-keys> '\nrecord_return() {{ printf '%s' widget > '{}'; }}\n\
+             zle -N record_return\nbindkey $'\\e\\r' record_return\n\
+             inline_picker() {{ local saved=$(stty -g); stty raw -echo; : > '{}'; \
+             dd bs=1 count=23 > '{}' 2>/dev/null; stty \"$saved\"; }}\n",
+            widget.display(),
+            ready.display(),
+            picker.display(),
+        ),
+    )
+    .unwrap();
+    use_shell(shell.to_str().unwrap(), &home);
+    let rt = Runtime::new();
+    let ws = s(&ok(&rt, "workspace.create", json!({"name":"prompt keys"}))["workspace"]);
+    let sid = s(&ok(&rt, "tab.create", json!({"workspace":ws}))["session"]);
+    wait_text(&rt, &sid, "prompt-keys>");
+    assert!(
+        !ok(&rt, "session.prompts", json!({"session":sid}))["prompts"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let option_return = || {
+        ok(
+            &rt,
+            "session.send_key",
+            json!({"session":sid,"key":"Enter","alt":true}),
+        );
+    };
+    option_return();
+    until("zsh widget received Option-Return", || {
+        std::fs::read(&widget).is_ok_and(|bytes| bytes == b"widget")
+    });
+
+    send(&rt, &sid, "inline_picker");
+    until("inline picker reading", || ready.is_file());
+    // This picker runs inline from the shell prompt and receives the literal terminal bytes.
+    option_return();
+    for modifier in ["shift", "ctrl"] {
+        ok(
+            &rt,
+            "session.send_key",
+            json!({"session":sid,"key":"Enter",(modifier):true}),
+        );
+    }
+    ok(&rt, "session.send_key", json!({"session":sid,"key":"q"}));
+    until("inline picker received Option-Return and q", || {
+        std::fs::read(&picker).is_ok_and(|bytes| bytes == b"\x1b\r\x1b[27;2;13~\x1b[27;5;13~q")
+    });
+    let _ = rt.shutdown(Duration::from_secs(5));
+}

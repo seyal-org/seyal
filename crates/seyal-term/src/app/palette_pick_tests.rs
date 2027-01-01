@@ -218,3 +218,18 @@ fn the_hover_and_click_of_a_row_use_the_choices_too() {
     assert!(app.pick.is_none(), "a click on a choice runs it");
     assert_eq!(app.overlay, Overlay::None);
 }
+
+#[test]
+fn editing_without_changing_the_query_keeps_the_chosen_row() {
+    let mut app = with_layouts(&["dev", "review"]);
+    let before = app.palette_seq;
+    named(&mut app, NamedKey::ArrowLeft);
+    assert_eq!(app.palette_seq, before);
+    enter_open_saved_layout(&mut app);
+    named(&mut app, NamedKey::ArrowDown);
+    assert_eq!(app.selected, 1);
+    named(&mut app, NamedKey::ArrowLeft);
+    assert_eq!(app.selected, 1);
+    app.pick_text("");
+    assert_eq!(app.selected, 1);
+}

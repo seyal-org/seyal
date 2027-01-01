@@ -454,29 +454,21 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         (hw - 44.0 - token_w - 18.0 - esc_w - keep_w - 12.0).max(0.0),
         hh,
     ];
-    let value = format!("{}{}", app.query, app.preedit);
-    let input = UiText {
-        rect: field,
-        text: value.clone(),
-        color: chrome.text,
-        size: 15.0 * text_scale,
-        caret: true,
-        ..Default::default()
-    };
-    if value.is_empty() {
-        let placeholder = app.pick.as_ref().map_or_else(
-            || {
-                header.as_ref().map_or_else(
-                    || "Jump to a tab, pane or action\u{2026}".to_owned(),
-                    |(_, words)| (*words).to_owned(),
-                )
-            },
-            |chosen| chosen.placeholder(),
-        );
-        scene.caret_and_hint(input, &placeholder, tokens::text_tertiary(chrome.dark));
-    } else {
-        scene.text(input);
+    let placeholder = app.pick.as_ref().map_or_else(
+        || {
+            header.as_ref().map_or_else(
+                || "Jump to a tab, pane or action…".to_owned(),
+                |(_, words)| (*words).to_owned(),
+            )
+        },
+        |chosen| chosen.placeholder(),
+    );
+    crate::app::field_editor::Line {
+        text: &app.query,
+        edit: &app.query_edit,
+        preedit: Some(&app.preedit),
     }
+    .draw(scene, field, 15.0 * text_scale, &placeholder, chrome);
     if app.pick.is_none() && !scoped {
         kit::keycap(
             scene,

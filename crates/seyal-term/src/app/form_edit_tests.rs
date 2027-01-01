@@ -451,3 +451,35 @@ fn the_input_methods_candidates_sit_at_the_focused_fields_caret() {
     app.set_overlay(Overlay::None);
     assert_eq!(app.ime_area(Some(cursor)), Some(cursor));
 }
+
+#[test]
+fn long_single_line_form_uses_original_offsets_for_mouse_ime_and_home_end() {
+    let _ = crate::app::gpu::text_measure::install_system_ui_for_tests();
+    let text = format!("{}界e\u{301}終tail", "a".repeat(3_000));
+    let mut app = app_with_form(&text, "");
+    let words = text.find('終').unwrap();
+    let caret = point_of(&app, 0, words);
+    click(&mut app, caret);
+    assert_eq!(field(&app, 0).caret(), words);
+    let [_, _, w, h] = app.geometry().viewport;
+    let mut scene = crate::app::gpu::UiScene::default();
+    draw_overlay(&app, &mut scene, w, h);
+    let value = scene.texts().into_iter().find(|t| t.caret).unwrap();
+    assert!(value.text.contains("界e\u{301}終tail") && value.text.len() < 2048);
+    assert!(app.ime_area(None).is_some());
+    assert_ne!(value.caret_index, Some(words));
+    app.preedit = "語".into();
+    let mut scene = crate::app::gpu::UiScene::default();
+    draw_overlay(&app, &mut scene, w, h);
+    assert!(
+        scene
+            .texts()
+            .iter()
+            .any(|t| t.text.contains("界e\u{301}語終tail"))
+    );
+    app.preedit.clear();
+    app.form_edit_key(&WinitKey::Named(NamedKey::Home));
+    assert_eq!(field(&app, 0).caret(), 0);
+    app.form_edit_key(&WinitKey::Named(NamedKey::End));
+    assert_eq!(field(&app, 0).caret(), text.len());
+}

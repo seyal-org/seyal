@@ -804,6 +804,10 @@ fn draw_line(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: C
     }
 }
 
+pub(super) fn search_area([x, y, w, h]: UiRect) -> UiRect {
+    [x + 32.0, y, (w - 40.0).max(0.0), h]
+}
+
 fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: ChromeColors) {
     let [x, y, w, _] = at.rect;
     let second = tokens::text_secondary(colors.dark);
@@ -819,23 +823,17 @@ fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: Chrom
     for (rect, control) in at.controls.iter().zip(&line.controls) {
         match control.look {
             Look::Search => {
-                let [sx, sy, sw, sh] = *rect;
+                let [sx, sy, _, sh] = *rect;
                 chrome::shape(scene, *rect, 9.0, tokens::field(colors.dark), [0; 4]);
                 chrome::icon(scene, [sx + 16.0, sy + sh * 0.5], Icon::Search, second);
-                let field = UiText {
-                    rect: [sx + 32.0, sy, (sw - 40.0).max(0.0), sh],
-                    text: format!("{}{}", control.label, app.preedit),
-                    color: colors.text,
-                    size: 13.0,
-                    caret: true,
-                    ..UiText::default()
-                };
-                if control.label.is_empty() && app.preedit.is_empty() {
-                    let hint = fit(super::FIND, 13.0, Weight::Regular, sw - 44.0);
-                    scene.caret_and_hint(field, &hint, tokens::text_tertiary(colors.dark));
-                } else {
-                    scene.text(field);
+                let state = app.cx.pages.0.borrow();
+                crate::app::field_editor::Line {
+                    text: &control.label,
+                    edit: &state.query_edit,
+                    preedit: (state.popup.is_none() && state.row == 0 && state.column == 0)
+                        .then_some(&app.preedit),
                 }
+                .draw(scene, search_area(*rect), 13.0, super::FIND, colors);
             }
             Look::Segment(on) => {
                 segments.push((*rect, control.label.as_str(), on));

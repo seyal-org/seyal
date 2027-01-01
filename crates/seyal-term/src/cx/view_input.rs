@@ -96,10 +96,41 @@ fn keyed(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
         return true;
     }
     let page = app.cx.view.page.clone();
-    if !page.lists_hosts() && app.cx.view.focus == Column::List && pages::key(app, page, key) {
+    if !page.lists_hosts()
+        && app.cx.view.focus == Column::List
+        && pages::key_with_text(app, page, key, text)
+    {
         return true;
     }
     if app.cx.view.focus == Column::Panel && panel::key(app, key) {
+        return true;
+    }
+    if app.cx.view.focus == Column::List
+        && (page_search_active(app) || matches!(key, WinitKey::Named(NamedKey::Backspace)))
+        && let Some(edit) = app.line_key(key, view_line(app).selected())
+    {
+        use crate::app::field_editor::LineKey;
+        match edit {
+            LineKey::Paste(text) => app.cx_text(&text),
+            LineKey::Edit(command) => {
+                let view = &mut app.cx.view;
+                let changed_text = view.query_edit.with_editor(
+                    &mut view.query,
+                    false,
+                    super::super::HOLD_MAX,
+                    |editor| {
+                        let before = editor.text().to_owned();
+                        editor.apply(command);
+                        editor.text() != before
+                    },
+                );
+                if changed_text {
+                    changed(app);
+                }
+            }
+            LineKey::Consumed => {}
+        }
+        app.force_dirty = true;
         return true;
     }
     let favorite_chord = keyboard::key_chord(key, app.modifiers).as_deref()
@@ -144,11 +175,6 @@ fn keyed(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
         {
             enter(app);
         }
-        WinitKey::Named(NamedKey::Backspace) => {
-            if app.cx.view.query.pop().is_some() {
-                changed(app);
-            }
-        }
         WinitKey::Named(NamedKey::Escape) => return escape(app),
         WinitKey::Character(_) | WinitKey::Named(NamedKey::Space) if !chorded => {
             if let Some(text) = text {
@@ -158,6 +184,11 @@ fn keyed(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
         _ => return false,
     }
     true
+}
+
+fn page_search_active(app: &App) -> bool {
+    let view = &app.cx.view;
+    view.page.search_words().is_some() && (view.searching || !view.query.is_empty())
 }
 
 /// Left and Right: a group header collapses or expands; in the header they move along it.
@@ -234,4 +265,36 @@ fn enter(app: &mut App) {
             }
         }
     }
+}
+
+pub(super) fn view_line(app: &App) -> crate::app::field_editor::Line<'_> {
+    crate::app::field_editor::Line {
+        text: &app.cx.view.query,
+        edit: &app.cx.view.query_edit,
+        preedit: (app.cx.view.focus == Column::List
+            && menu_closed(app)
+            && !(app.cx.view.page == Page::Kubernetes && kube_page::namespace_focused(app)))
+        .then_some(&app.preedit),
+    }
+}
+
+pub(in crate::app::cx) fn text(app: &mut App, line: &str) {
+    if app.cx.view.menu.is_none() && (cards::text(app, line) || panel::text(app, line)) {
+        return;
+    }
+    if app.cx.view.menu.is_some() || app.cx.view.page.search_words().is_none() {
+        return;
+    }
+    if line.is_empty() {
+        return;
+    }
+    let view = &mut app.cx.view;
+    if !view
+        .query_edit
+        .insert(&mut view.query, line, super::super::HOLD_MAX)
+    {
+        return report(app, super::super::HOLD_LENGTH.to_owned());
+    }
+    app.cx.view.searching = true;
+    changed(app);
 }

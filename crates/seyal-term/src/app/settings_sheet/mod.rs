@@ -12,6 +12,7 @@ mod model;
 mod packs;
 mod rows;
 mod search;
+mod search_input;
 #[cfg(test)]
 mod tests;
 
@@ -89,6 +90,7 @@ pub(in crate::app) enum Target {
     Back,
     Forward,
     BindingFilter,
+    OptionFilter,
     /// A chip of a row that runs a typed action (`Pick`), by position.
     Chosen(Pick, usize),
     /// The Agent status switch, and one agent's chip under it.
@@ -202,6 +204,10 @@ pub(super) struct SettingsSheet {
     pub(super) model: Model,
     pub(super) section: usize,
     pub(super) query: String,
+    pub(super) query_edit: crate::app::text_edit::TextEditState,
+    binding_edit: crate::app::text_edit::TextEditState,
+    popup_edit: crate::app::text_edit::TextEditState,
+    value_edit: crate::app::text_edit::TextEditState,
     pub(super) results: Vec<String>,
     /// Commands that moved into Settings and match the search, with where they went.
     pub(super) found: Vec<Found>,
@@ -262,6 +268,10 @@ impl SettingsSheet {
             model: Model::parse(rows),
             section: 0,
             query: String::new(),
+            query_edit: Default::default(),
+            binding_edit: Default::default(),
+            popup_edit: Default::default(),
+            value_edit: Default::default(),
             results: Vec::new(),
             found: Vec::new(),
             homes: Homes::default(),
@@ -790,7 +800,7 @@ impl App {
         });
     }
 
-    fn settings_env(&self) -> Env {
+    fn settings_env(&self) -> Env<'_> {
         let [_, _, w, h] = self.geometry().viewport;
         Env {
             chrome: self.chrome_colors(),
@@ -801,6 +811,7 @@ impl App {
             motion: self.motion_allowed(),
             scale: self.scale,
             cursor_on: self.cursor_visible,
+            preedit: &self.preedit,
         }
     }
 
@@ -1173,6 +1184,7 @@ impl App {
             && let Some(sheet) = &mut self.settings_sheet
         {
             // Keep what was typed in view, next to the message.
+            sheet.value_edit = Default::default();
             sheet.editing = Some((key, text));
         }
         outcome

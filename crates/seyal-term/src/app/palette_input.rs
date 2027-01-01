@@ -9,7 +9,8 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 /// The most of a plain search, and of any query the command search is asked about.
-const SEARCH_QUERY_CHARS: usize = 200;
+pub(super) const SEARCH_QUERY_CHARS: usize = 200;
+pub(super) const SEARCH_QUERY_BYTES: usize = SEARCH_QUERY_CHARS * 4;
 
 pub(super) fn bounded_pane_query(query: &str) -> String {
     query
@@ -719,6 +720,7 @@ impl App {
         }
         self.list_before = pick::Saved {
             query: self.query.clone(),
+            query_edit: self.query_edit.clone(),
             rows: self.filtered.clone(),
             selected: self.selected,
         };

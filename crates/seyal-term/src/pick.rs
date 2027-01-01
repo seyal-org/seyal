@@ -17,6 +17,7 @@ use super::row_actions::{self, Menu, Subject};
 #[derive(Clone, Debug, Default)]
 pub(super) struct Saved {
     pub query: String,
+    pub query_edit: super::text_edit::TextEditState,
     pub rows: Vec<Value>,
     pub selected: usize,
 }

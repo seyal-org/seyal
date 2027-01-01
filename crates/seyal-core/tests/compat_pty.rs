@@ -600,3 +600,69 @@ fn send_key_text_over_16_bytes_is_refused_not_dropped() {
     );
     assert_eq!(r.unwrap_err().code, "invalid_params");
 }
+
+#[test]
+fn modified_return_keeps_protocol_and_full_screen_bytes() {
+    for (setup, expected) in [
+        ("", b"\x1b[27;2;13~\x1b[27;5;13~\x1b\r".as_slice()),
+        ("\\033[>1u", b"\x1b[13;2u\x1b[13;5u\x1b[13;3u".as_slice()),
+        (
+            "\\033[>4;1m",
+            b"\x1b[27;2;13~\x1b[27;5;13~\x1b\r".as_slice(),
+        ),
+        (
+            "\\033[>4;2m",
+            b"\x1b[27;2;13~\x1b[27;5;13~\x1b[27;3;13~".as_slice(),
+        ),
+        (
+            "\\033[?1049h",
+            b"\x1b[27;2;13~\x1b[27;5;13~\x1b\r".as_slice(),
+        ),
+    ] {
+        let p = Probe::new(setup);
+        for modifier in ["shift", "ctrl", "alt"] {
+            p.key("Enter", &[modifier]);
+        }
+        assert_eq!(show(&p.received()), show(expected), "{setup}");
+    }
+}
+
+#[test]
+fn an_agent_that_emits_prompt_marks_still_receives_shift_return() {
+    let rt = Runtime::new();
+    let out = tmp("agent-shift-return");
+    let script = format!(
+        "stty raw -echo; printf '\\033]133;A\\007agent-ready\\033]133;B\\007'; exec cat > '{}'",
+        out.display()
+    );
+    let started = ok(
+        &rt,
+        "agent.start",
+        json!({
+            "name": "return-test", "kind": "standin", "placement": "tab",
+            "argv": ["/bin/sh", "-c", script],
+        }),
+    );
+    let sid = started["session"].as_str().expect("agent session");
+    let ready = ok(
+        &rt,
+        "session.wait",
+        json!({"session": sid, "contains": "agent-ready", "timeout_ms": 5000}),
+    );
+    assert_eq!(ready["matched"], true, "{ready}");
+    ok(
+        &rt,
+        "session.send_key",
+        json!({"session": sid, "key": "Enter", "shift": true}),
+    );
+    ok(
+        &rt,
+        "session.send_text",
+        json!({"session": sid, "text": "END"}),
+    );
+    until("agent received Shift-Return", || {
+        std::fs::read(&out).is_ok_and(|b| b.ends_with(b"END"))
+    });
+    assert_eq!(std::fs::read(out).unwrap(), b"\x1b[27;2;13~END");
+    let _ = rt.shutdown(std::time::Duration::from_secs(5));
+}

@@ -46,6 +46,9 @@ impl App {
             Some(multiline) => {
                 rules::repeats_in_text(key, self.modifiers, multiline, Platform::current())
             }
+            None if self.chrome.field_caret.is_some() => {
+                rules::repeats_in_text(key, self.modifiers, false, Platform::current())
+            }
             None => rules::repeats(key, self.modifiers),
         }
     }
@@ -55,9 +58,9 @@ impl App {
     /// but is not on screen, nothing: the candidates stay where its caret last was rather than
     /// follow the terminal, which gets none of this text.
     pub(super) fn ime_area(&self, cursor: Option<[f64; 4]>) -> Option<[f64; 4]> {
-        match self.editor_caret() {
+        match self.editor_caret().or(self.chrome.field_caret) {
             Some(caret) => Some(caret.map(|v| f64::from(v * self.scale))),
-            None if self.composer_focused() => None,
+            None if self.composer_focused() || self.overlay == Overlay::ConnectionsView => None,
             None => cursor,
         }
     }
@@ -89,7 +92,8 @@ impl App {
         self.editor_multiline()?;
         // In a text area `text`, `caret` in the coordinates of a layout scrolled by `by`.
         let place = |text: Rect, caret: Rect, by: [f32; 2]| {
-            let x = (text[0] + caret[0] - by[0]).clamp(text[0], text[0] + text[2]);
+            let right = text[0] + (text[2] - caret[2]).max(0.0);
+            let x = (text[0] + caret[0] - by[0]).clamp(text[0], right);
             let low = (text[1] + text[3] - caret[3]).max(text[1]);
             let y = (text[1] + caret[1] - by[1]).clamp(text[1], low);
             [x, y, caret[2], caret[3]]
@@ -101,14 +105,15 @@ impl App {
                 .into_iter()
                 .find(|(at, _)| *at == form.focus)?;
             let field = &form.fields[form.focus];
-            let (layout, first, scroll) = form_ui::view(field, area, true, &self.preedit);
-            let caret = field.caret() + self.preedit.len();
+            let (layout, first, scroll, caret) =
+                form_ui::editing_view(field, area, true, &self.preedit, form.selected);
             let by = [scroll, first as f32 * area.line_height];
-            return Some(place(
-                area.rect,
-                layout.caret_rect(caret, field.upstream()),
-                by,
-            ));
+            let caret = if field.multiline() {
+                layout.caret_rect(caret, field.upstream())
+            } else {
+                layout.field_caret_rect(caret)
+            };
+            return Some(place(area.rect, caret, by));
         }
         let preedit = self.panels.review.preedit.as_str();
         let (text, (layout, first), caret, upstream) = match &self.panels.review.sheet {
@@ -116,7 +121,7 @@ impl App {
                 let parts = self.sheet_parts()?;
                 let text = parts.text;
                 let message = &sheet.message;
-                let caret = message.caret() + preedit.len();
+                let caret = sheet.shown(preedit).1;
                 let laid = sheet.layout(text[2], parts.lines, preedit);
                 (text, laid, caret, message.upstream())
             }
@@ -135,6 +140,7 @@ impl App {
     /// Makes the rows that stand for the comment box's text and the sheet's message into text
     /// inputs, with the caret and selection, and puts the reader on the one with the keys.
     pub(super) fn describe_editors(&self, tree: &mut TreeUpdate) {
+        self.describe_focused_line(tree);
         let keys = self.editor_multiline().is_some() && self.composer_focused();
         let sheet = self
             .panels

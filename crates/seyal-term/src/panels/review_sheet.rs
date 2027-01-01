@@ -109,18 +109,26 @@ impl SendSheet {
             .map_or_else(|| CHOOSE.to_owned(), |c| c.label.clone())
     }
 
+    pub(in crate::app) fn shown(&self, preedit: &str) -> (String, usize) {
+        crate::app::field_editor::composed_text(
+            self.message.text(),
+            self.message.caret(),
+            self.message.selection(),
+            if self.focus == Focus::Message {
+                preedit
+            } else {
+                ""
+            },
+        )
+    }
+
     pub(in crate::app) fn layout(
         &self,
         width: f32,
         lines: usize,
         preedit: &str,
     ) -> (EditLayout, usize) {
-        let mut text = self.message.text().to_owned();
-        let mut caret = self.message.caret();
-        if self.focus == Focus::Message && !preedit.is_empty() {
-            text.insert_str(caret, preedit);
-            caret += preedit.len();
-        }
+        let (text, caret) = self.shown(preedit);
         let mut layout = EditLayout::new(
             &text,
             Some(width),
@@ -424,7 +432,7 @@ pub(in crate::app) fn draw(
     boxed(scene, parts.area, in_text, colors);
     let (layout, first) = sheet.layout(parts.text[2], parts.lines, preedit);
     let composing = in_text && !preedit.is_empty();
-    let caret = sheet.message.caret() + if composing { preedit.len() } else { 0 };
+    let caret = sheet.shown(preedit).1;
     layout.draw(
         scene,
         &Draw {
@@ -437,6 +445,7 @@ pub(in crate::app) fn draw(
             caret: in_text.then(|| (caret, sheet.message.upstream())),
             color: colors.text,
             wash: tokens::line_select(colors.accent, colors.dark),
+            compact_selection: false,
         },
     );
     if let Some(error) = &sheet.error {

@@ -40,7 +40,7 @@ pub(in crate::app) enum Card {
 }
 
 /// A control of a card, a page or the form.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(in crate::app) enum Ctl {
     Address,
     Name,
@@ -449,25 +449,22 @@ pub(super) fn click(app: &mut App, point: [f32; 2]) -> bool {
         }
         return true;
     }
-    let ctl = hits(app, on)
+    let hit = hits(app, on)
         .into_iter()
         .rev()
-        .find(|(rect, _)| contains(*rect, point))
-        .map(|(_, ctl)| ctl);
-    if let Some(ctl) = ctl {
+        .find(|(rect, _)| contains(*rect, point));
+    if let Some((rect, ctl)) = hit {
         if on == Surface::Form {
             view::set_focus(app, Column::Panel);
-            app.cx.sheets.add.clear_selection();
+            if new_host::point_field(app, ctl, rect, point[0]) {
+                return true;
+            }
+        }
+        if on == Surface::Page && ctl == Ctl::Name {
+            import::point_name(app, rect, point[0]);
         }
         app.cx.sheets.focus = Some(ctl);
-        match ctl {
-            Ctl::Address | Ctl::Name | Ctl::Port | Ctl::User | Ctl::Through | Ctl::Tags
-                if on == Surface::Form =>
-            {
-                new_host::press_field(app, ctl);
-            }
-            _ => activate(app, ctl),
-        }
+        activate(app, ctl);
         return true;
     }
     match on {

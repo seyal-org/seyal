@@ -336,8 +336,12 @@ impl App {
                 if self.settings_edit_settled() {
                     self.settings_slider_press(&key.clone(), hit.rect, point[0]);
                 }
-            } else {
+            } else if !self.settings_point_field(hit, point[0]) {
                 self.settings_activate(hit.target.clone());
+                // Activating a saved text value opens its editor at the clicked position.
+                if hit.kind == HitKind::TextInput {
+                    self.settings_point_field(hit, point[0]);
+                }
             }
         } else if !self.settings_edit_settled() {
             return;
@@ -434,7 +438,7 @@ impl App {
             Target::Names => sheet.show_names = !sheet.show_names,
             Target::ResetAll => self.open_reset_preview(),
             Target::Config(action) => self.settings_config_action(action),
-            Target::BindingFilter => {}
+            Target::BindingFilter | Target::OptionFilter => {}
             Target::CopyToml(key) => {
                 let Some(toml) = sheet.model.row_toml(&key) else {
                     return;
@@ -533,6 +537,7 @@ impl App {
                 }
                 let list = sheet.select_options(&s);
                 let highlight = list.iter().position(|(v, _)| *v == s.value).unwrap_or(0);
+                sheet.popup_edit = Default::default();
                 sheet.popup = Some(Popup::Select {
                     key,
                     highlight,
@@ -610,6 +615,7 @@ impl App {
                 } else {
                     s.value.as_str().unwrap_or("").to_owned()
                 };
+                sheet.popup_edit = Default::default();
                 sheet.popup = Some(Popup::Color { key, slot, hex });
                 sheet.focus = Target::Hex;
             }
@@ -621,6 +627,7 @@ impl App {
                     .and_then(|s| s.value.as_str())
                     .unwrap_or("")
                     .to_owned();
+                sheet.value_edit = Default::default();
                 sheet.editing = Some((key, text));
             }
             Target::Chip(i) => {
@@ -731,66 +738,10 @@ impl App {
         self.settings_set(&key, json!(value));
     }
 
-    /// Typed text goes to the search field, the open text field or the colour field.
-    pub(in crate::app) fn settings_text(&mut self, text: &str) {
-        if self.settings_sheet.is_none() {
-            return;
-        }
-        // Return can save and act on these fields: the text is taken as it is or not at all.
-        let Some(clean) = self.field_text(text) else {
-            return;
-        };
-        let Some(sheet) = self.settings_sheet.as_mut() else {
-            return;
-        };
-        if clean.is_empty() {
-            return;
-        }
-        // Return picks or saves what these hold: all of the text goes in, or none.
-        if let Some(Popup::Color { hex, .. }) = &mut sheet.popup {
-            // Add the '#'; a colour is seven characters.
-            let mut next = format!("{hex}{clean}");
-            if !next.starts_with('#') {
-                next.insert(0, '#');
-            }
-            if next.len() > 7 {
-                return self.failed("Not added", crate::app::cx::NOT_ADDED);
-            }
-            *hex = next;
-        } else if let Some(Popup::Select {
-            filter, highlight, ..
-        }) = &mut sheet.popup
-        {
-            if filter.len() + clean.len() > 60 {
-                return self.failed("Not added", crate::app::cx::NOT_ADDED);
-            }
-            filter.push_str(&clean);
-            *highlight = 0;
-        } else if sheet.popup.is_none() && sheet.focus == Target::BindingFilter {
-            if sheet.binding_filter.len() + clean.len() > 60 {
-                return self.failed("Not added", crate::app::cx::NOT_ADDED);
-            }
-            sheet.binding_filter.push_str(&clean);
-        } else if let Some((_, buffer)) = &mut sheet.editing {
-            if buffer.len() + clean.len() > 1024 {
-                // The limit is in bytes, so the refusal says bytes.
-                return self.failed("Not added", "A value here holds at most 1024 bytes");
-            }
-            buffer.push_str(&clean);
-        } else if sheet.popup.is_none() && sheet.focus == Target::Search {
-            if sheet.query.len() + clean.len() > 120 {
-                return self.failed("Not added", crate::app::cx::NOT_ADDED);
-            }
-            sheet.query.push_str(&clean);
-            sheet.scroll = 0;
-            sheet.scroll_px = 0.0;
-            self.settings_search();
-        }
-        self.force_dirty = true;
-        self.sync();
-    }
-
     pub(in crate::app) fn settings_key(&mut self, key: &WinitKey, text: Option<&str>, shift: bool) {
+        if self.settings_input_edit_key(key) {
+            return;
+        }
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
@@ -861,8 +812,10 @@ impl App {
             }
             WinitKey::Named(NamedKey::Space)
                 if sheet.focus != Target::Search
+                    && sheet.focus != Target::BindingFilter
                     && sheet.editing.is_none()
-                    && !matches!(popup, Some(Popup::Color { .. })) =>
+                    && !matches!(popup, Some(Popup::Select { .. }))
+                    && sheet.focus != Target::Hex =>
             {
                 let focus = sheet.focus.clone();
                 self.settings_activate(focus);
@@ -930,28 +883,6 @@ impl App {
                 }
                 self.settings_step(if down { 1 } else { -1 });
             }
-            WinitKey::Named(NamedKey::Backspace) => {
-                if let Some(Popup::Color { hex, .. }) = &mut sheet.popup {
-                    hex.pop();
-                } else if let Some(Popup::Select {
-                    filter, highlight, ..
-                }) = &mut sheet.popup
-                {
-                    filter.pop();
-                    *highlight = 0;
-                } else if sheet.popup.is_none() && sheet.focus == Target::BindingFilter {
-                    sheet.binding_filter.pop();
-                    sheet.scroll = 0;
-                    sheet.scroll_px = 0.0;
-                } else if let Some((_, buffer)) = &mut sheet.editing {
-                    buffer.pop();
-                } else if sheet.popup.is_none() && sheet.focus == Target::Search {
-                    sheet.query.pop();
-                    sheet.scroll = 0;
-                    sheet.scroll_px = 0.0;
-                    self.settings_search();
-                }
-            }
             WinitKey::Named(NamedKey::Space) => self.settings_text(" "),
             WinitKey::Character(c) => {
                 let typed = text.unwrap_or(c.as_str()).to_owned();
@@ -980,7 +911,9 @@ impl App {
                     self.settings_text(&text);
                 }
             }
-            _ => {}
+            _ => {
+                self.settings_input_edit_key(&WinitKey::Character(bare.into()));
+            }
         }
     }
 

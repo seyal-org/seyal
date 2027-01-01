@@ -588,13 +588,21 @@ pub(super) fn draw_control(
                 0.0,
             );
             let shown = editing.map_or_else(|| s.display(&s.value), str::to_owned);
-            out.text(
-                [r[0] + 12.0, r[1], r[2] - 24.0, r[3]],
-                &shown,
-                if editing.is_some() { c.text } else { c.muted },
-                13.0,
-                false,
-            );
+            let field = [r[0] + 12.0, r[1], r[2] - 24.0, r[3]];
+            if let Some(text) = editing {
+                out.field_text(
+                    field,
+                    crate::app::field_editor::Line {
+                        text,
+                        edit: &sheet.value_edit,
+                        preedit: active.then_some(out.preedit),
+                    },
+                    "",
+                    13.0,
+                );
+            } else {
+                out.text(field, &shown, c.muted, 13.0, false);
+            }
             out.hit(
                 r,
                 Target::Text(s.key.clone()),

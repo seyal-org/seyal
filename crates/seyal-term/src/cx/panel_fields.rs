@@ -7,6 +7,10 @@ use super::super::panels::plain;
 
 /// Longest text a field holds.
 pub(in crate::app) const FIELD_MAX: usize = 512;
+
+pub(in crate::app::cx) fn field_length() -> String {
+    format!("This field takes at most {FIELD_MAX} characters. Nothing was added.")
+}
 /// The most drafts kept; the oldest goes first.
 pub(in crate::app) const MAX_DRAFTS: usize = 64;
 
@@ -17,6 +21,7 @@ pub(in crate::app) const PORT_RULE: &str = "Port must be 1 to 65535. Not saved."
 pub(in crate::app) const TAG_RULE: &str =
     "A tag is 1 to 24 letters, digits or - _ . : /. Not saved.";
 const TAG_CHARS: usize = 24;
+pub(in crate::app::cx) const TAG_LENGTH: &str = "A tag can have at most 24 characters. Not saved.";
 pub(in crate::app) const NOT_SAVED: &str = "Not saved.";
 
 /// One thing about a host that the panel can change.
@@ -282,7 +287,10 @@ pub(in crate::app) fn check(record: &Record, field: Field, text: &str) -> Check 
         Field::Tags if value.is_empty() => Check::Unchanged,
         Field::Tags => {
             let allowed = |c: char| c.is_alphanumeric() || "-_.:/".contains(c);
-            if value.chars().count() > TAG_CHARS || !value.chars().all(allowed) {
+            if value.chars().count() > TAG_CHARS {
+                return Check::Invalid(TAG_LENGTH);
+            }
+            if !value.chars().all(allowed) {
                 return Check::Invalid(TAG_RULE);
             }
             let mut tags = record.tags.clone();

@@ -73,44 +73,30 @@ fn entry(app: &App, pen: &mut Pen<'_>, rect: UiRect, item: &Box_<'_>) {
     } else {
         pen.colors.text
     };
-    let size = if item.mono { 12.5 } else { 13.0 };
-    let line = [x, y + 8.0, w.max(0.0), 18.0];
-    if item.value.is_empty() && !item.placeholder.is_empty() && (!here || app.preedit.is_empty()) {
-        let faint = tokens::text_tertiary(pen.colors.dark);
-        pen.cut(
-            [x + if here { 3.0 } else { 0.0 }, y + 8.0, w - 3.0, 18.0],
-            item.placeholder,
-            size,
-            faint,
-            Weight::Regular,
-        );
-        if !here {
-            return;
-        }
-    }
-    let caret = app.cx.panel.caret.min(item.value.chars().count());
-    let text = if here && !app.preedit.is_empty() {
-        let mut chars: Vec<char> = item.value.chars().collect();
-        chars.splice(caret..caret, app.preedit.chars());
-        chars.into_iter().collect()
-    } else {
-        item.value.clone()
+    let face = crate::app::text_edit::Face {
+        size: if item.mono { 12.5 } else { 13.0 },
+        mono: item.mono,
     };
-    if let Some(scene) = pen.scene.as_deref_mut()
-        && w > 0.0
-    {
-        scene.text(UiText {
-            rect: line,
-            text,
-            color: ink,
-            size,
-            mono: item.mono,
-            caret: here,
-            caret_index: here.then_some(caret + app.preedit.chars().count()),
-            ellipsize_start: here,
-            clip: Some(line),
-            ..UiText::default()
-        });
+    let line = [x, y + 8.0, w.max(0.0), 18.0];
+    if let Some(hit) = pen.hits.last_mut().filter(|hit| hit.stop == item.stop) {
+        hit.text = Some((line, face));
+    }
+    if let Some(scene) = pen.scene.as_deref_mut() {
+        let mut colors = pen.colors;
+        colors.text = ink;
+        crate::app::field_editor::Line {
+            text: &item.value,
+            edit: &app.cx.panel.edit,
+            preedit: here.then_some(&app.preedit),
+        }
+        .draw_face(scene, line, face, item.placeholder, colors);
+        if here && line[2] > 0.0 {
+            scene.field_caret = scene.field_caret.and_then(|[x, y, w, h]| {
+                let top = y.max(pen.body_clip[1]);
+                let bottom = (y + h).min(pen.body_clip[1] + pen.body_clip[3]);
+                (bottom > top).then_some([x, top, w, bottom - top])
+            });
+        }
     }
 }
 

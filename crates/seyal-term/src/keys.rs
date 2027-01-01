@@ -2,6 +2,9 @@
 //! table is tested without a window; the window turns a [`Command`] into Core actions. Chords a
 //! person binds in the `[keys]` config are looked up before this table, so they win.
 
+#[path = "keys/window.rs"]
+pub(crate) mod window;
+
 /// What a chord is, independent of how the platform spells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Mods {

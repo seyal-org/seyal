@@ -40,6 +40,10 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Dismiss the newest pop-up | Cmd+Shift+Backspace |
 | Open pending requests | Cmd+Shift+A |
 
+## Search and text fields
+
+**Not in release 1.0.0**. Click in a field or use the arrow keys to place the caret. Hold **Shift** while moving to select text. Use **Cmd+Z** to undo an edit and **Cmd+Shift+Z** to redo it (**Ctrl+Z** and **Ctrl+Shift+Z** on Linux). With a terminal pane focused, **Cmd+Z** zooms the pane or restores the split.
+
 ## Terminal
 
 | Task | macOS default |
@@ -73,11 +77,11 @@ On macOS, **Settings → Terminal → Use Option as Alt** makes Option send Alt 
 
 ## Comment on a diff
 
-**Not in release 1.0.0.** These keys work only while the Changes panel has the keyboard: open it with its shortcut and press an arrow key. In the file list, **Up**/**Down** choose, **Return** opens the file, **O** opens its diff in a new pane. In an open file, **[** and **]** step through files, **Up**/**Down** and **PageUp**/**PageDown** scroll, and **Esc** or **Left** goes back. Press **M** for a line cursor, then **Up**/**Down** (with **Shift** for a range), **Return** to comment, **L** for the list of comments, **S** to send, **W** for the wide view, **R** to undo the change under the cursor, **Z** to put it back, and **M** or **Esc** to leave. In the comment list, **Return** goes to the comment, **E** edits, **Space** resolves or reopens, **Delete** twice removes, and **Esc** or **L** goes back. In the comment box and the send sheet, text is edited as in any text box, **Cmd+Return** (**Ctrl+Return**) adds or sends, and **Esc** closes. In the wide view (also **Review Changes** in the palette): **Up**/**Down** (**Shift** to extend), **Left**/**Right** for the side, **Return** comment, **E** edit, **Space** resolve, **Delete** twice, **L** next comment, **[** and **]** file, **S** send, **U** Unified/Side by side, **V** All changes/New since I sent, **R** undo, **Z** put back, **Esc** clear the selection or close. See [comment on a diff](/terminal/git-review/#comment-on-a-diff-and-send-it-to-an-agent).
+**Not in release 1.0.0**. These keys work only while the Changes panel has the keyboard: open it with its shortcut and press an arrow key. In the file list, **Up**/**Down** choose, **Return** opens the file, **O** opens its diff in a new pane. In an open file, **[** and **]** step through files, **Up**/**Down** and **PageUp**/**PageDown** scroll, and **Esc** or **Left** goes back. Press **M** for a line cursor, then **Up**/**Down** (with **Shift** for a range), **Return** to comment, **L** for the list of comments, **S** to send, **W** for the wide view, **R** to undo the change under the cursor, **Z** to put it back, and **M** or **Esc** to leave. In the comment list, **Return** goes to the comment, **E** edits, **Space** resolves or reopens, **Delete** twice removes, and **Esc** or **L** goes back. In the comment box and the send sheet, text is edited as in any text box, **Cmd+Return** (**Ctrl+Return**) adds or sends, and **Esc** closes. In the wide view (also **Review Changes** in the palette): **Up**/**Down** (**Shift** to extend), **Left**/**Right** for the side, **Return** comment, **E** edit, **Space** resolve, **Delete** twice, **L** next comment, **[** and **]** file, **S** send, **U** Unified/Side by side, **V** All changes/New since I sent, **R** undo, **Z** put back, **Esc** clear the selection or close. See [comment on a diff](/terminal/git-review/#comment-on-a-diff-and-send-it-to-an-agent).
 
 ## Edit text in a form
 
-**Not in release 1.0.0.** The text boxes in a form, such as a review comment, a new agent's task or a port forward, edit like other text boxes. Click to place the caret, drag or **Shift**-click to select, double-click for a word and triple-click for a line. The wheel scrolls a long multiline box.
+**Not in release 1.0.0**. The text boxes in a form, such as a review comment, a new agent's task or a port forward, edit like other text boxes. Click to place the caret, drag or **Shift**-click to select, double-click for a word and triple-click for a line. The wheel scrolls a long multiline box.
 
 | Task | macOS | Linux |
 | --- | --- | --- |
@@ -91,9 +95,13 @@ On macOS, **Settings → Terminal → Use Option as Alt** makes Option send Alt 
 | Paste, copy, cut with Insert and Delete (**Not in release 1.0.0**) | | Shift+Insert / Ctrl+Insert / Shift+Delete |
 | Run the form from a multiline box | Cmd+Return | Ctrl+Enter |
 
-Add **Shift** to a movement to select. On macOS, **Ctrl+A**, **E**, **F**, **B**, **N**, **P**, **D**, **H** and **K** work as in other macOS text boxes. In a multiline box, **Return** adds a line, **Up** and **Down** move between lines and **Tab** goes to the next control. The palette search, the Settings search and the rename boxes do not have these keys yet.
+Add **Shift** to a movement to select. On macOS, **Ctrl+A**, **E**, **F**, **B**, **N**, **P**, **D**, **H** and **K** work as in other macOS text boxes. In a multiline box, **Return** adds a line, **Up** and **Down** move between lines and **Tab** goes to the next control.
 
-**Not in release 1.0.0.** The comment box and the send sheet's message edit the same way. In them and in form boxes, holding a key repeats typing, new lines, undo and redo, movement and delete, but never sends or presses a button. An input method shows its candidates at the text caret. The wheel over a comment longer than its box scrolls the comment, and at its end the diff. On Linux, **Alt** with a letter types nothing; **AltGr** characters type as usual.
+**Not in release 1.0.0**. In the command palette, Settings search, Find in Terminal, Quick Connect and Connections search, click a position to place the caret. Use the editing keys above to move within the text and replace a selection. Long text scrolls as the caret moves. Spaces stay where you type them, and input methods show composing text in the field.
+
+**Not in release 1.0.0**. When shell integration reports a prompt, **Shift+Return** and **Ctrl+Return** submit the line like **Return**. The same keys work on continuation lines. **Option+Return** keeps its terminal key sequence, so the shell can use its own binding, such as inserting a newline in zsh. A foreground program that requests modified Return receives its requested key sequence.
+
+**Not in release 1.0.0**. The comment box and the send sheet's message edit the same way. In them and in form boxes, holding a key repeats typing, new lines, undo and redo, movement and delete, but never sends or presses a button. An input method shows its candidates at the text caret. The wheel over a comment longer than its box scrolls the comment, and at its end the diff. On Linux, **Alt** with a letter types nothing; **AltGr** characters type as usual.
 
 ## Use the command palette
 

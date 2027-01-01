@@ -334,8 +334,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     kit::filter_field(
         scene,
         d.field,
-        &app.query,
-        &app.preedit,
+        app.query_line(true),
         "Filter or create\u{2026}",
         colors,
     );

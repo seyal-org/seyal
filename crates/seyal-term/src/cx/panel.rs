@@ -14,6 +14,8 @@ use super::hosts::Host;
 use super::view::{self, Column, How};
 use super::{App, Overlay, Show, UiRect, UiScene, contains, pages};
 use crate::app::confirm::{Confirm, Rich};
+use crate::app::field_editor::{Line, LineKey};
+use crate::app::text_edit::{EditCommand, TextEditState};
 
 #[path = "panel_draw.rs"]
 mod draw;
@@ -78,7 +80,7 @@ pub(in crate::app) struct State {
     active: Option<(String, Field)>,
     /// The host shown when input was last handled.
     shown: Option<String>,
-    caret: usize,
+    edit: TextEditState,
     /// Typed and not saved; kept while the view is closed and another host is shown.
     pub(in crate::app) drafts: Drafts,
     tab: usize,
@@ -218,6 +220,22 @@ fn text_of(app: &App, record: &Record, field: Field) -> String {
 
 // ---------------------------------------------------------------- after any input
 
+impl State {
+    fn reset_editor(&mut self, text: &str, chars: usize) {
+        let mut text = text.to_owned();
+        let byte = text
+            .char_indices()
+            .nth(chars)
+            .map_or(text.len(), |(byte, _)| byte);
+        self.edit = TextEditState::default();
+        self.edit.apply(
+            &mut text,
+            EditCommand::SetCaret(byte),
+            4 * fields::FIELD_MAX,
+        );
+    }
+}
+
 /// Called after everything the view handles: a field that was left saves, and a host that just
 /// came up is read.
 pub(super) fn sync(app: &mut App) {
@@ -227,9 +245,9 @@ pub(super) fn sync(app: &mut App) {
             commit(app, &host, field);
         }
         if let Some((host, field)) = &now {
-            let length = view::record(app, host)
-                .map_or(0, |record| text_of(app, record, *field).chars().count());
-            app.cx.panel.caret = length;
+            let text =
+                view::record(app, host).map_or_else(String::new, |r| text_of(app, r, *field));
+            app.cx.panel.reset_editor(&text, text.chars().count());
         }
         app.cx.panel.active = now;
     }
@@ -331,7 +349,8 @@ fn commit(app: &mut App, host: &str, field: Field) {
     // Tags typed with commas are each their own, however they got there.
     if field == Field::Tags && text.contains(',') {
         let parts: Vec<&str> = text.split(',').collect();
-        add_tags(app, host, &parts, "");
+        let caret = text[..app.cx.panel.edit.caret(&text)].chars().count();
+        add_tags(app, host, &parts, "", caret);
         return;
     }
     let Some(record) = view::record(app, host).cloned() else {
@@ -772,7 +791,7 @@ pub(super) fn menu_open(app: &App) -> bool {
 
 /// A key while the panel has the keyboard, or its menu is open. False leaves it to the view.
 pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
-    if app.cx.panel.menu.is_some() {
+    if app.cx.panel.menu.is_some() && !menu::filters(app) {
         return menu::key(app, key);
     }
     let Some((host, record)) = shown(app) else {
@@ -800,6 +819,44 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
     {
         app.force_dirty = true;
         return true;
+    }
+    if let Some(field) = field {
+        let mut value = text_of(app, &record, field);
+        if value.is_empty() && field.adds() && *key == WinitKey::Named(NamedKey::Backspace) {
+            if !app.cx.held_key {
+                remove_last(app, &record, field);
+            }
+            app.force_dirty = true;
+            return true;
+        }
+        let selected = Line {
+            text: &value,
+            edit: &app.cx.panel.edit,
+            preedit: None,
+        }
+        .selected();
+        if let Some(command) = app.line_key(key, selected) {
+            match command {
+                LineKey::Paste(text) => app.cx_text(&text),
+                LineKey::Edit(command) => {
+                    let before = value.clone();
+                    let panel = &mut app.cx.panel;
+                    panel.edit.apply(&mut value, command, 4 * fields::FIELD_MAX);
+                    if before != value {
+                        typed(app, &record, field, value);
+                        if menu::filters(app) {
+                            menu::open_suggestions(app);
+                        }
+                    }
+                }
+                LineKey::Consumed => {}
+            }
+            app.force_dirty = true;
+            return true;
+        }
+    }
+    if app.cx.panel.menu.is_some() {
+        return menu::key(app, key);
     }
     let WinitKey::Named(named) = key else {
         return false;
@@ -844,38 +901,19 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
             if !dropped {
                 return false;
             }
-            app.cx.panel.caret = field.map_or(0, |f| record.saved(f).chars().count());
+            let saved = field.map_or_else(String::new, |f| record.saved(f));
+            app.cx.panel.reset_editor(&saved, saved.chars().count());
         }
-        NamedKey::Backspace | NamedKey::Delete => {
-            if let Some(field) = field {
-                erase(app, &record, field, *named == NamedKey::Delete);
-            }
-        }
-        NamedKey::ArrowLeft | NamedKey::ArrowRight => {
-            let right = *named == NamedKey::ArrowRight;
-            if let Some(field) = field {
-                let length = text_of(app, &record, field).chars().count();
-                let caret = app.cx.panel.caret.min(length);
-                app.cx.panel.caret = if right {
-                    (caret + 1).min(length)
+        NamedKey::ArrowLeft | NamedKey::ArrowRight if stop == Stop::Tabs => {
+            let tab = tab_of(app);
+            switch_tab(
+                app,
+                if *named == NamedKey::ArrowRight {
+                    tab + 1
                 } else {
-                    caret.saturating_sub(1)
-                };
-            } else if stop == Stop::Tabs {
-                let tab = tab_of(app);
-                switch_tab(
-                    app,
-                    if right {
-                        tab + 1
-                    } else {
-                        tab.saturating_sub(1)
-                    },
-                );
-            }
-        }
-        NamedKey::Home => app.cx.panel.caret = 0,
-        NamedKey::End => {
-            app.cx.panel.caret = field.map_or(0, |f| text_of(app, &record, f).chars().count());
+                    tab.saturating_sub(1)
+                },
+            );
         }
         NamedKey::ArrowDown | NamedKey::ArrowUp => match stop {
             Stop::Field(f @ (Field::Key | Field::Group | Field::Environment | Field::Through)) => {
@@ -896,39 +934,21 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
     true
 }
 
-/// Backspace (or Delete) in a text field; on an empty field that adds, the last one goes.
-fn erase(app: &mut App, record: &Record, field: Field, forward: bool) {
-    let mut chars: Vec<char> = text_of(app, record, field).chars().collect();
-    if chars.is_empty() && field.adds() && !forward && !app.cx.held_key {
-        let params = match field {
-            Field::Tags if !record.tags.is_empty() => {
-                json!({"tags": record.tags[..record.tags.len() - 1]})
-            }
-            Field::Through if !record.hops().is_empty() => {
-                let hops = record.hops();
-                let rest = hops[..hops.len() - 1].join(",");
-                let value = (!rest.is_empty()).then_some(rest);
-                json!({"proxy_jump": value})
-            }
-            _ => return,
-        };
-        set(app, &record.id, field, params);
-        return;
-    }
-    let caret = app.cx.panel.caret.min(chars.len());
-    if forward {
-        if caret >= chars.len() {
-            return;
+/// Backspace in an empty field that adds removes the last saved item.
+fn remove_last(app: &mut App, record: &Record, field: Field) {
+    let params = match field {
+        Field::Tags if !record.tags.is_empty() => {
+            json!({"tags": record.tags[..record.tags.len() - 1]})
         }
-        chars.remove(caret);
-    } else {
-        if caret == 0 {
-            return;
+        Field::Through if !record.hops().is_empty() => {
+            let hops = record.hops();
+            let rest = hops[..hops.len() - 1].join(",");
+            let value = (!rest.is_empty()).then_some(rest);
+            json!({"proxy_jump": value})
         }
-        chars.remove(caret - 1);
-        app.cx.panel.caret = caret - 1;
-    }
-    typed(app, record, field, chars.into_iter().collect());
+        _ => return,
+    };
+    set(app, &record.id, field, params);
 }
 
 /// What the field now holds. Back at the saved value there is no draft.
@@ -959,22 +979,21 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
     let Some(record) = view::record(app, &host).cloned() else {
         return false;
     };
-    let mut chars: Vec<char> = text_of(app, &record, field).chars().collect();
-    let caret = app.cx.panel.caret.min(chars.len());
-    // All of an insert or none of it: a cut value must never be saved.
-    if chars.len() + line.chars().count() > fields::FIELD_MAX {
-        view::report(app, crate::app::cx::NOT_ADDED.to_owned());
+    if line.is_empty() {
         return true;
     }
-    let added: Vec<char> = line.chars().collect();
-    app.cx.panel.caret = caret + added.len();
-    chars.splice(caret..caret, added);
-    let whole: String = chars.into_iter().collect();
+    let mut whole = text_of(app, &record, field);
+    let panel = &mut app.cx.panel;
+    if !panel.edit.insert_chars(&mut whole, line, fields::FIELD_MAX) {
+        view::report(app, fields::field_length());
+        return true;
+    }
     if field == Field::Tags && whole.contains(',') {
         // A comma adds what is before it, as Return does.
         let mut parts: Vec<&str> = whole.split(',').collect();
         let rest = parts.pop().unwrap_or("");
-        add_tags(app, &host, &parts, rest);
+        let caret = whole[..panel.edit.caret(&whole)].chars().count();
+        add_tags(app, &host, &parts, rest, caret);
     } else {
         typed(app, &record, field, whole);
         if field == Field::Through {
@@ -987,10 +1006,9 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
 
 /// Adds `parts` as tags one by one, then keeps `rest` as typed. At the first one that is not
 /// added, it and all after it stay typed, with why.
-fn add_tags(app: &mut App, host: &str, parts: &[&str], rest: &str) {
+fn add_tags(app: &mut App, host: &str, parts: &[&str], rest: &str, caret: usize) {
     let field = Field::Tags;
     // Where the caret was in the whole line: it stays on the same text.
-    let caret = app.cx.panel.caret;
     let before = |at: usize| -> usize { parts[..at].iter().map(|p| p.chars().count() + 1).sum() };
     for (at, part) in parts.iter().enumerate() {
         let Some(record) = view::record(app, host).cloned() else {
@@ -1006,7 +1024,9 @@ fn add_tags(app: &mut App, host: &str, parts: &[&str], rest: &str) {
         if !rest.is_empty() {
             left = format!("{left},{rest}");
         }
-        app.cx.panel.caret = caret.saturating_sub(before(at)).min(left.chars().count());
+        app.cx
+            .panel
+            .reset_editor(&left, caret.saturating_sub(before(at)));
         app.cx.panel.drafts.set(host, field, left);
         if let Some(why) = why {
             app.cx.panel.drafts.refuse(host, field, why);
@@ -1015,7 +1035,7 @@ fn add_tags(app: &mut App, host: &str, parts: &[&str], rest: &str) {
     }
     if let Some(record) = view::record(app, host).cloned() {
         let kept = caret.saturating_sub(before(parts.len()));
-        app.cx.panel.caret = kept.min(rest.chars().count());
+        app.cx.panel.reset_editor(rest, kept);
         typed(app, &record, field, rest.to_owned());
     }
 }
@@ -1054,9 +1074,38 @@ pub(super) fn click(app: &mut App, point: [f32; 2]) {
     }
     match stop {
         // A press in a typed field only places the keyboard there.
-        Stop::Field(field) if field.typed() && field != Field::Through => {
-            if let Some((_, record)) = shown(app) {
-                app.cx.panel.caret = text_of(app, &record, field).chars().count();
+        Stop::Field(field) if field.typed() => {
+            let through = field == Field::Through;
+            if let Some((_, record)) = shown(app)
+                && let Some((rect, face)) = draw::text_area(app, stop)
+            {
+                let mut value = text_of(app, &record, field);
+                let active = app
+                    .cx
+                    .panel
+                    .active
+                    .as_ref()
+                    .is_some_and(|(id, f)| *id == record.id && *f == field);
+                if !active {
+                    sync(app);
+                }
+                let panel = &mut app.cx.panel;
+                let line = Line {
+                    text: &value,
+                    edit: &panel.edit,
+                    preedit: active.then_some(&app.preedit),
+                };
+                let at = line.hit_face(rect, face, point[0]);
+                let extend = active && app.modifiers.shift_key();
+                panel
+                    .edit
+                    .with_editor(&mut value, false, 4 * fields::FIELD_MAX, |e| {
+                        e.point(at, false, extend)
+                    });
+                app.force_dirty = true;
+            }
+            if through {
+                activate(app, stop);
             }
         }
         _ => activate(app, stop),
