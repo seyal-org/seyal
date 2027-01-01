@@ -4,6 +4,9 @@ outputs:
   version:
     description: Validated tag without its v prefix
     value: ${{ steps.tag.outputs.version }}
+  commit:
+    description: Source commit to build, the beta's commit when a beta is promoted
+    value: ${{ steps.source.outputs.commit }}
 runs:
   using: composite
   steps:
@@ -35,7 +38,44 @@ runs:
         PY
         echo "version=$RELEASE_TAG" | sed 's/^version=v/version=/' >> "$GITHUB_OUTPUT"
 
+    # A stable release can promote a published beta: it builds that beta's exact commit. The beta
+    # was released only after its own CI passed, so those checks are not repeated.
+    - name: Select the source commit
+      id: source
+      shell: bash
+      run: |
+        if [ -z "${RELEASE_FROM_BETA:-}" ]; then
+          echo "commit=$RELEASE_COMMIT" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ "$RELEASE_CHANNEL" != stable ]; then
+          echo "::error::from_beta is only for the stable channel."
+          exit 1
+        fi
+        if ! [[ "$RELEASE_FROM_BETA" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]; then
+          echo "::error::from_beta must be a vMAJOR.MINOR.PATCH-beta.N tag."
+          exit 1
+        fi
+        published=$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_FROM_BETA" --jq '.draft == false and .prerelease == true')
+        if [ "$published" != true ]; then
+          echo "::error::$RELEASE_FROM_BETA is not a published beta release."
+          exit 1
+        fi
+        commit=$(gh api "repos/$GH_REPO/commits/refs/tags/$RELEASE_FROM_BETA" --jq .sha)
+        if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::Could not resolve the commit of $RELEASE_FROM_BETA."
+          exit 1
+        fi
+        relation=$(gh api "repos/$GH_REPO/compare/$commit...$RELEASE_COMMIT" --jq .status)
+        if [ "$relation" != ahead ] && [ "$relation" != identical ]; then
+          echo "::error::$RELEASE_FROM_BETA is not part of this branch's history."
+          exit 1
+        fi
+        echo "Promoting $RELEASE_FROM_BETA ($commit)."
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
     - name: Require passing CI for this commit
+      if: env.RELEASE_FROM_BETA == ''
       env:
         # Only results posted by GitHub Actions count.
         CHECKS_APP_ID: '15368'

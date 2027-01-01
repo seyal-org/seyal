@@ -2,7 +2,8 @@
 
 Cloudflare Pages project `seyal-prod` serves `https://seyal.sh`; the current public build was uploaded
 directly. For later releases, merge website and documentation changes to `main` before publishing the tag.
-After **Release Seyal** publishes a cleared beta or stable release, it builds and deploys from that tag.
+After **Release Seyal** publishes a cleared beta or stable release, it builds and deploys from the commit the
+workflow ran at, which is the tag's commit unless the release promotes a beta.
 Between releases the public site serves the last successful deployment. Use the local build in
 [README.md](README.md) to review changes.
 
