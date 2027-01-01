@@ -18,6 +18,9 @@ pub(super) struct Page {
     text: String,
 }
 
+// Each copy page is at most 512 KiB of redacted UTF-8, cut at a character boundary.
+// JSON escaping can expand a byte to six bytes, leaving room in the 4 MiB screen
+// frame for the fixed-size result metadata, continuation fields and reply envelope.
 const PAGE_BYTES: usize = seyal_protocol::limits::SCREEN_FRAME_BYTES / 8;
 
 impl Page {

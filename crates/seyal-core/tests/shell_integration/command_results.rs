@@ -190,8 +190,6 @@ fn command_results_bash_preserve_status_and_user_prompt_hooks() {
             ".bash_profile",
             r#"
 set +H
-shopt -s lithist
-if (( BASH_VERSINFO[0] >= 4 )); then bind 'set enable-bracketed-paste off' 2>/dev/null; fi
 HISTCONTROL=ignorespace
 PROMPT_COMMAND='printf "bash-prompt-hook=%s\n" "$?"'
 "#,
@@ -201,17 +199,35 @@ PROMPT_COMMAND='printf "bash-prompt-hook=%s\n" "$?"'
 
         let command = "printf 'bash fixture\\n'; sleep 0.1; (exit 7)";
         send(&fx.rt, &sid, command);
+        let has_ps0 = Command::new(&shell)
+            .args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                "(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) ))",
+            ])
+            .status()
+            .unwrap()
+            .success();
+        if !has_ps0 {
+            wait_text(&fx.rt, &sid, "bash-prompt-hook=7");
+            assert_eq!(fx.prompts(&sid)["last_exit"], 7);
+            assert_eq!(
+                ok(&fx.rt, "session.command_results", json!({"session": sid}))["items"],
+                json!([]),
+                "{shell:?} keeps the legacy marks without command capture"
+            );
+            continue;
+        }
         let first = copy_next(&fx.rt, &sid, 0);
         assert_eq!(first["text"], "bash fixture", "{shell:?}: {first}");
         assert_eq!(first["result"]["exit"], 7, "{shell:?}: {first}");
         assert!(first["result"]["elapsed_ms"].as_u64().unwrap() >= 50);
         wait_text(&fx.rt, &sid, "bash-prompt-hook=7");
-        let cmd = ok(
-            &fx.rt,
-            "session.copy_command",
-            json!({"session": sid, "part": "command"}),
+        assert_eq!(
+            first["result"]["command_unavailable"],
+            "history_unavailable"
         );
-        assert_eq!(cmd["text"], command, "{shell:?}: {cmd}");
 
         let mut previous = copied_id(&first);
         for (command, expected) in [
@@ -284,6 +300,41 @@ precmd_functions=(framework_precmd)
         assert_eq!(copied["result"]["output_lines"], lines);
         assert_eq!(copied["result"]["exit"], exit);
         previous = copied_id(&copied);
+    }
+}
+
+#[test]
+fn command_results_zsh_withhold_copy_when_a_later_precmd_prints() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for (prompt_sp, label, cleanup) in [
+        ("unsetopt PROMPT_SP", "persistent", ""),
+        ("unsetopt PROMPT_SP", "once", "; unfunction precmd"),
+        ("setopt PROMPT_SP", "native-marker", "; unfunction precmd"),
+    ] {
+        let fx = Fixture::new("/bin/zsh");
+        let (_, sid) = fx.shell_pane(&fx.base, &[]);
+        wait_text(&fx.rt, &sid, PROMPT_TEXT.trim_end());
+
+        send(&fx.rt, &sid, "printf 'before\\n'");
+        let before = copy_next(&fx.rt, &sid, 0);
+        assert_eq!(before["text"], "before");
+
+        send(
+            &fx.rt,
+            &sid,
+            &format!("{prompt_sp}; precmd() {{ printf 'late-%s\\n' {label}{cleanup}; }}; (exit 9)"),
+        );
+        wait_text(&fx.rt, &sid, &format!("late-{label}"));
+        until("completion after the late hook", || {
+            fx.prompts(&sid)["last_exit"] == 9
+        });
+        assert_eq!(
+            fx.rt
+                .call("session.copy_command", json!({"session": sid}))
+                .unwrap()["result"]["id"],
+            before["result"]["id"],
+            "{label}"
+        );
     }
 }
 

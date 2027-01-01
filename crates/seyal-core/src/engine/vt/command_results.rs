@@ -134,6 +134,8 @@ struct Pending {
     command: Command,
     started: Instant,
     sealed: Option<Seal>,
+    zsh_marker: Option<Boundary>,
+    zsh_snapshot: Option<Seal>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -240,11 +242,38 @@ impl VtEngine {
                     },
                     started: received_at,
                     sealed: None,
+                    zsh_marker: None,
+                    zsh_snapshot: None,
                 });
             }
             "E" => {
                 if let Some(pending) = results.pending.as_mut().filter(|p| p.sealed.is_none()) {
                     pending.sealed = pending.seal(&mut self.terminal, received_at);
+                }
+            }
+            "zsh_marker_start" => {
+                if let Some(pending) = results.pending.as_mut().filter(|p| p.sealed.is_none()) {
+                    pending.zsh_marker = Boundary::at_cursor(&mut self.terminal);
+                }
+            }
+            "zsh_marker_snapshot" => {
+                if let Some(pending) = results.pending.as_mut().filter(|p| p.sealed.is_none())
+                    && let Some(end) = pending.zsh_marker.take()
+                {
+                    pending.zsh_snapshot =
+                        Some(pending.seal_at(&mut self.terminal, end, received_at));
+                }
+            }
+            "zsh_marker_end" => {
+                if let Some(pending) = results.pending.as_mut().filter(|p| p.sealed.is_none()) {
+                    if let Some(seal) = pending.zsh_snapshot.take() {
+                        if seal.unchanged(&self.terminal, &pending.command) {
+                            pending.sealed = Some(seal);
+                        }
+                    } else if let Some(end) = pending.zsh_marker.take() {
+                        pending.sealed =
+                            Some(pending.seal_at(&mut self.terminal, end, received_at));
+                    }
                 }
             }
             _ if payload.starts_with("D;") => {
@@ -377,15 +406,25 @@ impl Results {
 
 impl Pending {
     fn seal(&self, terminal: &mut Terminal<'static>, received_at: Instant) -> Option<Seal> {
+        let end = Boundary::at_cursor(terminal)?;
+        Some(self.seal_at(terminal, end, received_at))
+    }
+
+    fn seal_at(
+        &self,
+        terminal: &mut Terminal<'static>,
+        end: Boundary,
+        received_at: Instant,
+    ) -> Seal {
         let mut seal = Seal {
-            end: Boundary::at_cursor(terminal)?,
+            end,
             elapsed_ms: received_at
                 .saturating_duration_since(self.started)
                 .as_millis() as u64,
             writable: Writable::Unverified,
         };
         seal.capture_writable(terminal, &self.command);
-        Some(seal)
+        seal
     }
 }
 
@@ -634,6 +673,10 @@ struct CarriedResults {
     prompt: Option<CarriedPin>,
     input: Option<CarriedPin>,
     pending: Option<(Command<CarriedPin>, u64, Option<Seal<CarriedPin>>)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zsh_marker: Option<Boundary<CarriedPin>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zsh_snapshot: Option<Seal<CarriedPin>>,
     finished: Vec<Finished<CarriedPin>>,
 }
 
@@ -736,6 +779,15 @@ impl VtEngine {
             prompt: results.prompt.as_ref().and_then(carried_pin),
             input: results.input.as_ref().and_then(carried_pin),
             pending,
+            zsh_marker: results
+                .pending
+                .as_ref()
+                .and_then(|p| p.zsh_marker.as_ref())
+                .and_then(|mark| mark.with_pin(carried_pin)),
+            zsh_snapshot: results
+                .pending
+                .as_ref()
+                .and_then(|p| p.zsh_snapshot.as_ref()?.carry(&self.terminal, &p.command)),
             finished,
         })
         .unwrap_or_default()
@@ -782,10 +834,17 @@ impl VtEngine {
                 .checked_sub(Duration::from_millis(elapsed_ms))
                 .unwrap_or(now);
             results.reserve_text(text_len(&command.text));
+            let zsh_snapshot = state
+                .zsh_snapshot
+                .and_then(|seal| seal.restore(&mut self.terminal, &command));
             Some(Pending {
                 command,
                 started,
                 sealed,
+                zsh_marker: state
+                    .zsh_marker
+                    .and_then(|mark| mark.with_pin(|at| restore_pin(&mut self.terminal, at))),
+                zsh_snapshot,
             })
         });
     }
@@ -929,6 +988,27 @@ mod tests {
         );
         feed(&mut engine, b"\x1b[?1049l");
         assert_eq!(result(&engine).text, "red\n\nlast");
+    }
+
+    #[test]
+    fn command_results_zsh_discards_output_overwritten_by_a_prompt_hook() {
+        let mut engine = VtEngine::new(50, 10).unwrap();
+        engine.enable_command_results("fixture".into());
+        feed(
+            &mut engine,
+            b"\x1b]7503;fixture;C;run\x07original\r\n\x1b]7503;fixture;zsh_marker_start\x07",
+        );
+        feed(
+            &mut engine,
+            b"%\r \r\x1b]7503;fixture;zsh_marker_snapshot\x07\x1b[A\rchanged",
+        );
+        feed(
+            &mut engine,
+            b"\x1b]7503;fixture;zsh_marker_end\x07\x1b]7503;fixture;D;0;E\x07",
+        );
+        assert!(
+            matches!(engine.command_results(Query::List), Reply::List(rows) if rows.is_empty())
+        );
     }
 
     #[test]

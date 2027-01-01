@@ -420,6 +420,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ),
     ("bulk.transfer", "chunks of 32 KiB"),
     // The reply carries content: screen class (4 MiB), and clamped or paged to fit.
+    (
+        "session.copy_command",
+        "reply: redacted UTF-8 paged at 512 KiB (PAGE_BYTES), with room for JSON escaping and fixed-size metadata",
+    ),
     ("pane.capture", "reply: HARD_MAX 2 MiB"),
     ("job.output", "reply: tail clamped to 512 KiB"),
     ("job.match", "reply: tail clamped to 512 KiB"),

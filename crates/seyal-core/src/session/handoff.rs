@@ -206,7 +206,8 @@ pub(super) fn spawn_pty_reader(
                 }
             }
             if let Some(reporting) = &control.reporting {
-                let tail = reporting.locked().finish();
+                let mut reporting = reporting.locked();
+                let tail = reporting.finish();
                 if !tail.is_empty() {
                     let received_at = reader_state.0.locked().register_output();
                     forward_tap(&reader_tap, tail);
