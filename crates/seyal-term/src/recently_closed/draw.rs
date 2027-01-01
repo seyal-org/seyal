@@ -61,7 +61,8 @@ pub(in crate::app) fn row(
         outcome
     };
     let tile = match row["icon"].as_str() {
-        Some("agent") => TileKind::Action("agent"),
+        // Agent tiles take the manifest's agent hue, not the generic action hue.
+        Some("agent") => TileKind::Process(Some("agent")),
         Some("host") => TileKind::Servers,
         Some("layout") => TileKind::Action("layout"),
         _ => TileKind::Process(None),

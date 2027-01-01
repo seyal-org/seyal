@@ -63,7 +63,7 @@ pub(super) fn fit_end(text: &str, size: f32, weight: Weight, width: f32) -> Stri
 
 #[path = "kit/row.rs"]
 mod row;
-pub(super) use row::{fit_middle, state_row};
+pub(super) use row::{fit_middle, fit_title, state_row};
 
 /// The width of regular-weight `text` at `size`; see [`text_width_w`].
 pub(super) fn text_width(text: &str, size: f32) -> f32 {
@@ -530,7 +530,7 @@ pub(super) fn status_chip(
     colors: ChromeColors,
 ) -> f32 {
     let width = MarkSize::Menu.points();
-    if width > rect[2] {
+    if width > rect[2] || !has_state_mark(status) {
         return 0.0;
     }
     state_mark(

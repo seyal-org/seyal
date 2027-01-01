@@ -110,6 +110,51 @@ const CAPSULE_PAD_LEFT: f32 = 8.0;
 const CAPSULE_PAD_RIGHT: f32 = 12.0;
 const CAPSULE_GAP: f32 = 8.0;
 const CAPSULE_TILE: f32 = super::super::icon_metrics::TILE_COMPACT;
+
+#[cfg(test)]
+mod environment_tests {
+    use super::*;
+
+    #[test]
+    fn protected_tab_at_110_points_reduces_label_to_lock_first() {
+        let colors = crate::app::appearance::Appearance::default().colors(true, false);
+        let tag = crate::app::environment_tag::EnvTag {
+            name: "production".into(),
+            display: "production".into(),
+            color: None,
+            protected: true,
+        };
+        let mut narrow = UiScene::default();
+        let title_x = CAPSULE_PAD_LEFT + CAPSULE_TILE + CAPSULE_GAP;
+        let end = tab_environment(
+            &mut narrow,
+            &tag,
+            "pay",
+            title_x,
+            110.0 - CAPSULE_PAD_RIGHT,
+            0.0,
+            34.0,
+            colors,
+        );
+        assert_eq!(end, 110.0 - CAPSULE_PAD_RIGHT - 15.0);
+        assert_eq!(narrow.shapes().len(), 2, "shackle and lock body only");
+        assert!(
+            narrow.texts().is_empty(),
+            "no half-visible environment name"
+        );
+        assert_eq!(
+            super::kit::fit_title("pay", 13.0, super::kit::Weight::Medium, end - title_x,),
+            "pay",
+            "the lock fits without cutting the title"
+        );
+        let mut wide = UiScene::default();
+        let end = tab_environment(
+            &mut wide, &tag, "payments", title_x, 300.0, 0.0, 34.0, colors,
+        );
+        assert!(end < 300.0 - 15.0);
+        assert!(wide.texts().iter().any(|t| t.text == "production"));
+    }
+}
 /// Space between the tray and the "+" / "⋯" buttons beside it.
 const TRAY_BUTTONS_GAP: f32 = 6.0;
 
@@ -124,6 +169,37 @@ fn capsule_width(title: &str) -> f32 {
     let name = super::kit::text_width_w(title, 13.0, super::kit::Weight::Medium);
     let lead = CAPSULE_PAD_LEFT + CAPSULE_TILE + CAPSULE_GAP + name;
     lead + CAPSULE_PAD_RIGHT.max(CLOSE_SIZE + 6.0)
+}
+
+/// A crowded tab reduces its protected environment to the lock before cutting its name.
+#[allow(clippy::too_many_arguments)]
+fn tab_environment(
+    scene: &mut UiScene,
+    tag: &crate::app::environment_tag::EnvTag,
+    title: &str,
+    title_x: f32,
+    text_end: f32,
+    y: f32,
+    h: f32,
+    colors: ChromeColors,
+) -> f32 {
+    let title_room = super::kit::text_width_w(title, 13.0, super::kit::Weight::Medium);
+    let free = (text_end - title_x - title_room - 5.0).max(0.0);
+    let badge = crate::app::environment_tag::compact_width(tag);
+    if free >= badge {
+        crate::app::environment_tag::draw(scene, [text_end - badge, y, badge, h], tag, colors);
+        text_end - badge - 5.0
+    } else if tag.protected && text_end - title_x >= 15.0 {
+        crate::app::environment_tag::draw_tab_lock(
+            scene,
+            [text_end - 10.0, y + h * 0.5],
+            tag,
+            colors,
+        );
+        text_end - 15.0
+    } else {
+        text_end
+    }
 }
 
 /// Where the title-bar strip stands: the clipped viewport, the whole content and each
@@ -521,7 +597,7 @@ impl Toolbar {
             let tab_id = tab["id"].as_str();
             let status = tab_id
                 .and_then(|id| app.panels.tab_status(id))
-                .filter(|_| app.appearance.show_status);
+                .filter(|status| app.appearance.show_status && super::kit::has_state_mark(*status));
             let title = super::tab_jump::title_of(app, tab, *index);
             let drop = app
                 .drop_preview
@@ -576,9 +652,26 @@ impl Toolbar {
             if status.is_some() {
                 text_end -= mark + 5.0;
             }
+            // Keep a protected target's label if it fits without touching the title. Otherwise
+            // it reduces to the lock before a single letter of the title is surrendered.
+            if let Some(tag) = tab_id.and_then(|id| {
+                app.panels.navigator.iter().find_map(|row| match row {
+                    crate::app::panels::NavigatorRow::Tab(row) if row.id == id => {
+                        row.environment.as_ref()
+                    }
+                    _ => None,
+                })
+            }) {
+                text_end = tab_environment(scene, tag, &title, title_x, text_end, y, h, colors);
+            }
             scene.text(UiText {
                 rect: [title_x, y, (text_end - title_x).max(0.0), h],
-                text: title,
+                text: super::kit::fit_title(
+                    &title,
+                    13.0,
+                    super::kit::Weight::Medium,
+                    (text_end - title_x).max(0.0),
+                ),
                 size: 13.0,
                 color: if active { colors.text } else { colors.muted },
                 medium: true,

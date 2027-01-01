@@ -261,6 +261,11 @@ fn status_corner(
     surface: UiColor,
     colors: ChromeColors,
 ) {
+    if !super::kit::has_state_mark(status)
+        && !matches!(status, Status::Running | Status::Exited | Status::Succeeded)
+    {
+        return;
+    }
     let dot = (tile * 0.27).clamp(5.0, 9.0);
     let ring = 1.5;
     let (cx, cy) = (cx - dot * 0.25, cy - dot * 0.25);
@@ -272,22 +277,62 @@ fn status_corner(
         surface,
         [0; 4],
     );
-    super::kit::state_mark(
-        scene,
-        [cx, cy],
-        status,
-        if tile >= 26.0 {
-            super::kit::MarkSize::Rail
-        } else {
-            super::kit::MarkSize::Tab
-        },
-        colors,
-    );
+    if super::kit::has_state_mark(status) {
+        super::kit::state_mark(
+            scene,
+            [cx, cy],
+            status,
+            if tile >= 26.0 {
+                super::kit::MarkSize::Rail
+            } else {
+                super::kit::MarkSize::Tab
+            },
+            colors,
+        );
+    } else {
+        // Ordinary process completion/running/exited keeps the pre-agent-mark corner dot.
+        shape(
+            scene,
+            [cx - dot * 0.5, cy - dot * 0.5, dot, dot],
+            dot * 0.5,
+            colors.status_color(status),
+            [0; 4],
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_programs_keep_their_dot_and_absent_agent_reports_do_not_gain_one() {
+        let colors = super::super::appearance::Appearance::default().colors(true, false);
+        for status in [Status::Running, Status::Exited, Status::Succeeded] {
+            let mut scene = UiScene::default();
+            status_corner(
+                &mut scene,
+                [20.0, 20.0],
+                22.0,
+                status,
+                colors.surface,
+                colors,
+            );
+            assert_eq!(scene.shapes().len(), 2, "{status:?} keeps its original dot");
+        }
+        for status in [Status::Idle, Status::Stale, Status::Background(Some(2))] {
+            let mut scene = UiScene::default();
+            status_corner(
+                &mut scene,
+                [20.0, 20.0],
+                22.0,
+                status,
+                colors.surface,
+                colors,
+            );
+            assert!(scene.shapes().is_empty(), "{status:?} is not an agent mark");
+        }
+    }
 
     #[test]
     fn an_agent_running_an_unlisted_program_gets_the_agent_glyph() {

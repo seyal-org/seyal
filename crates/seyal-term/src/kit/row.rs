@@ -1,8 +1,27 @@
 //! Shared single-line truncation for chrome rows; title and metadata have different cut rules.
 use super::{
-    ChromeColors, MarkSize, Status, UiRect, UiScene, UiText, Weight, state_mark_option,
-    text_width_w,
+    ChromeColors, MarkSize, Status, UiRect, UiScene, UiText, Weight, fit_end, has_state_mark,
+    state_mark_option, text_width_w,
 };
+
+/// End-cut a title at a whole-word boundary when a word and the ellipsis fit. A single
+/// overlong word falls back to glyph-level cutting rather than disappearing entirely.
+pub(in crate::app) fn fit_title(title: &str, size: f32, weight: Weight, width: f32) -> String {
+    if text_width_w(title, size, weight) <= width {
+        return title.to_owned();
+    }
+    for (index, _) in title.match_indices(char::is_whitespace).rev() {
+        let prefix = title[..index].trim_end();
+        if prefix.is_empty() {
+            continue;
+        }
+        let candidate = format!("{prefix}…");
+        if text_width_w(&candidate, size, weight) <= width {
+            return candidate;
+        }
+    }
+    fit_end(title, size, weight, width)
+}
 
 /// One chrome list row's first line: reserve the trailing state shape before end-cutting its
 /// title. A missing report reserves nothing. Secondary metadata is drawn by the caller below it.
@@ -16,7 +35,7 @@ pub(in crate::app) fn state_row(
     colors: ChromeColors,
 ) -> f32 {
     let mut title_w = rect[2].max(0.0);
-    if status.is_some() && title_w > MarkSize::List.points() + 6.0 {
+    if status.is_some_and(has_state_mark) && title_w > MarkSize::List.points() + 5.0 {
         let mark = MarkSize::List.points();
         state_mark_option(
             scene,
@@ -25,7 +44,7 @@ pub(in crate::app) fn state_row(
             MarkSize::List,
             colors,
         );
-        title_w -= mark + 6.0;
+        title_w -= mark + 5.0;
     }
     scene.text(UiText {
         rect: [rect[0], rect[1], title_w, rect[3]],

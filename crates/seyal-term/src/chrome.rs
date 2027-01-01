@@ -575,13 +575,32 @@ pub(super) fn status_pill_words(
     let mut tint = base;
     tint[3] = if colors.dark { 40 } else { 36 };
     shape(scene, rect, 9.0, tint, NONE);
-    super::kit::state_mark(
-        scene,
-        [rect[0] + 12.5, rect[1] + 9.0],
-        status,
-        super::kit::MarkSize::List,
-        colors,
-    );
+    if super::kit::has_state_mark(status) {
+        super::kit::state_mark(
+            scene,
+            [rect[0] + 7.5, rect[1] + 9.0],
+            status,
+            super::kit::MarkSize::List,
+            colors,
+        );
+    } else if !matches!(status, Status::Idle | Status::Stale) {
+        // A plain process keeps its chip dot; counted background work keeps its hollow ring.
+        shape(
+            scene,
+            [rect[0] + 9.5, rect[1] + 6.0, 6.0, 6.0],
+            3.0,
+            if matches!(status, Status::Background(_)) {
+                NONE
+            } else {
+                base
+            },
+            if matches!(status, Status::Background(_)) {
+                base
+            } else {
+                NONE
+            },
+        );
+    }
     let text = colors.status_ink(status);
     label(
         scene,
@@ -1011,13 +1030,27 @@ pub(super) fn allocate_header(avail: f32, want: HeaderWant) -> HeaderAlloc {
 
 /// The same mark as a full chip, for a header too narrow for its word.
 fn status_dot(scene: &mut UiScene, [x, y]: Point, status: Status, colors: ChromeColors) {
-    super::kit::state_mark(
-        scene,
-        [x + STATUS_DOT * 0.5, y],
+    if super::kit::has_state_mark(status) {
+        super::kit::state_mark(
+            scene,
+            [x + STATUS_DOT * 0.5, y],
+            status,
+            super::kit::MarkSize::Pane,
+            colors,
+        );
+    } else if matches!(
         status,
-        super::kit::MarkSize::Pane,
-        colors,
-    );
+        Status::Running | Status::Exited | Status::Succeeded | Status::Background(_)
+    ) {
+        // Ordinary processes and the counted background chip keep their original dot/ring.
+        let base = colors.status_color(status);
+        let rect = [x, y - STATUS_DOT * 0.5, STATUS_DOT, STATUS_DOT];
+        if matches!(status, Status::Background(_)) {
+            shape(scene, rect, STATUS_DOT * 0.5, NONE, base);
+        } else {
+            shape(scene, rect, STATUS_DOT * 0.5, base, NONE);
+        }
+    }
 }
 
 pub(super) fn banner(scene: &mut UiScene, workspace: Rect, colors: ChromeColors, message: &str) {
