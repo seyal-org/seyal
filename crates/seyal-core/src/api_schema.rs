@@ -15,6 +15,13 @@ use crate::{
 /// Error codes an action may return (`ErrorBody::code`). A test keeps this list in step with the
 /// codes the source can produce.
 pub const ERROR_CODES: &[&str] = &[
+    "command_changed",
+    "command_unavailable",
+    "forbidden",
+    "layout_preview_expired",
+    "layout_unavailable",
+    "namespaces_forbidden",
+    "write_failed",
     "task_text_gone",
     "not_ready",
     "would_deadlock",

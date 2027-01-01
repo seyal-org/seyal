@@ -29,7 +29,8 @@ mod tests;
 
 pub(super) use draw::keys as a11y_keys;
 pub(super) use draw::{accessible, accessible_click};
-use fields::{Check, Drafts, Effective, Field, KeyRow, Record};
+pub(super) use fields::Field;
+use fields::{Check, Drafts, Effective, KeyRow, Record};
 pub(super) use menu::{hop_of, open_host_menu};
 
 pub(super) const GO_TO_PANE: &str = "Go to Pane";
@@ -42,7 +43,12 @@ pub(super) const TEST: &str = "Test Connection";
 pub(super) const SAVES: &str = "Edits save as you go";
 pub(super) const REMOVE: &str = "Remove\u{2026}";
 pub(super) const APPLIES: &str = "Applies on next connect";
-const TABS: [&str; 4] = ["details", "forwards", "activity", "agents"];
+/// The tabs in order. The last keeps Core's name `details` (`connections.show`); people see Settings.
+const TABS: [&str; 5] = ["overview", "forwards", "activity", "agents", "details"];
+/// A host opens on what can be done with it.
+const OVERVIEW: usize = 0;
+/// Its saved settings, the last tab.
+const SETTINGS: usize = 4;
 /// The submit names of the panel's own forms and cards; they are not Core's.
 const NEW_GROUP: &str = "cx.panel.new_group";
 const FORWARD_AGENT: &str = "cx.panel.forward_agent";
@@ -59,6 +65,10 @@ pub(super) enum Stop {
     Download,
     Dots,
     Tabs,
+    /// The Overview tab's three buttons: a pane, a split, the files.
+    NewPane,
+    NewSplit,
+    CopyFiles,
     /// The controls of the Forwards, Activity or Agents tab (`pages.rs` steps through them).
     Content,
     CardOpen,
@@ -76,6 +86,9 @@ pub(super) enum Stop {
 #[derive(Default)]
 pub(in crate::app) struct State {
     pub(super) stop: Stop,
+    /// The primary button was last told to a screen reader as Go to Pane: a press queued on it
+    /// goes to a pane or says it is gone, and never connects.
+    pub(super) spoke_go: std::cell::Cell<bool>,
     /// The text field that had the keyboard when input was last handled, by host.
     active: Option<(String, Field)>,
     /// The host shown when input was last handled.
@@ -99,6 +112,8 @@ pub(in crate::app) struct State {
     scroll: f32,
     /// Hosts changed in a way that open panes do not have yet.
     applies: BTreeSet<String>,
+    /// The host whose settings this window saved last: its Cmd-Z asks Core's shared undo.
+    saved: Option<(String, u64)>,
 }
 
 // ---------------------------------------------------------------- what is shown
@@ -130,7 +145,7 @@ pub(super) fn stops(app: &App) -> Vec<Stop> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    if tab_of(app) == 0 {
+    if tab_of(app) == SETTINGS {
         let locked = read_only(app, &record);
         if record.ssh_alias.is_some() {
             out.push(Stop::CardOpen);
@@ -177,6 +192,9 @@ pub(super) fn stops(app: &App) -> Vec<Stop> {
         Stop::Dots,
         Stop::Tabs,
     ]);
+    if tab_of(app) == OVERVIEW {
+        out.extend([Stop::NewPane, Stop::NewSplit, Stop::CopyFiles]);
+    }
     if shown_tab(app).is_some_and(|(host, tab)| pages::host_tab_controls(app, &host, tab) > 0) {
         out.push(Stop::Content);
     }
@@ -187,7 +205,7 @@ pub(super) fn stops(app: &App) -> Vec<Stop> {
 pub(super) fn shown_tab(app: &App) -> Option<(String, &'static str)> {
     let (_, record) = shown(app)?;
     let tab = tab_of(app);
-    (tab != 0).then(|| (record.id, TABS[tab]))
+    (tab != OVERVIEW && tab != SETTINGS).then(|| (record.id, TABS[tab]))
 }
 
 /// Whether the keyboard is among a tab's controls, so its focus ring shows.
@@ -309,8 +327,11 @@ pub(super) fn opened(app: &mut App) {
     panel.scroll = 0.0;
     panel.tab = request
         .and_then(|show| show.tab)
-        .and_then(|tab| TABS.iter().position(|t| *t == tab))
-        .unwrap_or(0);
+        .and_then(|tab| {
+            TABS.iter()
+                .position(|t| *t == tab || (tab == "settings" && *t == "details"))
+        })
+        .unwrap_or(OVERVIEW);
     sync(app);
 }
 
@@ -364,7 +385,8 @@ fn commit(app: &mut App, host: &str, field: Field) {
         Check::Send(mut params) => {
             params["host_id"] = json!(host);
             match view::panel_call(app, "host.edit", params) {
-                Ok(_) => {
+                Ok(reply) => {
+                    saved_edit(app, host, &reply);
                     app.cx.panel.drafts.drop(host, field);
                     changed(app, host, field);
                 }
@@ -404,7 +426,7 @@ pub(in crate::app) fn settle(app: &mut App, host: &str) -> bool {
     if field == Field::UploadDir {
         app.cx.panel.more = true;
     }
-    switch_tab(app, 0);
+    switch_tab(app, SETTINGS);
     view::set_focus(app, Column::Panel);
     go(app, Stop::Field(field));
     let why = app.cx.panel.drafts.get(host, field);
@@ -442,12 +464,58 @@ fn changed(app: &mut App, host: &str, field: Field) {
     app.force_dirty = true;
 }
 
+/// This window saved a change to the host's settings.
+///
+/// Core's reply carries the revision that undoes exactly this save; without one (the save changed
+/// nothing) no undo is offered, and an older one is no longer this window's last save.
+pub(super) fn saved_edit(app: &mut App, host: &str, reply: &Value) {
+    app.cx.panel.saved = reply["undo_revision"]
+        .as_u64()
+        .map(|revision| (host.to_owned(), revision));
+}
+
+/// Cmd-Z: Core's shared undo of this window's last save of the host, at the revision that very
+/// save created. Core refuses when anything newer changed, here or in another window, so nothing
+/// else is ever undone or overwritten. False when this window has no such save for the host, so
+/// the usual undo runs.
+fn undo_last(app: &mut App, host: &str) -> bool {
+    let Some((_, revision)) = app.cx.panel.saved.take_if(|(h, _)| h == host) else {
+        return false;
+    };
+    let asked = json!({"expected_revision": revision});
+    match view::panel_call(app, "edit.undo", asked) {
+        Ok(_) => {
+            view::reload(app);
+            app.announce("Undid the last change to this host.".to_owned());
+        }
+        Err(e) if e.code == "conflict" || e.code == "edit_conflict" => app.announce(
+            "Something else changed since, so this was not undone; use the Edit menu to review."
+                .to_owned(),
+        ),
+        Err(e) => app.announce(crate::app::panels::plain(&e.message, 200)),
+    }
+    true
+}
+
+/// Whether this window saved the host's last edit, which Cmd-Z can then undo.
+fn can_undo(app: &App, host: &str) -> bool {
+    app.cx.panel.saved.as_ref().is_some_and(|(h, _)| h == host)
+}
+
 /// `host.edit` of one value chosen or switched, not typed.
 fn set(app: &mut App, host: &str, field: Field, mut params: Value) {
     params["host_id"] = json!(host);
     app.cx.panel.drafts.drop(host, field);
     match view::panel_call(app, "host.edit", params) {
-        Ok(_) => changed(app, host, field),
+        Ok(reply) => {
+            // Undoing a switch of agent forwarding could turn it on without its question.
+            if field == Field::ForwardAgent {
+                app.cx.panel.saved = None;
+            } else {
+                saved_edit(app, host, &reply);
+            }
+            changed(app, host, field);
+        }
         Err(e) => {
             let why = fields::refusal(&e.message);
             app.cx.panel.drafts.set(host, field, String::new());
@@ -645,7 +713,7 @@ pub(super) fn replace_keys(app: &mut App, value: &Value) {
 
 /// The keyboard goes to the Key field (`Use Another Key…`).
 pub(super) fn focus_key(app: &mut App) {
-    switch_tab(app, 0);
+    switch_tab(app, SETTINGS);
     view::set_focus(app, Column::Panel);
     go(app, Stop::Field(Field::Key));
     view::need_keys(app);
@@ -701,9 +769,28 @@ fn activate(app: &mut App, stop: Stop) {
     match stop {
         Stop::Star => view::toggle_favorite(app, &host.id),
         Stop::Primary => {
-            read_settings(app, &record);
-            connect(app, &host.id, How::Return);
+            // Go to Pane names one open pane and reads no settings; only Connect does.
+            if !host.panes.is_empty() {
+                view::go_to_host_pane(app, &host.id);
+            } else {
+                read_settings(app, &record);
+                connect(app, &host.id, How::Return);
+            }
         }
+        Stop::NewPane => {
+            read_settings(app, &record);
+            connect(
+                app,
+                &host.id,
+                if host.panes.is_empty() {
+                    How::Return
+                } else {
+                    How::NewTab
+                },
+            );
+        }
+        Stop::NewSplit => connect(app, &host.id, How::SplitRight),
+        Stop::CopyFiles => upload(app, &host),
         Stop::Chevron => menu::open_split(app, &host),
         Stop::Upload => upload(app, &host),
         Stop::Download => download(app, &host),
@@ -771,9 +858,15 @@ pub(super) fn entered(app: &mut App, back: bool) {
     arrive(app, stop.copied().unwrap_or_default(), back);
 }
 
+/// The saved settings tab, for the tests that are about the fields.
+#[cfg(test)]
+pub(in crate::app) fn show_settings(app: &mut App) {
+    switch_tab(app, SETTINGS);
+}
+
 /// ⌘I: the panel's Address (or the first thing that can be edited).
 pub(super) fn focus_address(app: &mut App) {
-    switch_tab(app, 0);
+    switch_tab(app, SETTINGS);
     let all = stops(app);
     let address = Stop::Field(Field::Address);
     let stop = if all.contains(&address) {
@@ -811,6 +904,19 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
         Stop::Field(field) if field.typed() && at.is_some() => Some(field),
         _ => None,
     };
+    // The chord that undoes the last saved edit, when nothing is waiting to be saved in the
+    // field that has the keyboard.
+    if primary
+        && !mods.shift_key()
+        && !mods.alt_key()
+        && matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("z"))
+        && app.cx.panel.menu.is_none()
+        && field.is_none_or(|f| app.cx.panel.drafts.get(&record.id, f).is_none())
+        && undo_last(app, &record.id)
+    {
+        app.force_dirty = true;
+        return true;
+    }
     // A tab's controls (and a menu one of them opened) take their keys first.
     if stop == Stop::Content
         && !chorded
@@ -1130,7 +1236,7 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
         MouseScrollDelta::LineDelta(_, y) => -y * 40.0,
         MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / app.scale,
     };
-    if tab_of(app) == 0 {
+    if shown_tab(app).is_none() {
         draw::scroll_by(app, by);
         draw::keep_stop_in_view(app);
     } else {

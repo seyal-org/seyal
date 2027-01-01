@@ -146,3 +146,26 @@ fn the_install_key_picker_reports_synchronous_key_queue_rejection() {
             .all(|(_, words, _)| !words.contains("Reading your keys"))
     );
 }
+
+fn address_reads(app: &App) -> usize {
+    sent(app)
+        .iter()
+        .filter(|(name, _)| name == "host.read_address")
+        .count()
+}
+
+#[test]
+fn a_search_typed_on_keys_reads_nothing_and_is_read_when_carried_to_hosts() {
+    let mut app = opened_with(stub());
+    set_page(&mut app, Page::Keys);
+    app.cx.view.query = "ops@10.0.4.41".to_owned();
+    changed(&mut app);
+    assert_eq!(address_reads(&app), 0, "no ssh configuration read on Keys");
+    set_page(&mut app, Page::All);
+    assert_eq!(
+        address_reads(&app),
+        1,
+        "read as Return needs it, as in 1.0.0"
+    );
+    assert!(app.cx.view.reading.is_some());
+}

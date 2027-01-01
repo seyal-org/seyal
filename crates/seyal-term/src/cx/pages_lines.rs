@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn forward_lines(host: &Host, rows: &[Forward]) -> Vec<Line> {
+fn forward_lines(data: &Data, host: &Host, rows: &[Forward]) -> Vec<Line> {
     let mut lines = Vec::new();
     for row in rows {
         let open = row.state == forwards::State::Open;
@@ -10,6 +10,7 @@ fn forward_lines(host: &Host, rows: &[Forward]) -> Vec<Line> {
         let (word, tone) = match row.state {
             forwards::State::Open => ("Open", Tone::Ok),
             forwards::State::Failed if taken.is_some() => ("Port in use", Tone::Bad),
+            forwards::State::Failed if host.lost => ("Lost connection", Tone::Bad),
             forwards::State::Failed => ("Failed", Tone::Bad),
             forwards::State::Closed => ("Off", Tone::Plain),
         };
@@ -71,6 +72,29 @@ fn forward_lines(host: &Host, rows: &[Forward]) -> Vec<Line> {
                 })
                 .with(Control::new(cmd, "use another port", Look::Link)),
             );
+            // The next port nothing holds here, when the rule is a saved one to move.
+            if let Some(rule) = &row.rule_id
+                && let Some(Some(next)) =
+                    data.port_suggestions
+                        .get(&(host.id.clone(), rule.clone(), port))
+            {
+                let cmd = Cmd::UsePort {
+                    host: host.id.clone(),
+                    rule: rule.clone(),
+                    port: *next,
+                };
+                let label = format!("Use {next}");
+                let spoken = format!("{label}: {}", row.title);
+                lines.push(
+                    Line::new(Body::Quiet(format!("Port {next} is free on {inside}.")))
+                        .with(Control::new(cmd, label, Look::Button).said(spoken)),
+                );
+            }
+        } else if row.state == forwards::State::Failed && host.lost {
+            lines.push(Line::new(Body::Problem(format!(
+                "The connection to {} was lost. Turn it on to connect again.",
+                host.label
+            ))));
         } else if row.state == forwards::State::Failed
             && let Some(error) = row.rule["last_error"].as_str()
         {
@@ -80,8 +104,21 @@ fn forward_lines(host: &Host, rows: &[Forward]) -> Vec<Line> {
     lines
 }
 
-fn forwards_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
+/// Whether a forward answers what was typed in the search: every word is in its host's name, its
+/// name or its sentence.
+fn forward_found(query: &str, host: &Host, row: &Forward) -> bool {
+    let sentence = forwards::route_words(row, &host.label, &host.address);
+    let hay = format!("{} {} {sentence}", host.label, row.title).to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| hay.contains(&word.to_lowercase()))
+}
+
+pub(super) const NO_FORWARD_MATCH: &str = "No forward matches what you typed.";
+
+fn forwards_lines(data: &Data, only: Option<&str>, query: &str) -> Vec<Line> {
     let mut lines = Vec::new();
+    let searched = !query.trim().is_empty();
     for host in data
         .hosts
         .iter()
@@ -90,16 +127,21 @@ fn forwards_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
         let Some((_, rows)) = data.forwards.iter().find(|(id, _)| *id == host.id) else {
             continue;
         };
+        let rows: Vec<Forward> = rows
+            .iter()
+            .filter(|row| !searched || forward_found(query, host, row))
+            .cloned()
+            .collect();
+        if searched && rows.is_empty() {
+            continue;
+        }
         if only.is_none() {
             lines.push(Line::new(Body::Group(host.label.clone())));
         }
-        lines.extend(forward_lines(host, rows));
+        lines.extend(forward_lines(data, host, &rows));
     }
-    let new = Control::new(
-        Cmd::NewForward(only.map(str::to_owned)),
-        NEW_FORWARD,
-        Look::Button,
-    );
+    let new =
+        only.map(|host| Control::new(Cmd::NewForward(host.to_owned()), NEW_FORWARD, Look::Button));
     let none = lines.is_empty();
     if let Some(why) = &data.hosts_problem {
         lines.insert(0, Line::new(Body::Problem(why.clone())));
@@ -107,110 +149,25 @@ fn forwards_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
     if none && data.hosts_problem.is_some() {
         return lines;
     }
-    if none {
+    if none && searched {
+        lines.push(Line::new(Body::Quiet(NO_FORWARD_MATCH.to_owned())));
+    } else if none {
         let inside = forward_form::this_machine_inside();
         let detail =
             format!("A forward lets {inside} use a port on a host, or the other way round.");
-        lines.push(Line::new(Body::Empty(NO_FORWARDS.to_owned(), detail)).with(new));
-    } else {
+        let empty = Line::new(Body::Empty(NO_FORWARDS.to_owned(), detail));
+        lines.push(
+            new.clone()
+                .map_or_else(|| empty.clone(), |control| empty.clone().with(control)),
+        );
+    }
+    if let Some(new) = new
+        && (!none || searched)
+    {
         lines.push(Line::new(Body::Footer(FOOTER_NOTE.to_owned())).with(new));
     }
+
     lines
-}
-
-const SHOW_USAGE: &str = "Show Hosts Using These Keys";
-const USAGE_RUNS: &str =
-    "Runs ssh -G for each saved host, and with it any Match exec line of your SSH config.";
-const USAGE_ASKING: &str = "Asking ssh about your saved hosts\u{2026}";
-
-/// The button that asks which hosts use the keys, and what pressing it runs.
-fn usage_lines(app: &App) -> [Line; 1] {
-    if app.cx.pages.0.borrow().keys_asking {
-        return [Line::new(Body::Quiet(USAGE_ASKING.to_owned()))];
-    }
-    let show = Control::new(Cmd::ShowUsage, SHOW_USAGE, Look::Button);
-    [Line::new(Body::Quiet(USAGE_RUNS.to_owned())).with(show)]
-}
-
-const PATH_OMITTED: &str = "Some keys are not listed: a path in your SSH config is too long";
-
-fn key_lines(app: &App) -> Vec<Line> {
-    let head = |sub: String| Line::new(Body::Head("SSH Keys".into(), sub));
-    let kept = app.cx.pages.0.borrow().keys.clone();
-    let list = match kept {
-        None => {
-            return vec![
-                head(String::new()),
-                Line::new(Body::Quiet(READING_KEYS.to_owned())),
-            ];
-        }
-        Some(Err(why)) => {
-            // An older service lists them all the same when asked in full.
-            let older = why == keys::OLD_SERVICE;
-            let mut lines = vec![head(String::new()), Line::new(Body::Problem(why))];
-            if older {
-                lines.extend(usage_lines(app));
-            }
-            return lines;
-        }
-        Some(Ok(list)) => list,
-    };
-    let sub = if list.dir.is_empty() {
-        String::new()
-    } else {
-        format!("in {}", list.dir)
-    };
-    let create = Control::new(Cmd::CreateKey, CREATE_KEY, Look::Button);
-    let mut lines = vec![head(sub).with(create)];
-    lines.extend(list.keys.iter().map(key_line));
-    // Core counts both reasons together.
-    if list.omitted > 0 {
-        let (keys, are, their) = match list.omitted {
-            1 => ("key", "is", "its path is"),
-            _ => ("keys", "are", "their paths are"),
-        };
-        lines.push(Line::new(Body::Quiet(format!(
-            "{} more {keys} {are} not listed: too many keys, or {their} too long",
-            list.omitted
-        ))));
-    }
-    if list.unshown > 0 {
-        lines.push(Line::new(Body::Quiet(format!(
-            "{} not listed: a path holds characters that cannot be shown",
-            match list.unshown {
-                1 => "1 key is".to_owned(),
-                n => format!("{n} keys are"),
-            }
-        ))));
-    }
-    if list.path_omitted {
-        lines.push(Line::new(Body::Quiet(PATH_OMITTED.to_owned())));
-    }
-    if list.keys.iter().any(|key| key.usage_unasked) {
-        lines.extend(usage_lines(app));
-    }
-    lines.push(Line::new(Body::Quiet(KEYS_NOTE.to_owned())));
-    lines
-}
-
-fn key_line(key: &KeyRow) -> Line {
-    let state = keys::state_word(key);
-    let line = Line::new(Body::Key {
-        name: key.name.clone(),
-        state: state.to_owned(),
-        detail: keys::used_by(key),
-    });
-    let file = key.file.clone();
-    if state == "No passphrase" {
-        let spoken = format!("Key actions: {}", key.name);
-        line.with(Control::new(Cmd::KeyMenu(file), "\u{b7}\u{b7}\u{b7}", Look::Dots).said(spoken))
-    } else if key.in_agent {
-        let spoken = format!("{INSTALL}: {}", key.name);
-        line.with(Control::new(Cmd::PickInstall(file), INSTALL, Look::Button).said(spoken))
-    } else {
-        let spoken = format!("{LOAD}: {}", key.name);
-        line.with(Control::new(Cmd::Load(file), LOAD, Look::Button).said(spoken))
-    }
 }
 
 /// Every word of what a record shows that the search field looks in.
@@ -373,9 +330,28 @@ pub(super) fn lines(app: &App, scope: &Scope) -> Vec<Line> {
         (Some(Tab::Activity), _) => lines.extend(activity_lines(app, only)),
         // Nothing is said about forwards or access before they were read once.
         (Some(_), None) => lines.push(reading()),
-        (Some(Tab::Forwards), Some(data)) => lines.extend(forwards_lines(data, only)),
+        (Some(Tab::Forwards), Some(data)) => {
+            // The search box of the page; a host's own tab has none.
+            let query = if only.is_none() {
+                app.cx_view_query()
+            } else {
+                ""
+            };
+            lines.extend(forwards_lines(data, only, query));
+            if only.is_none() {
+                if data.hosts.is_empty() {
+                    if !data.hosts_unread {
+                        lines.push(Line::new(Body::Quiet(
+                            "Save a host to open a forward.".to_owned(),
+                        )));
+                    }
+                } else if !data.hosts_unread {
+                    lines.push(inline::line(app, data));
+                }
+            }
+        }
         (Some(Tab::Agents), Some(data)) => lines.extend(agent_lines(data, only)),
-        (None, _) if matches!(scope, Scope::Page(Page::Keys)) => lines.extend(key_lines(app)),
+        (None, _) if matches!(scope, Scope::Page(Page::Keys)) => lines.extend(key_page::lines(app)),
         (None, _) => {}
     }
     // Last, so that no row moves under the pointer.

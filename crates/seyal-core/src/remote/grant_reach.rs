@@ -33,6 +33,7 @@ const HOST: &[Word] = &[
 /// On a Kubernetes context.
 const KUBE: &[Word] = &[
     ("pods", &["kube.pods"]),
+    ("namespaces", &["kube.namespaces"]),
     ("logs", &["kube.logs_pane"]),
     ("exec", &["kube.exec_pane"]),
     ("port_forward", &["kube.port_forward"]),
@@ -284,8 +285,8 @@ mod tests {
                     let held = grant(|g| g.actions = Some(vec![(*action).into()]));
                     let said = of(&held, &[profile("h1")], |_| false);
                     // A handler rule or a composed step the list does not name refuses these.
-                    let refused =
-                        *action == "remote.open_session" || table == KUBE && *action != "kube.pods";
+                    let refused = *action == "remote.open_session"
+                        || table == KUBE && !matches!(*action, "kube.pods" | "kube.namespaces");
                     let approve = crate::runtime::ACTIONS
                         .iter()
                         .any(|a| a.name == *action && a.scope == "approve");
@@ -314,6 +315,17 @@ mod tests {
                 "{action}"
             );
         }
+    }
+
+    #[test]
+    fn a_namespaces_only_grant_says_what_it_can_list() {
+        let held = grant(|g| {
+            g.actions = Some(vec!["kube.namespaces".into()]);
+            g.kube_contexts = Some(vec!["dev".into()]);
+        });
+        let said = of(&held, &[], |_| false);
+        assert_eq!(said["kube_contexts"], "listed");
+        assert_eq!(said["kube_can"], json!(["namespaces"]));
     }
 
     #[test]

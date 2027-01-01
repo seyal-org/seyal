@@ -68,7 +68,9 @@ fn open_now_lists_the_hosts_with_a_pane_or_a_forward_and_follows_them() {
     let want = in_list_order(&mut app, &["h1", "h3", "h4"]);
     assert_eq!(want.len(), 3);
     assert_eq!(list::hosts_shown(&app), want);
-    // The pane goes, and the one whose ssh ended is not open.
+    // The pane goes, and the one whose ssh ended is not open. The row that has the cursor stays
+    // listed until the cursor moves, so it is the one that is still open.
+    app.cx.view.cursor = Some(Cursor::Host("h4".into()));
     app.panels.rows.retain(|row| row.pane != "p1");
     app.panels
         .rows
@@ -76,4 +78,51 @@ fn open_now_lists_the_hosts_with_a_pane_or_a_forward_and_follows_them() {
         .filter(|row| row.pane == "p2")
         .for_each(|row| row.exited = true);
     assert_eq!(list::hosts_shown(&app), ["h4"]);
+}
+
+#[test]
+fn open_servers_come_first_with_how_many_panes_and_leave_their_group() {
+    let mut app = opened_with(stub());
+    let names = |app: &App| -> Vec<(String, usize)> {
+        list::lines(app)
+            .into_iter()
+            .filter_map(|l| match l {
+                Line::Header { name, count, .. } => Some((name, count)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(!names(&app).iter().any(|(n, _)| n == "Open now"));
+    give_pane(&mut app, "p1", "h3");
+    give_pane(&mut app, "p2", "h3");
+    give_pane(&mut app, "p3", "h1");
+    let lines = list::lines(&app);
+    let Line::Header { name, count, .. } = &lines[0] else {
+        panic!("{:?}", names(&app));
+    };
+    assert_eq!((name.as_str(), *count), ("Open now", 2));
+    // Their own groups no longer list them.
+    let all = names(&app);
+    assert!(all.contains(&("Production".to_owned(), 1)), "{all:?}");
+    assert!(!all.iter().any(|(n, _)| n == "Staging"), "{all:?}");
+    // The row says how many panes.
+    let said = list::line_spoken(&app, &lines[1]);
+    let said3 = list::line_spoken(&app, &lines[2]);
+    assert!(
+        said.contains("2 panes") || said3.contains("2 panes"),
+        "{said} / {said3}"
+    );
+    // It is a list of what is open, not a group: no menu to rename it.
+    assert!(menus::items(&app, &MenuKind::Group(list::OPEN_NOW.to_owned())).is_empty());
+    // Closing them changes it.
+    app.panels.rows.clear();
+    assert!(!names(&app).iter().any(|(n, _)| n == "Open now"));
+    assert!(names(&app).iter().any(|(n, _)| n == "Staging"));
+}
+
+#[test]
+fn a_narrow_window_lists_the_open_servers_first() {
+    let mut app = app_at(500, stub(), manage());
+    give_pane(&mut app, "p1", "h5");
+    assert_eq!(list::hosts_shown(&app)[0], "h5");
 }

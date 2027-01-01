@@ -40,6 +40,8 @@ fn workflow_ssh_modes_still_require_protected_target_confirmation() {
         "sftp -q operator@orders.invalid",
         "rsync -av orders.invalid:/tmp/remote ./local",
         "rsync -e ssh ./local orders.invalid:/tmp/remote",
+        "rsync -av --delete ./local orders.invalid:/tmp/remote",
+        "rsync --progress --exclude target --exclude=x ./local orders.invalid:/tmp/remote",
         "rsync -e 'ssh -p 2222' orders.invalid:/tmp/remote ./local",
         "rsync --rsh='ssh -o HostName=orders.invalid' ./local alias:/tmp/remote",
     ] {

@@ -23,7 +23,7 @@ use crate::remote::{quote, ssh};
 use crate::runtime::{CallResult, Runtime, err};
 
 /// The largest public key file read.
-const MAX_KEY_FILE: u64 = 16 * 1024;
+pub(super) const MAX_KEY_FILE: u64 = 16 * 1024;
 /// The longest key line accepted.
 const MAX_KEY_LINE: usize = 8 * 1024;
 
@@ -33,7 +33,7 @@ const MAX_KEY_LINE: usize = 8 * 1024;
 pub const REMOTE_SCRIPT: &str = "umask 077; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys || exit 1; if grep -qxF -- \"$1\" ~/.ssh/authorized_keys; then echo \"Seyal: the key is already in authorized_keys\"; else [ -z \"$(tail -c 1 ~/.ssh/authorized_keys)\" ] || echo >> ~/.ssh/authorized_keys; printf \"%s\\n\" \"$1\" >> ~/.ssh/authorized_keys && echo \"Seyal: key installed\"; fi";
 
 /// The one line of a public key file, or why it cannot be used.
-fn key_line(text: &str) -> Result<String, &'static str> {
+pub(super) fn key_line(text: &str) -> Result<String, &'static str> {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     let line = lines.next().ok_or("the file is empty")?;
     if lines.next().is_some() {

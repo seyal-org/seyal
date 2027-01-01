@@ -394,6 +394,7 @@ impl Grant {
             _ => "look at logs",
         };
         let words: Vec<String> = [
+            (has("namespaces"), "list namespaces"),
             (has("pods") || has("logs"), looking),
             (has("exec"), "run commands in pods"),
             (has("port_forward"), "forward pod ports"),
@@ -421,10 +422,19 @@ impl Grant {
                 hosts.is_some_and(|on| on.by_destination && holds(&self.destination_can, to));
             [(by_id, guarded.hosts), (by_to, guarded.destinations)]
         };
-        let pods = contexts && self.kube_can.iter().any(|w| w != "open_pane");
+        let namespaces = contexts && holds(&self.kube_can, "namespaces");
+        let pods = contexts
+            && self
+                .kube_can
+                .iter()
+                .any(|w| w != "open_pane" && w != "namespaces");
         let named = [
             ("commands", does("exec", "exec")),
             ("uploads", does("copy", "files")),
+            (
+                "namespaces",
+                [(namespaces, guarded.contexts), (false, None)],
+            ),
             ("pods", [(pods, guarded.contexts), (false, None)]),
         ];
         let unread = |sides: &[(bool, Option<bool>); 2]| {
