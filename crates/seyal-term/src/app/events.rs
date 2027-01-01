@@ -282,7 +282,14 @@ impl ApplicationHandler<UserEvent> for App {
                         && request.action == Action::Click
                         && (self.overlay == Overlay::None
                             || (self.panel_unobstructed()
-                                && (crate::app::panels::changes_node(request.target_node.0)
+                                && (request.target_node == accessibility::A11Y_RUN_BACK
+                                    || self
+                                        .accessibility_ids
+                                        .run_control(request.target_node)
+                                        .is_some()
+                                    || crate::app::panels::changes_node(
+                                        request.target_node.0,
+                                    )
                                     .is_some()
                                     || crate::app::panels::review_node(
                                         request.target_node.0,
@@ -521,6 +528,8 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ActionComplete(name, value) => {
                 if self.worktree_form_complete(&name, &value) {
                     self.force_dirty = true;
+                    #[cfg(target_os = "macos")]
+                    self.sync_option_as_alt();
                     return;
                 }
                 if self.cx_answered(&name, &value) {
@@ -564,6 +573,8 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
             }
         }
+        #[cfg(target_os = "macos")]
+        self.sync_option_as_alt();
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.event_worker_running.store(false, Ordering::Relaxed);
@@ -711,6 +722,8 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Focused(focused) => self.window_focus_changed(focused),
             _ => {}
         }
+        #[cfg(target_os = "macos")]
+        self.sync_option_as_alt();
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.close_window {
@@ -919,6 +932,8 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self
                 .needs_pulse_tick(now)
                 .map_or(next, |wake| next.min(wake));
+            #[cfg(target_os = "macos")]
+            let next = self.option_as_alt_retry.map_or(next, |due| next.min(due));
             let next = drag_due.map_or(next, |due| next.min(due));
             let next = self
                 .pending_key_sequence

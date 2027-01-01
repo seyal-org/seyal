@@ -170,8 +170,8 @@ version = 1
 # detect_interval_ms = 1000
 
 [activity]
-# Program names (comma-separated or JSON array) the inbox's Working group leaves out of background work, e.g. helper processes an agent starts (text)
-# ignore = ""
+# Program names (comma-separated or JSON array) that Activity and the inbox's Working group leave out of background work, e.g. helper processes an agent starts. The default lists standalone language-server binaries (rust-analyzer, gopls, clangd, lua-language-server); matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces it, so keep any default name you still want hidden (text)
+# ignore = "rust-analyzer,gopls,clangd,lua-language-server"
 # Most agents and most background items activity.state reports (whole number 1 to 1000)
 # max_items = 100
 # Seconds a program in front of a shell runs before it is listed as running, so instant commands do not flicker (whole number 0 to 60)
@@ -234,6 +234,8 @@ version = 1
 # cursor_blink = true
 # Scrollback limit per pane in bytes (whole number 100000 to 1000000000)
 # scrollback_bytes = 10000000
+# On macOS, send Option as the terminal Alt modifier instead of composing characters (true or false)
+# option_as_alt = false
 # Disable animations (also honors the OS setting) (true or false)
 # reduced_motion = false
 # Enable pane and popover animations (true or false)

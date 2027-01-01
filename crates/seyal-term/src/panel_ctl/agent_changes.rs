@@ -270,6 +270,7 @@ impl App {
             return false;
         }
         self.panels.run_io_next_ticket = self.panels.run_io_next_ticket.wrapping_add(1);
+        self.record_reply_request_turn_count(run_id, &operation);
         let ticket = RunIoTicket {
             id: self.panels.run_io_next_ticket,
             connection_epoch: self.rt.restarts(),
@@ -633,6 +634,8 @@ impl App {
         run.pinned = row["pinned"] == true;
         run.pinned_known = row.get("pinned").is_some();
         run.turns = row["turns"].as_u64();
+        run.ended_ms = row["ended_ms"].as_u64();
+        run.files_touched = row["files_touched"].as_u64().map(|n| n as usize);
         run.submission_generation = row["submission_generation"].as_u64();
         run.submission_settled = row["submission_settled"].as_bool();
         run.turn_started_ms = row["turn_started_ms"].as_u64();
@@ -1044,12 +1047,7 @@ impl App {
             reply_history_gap: timeline["gap"] == true,
             reply_history_error: None,
             reply_unavailable_reason: None,
-            reply_text: None,
-            reply_source: None,
-            reply_provenance: None,
             reply_availability: "unknown".into(),
-            reply_error: None,
-            reply_display_truncated: false,
             earlier_changes: first
                 .and_then(|w| w["earlier_changes"].as_str())
                 .map(str::to_owned),
@@ -1120,6 +1118,11 @@ impl App {
             wait: run["wait"].as_str().unwrap_or("").to_owned(),
             git_error: None,
             git_loaded: false,
+            kind: super::panels::plain(run["kind"].as_str().unwrap_or(""), 32),
+            started_ms: run["started_ms"].as_u64(),
+            files_touched: run["files_touched"].as_u64().map(|n| n as usize),
+            details_open: false,
+            ..Default::default()
         });
         let selected_target = previous_selection
             .as_ref()

@@ -17,9 +17,9 @@ No action opens the file in an editor: `config.path` prints where it is.
 
 The Settings window has eleven pages (General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy, Advanced). Advanced > **Configuration file only** has copyable TOML for settings such as `term.title_template`.
 
-The **portable** settings (`portable: true` in `settings.get`: every `ui.*` setting and the 19 `term.*`
+The **portable** settings (`portable: true` in `settings.get`: every `ui.*` setting and the 20 `term.*`
 settings `font_family`, `font_size`, `font_style`, `font_fallback`, `font_fallbacks`, `font_ligatures`, `line_height`, `theme`,
-`theme_file`, `theme_mode`, `theme_light`, `theme_dark`, `cursor_style`, `cursor_blink`, `copy_on_release`, `reduced_motion`,
+`theme_file`, `theme_mode`, `theme_light`, `theme_dark`, `cursor_style`, `cursor_blink`, `copy_on_release`, `option_as_alt`, `reduced_motion`,
 `animations`, `focus_follows_pointer` and `bell`) can be saved to the config file with
 `settings.set {config:true}` and the `approve` scope, or through the Settings window.
 Every other setting is saved in the app data (`settings.json` in the state directory, which no
@@ -250,6 +250,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.cursor_style` | `"block"` | config file | Default cursor shape. Changing it reapplies the default in existing panes whose program has not chosen its own. An unfocused pane draws an outline if the program’s cursor is visible. |
 | `term.cursor_blink` | `true` | config file | Blink the cursor |
 | `term.copy_on_release` | `false` | config file | Copy the selection to the clipboard when the pointer is released (a drag, a double click or a triple click) |
+| `term.option_as_alt` | `false` | config file | On macOS, send Option as the terminal Alt modifier instead of composing characters |
 | `term.paste_warning` | `"unsafe"` | app data | Ask before pasting multiline or control-character text when bracketed paste is off. `never` skips the prompt |
 | `terminal.click_to_move_cursor` | `true` | app data | A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) |
 | `terminal.shell_integration` | `true` | app data | Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program |
@@ -404,7 +405,7 @@ words = ["ssh", "host", "box"]
 | `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
 | `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |
 | `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it). |
-| `activity.ignore` | `""` | app data | Filter terminal programs by name with a comma-separated string. It filters foreground and background programs in **Activity**. In the inbox’s **Working** group, the filter applies to agent-associated background processes. Quit and pane-close confirmations still account for hidden background work. |
+| `activity.ignore` | `"rust-analyzer,gopls,clangd,lua-language-server"` | app data | Filter terminal programs by name with a comma-separated string. The default hides standalone language-server binaries; matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces it. It filters foreground and background programs in **Activity**. In the inbox’s **Working** group, the filter applies to agent-associated background processes. Quit and pane-close confirmations still account for hidden background work. |
 | `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
 | `browser.executable` | `""` | app data | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) |
 | `browser.headed` | `false` | app data | Open agent browsers as visible windows by default (browser.open headed:true does it for one) |

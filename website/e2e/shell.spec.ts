@@ -204,6 +204,25 @@ test.describe('keyboard and structure', () => {
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
+
+  for (const route of ['/', '/docs/', '/blog/', '/blog/why-the-window-is-only-a-client/', '/privacy/', '/missing-page/']) {
+    test(`${route} keeps its text width on wide windows and never scrolls sideways`, async ({ page }) => {
+      await page.setViewportSize({ width: 1600, height: 900 });
+      await gotoReady(page, route);
+      const h1 = page.locator('main h1').first();
+      const width = async () => (await h1.boundingBox())?.width ?? 0;
+      const at1600 = await width();
+      expect(at1600).toBeGreaterThan(300);
+      for (const w of [1880, 2560, 3440]) {
+        await page.setViewportSize({ width: w, height: 900 });
+        expect(await width(), `${w}px`).toBeGreaterThanOrEqual(at1600 - 1);
+      }
+      for (const w of [641, 700, 768, 860, 861, 1024]) {
+        await page.setViewportSize({ width: w, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${w}px`).toBe(true);
+      }
+    });
+  }
 });
 
 test.describe('404', () => {

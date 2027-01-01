@@ -1,3 +1,4 @@
+use super::panels::run_now::{NowRowKind, now_summary, run_segments};
 use super::*;
 
 impl App {
@@ -524,8 +525,17 @@ impl App {
                         self.open_selected_activity();
                     }
                 }
+                Some(RightHit::Back) => {
+                    self.close_agent_changes();
+                }
                 Some(RightHit::Close) => self.set_panel("right", false, false),
                 Some(RightHit::Row(row)) => self.click_row(row),
+                Some(RightHit::RunSegment(index)) => {
+                    self.click_run_segment(index);
+                }
+                Some(RightHit::NeedsCard) => {
+                    self.open_run_attention();
+                }
                 _ => {}
             }
             self.force_dirty = true;
@@ -559,8 +569,91 @@ impl App {
         }
     }
 
+    /// A click on a segment of a run's views opens it, unless it has nothing to show.
+    pub(super) fn click_run_segment(&mut self, index: usize) -> bool {
+        let Some(run) = &self.panels.run_evidence else {
+            return false;
+        };
+        let Some(view) = run_segments(run)
+            .get(index)
+            .filter(|segment| segment.enabled && segment.view != run.view)
+            .map(|segment| segment.view)
+        else {
+            return false;
+        };
+        self.show_run_view(view);
+        true
+    }
+
+    pub(super) fn open_run_attention(&mut self) -> bool {
+        if !self.panels.run_evidence.as_ref().is_some_and(|run| {
+            run.view == panels::RunView::Now
+                && now_summary(run, 0)
+                    .needs
+                    .is_some_and(|needs| needs.hint.is_some())
+        }) {
+            return false;
+        }
+        self.show_run_view(panels::RunView::Tasks);
+        true
+    }
+
+    /// Left and Right between a run's views, skipping those with nothing to show. Only offered
+    /// where the view has no use for the keys itself (Reply steps turns, Changes worktrees).
+    fn step_run_segment(&mut self, delta: i32) {
+        let Some(run) = &self.panels.run_evidence else {
+            return;
+        };
+        let segments = run_segments(run);
+        let Some(current) = segments.iter().position(|segment| segment.view == run.view) else {
+            return;
+        };
+        let mut at = current as i32 + delta;
+        while (0..segments.len() as i32).contains(&at) {
+            if segments[at as usize].enabled {
+                self.show_run_view(segments[at as usize].view);
+                return;
+            }
+            at += delta;
+        }
+    }
+
+    /// Enter or a click on a Summary row: a linked fact opens its view, Details opens or closes.
+    pub(super) fn activate_now_row(&mut self, index: usize) -> bool {
+        let Some(run) = self
+            .panels
+            .run_evidence
+            .as_mut()
+            .filter(|run| run.view == panels::RunView::Now)
+        else {
+            return false;
+        };
+        let Some(row) = now_summary(run, 0).rows.get(index).cloned() else {
+            return false;
+        };
+        match (row.kind, row.link) {
+            (NowRowKind::Toggle, _) => run.details_open = !run.details_open,
+            (_, Some(view)) => self.show_run_view(view),
+            _ => return false,
+        }
+        true
+    }
+
     /// A click on a list row selects it; a second click on the selected row opens it.
     fn click_row(&mut self, row: usize) {
+        if self
+            .panels
+            .run_evidence
+            .as_ref()
+            .is_some_and(|run| run.view == panels::RunView::Now)
+        {
+            let index = self.panels.first + row;
+            if index < self.panels.changes_rows() {
+                self.panels.selected = index;
+                self.activate_now_row(index);
+            }
+            return;
+        }
         if let Some(run) = &self.panels.run_evidence
             && (run.view != panels::RunView::Changes || !run.git_loaded)
         {
@@ -809,6 +902,34 @@ impl App {
                 self.show_run_view(view);
                 return true;
             }
+        }
+        if focus == PanelFocus::Right
+            && self
+                .panels
+                .run_evidence
+                .as_ref()
+                .is_some_and(|run| run.view == panels::RunView::Now)
+            && *key == WinitKey::Named(NamedKey::Enter)
+        {
+            self.activate_now_row(self.panels.selected);
+            self.clamp_panel_scroll();
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && self.panels.run_evidence.as_ref().is_some_and(|run| {
+                matches!(
+                    run.view,
+                    panels::RunView::Now | panels::RunView::Timeline | panels::RunView::Tasks
+                )
+            })
+            && let WinitKey::Named(named @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) = key
+        {
+            self.step_run_segment(if *named == NamedKey::ArrowRight {
+                1
+            } else {
+                -1
+            });
+            return true;
         }
         if focus == PanelFocus::Right
             && self

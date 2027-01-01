@@ -177,12 +177,12 @@ export const FEATURES: readonly Feature[] = [
       { file: '05-palette-pane', alt: 'The action palette open over a pane.', caption: 'The palette over a pane.' },
       { file: '21-zoomed', alt: 'One pane zoomed to fill the window.', caption: 'A zoomed pane.' },
     ],
-    what: [['See your effective keys', 'Cmd+?'], ['Open the action palette', 'Cmd+Shift+P'], ['Split a pane', 'Cmd+D']],
+    what: [['See your effective keys', 'Keyboard Shortcuts…'], ['Open the action palette', 'Cmd+Shift+P'], ['Split a pane', 'Cmd+D']],
     proof: [
       { path: 'start/keyboard.md', text: 'Open the action palette' },
       { path: 'start/keyboard.md', text: 'Cmd+Shift+P' },
       { path: 'start/keyboard.md', text: 'Cmd+D' },
-      { path: 'start/keyboard.md', text: 'Cmd+?' },
+      { path: 'start/keyboard.md', text: 'Keyboard Shortcuts…' },
       { path: 'terminal/layout.md', text: 'double-click a clear area of the pane header to zoom and restore it' },
       { path: 'configure/configuration.md', text: 'Press Cmd+Shift+P on macOS' },
     ],
@@ -199,7 +199,7 @@ export const FEATURES: readonly Feature[] = [
     preview: 'transcript',
     demo: 'config',
     shots: [{ file: '11-light-theme', alt: 'The light theme with a selected line in the terminal.', caption: 'The light theme with a selected terminal line.' }],
-    what: [['See your effective keys', 'Cmd+?'], ['Bring your terminal colours', 'term.theme_file'], ['Check the file', 'seyal --ctl config check']],
+    what: [['See your effective keys', 'Keyboard Shortcuts…'], ['Bring your terminal colours', 'term.theme_file'], ['Check the file', 'seyal --ctl config check']],
     proof: [
       { path: 'configure/configuration.md', text: 'A TOML syntax error keeps the last good configuration active' },
       { path: 'configure/configuration.md', text: 'Palette: Light' },

@@ -1,7 +1,7 @@
 .wrap {
   max-width: 46rem;
   margin: 0 auto;
-  padding: 28px var(--pad) 64px;
+  padding: 28px var(--gutter) 64px;
 }
 
 .wrap > h1 {

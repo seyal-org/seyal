@@ -10,6 +10,9 @@ runs:
       run: cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
     - shell: bash
       run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
+    # One channel from here to the bundle: the build reads it, so a change rebuilds the workspace.
+    - shell: bash
+      run: echo "SEYAL_CHANNEL=dev" >> "$GITHUB_ENV"
     - shell: bash
       run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
     - shell: bash
@@ -17,4 +20,14 @@ runs:
     - shell: bash
       run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test remote_ext environments
     - shell: bash
+      run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test fr_c handoff
+    - shell: bash
       run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
+    # Focus ring contrast is asserted only on an adapter that reports hardware.
+    - shell: bash
+      run: scripts/test.sh --release --locked -p seyal-term --test golden focus_is_visible_in_greyscale -- --nocapture
+    # The bundle as a person uses it: the Dock, the menus, real key and pointer events, and live handoffs.
+    - shell: bash
+      run: SEYAL_BUNDLE_BUILD_DIR=target make bundle CHANNEL=dev
+    - shell: bash
+      run: python3 -I scripts/test-macos-app.py target/Seyal-Dev.app

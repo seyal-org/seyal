@@ -1,6 +1,6 @@
 //! `Engine` for `VtEngine`: feed, screen, selection, search, input encoding.
 
-use super::{keys::physical, *};
+use super::{super::api::Mods, keys::physical, *};
 
 impl VtEngine {
     pub(super) fn history_format(
@@ -755,22 +755,21 @@ impl Engine for VtEngine {
         if let Some(bytes) = self.line_edit_bytes(press) {
             return Ok(bytes);
         }
-        // Done here rather than by the encoder, whose own option-as-alt switch
-        // does not change what a Mac's composed text becomes.
-        if self.option_as_alt
-            && press.mods.alt
-            && !press.mods.ctrl
-            && !press.mods.logo
-            && let Key::Char(c) = press.key
+        // The encoder has no legacy bytes for these three (it wants them told apart from Tab,
+        // Return and Escape), so a program that negotiated nothing would get none.
+        let Mods {
+            shift,
+            ctrl,
+            alt,
+            logo,
+        } = press.mods;
+        if let Key::Char(c @ ('i' | 'm' | '[')) = press.key
+            && ctrl
+            && !(shift || alt || logo)
+            && self.other_keys.level() != 2
+            && !self.kitty_keys()
         {
-            let letter = if press.mods.shift {
-                c.to_ascii_uppercase()
-            } else {
-                c
-            };
-            let mut out = vec![0x1b];
-            out.extend_from_slice(letter.to_string().as_bytes());
-            return Ok(out);
+            return Ok(ctrl_byte(c).into_iter().collect());
         }
         let mut event = key::Event::new()?;
         let mut mods = key::Mods::empty();
@@ -795,9 +794,13 @@ impl Engine for VtEngine {
             }
         }
         let mut out = Vec::new();
-        self.encoder
-            .set_options_from_terminal(&self.terminal)
-            .encode_to_vec(&event, &mut out)?;
+        self.encoder.set_options_from_terminal(&self.terminal);
+        // The call above turns it off again, and on a Mac the encoder then drops the Alt of a
+        // key that has text, under the enhanced protocols too.
+        if self.option_as_alt {
+            self.encoder.set_macos_option_as_alt(key::OptionAsAlt::True);
+        }
+        self.encoder.encode_to_vec(&event, &mut out)?;
         // Alt plus a character, in the legacy encoding (a keyboard protocol's answer, a CSI
         // sequence, is kept). The encoder differs between platforms here (macOS drops the Alt of
         // text, Linux prefixes the unshifted character), so it is decided once, here:
@@ -836,7 +839,7 @@ impl Engine for VtEngine {
                     Some(t) if !t.is_ascii() && t != own.to_string() && !self.option_as_alt => {
                         return Ok(t.as_bytes().to_vec());
                     }
-                    Some(t) if t.is_ascii() && t.len() == 1 => {
+                    Some(t) if self.option_as_alt || (t.is_ascii() && t.len() == 1) => {
                         bytes.extend_from_slice(t.as_bytes())
                     }
                     _ => bytes.extend_from_slice(own.to_string().as_bytes()),

@@ -48,11 +48,58 @@ pub(in crate::app) fn goto_actions(
     out
 }
 
+/// Beyond the capped reply rows and their truncation notice.
+pub(in crate::app) const A11Y_RUN_PANEL: u64 = 0x7000_B000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum RunControl {
+    Segment(usize),
+    Needs,
+    View(RunView),
+    Details,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::app) struct RunControlState {
+    pub action: RunControl,
+    pub disabled: bool,
+    pub selected: Option<bool>,
+    pub expanded: Option<bool>,
+}
+
+fn run_nav_rows(
+    ids: &mut crate::app::accessibility::AccessibilityIds,
+    run: &RunEvidence,
+) -> Vec<(u64, String, bool)> {
+    let mut rows = vec![(
+        crate::app::accessibility::A11Y_RUN_BACK.0,
+        "Back to Activity".into(),
+        false,
+    )];
+    rows.extend(
+        run_now::run_segments(run)
+            .iter()
+            .enumerate()
+            .map(|(i, segment)| {
+                let current = segment.view == run.view;
+                let id = ids.run_control_id(RunControlState {
+                    action: RunControl::Segment(i),
+                    disabled: !segment.enabled,
+                    selected: Some(current),
+                    expanded: None,
+                });
+                (id, segment.spoken(current), current)
+            }),
+    );
+    rows
+}
+
 pub(in crate::app) fn accessible_panels(
     state: &PanelsState,
     right: bool,
     ids: &mut crate::app::accessibility::AccessibilityIds,
 ) -> Vec<AccessiblePanel> {
+    ids.set_run_scope(right.then_some(state.run_evidence.as_ref()).flatten());
     if right && state.mode == RightMode::Activity && state.run_evidence.is_none() {
         return vec![ids.activity_panel(state)];
     }
@@ -61,61 +108,108 @@ pub(in crate::app) fn accessible_panels(
     if right {
         if let Some(run) = &state.run_evidence {
             let (label, rows) = match run.view {
-                RunView::Now => (
-                    format!(
-                        "Current run {} · {}. {}. Root {}. {} Press T for timeline, C for changes, K for tasks, V for reply.",
-                        run.agent,
-                        run.run_id,
-                        [
-                            (!run.run_state.is_empty()).then_some(run.run_state.as_str()),
-                            (!run.disposition.is_empty()).then_some(run.disposition.as_str()),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join(" · "),
-                        run.root_run_id,
-                        [
-                            run.driver.as_ref().map(|driver| format!("Driver {driver}")),
-                            run.turns.map(|turns| format!("{turns} turns")),
-                            run.tools.map(|tools| format!("{tools} tools")),
-                            run.task_count.map(|count| format!("{count} task receipts")),
-                            run.repo_count.map(|count| format!("{count} repositories")),
-                            run.known_files
-                                .first()
-                                .map(|path| format!("Known file {path}")),
-                            run.home_path
-                                .as_ref()
-                                .map(|path| format!("Run home {path}")),
-                            run.worktrees_known.then(|| {
-                                if run.worktrees == 0 {
-                                    "Git evidence not recorded".to_owned()
-                                } else {
-                                    format!(
-                                        "Focused worktree {} of {} · Git evidence recorded{}",
-                                        run.worktree + 1,
-                                        run.worktrees,
-                                        if run.link_kind.is_empty() {
-                                            String::new()
-                                        } else {
-                                            format!(" · link {}", run.link_kind)
-                                        }
-                                    )
-                                }
-                            }),
-                            (run.stalled == Some(true)).then(|| "stalled".into()),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join(" · ")
-                    ),
-                    vec![(
+                RunView::Now => {
+                    let summary = run_now::now_summary(run, run_now::now_ms());
+                    let mut rows = vec![(
                         A11Y_RIGHT + 1,
-                        format!("{} {}", run.run_state, run.source),
-                        true,
-                    )],
-                ),
+                        format!(
+                            "{}, {}. State: {}.{}",
+                            summary.name,
+                            run.run_id.chars().take(12).collect::<String>(),
+                            summary.pill.words,
+                            if summary.context.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" {}.", summary.context)
+                            }
+                        ),
+                        false,
+                    )];
+                    if let Some(needs) = &summary.needs {
+                        let id = if needs.hint.is_some() {
+                            ids.run_control_id(RunControlState {
+                                action: RunControl::Needs,
+                                disabled: false,
+                                selected: None,
+                                expanded: None,
+                            })
+                        } else {
+                            A11Y_RIGHT + 2
+                        };
+                        rows.push((
+                            id,
+                            format!(
+                                "Needs you: {}.{}",
+                                needs.title,
+                                if needs.hint.is_some() {
+                                    " Press K to review, or click to open Tasks."
+                                } else {
+                                    ""
+                                }
+                            ),
+                            false,
+                        ));
+                    }
+                    if let Some(note) = &summary.nothing_note {
+                        rows.push((A11Y_RIGHT + 3, note.clone(), false));
+                    }
+                    rows.extend(summary.rows.iter().enumerate().map(|(i, row)| {
+                        let text = match row.kind {
+                            run_now::NowRowKind::Toggle => format!(
+                                "Details, {}. Press Enter to {}.",
+                                if summary.details_open {
+                                    "expanded"
+                                } else {
+                                    "collapsed"
+                                },
+                                if summary.details_open {
+                                    "collapse"
+                                } else {
+                                    "expand"
+                                }
+                            ),
+                            run_now::NowRowKind::Detail => row.value.clone(),
+                            run_now::NowRowKind::Fact => format!(
+                                "{}: {}.{}",
+                                row.label,
+                                row.value,
+                                row.link.map_or(String::new(), |view| format!(
+                                    " Press Enter to open {}.",
+                                    run_now::RUN_SEGMENTS
+                                        .iter()
+                                        .find(|segment| segment.0 == view)
+                                        .map_or("", |segment| segment.1)
+                                ))
+                            ),
+                        };
+                        let action = match row.kind {
+                            run_now::NowRowKind::Toggle => Some(RunControl::Details),
+                            _ => row.link.map(RunControl::View),
+                        };
+                        let id = action.map_or(A11Y_RIGHT + 16 + i as u64, |action| {
+                            ids.run_control_id(RunControlState {
+                                action,
+                                disabled: false,
+                                selected: None,
+                                expanded: (action == RunControl::Details)
+                                    .then_some(summary.details_open),
+                            })
+                        });
+                        (id, text, i == state.selected)
+                    }));
+                    rows.push((
+                        A11Y_RIGHT + 15,
+                        format!("Run keys: {}", summary.footer),
+                        false,
+                    ));
+                    (
+                        format!(
+                            "Run summary for {}. Left and Right, or N, T, C, V and K, change the view.",
+                            run.agent
+                        ),
+                        rows,
+                    )
+                }
                 RunView::Timeline => (
                     format!(
                         "Run timeline for {}. Press T to return to changes{}",
@@ -230,10 +324,11 @@ pub(in crate::app) fn accessible_panels(
                         true,
                     )],
                 ),
-                RunView::Changes => return out,
+                RunView::Changes => (format!("Git changes for run {}", run.run_id), Vec::new()),
             };
+            let rows = run_nav_rows(ids, run).into_iter().chain(rows).collect();
             out.push(AccessiblePanel {
-                id: A11Y_RIGHT,
+                id: A11Y_RUN_PANEL,
                 label,
                 rows,
             });

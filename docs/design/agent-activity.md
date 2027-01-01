@@ -23,10 +23,24 @@ terminal work and managed jobs.
   the program counts too. A pane with an agent lists the agent instead; (c) processes of a session's tree: live descendants of the session's shell that lead their own
   process group and are not the foreground group (a `cmd &`, a dev server an agent started). One `ps`
   snapshot per call, bounded (`activity.max_items`, default 100).
-- **Noise control is data:** `activity.ignore` (comma list of program names, default empty) hides
-  matching background processes and foreground
-  programs in **Activity**. The [quit](quit-and-background.md) and
-  [pane-close](../term-keys.md) checks apply the filter only to background processes. No program name is built in.
+- **Noise control is data:** `activity.ignore` (comma list of program names; the default lists standalone language-server binaries, matched by the program's own name, and a set value replaces it) hides
+  matching background processes and foreground programs in **Activity**. The
+  [quit](quit-and-background.md) and [pane-close](../term-keys.md) checks still count background
+  work hidden by this filter.
+
+## Run Summary
+Opening a run from Activity lands on its Summary, a Term-only view of one `run.get` read (no Core
+or protocol change). The pill words come from the run's `state`, `disposition`, `stalled`, pending
+approvals and `needs_attention`, never from a guess: an unrecorded state reads **State unknown** in the
+idle colour. Colour is never the only signal; the words carry the state. Colours are the status set
+(working, needs input, success, failure, idle). Rows show only recorded facts: **Changed** needs Git
+evidence (its file count is `files_touched`; the branch is not in the run record, so it is not shown),
+**Last reply** needs the reply text to have been loaded (open Reply once), **Tasks** reads "N open of M",
+**Usage** only when the adapter reports it. When nothing is recorded, one sentence replaces the rows, and
+it only names what the record says is absent. Details holds the old low-level lines unchanged.
+Keys: Up and Down move through the rows, Enter opens a linked row or toggles Details, N, T, C, V and K
+switch views, Left and Right step between segments where the view does not use them itself, E, Space and
+Delete act on the run. Views with nothing recorded are dimmed but still open by key and say what is missing.
 
 ## Cost
 Read on the sidebar's existing refresh (focus, layout, agent change, 3 s while visible). The process

@@ -204,8 +204,8 @@ describe('legacy docs redirects in every host format (golden)', () => {
   it('nginx include', async () => {
     await expect(nginxConf(real)).toMatchFileSnapshot(golden('nginx-legacy.conf'));
   });
-  it('has 41 redirects, each also written as a meta-refresh stub', () => {
-    expect(REDIRECTS).toHaveLength(41);
+  it('has 43 redirects, each also written as a meta-refresh stub', () => {
+    expect(REDIRECTS).toHaveLength(43);
     const root = mkdtempSync(join(tmpdir(), 'seyal-legacy-'));
     const outDir = join(root, 'out');
     mkdirSync(outDir, { recursive: true });
