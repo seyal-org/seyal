@@ -1,9 +1,9 @@
 ---
 title: Release status
-description: What Seyal 0.0.1-beta.6 supports, what is experimental, what is not built, and the evidence behind each claim.
+description: What Seyal 1.0.0 supports, what is experimental, what is not built, and the evidence behind each claim.
 ---
 
-This page covers release **0.0.1-beta.6** (tag `v0.0.1-beta.6`, commit `d6d7ae573`, macOS on Apple Silicon), published on December 30, 2026. The [releases page](https://github.com/seyal-org/seyal/releases) shows what is published, and [Added after this release](#added-after-this-release) lists what a later release cut from the current source also contains. A feature that exists is not the same as a feature that has been verified, so the tables separate them.
+This page covers release **1.0.0** (tag `v1.0.0`, commit `d6d7ae573`, macOS on Apple Silicon), published on January 1, 2027. It is the first stable release, built from the same commit as 0.0.1-beta.6, so both have the same features. The [releases page](https://github.com/seyal-org/seyal/releases) shows what is published, and [Added after this release](#added-after-this-release) lists what a later release cut from the current source also contains. A feature that exists is not the same as a feature that has been verified, so the tables separate them.
 
 Current releases are signed with an Apple Developer ID and notarized by Apple. Each is published with a checksum, a dependency inventory (SBOM), third-party notices, a verification receipt and signed build provenance. See [how to verify a release](https://github.com/seyal-org/seyal/blob/main/docs/homebrew.md#verify-public-release-evidence).
 
@@ -11,14 +11,14 @@ Current releases are signed with an Apple Developer ID and notarized by Apple. E
 
 | Capability | What we verified, and the evidence |
 | --- | --- |
-| Signed and notarized download | The release workflow extracted the final ZIP again and checked its signature, its stapled notarization ticket and the macOS Gatekeeper assessment. The results are in [`RELEASE-VERIFICATION.json`](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.6). |
+| Signed and notarized download | The release workflow extracted the final ZIP again and checked its signature, its stapled notarization ticket and the macOS Gatekeeper assessment. The results are in [`RELEASE-VERIFICATION.json`](https://github.com/seyal-org/seyal/releases/tag/v1.0.0). |
 | Automated tests on this commit | The Linux and Apple Silicon macOS test workflows passed on the released commit. See [GitHub Actions](https://github.com/seyal-org/seyal/actions). |
-| Shells that survive the window | Tests, and a recorded check with a real window: ending the window left its shells running, and reopening it showed the same panes. After the service was stopped, the layout returned with fresh shells. See the [quick start](/start/quick-start/) and [service reference](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/service.md). |
-| Workspaces, tabs, splits, Changes panel, settings | Tests of the actions, keys and panels, and rendered scenes. A person has not typed every shortcut on this release. See the [keys](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/term-keys.md) and [panels](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/panels.md) references. |
+| Shells that survive the window | Tests, and a recorded check with a real window: ending the window left its shells running, and reopening it showed the same panes. After the service was stopped, the layout returned with fresh shells. See the [quick start](/start/quick-start/) and [service reference](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/service.md). |
+| Workspaces, tabs, splits, Changes panel, settings | Tests of the actions, keys and panels, and rendered scenes. A person has not typed every shortcut on this release. See the [keys](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/term-keys.md) and [panels](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/panels.md) references. |
 | CLI, socket API and MCP | Integration tests against the real service, command-line client and MCP adapter. See the [CLI](/reference/cli/) and [MCP](/reference/mcp/) references. |
-| Terminal compatibility | Byte-exact input and replies, hostile streams, and real programs. See [compatibility](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/compat.md) and the [macOS results](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/compat-results-macos.md). |
-| GPU renderer | Apple M5 Pro on Metal. No other adapter has been measured. See the [baseline](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/baseline-perf.md). |
-| Local security boundary | Owner-only local socket, scoped tokens that expire and can be revoked, and approvals bound to one exact call. See [security](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/security.md) and [MCP permissions](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/mcp-permissions.md). |
+| Terminal compatibility | Byte-exact input and replies, hostile streams, and real programs. See [compatibility](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/compat.md) and the [macOS results](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/compat-results-macos.md). |
+| GPU renderer | Apple M5 Pro on Metal. No other adapter has been measured. See the [baseline](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/baseline-perf.md). |
+| Local security boundary | Owner-only local socket, scoped tokens that expire and can be revoked, and approvals bound to one exact call. See [security](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/security.md) and [MCP permissions](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/mcp-permissions.md). |
 
 ## Experimental
 
@@ -26,7 +26,7 @@ Present in the release, with limited verification. Check the result yourself bef
 
 | Capability | Limit |
 | --- | --- |
-| Coding-agent integrations | Live runs with Claude Code, Codex and OpenCode on one Mac, on builds from December 28, before this release was cut. They covered prompts, delegation to two workers, follow-ups and refused permissions. Other agents, including IBM Bob Shell, have not been run live. A status can be wrong: check the pane. See the [recorded runs](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/design/agent-recording.md). |
+| Coding-agent integrations | Live runs with Claude Code, Codex and OpenCode on one Mac, on builds from December 28, before this release was cut. They covered prompts, delegation to two workers, follow-ups and refused permissions. Other agents, including IBM Bob Shell, have not been run live. A status can be wrong: check the pane. See the [recorded runs](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/design/agent-recording.md). |
 | Agent orchestration | Tasks, isolated workers, dependencies, verification and run history are tested with stand-in agents and in the live runs above. In a series of ten scheduled live runs, nine passed at the first attempt and one passed when repeated. Interrupting a worker is not always confirmed. |
 | Structured agents (ACP) | Checked with a Codex adapter and OpenCode. The built-in profiles declare an ACP command only for IBM Bob Shell, which has not been run live. Other agents need an ACP command in a profile of your own. |
 | SSH hosts | Saved hosts, forwards, keys, file copy and recovery are tested with a local SSH server or a stand-in `ssh`. Real remote machines have not been qualified. Quick Connect and the Connections view have been rendered on Linux only. |
@@ -47,7 +47,7 @@ Present in the release, with limited verification. Check the result yourself bef
 
 ## Added after this release
 
-These are in the source after 0.0.1-beta.6. They are not in that beta, and the guides mark them **Not in release 0.0.1-beta.6**.
+These are in the source after 1.0.0. They are not in that release, and the guides mark them **Not in release 1.0.0**.
 
 | Change | Where to read about it |
 | --- | --- |

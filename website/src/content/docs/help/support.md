@@ -11,11 +11,11 @@ Reports are public. Remove tokens, terminal contents, project paths, and custome
 
 To ask how to do something, use [Discussions](https://github.com/seyal-org/seyal/discussions).
 
-For a vulnerability, use the [private reporting instructions](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/SECURITY.md).
+For a vulnerability, use the [private reporting instructions](https://github.com/seyal-org/seyal/blob/v1.0.0/SECURITY.md).
 
 ## Report wrong terminal colors
 
-The color details in this report are **Not in release 0.0.1-beta.6**. On that release, attach a screenshot of the pane instead.
+The color details in this report are **Not in release 1.0.0**. On that release, attach a screenshot of the pane instead.
 
 If a pane turns black or stops matching your theme, collect a report while it still looks wrong. You do not need to restart Seyal or reproduce the problem. Keep a new pane with the right colors open for comparison, then run this from any shell:
 
@@ -41,7 +41,7 @@ Each [channel](/start/install/#run-channels-side-by-side) has its own paths. Bet
 channel’s default socket is at `~/Library/Application Support/<channel>/core.sock`,
 with `seyal`, `seyal-beta` or `seyal-dev` as the directory name.
 
-The app collects no telemetry or analytics and makes no background network calls except the update check, which runs only when you ask for it or turn on `update.auto_check` (off by default; then at most once a day at startup). It is one HTTPS GET with a generic User-Agent and no other identifier. The website has its own privacy page, `/privacy/`, which says separately from the app whether and how the website counts visits. A window update check uses `update.release_source` or the project’s GitHub address. A CLI check uses the built-in GitHub address unless you pass a `source` argument. See [Update Seyal](/help/updates/). Commands, agents, plugins, hooks, browser sessions, and configured integrations can make network requests. See the [security and data reference](https://github.com/seyal-org/seyal/blob/v0.0.1-beta.6/docs/security.md).
+The app collects no telemetry or analytics and makes no background network calls except the update check, which runs only when you ask for it or turn on `update.auto_check` (off by default; then at most once a day at startup). It is one HTTPS GET with a generic User-Agent and no other identifier. The website has its own privacy page, `/privacy/`, which says separately from the app whether and how the website counts visits. A window update check uses `update.release_source` or the project’s GitHub address. A CLI check uses the built-in GitHub address unless you pass a `source` argument. See [Update Seyal](/help/updates/). Commands, agents, plugins, hooks, browser sessions, and configured integrations can make network requests. See the [security and data reference](https://github.com/seyal-org/seyal/blob/v1.0.0/docs/security.md).
 
 Check [troubleshooting](/help/troubleshooting/) and [updates](/help/updates/) for recovery steps.
 

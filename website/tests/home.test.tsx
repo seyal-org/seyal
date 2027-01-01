@@ -25,13 +25,18 @@ describe('Home hero (server-rendered content)', () => {
     expect(container.textContent).not.toMatch(/\b(fast|lightweight|blazing)\b/i);
   });
 
-  it('states the preview status and offers both buttons', () => {
+  it('states the release status and offers both buttons', () => {
     renderHome();
-    expect(screen.getByText('Public beta for macOS on Apple Silicon. Signed and notarized by Apple.')).toBeInTheDocument();
+    expect(screen.getByText('Stable release for macOS on Apple Silicon.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Download for Mac' })).toHaveAttribute('href', expect.stringMatching(/^\/download\/?$/));
     expect(screen.getByRole('link', { name: 'See the difference' })).toHaveAttribute('href', '#compare');
     expect(screen.getAllByRole('link', { name: 'Read the docs' })[0]).toHaveAttribute('href', expect.stringMatching(/^\/docs\/?$/));
     expect(document.getElementById('compare')).not.toBeNull();
+  });
+
+  it('uses public-beta wording while only a beta is public', () => {
+    render(<PrefsProvider><Hero releaseState="prerelease-available" /></PrefsProvider>);
+    expect(screen.getByText('Public beta for macOS on Apple Silicon. Signed and notarized by Apple.')).toBeInTheDocument();
   });
 
   it('uses stable-release wording when the release state is stable', () => {

@@ -13,7 +13,7 @@ Hold **Cmd** on macOS or **Ctrl** on Linux and click a link in agent output. HTT
 
 A relative path starts from the verified working directory of a local pane. An absolute path or a local `file://` URL names its own location. If a file is missing or a link uses an unsupported scheme, Seyal shows why it could not follow the link. Reference-style Markdown, destinations containing spaces, and file URLs naming another host are unsupported.
 
-**Not in release 0.0.1-beta.6.** Supported local documents, such as Rust source, text, PDFs and images, open in their default app instead of the file manager. Paths with a line number, like `src/lib.rs:42`, work when the file exists.
+**Not in release 1.0.0.** Supported local documents, such as Rust source, text, PDFs and images, open in their default app instead of the file manager. Paths with a line number, like `src/lib.rs:42`, work when the file exists.
 
 To search, select or record what a terminal printed, see [Search, copy and record output](/terminal/terminal-output/).
 

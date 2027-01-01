@@ -91,7 +91,7 @@ describe('Changelog', () => {
 });
 
 describe('release data of this build', () => {
-  it('parses and offers the published beta today', () => {
-    expect(deriveDownloadState(RELEASES.releases)).toBe('prerelease-available');
+  it('parses and offers the published stable release today', () => {
+    expect(deriveDownloadState(RELEASES.releases)).toBe('stable');
   });
 });

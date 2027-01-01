@@ -5,7 +5,7 @@ description: Install optional lifecycle hooks, register MCP, and check provider 
 
 Seyal can observe an agent's terminal, accept status reports from a hook, and provide tools to an agent over MCP. Enable the parts you need for your workflow.
 
-The [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) records what each profile can do, the CLI version exercised, and where features need an account or further testing. (**Not in release 0.0.1-beta.6**)
+The [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) records what each profile can do, the CLI version exercised, and where features need an account or further testing. (**Not in release 1.0.0**)
 
 ## Install lifecycle hooks
 
@@ -24,7 +24,7 @@ If the installer prints `written` followed by the warning below, it wrote the ho
 warning: no seyalctl was found next to this program or at the path in SEYAL_CLI, so the installed hooks cannot report anything yet; install seyalctl (it ships with the app) or set SEYAL_CLI to its path
 ```
 
-**Not in release 0.0.1-beta.6.** Beta.6 installs hooks for `claude`, `codex` and `bob` only. Later builds install all the hooks below. Substitute the listed kind in `seyal --ctl hook install <kind>` or `seyalctl hook install <kind>`. Post-tool events marked opt-in require `agent.hook_post_tool` to be enabled.
+**Not in release 1.0.0.** 1.0.0 installs hooks for `claude`, `codex` and `bob` only. Later builds install all the hooks below. Substitute the listed kind in `seyal --ctl hook install <kind>` or `seyalctl hook install <kind>`. Post-tool events marked opt-in require `agent.hook_post_tool` to be enabled.
 
 | Agent | Kind | File written | Events |
 |---|---|---|---|
@@ -39,9 +39,9 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 | IBM Bob Shell | `bob` | `~/.bob/settings/settings.json` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` (opt-in), `PreCompact`, `PostCompact`, `Stop`, `SessionEnd` |
 | Antigravity | `antigravity` | `~/.gemini/config/hooks.json` | `SessionStart`, `PreInvocation`, `PostInvocation`, `PostToolUse` (opt-in), `Stop` |
 
-**Not in release 0.0.1-beta.6.** Restart Amp or run its **Reload Configuration** command to load its plugin. The plugin reports the focused thread's ID and turn status. Reading that thread with `thread.transcript` runs `amp threads export` on demand using your Amp sign-in.
+**Not in release 1.0.0.** Restart Amp or run its **Reload Configuration** command to load its plugin. The plugin reports the focused thread's ID and turn status. Reading that thread with `thread.transcript` runs `amp threads export` on demand using your Amp sign-in.
 
-**Not in release 0.0.1-beta.6.** When Seyal can still see an Amp approval dialog or queued approval but cannot verify the full menu, it holds managed prompts and leaves the decision to you in the pane.
+**Not in release 1.0.0.** When Seyal can still see an Amp approval dialog or queued approval but cannot verify the full menu, it holds managed prompts and leaves the decision to you in the pane.
 
 A managed task can use a provider hook reply only when the active profile declares submit/stop correlation and the submitted bytes include that task's unique Core ID. The hook helper sends a digest of the provider's prompt text, never the raw prompt. Core matches the provider session and turn key to that exact task generation, then uses the reply only after independent settlement. Manual prompts and older unstructured hook profiles remain unbound; hook replies never settle a turn or clear approval and input guards. Without a qualified reply, task reply text is unavailable; unbound transcript or screen tails are not used as a task result. See [coordinate agents](/agents/coordination/).
 
@@ -59,7 +59,7 @@ The legacy TOML installer accepts regular files up to 1 MiB, refuses symlinks, a
 
 Profile and legacy installers refuse symlinks anywhere in the settings path. If settings change during a confirmed edit, Seyal reports a conflict. Retry to apply the edit to the latest settings.
 
-**Not in release 0.0.1-beta.6.** If a hook from a nested agent is ignored, `agent.get` shows a count by reason under `diagnostics.ignored_reports`. The count includes no hook payload or command text.
+**Not in release 1.0.0.** If a hook from a nested agent is ignored, `agent.get` shows a count by reason under `diagnostics.ignored_reports`. The count includes no hook payload or command text.
 
 ## Cooperative reply frames
 
@@ -103,11 +103,11 @@ Two more manifest entries let a kind take part in `thread.transcript`. `hooks.tr
 
 A profile can also opt in to task replies from that file. Set `transcript.reply` to an object such as `{"session_path":["sessionId"],"turn_path":["turnId"]}` only if the assistant records contain the same session and turn identifiers as the correlated submit and stop hooks. Seyal records the file position at submission and reads only newly appended text after the turn settles. It rejects replacement, truncation, a changed prefix and ambiguous matches. A matching hook reply takes precedence. Without a qualified match, Seyal leaves the reply unavailable.
 
-**Not in release 0.0.1-beta.6.** A profile with a transcript export sets `transcript.command` to an argv array that starts with the kind’s launch executable and ends with a whole `{session}` argument. The kind’s authenticated pane hook reports that ID through `hooks.session_field`. Set `transcript.messages_path` to the key path of the message array in a JSON document, or omit it for JSONL. `select` and `text` apply within each message. An optional `session_path` verifies the ID in the JSON document or first JSONL record. Calling `thread.transcript` runs the CLI in the verified pane directory with a deadline and output limit. File roots and per-turn reply inference apply to file sources. A file profile can use `transcript.session_file` to bind a specific JSONL path under a configured root to the conversation ID that the pane reported.
+**Not in release 1.0.0.** A profile with a transcript export sets `transcript.command` to an argv array that starts with the kind’s launch executable and ends with a whole `{session}` argument. The kind’s authenticated pane hook reports that ID through `hooks.session_field`. Set `transcript.messages_path` to the key path of the message array in a JSON document, or omit it for JSONL. `select` and `text` apply within each message. An optional `session_path` verifies the ID in the JSON document or first JSONL record. Calling `thread.transcript` runs the CLI in the verified pane directory with a deadline and output limit. File roots and per-turn reply inference apply to file sources. A file profile can use `transcript.session_file` to bind a specific JSONL path under a configured root to the conversation ID that the pane reported.
 
-Profiles that declare `integration.plugin` install a whole file in the agent’s extension or plugin directory. Preview before confirming. Seyal keeps a backup when replacing its own earlier file and refuses to overwrite a file you changed. During uninstall, only the owned, unchanged file is removed. Event settings such as `agent.hook_post_tool` apply to generated JSON hooks. The plugin’s event selection comes from its own code. (**Not in release 0.0.1-beta.6**)
+Profiles that declare `integration.plugin` install a whole file in the agent’s extension or plugin directory. Preview before confirming. Seyal keeps a backup when replacing its own earlier file and refuses to overwrite a file you changed. During uninstall, only the owned, unchanged file is removed. Event settings such as `agent.hook_post_tool` apply to generated JSON hooks. The plugin’s event selection comes from its own code. (**Not in release 1.0.0**)
 
-**Not in release 0.0.1-beta.6.** Some settlement hooks fire after both a completed turn and a provider error. After Droid's Stop hook, Seyal checks the local transcript for the matching completed or rejected turn. Pi's extension reports the final assistant message's stop reason after the run has settled. A Stop hook without confirming evidence leaves the outcome unconfirmed.
+**Not in release 1.0.0.** Some settlement hooks fire after both a completed turn and a provider error. After Droid's Stop hook, Seyal checks the local transcript for the matching completed or rejected turn. Pi's extension reports the final assistant message's stop reason after the run has settled. A Stop hook without confirming evidence leaves the outcome unconfirmed.
 
 ## Verify or remove a hook
 
@@ -125,27 +125,27 @@ Seyal reports matching commands it kept as your own entries, including manually 
 
 The production desktop attempts to register its MCP server with installed clients at startup when `integrations.auto_register` is on, which is the default. It uses the running service's active agent manifest, so saved/configured custom registration kinds and approved overrides use the same forms as `seyalctl setup`. If the active manifest cannot be read, desktop registration stops without falling back to bundled profiles. If the service is down, `seyalctl setup --dry-run` previews saved and configuration-directory profiles without changing them. Automatic registration also requires `mcp.grant` to be on. Beta and Dev use explicit setup with their own server names.
 
-**Not in release 0.0.1-beta.6.** Startup registration can run the installed agent CLI's MCP list command, which may contact its account service or configured servers. Set `integrations.auto_register` to `false` to stop startup registration. Automatic registration covers installed agent CLIs whose active profiles declare MCP registration.
+**Not in release 1.0.0.** Startup registration can run the installed agent CLI's MCP list command, which may contact its account service or configured servers. Set `integrations.auto_register` to `false` to stop startup registration. Automatic registration covers installed agent CLIs whose active profiles declare MCP registration.
 
 MCP registration tells the client how to launch the server. A fresh installation enables `mcp.grant` by default, so a local client without a token can use the shared profile as soon as it connects. Actions that require approval still ask. Existing installations keep their earlier choice.
 
 Seyal finds agent programs using `agents.command_path`, the app's PATH, and the login shell's PATH, in that order. Direct launch, presets, parallel attempts and native resume use that search order. Each parallel attempt starts in its own worktree. A malformed argument list stops the launch. Once a new agent session has loaded the Seyal MCP tools, you can ask it to open a new Seyal pane and run an installed coding agent there.
 
-**Not in release 0.0.1-beta.6.** For agent profiles with a private-server option, Seyal checks the installed executable's version and help. It adds the option to managed starts and resumes when that build advertises it. Older or unverifiable builds keep their ordinary launch arguments. Profile hooks can suppress reports from a shared server whose process inherited the pane credentials of its original launcher. This also applies when you start an agent by typing its command in a pane.
+**Not in release 1.0.0.** For agent profiles with a private-server option, Seyal checks the installed executable's version and help. It adds the option to managed starts and resumes when that build advertises it. Older or unverifiable builds keep their ordinary launch arguments. Profile hooks can suppress reports from a shared server whose process inherited the pane credentials of its original launcher. This also applies when you start an agent by typing its command in a pane.
 
-**Not in release 0.0.1-beta.6.** Claude Code starts with the `manual` permission preset by default. Seyal uses the manual-mode spelling advertised by the installed CLI and refuses the preset if it cannot verify a compatible mode. To select the separate `default` preset, request `permission: "default"` and explicitly confirm the weaker preset with `confirm_weaken: true`.
+**Not in release 1.0.0.** Claude Code starts with the `manual` permission preset by default. Seyal uses the manual-mode spelling advertised by the installed CLI and refuses the preset if it cannot verify a compatible mode. To select the separate `default` preset, request `permission: "default"` and explicitly confirm the weaker preset with `confirm_weaken: true`.
 
-**Not in release 0.0.1-beta.6.** Seyal leaves Antigravity's mode to your CLI settings unless you choose a preset. Antigravity's own default is Auto, which runs edits and safe commands without asking. Seyal shows an approval when Antigravity asks. Explicitly selecting `auto` in Seyal requires `confirm_weaken: true`. Choose `plan` for read-only research and planning.
+**Not in release 1.0.0.** Seyal leaves Antigravity's mode to your CLI settings unless you choose a preset. Antigravity's own default is Auto, which runs edits and safe commands without asking. Seyal shows an approval when Antigravity asks. Explicitly selecting `auto` in Seyal requires `confirm_weaken: true`. Choose `plan` for read-only research and planning.
 
 For access limited to a specific client, issue a scoped token. See [MCP setup and permissions](/reference/mcp/) for manual registration, scoped tokens, and revocation.
 
-If the profile has no removal command, `seyalctl setup <kind> --remove` reports the manual instructions. OpenCode 2.5.1 uses a profile-declared file edit for global removal. Turn off automatic registration first if you want the entry to stay removed. (**Not in release 0.0.1-beta.6**)
+If the profile has no removal command, `seyalctl setup <kind> --remove` reports the manual instructions. OpenCode 2.5.1 uses a profile-declared file edit for global removal. Turn off automatic registration first if you want the entry to stay removed. (**Not in release 1.0.0**)
 
 ## Resume a provider conversation
 
 Use the provider session ID as `resume` in `agent.start`. This is the ID assigned by the provider. Keep the provider's resume instructions available when recovering after a service restart.
 
-**Not in release 0.0.1-beta.6.** Beta.6 declares resume commands for Claude Code, Codex and IBM Bob Shell only. Later builds declare all the commands below. Seyal substitutes the supplied ID for `{session}` and can select an advertised private-server option when the profile declares one. A declared command is a launch recipe. Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for replay coverage.
+**Not in release 1.0.0.** 1.0.0 declares resume commands for Claude Code, Codex and IBM Bob Shell only. Later builds declare all the commands below. Seyal substitutes the supplied ID for `{session}` and can select an advertised private-server option when the profile declares one. A declared command is a launch recipe. Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/agent-matrix.md) for replay coverage.
 
 | Agent | Declared resume command |
 |---|---|
@@ -172,7 +172,7 @@ Session start and end events do not make a prompt ready. The profile can report 
 
 Copy the full built-in profile for your agent to `<config>/agents/<kind>.toml`. Add the matching `[drivers.acp]` block below. If the block exists, update its command. A local profile replaces the complete built-in profile, so keep its launch and detection settings.
 
-**Not in release 0.0.1-beta.6.** The built-in profiles look for the community [Pi ACP adapter](https://github.com/svkozak/pi-acp) as `pi-acp` and the community [Amp ACP adapter](https://github.com/tao12345666333/amp-acp) as `amp-acp` on the service’s PATH. Install the adapter you want separately. Seyal never downloads either adapter. The tested versions were Pi ACP 0.0.36 and Amp ACP 0.15.0.
+**Not in release 1.0.0.** The built-in profiles look for the community [Pi ACP adapter](https://github.com/svkozak/pi-acp) as `pi-acp` and the community [Amp ACP adapter](https://github.com/tao12345666333/amp-acp) as `amp-acp` on the service’s PATH. Install the adapter you want separately. Seyal never downloads either adapter. The tested versions were Pi ACP 0.0.36 and Amp ACP 0.15.0.
 
 ```sh
 npm install -g pi-acp
