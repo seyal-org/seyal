@@ -85,6 +85,7 @@ pub(super) fn start_takeover_pty(
         json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv,"placement":"tab"}),
         Some(identity),
         Some(provider_session),
+        false,
     );
     let started = match started {
         Ok(started) => started,

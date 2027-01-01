@@ -1379,6 +1379,7 @@ fn p04_correlated_hook_exports_only_a_fingerprint_of_typed_text() {
     let _ = rt.shutdown(std::time::Duration::from_secs(2));
     assert!(!state_contains(&dir, TYPED));
     drop(rt);
+    crate::test_support::remove_own(&dir).unwrap();
 }
 
 #[test]

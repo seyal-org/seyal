@@ -735,6 +735,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // A bounded (3 s) read of one process when a socket client connects; no action waits on it.
     ("pane_peer.rs", &[]),
     ("persistence/live.rs", &["handoff.live"]),
+    // Compiled only in tests: a stand-in successor thread is joined; no action waits on it.
+    ("persistence/live/endpoint_tests.rs", &[]),
     ("pty_input.rs", &["handoff.live"]),
     ("events/notify.rs", &[]),
     // Reaps the child it just killed; never waits on anything else.
@@ -776,6 +778,10 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("runtime/f19_state_tests.rs", &[]),
     ("runtime/edit_history/tests.rs", &[]),
     ("workflows/tests_pty.rs", &[]),
+    // Test-only fixture coordinates the stalled launch and reaps its own outside peer.
+    ("workflows/tests_p27.rs", &[]),
+    // The lifecycle worker reaps step children after the run or resume action returns.
+    ("workflows/execute.rs", &[]),
     // Test-only idle fixtures also wait for their own threads at publication boundaries.
     ("runtime/idle_tests.rs", &[]),
     // Test-only file: waits for its startup and layout-edit fixture threads.

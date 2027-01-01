@@ -87,6 +87,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "review.fixed"
         | "session.send_text"
         | "session.type_text"
+        | "workflow.run"
         | "session.paste"
         | "session.paste_image"
         | "session.send_key"
