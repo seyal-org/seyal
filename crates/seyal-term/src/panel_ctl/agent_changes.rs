@@ -717,7 +717,10 @@ impl App {
             return;
         }
         if run.get("error").is_some() {
-            self.note_action_result("run.get", run);
+            // An erased run is simply gone: nothing failed.
+            if run["error"] != "not_found" {
+                self.note_action_result("run.get", run);
+            }
             self.panels.run_evidence = None;
             return;
         }

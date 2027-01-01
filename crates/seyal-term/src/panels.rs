@@ -922,6 +922,8 @@ pub(super) struct PanelsState {
     pub run_io_tickets: std::collections::HashSet<u64>,
     pub run_update_inflight: bool,
     pub run_update_pending: Option<String>,
+    /// A live run that changed while its detail was hidden: read anew when the panel is opened.
+    pub run_reopen: Option<String>,
     /// First item of the Activity list shown, and the selected row (background work, then runs).
     pub act_first: usize,
     pub act_sel: usize,
@@ -1014,6 +1016,7 @@ impl PanelsState {
             run_io_tickets: Default::default(),
             run_update_inflight: false,
             run_update_pending: None,
+            run_reopen: None,
             act_first: 0,
             act_sel: 0,
             live: Default::default(),

@@ -86,15 +86,17 @@ impl App {
 
     pub(in crate::app) fn run_updated_event(&mut self, run_id: &str) {
         if !self.run_detail_is_visible() {
-            // A finished run that changes while its detail is hidden (it may be erased) is not
-            // shown again from memory: the person opens it anew and it is read then.
-            if self
+            // A run that changes while its detail is hidden (it may have ended and been erased) is
+            // never shown again from memory. One that was live is read anew with the panel.
+            if let Some(run) = self
                 .panels
                 .run_evidence
                 .as_ref()
-                .is_some_and(|run| run.run_id == run_id && run.disposition != "live")
+                .filter(|run| run.run_id == run_id)
             {
+                let live = run.disposition == "live";
                 self.clear_run_detail_for_context_change();
+                self.panels.run_reopen = live.then(|| run_id.to_owned());
             }
             return;
         }

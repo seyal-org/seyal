@@ -955,6 +955,13 @@ impl App {
         self.panels.files.origin.clear();
         self.panels.refreshed = None;
         self.refresh_panels();
+        if matches!(self.panels.mode, RightMode::Changes | RightMode::Activity)
+            && self.panels.right_shown()
+            && let Some(run_id) = self.panels.run_reopen.take()
+            && self.panels.run_evidence.is_none()
+        {
+            self.open_run_changes(&run_id);
+        }
         self.force_dirty = true;
         self.sync();
     }

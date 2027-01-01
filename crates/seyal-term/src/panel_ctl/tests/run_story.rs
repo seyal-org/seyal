@@ -362,6 +362,28 @@ fn a_finished_run_updated_while_its_detail_is_hidden_is_not_shown_again_from_mem
 }
 
 #[test]
+fn a_live_run_that_changed_while_hidden_is_read_anew_and_shows_no_old_words() {
+    let mut app = story_app(RunEvidence {
+        title: Some("Secret refund plan".into()),
+        ..live_run()
+    });
+    assert_eq!(
+        app.panels.run_evidence.as_ref().unwrap().disposition,
+        "live"
+    );
+    app.set_panel("activity", false, true);
+    app.run_updated_event("run-story");
+    assert!(app.panels.run_evidence.is_none(), "its words are dropped");
+    // Erased meanwhile or not: what the panel shows next is read anew.
+    app.set_panel("activity", true, true);
+    if let Some(run) = app.panels.run_evidence.as_ref() {
+        assert_eq!(run.run_id, "run-story");
+        assert!(run.title.is_none() && run.details_loading);
+    }
+    assert!(app.panels.run_reopen.is_none());
+}
+
+#[test]
 fn a_gap_in_events_reads_an_open_finished_run_again() {
     let mut app = story_app(RunEvidence {
         disposition: "closed".into(),
