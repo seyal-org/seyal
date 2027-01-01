@@ -592,7 +592,19 @@ fn same_user(conn: &UnixStream) -> bool {
     ok
 }
 
+/// A stream socket on macOS holds 8 KiB in flight by default, so a reply of about that size (the
+/// `core.info` one is) needs the reader to run between two halves of the write: about 3 us more
+/// per call. 64 KiB covers every ordinary reply; larger ones (listings) are still written in
+/// pieces, and the write deadline of `Deadline` applies as before.
+#[cfg(target_os = "macos")]
+fn widen_send_buffer(conn: &UnixStream) {
+    const SEND_BUFFER: usize = 64 * 1024;
+    let _ = nix::sys::socket::setsockopt(conn, nix::sys::socket::sockopt::SndBuf, &SEND_BUFFER);
+}
+
 fn handle(rt: Arc<Runtime>, mut conn: UnixStream, g: Arc<Gauges>) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    widen_send_buffer(&conn);
     static CLIENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let id = format!(
         "c{}",
