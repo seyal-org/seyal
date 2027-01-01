@@ -37,6 +37,17 @@ struct Sidecar<I, E> {
     evidence: E,
 }
 
+pub(super) fn expected(dir: &Path, row: &Record) -> bool {
+    // Pre-evidence history has neither a sidecar nor evidence events. An unreadable
+    // sidecar or a missing one after an evidence event leaves an incomplete record.
+    !fs::symlink_metadata(dir.join(FILE)).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        || (row.is_live() && row.dropped_events != 0)
+        || row
+            .events
+            .iter()
+            .any(|event| matches!(event.kind.as_str(), "file_edit" | "checkout_verified"))
+}
+
 pub(super) fn read(dir: &Path, row: &mut Record) -> Option<u64> {
     let path = dir.join(FILE);
     private_file(&path, false).ok()?;

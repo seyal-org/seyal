@@ -10,7 +10,7 @@ use super::*;
 pub(super) use super::panels::REVIEW_OFF_NOTE as OFF_NOTE;
 
 /// Agents listed in the send form.
-const MAX_AGENTS: usize = 100;
+pub(super) const MAX_AGENTS: usize = 100;
 
 /// An answer to a review call made off the UI thread.
 #[derive(Clone, Debug)]
@@ -86,6 +86,7 @@ pub(super) fn agent_choices(agents: &Value, repo: &str) -> Vec<Choice> {
 pub(super) struct AgentRow {
     /// It works in this checkout.
     pub here: bool,
+    pub other_checkout: bool,
     pub exited: bool,
     pub choice: Choice,
 }
@@ -111,10 +112,15 @@ pub(super) fn agent_rows(agents: &Value, repo: &str) -> Vec<AgentRow> {
                 .unwrap_or("");
             // Core's home repository decides when it names one (a worktree nested in this
             // checkout is its own); the folder only when it does not.
-            let here = match a["home"]["repo"].as_str() {
+            let repos = a["repos"].as_array();
+            let home = a["home"]["repo"].as_str();
+            let here = match home {
                 Some(home) => home == repo,
                 None => !cwd.is_empty() && inside(cwd),
-            };
+            } || repos.is_some_and(|repos| repos.iter().any(|path| path == repo));
+            let other_checkout = !here
+                && (home.is_some() || repos.is_some())
+                && a["repos_more"].as_u64().unwrap_or_default() == 0;
             let mut choice = Choice::new(
                 json!({"agent": name, "run_id": a["run_id"]}).to_string(),
                 panels::plain(&name, 48),
@@ -143,6 +149,7 @@ pub(super) fn agent_rows(agents: &Value, repo: &str) -> Vec<AgentRow> {
             choice.detail = Some(detail.join(" · "));
             Some(AgentRow {
                 here,
+                other_checkout,
                 exited,
                 choice,
             })

@@ -89,7 +89,11 @@ fn read(root: &Path, id: &str) -> io::Result<(Record, u64)> {
     let evidence_bytes = path
         .parent()
         .and_then(|dir| super::edit_store::read(dir, &mut row));
-    row.evidence.incomplete = evidence_bytes.is_none() || row.evidence.incomplete;
+    if evidence_bytes.is_none()
+        && let Some(dir) = path.parent()
+    {
+        row.evidence.incomplete = super::edit_store::expected(dir, &row);
+    }
     Ok((row, bytes.len() as u64 + evidence_bytes.unwrap_or_default()))
 }
 

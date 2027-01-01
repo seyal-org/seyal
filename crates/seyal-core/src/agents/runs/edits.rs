@@ -1,7 +1,7 @@
 //! File evidence claims belong to a run. Core samples the exact file in a repository
 //! already associated with that run. These records do not grant filesystem access.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
@@ -13,6 +13,12 @@ use sha2::{Digest, Sha256};
 use super::{edit_store::Evidence, git, record::Source};
 use crate::{access, platform::now_ms, runtime::Runtime, sync::LockExt, vcs};
 
+mod recipients;
+pub(crate) use recipients::ReviewRecipient;
+
+#[cfg(test)]
+mod tests;
+
 pub(super) const MAX_EDITS: usize = 64;
 const MAX_PATH: usize = 512;
 const MAX_BYTES: u64 = 4 << 20;
@@ -21,7 +27,8 @@ const MAX_FILES_IN_REPLY: usize = 256;
 const MAX_AGENTS_IN_REPLY: usize = 16;
 const MAX_REPLY_BYTES: usize = 24 << 10;
 
-type Claims = BTreeMap<String, Vec<(String, String, u64, Fingerprint)>>;
+type Claim = (String, String, u64, Fingerprint);
+type Claims = BTreeMap<String, Vec<Claim>>;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -269,89 +276,6 @@ fn listed_path(path: &str) -> Option<String> {
         });
     }
     String::from_utf8(out).ok().filter(|path| file_name(path))
-}
-
-#[derive(Clone)]
-pub(crate) struct ReviewRecipient {
-    pub run: String,
-    live: BTreeSet<String>,
-    occupants: BTreeSet<String>,
-    root: PathBuf,
-    evidence: Option<RecipientEvidence>,
-}
-
-#[derive(Clone)]
-struct RecipientEvidence {
-    change: ReviewChange,
-    files: Vec<(String, Fingerprint)>,
-    revisions: BTreeMap<String, u64>,
-}
-
-impl ReviewRecipient {
-    pub(crate) fn changed() -> crate::proto::ErrorBody {
-        crate::runtime::err(
-            "review_recipient_changed",
-            "File attribution changed or is unknown. Choose an agent.",
-        )
-    }
-
-    pub(crate) fn check_live(&self, rt: &Runtime) -> Result<(), crate::proto::ErrorBody> {
-        let (live, occupants) = rt.review_live_runs();
-        if live != self.live || occupants != self.occupants {
-            return Err(Self::changed());
-        }
-        Ok(())
-    }
-
-    pub(crate) fn check_occupants(
-        &self,
-        agents: &HashMap<String, crate::agent::Agent>,
-    ) -> Result<(), crate::proto::ErrorBody> {
-        if agents.len() != self.occupants.len()
-            || agents
-                .values()
-                .any(|agent| !self.occupants.contains(&agent.run.id))
-        {
-            return Err(Self::changed());
-        }
-        Ok(())
-    }
-
-    pub(crate) fn check_change(&self, rt: &Runtime) -> Result<(), crate::proto::ErrorBody> {
-        if let Some(evidence) = &self.evidence {
-            let mut remaining = MAX_SAMPLE_BYTES;
-            if rt.authorized_checkout_root(&self.root).as_deref() != self.root.to_str()
-                || evidence.files.iter().any(|(path, expected)| {
-                    fingerprint(rt, &self.root, path, &mut remaining).as_ref() != Some(expected)
-                })
-                || ReviewChange::read(&self.root).as_ref() != Some(&evidence.change)
-            {
-                return Err(Self::changed());
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn check_evidence(&self, book: &super::Book) -> Result<(), crate::proto::ErrorBody> {
-        if book.rows.values().any(|row| {
-            row.evidence.incomplete && row.repos.iter().any(|repo| Path::new(repo) == self.root)
-        }) || self
-            .evidence
-            .as_ref()
-            .is_some_and(|evidence| evidence_revisions(book, &self.root) != evidence.revisions)
-        {
-            return Err(Self::changed());
-        }
-        Ok(())
-    }
-}
-
-fn evidence_revisions(book: &super::Book, root: &Path) -> BTreeMap<String, u64> {
-    book.rows
-        .values()
-        .filter(|row| row.repos.iter().any(|repo| Path::new(repo) == root))
-        .map(|row| (row.run_id.clone(), row.evidence.revision))
-        .collect()
 }
 
 pub(crate) struct PaneEditBinding {
@@ -629,87 +553,6 @@ impl Runtime {
         });
     }
 
-    fn edit_run_is_live(&self, run: &str, session: &str) -> bool {
-        self.get(session).map_or_else(
-            |_| self.acp_run_is_running(run, session),
-            |pty| !pty.has_exited(),
-        )
-    }
-
-    fn review_live_runs(&self) -> (BTreeSet<String>, BTreeSet<String>) {
-        let occupants: Vec<_> = self
-            .agents
-            .locked()
-            .values()
-            .map(|agent| (agent.run.id.clone(), agent.session.clone()))
-            .collect();
-        let live = occupants
-            .iter()
-            .filter(|(run, session)| self.edit_run_is_live(run, session))
-            .map(|(run, _)| run.clone())
-            .collect();
-        (live, occupants.into_iter().map(|(run, _)| run).collect())
-    }
-
-    pub(crate) fn prepare_review_recipient(
-        &self,
-        root: &Path,
-        context: &str,
-        run: &str,
-        files: impl Iterator<Item = String>,
-    ) -> Option<ReviewRecipient> {
-        self.require_run_owner().ok()?;
-        let (live, occupants) = self.review_live_runs();
-        if !live.contains(run) {
-            return None;
-        }
-        if live.len() == 1 {
-            let recipient = ReviewRecipient {
-                run: run.to_owned(),
-                live,
-                occupants,
-                root: root.to_path_buf(),
-                evidence: None,
-            };
-            recipient.check_evidence(&self.runs.locked()).ok()?;
-            return Some(recipient);
-        }
-        let (root, change) = self.review_change(root)?;
-        if change.context().as_deref() != Some(context) {
-            return None;
-        }
-        let wanted: BTreeSet<_> = files.collect();
-        if wanted.is_empty() || wanted.len() > MAX_FILES_IN_REPLY {
-            return None;
-        }
-        let revisions = evidence_revisions(&self.runs.locked(), &root);
-        let (claims, incomplete) = self.file_claims(&root, &change, &wanted);
-        if incomplete {
-            return None;
-        }
-        let mut files = Vec::new();
-        for path in wanted {
-            let [(_, owner, _, recorded)] = claims.get(&path)?.as_slice() else {
-                return None;
-            };
-            if owner != run {
-                return None;
-            }
-            files.push((path, recorded.clone()));
-        }
-        Some(ReviewRecipient {
-            run: run.to_owned(),
-            live,
-            occupants,
-            root,
-            evidence: Some(RecipientEvidence {
-                change,
-                files,
-                revisions,
-            }),
-        })
-    }
-
     fn review_change(&self, path: &Path) -> Option<(PathBuf, ReviewChange)> {
         let root = PathBuf::from(self.authorized_checkout_root(path)?);
         let change = ReviewChange::read(&root)?;
@@ -758,6 +601,17 @@ impl Runtime {
             .collect();
         let wanted = named.keys().cloned().collect();
         let (files, incomplete) = self.file_claims(&root, &change, &wanted);
+        let live = if !files.is_empty()
+            && self.require_run_owner().is_ok()
+            && let Some((live, _)) = self.review_live_runs(&root)
+        {
+            (live.len() > 1
+                && recipients::complete_revisions(&self.runs.locked(), &root, &change, &live)
+                    .is_some())
+            .then_some(live)
+        } else {
+            None
+        };
         let capacity = seyal_protocol::limits::METADATA_FRAME_BYTES.saturating_sub(
             serde_json::to_vec(changes)
                 .map_or(usize::MAX, |bytes| bytes.len())
@@ -772,12 +626,17 @@ impl Runtime {
             let changed = current
                 .as_ref()
                 .map(|now| !evidence.iter().any(|(_, _, _, recorded)| now == recorded));
+            let recipient = live.as_ref().and_then(|live| {
+                let (run, recorded) = recipients::sole_writer(&evidence, live)?;
+                (current.as_ref() == Some(recorded)).then(|| run.to_owned())
+            });
             evidence.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
             let more = evidence.len() > MAX_AGENTS_IN_REPLY;
             let agents: Vec<_> = evidence.into_iter().take(MAX_AGENTS_IN_REPLY)
                 .map(|(agent, run_id, at_ms, _)| json!({ "agent":agent, "run_id":run_id, "at_ms":at_ms }))
                 .collect();
-            let entry = json!({"agents":agents,"changed_since":changed,"more":more});
+            let entry = json!({"agents":agents,"changed_since":changed,"more":more,
+                "recipient_run":recipient});
             let Some(path) = named.get(&path) else {
                 continue;
             };
@@ -826,12 +685,13 @@ impl Runtime {
                         ag.name.clone(),
                         ag.session.clone(),
                         ag.pane.clone(),
+                        ag.discovered_pgid,
                     )
                 })
                 .collect::<Vec<_>>();
             bindings
                 .into_iter()
-                .filter(|(run, name, session, pane)| {
+                .filter(|(run, name, session, pane, pgid)| {
                     let target = json!({"agent": name});
                     std::iter::once(&caller)
                         .chain(ambient.as_ref())
@@ -845,9 +705,9 @@ impl Runtime {
                                 })
                                 && self.gate(scope, "agent.get", &target).is_ok()
                         })
-                        && self.edit_run_is_live(run, session)
+                        && self.edit_run_is_live(run, session, *pgid)
                 })
-                .map(|(run, name, session, pane)| (run, (name, session, pane)))
+                .map(|(run, name, session, pane, pgid)| (run, (name, session, pane, pgid)))
                 .collect::<BTreeMap<_, _>>()
         });
 
@@ -858,19 +718,22 @@ impl Runtime {
         for row in book.rows.values() {
             if let Some(live) = &live
                 && (!row.is_live()
-                    || !live.get(&row.run_id).is_some_and(|(name, session, pane)| {
-                        *name == row.agent
-                            && *session == row.session
-                            && *pane == row.pane
-                            && agents
-                                .as_ref()
-                                .and_then(|agents| agents.get(name))
-                                .is_some_and(|agent| {
-                                    agent.run.id == row.run_id
-                                        && agent.session == row.session
-                                        && agent.pane == row.pane
-                                })
-                    }))
+                    || !live
+                        .get(&row.run_id)
+                        .is_some_and(|(name, session, pane, pgid)| {
+                            *name == row.agent
+                                && *session == row.session
+                                && *pane == row.pane
+                                && agents
+                                    .as_ref()
+                                    .and_then(|agents| agents.get(name))
+                                    .is_some_and(|agent| {
+                                        agent.run.id == row.run_id
+                                            && agent.session == row.session
+                                            && agent.pane == row.pane
+                                            && agent.discovered_pgid == *pgid
+                                    })
+                        }))
             {
                 continue;
             }

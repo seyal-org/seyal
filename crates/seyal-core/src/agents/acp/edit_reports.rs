@@ -132,12 +132,12 @@ impl Driver {
                 };
                 private = call.ever_edit || current_kind != Some(false);
                 if !call.complete {
-                    if current_kind != Some(true) {
+                    if current_kind == Some(false) {
                         call.edits = ReportedEdits::default();
                     }
                     call.kind_is_edit = current_kind;
                     call.declared |= declared;
-                    if call.kind_is_edit == Some(true)
+                    if current_kind != Some(false)
                         && let Some(replacement) = edit.and_then(|edit| edit.paths(update))
                     {
                         call.edits = replacement;

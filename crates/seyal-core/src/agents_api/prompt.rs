@@ -47,8 +47,8 @@ impl Runtime {
             _ => None,
         };
         if let Some(recipient) = recipient {
-            recipient.check_live(self)?;
             recipient.check_change(self)?;
+            recipient.check_live(self)?;
         }
         let mut agents = self.agents.locked();
         if let Some(recipient) = recipient {

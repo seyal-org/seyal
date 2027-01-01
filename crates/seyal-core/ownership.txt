@@ -88,6 +88,8 @@ agent agents
 agents_api.rs agents
 agents_api agents
 agents agents
+agents/runs/edits/recipients.rs agents
+agents/runs/edits/tests.rs agents
 agents/acp/edit_reports.rs agents
 agents/acp/managed_prompt.rs agents
 agents/manifest/hook_profile.rs agents

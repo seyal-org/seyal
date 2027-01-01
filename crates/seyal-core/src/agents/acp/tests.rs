@@ -1,5 +1,47 @@
 #[cfg(test)]
 use super::*;
+
+#[test]
+fn bundled_acp_edit_declarations_require_recorded_diff_paths() {
+    for profile in [
+        include_str!("../profiles/claude.toml"),
+        include_str!("../profiles/codex.toml"),
+        include_str!("../profiles/copilot.toml"),
+        include_str!("../profiles/opencode.toml"),
+    ] {
+        assert!(!profile.contains("[drivers.acp.edit]"), "{profile}");
+    }
+}
+
+#[test]
+fn an_unknown_kind_keeps_diff_paths_private_until_edit_completion() {
+    let mut driver = fixture("read line");
+    driver.edit = Some(EditReport {
+        event: "tool_call".into(),
+        path_field: "/content/*/path".into(),
+    });
+    for (id, kind, status, reported) in [
+        ("edit", "edit", "completed", true),
+        ("read", "read", "completed", false),
+        ("failed", "edit", "failed", false),
+    ] {
+        let mut update = json!({"sessionUpdate":"tool_call", "toolCallId":id,
+            "content":[{"type":"diff", "path":"written.txt", "newText":"private"}]});
+        assert!(driver.take_edit_paths(1, &mut update).paths.is_empty());
+        assert!(update.get("content").is_none());
+        let mut completed = json!({"sessionUpdate":"tool_call_update", "toolCallId":id,
+            "kind":kind, "status":status});
+        let edits = driver.take_edit_paths(1, &mut completed);
+        assert_eq!(
+            edits.paths,
+            if reported {
+                vec!["written.txt"]
+            } else {
+                vec![]
+            }
+        );
+    }
+}
 #[test]
 fn schema_is_the_pinned_official_v1_document() {
     let schema: Value = serde_json::from_str(include_str!("schema-v1.39.1.json")).unwrap();

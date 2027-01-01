@@ -1007,6 +1007,31 @@ fn review_send_uses_exact_attribution_and_leaves_the_shared_comment_for_a_choice
 }
 
 #[test]
+fn review_send_defaults_to_the_sole_checkout_agent_despite_old_evidence() {
+    let mut app = view_app();
+    app.panels.changes = attributed_changes(false);
+    app.panels.changes.attribution_truncated = true;
+    listed(
+        &mut app,
+        json!({"comments":[
+            {"id":1,"file":"a.rs","side":"new","line":2,"text":"check","state":"current","revision":base()}
+        ]}),
+    );
+    app.open_send_sheet(&json!([
+        {"agent":"alpha","run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","home":{"repo":REPO}},
+        {"agent":"zeta","run_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","home":{"repo":"/away"}}
+    ]));
+    assert_eq!(sheet(&app).to(), "alpha");
+    app.sheet_close();
+
+    let mut candidates = vec![json!({"agent":"alpha","home":{"repo":REPO}})];
+    candidates.extend((0..99).map(|i| json!({"agent":format!("away{i}"),"home":{"repo":"/away"}})));
+    candidates.push(json!({"agent":"second","home":{"repo":REPO}}));
+    app.open_send_sheet(&json!(candidates));
+    assert!(sheet(&app).picked.is_none());
+}
+
+#[test]
 fn an_attribution_aware_sheet_requires_a_choice_without_current_evidence() {
     let mut app = view_app();
     app.panels.changes = super::super::panels::parse_changes(

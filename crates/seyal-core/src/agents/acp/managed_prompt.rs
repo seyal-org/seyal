@@ -404,8 +404,8 @@ impl Runtime {
         waiting: &AtomicBool,
         enqueue: &mut dyn FnMut() -> Result<PromptWrite, Error>,
     ) -> Result<Result<PromptWrite, Error>, crate::proto::ErrorBody> {
-        recipient.check_live(self)?;
         recipient.check_change(self)?;
+        recipient.check_live(self)?;
         let mut agents = self.agents.locked();
         recipient.check_occupants(&agents)?;
         let agent = agents

@@ -6,7 +6,7 @@ use super::*;
 use crate::app::panels::review_composer::LINE;
 use crate::app::panels::review_sheet::{self as sheet, At, Focus, Parts, SendSheet, SheetHit};
 use crate::app::panels::{Comment, SENDING, Sending, panel_layout};
-use crate::app::review_flow::{AgentRow, Reply, agent_rows};
+use crate::app::review_flow::{AgentRow, MAX_AGENTS, Reply, agent_rows};
 use crate::app::scene::contains;
 use crate::app::text_edit::{EditCommand, EditLayout};
 use winit::event::MouseScrollDelta;
@@ -22,17 +22,23 @@ impl App {
             return;
         }
         let support = agents.get("attribution_support");
-        let rows = agent_rows(
-            agents.get("agents").unwrap_or(agents),
-            &self.panels.review.repo,
-        );
+        let agents = agents.get("agents").unwrap_or(agents);
+        let clipped = agents
+            .as_array()
+            .is_some_and(|agents| agents.len() > MAX_AGENTS);
+        let rows = agent_rows(agents, &self.panels.review.repo);
         let changes = &self.panels.changes;
         let context = changes
             .attribution_context
             .clone()
             .or_else(|| (support == Some(&Value::Bool(true))).then(String::new));
         let supported = context.is_some() || changes.has_file_attribution();
-        let multiple = rows.iter().filter(|row| !row.exited).nth(1).is_some();
+        let mut local = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !row.exited && !row.other_checkout);
+        let first = local.next();
+        let multiple = local.next().is_some();
         let attribute = supported && multiple;
         let (ids, recipient) = if attribute {
             self.attributed_send_batch()
@@ -43,15 +49,20 @@ impl App {
             self.review_status("Nothing new to send");
             return;
         }
-        let picked = if changes.attribution_truncated || support == Some(&Value::Null) {
+        let picked = if support == Some(&Value::Null) || (supported && clipped) {
             None
-        } else if !attribute {
+        } else if !supported {
             picked(&self.panels.review.comments, &rows)
+        } else if !multiple {
+            first
+                .filter(|(_, row)| row.here && !row.choice.disabled)
+                .map(|(index, _)| index)
         } else {
             recipient.as_ref().and_then(|(agent, run)| {
                 rows.iter().position(|row| {
                     let value: Value = serde_json::from_str(&row.choice.value).unwrap_or_default();
-                    !row.choice.disabled
+                    row.here
+                        && !row.choice.disabled
                         && value["agent"] == agent.as_str()
                         && value["run_id"] == run.as_str()
                 })
@@ -101,13 +112,15 @@ impl App {
     /// One send still has one recipient. Prefer the selected file's batch so the
     /// person can review each recipient in the existing sheet.
     fn attributed_send_batch(&self) -> (Vec<u64>, Option<(String, String)>) {
-        let evidence = &self.panels.changes.attribution;
-        if self.panels.changes.attribution_truncated {
-            return (self.sendable_ids(), None);
-        }
+        let changes = &self.panels.changes;
         let owner = |comment: &Comment| {
             (!comment.elsewhere)
-                .then(|| evidence.get(&comment.file)?.recipient())
+                .then(|| {
+                    changes
+                        .attribution
+                        .get(&comment.file)?
+                        .recipient(changes.attribution_truncated)
+                })
                 .flatten()
         };
         let comments = self.panels.review.comments.iter().filter(|c| c.sendable());
@@ -147,8 +160,7 @@ impl App {
         }
         held.ids.retain(|id| sendable.contains(id));
         if let Some((agent, run)) = &held.evidence_selection
-            && (self.panels.changes.attribution_truncated
-                || held.automatic_context != self.panels.changes.attribution_context
+            && (held.automatic_context != self.panels.changes.attribution_context
                 || self.panels.review.comments.iter().any(|comment| {
                     held.ids.contains(&comment.id)
                         && (comment.elsewhere
@@ -157,7 +169,9 @@ impl App {
                                 .changes
                                 .attribution
                                 .get(&comment.file)
-                                .and_then(|e| e.recipient())
+                                .and_then(|e| {
+                                    e.recipient(self.panels.changes.attribution_truncated)
+                                })
                                 .is_none_or(|c| &c.agent != agent || &c.run_id != run))
                 }))
         {
