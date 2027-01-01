@@ -31,7 +31,16 @@ fn wait_for(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    panic!("never saw {what}");
+    let session = app.active_session().unwrap_or("").to_owned();
+    let screen = app.call("session.read", json!({"session":session}))["text"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    let listed = app.call("session.command_results", json!({"session":session}));
+    let prompts = app.call("session.prompts", json!({"session":session}));
+    panic!(
+        "never saw {what}\n--- the screen of {session} ---\n{screen}\n--- what the service listed ---\n{listed}\n--- prompt marks ---\n{prompts}"
+    );
 }
 
 fn finished(app: &mut App, session: &str) -> usize {

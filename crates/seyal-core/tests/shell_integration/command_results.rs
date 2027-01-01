@@ -261,6 +261,52 @@ PROMPT_COMMAND='printf "bash-prompt-hook=%s\n" "$?"'
     assert!(!tested.is_empty(), "no real Bash available");
 }
 
+/// What Ubuntu 26.04's own startup files do before the user's (`/etc/profile.d`, systemd): put a
+/// command substitution in front of PS0's end and add a prompt hook to an array. Here the
+/// user's profile stands in for those files, which run at the same moment.
+#[test]
+fn command_results_bash_survive_ps0_text_added_by_the_system_files() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tested = 0;
+    for shell in shells().into_iter().filter(|p| p.ends_with("bash")) {
+        let modern = Command::new(shell)
+            .args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                "(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) ))",
+            ])
+            .status()
+            .unwrap()
+            .success();
+        if !modern {
+            continue;
+        }
+        tested += 1;
+        let fx = Fixture::new(shell);
+        append_rc(
+            &fx,
+            ".bash_profile",
+            r#"
+__system_ps0() { printf '\033]3008;start=1;type=command\033\\'; }
+__system_precmd() { :; }
+[ -n "$(declare -p PROMPT_COMMAND 2>/dev/null)" ] || PROMPT_COMMAND+=('')
+PROMPT_COMMAND+=(__system_precmd)
+PS0='$(__system_ps0)'"${PS0:-}"
+"#,
+        );
+        let (_, sid) = fx.shell_pane(&fx.base, &[]);
+        wait_text(&fx.rt, &sid, PROMPT_TEXT.trim_end());
+        send(&fx.rt, &sid, "printf 'system ps0\\n'; (exit 3)");
+        let first = copy_next(&fx.rt, &sid, 0);
+        assert_eq!(first["text"], "system ps0", "{shell}: {first}");
+        assert_eq!(first["result"]["exit"], 3, "{shell}: {first}");
+    }
+    if tested == 0 {
+        common::skipped("no Bash 4.4 or later (macOS ships 3.2, which has no PS0)");
+    }
+}
+
 #[test]
 fn command_results_zsh_close_before_array_hooks_and_keep_blank_lines() {
     let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
