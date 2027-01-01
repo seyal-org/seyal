@@ -206,6 +206,7 @@ pub struct Runtime {
     pub(crate) closed_store: closed_store::Store,
     edit_history: edit_history::History,
     layout_choices: layout_call::chooser::Leases,
+    pub(crate) workflows: crate::workflows::actions::Workflows,
     layout_move_undo: Mutex<Option<layout_call::move_action::MoveUndo>>,
     pub(crate) state_file: Option<std::path::PathBuf>,
     pub(crate) st: crate::runtime::state::State,
@@ -429,6 +430,21 @@ impl Runtime {
         crate::statelock::check_profile_channel(&Self::default_state_dir())
     }
 
+    /// The agent profiles a separate process (a hook) sees: the bundled ones, the saved loads of
+    /// the default state directory and the files in `<config>/agents`, read-only. The saved
+    /// loads are left out when the state directory belongs to another channel.
+    pub(crate) fn default_read_only_agent_profiles() -> crate::agents::manifest::Store {
+        let state = Self::check_default_state_channel()
+            .ok()
+            .map(|()| Self::default_state_dir());
+        let config =
+            crate::userconfig::path().and_then(|path| path.parent().map(|d| d.join("agents")));
+        crate::agents::manifest::Store::with_read_only_overrides(
+            state.as_deref(),
+            config.as_deref(),
+        )
+    }
+
     pub(crate) fn home_state_parent() -> Option<std::path::PathBuf> {
         std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state"))
     }
@@ -591,6 +607,7 @@ impl Runtime {
             closed_store: closed_store::Store::open(state_file.as_deref()),
             edit_history: edit_history::History::default(),
             layout_choices: layout_call::chooser::Leases::default(),
+            workflows: Default::default(),
             layout_move_undo: Mutex::new(None),
             st: crate::runtime::state::State::new(
                 state_file.as_ref().and_then(|f| f.parent()).map(Into::into),

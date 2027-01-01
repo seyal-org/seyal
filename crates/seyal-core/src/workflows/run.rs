@@ -94,6 +94,15 @@ impl Run {
         self.answers = Some(answers);
         Ok(())
     }
+    pub(super) fn clear_answers(&mut self) {
+        self.answers = None;
+    }
+    pub(super) fn answers(&self) -> Option<&BTreeMap<String, Answer>> {
+        self.answers.as_ref()
+    }
+    pub(super) fn restore_failed_step(&mut self, record: RunRecord) {
+        self.record = record;
+    }
     pub(crate) fn record(&self) -> &RunRecord {
         &self.record
     }
@@ -165,6 +174,7 @@ impl Run {
         };
         Ok(())
     }
+    #[cfg(test)]
     /// The caller must independently verify this specific attempt's outcome.
     pub(crate) fn resolve_unknown(&mut self, attempt: &str, succeeded: bool) -> Result<(), Error> {
         let index = self

@@ -634,7 +634,7 @@ fn handle_inner(
         crate::platform::process::start_identity(pid)
             .map(|start| crate::runtime::state::SocketPeer { pid, start })
     });
-    let origin = crate::pane_peer::classify(rt, peer_pid);
+    let origin = rt.classify_socket_peer(peer_pid);
     let mut acc = Access {
         caller: origin.as_ref().map_or_else(Caller::full, capped_caller),
         token: None,

@@ -199,7 +199,20 @@ impl Runtime {
         // A pack that is off refuses before anything is read (also for an approved or scheduled
         // call, which is executed through here).
         self.pack_gate(method)?;
-        crate::schema::validate_call(method, &p).map_err(|m| err("invalid_params", m))?;
+        crate::schema::validate_call(method, &p).map_err(|message| {
+            if matches!(
+                method,
+                "workflow.check" | "workflow.run" | "workflow.resume"
+            ) || (method == "approval.request" && p["action"] == "workflow.save")
+            {
+                err(
+                    "invalid_params",
+                    crate::workflows::actions::INVALID_PROMPT_INPUT,
+                )
+            } else {
+                err("invalid_params", message)
+            }
+        })?;
         if crate::access::spawn_creates(method, &p)
             && let Some(caller) = crate::access::ambient()
             && crate::access::spawn_source(&caller).is_some()
@@ -630,6 +643,7 @@ impl Runtime {
             }
             m if edit_history::handles(m) => self.edit_call(m, p),
             layout_call::chooser::ACTION => self.layout_choose(p),
+            m if crate::workflows::actions::handles(m) => self.saved_workflow_call(m, p),
             m if layout_call::handles(m) => self.layout_call(m, p),
             m if crate::layout_api::handles(m) => self.layout_ext_call(m, p),
             m if crate::activity::handles(m) => self.activity_call(m, p),

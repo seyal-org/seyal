@@ -12,7 +12,8 @@ regression). Deployment: `.github/workflows/pages.yml` (see Hosting below).
 ## Hosting
 
 Cloudflare Pages project `seyal-prod` serves `https://seyal.sh`. The current public build was uploaded
-directly; future website changes deploy from a published beta or stable release tag after release clearance.
+directly; future website changes deploy from a published beta or stable release tag after release clearance,
+or from `main` with a manual **Deploy website** run, which publishes only the website (see `LAUNCH.md`).
 Merge docs into `main` before tagging. Until the next successful deployment, the current site stays live.
 `SITE_URL=https://seyal.sh`, an empty `BASE_PATH`, and `HOST_TARGET=cloudflare` are the production build inputs.
 The public language gate checks only names in the public hero (`scripts/launch-gate.mjs`). The old GitHub

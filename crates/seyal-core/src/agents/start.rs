@@ -8,17 +8,15 @@ impl Runtime {
         } else {
             p["name"].as_str()
         };
-        let automatic_name = supplied_name.is_none_or(str::is_empty);
+        let automatic_name = supplied_name.is_none_or(str::is_empty)
+            || !crate::access::acts_for_person(&crate::access::current());
         self.start_defaults(&mut p)?;
         launch::bind_name(self, p["name"].as_str().unwrap_or_default())?;
         if driver == drivers::Driver::Acp {
             return self.launch_structured(p);
         }
         let made = p["worktree_created"].clone();
-        let mut started = self.ext_start_made(p);
-        if automatic_name && let Ok(reply) = &started {
-            self.remember_automatic_agent_name(reply);
-        }
+        let mut started = self.ext_start_made_with_run(p, None, None, automatic_name);
         if let (Ok(reply), Some(note)) = (&mut started, decision) {
             reply["driver_note"] = json!(note);
         }
@@ -46,15 +44,12 @@ impl Runtime {
         self.launch_structured_task(p, Some(permit))
     }
 
-    fn ext_start_made(self: &Arc<Self>, p: Value) -> CallResult {
-        self.ext_start_made_with_run(p, None, None)
-    }
-
     pub(crate) fn ext_start_made_with_run(
         self: &Arc<Self>,
         p: Value,
         stable_identity: Option<&runs::Identity>,
         takeover_session: Option<&str>,
+        automatic_name: bool,
     ) -> CallResult {
         let prompt = p["prompt"].as_str().map(String::from);
         let name = p["agent_name"]
@@ -157,7 +152,7 @@ impl Runtime {
             .flatten();
         let r = {
             let _g = EnvGuard::set(self, run_id.clone(), env);
-            self.start_agent_pty(p.clone(), launch, takeover_session)
+            self.start_agent_pty(p.clone(), launch, takeover_session, automatic_name)
         };
         let mut r = r?;
         let sid = r["session"].as_str().unwrap_or("").to_string();
