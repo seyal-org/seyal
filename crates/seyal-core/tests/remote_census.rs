@@ -633,8 +633,8 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ),
     (
         "src/approvals.rs",
-        1,
-        "single-use approval for the exact closed item",
+        2,
+        "single-use approval for the exact closed item; the names whose approval survives a refusal for size",
     ),
     (
         "src/grant_work.rs",
@@ -703,18 +703,13 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ),
     (
         "src/runtime/closed_restore.rs",
-        3,
-        "pack gate and layout events",
+        2,
+        "layout events",
     ),
     (
         "src/runtime/edit_history/layout.rs",
         1,
         "delegates: undo of a close",
-    ),
-    (
-        "src/runtime/edit_history/mod.rs",
-        2,
-        "serialize the reopen actions",
     ),
     ("src/runtime/sessions.rs", 2, "event payloads"),
     ("src/runtime/specs/layout.rs", 1, "action spec"),
