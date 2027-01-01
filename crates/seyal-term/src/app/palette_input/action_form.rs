@@ -128,8 +128,13 @@ impl App {
         if name == "worktree.remove" {
             worktree_flow::shape_remove(&mut form, &fetched["repositories"]);
         }
+        // The agent of the pane the palette was opened for, not of the one focused now.
+        let handing = row["preset"]["from"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| self.agent_status.get(&self.focused).map(|a| a.0.clone()));
         if name == "agent.handover"
-            && let Some(from) = self.agent_status.get(&self.focused).map(|a| a.0.clone())
+            && let Some(from) = handing
         {
             // The agent handing over is not a choice of who receives.
             if let Some(to) = form.fields.iter_mut().find(|f| f.key == "to")

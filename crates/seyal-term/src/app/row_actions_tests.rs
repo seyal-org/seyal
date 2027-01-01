@@ -512,19 +512,20 @@ fn move_pane_from_a_pane_menu_asks_where_and_moves_nothing_yet() {
 }
 
 #[test]
-fn an_older_window_is_asked_where_the_tab_or_pane_goes() {
+fn the_moves_come_from_this_window_and_core_lists_none() {
     let rt = seyal_core::runtime::Runtime::new();
     for (kind, action) in [("tab", "tab.move"), ("pane", "pane.move")] {
         let reply = rt
             .call("actions.search", json!({"row": kind, "limit": 20}))
             .unwrap();
-        let entry = reply["results"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["name"] == action)
-            .unwrap_or_else(|| panic!("{action} is in the {kind} menu"));
-        assert_eq!(entry["presentation"]["form"], "ask", "{action}");
+        assert!(
+            reply["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["name"] != action),
+            "{action} is not in Core's {kind} menu"
+        );
     }
 }
 

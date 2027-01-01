@@ -1076,10 +1076,62 @@ impl Form {
             }
             ok = false;
         }
+        if ok {
+            ok = self.check_alternatives();
+        }
         if !ok && let Some(i) = self.fields.iter().position(|f| f.error.is_some()) {
             self.focus = i;
         }
         ok
+    }
+
+    /// Whether `key` has a value: typed in its field or decided in the preset.
+    fn has_value(&self, key: &str) -> bool {
+        let decided = self
+            .preset
+            .get(key)
+            .is_some_and(|v| !v.is_null() && v.as_str() != Some(""));
+        decided
+            || self.fields.iter().any(|f| {
+                f.key == key
+                    && match &f.control {
+                        Control::Choice(_) | Control::Pick(_) => f.picked().is_some(),
+                        Control::Toggle | Control::Value => false,
+                        _ => !is_blank(&f.text),
+                    }
+            })
+    }
+
+    /// Values that only make sense together, said in plain words: a pod logs take a pod or a
+    /// label selector (one of them), and a forward needs a target port unless it is dynamic.
+    fn check_alternatives(&mut self) -> bool {
+        let (key, message) = match self.action.as_str() {
+            "kube.logs_pane" => match (self.has_value("pod"), self.has_value("selector")) {
+                (false, false) => ("pod", "Give a pod or a label selector."),
+                (true, true) => ("pod", "Give a pod or a label selector, not both."),
+                _ => return true,
+            },
+            "forward.open" => {
+                let dynamic = self.preset.get("direction").and_then(Value::as_str)
+                    == Some("dynamic")
+                    || self.fields.iter().any(|f| {
+                        f.key == "direction" && f.picked().is_some_and(|c| c.value == "dynamic")
+                    });
+                if dynamic || self.has_value("target_port") || self.has_value("rule_id") {
+                    return true;
+                }
+                (
+                    "target_port",
+                    "Enter the target port, or choose a dynamic forward.",
+                )
+            }
+            _ => return true,
+        };
+        match self.fields.iter_mut().find(|f| f.key == key) {
+            Some(field) => field.error = Some(message.into()),
+            None => return true,
+        }
+        false
     }
 
     /// Whether Run is available: nothing blocks the form and every consent is given.

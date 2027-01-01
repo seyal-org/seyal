@@ -86,6 +86,38 @@ impl Menu {
             })
             .filter(|i| !i.title.is_empty())
             .collect();
+        let mut items: Vec<Item> = items;
+        // Core's menus do not list the moves (a window of the last release would take the tab
+        // away unasked): this window adds them, and they open the move picker.
+        let (action, title, description, at) = match subject.kind.as_str() {
+            "tab" => (
+                "tab.move",
+                "Move into Another Tab\u{2026}",
+                "Move the tab beside a pane, into another tab or to a workspace.",
+                1,
+            ),
+            "pane" => (
+                "pane.move",
+                "Move Pane\u{2026}",
+                "Move the pane to a new tab, beside a pane or into another tab.",
+                0,
+            ),
+            _ => ("", "", "", 0),
+        };
+        if !action.is_empty() && !items.iter().any(|item| item.action == action) {
+            items.insert(
+                at.min(items.len()),
+                Item {
+                    action: action.into(),
+                    title: title.into(),
+                    description: description.into(),
+                    core: json!({"name": action, "available": true}),
+                    preset: Map::new(),
+                    destructive: false,
+                    unavailable: None,
+                },
+            );
+        }
         Self { subject, items }
     }
 

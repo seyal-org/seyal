@@ -116,6 +116,8 @@ impl App {
         let Some(row) = self.panels.pane_metadata(&self.focused) else {
             return target;
         };
+        target.pane = Some(self.focused.clone());
+        target.agent = row.agent.as_ref().map(|agent| agent.name.clone());
         if let (Some(saved), Some(_)) = (&row.saved_host, &row.host) {
             target.host_label = Some(panels::plain(&saved.label, 40));
             target.host_id = Some(saved.id.clone());
@@ -201,6 +203,8 @@ impl App {
         } else {
             Vec::new()
         };
+        // What the place's commands still ask for is known from the parameters the window keeps.
+        let here_unknown = here_ids.iter().any(|id| self.params_unknown(id));
         let tx = self.palette_tx.clone();
         let proxy = self.proxy.clone();
         self.palette_pending = self.palette_dispatch.as_ref().is_some_and(|queue| {
@@ -273,6 +277,11 @@ impl App {
                         });
                     json!({
                         "here": saved_rows["results"].clone(),
+                        "here_args": if here_unknown {
+                            worker.call("actions.list", json!({})).unwrap_or(Value::Null)
+                        } else {
+                            Value::Null
+                        },
                         "params": unknown.iter().map(|m| {
                             (m.clone(), worker
                                 .call("actions.search", json!({"query": m, "limit": 30}))
@@ -373,6 +382,14 @@ impl App {
             self.remember_params(method, found);
         }
         self.remember_portable(&reply["portable"]);
+        if !reply["here_args"].is_null() {
+            let listed = reply["here_args"]
+                .get("actions")
+                .unwrap_or(&reply["here_args"]);
+            for id in self.palette_place().commands() {
+                self.remember_params(id, &json!({"results": listed}));
+            }
+        }
         if let Some(conflicts) = reply["conflicts"]["conflicts"].as_array() {
             self.key_conflicts = conflicts.clone();
         }
@@ -548,8 +565,16 @@ impl App {
                     }
                 }
             }
+            let (place, target) = (self.palette_place(), self.palette_target());
             let here =
-                palette_here::rows(&self.palette_place(), &pool, &taken, &self.palette_target());
+                palette_here::rows(&place, &pool, &taken, &target, &|row| self.row_asks(row));
+            // A saved command of this place is filled in the same way, else it asks as before.
+            for row in rows
+                .iter_mut()
+                .filter(|row| matches!(row["section"].as_str(), Some("Favorites" | "Recent")))
+            {
+                palette_here::adapt_saved(&place, row, &target);
+            }
             rows.retain(|row| {
                 matches!(row["section"].as_str(), Some("Favorites" | "Recent"))
                     || !here
@@ -584,11 +609,11 @@ impl App {
             self.selected = at;
         } else if !keep {
             // With nothing typed Return by habit opens something; it never does a thing at once.
-            self.selected = query
-                .is_empty()
-                .then(|| palette_here::first_to_open(&rows, palette_rows::JUMP_SECTION))
-                .flatten()
-                .unwrap_or_else(|| palette_rows::first_selectable(&rows));
+            self.selected = if query.is_empty() {
+                palette_here::first_to_open(&rows, palette_rows::JUMP_SECTION).unwrap_or(rows.len())
+            } else {
+                palette_rows::first_selectable(&rows)
+            };
         }
         // Nothing is picked for a search cut short, nor for one that cleaning would change.
         if [&self.scopes.unselected, &self.scopes.untold]
@@ -873,6 +898,13 @@ impl App {
 
     /// `from_list`: Esc in the form returns to the list rather than closing the palette.
     pub(super) fn start_palette_action(&mut self, name: String, row: &Value, from_list: bool) {
+        // A row bound to the pane the palette was opened for is not run on another one.
+        if let Some(pane) = row["bound_pane"].as_str()
+            && self.panels.pane_metadata(pane).is_none()
+        {
+            self.confirm("That pane is no longer open.");
+            return;
+        }
         match name.as_str() {
             pick::recently_closed::LIST => return self.request_recently_closed(from_list),
             pick::recently_closed::REOPEN_LAST => return self.reopen_last_closed(),

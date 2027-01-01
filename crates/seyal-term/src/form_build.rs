@@ -8,7 +8,7 @@ use super::form::{Choice, Control, Field, Form};
 
 /// Parameters the window never asks a person for: transport details, and `confirm`, which is
 /// the confirmation card's job.
-const HIDDEN: &[&str] = &[
+pub(super) const HIDDEN: &[&str] = &[
     "confirm",
     "client",
     "token",

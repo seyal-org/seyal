@@ -155,8 +155,6 @@ group = "Panes"
 visibility = "advanced"
 labels = { tab = "Destination tab" }
 submit = "Move Pane"
-form = "ask"
-row = [{ kind = "pane", rank = 1, title = "Move Pane…", description = "Move the pane to a new tab, beside a pane or into another tab." }]
 
 ["pane.break_out"]
 title = "Move Pane to New Tab"
@@ -409,8 +407,6 @@ description = "Move this tab into another workspace."
 group = "Tabs"
 visibility = "advanced"
 submit = "Move Tab"
-form = "ask"
-row = [{ kind = "tab", rank = 2, title = "Move into Another Tab…", description = "Move the tab beside a pane, into another tab or to a workspace." }]
 
 ["tab.broadcast"]
 title = "Type in All Panes"
@@ -918,6 +914,8 @@ description = "Reach a remote port from this computer."
 group = "Connections"
 visibility = "automation"
 submit = "Open Forward"
+require = ["direction", "listen_port"]
+fields = ["target_port"]
 
 ["forward.close"]
 title = "Stop Port Forward"
@@ -1437,6 +1435,7 @@ description = "Open a pane showing a pod's logs, following them if you ask."
 group = "Connections"
 visibility = "automation"
 keywords = ["kubectl", "logs", "pod", "follow"]
+fields = ["pod", "selector"]
 
 ["kube.port_forward"]
 title = "Forward Pod Port…"

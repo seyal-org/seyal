@@ -236,6 +236,12 @@ fn authority_pending() -> ErrorBody {
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Every method this thread's window called on Core, for tests of what Return may do.
+    pub(crate) static CALLED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub(crate) struct ConnectionChange(Arc<Remote>);
 
 impl ConnectionChange {
@@ -268,6 +274,8 @@ impl Drop for ConnectionChange {
 )]
 impl Backend {
     pub(crate) fn call(&self, method: &str, params: Value) -> CallResult {
+        #[cfg(test)]
+        CALLED.with(|log| log.borrow_mut().push(method.to_owned()));
         match self {
             #[cfg(feature = "embedded")]
             Backend::Local(rt) => rt.call_within_class(method, params),
@@ -279,6 +287,8 @@ impl Backend {
     }
 
     pub(crate) fn call_on_window_connection(&self, method: &str, params: Value) -> CallResult {
+        #[cfg(test)]
+        CALLED.with(|log| log.borrow_mut().push(method.to_owned()));
         match self {
             #[cfg(feature = "embedded")]
             Backend::Local(rt) => rt.call_within_class(method, params),
