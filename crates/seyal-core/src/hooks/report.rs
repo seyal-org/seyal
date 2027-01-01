@@ -9,12 +9,18 @@ use serde_json::{Map, Value, json};
 
 use super::HookProfile;
 
+mod submit;
+pub(crate) use submit::intake_fields;
+
 /// Smallest text a field is cut to while the request is still too large; below it the field goes.
 const FLOOR: usize = 64;
 
 /// Most field names taken from the daemon's answer. A valid profile names at most 577 for one
 /// event (64 rules, each with a `when` field and up to 8 `failed` fields, and the transcript field).
 const MAX_NEEDED: usize = 1024;
+
+/// The released helper omits the named field for unrecognized digest envelopes.
+const OMIT_ENVELOPE: &str = "omit";
 
 fn request(
     pane: &str,
@@ -96,14 +102,8 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
             }
         }
     }
-    // For a metadata-only event these fields are the receipt itself. For a mapped event
-    // state takes priority and the sender includes optional claims only when they fit.
-    if profile
-        .events
-        .iter()
-        .any(|declared| declared.event == event)
-        && !profile.rules.iter().any(|rule| rule.event == event)
-    {
+    // Only a declared event may carry structured path and tool receipts.
+    if profile.events.iter().any(|declared| declared.event == event) {
         names.extend(RECEIPT_FIELDS.iter().copied().map(str::to_owned));
     }
     let mut seen = std::collections::HashSet::new();
@@ -111,9 +111,58 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
     names
 }
 
+fn exact_fields<'a>(profile: &'a HookProfile, event: &str) -> Vec<&'a str> {
+    let mut keys: Vec<_> = profile.transcript_field.iter().chain(&profile.session_field)
+        .map(String::as_str).collect();
+    if let Some(c) = &profile.correlation
+        && (event == c.submit_event || event == c.stop_event)
+    {
+        for key in [&c.session_field, &c.submit_key_field] {
+            if !keys.contains(&key.as_str()) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
+fn background_fields(profile: &HookProfile, event: &str) -> Vec<String> {
+    profile.rules.iter().filter(|rule| rule.event == event).filter_map(|rule| {
+        if let super::HookOut::Idle { background, .. } = &rule.out { background.clone() } else { None }
+    }).collect()
+}
+
+fn event_fields(
+    payload: &Value,
+    names: &[String],
+    background: impl Fn(&str) -> bool,
+) -> Map<String, Value> {
+    let mut fields = super::bound_named(payload, names);
+    fields.retain(|name, value| !value.is_array() || background(name));
+    fields
+}
+
 /// The daemon's answer to a hook's `needs` question for `event`: every field the event's rules
 /// read (`needs`), those a `when` compares (`match`), and the transcript path field (`exact`).
 pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
+    needs_answer_with_anchor(profile, event, None)
+}
+
+pub(crate) fn needs_answer_with_anchor(
+    profile: &HookProfile,
+    event: &str,
+    transcript_anchor: Option<&str>,
+) -> Value {
+    let mut fields = fields_read(profile, event);
+    let mut exact = exact_fields(profile, event);
+    if let Some(anchor) = transcript_anchor {
+        if !fields.iter().any(|field| field == anchor) {
+            fields.push(anchor.to_owned());
+        }
+        if !exact.contains(&anchor) {
+            exact.push(anchor);
+        }
+    }
     let mut matched: Vec<&str> = Vec::new();
     for rule in profile.rules.iter().filter(|r| r.event == event) {
         if let Some(w) = &rule.when
@@ -125,9 +174,10 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
     let mut answer = json!({
         "applied": false,
         "revision": profile_revision(profile),
-        "needs": fields_read(profile, event),
+        "needs": fields,
         "match": matched,
-        "exact": profile.transcript_field.iter().chain(&profile.session_field).collect::<Vec<_>>(),
+        "background": background_fields(profile, event),
+        "exact": exact,
         "digest": profile.correlation.as_ref()
             .filter(|c| c.submit_event == event)
             .map(|c| c.prompt_field.as_str()),
@@ -137,6 +187,22 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
     });
     if let Some(edit) = profile.edit.as_ref().filter(|edit| edit.event == event) {
         answer["edit"] = json!(edit);
+    }
+    if answer["digest"].is_null()
+        && let Some(field) = profile.legacy_omit_field.as_deref()
+        && !fields.iter().any(|needed| {
+            needed == field
+                || needed
+                    .strip_prefix(field)
+                    .is_some_and(|suffix| suffix.starts_with('.'))
+        })
+    {
+        answer["digest"] = json!(field);
+        answer["digest_envelope"] = json!(OMIT_ENVELOPE);
+    }
+    if let Some(metadata) = submit::metadata(profile, event) {
+        answer["submit_metadata"] = json!(metadata);
+        answer["submit_match_digests"] = json!(true);
     }
     answer
 }
@@ -151,6 +217,9 @@ pub struct Needs {
     /// field is treated as compared.
     #[serde(rename = "match", default)]
     pub matched: Option<Vec<String>>,
+    /// Names that may carry a list of unfinished background jobs.
+    #[serde(default)]
+    pub background: Option<Vec<String>>,
     /// Fields sent whole or not at all (the transcript path).
     #[serde(default)]
     pub exact: Vec<String>,
@@ -167,6 +236,15 @@ pub struct Needs {
     /// A successful edit event can send only its declared path.
     #[serde(default)]
     pub edit: Option<crate::agents::manifest::EditReport>,
+    /// The session, turn and path fields allowed on a prompt submission.
+    #[serde(default)]
+    pub submit_metadata: Option<Vec<String>>,
+    /// The service can resolve a matcher fingerprint against values in the active profile.
+    #[serde(default)]
+    pub submit_match_digests: bool,
+    /// Legacy match fields whose payload values equal a rule in the exact local profile.
+    #[serde(skip)]
+    legacy_matched: Vec<String>,
 }
 
 /// Why a hook event was not reported. Nothing is sent rather than a report whose cut fields could
@@ -235,7 +313,7 @@ fn cut_of(name: &str, value: &Value, needs: &Needs) -> Cut {
             Cut::Tasks
         }
         Value::Array(_) => Cut::Keep,
-        Value::Bool(_) if compared => Cut::Keep,
+        Value::Bool(_) | Value::Object(_) if compared => Cut::Keep,
         Value::String(text) if compared && crate::agents::manifest::when_value_ok(text) => {
             Cut::Keep
         }
@@ -326,12 +404,7 @@ pub(super) fn fit(
     true
 }
 
-/// The report for a hook `event` of `kind` with the JSON `payload` the hook received, always
-/// within one control frame. When the bounded fields (`bound_fields`) leave nothing out and fit,
-/// they go as they are. Otherwise `needed` (asked for only then) says which fields the event's
-/// rules read and how; they are taken from the whole payload and cut only where the cut cannot
-/// change the mapped state (`fit`). The other bounded fields follow, smallest first, while they
-/// fit. An error when the event cannot be reported so.
+/// Project only fields declared for the event, then fit them into one control frame.
 pub fn hook_report(
     pane: &str,
     kind: &str,
@@ -339,83 +412,58 @@ pub fn hook_report(
     payload: &Value,
     needed: impl FnOnce() -> Option<Needs>,
 ) -> Result<Value, NotReported> {
-    let (mut all, complete) = super::bounded(payload);
-    let mut needed = Some(needed);
-    // A rule may read a value inside an object (`error.message`), which a plain bound leaves out.
-    // Only then are the names asked for, and only those values are added: nothing else of the
-    // object is carried on.
-    let nested = payload
-        .as_object()
-        .is_some_and(|fields| fields.values().any(Value::is_object));
-    let early = (complete && nested).then(|| needed.take().and_then(|ask| ask()));
-    if let Some(Some(known)) = &early {
-        let nested_names: Vec<String> = known
-            .fields
-            .iter()
-            .filter(|n| n.contains('.') || payload.get(n).is_some_and(Value::is_object))
-            .cloned()
-            .collect();
-        all.extend(super::bound_named(payload, &nested_names));
-    }
-    if complete {
-        let whole = request(pane, kind, event, &all, None);
-        if fits(&whole) {
-            return Ok(whole);
-        }
-    }
     if !fits(&request(pane, kind, event, &Map::new(), None)) {
         return Err(NotReported::NameTooLong);
     }
-    let mut needs = match early {
-        Some(known) => known,
-        None => needed.take().and_then(|ask| ask()),
-    }
-    .ok_or(NotReported::NeedsUnknown)?;
+    let mut needs = needed().ok_or(NotReported::NeedsUnknown)?;
     needs.fields.truncate(MAX_NEEDED);
-    let revision = needs.revision.as_deref().filter(|r| r.len() <= 64);
-    let mut kept = super::bound_named(payload, &needs.fields);
-    if !fit(&mut kept, &needs, |m| {
-        fits(&request(pane, kind, event, m, revision))
-    }) {
-        return Err(NotReported::Oversize);
+    if needs.digest_envelope.as_deref() == Some(OMIT_ENVELOPE) {
+        // Current helpers already send only the listed fields. This is not turn correlation.
+        needs.digest = None;
     }
-    // The daemon reads only the needed fields; a needed field cut or left out above is never put
-    // back whole here.
-    let mut rest: Vec<(&String, &Value)> = all
-        .iter()
-        .filter(|(name, _)| !needs.fields.contains(*name))
-        .collect();
-    rest.sort_by_key(|(name, v)| (v.to_string().len(), (*name).clone()));
-    for (name, value) in rest {
-        kept.insert(name.clone(), value.clone());
-        if !fits(&request(pane, kind, event, &kept, revision)) {
-            kept.remove(name);
+    let mut kept = if submit::is_prompt_submit(event)
+        || needs.submit_metadata.is_some()
+        || needs.digest.is_some()
+    {
+        submit::outgoing(payload, &needs)
+    } else {
+        let mut fields = event_fields(payload, &needs.fields, |name| {
+            needs.background.as_ref().map_or_else(
+                || !RECEIPT_FIELDS.contains(&name)
+                    && !needs.exact.iter().any(|field| field == name)
+                    && !needs.matched.iter().flatten().any(|field| field == name),
+                |names| names.iter().any(|field| field == name),
+            )
+        });
+        if needs.background.is_none() {
+            // Release 1.0.0 cannot identify list fields in its answer. Keep the count
+            // of unfinished jobs without sending text nested under a possible scalar.
+            for tasks in fields.values_mut().filter_map(Value::as_array_mut) {
+                for task in tasks {
+                    *task = Value::Object(Map::new());
+                }
+            }
         }
+        fields
+    };
+    let revision = needs.revision.as_deref().filter(|r| r.len() <= 64);
+    if !fit(&mut kept, &needs, |fields| fits(&request(pane, kind, event, fields, revision))) {
+        return Err(NotReported::Oversize);
     }
     Ok(request(pane, kind, event, &kept, revision))
 }
 
-fn edit_request(
-    pane: &str,
-    kind: &str,
-    event: &str,
-    payload: &Value,
-    needs: &Needs,
-) -> Option<Value> {
+/// The one path a declared edit event may report: never file content or typed text.
+fn edit_path<'a>(payload: &'a Value, needs: &Needs, event: &str) -> Option<&'a str> {
     let edit = needs.edit.as_ref().filter(|edit| edit.event == event)?;
     if let Some(when) = &edit.when
         && !super::lookup(payload, &when.field).is_some_and(|value| when.values.contains(value))
     {
         return None;
     }
-    let mut report = request(pane, kind, event, &Map::new(), None);
-    if let Some(path) = super::lookup(payload, &edit.path_field)
+    super::lookup(payload, &edit.path_field)
         .and_then(Value::as_str)
         .filter(|p| !p.is_empty() && p.len() <= 2048 && !p.chars().any(char::is_control))
-    {
-        report["hook"]["edit_path"] = json!(path);
-    }
-    Some(report)
 }
 
 /// Why `send_hook_report` did not deliver a report.
@@ -443,38 +491,40 @@ pub fn send_hook_report(
         let answer =
             call(json!({"pane": pane, "hook": {"kind": kind, "event": event, "needs": true}}))
                 .map_err(SendFailure::Call)?;
-        let needs: Needs = serde_json::from_value(answer)
+        let mut needs: Needs = serde_json::from_value(answer)
             .map_err(|_| SendFailure::NotReported(NotReported::NeedsUnknown))?;
-        let revision = needs.revision.clone();
-        let mut safe_payload = payload.clone();
-        if let Some(fields) = safe_payload.as_object_mut() {
-            // A declared correlation field is replaced before it crosses the hook boundary.
-            let digest_field = needs.digest.as_deref();
-            if let Some(field) = digest_field {
-                if let Some(Value::String(prompt)) = fields.get(field) {
-                    if let Some(prompt) = digest_prompt(prompt, needs.digest_envelope.as_deref()) {
-                        let digest = crate::work::sha256_hex(prompt.as_bytes());
-                        fields.insert(field.to_owned(), Value::String(digest));
-                    } else {
-                        // Keep the lifecycle event but refuse the join. The raw prompt never
-                        // crosses the hook boundary when its declared envelope is ambiguous.
-                        fields.remove(field);
-                    }
-                } else {
-                    fields.remove(field);
-                }
+        if needs.background.is_none()
+            && needs.submit_metadata.is_none()
+            && (submit::is_prompt_submit(event) || needs.digest.is_some())
+            && needs
+                .matched
+                .as_ref()
+                .is_some_and(|names| !names.is_empty())
+            && needs.revision.is_some()
+        {
+            let profiles = crate::runtime::Runtime::default_read_only_agent_profiles();
+            if let Some(profile) = profiles
+                .active
+                .kind(kind)
+                .and_then(|kind| kind.hooks.as_ref())
+            {
+                submit::verify_legacy_matches(profile, event, payload, &mut needs);
             }
         }
-        let mut report = match edit_request(pane, kind, event, payload, &needs) {
-            Some(report) => report,
-            None => hook_report(pane, kind, event, &safe_payload, || Some(needs))
-                .map_err(SendFailure::NotReported)?,
-        };
-        if let Some(revision) = revision.filter(|r| r.len() <= 64) {
-            report["hook"]["revision"] = Value::String(revision);
-        }
-        if !fits(&report) {
-            return Err(SendFailure::NotReported(NotReported::Oversize));
+        // The allow-list decides what leaves the helper for every event. An edit event adds
+        // only its one declared path, and only when the service's answer declares it (a 1.0.0
+        // service does not, so no path is sent then).
+        let edit_path = edit_path(payload, &needs, event);
+        let mut report = hook_report(pane, kind, event, payload, || Some(needs))
+            .map_err(SendFailure::NotReported)?;
+        if let Some(path) = edit_path {
+            report["hook"]["edit_path"] = json!(path);
+            // The state this event reports matters more than the path: never lose both.
+            if !fits(&report)
+                && let Some(hook) = report["hook"].as_object_mut()
+            {
+                hook.remove("edit_path");
+            }
         }
         match call(report) {
             Err(ClientError::Service(e))

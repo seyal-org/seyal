@@ -129,6 +129,15 @@ pub(super) fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
             "{k}: matcher_events must name distinct events in a named hook profile"
         ));
     }
+    if h.prompt_submit_events.len() > MAX_HOOK_EVENTS
+        || h.prompt_submit_events.iter().enumerate().any(|(i, name)| {
+            h.prompt_submit_events[..i].contains(name) || !h.events.iter().any(|e| e.event == *name)
+        })
+    {
+        return Some(format!(
+            "{k}: hooks.prompt_submit_events must name distinct declared events"
+        ));
+    }
     if h.rules.len() > MAX_HOOK_RULES {
         return Some(format!("{k}: hooks.rules takes at most {MAX_HOOK_RULES}"));
     }
@@ -194,6 +203,14 @@ pub(super) fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
     if h.session_field.as_deref().is_some_and(|f| !plain_field(f)) {
         return Some(format!(
             "{k}: hooks.session_field must be a plain payload field name"
+        ));
+    }
+    if h.legacy_omit_field
+        .as_deref()
+        .is_some_and(|f| !plain_field(f))
+    {
+        return Some(format!(
+            "{k}: hooks.legacy_omit_field must be a plain payload field name"
         ));
     }
     if let Some(c) = &h.correlation {

@@ -129,6 +129,12 @@ pub struct HookProfile {
     /// call). `None` keeps the documented default, `OPT_IN_DEFAULT`; `[]` makes none opt-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opt_in_events: Option<Vec<String>>,
+    /// Additional event names that report a prompt submission without its contents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_submit_events: Vec<String>,
+    /// Top-level typed input that a 1.0.0 helper should omit when the event does not read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_omit_field: Option<String>,
     /// Optional provider-neutral, data-only submit/stop correlation declaration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation: Option<HookCorrelation>,

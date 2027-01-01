@@ -29,8 +29,7 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
     assert!(report_fits(&report));
     let sent = &report["hook"]["fields"];
     assert_eq!(sent["last_assistant_message"], "r".repeat(8000));
-    // The rest is whatever room is left: smallest first, never over the frame.
-    assert!(sent.as_object().unwrap().len() >= 2, "{sent}");
+    assert_eq!(sent, &json!({"last_assistant_message":"r".repeat(8000)}));
     let m = map_event(&profile, "Stop", sent).unwrap();
     assert_eq!(m.reply.as_deref().map(str::len), Some(8000));
 
@@ -42,8 +41,12 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
             digest: None,
             digest_envelope: None,
             edit: None,
+            submit_metadata: None,
+            submit_match_digests: false,
+            legacy_matched: Vec::new(),
             fields: vec!["a".into(), "b".into(), "c".into()],
             matched: Some(Vec::new()),
+            background: None,
             exact: Vec::new(),
         })
     })
@@ -51,10 +54,10 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
     assert!(report_fits(&report));
     assert!(report["hook"]["fields"]["a"].as_str().unwrap().len() > 1000);
 
-    // Small payloads are sent whole and never ask what is needed.
-    let small = json!({"message": "hi"});
-    let report = hook_report("p1", CLAUDE, "Stop", &small, || panic!("asked")).unwrap();
-    assert_eq!(report["hook"]["fields"], small);
+    // Small payloads receive the same projection and still retain a declared reply.
+    let small = json!({"message": "hi", "last_assistant_message":"hello"});
+    let report = hook_report("p1", CLAUDE, "Stop", &small, needed).unwrap();
+    assert_eq!(report["hook"]["fields"], json!({"last_assistant_message":"hello"}));
 
     // Nothing fits an event name that is itself over the frame.
     assert_eq!(
@@ -117,7 +120,7 @@ fn running_tasks_listed_after_many_finished_ones_still_count_as_background_work(
         1,
         "finished entries are left out before the cap"
     );
-    let report = hook_report("p1", CLAUDE, "Stop", &payload, || panic!("asked")).unwrap();
+    let report = hook_report("p1", CLAUDE, "Stop", &payload, || needs_of(&profile, "Stop")).unwrap();
     let sent = &report["hook"]["fields"];
     let w = map_event(&profile, "Stop", &daemon_view(&profile, "Stop", sent))
         .unwrap()
@@ -469,6 +472,8 @@ fn competing_profile() -> HookProfile {
         shared_server: None,
         correlation: None,
         edit: None,
+        prompt_submit_events: Vec::new(),
+        legacy_omit_field: None,
         settings: vec![".competing".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -659,6 +664,8 @@ fn the_largest_valid_profile_always_fits_one_report() {
         shared_server: None,
         correlation: None,
         edit: None,
+        prompt_submit_events: Vec::new(),
+        legacy_omit_field: None,
         settings: vec![".largest".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -725,8 +732,12 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
             digest: None,
             digest_envelope: None,
             edit: None,
+            submit_metadata: None,
+            submit_match_digests: false,
+            legacy_matched: Vec::new(),
             fields: names.clone(),
             matched: Some(names.clone()),
+            background: None,
             exact: Vec::new(),
         })
     };
@@ -758,7 +769,7 @@ fn payload_requiring_fit() -> Value {
 }
 
 #[test]
-fn a_fitted_report_names_the_profile_it_was_fitted_against_and_a_whole_one_does_not() {
+fn small_and_large_reports_name_the_profile_used_to_project_their_fields() {
     let profile = prof(CLAUDE).unwrap();
     let needs = needs_of(&profile, "Stop").unwrap();
     assert_eq!(
@@ -773,8 +784,9 @@ fn a_fitted_report_names_the_profile_it_was_fitted_against_and_a_whole_one_does_
         json!(profile_revision(&profile))
     );
     let small = json!({"message": "hi"});
-    let whole = hook_report("p1", CLAUDE, "Stop", &small, || panic!("asked")).unwrap();
-    assert!(whole["hook"].get("revision").is_none());
+    let whole = hook_report("p1", CLAUDE, "Stop", &small, || needs_of(&profile, "Stop")).unwrap();
+    assert_eq!(whole["hook"]["revision"], json!(profile_revision(&profile)));
+    assert_eq!(whole["hook"]["fields"], json!({}));
     // Equal profiles share a revision; any change to the rules gives another.
     let mut other = profile.clone();
     assert_eq!(profile_revision(&other), profile_revision(&profile));
@@ -919,14 +931,14 @@ fn a_declared_edit_sends_the_exact_path_and_none_of_the_edit_payload() {
     let event = "PostToolUse";
     let path = "/repo/with spaces/file.txt";
     let payload = json!({
-        "tool_name":"Edit","session_id":"private session",
+        "tool_name":"Edit","session_id":"session-1",
         "tool_input":{"file_path":path,"new_string":"private edit"},
         "tool_response":"private content", "prompt":"private prompt"
     });
     let mut sent = None;
     send_hook_report(
         "p1",
-        "claude",
+        CLAUDE,
         event,
         &payload,
         &mut |report| {
@@ -942,6 +954,350 @@ fn a_declared_edit_sends_the_exact_path_and_none_of_the_edit_payload() {
     .unwrap();
     let sent = sent.unwrap();
     assert_eq!(sent["hook"]["edit_path"], path, "{sent}");
-    assert_eq!(sent["hook"]["fields"], json!({}), "{sent}");
+    // Only what the event's allow-list permits goes with the path, never content or typed text.
+    assert_eq!(
+        sent["hook"]["fields"],
+        json!({"session_id":"session-1","tool_name":"Edit"}),
+        "{sent}"
+    );
     assert!(!sent.to_string().contains("private"));
+}
+
+#[test]
+fn a_service_that_declares_no_edit_gets_no_edit_path() {
+    let profile = prof(CLAUDE).unwrap();
+    let event = "PostToolUse";
+    let payload = json!({
+        "tool_name":"Edit","tool_input":{"file_path":"/repo/a.txt","new_string":"private edit"},
+        "tool_response":"private content","prompt":"private prompt"
+    });
+    let mut answer = needs_answer(&profile, event);
+    answer.as_object_mut().unwrap().remove("edit");
+    let mut sent = None;
+    send_hook_report("p1", CLAUDE, event, &payload, &mut |report| {
+        if report["hook"]["needs"] == true {
+            Ok(answer.clone())
+        } else {
+            sent = Some(report);
+            Ok(json!({}))
+        }
+    }, &|| true).unwrap();
+    let sent = sent.unwrap();
+    assert!(sent["hook"].get("edit_path").is_none(), "{sent}");
+    assert!(!sent.to_string().contains("private"), "{sent}");
+}
+
+#[test]
+fn p04b_every_shipped_submit_hook_keeps_typed_text_inside_the_helper() {
+    use crate::{agents::manifest::Manifest, runtime::Runtime};
+    const TYPED: &str = "The synthetic indigo periscope points south";
+    let manifest = Manifest::builtin();
+    let submits = [
+        ("claude", "UserPromptSubmit", "prompt_id"),
+        ("codex", "UserPromptSubmit", "turn_id"),
+        ("droid", "UserPromptSubmit", "prompt_id"),
+        ("copilot", "userPromptSubmitted", "turnId"),
+        ("bob", "UserPromptSubmit", "prompt_id"),
+    ];
+    for (kind, entry) in &manifest.kinds {
+        let stock = submits.iter().find(|(name, _, _)| name == kind);
+        let (_, event, turn_field) =
+            stock
+                .copied()
+                .unwrap_or(("", "UserPromptSubmit", "prompt_id"));
+        let profile = entry.hooks.as_ref();
+        let declared: Vec<_> = profile
+            .iter()
+            .flat_map(|profile| &profile.events)
+            .filter(|hook| {
+                let name = hook.event.to_ascii_lowercase();
+                name.contains("prompt") && name.contains("submit")
+            })
+            .map(|hook| hook.event.as_str())
+            .collect();
+        assert_eq!(
+            declared,
+            stock.map(|(_, event, _)| *event).as_slice(),
+            "{kind}"
+        );
+        let dir = crate::test_support::unique_dir("p04b-hook-privacy");
+        let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+        assert!(!rt.run_setting("runs.save_text"));
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"fixture","kind":kind,"argv":["/bin/cat"],"placement":"tab","cwd":dir
+                }),
+            )
+            .unwrap();
+        let pane = started["pane"].as_str().unwrap();
+        let payload = json!({
+            "prompt":TYPED, "userPrompt":TYPED, "input":TYPED, "text":TYPED, "message":TYPED,
+            "message.content":TYPED, "submission":{"prompt":TYPED,"text":TYPED},
+            "messages":[{"content":TYPED}],"session_id":"fixture-session","sessionId":"fixture-session",
+            (turn_field):"fixture-turn"
+        });
+        let mut sent = Vec::new();
+        let reply = send_hook_report(
+            pane,
+            kind,
+            event,
+            &payload,
+            &mut |request| {
+                sent.push(request.clone());
+                rt.call("pane.report", request)
+                    .map_err(crate::client::ClientError::Service)
+            },
+            &|| true,
+        );
+        assert!(
+            !json!(sent).to_string().contains(TYPED),
+            "{kind} sent the typed sentence"
+        );
+        if let Some(correlation) = profile.and_then(|profile| profile.correlation.as_ref()) {
+            assert_eq!(
+                sent[1]["hook"]["fields"][&correlation.prompt_field],
+                crate::work::sha256_hex(TYPED.as_bytes()),
+                "{kind} digest"
+            );
+            assert_eq!(sent[1]["hook"]["fields"][turn_field], "fixture-turn");
+        }
+        // Bob's installed command normally reports the constant "working" without hook fields.
+        if kind == "bob" {
+            rt.call("pane.report", json!({"pane":pane, "state":"working"}))
+                .unwrap();
+        } else if profile.is_some() {
+            assert_eq!(reply.unwrap()["applied"], stock.is_some(), "{kind}");
+        } else {
+            assert!(matches!(reply, Err(SendFailure::Call(_))), "{kind}");
+            assert_eq!(sent.len(), 1, "{kind} should send only the metadata probe");
+        }
+        // Bypass the new sender as an installed old helper would.
+        let legacy = rt.call(
+            "pane.report",
+            json!({"pane":pane,"hook":{"kind":kind,"event":event,"fields":payload}}),
+        );
+        if profile.is_some() {
+            assert!(legacy.is_ok(), "{kind}: {legacy:?}");
+        } else {
+            let error = legacy.unwrap_err();
+            assert_eq!(error.code, "invalid_params");
+            assert!(!error.message.contains(TYPED));
+        }
+        for (method, args) in [
+            ("agent.get", json!({"agent":"fixture"})),
+            ("agent.list", json!({})),
+            ("events.poll", json!({"after":0,"timeout_ms":0})),
+            ("panel.state", json!({"processes":false})),
+            ("session.read", json!({"session":started["session"]})),
+            ("diagnostics.bundle", json!({})),
+            ("notify.log", json!({})),
+            ("run.get", json!({"run_id":started["run_id"]})),
+        ] {
+            let reply = rt.call(method, args).unwrap();
+            assert!(!reply.to_string().contains(TYPED), "{kind} {method}");
+        }
+        let _ = rt.shutdown(std::time::Duration::from_secs(2));
+        assert_no_saved_sentence(&dir, TYPED);
+        drop(rt);
+        crate::test_support::remove_own(&dir).unwrap();
+    }
+}
+
+fn assert_no_saved_sentence(dir: &std::path::Path, sentence: &str) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            assert_no_saved_sentence(&entry.path(), sentence);
+        } else if kind.is_file() {
+            assert!(
+                !std::fs::read(entry.path())
+                    .unwrap()
+                    .windows(sentence.len())
+                    .any(|bytes| bytes == sentence.as_bytes()),
+                "typed sentence was written to {}",
+                entry.path().display()
+            );
+        }
+    }
+}
+
+#[test]
+fn p04b_old_helper_submit_is_sanitized_before_mapping_a_custom_profile() {
+    use crate::runtime::Runtime;
+    const TYPED: &str = "The synthetic violet observatory faces north";
+    let rt = Runtime::new();
+    let manifest = json!({"version":1,"kinds":{"fixture":{
+        "command":["/bin/cat"],
+        "hooks":{"settings":[".fixture","hooks.json"],
+            "prompt_submit_events":["InputAccepted"],
+            "events":[{"event":"InputAccepted","report":"hook"},{"event":"PromptSubmitted","report":"hook"}],
+            "rules":[
+                {"event":"InputAccepted","out":{"state":"blocked","wait":"input","detail":"data.text"}},
+                {"event":"PromptSubmitted","out":{"state":"blocked","wait":"input","detail":"data.text"}}
+            ]
+        }
+    }}});
+    rt.call("agent.manifest_load", json!({"json":manifest.to_string()}))
+        .unwrap();
+    let started = rt
+        .call(
+            "agent.start",
+            json!({
+                "name":"fixture","kind":"fixture","argv":["/bin/cat"],"placement":"tab"
+            }),
+        )
+        .unwrap();
+    let pane = started["pane"].as_str().unwrap();
+    for (event, fields) in [
+        ("PromptSubmitted", json!({"data.text":TYPED})),
+        ("InputAccepted", json!({"data":{"text":TYPED}})),
+    ] {
+        let reply = rt
+            .call(
+                "pane.report",
+                json!({"pane":pane,"hook":{"kind":"fixture","event":event,"fields":fields}}),
+            )
+            .unwrap();
+        assert_eq!(reply["applied"], true);
+        let view = rt.call("agent.get", json!({"agent":"fixture"})).unwrap();
+        assert_eq!(view["state"], "blocked");
+        assert!(!view.to_string().contains(TYPED), "{view}");
+        let sent = hook_report(pane, "fixture", event, &fields, || {
+            let answer = rt
+                .call(
+                    "pane.report",
+                    json!({
+                        "pane":pane,"hook":{"kind":"fixture","event":event,"needs":true}
+                    }),
+                )
+                .unwrap();
+            serde_json::from_value(answer).ok()
+        })
+        .unwrap();
+        assert!(!sent.to_string().contains(TYPED), "{sent}");
+    }
+    let _ = rt.shutdown(std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn p04c_report_allowlists_recorded_non_submit_events() {
+    for (kind, event, fixture) in [
+        ("gemini", "AfterAgent", include_str!("../../../tests/fixtures/agents/gemini/after-agent.json")),
+        ("antigravity", "PreInvocation", include_str!("../../../tests/fixtures/agents/antigravity/1.6.6-pre-invocation.json")),
+    ] {
+        let profile = prof(kind).unwrap();
+        let mut payload: Value = serde_json::from_str(fixture).unwrap();
+        payload["unrecognized"] = json!("arbitrary typed text");
+        payload["context"] = json!([{"summary":"nested typed text"}]);
+        payload["tool_name"] = json!([{"summary":"typed text in a scalar receipt"}]);
+        let report = hook_report("p1", kind, event, &payload, || needs_of(&profile, event)).unwrap();
+        let sent = &report["hook"]["fields"];
+        for field in ["lastUserInput", "prompt", "unrecognized", "context", "tool_name"] {
+            assert!(sent.get(field).is_none(), "{kind}/{event}: {field}");
+        }
+        let (old_helper, _, _) = intake_fields(&profile, event, &payload, None);
+        assert_eq!(&old_helper, sent);
+        let before = map_event(&profile, event, &payload).unwrap();
+        let after = map_event(&profile, event, sent).unwrap();
+        assert_eq!((before.state, before.wait, before.reply), (after.state, after.wait, after.reply));
+    }
+}
+
+#[test]
+fn p04d_legacy_probe_has_a_redaction_instruction_for_bundled_typed_fields() {
+    for (kind, event, field) in [
+        ("antigravity", "PreInvocation", "lastUserInput"),
+        ("antigravity", "Stop", "lastUserInput"),
+        ("gemini", "AfterAgent", "prompt"),
+    ] {
+        let answer = needs_answer(&prof(kind).unwrap(), event);
+        assert_eq!(answer["digest"], field);
+        assert_eq!(answer["digest_envelope"], "omit");
+    }
+}
+
+#[test]
+fn p04d_legacy_needs_omits_an_unverified_submit_match() {
+    let answer = json!({"needs":["prompt"],"match":["prompt"],"exact":["prompt"]});
+    let report = hook_report(
+        "p1",
+        "fixture",
+        "UserPromptSubmit",
+        &json!({"prompt":"An unverified private sentence"}),
+        || serde_json::from_value(answer).ok(),
+    )
+    .unwrap();
+    assert!(report["hook"]["fields"].get("prompt").is_none());
+}
+
+#[test]
+fn p04c_legacy_needs_preserves_declared_submit_matcher_and_custom_join_keys() {
+    let profile: HookProfile = serde_json::from_value(json!({
+        "events":[{"event":"UserPromptSubmit","report":"hook"}],
+        "rules":[{"event":"UserPromptSubmit","when":{"field":"source","values":["keyboard"]},
+            "out":{"state":"working"}}]
+    }))
+    .unwrap();
+    let answer = json!({
+        "revision":profile_revision(&profile),
+        "needs":["transcript","identity.session","identity.turn","body.typed","source"],
+        "match":["source"],"exact":["transcript"],"digest":"body.typed"
+    });
+    let payload = json!({
+        "identity":{"session":"session-a","turn":"turn-a"},"source":"keyboard",
+        "body":{"typed":"raw input"},"session_id":"undeclared"
+    });
+    let mut needs = serde_json::from_value(answer).unwrap();
+    submit::verify_legacy_matches(&profile, "UserPromptSubmit", &payload, &mut needs);
+    let report = hook_report("p1", "fixture", "UserPromptSubmit", &payload, || {
+        Some(needs)
+    })
+    .unwrap();
+    let fields = &report["hook"]["fields"];
+    assert_eq!(fields["source"], "keyboard");
+    assert_eq!(fields["identity.session"], "session-a");
+    assert_eq!(fields["identity.turn"], "turn-a");
+    assert_eq!(fields["body.typed"], crate::work::sha256_hex(b"raw input"));
+    assert!(fields.get("session_id").is_none());
+}
+
+
+#[test]
+fn p04c_new_submit_matchers_keep_typed_values_inside_the_helper() {
+    let profile: HookProfile = serde_json::from_value(json!({
+        "events":[{"event":"UserPromptSubmit","report":"hook"}],
+        "rules":[{"event":"UserPromptSubmit","when":{"field":"data.input",
+            "values":["A synthetic typed sentence"]},
+            "out":{"state":"blocked","wait":"input","detail":"data.input"}}]
+    })).unwrap();
+    let payload = json!({"data":{"input":"A synthetic typed sentence","other":"ignored"}});
+    let report = hook_report("p1", "fixture", "UserPromptSubmit", &payload,
+        || needs_of(&profile, "UserPromptSubmit")).unwrap();
+    assert!(!report.to_string().contains("A synthetic typed sentence"));
+    for incoming in [&payload, &report["hook"]["fields"]] {
+        let (fields, _, _) = intake_fields(&profile, "UserPromptSubmit", incoming, None);
+        let mapped = map_submit_event(&profile, "UserPromptSubmit", &fields).unwrap();
+        assert_eq!(mapped.state, State::Blocked);
+        assert!(mapped.wait.unwrap()["detail"].is_null());
+    }
+}
+
+#[test]
+fn p04c_legacy_needs_keeps_background_counts_without_forwarding_untyped_nested_text() {
+    let profile = prof(CLAUDE).unwrap();
+    let mut answer = needs_answer(&profile, "Stop");
+    answer.as_object_mut().unwrap().remove("background");
+    let report = hook_report("p1", CLAUDE, "Stop", &json!({
+        "last_assistant_message":[{"summary":"typed text in a scalar reply"}],
+        "background_tasks":[{"status":"running","description":"background detail"},
+                            {"status":"finished","summary":"finished detail"}],
+    }), || serde_json::from_value(answer).ok()).unwrap();
+    let fields = &report["hook"]["fields"];
+    let mapped = map_event(&profile, "Stop", fields).unwrap();
+    assert_eq!(mapped.wait.unwrap()["background"]["count"], 1);
+    assert!(mapped.reply.is_none());
+    assert!(!report.to_string().contains("typed text"));
 }

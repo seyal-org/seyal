@@ -721,6 +721,11 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         3,
         "delegates: inbox.list/dismiss/snooze/restore",
     ),
+    (
+        "src/workflows/tests_p27.rs",
+        1,
+        "compiled only in tests: token.revoke during a stalled workflow step",
+    ),
 ];
 
 fn is_test_file(p: &Path) -> bool {

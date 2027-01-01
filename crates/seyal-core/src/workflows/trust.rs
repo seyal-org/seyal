@@ -1,7 +1,7 @@
 use super::model::{Place, Workflow};
 use sha2::{Digest, Sha256};
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Trust {
     accepted: std::collections::BTreeSet<String>,
 }
@@ -47,6 +47,9 @@ impl Trust {
     /// A reviewed exact revision only. Production confirmation is intentionally not cached.
     pub(crate) fn accept(&mut self, workflow: &Workflow, project: &str) {
         if workflow.place() == Place::Project {
+            if self.accepted.len() == 512 {
+                self.accepted.pop_first();
+            }
             self.accepted.insert(Self::identity(workflow, project));
         }
     }

@@ -81,7 +81,7 @@ fn open_at(dir: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> std::io:
 
 /// Opens an absolute directory from a stable `/` descriptor. Every component, including the
 /// configured root itself and its ancestors, is opened without following symlinks.
-fn open_absolute_dir(path: &Path) -> std::io::Result<OwnedFd> {
+pub(crate) fn open_absolute_dir(path: &Path) -> std::io::Result<OwnedFd> {
     use rustix::fs::{Mode, OFlags, RawMode, open};
     if !path.is_absolute() {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
@@ -227,6 +227,9 @@ const STORES: &[&str] = &[
     "runs",
     ".seyal-state-version",
     "history",
+    "workflows",
+    "workflow-runs.json",
+    "workflow-trust.json",
     "keybindings.json",
     "session-hwm",
     "layout-id-hwm",

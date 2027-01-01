@@ -254,6 +254,7 @@ const TOP: &[(&str, N)] = &[
                     ("session_field", Leaf),
                     ("opt_in_events", Leaf),
                     ("matcher_events", Leaf),
+                    ("legacy_omit_field", Leaf),
                     ("shared_server", T(&[("executable", Leaf), ("argv", Leaf)])),
                     (
                         "edit",

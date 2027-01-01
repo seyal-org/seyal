@@ -141,6 +141,7 @@ impl Runtime {
         name: &str,
         launch: &Resolved,
         pl: &Place,
+        automatic_name: bool,
     ) -> Result<Placed, ErrorBody> {
         let argv = &launch.argv;
         // The admitted agent.start also places a manifest command. Caller-provided argv
@@ -292,7 +293,7 @@ impl Runtime {
             .to_owned();
         let pane = made["pane"].as_str().map(String::from);
         if let Some(p) = &pane {
-            let _ = self.call("pane.title", json!({"pane": p, "title": name}));
+            let _ = self.set_agent_placement_title(p, name, automatic_name);
             if let Some(a) = &anchor {
                 self.x_inner(|i| i.pane_parent.insert(p.clone(), a.clone()));
             }
