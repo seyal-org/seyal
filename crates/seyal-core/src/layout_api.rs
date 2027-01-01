@@ -687,6 +687,14 @@ impl Runtime {
         };
         let meta = self.st.meta.locked().clone();
         let mut out = Vec::new();
+        // The prompt marks come from the shared input profile (manifest data), not from code.
+        let marks = if panel {
+            self.x_inner(|i| i.manifest.active.manifest.input_for("generic").marks)
+        } else {
+            Vec::new()
+        };
+        let is_prompt_mark =
+            |text: &str| matches!(text, ">>>" | "$") || marks.iter().any(|mark| mark == text);
         for (p, ws, tb) in panes {
             let session = self.session(&p.session);
             let screen = session.as_ref().map(|s| s.snapshot().screen);
@@ -729,31 +737,34 @@ impl Runtime {
             let mut row = json!({"pane": p.id, "session": p.session, "title": text, "source": source,
                 "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(&cwd),
                 "saved_host": p.saved_host});
-            let agent_title = panel.then(|| {
-                self.pane_agent_title(
-                    &p.id,
-                    &p.session,
-                    p.title_override.as_deref(),
-                    if cwd.is_empty() {
-                        p.cwd.as_deref()
-                    } else {
-                        Some(&cwd)
-                    },
-                )
-            });
-            if let Some(agent_title) = agent_title
-                && (source != "manual" || agent_title.generated)
-            {
+            let agent_title = panel
+                .then(|| {
+                    self.pane_agent_title(
+                        &p.id,
+                        &p.session,
+                        p.title_override.as_deref(),
+                        p.agent_placement_title,
+                        if cwd.is_empty() {
+                            p.cwd.as_deref()
+                        } else {
+                            Some(&cwd)
+                        },
+                    )
+                })
+                .flatten();
+            if let Some(agent_title) = agent_title {
+                if let Some(manual) = agent_title.manual {
+                    row["agent_title"] = json!(manual);
+                    row["agent_title_source"] = json!("manual");
+                    out.push(row);
+                    continue;
+                }
                 let clean = title_after_spinner(&title).unwrap_or(&title).trim();
                 let clean = clean
                     .split_once(char::is_whitespace)
-                    .filter(|(prefix, _)| matches!(*prefix, ">" | ">>>" | "❯" | "›" | "$"))
+                    .filter(|(prefix, _)| is_prompt_mark(prefix))
                     .map_or(clean, |(_, rest)| rest.trim_start());
-                let clean = if matches!(clean, ">" | ">>>" | "❯" | "›" | "$") {
-                    ""
-                } else {
-                    clean
-                };
+                let clean = if is_prompt_mark(clean) { "" } else { clean };
                 let clean = if let Some((task, suffix)) = clean.rsplit_once(" | ") {
                     let verified = session
                         .as_ref()
@@ -777,8 +788,7 @@ impl Runtime {
                 };
                 let reported = || crate::agents::titles::short_title(&self.scrub_text(clean));
                 let label = agent_title
-                    .renamed
-                    .or(agent_title.assignment)
+                    .assignment
                     .or_else(|| {
                         if template == "{title}" {
                             reported()
@@ -789,9 +799,8 @@ impl Runtime {
                         }
                     })
                     .or_else(|| agent_title.fallback.filter(|_| template == "{title}"));
-                if let Some(label) = label.filter(|label| label != &text && !label.is_empty()) {
-                    row["agent_title"] = json!(label);
-                }
+                row["agent_title"] = json!(label.as_deref().unwrap_or(&text));
+                row["agent_title_source"] = json!("generated");
             }
             out.push(row);
         }

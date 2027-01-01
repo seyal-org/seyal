@@ -801,6 +801,12 @@ const SITES: &[Site] = &[
         why: "Reconnect: the saved host's ssh again, in the pane where it ended",
     },
     Site {
+        file: "runtime/layout_call/chooser/new_tab.rs",
+        spawns: &["layout.choose"],
+        complete: None,
+        why: "a person opens the chosen layout in a new tab, which starts login shells",
+    },
+    Site {
         file: "runtime/layout_call/ws_tab.rs",
         spawns: &["tab.create", "workspace.activate_slot"],
         complete: Some(&[
@@ -871,6 +877,12 @@ const SITES: &[Site] = &[
         spawns: &["handoff.live"],
         complete: None,
         why: "starts the successor daemon",
+    },
+    Site {
+        file: "persistence/live/endpoint_tests.rs",
+        spawns: &[],
+        complete: None,
+        why: "compiled only in tests, which run stand-in successors",
     },
     Site {
         file: "events/notify.rs",
