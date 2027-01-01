@@ -646,6 +646,8 @@ fn mover() -> AgentNode {
         depth: 0,
         message: None,
         dot: Dot::Working,
+        state_id: None,
+        state_word: None,
         parent: None,
         place: None,
         subagents: vec![],

@@ -867,6 +867,10 @@ impl Runtime {
                 event["state"] = json!(action_state);
                 event["submission"] = json!(submission);
             }
+            let mut projected = json!({"agent":name,"state":st,"lifecycle_state":action_state});
+            self.add_agent_state_projection(&mut projected);
+            event["state_id"] = projected["state_id"].clone();
+            event["state_word"] = projected["state_word"].clone();
             self.emit("agent.state", event);
         }
         Ok(AgentStateView {
@@ -1268,6 +1272,7 @@ impl Runtime {
             "agent.get" => {
                 let a: One = params(p)?;
                 let mut v = self.agent_json(&a.agent, true, None)?;
+                self.add_agent_state_projection(&mut v);
                 self.guard_screen_text(&a.agent, &mut v);
                 Ok(v)
             }

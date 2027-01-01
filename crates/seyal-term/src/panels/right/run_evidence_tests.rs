@@ -187,6 +187,8 @@ fn expanded_receipt_uses_shared_nonselectable_context_geometry() {
             id: "t5".into(),
             kind: "delegate".into(),
             status: "done".into(),
+            state_id: "done".into(),
+            state_word: "Done".into(),
             delivery: "delivered".into(),
             source: "result".into(),
             verified: Some(false),

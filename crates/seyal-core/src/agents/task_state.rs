@@ -4,6 +4,10 @@ use super::super::{manifest::redact, sanitize};
 use crate::runtime::Runtime;
 use serde_json::json;
 
+#[path = "task_state/states.rs"]
+mod states;
+pub(crate) use states::{add_state_fields, state_with_reason};
+
 /// Statuses after which a task never changes again.
 const TERMINAL: &[&str] = &[
     "done",

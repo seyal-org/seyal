@@ -4,6 +4,7 @@ use super::gpu::UiColor;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Status {
+    Waiting,
     Working,
     /// A question or dialog for the person (`?`).
     AwaitingInput,
@@ -16,9 +17,11 @@ pub(super) enum Status {
     Succeeded,
     Completed,
     Failed,
+    OnHold,
     Idle,
     /// The program ended; that says it is over, not that the work succeeded.
     Exited,
+    Lost,
     /// The last report lapsed and nothing newer says what the program is doing.
     Stale,
 }
@@ -26,6 +29,9 @@ pub(super) enum Status {
 impl Status {
     pub(super) fn parse(value: &str) -> Option<Self> {
         Some(match value {
+            "waiting" => Self::Waiting,
+            "on_hold" => Self::OnHold,
+            "needs_you" => Self::AwaitingInput,
             "working" => Self::Working,
             "awaiting_input" | "blocked" => Self::AwaitingInput,
             "approval" => Self::Approval,
@@ -34,6 +40,7 @@ impl Status {
             "succeeded" => Self::Succeeded,
             "completed" | "done" => Self::Completed,
             "failed" => Self::Failed,
+            "lost" => Self::Lost,
             "idle" => Self::Idle,
             _ => return None,
         })
@@ -58,16 +65,19 @@ impl Status {
 
     pub(super) fn word(self) -> &'static str {
         match self {
+            Self::Waiting => "Waiting",
             Self::Working => "Working",
-            Self::AwaitingInput => "Needs input",
+            Self::AwaitingInput => "Needs you",
             Self::Approval => "Approval",
             Self::Background(_) => "Waiting on background",
             Self::Running => "Running",
             Self::Succeeded => "Succeeded",
             Self::Completed => "Done",
             Self::Failed => "Failed",
+            Self::OnHold => "On hold",
             Self::Idle => "Idle",
             Self::Exited => "Exited",
+            Self::Lost => "Lost",
             Self::Stale => "Out of date",
         }
     }
@@ -77,14 +87,26 @@ impl Status {
         matches!(self, Self::AwaitingInput | Self::Approval)
     }
 
+    /// Which state a tab or workspace shows when it holds several: Core's order for the shared
+    /// states, with a plain program, an ended one and an idle one below any agent's.
     pub(super) fn priority(self) -> u8 {
         match self {
-            Self::Failed => 4,
-            Self::Approval | Self::AwaitingInput => 3,
-            Self::Working => 2,
-            Self::Running | Self::Succeeded | Self::Background(_) => 1,
-            Self::Idle | Self::Completed | Self::Exited | Self::Stale => 0,
+            Self::Approval | Self::AwaitingInput => 9,
+            Self::Failed => 8,
+            Self::OnHold => 7,
+            Self::Working => 6,
+            Self::Waiting => 5,
+            Self::Background(_) => 4,
+            Self::Running | Self::Succeeded => 3,
+            Self::Completed => 2,
+            Self::Lost => 1,
+            Self::Idle | Self::Exited | Self::Stale => 0,
         }
+    }
+
+    /// Worth showing on a workspace: something works, waits for the person or went wrong.
+    pub(super) fn is_prominent(self) -> bool {
+        self.priority() >= Self::Working.priority()
     }
 }
 
@@ -474,7 +496,13 @@ impl ChromeColors {
             Status::AwaitingInput | Status::Approval => 1,
             Status::Running | Status::Succeeded | Status::Completed => 2,
             Status::Failed => 3,
-            Status::Idle | Status::Background(_) | Status::Exited | Status::Stale => 4,
+            Status::OnHold => 4,
+            Status::Waiting
+            | Status::Idle
+            | Status::Background(_)
+            | Status::Exited
+            | Status::Lost
+            | Status::Stale => 4,
         }
     }
 
@@ -638,6 +666,34 @@ fn tint(base: UiColor, accent: UiColor, amount: u16) -> UiColor {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn shared_state_ids_parse_and_rank_on_hold_between_failure_and_done() {
+        assert_eq!(Status::AwaitingInput.word(), "Needs you");
+        assert_eq!(Status::parse("waiting").map(Status::word), Some("Waiting"));
+        assert_eq!(Status::parse("on_hold").map(Status::word), Some("On hold"));
+        let ranks = [Status::Failed, Status::OnHold, Status::Completed].map(Status::priority);
+        assert!(ranks[0] > ranks[1]);
+        assert!(ranks[1] > ranks[2]);
+    }
+
+    #[test]
+    fn canonical_states_keep_the_core_order_in_term_aggregates() {
+        let statuses = [
+            Status::AwaitingInput,
+            Status::Failed,
+            Status::OnHold,
+            Status::Working,
+            Status::Waiting,
+            Status::Completed,
+            Status::Lost,
+        ];
+        for earlier in 0..statuses.len() {
+            for later in (earlier + 1)..statuses.len() {
+                assert!(statuses[earlier].priority() > statuses[later].priority());
+            }
+        }
+    }
 
     #[test]
     fn pane_edges_show_urgent_state_and_leave_focus_to_the_ring() {

@@ -720,6 +720,8 @@ impl Runtime {
                     .as_str()
                     .or_else(|| pane_parents.get(sid).copied());
                 json!({"agent": name, "kind": x["kind"], "state": x["state"],
+                    "state_id": x["state_id"], "state_word": x["state_word"],
+                    "state_priority": x["state_priority"],
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
                     "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": parent,
                     "message": x["reported_message"], "wait": x["wait"], "unseen": unseen,

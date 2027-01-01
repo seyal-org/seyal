@@ -508,13 +508,13 @@ fn agent_rows_have_an_accessible_state_without_a_trailing_icon() {
     let rect = [0.0, 0.0, 210.0, 700.0];
     let cases = [
         (Dot::Approval, "Approval"),
-        (Dot::Blocked, "Needs input"),
+        (Dot::Blocked, "Needs you"),
         (Dot::Working, "Working"),
         (Dot::Background, "Waiting on background"),
         (Dot::Failed, "Failed"),
         (Dot::Unseen, "Done"),
         (Dot::Idle, "Idle"),
-        (Dot::Unknown, "Unknown"),
+        (Dot::Unknown, ""),
     ];
     for (dot, word) in cases {
         for agent in &mut state.activity.agents {
@@ -529,15 +529,20 @@ fn agent_rows_have_an_accessible_state_without_a_trailing_icon() {
             .find(|(_, item)| *item == super::agents::Item(state.activity.tree[3]))
             .expect("the deepest agent is listed");
         let accessible = state.item_description(item).unwrap();
-        assert!(accessible.contains(word), "{accessible:?}");
+        if word.is_empty() {
+            assert!(!accessible.contains("Unknown"), "{accessible:?}");
+        } else {
+            assert!(accessible.contains(word), "{accessible:?}");
+        }
         for pointer in [[-1.0, -1.0], [deepest[0] + 60.0, deepest[1] + 10.0]] {
             let scene = drawn_sidebar(&state, rect, pointer);
             let [x, y, w, h] = deepest;
             assert!(
-                !scene
-                    .texts()
-                    .iter()
-                    .any(|text| { (y..y + h).contains(&text.rect[1]) && text.text == word })
+                word.is_empty()
+                    || !scene
+                        .texts()
+                        .iter()
+                        .any(|text| { (y..y + h).contains(&text.rect[1]) && text.text == word })
             );
             let title = scene
                 .texts()
@@ -698,7 +703,7 @@ fn a_tab_is_spoken_with_its_full_background_wording_and_count() {
     assert_eq!(Status::Approval.tag(), "Needs you");
     assert_eq!(
         state.tab_spoken_word(&tab(Some(Status::AwaitingInput))),
-        Some("Needs input".to_owned())
+        Some("Needs you".to_owned())
     );
     assert_eq!(Status::AwaitingInput.tag(), "Needs you");
     // The short tag is for the visible pill only.

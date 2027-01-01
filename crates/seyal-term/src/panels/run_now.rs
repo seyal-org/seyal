@@ -527,7 +527,14 @@ pub(in crate::app) fn detail_lines(run: &RunEvidence, now_ms: u64) -> Vec<String
             .tasks
             .iter()
             .find(|task| known(&task.status))
-            .map(|task| format!(" \u{b7} recent status {}", plain(&task.status, 20)))
+            .map(|task| {
+                let word = if task.state_word.is_empty() {
+                    &task.status
+                } else {
+                    &task.state_word
+                };
+                format!(" \u{b7} recent status {}", plain(word, 20))
+            })
             .unwrap_or_default();
         rows.push(format!(
             "{count} task receipt{} recorded{status}",

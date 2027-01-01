@@ -271,7 +271,8 @@ impl Runtime {
     fn x_describe(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
         self.poll_reports();
-        let (v, sid) = self.x_state(name)?;
+        let (mut v, sid) = self.x_state(name)?;
+        self.add_agent_state_projection(&mut v);
         let kids = self
             .agents
             .locked()
@@ -299,7 +300,7 @@ impl Runtime {
                 })
                 .collect();
             Ok(json!({"agent": name, "kind": v["kind"], "session": sid, "parent": v["parent"],
-                "state": {"value": v["state"], "source": v["source"], "inferred_from_screen": inferred},
+                "state": {"value": v["state"], "source": v["source"], "state_id": v["state_id"], "state_word": v["state_word"], "inferred_from_screen": inferred},
                 "alias": per.alias, "labels": per.labels, "private": per.private,
                 "metadata": meta, "holder": per.holder,
                 "unread": per.unread, "settled": per.settled_by.as_ref().map(|(b, t)| json!({"by": b, "at_ms": t})),

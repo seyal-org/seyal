@@ -226,7 +226,9 @@ fn severe_overflow_row(row: &Value) -> Value {
     json!({
         "task": row["task"], "from": row["from"], "to": row["to"],
         "run": row["run"], "run_id": row["run_id"],
-        "status": row["status"], "delivery": row["delivery"],
+        "status": row["status"], "state_id": row["state_id"],
+        "state_word": row["state_word"], "state_priority": row["state_priority"],
+        "delivery": row["delivery"],
         "timed_out": row["timed_out"],
         "result_pending_settlement": row["result_pending_settlement"],
         "needs_attention": if attention.is_null() { Value::Null } else {

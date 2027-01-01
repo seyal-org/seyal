@@ -1211,6 +1211,8 @@ fn run_tasks_expand_cached_receipts_without_work_board_lookup() {
             id: "task-42".into(),
             kind: "delegate".into(),
             status: "running".into(),
+            state_id: "working".into(),
+            state_word: "Working".into(),
             delivery: "sent".into(),
             source: "hook".into(),
             inferred_source: Some("screen".into()),

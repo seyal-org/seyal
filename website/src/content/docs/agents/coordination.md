@@ -214,6 +214,8 @@ Only assistant text comes back, never tool input or output or thinking. Secrets 
 
 Use `agent.await` to wait for up to 16 task IDs, including handovers. Set `mode` to `any` or `all` (the default). Each call waits up to `timeout_ms`, which defaults to 60,000 and can be at most 600,000. A blocked or orphaned worker, or a task that needs attention, can end the wait early even in `all` mode. Check each row’s `status` before acting on it. Keep waiting on the remaining `pending` IDs only.
 
+Task rows use the same seven words throughout the interface: **Waiting**, **Working**, **Needs you**, **Failed**, **On hold**, **Done** and **Lost**. A task waiting for its dependencies stays **Waiting**; it is not idle. If a worker's turn settles as failed without a result, its task becomes **Failed**. Tasks that depend on it become **On hold** (`dependency_failed`).
+
 ```sh
 seyal --ctl agent.await '{"tasks":["t1"],"timeout_ms":5000}'
 ```

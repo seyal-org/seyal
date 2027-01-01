@@ -68,6 +68,14 @@ pub(super) fn parse_run_tasks(tasks: &Map<String, Value>) -> (Vec<RunTask>, usiz
             id: plain(id, 96),
             kind: plain(task["kind"].as_str().unwrap_or("unknown"), 32),
             status: plain(task["status"].as_str().unwrap_or("unknown"), 32),
+            state_id: plain(task["state_id"].as_str().unwrap_or("unknown"), 32),
+            state_word: plain(
+                task["state_word"]
+                    .as_str()
+                    .or_else(|| task["status"].as_str())
+                    .unwrap_or("unknown"),
+                32,
+            ),
             delivery: plain(task["delivery"].as_str().unwrap_or("unknown"), 32),
             source: plain(task["source"].as_str().unwrap_or("unknown"), 32),
             inferred_source: bounded_optional(task["inferred_source"].as_str(), 32),
@@ -115,5 +123,23 @@ mod tests {
         assert_eq!(parsed[0].submission_generation, Some(9));
         assert_eq!(parsed[0].thread.as_deref(), Some("th-2"));
         assert_eq!((included, omitted), (0, 0));
+    }
+
+    #[test]
+    fn task_rows_show_waiting_instead_of_idle_and_share_state_words() {
+        let tasks = serde_json::from_value(json!({
+            "t1":{"kind":"task","status":"waiting","state_id":"waiting","state_word":"Waiting"},
+            "t2":{"kind":"task","status":"dependency_failed","state_id":"on_hold","state_word":"On hold"},
+            "t3":{"kind":"task","status":"needs_attention","state_id":"needs_you","state_word":"Needs you"}
+        }))
+        .unwrap();
+        let (parsed, _, _) = parse_run_tasks(&tasks);
+        assert_eq!(parsed[0].status, "needs_attention");
+        assert_eq!(parsed[0].state_id, "needs_you");
+        assert_eq!(parsed[0].state_word, "Needs you");
+        assert_eq!(parsed[1].status, "dependency_failed");
+        assert_eq!(parsed[1].state_word, "On hold");
+        assert_eq!(parsed[2].status, "waiting");
+        assert_eq!(parsed[2].state_word, "Waiting");
     }
 }

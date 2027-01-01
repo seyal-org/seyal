@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 
 #[path = "task_state.rs"]
 mod task_state;
-pub(crate) use self::task_state::{bounded, is_terminal};
+pub(crate) use self::task_state::{bounded, is_terminal, state_with_reason};
+#[path = "task/status_mutation.rs"]
+mod status_mutation;
 pub(crate) use super::task_model::{Attention, ExpectedSourceIdentity, Inferred, TaskExt};
 use super::{
     now_ms, req_str, sanitize,
@@ -1000,6 +1002,7 @@ impl Runtime {
             )
         })();
         let res = res.map(|mut v| {
+            task_state::add_state_fields(&mut v);
             if shape != Shape::Handover
                 && let Some(o) = v.as_object_mut()
             {
@@ -1361,31 +1364,6 @@ impl Runtime {
             }
         }
         false
-    }
-
-    pub(super) fn set_status(&self, id: &str, status: &str, why: Option<&str>) {
-        self.x_team(|i| {
-            if let Some(t) = i.tasks.get_mut(id)
-                && !is_terminal(&t.status)
-                && !t
-                    .ext
-                    .as_ref()
-                    .is_some_and(|ext| ext.close_pending.is_some())
-            {
-                t.status = status.into();
-                if let Some(e) = t.ext.as_mut() {
-                    if let Some(w) = why {
-                        e.close_note = Some(json!({"why": w}));
-                    }
-                    // A borrowed worker has no owned-pane closing steps. Its watcher can stop
-                    // on this transition, so persist both terminal status and eligibility.
-                    if t.kind != "task" && is_terminal(status) {
-                        e.finished = true;
-                    }
-                }
-            }
-        });
-        self.persist_task(id);
     }
 
     /// Settles a completed child through the verification module's deadline and cancellation gate.

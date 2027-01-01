@@ -10,7 +10,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{now_ms, task::bounded, task::is_terminal};
+use super::{now_ms, task::bounded, task::is_terminal, task::state_with_reason};
 use crate::{agents::task_receipt, runtime::Runtime};
 
 pub(super) struct AwaitChangesBudget {
@@ -117,6 +117,13 @@ impl Runtime {
         } else {
             self.shown_status(id).unwrap_or_else(|| status.clone())
         };
+        let reason = ext
+            .close_note
+            .as_ref()
+            .and_then(|note| note["why"].as_str());
+        // A task that is closing keeps the state it had until the close is settled.
+        let basis = if shown == "closing" { &status } else { &shown };
+        let shared_state = state_with_reason(basis, reason);
         let live = !child_session.is_empty();
         let provisional = result.is_some() && shown != "done";
         let result = result
@@ -157,7 +164,11 @@ impl Runtime {
                 "note": "the person decides; an orchestrator cannot answer a child's prompt"})
         });
         let mut row = json!({
-            "task": id, "status": shown, "from": parent, "to": child, "run": child,
+            "task": id, "status": shown,
+            "state_id": shared_state.map(|state| state.id),
+            "state_word": shared_state.map(|state| state.word),
+            "state_priority": shared_state.map(|state| state.priority),
+            "from": parent, "to": child, "run": child,
             "run_id": ext.run_id,
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",

@@ -33,6 +33,8 @@ pub(in crate::app) struct AgentNode {
     pub depth: usize,
     pub message: Option<String>,
     pub dot: Dot,
+    pub state_id: Option<String>,
+    pub state_word: Option<String>,
     pub parent: Option<String>,
     pub place: Option<Place>,
     pub subagents: Vec<String>,
@@ -322,6 +324,8 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
             } else {
                 x["state"].as_str().unwrap_or("")
             };
+            let shared_id = opt(&x["state_id"], 32);
+            let shared_word = opt(&x["state_word"], 32);
             Some(AgentNode {
                 named: title == plain(&name, 48),
                 kind: opt(&x["kind"], 48),
@@ -330,6 +334,8 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
                 dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),
+                state_id: shared_id,
+                state_word: shared_word,
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),

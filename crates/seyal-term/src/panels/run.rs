@@ -12,7 +12,12 @@ pub(in crate::app) enum RunView {
 pub(in crate::app) struct RunTask {
     pub id: String,
     pub kind: String,
+    /// Raw Core status retained for filtering and compatibility.
     pub status: String,
+    /// Canonical Core state id corresponding to `state_word`.
+    pub state_id: String,
+    /// Canonical Core lifecycle label for people.
+    pub state_word: String,
     pub delivery: String,
     pub source: String,
     pub inferred_source: Option<String>,
@@ -28,7 +33,12 @@ impl RunTask {
         if !self.kind.is_empty() && self.kind != "unknown" {
             parts.push(self.kind.clone());
         }
-        for value in [&self.status, &self.delivery] {
+        let state_word = if self.state_word.is_empty() {
+            &self.status
+        } else {
+            &self.state_word
+        };
+        for value in [state_word, &self.delivery] {
             if !value.is_empty() && value != "unknown" {
                 parts.push(value.clone());
             }

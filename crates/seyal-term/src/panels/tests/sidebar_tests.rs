@@ -245,6 +245,18 @@ fn tab_rows_project_folder_process_and_verified_status() {
 }
 
 #[test]
+fn agent_row_uses_core_waiting_word_even_when_lifecycle_is_idle() {
+    let mut state = PanelsState::new();
+    state.activity = parse_activity(&json!({"activity":{"agents":[{
+        "agent":"lead","state":"idle","state_id":"waiting","state_word":"Waiting"
+    }],"background":[]}}));
+    assert_eq!(
+        state.agent_state_words(&state.activity.agents[0]),
+        ("Waiting".into(), Status::Waiting)
+    );
+}
+
+#[test]
 fn a_tab_row_draws_its_process_tile_and_a_status_badge() {
     use crate::app::appearance::Appearance;
     let colors = Appearance::default().colors(false, false);

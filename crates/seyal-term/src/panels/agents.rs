@@ -361,8 +361,12 @@ impl PanelsState {
 
     /// The same status the row exposes to assistive technology, with background counts when known.
     pub(in crate::app) fn agent_state_words(&self, agent: &AgentNode) -> (String, Status) {
+        if let Some(status) = agent.state_id.as_deref().and_then(Status::parse) {
+            let word = agent.state_word.clone().unwrap_or_else(|| status.label());
+            return (word, status);
+        }
         match agent.dot {
-            Dot::Unknown => (UNKNOWN_WORD.into(), Status::Idle),
+            Dot::Unknown => (String::new(), Status::Idle),
             Dot::Background => {
                 let count = agent
                     .place

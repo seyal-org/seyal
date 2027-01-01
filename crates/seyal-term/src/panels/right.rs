@@ -971,7 +971,14 @@ fn draw_changes(
             || format!("root {}", run.root_run_id.chars().take(8).collect::<String>()),
             |parent| format!("child of {}", parent.chars().take(8).collect::<String>()),
         );
-        let task = run.tasks.first().map_or_else(String::new, |task| format!(" · task {} {}", task.id, task.status));
+        let task = run.tasks.first().map_or_else(String::new, |task| {
+            let word = if task.state_word.is_empty() {
+                &task.status
+            } else {
+                &task.state_word
+            };
+            format!(" · task {} {}", task.id, word)
+        });
         let attention = run.attention.as_ref().map_or_else(String::new, |a| format!(" · needs attention: {a}"));
         let wait = if run.wait.is_empty() { String::new() } else { format!(" · waiting: {}", plain(&run.wait, 48)) };
         let pinned = if run.pinned { " · pinned" } else { "" };

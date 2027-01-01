@@ -805,6 +805,8 @@ mod tests {
             id: "t5".into(),
             kind: "delegate".into(),
             status: "done".into(),
+            state_id: "done".into(),
+            state_word: "Done".into(),
             delivery: "delivered".into(),
             source: "hook".into(),
             inferred_source: Some("screen".into()),
@@ -815,7 +817,7 @@ mod tests {
         };
         assert_eq!(
             task.display_label("run-current", true),
-            "t5 · delegate · done · delivered · hook · verified false · inferred source screen · submission generation 4 · thread thread-1"
+            "t5 · delegate · Done · delivered · hook · verified false · inferred source screen · submission generation 4 · thread thread-1"
         );
         assert_eq!(
             RunTask {
@@ -823,7 +825,7 @@ mod tests {
                 ..task
             }
             .display_label("run-current", false),
-            "t5 · delegate · done · delivered · hook · worker run run-other"
+            "t5 · delegate · Done · delivered · hook · worker run run-other"
         );
     }
 }
