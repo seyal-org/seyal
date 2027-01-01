@@ -578,8 +578,13 @@ mod window {
     /// personal configuration and a short prompt, so the steps of a run are visible in the pane.
     /// `None` (and a note) where this machine has no zsh.
     fn zsh_app() -> Option<(App, std::path::PathBuf)> {
-        if !std::path::Path::new("/bin/zsh").exists() {
-            eprintln!("not run: no /bin/zsh here");
+        shell_app("zsh", true)
+    }
+
+    /// The same with another shell, and with its command reports on or off.
+    fn shell_app(shell: &str, reports: bool) -> Option<(App, std::path::PathBuf)> {
+        if !std::path::Path::new(&format!("/bin/{shell}")).exists() {
+            eprintln!("not run: no /bin/{shell} here");
             return None;
         }
         let home = std::env::temp_dir().join(format!(
@@ -599,8 +604,8 @@ mod window {
         app.call(
             "tab.create",
             json!({"workspace": ws, "name": "t0", "cwd": home, "env": {
-                "SHELL": "/bin/zsh", "HOME": home, "INPUTRC": "/dev/null",
-                "SEYAL_SHELL_INTEGRATION": "1",
+                "SHELL": format!("/bin/{shell}"), "HOME": home, "INPUTRC": "/dev/null",
+                "SEYAL_SHELL_INTEGRATION": if reports { "1" } else { "0" },
                 "HISTFILE": home.join("history"),
             }}),
         );
@@ -759,74 +764,31 @@ mod window {
         assert!(words.iter().any(|t| t == "deploy v2.4.2"), "{words:?}");
     }
 
-    /// What the pane shows, as one string.
-    fn pane_text(app: &App) -> String {
-        let session = app.views.first().expect("view").session.clone();
-        app.rt
-            .screen(&session)
-            .map(|(screen, _)| {
-                screen
-                    .rows
-                    .iter()
-                    .flat_map(|row| row.iter().map(|cell| cell.text.as_str()))
-                    .collect::<String>()
-            })
-            .unwrap_or_default()
-    }
-
-    fn pane_has(app: &App, needle: &str) -> bool {
-        for _ in 0..60 {
-            if pane_text(app).contains(needle) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        false
-    }
-
     #[test]
-    fn while_a_run_is_going_every_key_reaches_the_pane_and_the_card_has_them_only_after_a_click() {
-        use winit::keyboard::NamedKey;
-        let mut app = card_of(run_json(json!({})), "echo first; cat");
-        // Typed text and keys answer the program in the pane (`read`, sudo, [y/N]).
-        assert!(app.workflows_key(&WinitKey::Character("y".into()), Some("y")));
-        app.workflows_text("es");
-        assert!(
-            pane_has(&app, "yesyes") || pane_has(&app, "yes"),
-            "{}",
-            pane_text(&app)
-        );
-        // Escape and Return are the program's too: the card stays and nothing runs again.
-        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
-        assert!(
-            app.workflows.runs.shown.is_some(),
-            "Escape did not close the card"
-        );
-        assert!(app.workflows.runs.pending.is_none());
-        // Ctrl-C reaches the shell even after the card was clicked.
-        app.workflows.runs.focus = true;
-        app.modifiers = winit::keyboard::ModifiersState::CONTROL;
-        assert!(app.workflows_key(&WinitKey::Character("c".into()), Some("\u{3}")));
-        assert!(!app.workflows.runs.focus);
-        app.modifiers = winit::keyboard::ModifiersState::empty();
-        // Clicked, the card has the keys: Escape closes it and the pane gets nothing.
-        app.workflows.runs.focus = true;
-        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
-        assert!(app.workflows.runs.shown.is_none());
-    }
-
-    #[test]
-    fn a_finished_run_keeps_its_card_keys_and_sends_nothing_to_the_pane() {
-        use winit::keyboard::NamedKey;
+    fn the_card_of_a_run_whose_pane_is_gone_stays_inside_the_workspace_and_says_it_ended() {
         let mut app = card_of(
-            run_json(json!({"active": false, "steps": ["Passed", "Passed", "Passed"]})),
-            "echo first; cat",
+            run_json(json!({
+                "steps": ["Passed", "Failed", "NotStarted"], "active": false,
+                "ended": "The pane was closed",
+            })),
+            "echo first; sleep 30",
         );
-        assert!(app.workflows_key(&WinitKey::Character("z".into()), Some("z")));
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        assert!(!pane_text(&app).contains('z'));
-        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
-        assert!(app.workflows.runs.shown.is_none());
+        app.workflows.pane = "gone".into();
+        let layout = run_draw::Layout::for_app(&app).expect("a card");
+        let workspace = app.geometry().workspace;
+        let [x, y, w, h] = layout.card;
+        assert!(
+            x >= workspace[0] && x + w <= workspace[0] + workspace[2],
+            "{:?} in {workspace:?}",
+            layout.card
+        );
+        assert!(y >= workspace[1] && y + h <= workspace[1] + workspace[3]);
+        let words = texts(&app);
+        assert!(words.iter().any(|t| t == "Ended at step 2"), "{words:?}");
+        assert!(
+            !words.iter().any(|t| t.starts_with("Run Again")),
+            "{words:?}"
+        );
     }
 
     fn three_steps(app: &App, gate: &std::path::Path) {
@@ -1050,6 +1012,17 @@ fn the_card_sits_inside_its_pane_and_a_full_pane_gets_one_line_in_its_header() {
     );
     // A header with no width for it leaves the card to the window.
     assert!(run_draw::Layout::strip([0.0, 0.0, 400.0, 40.0], &runs).is_none());
+}
+
+#[test]
+fn a_step_that_is_only_a_cd_is_warned_about_before_the_run() {
+    let mut form = form();
+    form.template = vec!["echo a".into(), "cd shop".into(), "make".into()];
+    let (text, danger) = form.sentence().expect("a warning");
+    assert!(text.starts_with("Step 2 is only a cd"), "{text}");
+    assert!(!danger);
+    form.template = vec!["cd shop && make".into()];
+    assert!(form.sentence().is_none());
 }
 
 #[test]

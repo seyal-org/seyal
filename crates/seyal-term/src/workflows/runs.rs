@@ -123,6 +123,19 @@ impl Run {
         if self.joined {
             return ("Sent as one line".into(), Tone::Quiet);
         }
+        // The pane closed or the shell ended: not a step that failed, and not run again here.
+        if self.ended.is_some() && !self.stopped {
+            let at = self
+                .failed_at()
+                .or_else(|| {
+                    self.steps
+                        .iter()
+                        .position(|s| *s != StepState::Passed)
+                        .map(|at| at + 1)
+                })
+                .unwrap_or(total);
+            return (format!("Ended at step {at}"), Tone::Bad);
+        }
         if let Some(at) = self.failed_at() {
             return (
                 if self.stopped {
@@ -151,8 +164,7 @@ impl Run {
         }
         if self.joined {
             return Some(
-                "This shell does not report its commands: Seyal cannot see the single steps, \
-                 but the shell stops at the first one that fails."
+                "Seyal cannot see the single steps, but the shell stops at the first failure."
                     .into(),
             );
         }
@@ -262,8 +274,6 @@ pub(in crate::app) struct Runs {
     pub(super) message: Option<String>,
     /// The person opened the one line of a pane that had no room: the whole card shows.
     pub(super) expanded: bool,
-    /// The card has the keys: the person clicked it while its run was going.
-    pub(super) focus: bool,
     /// Another list was wanted while one was on its way.
     again: bool,
     /// The window was just opened: a run still going is shown once the list is back.
@@ -378,12 +388,9 @@ impl App {
 
     /// Run Again From Here: the failed step and the ones after it, with the same values.
     pub(super) fn workflows_run_again(&mut self) {
-        let Some(run) = self
-            .workflows
-            .runs
-            .shown_run()
-            .filter(|r| !r.active && !r.needs_answers && r.failed_at().is_some())
-        else {
+        let Some(run) = self.workflows.runs.shown_run().filter(|r| {
+            !r.active && !r.needs_answers && r.ended.is_none() && r.failed_at().is_some()
+        }) else {
             return;
         };
         let mut params = json!({"run_id": run.id});

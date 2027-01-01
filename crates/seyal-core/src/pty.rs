@@ -268,13 +268,6 @@ impl Pty {
         Some(name.strip_prefix("/dev/").unwrap_or(&name).to_owned())
     }
 
-    /// Whether a program in front reads the terminal in raw mode, as a line editor does (not
-    /// the line discipline's own canonical line), when the system can say.
-    pub(crate) fn line_editor_active(&self) -> Option<bool> {
-        let termios = self.master.as_ref()?.get_termios()?;
-        Some(termios.local_flags.bits() & libc::ICANON == 0)
-    }
-
     /// The process group currently in front, if the system can say.
     pub fn foreground(&self) -> Option<i32> {
         self.master.as_ref()?.process_group_leader()

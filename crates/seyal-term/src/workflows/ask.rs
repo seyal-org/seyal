@@ -274,6 +274,17 @@ impl Form {
                 )
             });
         }
+        if !self.needs_review
+            && let Some(at) = self.template.iter().position(|c| is_only_cd(c))
+        {
+            return Some((
+                format!(
+                    "Step {} is only a cd. Each step runs in its own process from the start folder, so it changes nothing for the steps after it.",
+                    at + 1
+                ),
+                false,
+            ));
+        }
         self.needs_review.then(|| {
             (
                 "This workflow came from a project file that is new or has changed. Read the commands; Run After Reading accepts them."
@@ -282,6 +293,14 @@ impl Form {
             )
         })
     }
+}
+
+/// A step that is a `cd` and nothing else.
+fn is_only_cd(command: &str) -> bool {
+    let command = command.trim();
+    command.starts_with("cd")
+        && command[2..].starts_with(|c: char| c.is_whitespace())
+        && !command.contains(['&', ';', '|', '\n', '`', '$', '('])
 }
 
 impl App {

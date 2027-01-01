@@ -947,7 +947,7 @@ fn a_workflow_run_is_one_row_of_activity_and_count_drawing_and_hits_agree() {
     let now = 2_000 + 60_000;
     let rows = state.act_rows_at(now);
     let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
-    // The workflow run sits after the job, in the group of work without an agent.
+    // The workflow run sits after the job, in its own group.
     assert_eq!(names, ["cargo test", "Release", "fixer"]);
     assert_eq!(state.act_row_count(), 3, "the count is the rows");
     let items = state.act_items_at(now);
@@ -958,8 +958,9 @@ fn a_workflow_run_is_one_row_of_activity_and_count_drawing_and_hits_agree() {
     assert_eq!(listed, state.act_row_count());
     assert_eq!(
         items[0],
-        right::ActItem::Caption(right::ActGroup::Background, 2)
+        right::ActItem::Caption(right::ActGroup::Background, 1)
     );
+    assert!(items.contains(&right::ActItem::Caption(right::ActGroup::Workflows, 1)));
     // Drawn: every row's name, and the chip of the workflow run.
     for dark in [false, true] {
         let mut scene = UiScene::default();
@@ -967,6 +968,7 @@ fn a_workflow_run_is_one_row_of_activity_and_count_drawing_and_hits_agree() {
         let texts = texts_of(&scene);
         for want in [
             "cargo test",
+            "Workflows",
             "Release",
             "Failed",
             "Stopped at step 2",

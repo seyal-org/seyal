@@ -24,8 +24,8 @@ pub(crate) enum Part {
 #[derive(Serialize)]
 pub(crate) struct ResultMeta {
     pub(crate) id: u64,
-    pub(crate) exit: i32,
-    pub(crate) elapsed_ms: u64,
+    exit: i32,
+    elapsed_ms: u64,
     first_row: Option<u32>,
     last_row: u32,
     command_row: Option<u32>,
@@ -65,12 +65,7 @@ pub(crate) struct Copied {
 
 pub(crate) enum Query {
     List,
-    /// Answers `List(empty)` when the shell reports its commands, `Unavailable` when not.
-    Enrolled,
-    Copy {
-        id: Option<u64>,
-        part: Part,
-    },
+    Copy { id: Option<u64>, part: Part },
 }
 
 pub(crate) enum Reply {
@@ -85,8 +80,6 @@ pub(super) struct Results {
     prompt: Option<TrackedGridRef<'static>>,
     input: Option<TrackedGridRef<'static>>,
     pending: Option<Pending>,
-    /// A finished command has shown that the shell reports the text of what it runs.
-    text_seen: bool,
     finished: VecDeque<Finished>,
     next_id: u64,
     retained_command_bytes: usize,
@@ -289,7 +282,6 @@ impl VtEngine {
                     return;
                 };
                 results.next_id += 1;
-                results.text_seen |= pending.command.text.is_ok();
                 results.finish(Finished {
                     command: pending.command,
                     id: results.next_id,
@@ -333,33 +325,6 @@ impl VtEngine {
         }
     }
 
-    /// The cursor is exactly where the shell said the input of this prompt begins (OSC 133;B):
-    /// nothing is typed, recalled or half entered, and no continuation prompt is showing.
-    pub(crate) fn workflow_input_clean(&self) -> bool {
-        // The prompt's own mark (any shell that marks its prompts), else the reported one.
-        let Some(pin) = self
-            .prompts
-            .last()
-            .filter(|p| !p.ran && p.exit.is_none())
-            .and_then(|p| p.input.as_ref())
-            .or(self.command_results.input.as_ref())
-        else {
-            return false;
-        };
-        let (Some(at), Some(here)) = (
-            pin.point(Space::Active).ok().flatten(),
-            cursor(&self.terminal),
-        ) else {
-            return false;
-        };
-        at.x == here.x && at.y == here.y
-    }
-
-    /// Whether a finished command has shown that the shell reports command text.
-    pub(crate) fn command_text_seen(&self) -> bool {
-        self.command_results.text_seen
-    }
-
     pub(crate) fn command_results(&self, query: Query) -> Reply {
         let available = self.command_results.pending.is_none()
             && matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary));
@@ -370,8 +335,6 @@ impl VtEngine {
             .rev()
             .filter(|_| available);
         match query {
-            Query::Enrolled if self.command_results.is_enrolled() => Reply::List(Vec::new()),
-            Query::Enrolled => Reply::Unavailable,
             Query::List => Reply::List(
                 results
                     .filter(|item| item.seal.unchanged(&self.terminal, &item.command))

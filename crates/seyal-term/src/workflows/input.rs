@@ -142,9 +142,6 @@ impl App {
         if self.workflows.form.is_some() {
             return self.workflows_form_text(text);
         }
-        if self.workflows_run_text(text) {
-            return;
-        }
         if self.workflows.runs.shown.is_some() || self.workflows.menu.is_some() {
             return;
         }

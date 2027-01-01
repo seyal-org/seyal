@@ -11,8 +11,10 @@ use local_time::local;
 /// A group of the Activity list, in the order the list shows them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::app) enum ActGroup {
-    /// Jobs and processes no agent owns, and workflow runs.
+    /// Jobs and processes no agent owns.
     Background,
+    /// Workflow runs, whatever state they are in.
+    Workflows,
     /// Runs still live that the sidebar does not show (its agents are folded away or hidden).
     Live,
     Today,
@@ -26,6 +28,7 @@ impl ActGroup {
     pub(in crate::app) fn title(self) -> &'static str {
         match self {
             Self::Background => "Running without an agent",
+            Self::Workflows => "Workflows",
             Self::Live => "Agents at work",
             Self::Today => "Finished today",
             Self::Yesterday => "Yesterday",
@@ -257,9 +260,14 @@ impl PanelsState {
     /// Every Activity row and its group at `now_ms`: jobs without an agent first.
     pub(crate) fn act_grouped_at(&self, now_ms: u64) -> Vec<(ActGroup, ActRow)> {
         let mut rows: Vec<(ActGroup, ActRow)> = act_background(self)
-            .chain(self.workflow_rows.iter().cloned())
             .map(|row| (ActGroup::Background, row))
             .collect();
+        rows.extend(
+            self.workflow_rows
+                .iter()
+                .cloned()
+                .map(|row| (ActGroup::Workflows, row)),
+        );
         rows.extend(self.run_rows(now_ms));
         rows
     }

@@ -347,6 +347,7 @@ In **Activity**, open a live or retained run. You can inspect a run while a diff
 **Not in release 1.0.0.** Activity no longer repeats the agents at work. Agents that are working appear in the sidebar's **Agents** list; click one to see its story here. If the sidebar is hidden or its Agents list is folded away, those runs appear here under **Agents at work**. Activity lists:
 
 - **Running without an agent**: jobs and processes that no agent owns, with where they run and for how long, for example `shop, 41 min`. Click one to go to its pane.
+- **Workflows**: each workflow run, running, failed or done, with its name and how far it got. Click one to see its card.
 - **Finished today**, **Yesterday** and **Earlier**: finished runs, each group with a count. A row reads the agent's name, then its kind, how many files its Git evidence lists, and the time it finished (for example `Claude, 11 files, 9:40`). Yesterday's rows leave out the time. A part that Core did not record, such as the kind or the file count from an older service, is left out. Nothing is guessed.
 
 A run that failed shows **Failed**, a run that ended without a recorded outcome shows **Ended** or **Ended at restart**, and a finished run that is still open in a pane shows **Done** in the done colour. A run that succeeded carries no word of its own: its group says it finished.

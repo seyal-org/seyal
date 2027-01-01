@@ -60,9 +60,6 @@ impl App {
             }
             return true;
         }
-        if field.kind == Kind::Secret {
-            return self.workflows_secret_key(key, text);
-        }
         let selected = Line {
             text: &field.value,
             edit: &field.edit,
@@ -76,6 +73,18 @@ impl App {
                     if let Some(form) = &mut self.workflows.form {
                         let focus = form.focus;
                         let field = &mut form.fields[focus];
+                        // A secret is never copied out of its box, and has no undo history.
+                        if field.kind == Kind::Secret
+                            && matches!(
+                                command,
+                                EditCommand::Copy
+                                    | EditCommand::Cut
+                                    | EditCommand::Undo
+                                    | EditCommand::Redo
+                            )
+                        {
+                            return true;
+                        }
                         let changed =
                             field
                                 .edit
@@ -105,41 +114,6 @@ impl App {
         true
     }
 
-    /// A secret: typed, pasted, or cut back. Nothing else, and nothing shown.
-    fn workflows_secret_key(&mut self, key: &WinitKey, text: Option<&str>) -> bool {
-        match self.line_key(key, None) {
-            Some(LineKey::Paste(text)) => self.workflows_form_text(&text),
-            Some(LineKey::Edit(EditCommand::Delete(_))) => {
-                let whole = self.modifiers.alt_key()
-                    || self.modifiers.super_key()
-                    || self.modifiers.control_key();
-                if let Some(form) = &mut self.workflows.form {
-                    let focus = form.focus;
-                    let value = &mut form.fields[focus].value;
-                    if whole {
-                        value.clear();
-                    } else {
-                        value.pop();
-                    }
-                }
-                self.workflows_form_changed();
-            }
-            Some(_) => {}
-            None => {
-                let chorded = self.modifiers.control_key() || self.modifiers.super_key();
-                if matches!(
-                    key,
-                    WinitKey::Character(_) | WinitKey::Named(NamedKey::Space)
-                ) && !chorded
-                    && let Some(text) = text
-                {
-                    self.workflows_form_text(text);
-                }
-            }
-        }
-        true
-    }
-
     /// Typed or pasted text, into the field that has focus, as one line.
     pub(in crate::app) fn workflows_form_text(&mut self, text: &str) {
         let Ok(line) = form::field_line(text) else {
@@ -155,15 +129,7 @@ impl App {
         if line.is_empty() || field.kind.chosen() {
             return;
         }
-        let inserted = if field.kind == Kind::Secret {
-            let fits = field.value.len() + line.len() <= VALUE_MAX;
-            if fits {
-                field.value.push_str(&line);
-            }
-            fits
-        } else {
-            field.edit.insert(&mut field.value, &line, VALUE_MAX)
-        };
+        let inserted = field.edit.insert(&mut field.value, &line, VALUE_MAX);
         if inserted {
             self.workflows_form_changed();
         }

@@ -104,9 +104,6 @@ struct Shared {
     screen: Arc<Screen>,
     colors: colors::ColorLog,
     shell_phase: ShellPhase,
-    /// The cursor is at the recorded start of the prompt's input; the shell reported text once.
-    input_clean: bool,
-    text_seen: bool,
     kube_front: Option<bool>,
     kube_fresh: bool,
     /// Bumps whenever `screen` changes.
@@ -1420,7 +1417,6 @@ mod reap;
 mod rejected;
 mod report_poll;
 mod screen_check;
-pub(crate) mod workflow_step;
 use screen_check::exact_screen;
 mod termination;
 #[cfg(test)]

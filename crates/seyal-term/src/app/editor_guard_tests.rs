@@ -17,6 +17,7 @@ const GENERATED_TEXT: &[(&str, &str)] = &[
         r#"chip.label.push_str(" \u{b7} last saved");"#,
     ),
     ("cx/new_host.rs", "last.0.push_str(&word);"),
+    ("workflows/model.rs", "text.push('\\n');"),
     ("cx/scopes.rs", r#"row.spoken.push_str(", your default");"#),
     ("agent_ui.rs", r#"text.push_str(&format!(" ({detail})"));"#),
     (

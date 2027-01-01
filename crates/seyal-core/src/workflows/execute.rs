@@ -4,7 +4,6 @@ use super::{
     child,
     fill::{self, Answer, Secret, Shell},
     model::{PromptKind, Workflow},
-    pane::{self, Mode},
     records::{self, Entry, RECORD_LIMIT, Record, Runs, run_view},
     run::{Run, StepStatus},
     target::{Invocation, Protected, Review, Target},
@@ -218,17 +217,7 @@ pub(super) fn start(rt: &Arc<Runtime>, args: Start) -> CallResult {
     }
     let answers = values(&stored.workflow, args.answers, args.secrets)?;
     preflight(&stored.workflow, &answers, invocation.shell)?;
-    let mode = if args.type_only {
-        Mode::Child
-    } else {
-        pane::choose(
-            rt,
-            &args.target,
-            &stored.workflow,
-            &answers,
-            invocation.shell,
-        )?
-    };
+    refuse_second_run(rt, &args.target, None)?;
     if args.type_only {
         let mut defs = rt.workflows.definitions.locked();
         defs.accept(rt, &stored)?;
@@ -251,7 +240,6 @@ pub(super) fn start(rt: &Arc<Runtime>, args: Start) -> CallResult {
     let mut defs = rt.workflows.definitions.locked();
     defs.accept(rt, &stored)?;
     let mut run = Run::new(stored.revision(), stored.workflow.steps().len()).map_err(failure)?;
-    run.set_mode(mode.name());
     if person(rt, &caller) {
         defs.remember(&stored, &answers);
     }
@@ -443,7 +431,7 @@ pub(super) fn resume(rt: &Arc<Runtime>, args: Resume) -> CallResult {
     };
     let target = &record.target;
     can_run(rt, &caller, target, false)?;
-    pane::refuse_second_run(rt, target, Some(&args.run_id))?;
+    refuse_second_run(rt, target, Some(&args.run_id))?;
     records::owner(rt, &caller)?;
     let stored = rt
         .workflows
@@ -457,9 +445,8 @@ pub(super) fn resume(rt: &Arc<Runtime>, args: Resume) -> CallResult {
         ));
     }
     let invocation = target.resolve(rt, stored.project.as_deref())?;
-    // A run in the person's pane follows the person's own `cd`.
-    let in_pane = record.step_run.mode == "pane";
-    if (!in_pane && (invocation.cwd != record.cwd || invocation.identity != record.cwd_identity))
+    if invocation.cwd != record.cwd
+        || invocation.identity != record.cwd_identity
         || invocation.program != record.shell
     {
         return Err(err(
@@ -565,12 +552,12 @@ pub(super) fn resume(rt: &Arc<Runtime>, args: Resume) -> CallResult {
     Ok(response)
 }
 
-pub(super) struct Work {
-    pub(super) stored: Stored,
-    pub(super) invocation: Invocation,
-    pub(super) caller: Caller,
-    pub(super) protected: Vec<Protected>,
-    pub(super) safe_answers: BTreeMap<String, String>,
+struct Work {
+    stored: Stored,
+    invocation: Invocation,
+    caller: Caller,
+    protected: Vec<Protected>,
+    safe_answers: BTreeMap<String, String>,
 }
 
 fn launch(rt: &Arc<Runtime>, id: String, work: Work, runs: &mut Runs) -> Result<(), ErrorBody> {
@@ -597,30 +584,14 @@ fn launch(rt: &Arc<Runtime>, id: String, work: Work, runs: &mut Runs) -> Result<
 }
 
 fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle::Lifecycle) {
-    let (target, mode) = {
+    let target = {
         let mut runs = rt.workflows.runs.locked();
         let Ok(entry) = runs.find(id) else { return };
-        let mode = match entry.record.step_run.mode.as_str() {
-            "pane" => Mode::Pane,
-            "joined" => Mode::Joined,
-            _ => Mode::Child,
-        };
-        (entry.record.target.clone(), mode)
+        entry.record.target.clone()
     };
     let result = (|| -> Result<(), ErrorBody> {
-        if mode == Mode::Joined {
-            return pane::send_joined(rt, id, &work, &target, life);
-        }
         loop {
-            if mode == Mode::Pane && !pane::await_free(rt, id, &work, &target, life)? {
-                return Ok(());
-            }
-            let permitted = if mode == Mode::Pane {
-                allowed_in_pane(rt, &work, &target)
-            } else {
-                allowed(rt, &work, &target)
-            };
-            if life.stopping() || !permitted {
+            if life.stopping() || !allowed(rt, &work, &target) {
                 return Err(err("denied", "workflow execution is no longer authorized"));
             }
             let mut runs = rt.workflows.runs.locked();
@@ -643,31 +614,39 @@ fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle:
             runs.persist(rt)?;
             drop(runs);
             let begun = std::time::Instant::now();
-            let (outcome, took) = if mode == Mode::Pane
-                && dispatch.prepared.environment.is_empty()
-                && !pane::differs_in_a_pane(&dispatch.prepared.command)
-            {
-                pane::step(rt, id, &work, &target, life, &dispatch.prepared.command)
-            } else {
-                if mode == Mode::Pane {
-                    // A secret is never typed, and a step an interactive shell would read
-                    // differently keeps its private child.
-                    rt.workflows
-                        .runs
-                        .locked()
-                        .find(id)?
-                        .run
-                        .set_outside(dispatch.index);
+            let outcome = match child::spawn(rt, &work.invocation, &dispatch) {
+                Ok(mut child) => {
+                    let released = {
+                        let mut runs = rt.workflows.runs.locked();
+                        let pending = runs
+                            .find(id)
+                            .is_ok_and(|entry| !entry.record.step_run.stopped);
+                        if pending && !life.stopping() {
+                            rt.while_granted(work.caller.grant(), || child::release(&mut child))
+                        } else {
+                            None
+                        }
+                    };
+                    rt.emit("workflow.changed", json!({}));
+                    match released {
+                        Some(Ok(())) => wait(rt, id, &work, life, child),
+                        cancelled => {
+                            crate::childenv::kill_group(&mut child);
+                            rt.workflows.children.locked().remove(&(child.id() as i32));
+                            cancelled.map(|_| false)
+                        }
+                    }
                 }
-                (child_step(rt, id, &work, life, &dispatch), None)
+                Err(_) => Some(false),
             };
-            let took = took.unwrap_or_else(|| begun.elapsed().as_millis() as u64);
             let mut runs = rt.workflows.runs.locked();
             let entry = runs.find(id)?;
             if entry.record.step_run.stopped {
                 return Ok(());
             }
-            entry.run.set_duration(dispatch.index, took);
+            entry
+                .run
+                .set_duration(dispatch.index, begun.elapsed().as_millis() as u64);
             entry
                 .run
                 .finish(dispatch.index, &dispatch.attempt_id, outcome)
@@ -677,6 +656,9 @@ fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle:
                 return Ok(());
             }
             runs.persist(rt)?;
+            drop(runs);
+            // The window reads the runs when told: a step ended.
+            rt.emit("workflow.changed", json!({}));
         }
     })();
     let mut runs = rt.workflows.runs.locked();
@@ -712,51 +694,26 @@ fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle:
     rt.emit("workflow.changed", json!({"persisted":persisted}));
 }
 
-fn child_step(
-    rt: &Runtime,
-    id: &str,
-    work: &Work,
-    life: &crate::runtime::lifecycle::Lifecycle,
-    dispatch: &super::run::Dispatch,
-) -> Option<bool> {
-    match child::spawn(rt, &work.invocation, dispatch) {
-        Ok(mut child) => {
-            let released = {
-                let mut runs = rt.workflows.runs.locked();
-                let pending = runs
-                    .find(id)
-                    .is_ok_and(|entry| !entry.record.step_run.stopped);
-                if pending && !life.stopping() {
-                    rt.while_granted(work.caller.grant(), || child::release(&mut child))
-                } else {
-                    None
-                }
-            };
-            rt.emit("workflow.changed", json!({}));
-            match released {
-                Some(Ok(())) => wait(rt, id, work, life, child),
-                cancelled => {
-                    crate::childenv::kill_group(&mut child);
-                    rt.workflows.children.locked().remove(&(child.id() as i32));
-                    cancelled.map(|_| false)
-                }
-            }
-        }
-        Err(_) => Some(false),
+/// One run at a time for a pane: two would both start from, and both report into, one place.
+fn refuse_second_run(rt: &Runtime, target: &Target, this: Option<&str>) -> Result<(), ErrorBody> {
+    let Some(pane) = &target.session else {
+        return Ok(());
+    };
+    let busy = rt.workflows.runs.locked().entries.iter().any(|entry| {
+        entry.active
+            && this != Some(entry.record.step_run.run_id.as_str())
+            && entry.record.target.session.as_ref() == Some(pane)
+    });
+    if busy {
+        return Err(err(
+            "unavailable",
+            "another workflow is running for this pane",
+        ));
     }
+    Ok(())
 }
 
-pub(super) fn allowed(rt: &Runtime, work: &Work, target: &Target) -> bool {
-    permitted(rt, work, target, true)
-}
-
-/// As `allowed`, for a run in the person's pane: the person's own `cd` moves the directory the
-/// run started in, so only the program, the grant and the protection must be the same.
-pub(super) fn allowed_in_pane(rt: &Runtime, work: &Work, target: &Target) -> bool {
-    permitted(rt, work, target, false)
-}
-
-fn permitted(rt: &Runtime, work: &Work, target: &Target, same_directory: bool) -> bool {
+fn allowed(rt: &Runtime, work: &Work, target: &Target) -> bool {
     (rt.st.dir.is_none() || rt.owns_state_dir())
         && work.stored.has_current_project_root()
         && (person(rt, &work.caller) || rt.pack_gate("job.start").is_ok())
@@ -768,9 +725,8 @@ fn permitted(rt: &Runtime, work: &Work, target: &Target, same_directory: bool) -
             .resolve(rt, work.stored.project.as_deref())
             .is_ok_and(|now| {
                 now.program == work.invocation.program
-                    && (!same_directory
-                        || (now.cwd == work.invocation.cwd
-                            && now.identity == work.invocation.identity))
+                    && now.cwd == work.invocation.cwd
+                    && now.identity == work.invocation.identity
             })
 }
 

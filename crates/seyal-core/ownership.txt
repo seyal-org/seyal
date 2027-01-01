@@ -44,9 +44,6 @@ engine/vt/command_results.rs terminal
 session.rs terminal
 session terminal
 session/command_results.rs terminal
-session/workflow_step.rs terminal
-workflows/pane.rs agents
-workflows/pane_tests.rs agents
 session/message.rs terminal
 session/report_capture.rs terminal
 session/zsh_prompt_end.rs terminal
@@ -149,6 +146,7 @@ workflows/save_approval.rs agents
 workflows/target.rs agents
 workflows/tests_actions.rs agents
 workflows/tests_p27.rs agents
+workflows/tests_stop.rs agents
 workflows agents
 agents/manifest/hook_profile.rs agents
 agents/task_live_text.rs agents

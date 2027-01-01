@@ -234,12 +234,6 @@ impl Run {
         self.record.ended = None;
         Ok(index)
     }
-    pub(super) fn set_mode(&mut self, mode: &str) {
-        self.record.mode = mode.into();
-    }
-    pub(super) fn set_waiting(&mut self, waiting: bool) {
-        self.record.waiting = waiting;
-    }
     pub(super) fn set_ended(&mut self, why: &str) {
         self.record.ended = Some(why.into());
     }
@@ -247,22 +241,6 @@ impl Run {
         let count = self.record.steps.len();
         self.record.durations_ms.resize(count, None);
         self.record.durations_ms[index] = Some(ms);
-    }
-    pub(super) fn set_outside(&mut self, index: usize) {
-        let count = self.record.steps.len();
-        self.record.outside.resize(count, false);
-        self.record.outside[index] = true;
-    }
-    /// One joined line was sent: the shell decides where it stops, so no step is known.
-    pub(super) fn sent_joined(&mut self) -> Result<(), Error> {
-        for index in 0..self.record.steps.len() {
-            if self.record.steps[index] != StepStatus::NotStarted {
-                return Err(Error::State("run already started"));
-            }
-            self.record.steps[index] = StepStatus::Unknown;
-            self.record.attempts[index] = Some(random_id()?);
-        }
-        Ok(())
     }
     pub(crate) fn stop(&mut self) {
         self.record.stopped = true;
