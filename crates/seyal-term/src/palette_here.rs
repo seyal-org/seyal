@@ -24,17 +24,15 @@ pub(super) enum Place {
 /// The commands of each place, best first. Every id is a typed Core action (or a palette row key).
 const SHELL: &[&str] = &[
     "agent.start",
-    "diff.view",
     "pane.split",
     "worktree.create",
     "session.find",
 ];
 const AGENT: &[&str] = &[
     "agent.handover",
-    "agent.interrupt",
-    "diff.view",
     "agent.rename",
     "agent.snooze",
+    "agent.interrupt",
 ];
 const CLUSTER: &[&str] = &[
     "kube.pods",
@@ -59,7 +57,7 @@ const CONNECTIONS: &[&str] = &[
 ];
 
 impl Place {
-    fn commands(&self) -> &'static [&'static str] {
+    pub(super) fn commands(&self) -> &'static [&'static str] {
         match self {
             Place::Shell => SHELL,
             Place::Agent => AGENT,
@@ -82,6 +80,34 @@ impl Place {
     }
 }
 
+/// Whether a command interrupts, stops, closes, deletes, sends or asks first. Such a command
+/// never stands first: Return by habit must not do harm.
+pub(super) fn risky(id: &str, row: &Value) -> bool {
+    const WORDS: &[&str] = &[
+        "interrupt",
+        "close",
+        "stop",
+        "terminate",
+        "delete",
+        "remove",
+        "send",
+        "broadcast",
+        "reset",
+        "disconnect",
+        "kill",
+        "cancel",
+        "revert",
+        "clear",
+        "quit",
+        "shutdown",
+    ];
+    WORDS.iter().any(|w| id.contains(w))
+        || row["confirm"] == true
+        || row["args"]
+            .as_array()
+            .is_some_and(|args| args.iter().any(|a| a["name"] == "confirm"))
+}
+
 /// The rows of `place` among `rows` (Core's and the window's), each under the place's heading.
 /// `taken` are the keys already listed higher up (Favorites, Recent), which are not repeated.
 pub(super) fn rows(place: &Place, rows: &[Value], taken: &[String]) -> Vec<Value> {
@@ -94,7 +120,6 @@ pub(super) fn rows(place: &Place, rows: &[Value], taken: &[String]) -> Vec<Value
         let Some(row) = rows.iter().find(|row| {
             key_of(row) == *id
                 && row["available"] != false
-                && row["advanced"] != true
                 && row["more"] != true
                 && row["palette_destination"].is_null()
         }) else {
@@ -105,8 +130,13 @@ pub(super) fn rows(place: &Place, rows: &[Value], taken: &[String]) -> Vec<Value
         }
         let mut row = row.clone();
         row["section"] = json!(heading);
+        // The place names it, so it is listed here although browsing otherwise hides advanced
+        // commands; it is not an advanced row under this heading.
+        row["advanced"] = json!(false);
         out.push(row);
     }
+    // Harmless rows first, in table order; a risky one is only ever listed after them.
+    out.sort_by_key(|row| risky(key_of(row), row));
     out
 }
 
@@ -117,7 +147,6 @@ mod tests {
     fn pool() -> Vec<Value> {
         [
             "agent.start",
-            "diff.view",
             "pane.split",
             "worktree.create",
             "session.find",
@@ -136,7 +165,7 @@ mod tests {
     fn each_place_lists_its_own_commands_under_its_heading_at_most_five() {
         let pool = pool();
         let shell = rows(&Place::Shell, &pool, &[]);
-        assert_eq!(shell.len(), 5);
+        assert_eq!(shell.len(), 4);
         assert!(shell.iter().all(|r| r["section"] == "For this shell"));
         assert_eq!(shell[0]["name"], "agent.start");
         let agent = rows(&Place::Agent, &pool, &[]);
@@ -150,11 +179,48 @@ mod tests {
     }
 
     #[test]
+    fn no_place_ever_lists_a_risky_command_first() {
+        for place in [
+            Place::Shell,
+            Place::Agent,
+            Place::Cluster(None),
+            Place::Server,
+            Place::Connections,
+        ] {
+            let pool: Vec<Value> = place
+                .commands()
+                .iter()
+                .rev()
+                .map(|id| json!({"name": id, "title": id, "available": true}))
+                .collect();
+            let listed = rows(&place, &pool, &[]);
+            assert!(!listed.is_empty());
+            assert!(
+                !risky(key_of(&listed[0]), &listed[0]),
+                "{place:?} starts with {}",
+                key_of(&listed[0])
+            );
+        }
+        let agent = rows(
+            &Place::Agent,
+            &Place::Agent
+                .commands()
+                .iter()
+                .map(|id| json!({"name": id, "available": true}))
+                .collect::<Vec<_>>(),
+            &[],
+        );
+        assert_eq!(key_of(agent.last().unwrap()), "agent.interrupt");
+        let asks = json!({"name":"x.y","args":[{"name":"confirm"}]});
+        assert!(risky("x.y", &asks));
+    }
+
+    #[test]
     fn what_cannot_run_is_not_listed_and_a_command_never_stands_twice() {
         let mut pool = pool();
         pool[0]["available"] = json!(false);
-        let shell = rows(&Place::Shell, &pool, &["diff.view".into()]);
+        let shell = rows(&Place::Shell, &pool, &["pane.split".into()]);
         let names: Vec<_> = shell.iter().filter_map(|r| r["name"].as_str()).collect();
-        assert_eq!(names, ["pane.split", "worktree.create", "session.find"]);
+        assert_eq!(names, ["worktree.create", "session.find"]);
     }
 }

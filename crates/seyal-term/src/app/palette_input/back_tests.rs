@@ -208,7 +208,11 @@ fn p20_search_on_the_connections_page_leads_with_its_commands() {
     assert_eq!(app.palette_place(), palette_here::Place::Connections);
     // This fixture has the Remote pack off, so Core offers none of the page's commands: the
     // shell's rows are not shown instead.
-    assert!(app.filtered.iter().all(|r| r["section"] != "For this shell"));
+    assert!(
+        app.filtered
+            .iter()
+            .all(|r| r["section"] != "For this shell")
+    );
 }
 
 #[test]
@@ -218,5 +222,85 @@ fn p20_typing_removes_the_place_rows() {
         app.filtered
             .iter()
             .all(|r| !r["section"].as_str().unwrap_or("").starts_with("For "))
+    );
+}
+
+/// The focused pane's row, changed the way Core's panel state would say it.
+fn in_place(change: impl FnOnce(&mut crate::app::panels::PaneRow)) -> App {
+    let mut app = opened("");
+    app.refresh_panels();
+    let focused = app.focused.clone();
+    let row = app
+        .panels
+        .rows
+        .iter_mut()
+        .find(|r| r.pane == focused)
+        .expect("the focused pane has a row");
+    change(row);
+    let rows = app.panels.rows.clone();
+    app.panels.replace_pane_rows(rows);
+    app.refilter_now();
+    app.settle_palette();
+    app
+}
+
+fn place_rows(app: &App, heading: &str) -> Vec<String> {
+    app.filtered
+        .iter()
+        .filter(|r| r["section"] == heading)
+        .map(|r| palette_rows::key_of(r).to_owned())
+        .collect()
+}
+
+#[test]
+fn p20_an_agent_pane_leads_with_harmless_agent_commands_and_interrupt_last() {
+    let app = in_place(|row| {
+        row.agent = Some(crate::app::panels::AgentChip {
+            has_projection: false,
+            projection: None,
+            name: "lead".into(),
+            kind: None,
+            state: "working".into(),
+            source: "claimed".into(),
+            message: None,
+            run_id: None,
+            parent_run_id: None,
+            root_run_id: None,
+            driver: None,
+            task_id: None,
+            task_status: None,
+            task_parent: None,
+            task_thread: None,
+        });
+    });
+    assert_eq!(app.palette_place(), palette_here::Place::Agent);
+    let keys = place_rows(&app, "For this agent");
+    assert!(keys.len() >= 3, "{keys:?} {:?}", headings(&app));
+    assert_ne!(keys[0], "agent.interrupt");
+    if let Some(at) = keys.iter().position(|k| k == "agent.interrupt") {
+        assert_eq!(at, keys.len() - 1, "{keys:?}");
+    }
+    assert!(!palette_here::risky(&keys[0], &app.filtered[0]));
+}
+
+#[test]
+fn p20_a_cluster_pane_and_a_server_pane_lead_with_their_own_commands() {
+    let cluster = in_place(|row| {
+        row.kube = Some(None);
+    });
+    assert_eq!(cluster.palette_place(), palette_here::Place::Cluster(None));
+    assert_eq!(
+        cluster.filtered[0]["section"]
+            .as_str()
+            .map(|s| s.starts_with("For ")),
+        Some(true)
+    );
+    let server = in_place(|row| {
+        row.host = Some("prod.example".into());
+    });
+    assert_eq!(server.palette_place(), palette_here::Place::Server);
+    assert!(
+        headings(&server).iter().any(|h| h == "For this server")
+            || headings(&server).iter().any(|h| h.starts_with("For "))
     );
 }

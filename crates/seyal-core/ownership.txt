@@ -92,6 +92,7 @@ themes/save_new.rs workspace
 # Outside Core src: crates/seyal-term/src/app/palette_input/back_tests.rs owns palette back-navigation coverage.
 # Outside Core src: crates/seyal-term/src/palette_here.rs owns the commands that fit each place.
 # Outside Core src: crates/seyal-term/src/app/palette_input/forms_audit_tests.rs owns the audit of every form.
+# Outside Core src: crates/seyal-term/src/app/palette_input/menus_tests.rs owns the Cmd-K and right-click contract.
 # Outside Core src: crates/seyal-term/src/app/palette_input/saved_rows.rs owns saved Term command lookup.
 # Outside Core src: crates/seyal-term/src/app/palette_input/search_order_tests.rs owns palette search order coverage.
 userconfig.rs workspace

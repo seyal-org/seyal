@@ -113,6 +113,7 @@ impl Pick {
             duration: None,
             settings: Vec::new(),
             setting_form: None,
+            previewing: None,
         }
     }
 

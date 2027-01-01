@@ -97,36 +97,28 @@ fn the_key_on_a_saved_layout_lists_its_actions_and_escape_returns_to_the_row() {
 }
 
 #[test]
-fn delete_layout_removes_the_chosen_layout_after_a_card_and_without_typing_its_name() {
+fn delete_layout_does_not_ask_and_the_notice_undoes_it() {
     let mut app = on_layouts(&["dev", "review"]);
     app.selected = 1;
     press_actions_key(&mut app);
     app.selected = 1;
     named(&mut app, NamedKey::Enter);
-    assert_eq!(app.overlay, Overlay::Confirm, "it asks before it deletes");
-    let card = app.confirm.clone().expect("the card");
+    assert_ne!(app.overlay, Overlay::Confirm, "it does not ask");
+    assert!(app.confirm.is_none());
+    for _ in 0..200 {
+        if saved_layouts(&app) == ["dev"] {
+            break;
+        }
+        app.poll_palette();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(saved_layouts(&app), ["dev"], "the row is the target");
     assert_eq!(
-        card.title, "Delete Layout?",
-        "the card uses the menu's words"
-    );
-    assert_eq!(card.label, "Delete Layout");
-    assert!(card.detail.contains("saved layouts"), "{}", card.detail);
-    assert_eq!(card.action, "layout.template.delete");
-    assert_eq!(
-        card.params,
-        json!({"name": "review"}),
-        "the row is the target"
-    );
-    assert_eq!(saved_layouts(&app), ["dev", "review"], "nothing yet");
-    let params = card.accepted_params();
-    assert!(
-        params.get("confirm").is_none(),
-        "the action takes no confirm: {params}"
-    );
-    app.launch_action(card.action, params);
-    assert_eq!(saved_layouts(&app), ["dev"]);
-    assert_eq!(
-        app.undo_toast.as_ref().unwrap().toast.title,
+        app.undo_toast
+            .as_ref()
+            .expect("Undo in the notice")
+            .toast
+            .title,
         "Deleted “review”"
     );
     app.undo_toast_action();
@@ -173,7 +165,15 @@ fn a_tab_in_the_palette_list_has_a_menu_and_a_command_row_does_not() {
         .and_then(|p| p.menu.as_ref())
         .expect("menu");
     assert_eq!(menu.subject.kind, "tab");
-    assert_eq!(titles(&app), ["Rename Tab", "Close Tab"]);
+    assert_eq!(
+        titles(&app),
+        [
+            "Rename Tab\u{2026}",
+            "Move into Another Tab\u{2026}",
+            "Close Other Tabs",
+            "Close Tab"
+        ]
+    );
     named(&mut app, NamedKey::Escape);
     assert!(app.pick.is_none(), "back in the list it came from");
     assert_eq!(app.selected, tab_row);

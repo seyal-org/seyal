@@ -375,6 +375,11 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
     let jumps: Vec<_> = app
         .filtered
         .iter()
+        .skip_while(|row| {
+            row["section"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("For "))
+        })
         .take_while(|row| row["tab"].is_object())
         .collect();
     assert_eq!(jumps.len(), 2, "{:?}", app.filtered);
@@ -382,6 +387,9 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
     assert!(
         app.filtered
             .iter()
+            .skip_while(|row| row["section"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("For ")))
             .skip(2)
             .all(|row| !row["tab"].is_object() && !row["run"].is_object())
     );

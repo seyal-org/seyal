@@ -6,6 +6,9 @@
 use super::*;
 use super::{form_build, pick, row_actions};
 
+/// Menu items whose result `edit.undo` reverses in Core, and whose notice offers Undo.
+const UNDOABLE: &[&str] = &["layout.template.delete"];
+
 impl App {
     /// The palette's favorite and actions chords are the lists' too; reads the live settings.
     pub(super) fn read_list_keys(&mut self, read: impl Fn(&mut Self, &str) -> Option<String>) {
@@ -96,7 +99,10 @@ impl App {
             context.cwd = None;
         }
         let mut form = form_build::generic(&row, &context);
-        form.confirm = item.destructive || form_build::asks_confirmation(&row);
+        // What Core can put back (`edit.undo`) does not ask: the notice offers Undo. Everything
+        // else that destroys asks first, as before.
+        let undoable = UNDOABLE.contains(&item.action.as_str());
+        form.confirm = !undoable && (item.destructive || form_build::asks_confirmation(&row));
         if form.fields.is_empty() && form.blocked.is_none() {
             self.run_form(form);
         } else {

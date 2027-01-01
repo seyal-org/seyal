@@ -9,6 +9,10 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 #[cfg(test)]
+#[path = "palette_input/menus_tests.rs"]
+mod menus_tests;
+
+#[cfg(test)]
 #[path = "palette_input/forms_audit_tests.rs"]
 mod forms_audit_tests;
 
@@ -150,6 +154,12 @@ impl App {
             && action_matches(&palette_rows::recording_toggle(), &form::fold(&asked));
         let latest = self.palette_latest.clone();
         let hook = self.palette_hook.clone();
+        // The place's own commands are asked for by id: Core's first page may not hold them.
+        let here_ids: Vec<&'static str> = if browsing {
+            self.palette_place().commands().to_vec()
+        } else {
+            Vec::new()
+        };
         let tx = self.palette_tx.clone();
         let proxy = self.proxy.clone();
         self.palette_pending = self.palette_dispatch.as_ref().is_some_and(|queue| {
@@ -213,7 +223,27 @@ impl App {
                             ).ok()?;
                             lookup["results"].as_array()?.iter().find(|row| row["id"] == id).cloned()
                         });
+                    let here: Vec<Value> = here_ids
+                        .iter()
+                        .filter_map(|id| {
+                            let found = worker
+                                .call(
+                                    "actions.search",
+                                    json!({"query": id, "catalogued": true,
+                                        "visibility": ["primary", "advanced"],
+                                        "context": request["context"], "limit": 10,
+                                        "brief": true}),
+                                )
+                                .ok()?;
+                            found["results"]
+                                .as_array()?
+                                .iter()
+                                .find(|row| row["id"] == *id)
+                                .cloned()
+                        })
+                        .collect();
                     json!({
+                        "here": here,
                         "params": unknown.iter().map(|m| {
                             (m.clone(), worker
                                 .call("actions.search", json!({"query": m, "limit": 30}))
@@ -477,8 +507,19 @@ impl App {
                 .filter(|row| matches!(row["section"].as_str(), Some("Favorites" | "Recent")))
                 .map(|row| palette_rows::key_of(row).to_owned())
                 .collect();
-            let here =
-                palette_here::rows(&self.palette_place(), &all_rows.unwrap_or_default(), &taken);
+            // Core's first page may not hold the place's commands: they were asked for by id.
+            let mut pool = all_rows.unwrap_or_default();
+            for result in reply["here"].as_array().into_iter().flatten() {
+                for row in rows_of(result) {
+                    if !pool
+                        .iter()
+                        .any(|p| palette_rows::key_of(p) == palette_rows::key_of(&row))
+                    {
+                        pool.push(row);
+                    }
+                }
+            }
+            let here = palette_here::rows(&self.palette_place(), &pool, &taken);
             rows.retain(|row| {
                 matches!(row["section"].as_str(), Some("Favorites" | "Recent"))
                     || !here

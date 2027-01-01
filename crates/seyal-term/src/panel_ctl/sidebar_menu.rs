@@ -123,7 +123,11 @@ impl App {
             .filter(|path| path.is_absolute())
     }
 
-    fn show_sidebar_menu(&mut self, target: NavigationTarget, anchor: super::super::Point) {
+    pub(in crate::app) fn show_sidebar_menu(
+        &mut self,
+        target: NavigationTarget,
+        anchor: super::super::Point,
+    ) {
         self.show_sidebar_menu_with(target, anchor, false);
     }
 
