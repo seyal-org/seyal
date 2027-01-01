@@ -263,8 +263,8 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "cx/pages.rs",
         "token.revoke",
-        3,
-        "Stop Access pressed, then the card's own button; and the answer's handling; a third names its reply to say which panes were kept (calls nothing)",
+        2,
+        "handling the answer and saying which panes were kept (calls nothing)",
     ),
     (
         "cx/pages_read.rs",
@@ -289,6 +289,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "host.connect",
         3,
         "a switch pressed on a host that is not connected: asked once, its guard released by the answer",
+    ),
+    (
+        "cx/pages_stop.rs",
+        "token.revoke",
+        1,
+        "Stop Access pressed, then the confirmation card's own button",
     ),
     (
         "cx/pages_wait.rs",
@@ -720,6 +726,11 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         "src/work_review.rs",
         3,
         "delegates: inbox.list/dismiss/snooze/restore",
+    ),
+    (
+        "src/workflows/tests_p27.rs",
+        1,
+        "compiled only in tests: token.revoke during a stalled workflow step",
     ),
 ];
 

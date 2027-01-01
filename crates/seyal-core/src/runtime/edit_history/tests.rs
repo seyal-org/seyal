@@ -449,7 +449,13 @@ fn a_typed_move_undo_removes_its_new_tab_and_redo_restores_it() {
     assert_eq!(history(&rt)["redo"]["label"], "Redo Move Tab");
     call(&rt, "edit.redo", json!({}));
     assert_eq!(rt.model.locked().workspaces, after_second);
-    assert!(rt.model.locked().panes.iter().any(|p| p.id == pane && p.session == "s1"));
+    assert!(
+        rt.model
+            .locked()
+            .panes
+            .iter()
+            .any(|p| p.id == pane && p.session == "s1")
+    );
     assert!(rt.closed_store.list().is_empty());
 }
 
@@ -491,7 +497,10 @@ fn pane_drag_moves_are_undoable_after_the_window_follows_the_pane() {
     assert!(rt.model.locked().panes.iter().all(|p| !p.selected));
     call(&rt, "edit.redo", json!({}));
     assert_eq!(rt.model.locked().workspaces, landed.workspaces);
-    assert_eq!(rt.model.locked().tab_history_snapshot(), landed.tab_history_snapshot());
+    assert_eq!(
+        rt.model.locked().tab_history_snapshot(),
+        landed.tab_history_snapshot()
+    );
 
     let reply = call(&rt, "pane.break_out", json!({"pane":pane}));
     let created = reply["tab"].as_str().unwrap();
@@ -518,7 +527,11 @@ fn move_undo_respects_a_later_broadcast_deselection() {
         json!({"source":{"kind":"pane","pane":pane},
                "destination":{"kind":"new_tab","workspace":from,"index":0}}),
     );
-    call(&rt, "pane.multifocus", json!({"pane":pane,"selected":false}));
+    call(
+        &rt,
+        "pane.multifocus",
+        json!({"pane":pane,"selected":false}),
+    );
     let after_clear = rt.model.locked().clone();
     let error = person(|| rt.call("edit.undo", json!({}))).unwrap_err();
     assert_eq!(error.code, "edit_conflict");
@@ -623,4 +636,47 @@ fn undo_close_refuses_when_the_original_workspace_was_removed_afterward() {
     assert_eq!(e.code, "edit_conflict");
     assert!(history(&rt)["undo"].is_null());
     assert!(rt.model.locked().panes.is_empty());
+}
+
+#[test]
+fn a_saved_host_edit_reports_the_undo_revision_of_that_very_save() {
+    let rt = Runtime::new();
+    let add = |label: &str| {
+        call(
+            &rt,
+            "host.add",
+            json!({"label":label,"host":"h.example","managed_control":false}),
+        )
+    };
+    let a = add("a")["host_id"].as_str().unwrap().to_owned();
+    let b = add("b")["host_id"].as_str().unwrap().to_owned();
+    let saved_a = call(&rt, "host.edit", json!({"host_id":a,"port":2222}));
+    let revision_a = saved_a["undo_revision"].as_u64().expect("a revision");
+    let saved_b = call(&rt, "host.edit", json!({"host_id":b,"favorite":true}));
+    let revision_b = saved_b["undo_revision"].as_u64().expect("a revision");
+    assert!(revision_b > revision_a);
+    // A's own revision is stale once B was saved: Core refuses and changes nothing.
+    let refused = person(|| rt.call("edit.undo", json!({"expected_revision": revision_a})));
+    assert_eq!(refused.unwrap_err().code, "conflict");
+    assert!(rt.host(&b).unwrap().favorite);
+    assert_eq!(rt.host(&a).unwrap().port, Some(2222));
+    call(&rt, "edit.undo", json!({"expected_revision": revision_b}));
+    assert!(!rt.host(&b).unwrap().favorite);
+    assert_eq!(rt.host(&a).unwrap().port, Some(2222));
+}
+
+#[test]
+fn a_saved_host_edit_that_changed_nothing_reports_no_undo_revision() {
+    let rt = Runtime::new();
+    let a = call(
+        &rt,
+        "host.add",
+        json!({"label":"a","host":"h.example","managed_control":false}),
+    )["host_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    call(&rt, "host.edit", json!({"host_id":a,"port":2222}));
+    let again = call(&rt, "host.edit", json!({"host_id":a,"port":2222}));
+    assert!(again.get("undo_revision").is_none(), "{again}");
 }

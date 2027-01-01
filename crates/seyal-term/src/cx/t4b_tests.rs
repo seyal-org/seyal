@@ -377,6 +377,10 @@ fn check_reply(failed: Option<usize>, detail: &str) -> Value {
         "verified": {"host_key": failed.is_none(), "authentication": failed.is_none()}})
 }
 
+/// What the test found, in one sentence.
+#[path = "test_verdict_tests.rs"]
+mod verdict;
+
 /// The Test Connection card of h1, asked by a press.
 fn testing() -> App {
     let mut app = opened_with(stub());
@@ -435,7 +439,7 @@ fn a_failed_sign_in_names_the_step_offers_the_key_and_leaves_the_rest_not_run() 
     let text = page(&app);
     for want in [
         "Sign-in refused",
-        "The host answered but did not accept id_ed25519, the key this",
+        "Permission denied",
         "Install This Key\u{2026}",
         "Use Another Key\u{2026}",
         "System check not run",

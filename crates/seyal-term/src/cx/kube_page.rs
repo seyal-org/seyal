@@ -3,8 +3,8 @@
 //!
 //! The contexts are the `kube.contexts` the view asks when it opens (Core reads the kubeconfig
 //! through the person's kubectl; no cluster is called). A cluster is asked only by a press of
-//! Show Pods or Refresh, once (`kube.pods`); nothing polls. Shell, Logs and Forward… are Core's
-//! typed actions on the selected pod.
+//! Show Pods or Refresh (`kube.pods`), or by opening the namespace picker (`kube.namespaces`).
+//! Nothing polls. Shell, Logs and Forward… are Core's typed actions on the selected pod.
 
 use std::cell::RefCell;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -33,6 +33,8 @@ mod choice;
 mod env_labels;
 #[path = "kube_places.rs"]
 mod layout;
+#[path = "kube_namespaces.rs"]
+mod namespaces;
 #[path = "kube_draw.rs"]
 mod paint;
 pub(super) use a11y::keys as a11y_keys;
@@ -41,6 +43,9 @@ use choice::{chosen_is_gone, own_namespace, selected, shown};
 use env_labels::{labels, take_labels};
 pub(super) use env_labels::{refresh, tick};
 use layout::{Places, places};
+#[cfg(test)]
+use namespaces::suggestions;
+use namespaces::{open_suggestions, suggest_key};
 use paint::{draw_list, draw_panel};
 #[cfg(test)]
 #[path = "kube_page_tests.rs"]
@@ -81,8 +86,6 @@ const PANEL_SHARE: f32 = 0.52;
 const ONE_COLUMN: f32 = 640.0;
 const INPUT: f32 = 34.0;
 const SMALL: f32 = 28.0;
-/// The most namespaces suggested.
-const SUGGESTED: usize = 8;
 
 /// The part of the page that has the keyboard.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,6 +95,8 @@ enum Focus {
     Namespace,
     Open,
     Load,
+    /// The choice between all the pods and the ones in trouble.
+    Filter,
     /// A pod row, on one of its three buttons.
     Pods(usize),
 }
@@ -134,14 +139,17 @@ struct Inner {
     /// context it was typed for: it is never used for another one.
     typed: Option<(String, String)>,
     namespace_edit: Option<(String, TextEditState)>,
+    namespace_read: Option<(String, namespaces::Read)>,
     error: Option<&'static str>,
     /// The lit namespace of the open suggestions, by name.
-    suggesting: Option<String>,
+    suggesting: Option<namespaces::Choice>,
     pods: Option<Pods>,
     /// The context, namespace and request number a read is on its way for.
     loading: Option<(String, String, u64)>,
     /// The lit pod's row; [`NO_POD`] when the one chosen is gone.
     pod: usize,
+    /// Only the pods in trouble are listed.
+    problems_only: bool,
     /// The lit pod's name, kept over a read that failed.
     kept_pod: Option<String>,
     focus: Focus,
@@ -226,6 +234,7 @@ pub(super) fn take_contexts(app: &App, value: &Value) {
     if chosen_is_gone(&state) {
         state.focus = Focus::List;
         state.suggesting = None;
+        state.namespace_read = None;
     }
     state.problem = problem;
     state.recent = recent;
@@ -235,6 +244,9 @@ pub(super) fn take_contexts(app: &App, value: &Value) {
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     if name == "connections.environments" {
         return take_labels(app, value);
+    }
+    if name == namespaces::ACTION {
+        return namespaces::answered(app, value);
     }
     if name != "kube.pods" {
         return false;
@@ -284,6 +296,11 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     true
 }
 
+/// The rows that are listed: all of them, or only the pods in trouble.
+fn visible(rows: &[PageRow], problems_only: bool) -> impl Iterator<Item = &PageRow> {
+    rows.iter().filter(move |r| !problems_only || r.problem)
+}
+
 /// The selection stays with its pod, not with its row number: one that is gone leaves nothing
 /// chosen.
 fn keep_pod(state: &mut Inner, read: &Pods) {
@@ -292,21 +309,22 @@ fn keep_pod(state: &mut Inner, read: &Pods) {
         .as_ref()
         .filter(|p| p.context == read.context && p.namespace == read.namespace);
     let same = before.is_some();
-    let lit = before.and_then(|p| p.rows.get(state.pod));
+    let only = state.problems_only;
+    let lit = before.and_then(|p| visible(&p.rows, only).nth(state.pod));
     let was = lit.map(|r| r.name.clone()).or(state.kept_pod.take());
     if read.problem.is_some() {
         state.kept_pod = was.filter(|_| same);
         return;
     }
     state.pod = match was.filter(|_| same) {
-        Some(name) => read
-            .rows
-            .iter()
+        Some(name) => visible(&read.rows, only)
             .position(|r| r.name == name)
             .unwrap_or(NO_POD),
         None if same && state.pod == NO_POD => NO_POD,
         None if state.pod == NO_POD => 0,
-        None => state.pod.min(read.rows.len().saturating_sub(1)),
+        None => state
+            .pod
+            .min(visible(&read.rows, only).count().saturating_sub(1)),
     };
     if state.pod == NO_POD && matches!(state.focus, Focus::Pods(_)) {
         state.focus = Focus::Load;
@@ -340,27 +358,6 @@ fn namespace(app: &App, context: &Context) -> String {
         .filter(|(of, _)| *of == context.name)
         .map(|(_, value)| value.clone())
         .unwrap_or_else(|| own_namespace(context).to_owned())
-}
-
-/// The namespaces to offer: the context's own, then those opened before, newest first.
-fn suggestions(app: &App, context: &Context) -> Vec<(String, String)> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
-    let own = own_namespace(context).to_owned();
-    let mut out = vec![(own, "Default".to_owned())];
-    for recent in &app.cx.kube.0.borrow().recent {
-        if recent.context == context.name {
-            let used = format!("Used {}", hosts::ago(recent.last_ms, now));
-            match out.iter_mut().find(|(n, _)| *n == recent.namespace) {
-                Some(there) if there.1 == "Default" => there.1 = used,
-                Some(_) => {}
-                None => out.push((recent.namespace.clone(), used)),
-            }
-        }
-    }
-    out.truncate(SUGGESTED);
-    out
 }
 
 /// The last read of `context` and what the namespace field says now.
@@ -402,8 +399,61 @@ fn shown_pods(app: &App, context: &Context) -> Shown {
         Some(Pods {
             problem: Some(why), ..
         }) => Shown::Failed(why),
-        Some(read) => Shown::Listed(read),
+        Some(mut read) => {
+            let only = app.cx.kube.0.borrow().problems_only;
+            if only {
+                read.rows = visible(&read.rows, true).cloned().collect();
+            }
+            Shown::Listed(read)
+        }
     }
+}
+
+/// How many pods were read, and how many of them are in trouble; none before a read.
+fn pod_counts(app: &App, context: &Context) -> Option<(usize, usize)> {
+    let read = last_read(app, context).filter(|p| p.problem.is_none())?;
+    Some((
+        read.rows.len(),
+        read.rows.iter().filter(|r| r.problem).count(),
+    ))
+}
+
+/// The words of the two choices of the filter.
+fn filter_words(all: usize, problems: usize) -> [String; 2] {
+    [format!("All {all}"), format!("Problems {problems}")]
+}
+
+/// What is said when the filter leaves no pod.
+fn empty_list(pods: &Pods, problems_only: bool) -> String {
+    match (problems_only, pods.omitted > 0) {
+        (true, true) => "No problems among the pods shown.".to_owned(),
+        (true, false) => format!("No pod has a problem in namespace {}.", pods.namespace),
+        (false, true) => "No pods to show from this read.".to_owned(),
+        (false, false) => no_pods(&pods.namespace),
+    }
+}
+
+/// Shows all the pods, or only those in trouble. The pod chosen stays chosen when it is still
+/// listed.
+fn set_filter(app: &App, problems_only: bool) {
+    let mut state = app.cx.kube.0.borrow_mut();
+    if state.problems_only == problems_only {
+        return;
+    }
+    let was = state
+        .pods
+        .as_ref()
+        .and_then(|p| visible(&p.rows, state.problems_only).nth(state.pod))
+        .map(|r| r.name.clone());
+    state.problems_only = problems_only;
+    state.scroll = 0.0;
+    state.pod = match (&state.pods, was) {
+        (Some(p), Some(name)) => visible(&p.rows, problems_only)
+            .position(|r| r.name == name)
+            .unwrap_or(0),
+        _ => 0,
+    };
+    state.kept_pod = None;
 }
 
 /// The pods that can be seen and acted on.
@@ -435,11 +485,7 @@ fn heading(pods: Option<&Pods>) -> String {
 }
 
 fn pod_line(row: &PageRow) -> String {
-    if row.rest.is_empty() {
-        row.status.clone()
-    } else {
-        format!("{} \u{b7} {}", row.status, row.rest)
-    }
+    pods::state_line(row)
 }
 
 fn omitted_words(n: u64) -> String {
@@ -591,6 +637,8 @@ fn follow_search(app: &App) {
         state.selected = None;
     }
     state.query = query;
+    state.suggesting = None;
+    state.namespace_read = None;
     state.list_first = 0.0;
     state.focus = Focus::List;
 }
@@ -609,6 +657,7 @@ fn choose(app: &App, name: &str) {
         state.selected = Some(name.to_owned());
         state.typed = None;
         state.namespace_edit = None;
+        state.namespace_read = None;
         state.error = None;
         state.pod = 0;
         state.kept_pod = None;
@@ -625,7 +674,7 @@ const NAMESPACE_FACE: Face = Face {
 };
 
 fn namespace_area([x, y, w, h]: UiRect) -> UiRect {
-    [x + 11.0, y, (w - 18.0).max(0.0), h]
+    [x + 11.0, y, (w - namespaces::CHEVRON - 11.0).max(0.0), h]
 }
 
 fn namespace_editor<'a>(
@@ -786,6 +835,9 @@ fn stops(app: &App) -> Vec<Focus> {
         return out;
     };
     out.extend([Focus::Namespace, Focus::Open, Focus::Load]);
+    if pod_counts(app, &context).is_some_and(|(all, _)| all > 0) {
+        out.push(Focus::Filter);
+    }
     let chosen = app.cx.kube.0.borrow().pod != NO_POD;
     if chosen && listed(app, &context).is_some_and(|p| !p.rows.is_empty()) {
         out.extend((0..pods::ACTS.len()).map(Focus::Pods));
@@ -845,59 +897,13 @@ fn move_pod(app: &App, down: bool) {
     state.scroll = state.scroll.clamp((top + POD - room).max(0.0), top);
 }
 
-/// Opens the suggestions with the first lit.
-fn open_suggestions(app: &App) {
-    let first = selected(app).and_then(|c| suggestions(app, &c).into_iter().next());
-    app.cx.kube.0.borrow_mut().suggesting = first.map(|s| s.0);
-}
-
-fn suggest_key(app: &mut App, key: &WinitKey) -> bool {
-    let Some(lit) = app.cx.kube.0.borrow().suggesting.clone() else {
-        return false;
-    };
-    let Some(context) = selected(app) else {
-        return false;
-    };
-    let all = suggestions(app, &context);
-    // A lit name that is no longer offered: nothing is lit until an arrow lights one.
-    let at = all.iter().position(|s| s.0 == lit);
-    let name = |at: usize| all.get(at).map(|s| s.0.clone());
-    let last = all.len().saturating_sub(1);
-    let next = match key {
-        WinitKey::Named(NamedKey::ArrowDown) => name(at.map_or(0, |at| (at + 1).min(last))),
-        WinitKey::Named(NamedKey::ArrowUp) => name(at.map_or(last, |at| at.saturating_sub(1))),
-        WinitKey::Named(NamedKey::Enter) => {
-            pick(app, at.and_then(name));
-            return true;
-        }
-        WinitKey::Named(NamedKey::Escape) => None,
-        _ => return false,
-    };
-    app.cx.kube.0.borrow_mut().suggesting = next;
-    redraw(app);
-    true
-}
-
-fn pick(app: &mut App, name: Option<String>) {
-    if let Some((context, name)) = selected(app).zip(name) {
-        let mut value = namespace(app, &context);
-        namespace_editor(&mut app.cx.kube.0.borrow_mut(), &context, &mut value).apply(
-            &mut value,
-            EditCommand::SelectAll,
-            4 * NAMESPACE_LIMIT,
-        );
-        replace_namespace(app, &context, value, &name);
-    } else {
-        let mut state = app.cx.kube.0.borrow_mut();
-        state.suggesting = None;
-        state.error = None;
-    }
-    redraw(app);
-}
-
 fn activate(app: &mut App, focus: Focus, split: bool) {
     match focus {
         Focus::Load => load(app),
+        Focus::Filter => {
+            let only = !app.cx.kube.0.borrow().problems_only;
+            set_filter(app, only);
+        }
         Focus::Pods(k) => run(app, pods::ACTS[k.min(2)], split),
         Focus::List | Focus::Namespace | Focus::Open => open_shell(app, split),
     }
@@ -972,7 +978,9 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
                 Focus::Pods(_) => move_pod(app, down),
                 Focus::Namespace if down => open_suggestions(app),
                 // With no pod chosen, an arrow from the buttons above the list chooses one.
-                Focus::Open | Focus::Load if app.cx.kube.0.borrow().pod == NO_POD => {
+                Focus::Open | Focus::Load | Focus::Filter
+                    if app.cx.kube.0.borrow().pod == NO_POD =>
+                {
                     app.cx.kube.0.borrow_mut().pod = 0;
                     focus_on(app, Focus::Pods(0));
                 }
@@ -982,9 +990,32 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
         WinitKey::Named(NamedKey::Enter) => activate(app, focus, split),
         // Space presses the button that has the keyboard; elsewhere it is typed.
         WinitKey::Named(NamedKey::Space)
-            if matches!(focus, Focus::Open | Focus::Load | Focus::Pods(_)) =>
+            if matches!(
+                focus,
+                Focus::Open | Focus::Load | Focus::Filter | Focus::Pods(_)
+            ) =>
         {
             activate(app, focus, split);
+        }
+        // The choice of the filter: left is all, right is the pods in trouble.
+        WinitKey::Named(side @ (NamedKey::ArrowLeft | NamedKey::ArrowRight))
+            if focus == Focus::Filter =>
+        {
+            set_filter(app, *side == NamedKey::ArrowRight);
+        }
+        // The pod's own actions, by letter, on the pod that has the keyboard.
+        WinitKey::Character(letter)
+            if matches!(focus, Focus::Pods(_))
+                && !app.modifiers.control_key()
+                && !app.modifiers.super_key()
+                && !app.modifiers.alt_key() =>
+        {
+            match letter.to_lowercase().as_str() {
+                "s" => run(app, Act::Shell, false),
+                "l" => run(app, Act::Logs, false),
+                "f" => run(app, Act::Forward, false),
+                _ => return false,
+            }
         }
         WinitKey::Named(NamedKey::Escape) if focus != Focus::List => {
             focus_on(app, Focus::List);
@@ -1049,15 +1080,23 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
     let area = app.cx.kube.0.borrow().area;
     let at = places(app, area);
     app.cx.kube.0.borrow_mut().ring = false;
+    let chevron = namespaces::chevron_area(at.field);
+    if chevron[2] > 0.0 && contains(chevron, point) {
+        namespaces::toggle(app);
+        redraw(app);
+        return true;
+    }
     let suggesting = app.cx.kube.0.borrow().suggesting.is_some();
     if suggesting {
         let picked = at.suggest.iter().find(|(_, r)| contains(*r, point));
-        let name = picked.and_then(|(i, _)| {
+        let choice = picked.and_then(|(i, _)| {
             let context = selected(app)?;
-            suggestions(app, &context).get(*i).map(|s| s.0.clone())
+            namespaces::choices(app, &context)
+                .get(*i)
+                .map(|s| s.0.clone())
         });
-        let used = name.is_some();
-        pick(app, name);
+        let used = choice.is_some();
+        namespaces::activate(app, choice);
         if used {
             return true;
         }
@@ -1086,6 +1125,9 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
     } else if inside(at.load) {
         focus_on(app, Focus::Load);
         load(app);
+    } else if let Some(k) = at.filter_at(point) {
+        focus_on(app, Focus::Filter);
+        set_filter(app, k == 1);
     } else if let Some(k) = at.pod_button_at(point) {
         focus_on(app, Focus::Pods(k));
         run(app, pods::ACTS[k], app.modifiers.alt_key());
@@ -1151,6 +1193,19 @@ pub(super) fn wheel(app: &mut App, _page: Page, delta: MouseScrollDelta) -> bool
     let area = app.cx.kube.0.borrow().area;
     let at = places(app, area);
     let pointer = app.logical_pointer();
+    if at.suggest.iter().any(|(_, row)| contains(*row, pointer)) {
+        if let Some(context) = selected(app) {
+            namespaces::move_selection(
+                app,
+                &namespaces::choices(app, &context),
+                (travel.abs() / namespaces::ROW_HEIGHT)
+                    .ceil()
+                    .copysign(travel) as isize,
+            );
+            redraw(app);
+        }
+        return true;
+    }
     let count = shown(app).len();
     let pods = selected(app)
         .and_then(|c| listed(app, &c))
