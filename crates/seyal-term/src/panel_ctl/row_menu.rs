@@ -148,7 +148,18 @@ impl App {
 
     /// Runs Core's item `action` of the row menu of `kind` for `id`, asking only for what the
     /// row does not decide (the same path ⌘K takes).
+    /// The live agents, for the forms that name one (a window whose palette was never opened has
+    /// not read them).
+    pub(in crate::app) fn read_palette_agents(&mut self) {
+        if let Ok(Value::Array(agents)) = self.rt.call("agent.list", json!({})) {
+            self.palette_agents = agents;
+        }
+    }
+
     pub(in crate::app) fn run_core_row_item(&mut self, kind: &str, id: &str, action: &str) {
+        if kind == "agent" {
+            self.read_palette_agents();
+        }
         let asked = json!({"row": kind, "context": self.palette_scope(), "limit": 20});
         let Ok(reply) = self.rt.call("actions.search", asked) else {
             return;

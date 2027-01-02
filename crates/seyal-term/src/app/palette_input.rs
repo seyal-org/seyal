@@ -17,6 +17,10 @@ mod menus_tests;
 mod forms_audit_tests;
 
 #[cfg(test)]
+#[path = "palette_input/row_entries_tests.rs"]
+mod row_entries_tests;
+
+#[cfg(test)]
 #[path = "palette_input/list_states_tests.rs"]
 mod list_states_tests;
 

@@ -1476,21 +1476,5 @@ fn cmd_k_on_a_pod_lists_its_actions_and_a_choice_runs_on_that_pod() {
     assert_eq!(launched(&app).last().unwrap().1["pod"], "cache-0");
 }
 
-/// What the Kubernetes page says for the pods of a namespace that has none, and for one with
-/// no pod in trouble, for the table of list states (`palette_input/list_states_tests.rs`).
-pub(in crate::app) fn pods_words(problems_only: bool) -> Vec<String> {
-    let mut app = app();
-    pick_context(&mut app, "staging-eu");
-    load(&mut app);
-    let pods = if problems_only {
-        json!({"pods": [{"name": "a", "status": "Running", "ready": "1/1", "restarts": 0}]})
-    } else {
-        json!({"pods": []})
-    };
-    answered(&mut app, "kube.pods", &pods);
-    if problems_only {
-        focus_on(&app, Focus::Filter);
-        press(&mut app, NamedKey::ArrowRight);
-    }
-    said(&app)
-}
+#[path = "kube_page_for_tests.rs"]
+pub(in crate::app) mod for_tests;

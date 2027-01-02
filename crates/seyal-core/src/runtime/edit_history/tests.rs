@@ -980,7 +980,10 @@ fn undoing_a_removed_saved_host_brings_back_every_saved_field() {
     before.last_opened_ms = None;
     after.last_opened_ms = None;
     assert_eq!(after, before, "every saved field comes back");
-    assert_eq!(after.forward_rules[0].auto_start, before.forward_rules[0].auto_start);
+    assert_eq!(
+        after.forward_rules[0].auto_start,
+        before.forward_rules[0].auto_start
+    );
 }
 
 #[test]
@@ -1005,6 +1008,14 @@ fn host_list_says_when_a_connection_is_being_made() {
         .entry(id)
         .or_default()
         .push(1);
-    assert_eq!(row(&rt)["connecting"], true, "a running attempt is reported");
-    assert_eq!(row(&rt)["state"], "disconnected", "it is not a state of its own");
+    assert_eq!(
+        row(&rt)["connecting"],
+        true,
+        "a running attempt is reported"
+    );
+    assert_eq!(
+        row(&rt)["state"],
+        "disconnected",
+        "it is not a state of its own"
+    );
 }

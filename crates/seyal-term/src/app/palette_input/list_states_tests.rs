@@ -205,7 +205,7 @@ fn p20_the_same_keys_work_on_every_list() {
 /// The lists outside the palette, and what each says when it has nothing to show.
 #[test]
 fn p20_the_lists_outside_the_palette_say_what_they_are_in_each_state() {
-    use crate::app::cx::kube_page::tests::pods_words;
+    use crate::app::cx::kube_page::tests::for_tests::pods_words;
     use crate::app::cx::view::tests::empty_hosts_words;
     use crate::app::panels::tests::empty_right_panel_words;
     let said = |words: Vec<String>, want: &str| {
