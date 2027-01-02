@@ -387,8 +387,10 @@ def check_menus(window_pid):
         const read = (item, name) => {{ try {{ return item.attributes.byName(name).value(); }} catch (e) {{ return null; }} }};
         const walk = (menu, path) => {{
             for (const item of menu.menuItems()) {{
-                const title = item.name();
-                if (!title) continue;
+                const shown = item.name();
+                if (!shown) continue;
+                // Seyal's items show their shortcut as text after the name: "Copy    \u2318C".
+                const title = shown.split('    ')[0];
                 found.push({{menu: path, title, enabled: item.enabled(), key: read(item, 'AXMenuItemCmdChar'),
                     code: read(item, 'AXMenuItemCmdVirtualKey'), mods: read(item, 'AXMenuItemCmdModifiers')}});
                 if (item.menus.length) walk(item.menus[0], path + ' > ' + title);
@@ -596,8 +598,9 @@ def main(argv=None):
 
             # Quit with the menu, as a person does. The service raises a system notification meanwhile.
             osa(f"""const app = se.processes.whose({{unixId: {window}}})[0];
-                const quit = app.menuBars[0].menuBarItems[1].menus[0].menuItems.byName('Quit Seyal Dev');
-                if (!quit.exists()) throw new Error('no Quit item');
+                const quit = app.menuBars[0].menuBarItems[1].menus[0].menuItems()
+                    .find(item => (item.name() || '').split('    ')[0] === 'Quit Seyal Dev');
+                if (!quit) throw new Error('no Quit item');
                 try {{ quit.click(); }} catch (e) {{}}  // the app may be gone before it answers
                 return 'true';""")
             wait_for("the window to quit", lambda: not switcher_pids())
