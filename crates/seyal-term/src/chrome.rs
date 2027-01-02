@@ -20,6 +20,8 @@ mod footer;
 #[path = "chrome/frame.rs"]
 mod frame;
 pub(super) use footer::draw_connections_footer;
+#[cfg(test)]
+pub(super) use frame::A11Y_CLOSE_PAGE_TAB;
 pub(super) use frame::{
     A11Y_WINDOW_CONTROLS, activate_window_control, is_window_control, toolbar_surface,
     window_control_rows, window_drag_strip, window_geometry,

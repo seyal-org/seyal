@@ -443,6 +443,19 @@ impl Toolbar {
         }
         if scrolls && !compact_overflow && at + overflow_width <= region_end + 0.01 {
             controls.push((centered(at, overflow_width, BUTTON), Tool::Sessions));
+            at += overflow_width;
+        }
+        // With no capsule to carry its close button, a page tab in front has one of its own: in a
+        // window this narrow the bar has nothing else that closes it (and no menu bar on Linux).
+        if strip.is_none()
+            && app.window_tab_front()
+            && let Some(id) = app.window_tabs.front_id()
+            && at + COMPACT_BUTTON <= region_end + 0.01
+        {
+            controls.push((
+                centered(at + 4.0, COMPACT_BUTTON, COMPACT_BUTTON),
+                Tool::TabClose(id.to_owned()),
+            ));
         }
         Self {
             controls,

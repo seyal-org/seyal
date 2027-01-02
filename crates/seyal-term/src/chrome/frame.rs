@@ -65,24 +65,50 @@ const WINDOW_CONTROLS: [(u64, &str, super::Tool); 3] = [
     (0x7801_0004, "Right panel", super::Tool::Panel),
 ];
 
+/// The close button the title bar gives a page tab in front when it has no capsule.
+pub(in crate::app) const A11Y_CLOSE_PAGE_TAB: u64 = 0x7801_0006;
+
+/// The title bar's own close button of the page tab in front, when it has one.
+fn page_close(app: &App, toolbar: &super::Toolbar) -> Option<String> {
+    let id = app.window_tabs.front_id()?;
+    let tool = super::Tool::TabClose(id.to_owned());
+    toolbar.control_rect(&tool).map(|_| id.to_owned())
+}
+
 pub(in crate::app) fn window_control_rows(app: &App) -> Vec<(u64, String, bool)> {
     let toolbar = super::Toolbar::new(app, app.geometry().viewport[2]);
-    WINDOW_CONTROLS
+    let mut rows: Vec<(u64, String, bool)> = WINDOW_CONTROLS
         .iter()
         .filter(|(_, _, tool)| toolbar.control_rect(tool).is_some())
         .map(|(id, label, _)| (*id, (*label).into(), false))
-        .collect()
+        .collect();
+    if let Some(id) = page_close(app, &toolbar) {
+        let title = app
+            .window_tabs
+            .get(&id)
+            .map_or_else(String::new, |t| app.window_tabs.title_of(t));
+        rows.push((A11Y_CLOSE_PAGE_TAB, format!("Close {title} tab"), false));
+    }
+    rows
 }
 
 pub(in crate::app) fn is_window_control(node: accesskit::NodeId) -> bool {
-    WINDOW_CONTROLS.iter().any(|(id, _, _)| *id == node.0)
+    node.0 == A11Y_CLOSE_PAGE_TAB || WINDOW_CONTROLS.iter().any(|(id, _, _)| *id == node.0)
 }
 
 pub(in crate::app) fn activate_window_control(app: &mut App, node: accesskit::NodeId) -> bool {
+    let toolbar = super::Toolbar::new(app, app.geometry().viewport[2]);
+    if node.0 == A11Y_CLOSE_PAGE_TAB {
+        let Some(id) = page_close(app, &toolbar) else {
+            return false;
+        };
+        app.request_close_window_tab(&id);
+        app.sync();
+        return true;
+    }
     let Some((_, _, tool)) = WINDOW_CONTROLS.iter().find(|(id, _, _)| *id == node.0) else {
         return false;
     };
-    let toolbar = super::Toolbar::new(app, app.geometry().viewport[2]);
     if toolbar.control_rect(tool).is_none() {
         return false;
     }

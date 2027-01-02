@@ -397,3 +397,44 @@ fn a_very_narrow_window_hides_the_sidebar_and_the_tabs_stand_in_the_title_bar() 
         "and it lists the tab"
     );
 }
+
+/// With no capsule to carry it (under 640 pt the bar only has the switcher), a page tab in front
+/// has a close button of its own in the bar, and a screen reader can press it.
+#[test]
+fn a_page_tab_in_a_very_narrow_window_has_its_own_close_button_in_the_title_bar() {
+    let (mut app, _) = window(2);
+    app.viewport_size = (500, 520);
+    app.panels.tabs_titlebar = false;
+    app.cx_show(manage());
+    let toolbar = chrome::Toolbar::new(&app, 500.0);
+    assert!(toolbar.strip().is_none(), "no capsules at this width");
+    let close = toolbar
+        .control_rect(&chrome::Tool::TabClose(CONNECTIONS.into()))
+        .expect("a close button");
+    assert!(close[0] + close[2] <= 500.0 && close[2] > 0.0);
+    let rows = chrome::window_control_rows(&app);
+    assert!(
+        rows.iter()
+            .any(|(_, label, _)| label == "Close Connections tab"),
+        "{rows:?}"
+    );
+    // A press on it closes the tab (nothing typed is at risk here).
+    app.pointer = (
+        f64::from(close[0] + close[2] * 0.5) * f64::from(app.scale),
+        f64::from(close[1] + close[3] * 0.5) * f64::from(app.scale),
+    );
+    assert!(app.activate_toolbar_at_pointer());
+    assert!(!app.connections_exists());
+    // Without a page tab in front there is none.
+    let toolbar = chrome::Toolbar::new(&app, 500.0);
+    assert!(
+        toolbar
+            .control_rect(&chrome::Tool::TabClose(CONNECTIONS.into()))
+            .is_none()
+    );
+    // A screen reader's press does the same.
+    app.cx_show(manage());
+    let node = accesskit::NodeId(chrome::A11Y_CLOSE_PAGE_TAB);
+    assert!(chrome::activate_window_control(&mut app, node));
+    assert!(!app.connections_exists());
+}
