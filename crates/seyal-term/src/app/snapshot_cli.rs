@@ -529,6 +529,9 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.give_scene(give);
         } else if let Some(waiting) = step.get("waiting") {
             app.waiting_scene(waiting);
+        } else if step["layout_picker"].as_bool() == Some(true) {
+            // Choose a Layout, as the palette and the menu open it.
+            app.open_layout_picker();
         } else if step["arrange_panes"].as_bool() == Some(true) {
             app.run_command(keys::Command::ArrangePanes);
         } else if step["hints_elapse"].as_bool() == Some(true) {
@@ -883,6 +886,19 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 };
                 app.form_key(&named);
                 app.modifiers = ModifiersState::empty();
+            } else if app.overlay == Overlay::ChooseLayout
+                && matches!(key, "Enter" | "Left" | "Right" | "Up" | "Down")
+            {
+                // The layout picker's own keys (it reads them before the keymap does).
+                let named = match key {
+                    "Enter" => NamedKey::Enter,
+                    "Left" => NamedKey::ArrowLeft,
+                    "Right" => NamedKey::ArrowRight,
+                    "Up" => NamedKey::ArrowUp,
+                    _ => NamedKey::ArrowDown,
+                };
+                app.layout_picker_key(&WinitKey::Named(named), None);
+                app.sync();
             } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::WorkspaceMenu {
                 app.finish_workspace_menu(Some(app.selected));
             } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Palette {
@@ -1054,7 +1070,20 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             // A notice as the window raises it: `error` (with `title` and optional `detail`) or a
             // quick hint.
             let message = step["text"].as_str().unwrap_or("");
-            if text == "error" {
+            if text == "copied" {
+                // The words after Copy Output, as the copy itself raises them: `text` is what
+                // was copied, `lines` how many, `command` the command, `gone` a lost beginning.
+                let copied = command_results::Copied {
+                    text: String::new(),
+                    lines: step["lines"].as_u64().unwrap_or(1) as usize,
+                    beginning_gone: step["gone"] == true,
+                    command: step["command"].as_str().map(str::to_owned),
+                };
+                app.confirm(command_results::copied_notice(
+                    step["text"].as_str().unwrap_or("Output"),
+                    &copied,
+                ));
+            } else if text == "error" {
                 let title = step["title"]
                     .as_str()
                     .unwrap_or("Couldn\u{2019}t finish that");

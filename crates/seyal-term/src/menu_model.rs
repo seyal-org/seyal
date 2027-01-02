@@ -686,6 +686,38 @@ mod tests {
             .enabled
     }
 
+    /// I6.3: the Edit menu names each kind of change that Core's history holds (the words are
+    /// Core's, asserted per kind in its edit-history tests), and is dimmed when there is none.
+    #[test]
+    fn the_edit_menu_names_each_kind_of_change_it_undoes_and_redoes() {
+        for kind in [
+            "Move Tab",
+            "Move Pane",
+            "Close Pane",
+            "Close Tab",
+            "Delete Layout",
+            "Rename Workspace",
+            "Reset Settings",
+            "Delete Saved Host",
+        ] {
+            let state = MenuState {
+                edits: EditLabels::from_reply(&serde_json::json!({
+                    "revision": 7,
+                    "undo": {"label": format!("Undo {kind}")},
+                    "redo": {"label": format!("Redo {kind}")},
+                })),
+                ..MenuState::default()
+            };
+            assert!(enabled(&state, &format!("Undo {kind}")), "{kind}");
+            assert!(enabled(&state, &format!("Redo {kind}")), "{kind}");
+        }
+        let empty = MenuState {
+            edits: EditLabels::from_reply(&serde_json::json!({"undo": null, "redo": null})),
+            ..MenuState::default()
+        };
+        assert!(!enabled(&empty, "Undo") && !enabled(&empty, "Redo"));
+    }
+
     #[test]
     fn every_item_id_maps_back_to_its_action_and_ids_are_unique() {
         let all = items(&MenuState::default());

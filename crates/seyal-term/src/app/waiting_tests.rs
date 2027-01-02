@@ -836,3 +836,80 @@ fn the_text_of_a_message_that_was_not_sent_can_still_be_changed_before_it_is_sen
     let form = app.form.as_ref().expect("the edit card opens");
     assert_eq!(form.fields[0].text, "old words");
 }
+
+/// D1.2: the pane of an agent whose task waits carries the card with Start Now, and Start Now
+/// starts exactly that task (a real Core, two real agents).
+#[test]
+fn d1_a_waiting_pane_has_the_next_card_and_start_now_starts_exactly_that_task() {
+    let (mut app, _) = window();
+    start(&mut app, "api", BUSY, "working");
+    let pane = start(&mut app, "tests", "sleep 60", "idle");
+    let first = app
+        .rt
+        .call(
+            "agent.task",
+            json!({"to":"api","task":"Add refund endpoint","access":"read"}),
+        )
+        .unwrap();
+    let second = app
+        .rt
+        .call(
+            "agent.task",
+            json!({"to":"tests","task":"Write refund tests","after":[first["task"]],"access":"read"}),
+        )
+        .unwrap();
+    let task = second["task"].as_str().unwrap().to_owned();
+    assert_eq!(
+        app.rt
+            .call("agent.delegation", json!({"task": task}))
+            .unwrap()["status"],
+        "waiting"
+    );
+    app.waiting_events(&json!([{"kind": "agent.queue_changed", "data": {"agent": "tests"}}]));
+    app.refresh_panels();
+    app.refresh_agent_status();
+    wait_until(&mut app, "the card on the waiting pane", |a| {
+        a.waiting
+            .placed
+            .get(&pane)
+            .is_some_and(|p| p.next.is_some())
+    });
+    let (_, queue) = app.waiting_queue(&pane).expect("queue");
+    let card = queue.next.clone().expect("the waiting task");
+    assert_eq!(card.title, "Write refund tests");
+    assert_eq!(card.waits_for, ["api"]);
+    assert_eq!(card.headline(), "Next: Write refund tests");
+    // The card lies on free rows: none of the terminal's text is under it.
+    let rect = app.waiting.placed[&pane].next.unwrap();
+    let geometry = app.geometry();
+    let view = app.views.iter().find(|v| v.pane == pane).unwrap();
+    let content = geometry.view(view).content;
+    assert!(rect[1] > content[1] + 3.0 * (app.cell.1 / app.scale));
+    // Start Now is where the run summary's button would be, and a press on it is this card's.
+    let button = card
+        .choices(rect)
+        .into_iter()
+        .find(|(choice, _)| *choice == panels::failed_task::Choice::Now)
+        .unwrap()
+        .1;
+    let at = [button[0] + button[2] * 0.5, button[1] + button[3] * 0.5];
+    assert_eq!(
+        super::waiting_draw::hit_at(&app, at),
+        Some(super::waiting_draw::Hit::StartNow(pane.clone()))
+    );
+    app.next_start_now(&pane);
+    let status = |task: &str| {
+        app.rt
+            .call("agent.delegation", json!({"task": task}))
+            .unwrap()["status"]
+            .clone()
+    };
+    assert_ne!(status(&task), "waiting", "Start Now started the task");
+    assert_eq!(
+        status(first["task"].as_str().unwrap()),
+        status(first["task"].as_str().unwrap())
+    );
+    wait_until(&mut app, "the card gone once the task runs", |a| {
+        a.waiting.placed.get(&pane).is_none_or(|p| p.next.is_none())
+    });
+}

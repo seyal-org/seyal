@@ -29,9 +29,9 @@ const USER_W: f32 = 84.0;
 const PORT_W: f32 = 64.0;
 
 const FROM_CONFIG: &str = "From your SSH config";
-const CHAIN_HELP: &str = "A jump host. For a chain, choose several in order.";
-const KEY_HELP: &str = "The key ssh signs in with. Seyal never opens the key file.";
-const LABEL_HELP: &str = "A word such as prod or staging that marks this server. It follows the group unless you set one.";
+const CHAIN_HELP: &str = "A jump host; for a chain, choose several in order.";
+const KEY_HELP: &str = "The key ssh signs in with; Seyal never opens the key file.";
+const LABEL_HELP: &str = "A word such as prod or staging that marks this server.";
 const DEFAULT_KEY: &str = "Default (ssh decides)";
 /// A value of the SSH config that could not be read, or one a short read does not carry.
 const NOT_READ: &str = "Not read";
