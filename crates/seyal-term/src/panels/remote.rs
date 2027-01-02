@@ -7,13 +7,10 @@ use super::opt;
 
 /// `identity.typed`: what a person's `ssh` command line was told. A guess, never confirmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code, reason = "the host chip's menu reads it")]
 pub(crate) struct TypedSsh {
     pub destination: String,
     pub user: Option<String>,
     pub port: Option<u16>,
-    /// The saved host the destination matches.
-    pub saved_label: Option<String>,
     /// The remembered entry that is this very route, when Core names one.
     pub typed_id: Option<String>,
     /// False when the command said something a replay would drop.
@@ -93,7 +90,6 @@ impl TypedSsh {
                 .as_u64()
                 .and_then(|port| u16::try_from(port).ok())
                 .filter(|port| *port > 0),
-            saved_label: opt(&typed["saved_label"], 64),
             jump: long(&typed["jump"]),
             identity_file: long(&typed["identity_file"]),
             config_file: long(&typed["config_file"]),
@@ -105,7 +101,6 @@ impl TypedSsh {
 /// `ended`: the LIKELY reason the ssh of a saved-host pane ended. It only selects words; nothing
 /// is started from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code, reason = "the recovery card reads it")]
 pub(crate) struct Ended {
     /// Core's word (`no_answer`, `refused`, ...); one this window does not know is kept.
     pub reason: String,
@@ -141,7 +136,7 @@ mod tests {
         .unwrap();
         assert!(!typed.destination.contains('\u{1b}'));
         assert!(typed.user.is_some_and(|u| !u.contains('\u{1b}')));
-        assert_eq!((typed.port, typed.saved_label), (None, None));
+        assert_eq!(typed.port, None);
         assert_eq!(TypedSsh::parse(&json!({"user": "me"})), None);
         // Never cut, and never without the user it named.
         let long = "x".repeat(256);

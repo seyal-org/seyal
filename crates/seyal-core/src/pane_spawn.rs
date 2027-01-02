@@ -173,7 +173,7 @@ pub(crate) fn mark_started() {
     APPROVED_CALL.with(|c| c.borrow_mut().started = true);
 }
 
-/// Whether this call has started a program, and the same thing reset: `x_task` clears it before it
+/// Whether this call has started a program, and the same thing reset: the task runner clears it before it
 /// starts anything, so a stale flag from an earlier call on this thread never counts.
 pub(crate) fn started() -> bool {
     APPROVED_CALL.with(|c| c.borrow().started)

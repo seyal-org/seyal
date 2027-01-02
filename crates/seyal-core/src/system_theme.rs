@@ -251,13 +251,6 @@ fn detect_now(dark: Option<bool>) -> (Theme, Source, bool) {
     (t, Source::System, dark)
 }
 
-/// Font settings from the user's terminal config (Ghostty).
-pub fn detect_fonts() -> FontSettings {
-    read_config()
-        .map(|c| read_font_settings(&c))
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

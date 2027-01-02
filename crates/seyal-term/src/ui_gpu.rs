@@ -1303,7 +1303,7 @@ fn drawn_family(
     )
 }
 
-/// The widest printable ASCII glyph of `family`, in em, as `draw_text` would shape it: at the
+/// The widest printable ASCII glyph of `family`, in em, as `Raster::text` would shape it: at the
 /// detail size (normal) and the title size (semibold). The approval layout reserves this much
 /// per character (`approval::advance`); `(em, glyph, size, semibold)`.
 pub(super) fn widest_ascii_em(

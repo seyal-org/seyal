@@ -400,18 +400,6 @@ impl Runtime {
         Self::default_state_dir().join("terminal-runtime.json")
     }
 
-    /// The default layout path, preparing its parent for the caller to write.
-    pub fn default_state_file() -> std::path::PathBuf {
-        let path = Self::default_state_path();
-        if let Some(dir) = path.parent() {
-            let _ = crate::private::create_dir(dir);
-            if std::env::var_os("SEYAL_STATE_DIR").is_none() {
-                let _ = crate::private::tighten_dir(dir);
-            }
-        }
-        path
-    }
-
     pub(crate) fn default_state_dir() -> std::path::PathBuf {
         if let Some(dir) = std::env::var_os("SEYAL_STATE_DIR") {
             return dir.into();
@@ -457,15 +445,9 @@ impl Runtime {
             .unwrap_or_else(std::env::temp_dir)
     }
 
-    /// Use the runtime's standard state directory for layout and settings persistence. Takes no
-    /// lock on it (see [`Runtime::with_state`]); a program that can meet another owner of the
-    /// default state must use [`Runtime::try_with_default_state`]. Keeps no task file either.
-    pub fn with_default_state() -> Arc<Runtime> {
-        Self::with_state(Some(Self::default_state_file()))
-    }
-
-    /// Like `with_default_state`, refused with a typed `busy` error when another live Seyal
-    /// process (a service, another window) already owns the state directory.
+    /// Use the runtime's standard state directory for layout and settings persistence, refused
+    /// with a typed `busy` error when another live Seyal process (a service, another window)
+    /// already owns the state directory.
     pub fn try_with_default_state() -> Result<Arc<Runtime>, ErrorBody> {
         let path = Self::default_state_path();
         // Acquire checks the channel before it creates the directory. Skip even chmod on
@@ -1021,7 +1003,7 @@ impl Runtime {
     /// records (`runs/tasks.jsonl`): it holds the claim, or it started unprotected because no lock
     /// could be made at all. Never after a handoff (no claim) or after the directory was lost to
     /// another process during one: those files are the successor's. A runtime built with
-    /// `with_state` or `with_default_state` claims nothing and so writes no tasks.
+    /// `with_state` claims nothing and so writes no tasks.
     pub(crate) fn owns_state_dir(&self) -> bool {
         match &*self.state_lock.locked() {
             Some(crate::statelock::Claim::Held(_)) => true,

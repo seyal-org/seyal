@@ -239,11 +239,6 @@ fn register_with(
     }
 }
 
-/// Registers with every installed agent CLI. Safe to call at every app start.
-pub fn ensure_registered(dry_run: bool, launch: Option<Vec<String>>) -> Vec<(String, Outcome)> {
-    ensure_registered_in(&Manifest::builtin(), dry_run, launch)
-}
-
 /// Decode the registration recipes returned by the active runtime.
 pub(crate) fn registration_manifest(mut reply: serde_json::Value) -> anyhow::Result<Manifest> {
     let projection = reply
@@ -325,7 +320,7 @@ pub fn ensure_registered_from_projection(
     ))
 }
 
-/// [`ensure_registered`] against a given manifest. Silent about a registration that names
+/// Registers with every installed agent CLI, against a given manifest. Silent about a registration that names
 /// another existing program (see [`register_in`]).
 pub fn ensure_registered_in(
     manifest: &Manifest,

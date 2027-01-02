@@ -87,15 +87,6 @@ pub fn process_table() -> Vec<Proc> {
         .collect()
 }
 
-pub fn base_pid_matches_kind(kind: &str, pid: i32, manifest: &super::manifest::Manifest) -> bool {
-    let table = process_table();
-    if let Some(proc) = table.iter().find(|p| p.pid == pid) {
-        return super::identify::kind_of(manifest, &proc.comm, || process_args(pid), None)
-            .is_some_and(|i| i.kind == kind);
-    }
-    false
-}
-
 impl Runtime {
     pub(crate) fn discover_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {

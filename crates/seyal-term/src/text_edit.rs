@@ -33,7 +33,6 @@ pub(crate) enum Motion {
 }
 
 // Part of this is the API an inline composer uses; a form field needs less of it.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditCommand {
     /// Move the caret, dropping the selection (which a plain Left or Right collapses to).
@@ -43,8 +42,6 @@ pub(crate) enum EditCommand {
     /// Delete the selection, else from the caret to where `Motion` would take it.
     Delete(Motion),
     SelectAll,
-    SelectWordAt(usize),
-    SelectLineAt(usize),
     SetCaret(usize),
     ExtendTo(usize),
     Undo,
@@ -425,7 +422,6 @@ fn line_range(text: &str, at: usize) -> Range<usize> {
 }
 
 // Part of this is the API an inline composer uses; a form field needs less of it.
-#[allow(dead_code)]
 impl TextEdit {
     /// An editor holding `text` as it is, the caret at its end. `max_bytes` bounds what may be
     /// typed or pasted into it.
@@ -480,14 +476,6 @@ impl TextEdit {
         self.anchor
     }
 
-    pub(crate) fn multiline(&self) -> bool {
-        self.multiline
-    }
-
-    pub(crate) fn max_bytes(&self) -> usize {
-        self.max_bytes
-    }
-
     /// Whether the caret is at the end of a soft-wrapped line (for [`EditLayout`]).
     pub(crate) fn upstream(&self) -> bool {
         self.history.upstream
@@ -500,11 +488,6 @@ impl TextEdit {
 
     pub(crate) fn selected_text(&self) -> Option<&str> {
         self.selection().map(|r| &self.text[r])
-    }
-
-    /// Replaces the whole text, as a new start: caret at the end, nothing to undo.
-    pub(crate) fn set_text(&mut self, text: impl Into<String>) {
-        *self = Self::new(text, self.multiline, self.max_bytes);
     }
 
     /// Whether `s` fits in place of the selection.
@@ -776,17 +759,6 @@ impl TextEdit {
                 self.history.upstream = false;
                 self.history.run = None;
             }
-            C::SelectWordAt(at) | C::SelectLineAt(at) => {
-                let unit = if matches!(command, C::SelectWordAt(_)) {
-                    Unit::Word
-                } else {
-                    Unit::Line
-                };
-                let r = self.unit_range(at, unit);
-                self.place(r.start);
-                self.caret = r.end;
-                self.history.run = None;
-            }
             C::SetCaret(at) => return self.point(at, false, false),
             C::ExtendTo(at) => return self.point(at, false, true),
             C::Undo => return self.restore(true),
@@ -856,7 +828,6 @@ pub(crate) struct Draw {
 }
 
 // Part of this is the API an inline composer uses; a form field needs less of it.
-#[allow(dead_code)]
 impl EditLayout {
     /// `text` wrapped to `width` points (`None`: broken at newlines only).
     pub(crate) fn new(text: &str, width: Option<f32>, line_height: f32, face: Face) -> Self {
@@ -927,10 +898,6 @@ impl EditLayout {
 
     pub(crate) fn line_range(&self, line: usize) -> Range<usize> {
         self.lines[line.min(self.lines.len() - 1)].clone()
-    }
-
-    pub(crate) fn height(&self) -> f32 {
-        self.lines.len() as f32 * self.line_height
     }
 
     /// Whether `line` continues on the next one without a newline.
