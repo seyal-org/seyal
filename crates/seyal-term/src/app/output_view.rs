@@ -51,6 +51,17 @@ pub(super) struct Find {
     pub at: usize,
 }
 
+impl Drop for OutputView {
+    /// Closing never waits for a slow read: the worker is let go on a thread of its own.
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let _ = std::thread::Builder::new()
+                .name("window-output-stop".into())
+                .spawn(move || drop(worker));
+        }
+    }
+}
+
 impl Find {
     fn new() -> Self {
         Self {
@@ -87,9 +98,11 @@ pub(super) struct OutputView {
     pub top: Cell<usize>,
     pub sel: Option<(Pos, Pos)>,
     drag: Option<Drag>,
+    /// A part of a row the trackpad has moved and not yet made a whole row.
+    wheel: Cell<f32>,
     pub find: Option<Find>,
     inbox: Arc<Mutex<Option<Loaded>>>,
-    worker: Option<dispatch::Dispatch>,
+    pub(super) worker: Option<dispatch::Dispatch>,
 }
 
 /// Where the parts of the view sit in a rectangle. Everything is derived from `rect`, the size of
@@ -125,18 +138,19 @@ pub(super) fn geo(
 ) -> Geo {
     let (cw, ch) = (cell.0.max(1.0), cell.1.max(1.0));
     let head_h = if notice { 88.0 } else { 52.0 };
-    let buttons_w: f32 = if compact { 220.0 } else { 290.0 };
+    let buttons_w: f32 = if compact { 242.0 } else { 290.0 };
     let by = rect[1] + 14.0;
     let close = [rect[0] + rect[2] - PAD - 64.0, by, 64.0, 26.0];
     let copy = [close[0] - 6.0 - 128.0, by, 128.0, 26.0];
-    let find_button = [copy[0] - 6.0 - 64.0, by, 64.0, 26.0];
+    let find_w = if compact { 26.0 } else { 64.0 };
+    let find_button = [copy[0] - 6.0 - find_w, by, find_w, 26.0];
     let header = [
         rect[0] + PAD,
         rect[1],
         (rect[2] - 2.0 * PAD - buttons_w).max(0.0),
         head_h,
     ];
-    let mut top = rect[1] + head_h;
+    let mut top = rect[1] + head_h + 6.0;
     let find_bar = find.then(|| {
         let r = [rect[0] + PAD, top, (rect[2] - 2.0 * PAD).max(0.0), FIND_H];
         top += FIND_H + 6.0;
@@ -167,7 +181,7 @@ pub(super) fn geo(
 }
 
 impl OutputView {
-    fn new(item: &Item) -> Self {
+    pub(super) fn new(item: &Item) -> Self {
         let took = time_text(item.elapsed_ms, 0);
         let result = if item.exit == 0 {
             format!("Finished in {took}")
@@ -184,6 +198,7 @@ impl OutputView {
             top: Cell::new(0),
             sel: None,
             drag: None,
+            wheel: Cell::new(0.0),
             find: None,
             inbox: Arc::default(),
             worker: None,
@@ -244,7 +259,8 @@ impl OutputView {
             (self.top.get() + row as usize).min(last)
         };
         let col = ((p[0] - geo.body[0]) / geo.cw).max(0.0) as usize;
-        Some(doc.pos_at(fit.segs[row.min(last)], col))
+        let seg = fit.segs[row.min(last)];
+        Some(doc.pos_at(seg, col + doc.lead(seg)))
     }
 
     fn set_top_from_bar(&self, geo: &Geo, y: f32) {
@@ -257,6 +273,11 @@ impl OutputView {
         }
         let at = ((y - geo.bar[1]) / geo.bar[3]).clamp(0.0, 1.0);
         self.scroll_to((at * (total - rows) as f32).round() as usize);
+    }
+
+    /// Whether anything is selected, without building the text.
+    pub(super) fn has_selection(&self) -> bool {
+        self.sel.is_some_and(|(a, b)| a != b)
     }
 
     pub(super) fn selected_text(&self) -> Option<String> {
@@ -406,15 +427,39 @@ impl App {
         self.force_dirty = true;
     }
 
-    #[cfg(any(target_os = "macos", feature = "embedded"))]
-    /// The menu bar's Open Command Output: the chosen or last finished command of the pane.
+    /// One finished command of `session` by id, from the list Core keeps.
+    pub(super) fn command_item_of(&mut self, session: &str, id: u64) -> Option<Item> {
+        let (screen, _) = self.rt.screen(session)?;
+        self.command_items_now(session, &screen)
+            .into_iter()
+            .find(|i| i.id == id)
+    }
+
+    /// Whether the focused pane has a finished command to open, from the list the window already
+    /// holds (no call): what the menu bar, the right-click menu and the palette say.
+    pub(super) fn output_available(&self) -> bool {
+        self.active_session().is_some_and(|session| self.output_in(session))
+    }
+
+    /// The same for the pane that was right-clicked.
+    pub(super) fn output_available_in_pane(&self, pane: &str) -> bool {
+        self.views
+            .iter()
+            .find(|v| v.pane == pane)
+            .is_some_and(|v| self.output_in(&v.session))
+    }
+
+    fn output_in(&self, session: &str) -> bool {
+        self.commands
+            .cache
+            .get(session)
+            .is_some_and(|(_, items)| !items.is_empty())
+    }
+
+    /// The menu bar's, the right-click menu's and the palette's Open Command Output: the chosen or last finished command of the pane.
     pub(super) fn open_chosen_output(&mut self) {
         let item = self.command_for_keys().and_then(|(session, id)| {
-            let (screen, _) = self.rt.screen(&session)?;
-            let item = self
-                .command_items_now(&session, &screen)
-                .into_iter()
-                .find(|i| i.id == id)?;
+            let item = self.command_item_of(&session, id)?;
             Some((session, item))
         });
         match item {
@@ -445,7 +490,11 @@ impl App {
                     Body::Failed("That command\u{2019}s output is no longer kept".to_owned());
             }
         }
-        view.worker = None;
+        if let Some(worker) = view.worker.take() {
+            let _ = std::thread::Builder::new()
+                .name("window-output-stop".into())
+                .spawn(move || drop(worker));
+        }
         self.force_dirty = true;
     }
 
@@ -628,7 +677,7 @@ impl App {
         if contains(geo.close, point) {
             close = true;
         } else if contains(geo.copy, point) {
-            copy = Some(view.selected_text().is_none());
+            copy = Some(!view.has_selection());
         } else if contains(geo.find_button, point) {
             if view.find.is_none() {
                 view.find = Some(Find::new());
@@ -704,15 +753,12 @@ impl App {
     pub(super) fn output_view_wheel(&mut self, delta: MouseScrollDelta) {
         let ch = self.logical_cell().1.max(1.0);
         let dy = self.wheel_points(delta, ch);
-        let rows = (dy / ch).round() as isize;
-        let rows = if rows == 0 && dy != 0.0 {
-            dy.signum() as isize
-        } else {
-            rows
-        };
         if let Some(view) = self.commands.output.as_ref() {
             let _ = self.output_fit(view);
-            view.scroll_by(rows);
+            let moved = view.wheel.get() + dy / ch;
+            let rows = moved.trunc();
+            view.wheel.set(moved - rows);
+            view.scroll_by(rows as isize);
         }
     }
 
@@ -724,7 +770,7 @@ impl App {
                     .commands
                     .output
                     .as_ref()
-                    .is_some_and(|v| v.selected_text().is_none());
+                    .is_some_and(|v| !v.has_selection());
                 self.output_copy(none);
             }
             A11Y_FIND => {
@@ -802,6 +848,49 @@ impl App {
                 Pos { line: n(0), byte: n(1) },
                 Pos { line: n(2), byte: n(3) },
             ));
+        }
+        self.force_dirty = true;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "embedded")]
+impl App {
+    /// A scene step of a scripted capture: the pointer on the newest command, the dropdown of
+    /// its Copy Output button open.
+    pub(super) fn command_menu_script(&mut self) -> Result<(), String> {
+        let pane = self.focused.clone();
+        let view = self
+            .views
+            .iter()
+            .find(|v| v.pane == pane)
+            .cloned()
+            .ok_or("no focused pane")?;
+        let geo = self.geometry().view(&view);
+        self.settle_commands();
+        let (screen, _) = self.rt.screen(&view.session).ok_or("no screen")?;
+        let item = self
+            .command_items(&view.session, &screen)
+            .into_iter()
+            .next()
+            .ok_or("no finished command was reported in the focused pane")?;
+        let (_, command, _) = item.rows(command_results::viewport_top(&screen));
+        let (cw, ch) = self.logical_cell();
+        let scale = f64::from(self.scale);
+        let at = |app: &mut App, x: f32, y: f32| {
+            app.move_pointer((f64::from(x) * scale, f64::from(y) * scale));
+            app.command_hover_moved();
+        };
+        at(self, geo.content[0] + 4.0 * cw, geo.content[1] + (command as f32 + 0.5) * ch);
+        let target = self.command_target().ok_or("no strip on the command")?;
+        let laid = super::command_results_draw::lay_out(self, &target).ok_or("no room for the strip")?;
+        at(
+            self,
+            laid.arrow[0] + laid.arrow[2] * 0.5,
+            laid.arrow[1] + laid.arrow[3] * 0.5,
+        );
+        if !self.command_press() {
+            return Err("the arrow did not open the dropdown".into());
         }
         self.force_dirty = true;
         Ok(())

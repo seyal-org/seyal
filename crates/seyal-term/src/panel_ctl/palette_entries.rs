@@ -48,6 +48,20 @@ impl App {
             "Agents",
             serde_json::Value::Null,
         ));
+        let mut open = palette_rows::local_row(
+            "Open Command Output\u{2026}",
+            "Read one command's output.",
+            "Terminal",
+            serde_json::Value::Null,
+        );
+        open["keywords"] = json!("output result log read view command last");
+        if !self.output_available() {
+            open["available"] = json!(false);
+            open["description"] = json!(
+                "No command has reported here."
+            );
+        }
+        out.push(open);
         if self.waiting_agent(&self.focused).is_some() {
             out.push(palette_rows::local_row(
                 "Waiting Messages\u{2026}",

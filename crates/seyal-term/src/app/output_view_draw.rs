@@ -1,7 +1,7 @@
 //! Drawing the Open Output view and what a screen reader meets. Static: nothing here animates.
 //! Only the rows in view are built, so the cost does not grow with the size of the output.
 
-use super::output_doc::{Doc, Pos};
+use super::output_doc::{Doc, Pos, cells, display, runs};
 use super::output_view::{
     A11Y_CLOSE, A11Y_COPY, A11Y_FIND, A11Y_HEADER, A11Y_LINE, Body, Geo, OutputView,
 };
@@ -39,7 +39,14 @@ impl App {
         view.refit(geo.cols, geo.rows);
         scene.start_overlay();
         scene.start_popover();
-        draw(scene, view, &geo, self.logical_pointer(), self.chrome_colors());
+        draw(
+            scene,
+            view,
+            &geo,
+            self.logical_pointer(),
+            self.chrome_colors(),
+            &self.preedit,
+        );
     }
 
     pub(super) fn output_view_accessible(&self) -> panels::AccessiblePanel {
@@ -62,6 +69,7 @@ pub(super) fn draw(
     geo: &Geo,
     pointer: Point,
     colors: ChromeColors,
+    preedit: &str,
 ) {
     kit::popover_surface(scene, geo.rect, Radius::Popover, colors);
     let title = if view.command.is_empty() {
@@ -71,7 +79,7 @@ pub(super) fn draw(
     };
     let [hx, hy, hw, _] = geo.header;
     chrome::label(scene, [hx, hy + 12.0, hw, 20.0], title, 14.0, colors.text, true);
-    let mut sub = match &view.body {
+    let sub = match &view.body {
         Body::Loading => "Reading the output".to_owned(),
         _ => format!(
             "{}  \u{b7}  {}",
@@ -79,9 +87,6 @@ pub(super) fn draw(
             super::command_results::lines_label(Some(view.lines))
         ),
     };
-    if geo.rect[2] < 560.0 {
-        sub = sub.replace("  \u{b7}  ", ", ");
-    }
     let ink = if view.result.starts_with("Failed") {
         colors.danger
     } else {
@@ -110,25 +115,40 @@ pub(super) fn draw(
         hot: contains(r, pointer),
         ..ButtonState::default()
     };
-    let copy_label = if view.selected_text().is_some() {
+    let copy_label = if view.has_selection() {
         "Copy Selection"
     } else {
         "Copy All"
     };
-    let wide = geo.rect[2] >= 560.0;
-    if wide {
+    if geo.find_button[2] > 30.0 {
         kit::pill_button(
             scene,
             geo.find_button,
             "Find",
-            if view.find.is_some() {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Secondary
-            },
+            ButtonKind::Secondary,
             hot(geo.find_button),
             None,
             colors,
+        );
+    } else {
+        // A small window: an icon, as a button, with the same press.
+        kit::pill_button(
+            scene,
+            geo.find_button,
+            "",
+            ButtonKind::Secondary,
+            hot(geo.find_button),
+            None,
+            colors,
+        );
+        chrome::icon(
+            scene,
+            [
+                geo.find_button[0] + geo.find_button[2] * 0.5,
+                geo.find_button[1] + geo.find_button[3] * 0.5,
+            ],
+            chrome::Icon::Search,
+            colors.text,
         );
     }
     kit::pill_button(
@@ -173,7 +193,7 @@ pub(super) fn draw(
         super::field_editor::Line {
             text: &find.text,
             edit: &find.edit,
-            preedit: Some(""),
+            preedit: Some(preedit),
         }
         .draw(scene, field, 13.0, "Find in this output", colors);
     }
@@ -223,8 +243,12 @@ fn draw_text(scene: &mut UiScene, view: &OutputView, doc: &Doc, geo: &Geo, color
     let sel = view.sel.map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
     for (i, seg) in fit.segs[top..end].iter().enumerate() {
         let y = geo.body[1] + i as f32 * geo.ch;
+        let lead = doc.lead(*seg);
+        // A wrapped row does not show the space it was broken at; the columns follow.
+        let shift = |(c0, c1): (usize, usize)| (c0.saturating_sub(lead), c1.saturating_sub(lead));
         if let Some((a, b)) = sel
-            && let Some((c0, c1)) = selected_cols(doc, *seg, a, b)
+            && let Some((c0, c1)) = selected_cols(doc, *seg, a, b).map(shift)
+            && c1 > c0
         {
             fill(
                 scene,
@@ -240,7 +264,9 @@ fn draw_text(scene: &mut UiScene, view: &OutputView, doc: &Doc, geo: &Geo, color
                 .take_while(|h| h.line == seg.line)
                 .enumerate()
             {
-                if let Some((c0, c1)) = covered(doc, *seg, h.from, h.to) {
+                if let Some((c0, c1)) = covered(doc, *seg, h.from, h.to).map(shift)
+                    && c1 > c0
+                {
                     let shade = if first + n == find.at { current } else { wash };
                     fill(
                         scene,
@@ -256,11 +282,19 @@ fn draw_text(scene: &mut UiScene, view: &OutputView, doc: &Doc, geo: &Geo, color
                 }
             }
         }
-        let text = &doc.line(seg.line)[seg.from..seg.to];
-        if !text.is_empty() {
+        // Each piece at its own column, and a rectangle wider than the piece: the row is never
+        // shortened with an ellipsis, and the font's own advance cannot carry text off the grid.
+        let row = &doc.line(seg.line)[seg.from + lead..seg.to];
+        for run in runs(row) {
+            let cols = run.text.chars().map(cells).sum::<usize>().max(1);
             scene.text(UiText {
-                rect: [geo.body[0], y, geo.body[2] + geo.cw, geo.ch],
-                text: text.to_owned(),
+                rect: [
+                    geo.body[0] + (run.col as f32) * geo.cw,
+                    y,
+                    (cols as f32 + 2.0) * geo.cw * 1.5,
+                    geo.ch,
+                ],
+                text: run.text,
                 color: colors.text,
                 size: geo.size,
                 mono: true,
@@ -335,7 +369,7 @@ pub(super) fn accessible(view: &OutputView) -> panels::AccessiblePanel {
     let writing = view.find.is_some();
     rows.push((
         A11Y_COPY,
-        if view.selected_text().is_some() {
+        if view.has_selection() {
             "Copy Selection"
         } else {
             "Copy All"
@@ -362,7 +396,7 @@ pub(super) fn accessible(view: &OutputView) -> panels::AccessiblePanel {
             for (i, seg) in fit.segs[top.min(end)..end].iter().enumerate() {
                 rows.push((
                     A11Y_LINE + i as u64,
-                    doc.line(seg.line)[seg.from..seg.to].to_owned(),
+                    display(&doc.line(seg.line)[seg.from..seg.to]),
                     i == 0,
                 ));
             }

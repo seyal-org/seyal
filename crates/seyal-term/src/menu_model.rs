@@ -149,6 +149,8 @@ pub(crate) struct MenuState {
     pub shortcuts: Vec<(MenuAction, String)>,
     /// A pane has the focus.
     pub has_pane: bool,
+    /// The focused pane has a finished command whose output can be opened.
+    pub has_output: bool,
     /// Tabs in the shown workspace.
     pub tabs: usize,
     pub workspaces: usize,
@@ -303,7 +305,15 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                     MenuAction::CopyCommandAndOutput,
                     pane,
                 ),
-                item("Open Command Output", MenuAction::OpenOutput, pane),
+                item(
+                    if state.has_output {
+                        "Open Command Output"
+                    } else {
+                        "Open Command Output (no finished command here)"
+                    },
+                    MenuAction::OpenOutput,
+                    pane && state.has_output,
+                ),
                 item("Paste", MenuAction::Paste, pane),
                 Separator,
                 item("Give to Agent\u{2026}", MenuAction::GiveToAgent, pane),
