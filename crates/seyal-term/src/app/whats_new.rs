@@ -85,11 +85,29 @@ impl App {
     }
 
     pub(in crate::app) fn show_shortcut_update(&mut self, now: Instant) {
-        let body = release_rows(self, kit::MAC);
+        let mut body = release_rows(self, kit::MAC);
+        // Access given out before the rules changed has ended: said only to a person it concerns.
+        let tokens = self.rt.call("token.list", serde_json::json!({}));
+        if tokens.is_ok_and(|list| ended_by_update(&list)) {
+            body = format!("{ACCESS_ENDED} · {body}");
+        }
         self.notices
             .push_titled(Level::Release, Some(TITLE), &body, None, now);
         self.force_dirty = true;
     }
+}
+
+const ACCESS_ENDED: &str = "Access tokens from before this update no longer work. Make a new one for each script or agent that uses one";
+
+/// Whether a token that a person or a tool made for later use stopped working with this update.
+/// A pane's own token is made anew with the pane, so it does not count.
+fn ended_by_update(list: &serde_json::Value) -> bool {
+    list.as_array().is_some_and(|items| {
+        items.iter().any(|t| {
+            t["unusable_reason"] == "policy_revision"
+                && t["panes"].as_array().is_none_or(Vec::is_empty)
+        })
+    })
 }
 
 fn release_rows(app: &App, mac: bool) -> String {
@@ -201,4 +219,53 @@ fn p08b_whats_new_preserves_custom_keys_and_waits_for_idle() {
     app.notices.whats_new.pending = Some(start);
     assert_eq!(app.whats_new_tick(start + QUIET), None);
     assert!(app.notices.recent().next().is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn whats_new_tells_a_person_whose_tokens_the_update_ended_and_nobody_else() {
+    let token = |reason: serde_json::Value, panes: serde_json::Value| serde_json::json!([{"unusable_reason": reason, "panes": panes}]);
+    assert!(ended_by_update(&token(
+        "policy_revision".into(),
+        serde_json::Value::Null
+    )));
+    for quiet in [
+        token(serde_json::Value::Null, serde_json::Value::Null),
+        token("expired".into(), serde_json::Value::Null),
+        token("policy_revision".into(), serde_json::json!(["p1"])),
+        serde_json::json!([]),
+    ] {
+        assert!(!ended_by_update(&quiet), "{quiet}");
+    }
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.show_shortcut_update(Instant::now());
+    let shown = app.notices.recent().next().unwrap().text.clone();
+    assert!(!shown.contains("Access tokens"), "{shown}");
+
+    // A real token of the release before: made, then given the older number in its file.
+    let dir = crate::test_support::unique_dir("whats-new-token");
+    let state = dir.join("terminal-runtime.json");
+    let rt = Runtime::with_state(Some(state.clone()));
+    rt.call(
+        "token.issue",
+        serde_json::json!({"label": "ci", "kind": "agent", "subject": "s", "scopes": ["read"], "ttl_secs": 600}),
+    )
+    .unwrap();
+    let now = rt.call("token.list", serde_json::json!({})).unwrap();
+    let revision = now[0]["policy_revision"].as_u64().unwrap();
+    drop(app);
+    let _ = rt.shutdown(Duration::from_secs(5));
+    drop(rt);
+    let file = dir.join("ext/tokens.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let old = text.replace(
+        &format!("\"policy_revision\":{revision}"),
+        "\"policy_revision\":30",
+    );
+    assert_ne!(old, text);
+    std::fs::write(&file, old).unwrap();
+    let mut app = App::with_runtime(None, Runtime::with_state(Some(state)));
+    app.show_shortcut_update(Instant::now());
+    let shown = app.notices.recent().next().unwrap().text.clone();
+    assert!(shown.starts_with("Access tokens from before"), "{shown}");
 }
