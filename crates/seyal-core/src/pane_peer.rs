@@ -200,7 +200,7 @@ fn session_and_group(pid: i32) -> Option<Ids> {
 /// Programs Core is starting whose process is not yet a root: a pane shell runs from the moment
 /// it is forked, before its session is recorded, and a job before its pid is stored. A start
 /// holds a [`Starting::begin`] guard from just before the fork until the process is recorded.
-/// When [`classify`] would answer "outside", it first waits for the starts handed out before it
+/// When [`Runtime::classify_socket_peer`] would answer "outside", it first waits for the starts handed out before it
 /// looked and places the peer again, so a program that connects in its first moments is placed
 /// like any other. Without it, such a program would be taken for an outside client (fail open).
 #[derive(Default)]
@@ -679,11 +679,11 @@ mod tests {
                 serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
             )
             .unwrap();
-        assert_eq!(classify(&rt, Some(peer)), None);
+        assert_eq!(rt.classify_socket_peer(Some(peer)), None);
         // The pane's own shell is still recognised.
         let session = rt.session(created["session"].as_str().unwrap()).unwrap();
         assert!(matches!(
-            classify(&rt, session.process_identity().0),
+            rt.classify_socket_peer(session.process_identity().0),
             Some(Origin::Pane { .. })
         ));
         client.kill().unwrap();
