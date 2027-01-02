@@ -1063,3 +1063,141 @@ fn when_core_cannot_follow_a_run_its_running_step_ends() {
         );
     }
 }
+
+/// A step that ran is never called "could not start" or left Running, whatever closes the pane
+/// around the go.
+#[test]
+fn closing_the_pane_around_the_go_never_calls_a_step_that_ran_failed() {
+    let f = Fixture::new();
+    f.save(
+        "pair2",
+        "name = 'Pair2'\nplace = 'mac'\n[[steps]]\ncommand = 'touch one; sleep 0.3'\n[[steps]]\ncommand = 'touch second; sleep 1'\n",
+    );
+    let mut bad = Vec::new();
+    for (kind, real) in installed() {
+        let shell = f.shell_with(kind, &real, 950, "");
+        for n in 0..24u64 {
+            let _ = std::fs::remove_file(f.dir.join("one"));
+            let _ = std::fs::remove_file(f.dir.join("second"));
+            let run = plain_row(&f, "pair2", &shell, json!({}));
+            wait_until("first step", || f.dir.join("one").exists());
+            live_session(&f.rt, &run);
+            let pane = row(&f.rt, &run["run_id"])["pane"].clone();
+            std::thread::sleep(Duration::from_millis(280 + (n * 7) % 160));
+            let _ =
+                f.rt.call("pane.close", json!({"pane": pane, "confirm": true}));
+            let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+            std::thread::sleep(Duration::from_millis(150));
+            let done = row(&f.rt, &run["run_id"])
+                .clone()
+                .as_object()
+                .map_or(done.clone(), |_| row(&f.rt, &run["run_id"]));
+            let second = &done["steps"][1];
+            let ran = f.dir.join("second").exists();
+            if *second == "Running" || (ran && *second != "Unknown" && *second != "Passed") {
+                bad.push(format!("{} ran={ran} {}", real.display(), done["steps"]));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// A results folder that cannot be written or read after the go proves nothing about the next
+/// step unless `begin` is missing: it is never Running, and Failed only if it did not run.
+#[test]
+fn a_results_folder_that_turns_read_only_or_unreadable_after_the_go_is_judged_safely() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    f.save(
+        "pair3",
+        "name = 'Pair3'\nplace = 'mac'\n[[steps]]\ncommand = 'sleep 0.3'\n[[steps]]\ncommand = 'touch second'\n",
+    );
+    let mut bad = Vec::new();
+    for (kind, real) in installed() {
+        let shell = f.shell_with(kind, &real, 960, "");
+        for (n, mode) in [0o500, 0o000, 0o500, 0o000, 0o500, 0o000]
+            .into_iter()
+            .enumerate()
+        {
+            let _ = std::fs::remove_file(f.dir.join("second"));
+            let run = plain_row(&f, "pair3", &shell, json!({}));
+            let id = run["run_id"].as_str().unwrap().to_owned();
+            wait_until("results folder", || {
+                f.rt.workflows.test_results.locked().contains_key(&id)
+            });
+            let path =
+                f.rt.workflows
+                    .test_results
+                    .locked()
+                    .get(&id)
+                    .cloned()
+                    .unwrap();
+            wait_until("the go", || std::fs::metadata(path.join("1.go")).is_ok());
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+            eprintln!("case {} n={n} mode={mode:o}", real.display());
+            let mut last = json!(null);
+            let end = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < end {
+                last = row(&f.rt, &run["run_id"]);
+                if last["active"] == false {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700));
+            assert!(last["active"] == false, "still active: {last}");
+            let done = last;
+            let second = done["steps"][1].clone();
+            let ran = f.dir.join("second").exists();
+            let acceptable = if ran {
+                second == "Unknown" || second == "Passed"
+            } else {
+                second == "Failed" || second == "Unknown" || second == "NotStarted"
+            };
+            if !acceptable || second == "Running" {
+                bad.push(format!(
+                    "{} n={n} ran={ran} {}",
+                    real.display(),
+                    done["steps"]
+                ));
+            }
+            f.rt.workflows.test_results.locked().remove(&id);
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// In fish a step that calls `exit 0` ends the shell; the next step is marked as not started,
+/// and Run Again goes on with it without running the first step again.
+#[test]
+fn in_fish_exit_zero_then_run_again_goes_on_with_the_next_step() {
+    let Some((_, fish)) = installed()
+        .into_iter()
+        .find(|(k, _)| matches!(k, Shell::Fish))
+    else {
+        crate::test_support::skipped("fish is not installed");
+        return;
+    };
+    let f = Fixture::new();
+    f.save(
+        "bye",
+        "name = 'Bye'\nplace = 'mac'\n[[steps]]\ncommand = 'echo x >> count; exit 0'\n[[steps]]\ncommand = 'touch second'\n",
+    );
+    let shell = f.shell_with(Shell::Fish, &fish, 970, "");
+    let run = plain_row(&f, "bye", &shell, json!({}));
+    let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+    assert_eq!(done["steps"], json!(["Passed", "Failed"]));
+    f.rt.call("workflow.resume", json!({"run_id": run["run_id"]}))
+        .unwrap();
+    let again = wait_for(&f.rt, &run["run_id"], |r| {
+        r["steps"] == json!(["Passed", "Passed"])
+    });
+    assert!(f.dir.join("second").exists(), "{again}");
+    assert_eq!(
+        std::fs::read_to_string(f.dir.join("count"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}

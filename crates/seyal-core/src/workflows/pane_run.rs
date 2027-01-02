@@ -78,8 +78,8 @@ pub(super) fn script(shell: Shell, dir: &Path, results: &Path, steps: &[ScriptSt
                 .collect();
             out.push_str(&format!(
                 "builtin printf '\\nStep %s of %s  %s\\n' {n} {} {title}\n\
+                 builtin printf '' > $__sy_r/{n}.begin; or builtin exit 1\n\
                  set -g __sy_cur {n}\n\
-                 builtin printf '' > $__sy_r/{n}.begin\n\
                  begin; {hide}builtin eval {body}; end\n\
                  builtin set __sy_s $status\n\
                  builtin cd -- $__sy_d\n\
@@ -115,7 +115,7 @@ pub(super) fn script(shell: Shell, dir: &Path, results: &Path, steps: &[ScriptSt
         let hide: String = step.hide.iter().map(|name| format!(" {name}")).collect();
         out.push_str(&format!(
             "\\builtin printf '\\nStep %s of %s  %s\\n' {n} {} {title}\n\
-             : >| \"$__sy_r/{n}.begin\"\n\
+             : >| \"$__sy_r/{n}.begin\" || \\builtin exit 1\n\
              ( \\builtin unset __sy_r __sy_d{hide}; \\builtin eval {body} ) && __sy_s=0 || __sy_s=$?\n\
              \\builtin printf '%s\\n' \"$__sy_s\" >| \"$__sy_r/{n}.end\"\n\
              \\builtin test \"$__sy_s\" -eq 0 || \\builtin exit \"$__sy_s\"\n",
@@ -228,6 +228,35 @@ fn end_session(sid: i32, leader: bool) {
         let _ = crate::platform::sys::signal_group(sid, Signal::KILL);
         let _ = sys(sid, Signal::KILL);
     }
+}
+
+/// Waits (briefly) until no process of the terminal session `sid` is left; false when some
+/// remain or the process table cannot be read.
+fn wait_until_gone(sid: i32) -> bool {
+    let end = std::time::Instant::now() + Duration::from_millis(1500);
+    loop {
+        let alive = crate::platform::process::pids().map(|all| {
+            all.into_iter()
+                .any(|pid| crate::platform::process::session_of(pid) == Some(sid) && !zombie(pid))
+        });
+        match alive {
+            Some(false) => return true,
+            None => return false,
+            Some(true) if std::time::Instant::now() >= end => return false,
+            Some(true) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+/// A process that has ended and waits for its parent (Linux; elsewhere never reported).
+fn zombie(pid: i32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit(')')
+            .next()
+            .unwrap_or("")
+            .trim_start()
+            .starts_with('Z')
+    })
 }
 
 /// Ends the pane's processes however the run is left.
@@ -467,6 +496,13 @@ fn follow(
                 let mut runs = rt.workflows.runs.locked();
                 let entry = runs.find(id)?;
                 if entry.record.step_run.steps[step.index] == StepStatus::NotStarted {
+                    if entry.record.step_run.stopped {
+                        // It began after the go and before the Stop.
+                        entry.run.unknown_after_go(step.index, &step.attempt_id);
+                        entry.record.step_run = entry.run.record().clone();
+                        runs.persist(rt)?;
+                        return Ok(());
+                    }
                     entry
                         .run
                         .begin(step.index, &step.attempt_id)
@@ -486,7 +522,7 @@ fn follow(
             let entry = runs.find(id)?;
             if entry.record.step_run.stopped {
                 // It began after the go and before the Stop: recorded, with its result unknown.
-                entry.run.started_before_stop(step.index, &step.attempt_id);
+                entry.run.unknown_after_go(step.index, &step.attempt_id);
                 entry.record.step_run = entry.run.record().clone();
                 runs.persist(rt)?;
                 return Ok(());
@@ -521,7 +557,9 @@ fn follow(
         }
         let cancelled = life.stopping()
             || (rt.st.dir.is_some() && !rt.owns_state_dir())
-            || work.caller.grant().is_some_and(|g| !rt.grant_alive(g));
+            || work.caller.grant().is_some_and(|g| !rt.grant_alive(g))
+            // The reports cannot be read any more: the run cannot be followed.
+            || fs::read_dir(&results.0).is_err();
         let stopped = rt
             .workflows
             .runs
@@ -537,32 +575,45 @@ fn follow(
                 if let Some(step) = plan.get(at)
                     && results.has(&format!("{}.begin", step.index + 1))
                 {
-                    entry.run.started_before_stop(step.index, &step.attempt_id);
+                    entry.run.unknown_after_go(step.index, &step.attempt_id);
                     entry.record.step_run = entry.run.record().clone();
                     runs.persist(rt)?;
                 }
                 return Ok(());
             }
-            // The step in progress has no report: not started at all (a start file took the
-            // shell over or ended it) is a failure the person can run again; anything else is
-            // unknown.
+            // The step in progress has no report. With nothing of the run alive, a missing
+            // `begin` proves it did not run; a `begin`, or a folder that cannot be read or a
+            // process that cannot be ended, proves nothing. In doubt the result is unknown.
             let step = &plan[at];
-            // The shell is gone after a step that passed and the next one never began: it could
-            // not start, which the person can run again from.
-            let unstarted =
-                gone && at > 0 && entry.record.step_run.steps[step.index] == StepStatus::NotStarted;
-            if unstarted {
-                entry
-                    .run
-                    .begin(step.index, &step.attempt_id)
-                    .map_err(super::actions::failure)?;
-            }
-            let never_started = unstarted || (at == 0 && !results.has("ready"));
-            if entry.record.step_run.steps[step.index] == StepStatus::Running {
-                entry
-                    .run
-                    .finish(step.index, &step.attempt_id, never_started.then_some(false))
-                    .map_err(super::actions::failure)?;
+            let nothing_alive = sid.is_none_or(wait_until_gone);
+            let readable = fs::read_dir(&results.0).is_ok();
+            let proven = nothing_alive && readable;
+            let begin_seen = results.has(&format!("{}.begin", step.index + 1));
+            match entry.run.record().steps[step.index] {
+                StepStatus::NotStarted if at > 0 => {
+                    if !proven || begin_seen {
+                        entry.run.unknown_after_go(step.index, &step.attempt_id);
+                    } else if gone {
+                        // The shell ended after a step that passed, before the next began.
+                        entry
+                            .run
+                            .begin(step.index, &step.attempt_id)
+                            .map_err(super::actions::failure)?;
+                        entry
+                            .run
+                            .finish(step.index, &step.attempt_id, Some(false))
+                            .map_err(super::actions::failure)?;
+                    }
+                }
+                StepStatus::Running => {
+                    // A start file took the shell over or ended it: nothing ran.
+                    let never = at == 0 && proven && !results.has("ready");
+                    entry
+                        .run
+                        .finish(step.index, &step.attempt_id, never.then_some(false))
+                        .map_err(super::actions::failure)?;
+                }
+                _ => {}
             }
             entry.record.step_run = entry.run.record().clone();
             runs.persist(rt)?;
