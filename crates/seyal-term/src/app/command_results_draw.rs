@@ -150,7 +150,9 @@ pub(super) fn menu_hit(app: &App, target: &Target, point: Point) -> Option<Optio
     }
     Some((0..ROWS).find(|&i| {
         contains(row_rect(menu, i), point)
-            && PARTS.get(i).is_none_or(|part| target.item.lines(*part).is_some())
+            && PARTS
+                .get(i)
+                .is_none_or(|part| target.item.lines(*part).is_some())
     }))
 }
 
@@ -210,7 +212,14 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, target: &Target, colors: Chro
     );
     if let Some(open) = laid.open {
         button(scene, open, None);
-        chrome::label(scene, pad(open), "Open Output", laid.size, colors.text, false);
+        chrome::label(
+            scene,
+            pad(open),
+            "Open Output",
+            laid.size,
+            colors.text,
+            false,
+        );
     }
     let ink = if target.item.exit != 0 {
         colors.danger

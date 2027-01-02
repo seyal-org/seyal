@@ -15,7 +15,18 @@ impl Lcg {
 }
 
 const ALPHABET: [char; 12] = [
-    'a', 'b', ' ', 'z', '\u{4e2d}', '\u{1F600}', 'e', '\u{301}', '0', '-', '\u{e9}', 'Q',
+    'a',
+    'b',
+    ' ',
+    'z',
+    '\u{4e2d}',
+    '\u{1F600}',
+    'e',
+    '\u{301}',
+    '0',
+    '-',
+    '\u{e9}',
+    'Q',
 ];
 
 fn random_text(rng: &mut Lcg) -> String {
@@ -90,11 +101,16 @@ fn every_drawn_piece_starts_at_its_own_column_for_ascii_cjk_and_emoji() {
     assert_eq!(at(7), Some("\u{6587}"));
     assert_eq!(at(9), Some("e"));
     assert_eq!(at(10), Some("\u{1F600}"));
-    assert!(runs.iter().all(|r| r.text.chars().count() <= 4 || r.text.chars().any(|c| cells(c) != 1)));
+    assert!(
+        runs.iter()
+            .all(|r| r.text.chars().count() <= 4 || r.text.chars().any(|c| cells(c) != 1))
+    );
     // Random rows: pieces never overlap and never start before the end of the one before.
     let mut rng = Lcg(3);
     for _ in 0..200 {
-        let row: String = (0..rng.next(60)).map(|_| ALPHABET[rng.next(ALPHABET.len())]).collect();
+        let row: String = (0..rng.next(60))
+            .map(|_| ALPHABET[rng.next(ALPHABET.len())])
+            .collect();
         let mut end = 0;
         for r in super::output_doc::runs(&row) {
             assert!(r.col >= end, "{row:?}");
@@ -168,7 +184,10 @@ fn a_position_finds_its_row_after_any_resize() {
         let line = rng.next(doc.line_count());
         let text = doc.line(line);
         let chars: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-        let byte = chars.get(rng.next(chars.len().max(1))).copied().unwrap_or(0);
+        let byte = chars
+            .get(rng.next(chars.len().max(1)))
+            .copied()
+            .unwrap_or(0);
         for cols in [1, 2, 5, 17, 80] {
             let segs = doc.layout(cols);
             let row = Doc::row_of(&segs, Pos { line, byte });
@@ -201,11 +220,7 @@ fn random_selections_are_substrings_of_the_whole_text() {
         let pick = |rng: &mut Lcg| {
             let line = rng.next(doc.line_count());
             let t = doc.line(line);
-            let at: Vec<usize> = t
-                .char_indices()
-                .map(|(i, _)| i)
-                .chain([t.len()])
-                .collect();
+            let at: Vec<usize> = t.char_indices().map(|(i, _)| i).chain([t.len()]).collect();
             Pos {
                 line,
                 byte: at[rng.next(at.len())],
@@ -296,7 +311,10 @@ fn a_drag_never_cuts_a_character_from_its_accent_or_selector() {
         for a in 0..=width {
             for b in 0..=width {
                 let (pa, pb) = (doc.pos_at(seg, a), doc.pos_at(seg, b));
-                assert!(boundaries.contains(&pa.byte) && boundaries.contains(&pb.byte), "{text:?} {a} {b}");
+                assert!(
+                    boundaries.contains(&pa.byte) && boundaries.contains(&pb.byte),
+                    "{text:?} {a} {b}"
+                );
                 assert_eq!(doc.slice(pa, pb), doc.slice(pb, pa));
             }
         }
@@ -309,8 +327,14 @@ fn a_drag_never_cuts_a_character_from_its_accent_or_selector() {
     let doc = Doc::new("caf\u{65}\u{301}!");
     let seg = doc.layout(20)[0];
     // Dragging from the start over the accented letter copies it whole.
-    assert_eq!(doc.slice(doc.pos_at(seg, 0), doc.pos_at(seg, 4)), "caf\u{65}\u{301}");
-    assert_eq!(doc.slice(doc.pos_at(seg, 4), doc.pos_at(seg, 0)), "caf\u{65}\u{301}");
+    assert_eq!(
+        doc.slice(doc.pos_at(seg, 0), doc.pos_at(seg, 4)),
+        "caf\u{65}\u{301}"
+    );
+    assert_eq!(
+        doc.slice(doc.pos_at(seg, 4), doc.pos_at(seg, 0)),
+        "caf\u{65}\u{301}"
+    );
     for c in ['\u{2705}', '\u{274C}', '\u{2728}', '\u{231B}', '\u{1F7E2}'] {
         assert_eq!(cells(c), 2, "{c}");
     }

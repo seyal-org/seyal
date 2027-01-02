@@ -65,7 +65,9 @@ impl Runtime {
                 (Some("task"), true) => (true, None),
                 (Some("task"), false) => (
                     false,
-                    Some("Seyal restarted and no longer has the text of this task. Turn on runs.save_text to keep it across restarts"),
+                    Some(
+                        "Seyal restarted and no longer has the text of this task. Turn on runs.save_text to keep it across restarts",
+                    ),
                 ),
                 _ => (
                     false,
@@ -82,7 +84,9 @@ impl Runtime {
             let (possible, reason) = match child {
                 Some(child) if possible && !self.agents.locked().contains_key(&child) => (
                     false,
-                    Some("The agent that had this task is not running since Seyal restarted; give it to another agent"),
+                    Some(
+                        "The agent that had this task is not running since Seyal restarted; give it to another agent",
+                    ),
                 ),
                 _ => (possible, reason),
             };

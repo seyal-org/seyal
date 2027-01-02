@@ -80,12 +80,12 @@ mod task_store;
 mod task_table;
 mod task_verify;
 mod task_view;
-pub(crate) mod waiting_store;
 mod task_watch;
 pub(crate) mod team;
 pub(crate) mod titles;
 pub(crate) mod transcript;
 mod view;
+pub(crate) mod waiting_store;
 pub(crate) mod workflow;
 
 impl Runtime {

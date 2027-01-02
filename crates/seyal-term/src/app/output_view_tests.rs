@@ -63,7 +63,10 @@ fn open(app: &mut App, session: &str, id: u64) {
     let item = item(app, session, id);
     app.open_output(session, &item);
     wait_for(app, "the text of the output", |a| {
-        a.commands.output.as_ref().is_some_and(|v| v.doc().is_some())
+        a.commands
+            .output
+            .as_ref()
+            .is_some_and(|v| v.doc().is_some())
     });
 }
 
@@ -139,7 +142,10 @@ fn the_button_opens_the_whole_output_and_the_words_match_copy_output() {
     let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
     pointer_at(
         &mut app,
-        [geo.content[0] + 4.0 * cw, geo.content[1] + (command as f32 + 0.5) * ch],
+        [
+            geo.content[0] + 4.0 * cw,
+            geo.content[1] + (command as f32 + 0.5) * ch,
+        ],
     );
     let target = app.command_target().expect("pointer on a command");
     let laid = command_results_draw::lay_out(&app, &target).expect("a free place");
@@ -153,7 +159,10 @@ fn the_button_opens_the_whole_output_and_the_words_match_copy_output() {
     app.left_press();
     assert_eq!(app.overlay, Overlay::OutputView);
     wait_for(&mut app, "the text", |a| {
-        a.commands.output.as_ref().is_some_and(|v| v.doc().is_some())
+        a.commands
+            .output
+            .as_ref()
+            .is_some_and(|v| v.doc().is_some())
     });
     // The same text Copy Output puts on the clipboard.
     app.copy_part(&session, Some(id), command_results::Part::Output);
@@ -171,21 +180,49 @@ fn no_key_reaches_the_shell_while_the_view_is_up_and_escape_closes_find_first() 
     let (session, id) = run(&mut app, "echo shown");
     open(&mut app, &session, id);
     type_text(&mut app, "zzqq");
-    key(&mut app, WinitKey::Named(NamedKey::Enter), ModifiersState::empty(), None);
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Enter),
+        ModifiersState::empty(),
+        None,
+    );
     key(&mut app, WinitKey::Character("f".into()), primary(), None);
     assert!(app.commands.output.as_ref().unwrap().find.is_some());
     type_text(&mut app, "sho");
-    assert_eq!(app.commands.output.as_ref().unwrap().find.as_ref().unwrap().text, "sho");
-    key(&mut app, WinitKey::Named(NamedKey::Escape), ModifiersState::empty(), None);
+    assert_eq!(
+        app.commands
+            .output
+            .as_ref()
+            .unwrap()
+            .find
+            .as_ref()
+            .unwrap()
+            .text,
+        "sho"
+    );
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Escape),
+        ModifiersState::empty(),
+        None,
+    );
     assert_eq!(app.overlay, Overlay::OutputView, "Escape closed find only");
     assert!(app.commands.output.as_ref().unwrap().find.is_none());
-    key(&mut app, WinitKey::Named(NamedKey::Escape), ModifiersState::empty(), None);
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Escape),
+        ModifiersState::empty(),
+        None,
+    );
     assert_eq!(app.overlay, Overlay::None);
     assert!(app.commands.output.is_none());
     std::thread::sleep(Duration::from_millis(300));
     let read = app.call("session.read", json!({"session":session}));
     let screen = read["text"].as_str().unwrap_or("");
-    assert!(!screen.contains("zzqq"), "a key reached the shell:\n{screen}");
+    assert!(
+        !screen.contains("zzqq"),
+        "a key reached the shell:\n{screen}"
+    );
 }
 
 #[test]
@@ -198,17 +235,54 @@ fn find_selection_and_copy_work_on_the_text_and_a_rerun_leaves_the_view_alone() 
     type_text(&mut app, "alpha");
     let find = app.commands.output.as_ref().unwrap().find.as_ref().unwrap();
     assert_eq!(find.hits.len(), 2);
-    assert_eq!(app.commands.output.as_ref().unwrap().find_status(), "1 of 2");
-    key(&mut app, WinitKey::Named(NamedKey::Enter), ModifiersState::empty(), None);
-    assert_eq!(app.commands.output.as_ref().unwrap().find.as_ref().unwrap().at, 1);
-    key(&mut app, WinitKey::Named(NamedKey::Escape), ModifiersState::empty(), None);
+    assert_eq!(
+        app.commands.output.as_ref().unwrap().find_status(),
+        "1 of 2"
+    );
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Enter),
+        ModifiersState::empty(),
+        None,
+    );
+    assert_eq!(
+        app.commands
+            .output
+            .as_ref()
+            .unwrap()
+            .find
+            .as_ref()
+            .unwrap()
+            .at,
+        1
+    );
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Escape),
+        ModifiersState::empty(),
+        None,
+    );
     // Drag over the first line.
     let geo = geo_now(&app);
-    pointer_at(&mut app, [geo.body[0] + 0.2 * geo.cw, geo.body[1] + 0.5 * geo.ch]);
+    pointer_at(
+        &mut app,
+        [geo.body[0] + 0.2 * geo.cw, geo.body[1] + 0.5 * geo.ch],
+    );
     app.left_press();
-    pointer_at(&mut app, [geo.body[0] + 5.5 * geo.cw, geo.body[1] + 0.5 * geo.ch]);
+    pointer_at(
+        &mut app,
+        [geo.body[0] + 5.5 * geo.cw, geo.body[1] + 0.5 * geo.ch],
+    );
     app.left_release();
-    assert_eq!(app.commands.output.as_ref().unwrap().selected_text().as_deref(), Some("alpha"));
+    assert_eq!(
+        app.commands
+            .output
+            .as_ref()
+            .unwrap()
+            .selected_text()
+            .as_deref(),
+        Some("alpha")
+    );
     key(&mut app, WinitKey::Character("c".into()), primary(), None);
     assert_eq!(RealClipboard::peek().as_deref(), Some("alpha"));
     // Another command runs: the snapshot stays.
@@ -246,9 +320,19 @@ fn ten_thousand_lines_open_complete_and_only_the_visible_rows_are_drawn() {
         scene.len(),
         geo.rows
     );
-    key(&mut app, WinitKey::Named(NamedKey::End), ModifiersState::empty(), None);
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::End),
+        ModifiersState::empty(),
+        None,
+    );
     assert!(app.commands.output.as_ref().unwrap().top.get() > 9000);
-    key(&mut app, WinitKey::Named(NamedKey::Home), ModifiersState::empty(), None);
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Home),
+        ModifiersState::empty(),
+        None,
+    );
     assert_eq!(app.commands.output.as_ref().unwrap().top.get(), 0);
 }
 
@@ -261,7 +345,10 @@ fn escapes_and_hidden_characters_in_output_are_text_not_commands() {
     );
     open(&mut app, &session, id);
     let text = text_of(&app);
-    assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text:?}");
+    assert!(
+        !text.chars().any(|c| c.is_control() && c != '\n'),
+        "{text:?}"
+    );
     assert!(!text.contains('\u{202e}'));
     // The window's title did not change and the screen behind was not cleared.
     assert!(app.rt.screen(&session).is_some());
@@ -314,7 +401,10 @@ fn the_parts_of_the_view_fit_in_any_rectangle_from_the_smallest_window_up() {
                 };
                 if width >= 340 {
                     assert!(inside(g.close) && inside(g.copy) && find_fits, "{width}");
-                    assert!(g.close[0] >= g.copy[0] + g.copy[2], "buttons overlap at {width}");
+                    assert!(
+                        g.close[0] >= g.copy[0] + g.copy[2],
+                        "buttons overlap at {width}"
+                    );
                     assert!(g.header[0] + g.header[2] <= g.copy[0] + 0.01, "{width}");
                 }
                 if height >= 400.0 {
@@ -348,14 +438,20 @@ fn the_dropdown_behind_the_arrow_opens_the_output_by_pointer_and_by_keys() {
     let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
     pointer_at(
         &mut app,
-        [geo.content[0] + 4.0 * cw, geo.content[1] + (command as f32 + 0.5) * ch],
+        [
+            geo.content[0] + 4.0 * cw,
+            geo.content[1] + (command as f32 + 0.5) * ch,
+        ],
     );
     let target = app.command_target().expect("pointer on a command");
     let laid = command_results_draw::lay_out(&app, &target).expect("a free place");
     // By pointer: the arrow, then the last row.
     pointer_at(
         &mut app,
-        [laid.arrow[0] + laid.arrow[2] * 0.5, laid.arrow[1] + laid.arrow[3] * 0.5],
+        [
+            laid.arrow[0] + laid.arrow[2] * 0.5,
+            laid.arrow[1] + laid.arrow[3] * 0.5,
+        ],
     );
     app.left_press();
     assert!(app.commands.menu.is_some());
@@ -369,7 +465,10 @@ fn the_dropdown_behind_the_arrow_opens_the_output_by_pointer_and_by_keys() {
     app.left_press();
     assert_eq!(app.overlay, Overlay::OutputView);
     wait_for(&mut app, "the text", |a| {
-        a.commands.output.as_ref().is_some_and(|v| v.doc().is_some())
+        a.commands
+            .output
+            .as_ref()
+            .is_some_and(|v| v.doc().is_some())
     });
     assert_eq!(text_of(&app), "1\n2\n3");
     app.output_close();
@@ -390,7 +489,12 @@ fn search_the_menu_bar_and_the_right_click_menu_offer_it_only_where_there_is_a_c
     // A fresh pane: nothing finished, so the entries say so and do not open anything.
     let row = palette_row(&app, PALETTE_NAME).expect("a row to find by typing output");
     assert_eq!(row["available"], false);
-    assert!(row["description"].as_str().unwrap().contains("No command has reported"));
+    assert!(
+        row["description"]
+            .as_str()
+            .unwrap()
+            .contains("No command has reported")
+    );
     assert!(!app.menu_state().has_output);
     // Typing "output" finds it; browsing or other words do not list it.
     let found = |app: &App, q: &str| {
@@ -433,7 +537,10 @@ fn search_the_menu_bar_and_the_right_click_menu_offer_it_only_where_there_is_a_c
     app.show_sidebar_menu_in_text_for_test(&pane);
     let actions = app.panels.workspace_menu.as_ref().unwrap().actions.clone();
     app.finish_workspace_menu(None);
-    assert!(actions.contains(&panels::SidebarMenuAction::OpenOutput), "{actions:?}");
+    assert!(
+        actions.contains(&panels::SidebarMenuAction::OpenOutput),
+        "{actions:?}"
+    );
     // Picking the palette row opens the chosen or last command.
     app.start_palette_action(PALETTE_NAME.to_owned(), &row, false);
     assert_eq!(app.overlay, Overlay::OutputView);
@@ -454,14 +561,22 @@ fn a_real_finished_command_opens_through_the_edit_menu_entry() {
     app.apply_menu_action(menu_model::MenuAction::OpenOutput);
     assert_eq!(app.overlay, Overlay::OutputView);
     wait_for(&mut app, "the text", |a| {
-        a.commands.output.as_ref().is_some_and(|v| v.doc().is_some())
+        a.commands
+            .output
+            .as_ref()
+            .is_some_and(|v| v.doc().is_some())
     });
     assert_eq!(text_of(&app), "first\nsecond");
     let view = app.commands.output.as_ref().unwrap();
     assert_eq!(view.command, "printf 'first\\nsecond\\n'");
     assert!(view.result.starts_with("Finished in "));
     // The terminal behind is as it was, and Esc gives it back.
-    key(&mut app, WinitKey::Named(NamedKey::Escape), ModifiersState::empty(), None);
+    key(
+        &mut app,
+        WinitKey::Named(NamedKey::Escape),
+        ModifiersState::empty(),
+        None,
+    );
     assert_eq!(app.overlay, Overlay::None);
     assert!(app.rt.screen(&session).is_some());
 }
@@ -518,7 +633,10 @@ fn drawn_text_sits_on_the_column_grid_at_scale_one_and_two_and_no_row_is_shorten
             .filter(|t| (t.rect[1] - (geo.body[1] + ch)).abs() < 0.01)
             .collect();
         row.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
-        assert_eq!(row.iter().map(|t| t.text.as_str()).collect::<String>(), full);
+        assert_eq!(
+            row.iter().map(|t| t.text.as_str()).collect::<String>(),
+            full
+        );
         for (i, t) in row.iter().enumerate() {
             assert_eq!(t.rect[0], geo.body[0] + (i * 4) as f32 * cw);
             assert!(t.rect[2] > t.text.chars().count() as f32 * cw * 1.2);
@@ -538,7 +656,10 @@ fn copy_all_and_a_selection_are_the_text_copy_output_gives_joiners_and_blank_lin
     open(&mut app, &session, id);
     app.copy_part(&session, Some(id), command_results::Part::Output);
     let core = RealClipboard::peek().unwrap();
-    assert!(core.contains('\u{200d}') && core.contains('\u{200c}'), "{core:?}");
+    assert!(
+        core.contains('\u{200d}') && core.contains('\u{200c}'),
+        "{core:?}"
+    );
     assert_eq!(text_of(&app), core);
     RealClipboard::reset();
     app.output_copy(true);
@@ -556,7 +677,10 @@ fn a_trackpad_moves_by_parts_of_a_row_and_closing_never_waits_for_a_slow_read() 
     open(&mut app, &session, id);
     let ch = app.cell.1 / app.scale;
     let px = |dy: f64| {
-        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, dy * f64::from(app.scale)))
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+            0.0,
+            dy * f64::from(app.scale),
+        ))
     };
     // Two thirds of a row, twice: one row in all, and none after the first.
     let third = -f64::from(ch) * 2.0 / 3.0;
@@ -571,7 +695,11 @@ fn a_trackpad_moves_by_parts_of_a_row_and_closing_never_waits_for_a_slow_read() 
     app.commands.output.as_mut().unwrap().worker = Some(slow);
     let began = Instant::now();
     app.output_close();
-    assert!(began.elapsed() < Duration::from_millis(500), "{:?}", began.elapsed());
+    assert!(
+        began.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        began.elapsed()
+    );
 }
 
 #[test]
@@ -615,10 +743,19 @@ fn the_right_click_menu_opens_the_command_it_was_opened_on_even_when_others_end_
     });
     let (screen, _) = app.rt.screen(&session).unwrap();
     let items = app.command_items(&session, &screen);
-    let old = items.iter().find(|i| i.id == first).expect("the first command");
+    let old = items
+        .iter()
+        .find(|i| i.id == first)
+        .expect("the first command");
     let (_, row, _) = old.rows(command_results::viewport_top(&screen));
     let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
-    pointer_at(&mut app, [geo.content[0] + 4.0 * cw, geo.content[1] + (row as f32 + 0.5) * ch]);
+    pointer_at(
+        &mut app,
+        [
+            geo.content[0] + 4.0 * cw,
+            geo.content[1] + (row as f32 + 0.5) * ch,
+        ],
+    );
     app.show_sidebar_menu_in_text_for_test(&pane);
     assert_eq!(app.commands.menu_pick, Some((session.clone(), first)));
     let at = app
@@ -634,7 +771,10 @@ fn the_right_click_menu_opens_the_command_it_was_opened_on_even_when_others_end_
     run(&mut app, "echo gamma-three");
     app.finish_workspace_menu(Some(at));
     wait_for(&mut app, "the text", |a| {
-        a.commands.output.as_ref().is_some_and(|v| v.doc().is_some())
+        a.commands
+            .output
+            .as_ref()
+            .is_some_and(|v| v.doc().is_some())
     });
     assert_eq!(text_of(&app), "alpha-one");
 }

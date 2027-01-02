@@ -8,8 +8,8 @@ use crate::sync::LockExt;
 use serde_json::json;
 
 use super::FILE;
-use crate::runtime::Runtime;
 use crate::agents::{now_ms, team::Queued, waiting_store::SendClaim};
+use crate::runtime::Runtime;
 
 fn start(rt: &std::sync::Arc<Runtime>, name: &str, sink: &std::path::Path) -> String {
     let script = format!(
@@ -140,7 +140,11 @@ fn rv3_erase_leaves_no_removed_text_and_undo_finds_nothing() {
         rt.pump_queues();
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    assert_eq!(typed(&out), "", "nothing, not even an empty line, was typed");
+    assert_eq!(
+        typed(&out),
+        "",
+        "nothing, not even an empty line, was typed"
+    );
     let _ = crate::test_support::remove_own(&dir);
 }
 
@@ -188,11 +192,8 @@ fn rv4_turning_history_off_erases_at_once_loads_nothing_and_says_it_is_not_kept(
     });
     assert!(rt.persist_waiting());
     assert!(file.exists());
-    rt.call(
-        "settings.set",
-        json!({"key":"runs.enabled","value":false}),
-    )
-    .unwrap();
+    rt.call("settings.set", json!({"key":"runs.enabled","value":false}))
+        .unwrap();
     assert!(!file.exists(), "erased the moment the setting changed");
     assert!(!rt.persist_waiting(), "nothing is kept, and it says so");
     assert!(!file.exists());
@@ -307,11 +308,17 @@ fn announcing_is_kept_in_the_file_and_said_once() {
     let newest = first["items"][1]["id"].as_u64().unwrap();
     rt.call("agent.queue_remove", json!({"agent":"gone","id":newest}))
         .unwrap();
-    assert_eq!(rt.call("agent.queue_messages", json!({})).unwrap()["new"], 0);
+    assert_eq!(
+        rt.call("agent.queue_messages", json!({})).unwrap()["new"],
+        0
+    );
     drop(rt);
     // Nor does a restart.
     let rt = Runtime::try_with_state(Some(path)).unwrap();
-    assert_eq!(rt.call("agent.queue_messages", json!({})).unwrap()["new"], 0);
+    assert_eq!(
+        rt.call("agent.queue_messages", json!({})).unwrap()["new"],
+        0
+    );
     // A message written later is new.
     rt.x_team(|t| {
         t.waiting.add_unsent(
@@ -327,7 +334,10 @@ fn announcing_is_kept_in_the_file_and_said_once() {
             },
         )
     });
-    assert_eq!(rt.call("agent.queue_messages", json!({})).unwrap()["new"], 1);
+    assert_eq!(
+        rt.call("agent.queue_messages", json!({})).unwrap()["new"],
+        1
+    );
     // Not a single one-time notice name was used.
     assert!(!dir.join("notices").exists());
     let _ = crate::test_support::remove_own(&dir);
@@ -360,7 +370,10 @@ fn undo_is_refused_when_the_limit_of_saved_messages_is_reached() {
         }
     });
     let e = rt
-        .call("agent.queue_remove", json!({"agent":"w","id":a,"undo":true}))
+        .call(
+            "agent.queue_remove",
+            json!({"agent":"w","id":a,"undo":true}),
+        )
         .unwrap_err();
     assert_eq!(e.code, "limit");
     let _ = crate::test_support::remove_own(&dir);
@@ -450,7 +463,10 @@ fn try_again_checks_the_session_unless_the_task_came_back_from_a_restart() {
     put("t2", true);
     let mut row = json!({});
     rt.add_task_choices("t2", "failed", &mut row);
-    assert_eq!(row["retry"]["possible"], true, "a restart's task goes to the agent named now");
+    assert_eq!(
+        row["retry"]["possible"], true,
+        "a restart's task goes to the agent named now"
+    );
     let _ = crate::test_support::remove_own(&dir);
 }
 
@@ -475,7 +491,8 @@ fn rv5b_a_rename_during_a_real_send_now_does_not_leave_it_sending() {
     let mut renamed = false;
     for _ in 0..4000 {
         if status(&rt, "w", &sid, id) == Some("sending") {
-            rt.call("agent.rename", json!({"agent":"w","to":"v"})).unwrap();
+            rt.call("agent.rename", json!({"agent":"w","to":"v"}))
+                .unwrap();
             renamed = true;
             break;
         }
@@ -496,13 +513,19 @@ fn a_held_agent_is_not_claimed_and_nothing_is_written_for_it() {
     rt.x_per("w", &sid, |p| p.holder = Some("test".into()));
     let id = push(&rt, "w", &sid, "waits", "queued");
     assert!(rt.persist_waiting());
-    let before = std::fs::metadata(dir.join(FILE)).unwrap().modified().unwrap();
+    let before = std::fs::metadata(dir.join(FILE))
+        .unwrap()
+        .modified()
+        .unwrap();
     for _ in 0..10 {
         rt.pump_queues();
         std::thread::sleep(std::time::Duration::from_millis(60));
     }
     assert_eq!(status(&rt, "w", &sid, id), Some("queued"));
-    let after = std::fs::metadata(dir.join(FILE)).unwrap().modified().unwrap();
+    let after = std::fs::metadata(dir.join(FILE))
+        .unwrap()
+        .modified()
+        .unwrap();
     assert_eq!(before, after, "no write for a held agent");
     let _ = crate::test_support::remove_own(&dir);
 }

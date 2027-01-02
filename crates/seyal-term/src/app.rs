@@ -104,18 +104,6 @@ mod form_edit_tests;
 mod form_pointer;
 #[path = "app/give_agent.rs"]
 mod give_agent;
-#[path = "app/output_doc.rs"]
-mod output_doc;
-#[path = "app/output_view.rs"]
-mod output_view;
-#[path = "app/output_view_draw.rs"]
-mod output_view_draw;
-#[cfg(test)]
-#[path = "app/output_view_tests.rs"]
-mod output_view_tests;
-#[cfg(test)]
-#[path = "app/output_doc_tests.rs"]
-mod output_doc_tests;
 #[path = "gpu.rs"]
 mod gpu;
 #[path = "health_banner.rs"]
@@ -152,6 +140,18 @@ mod macos_menu;
 #[cfg(test)]
 #[path = "app/motion_idle_tests.rs"]
 mod motion_idle_tests;
+#[path = "app/output_doc.rs"]
+mod output_doc;
+#[cfg(test)]
+#[path = "app/output_doc_tests.rs"]
+mod output_doc_tests;
+#[path = "app/output_view.rs"]
+mod output_view;
+#[path = "app/output_view_draw.rs"]
+mod output_view_draw;
+#[cfg(test)]
+#[path = "app/output_view_tests.rs"]
+mod output_view_tests;
 #[path = "text_edit.rs"]
 mod text_edit;
 #[cfg(test)]

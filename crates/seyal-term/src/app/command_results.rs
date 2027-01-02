@@ -6,8 +6,8 @@
 //! The buttons show only while the pointer is on a command or it is chosen with the keys
 //! (`Command::PreviousPrompt`, `NextPrompt`), and only on cells that hold no text (`command_place`).
 
-use super::*;
 use super::command_results_draw::ROWS;
+use super::*;
 use std::collections::HashMap;
 
 /// What a copy takes from a command.

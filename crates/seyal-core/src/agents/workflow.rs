@@ -5,7 +5,12 @@
 //! and a wake never pastes a sender-controlled body into a pane.
 
 use crate::sync::LockExt;
-use std::{collections::BTreeSet, os::unix::fs::MetadataExt, sync::Arc, time::{Duration, Instant}};
+use std::{
+    collections::BTreeSet,
+    os::unix::fs::MetadataExt,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde_json::{Value, json};
 
@@ -214,12 +219,19 @@ impl Runtime {
             let old = std::mem::take(&mut p.team().queue);
             let old_session = p.session.clone();
             *p = super::Per::new(session);
-            if old.iter().any(|q| matches!(q.status, "queued" | "sending" | "dropped")) {
-                self.packs.teamwork().retired.locked().push(super::waiting_store::Retired {
-                    agent: name.to_string(),
-                    session: old_session,
-                    rows: old,
-                });
+            if old
+                .iter()
+                .any(|q| matches!(q.status, "queued" | "sending" | "dropped"))
+            {
+                self.packs
+                    .teamwork()
+                    .retired
+                    .locked()
+                    .push(super::waiting_store::Retired {
+                        agent: name.to_string(),
+                        session: old_session,
+                        rows: old,
+                    });
             }
         }
         f(p, manifest)
@@ -304,8 +316,10 @@ impl Runtime {
         let saved = self.persist_waiting();
         self.x_start_pump();
         self.emit("agent.queue_changed", json!({"agent": name}));
-        Ok(json!({"agent": name, "id": r, "status": "queued", "kept_across_restart": saved,
-            "policy": "delivered only when the agent is observed idle, nobody holds it and no person is typing"}))
+        Ok(
+            json!({"agent": name, "id": r, "status": "queued", "kept_across_restart": saved,
+            "policy": "delivered only when the agent is observed idle, nobody holds it and no person is typing"}),
+        )
     }
 
     fn x_queue_list(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -447,7 +461,11 @@ impl Runtime {
                 return false;
             }
             let team = p.team();
-            match team.queue.iter_mut().find(|q| q.id == next && q.status == "queued") {
+            match team
+                .queue
+                .iter_mut()
+                .find(|q| q.id == next && q.status == "queued")
+            {
                 // An erased message is never typed: a bare Return would go to the agent.
                 Some(q) if q.text.is_empty() => {
                     q.status = "removed";

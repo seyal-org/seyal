@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use crate::sync::LockExt;
 
-use super::{now_ms, req_str, sanitize, team::Queued};
 use super::waiting_store::UNSENT_BASE;
+use super::{now_ms, req_str, sanitize, team::Queued};
 use crate::runtime::{CallResult, Runtime, err};
 
 /// The longest waiting message, as `agent.queue_reply` keeps it.
@@ -133,7 +133,10 @@ impl Runtime {
         if person {
             let newest = rows.iter().map(|u| u.queued_ms).max().unwrap_or(0);
             fresh = self.x_team(|t| {
-                let fresh = rows.iter().filter(|u| u.queued_ms > t.waiting.announced_ms).count();
+                let fresh = rows
+                    .iter()
+                    .filter(|u| u.queued_ms > t.waiting.announced_ms)
+                    .count();
                 if fresh > 0 {
                     t.waiting.announced_ms = newest.max(t.waiting.announced_ms);
                 }
@@ -248,7 +251,10 @@ impl Runtime {
             .ok_or_else(|| err("invalid_params", "id is required"))?;
         let undo = p["undo"].as_bool().unwrap_or(false);
         if undo && self.waiting_rows() >= super::waiting_store::MAX_ROWS {
-            return Err(err("limit", "too many messages are saved; remove some first"));
+            return Err(err(
+                "limit",
+                "too many messages are saved; remove some first",
+            ));
         }
         if id >= UNSENT_BASE {
             return self.unsent_remove(req_str(p, "agent")?, id, undo);
@@ -456,7 +462,12 @@ impl Runtime {
             Ok(u.text.clone())
         })?;
         if !self.persist_waiting() && self.waiting_on_disk() {
-            self.x_team(|t| t.waiting.unsent.iter_mut().for_each(|u| u.sending &= u.id != id));
+            self.x_team(|t| {
+                t.waiting
+                    .unsent
+                    .iter_mut()
+                    .for_each(|u| u.sending &= u.id != id)
+            });
             return Err(err(
                 "persistence_unavailable",
                 "the message could not be saved before it was sent; nothing was sent",

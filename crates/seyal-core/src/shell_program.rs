@@ -4,9 +4,25 @@
 
 use std::path::{Path, PathBuf};
 
+/// Why a value cannot be used, in words for the person.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Unusable(String);
+
+impl std::fmt::Display for Unusable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<&str> for Unusable {
+    fn from(reason: &str) -> Self {
+        Self(reason.to_owned())
+    }
+}
+
 /// The program to start for `value`, or the reason it cannot be used. An empty value is not a
 /// problem: it asks for the login shell. A name without a folder is looked up in `PATH`.
-pub(crate) fn resolve(value: &str) -> Result<Option<PathBuf>, String> {
+pub(crate) fn resolve(value: &str) -> Result<Option<PathBuf>, Unusable> {
     let value = value.trim();
     if value.is_empty() {
         return Ok(None);
@@ -25,9 +41,13 @@ pub(crate) fn resolve(value: &str) -> Result<Option<PathBuf>, String> {
                 .map(|d| d.join(value))
                 .find(|p| p.is_file())
         });
-        found.ok_or_else(|| format!("{value} is not a program on PATH; write its full path"))?
+        found.ok_or_else(|| {
+            Unusable(format!(
+                "{value} is not a program on PATH; write its full path"
+            ))
+        })?
     };
-    let meta = std::fs::metadata(&path).map_err(|_| "nothing is there".to_string())?;
+    let meta = std::fs::metadata(&path).map_err(|_| Unusable::from("nothing is there"))?;
     if !meta.is_file() {
         return Err("it is not a file".into());
     }
@@ -37,7 +57,9 @@ pub(crate) fn resolve(value: &str) -> Result<Option<PathBuf>, String> {
     if let Some(interpreter) = script_interpreter(&path)
         && !Path::new(&interpreter).is_file()
     {
-        return Err(format!("its interpreter {interpreter} is missing"));
+        return Err(Unusable(format!(
+            "its interpreter {interpreter} is missing"
+        )));
     }
     Ok(Some(path))
 }
@@ -105,6 +127,6 @@ mod tests {
         ] {
             assert!(resolve(bad).is_err(), "{bad} was accepted");
         }
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::test_support::remove_own(&dir);
     }
 }

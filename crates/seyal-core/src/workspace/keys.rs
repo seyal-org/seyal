@@ -836,7 +836,9 @@ impl Runtime {
     }
 
     /// The program `shell.program` names, when it can start (see `shell_program::resolve`).
-    pub(crate) fn shell_program(&self) -> Result<Option<std::path::PathBuf>, String> {
+    pub(crate) fn shell_program(
+        &self,
+    ) -> Result<Option<std::path::PathBuf>, crate::shell_program::Unusable> {
         let value = self
             .settings
             .locked()

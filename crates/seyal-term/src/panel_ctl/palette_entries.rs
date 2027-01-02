@@ -57,9 +57,7 @@ impl App {
         open["keywords"] = json!("output result log read view command last");
         if !self.output_available() {
             open["available"] = json!(false);
-            open["description"] = json!(
-                "No command has reported here."
-            );
+            open["description"] = json!("No command has reported here.");
         }
         out.push(open);
         if self.waiting_agent(&self.focused).is_some() {

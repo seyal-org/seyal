@@ -78,7 +78,14 @@ pub(super) fn draw(
         view.command.as_str()
     };
     let [hx, hy, hw, _] = geo.header;
-    chrome::label(scene, [hx, hy + 12.0, hw, 20.0], title, 14.0, colors.text, true);
+    chrome::label(
+        scene,
+        [hx, hy + 12.0, hw, 20.0],
+        title,
+        14.0,
+        colors.text,
+        true,
+    );
     let sub = match &view.body {
         Body::Loading => "Reading the output".to_owned(),
         _ => format!(
@@ -252,7 +259,12 @@ fn draw_text(scene: &mut UiScene, view: &OutputView, doc: &Doc, geo: &Geo, color
         {
             fill(
                 scene,
-                [geo.body[0] + c0 as f32 * geo.cw, y, (c1 - c0).max(1) as f32 * geo.cw, geo.ch],
+                [
+                    geo.body[0] + c0 as f32 * geo.cw,
+                    y,
+                    (c1 - c0).max(1) as f32 * geo.cw,
+                    geo.ch,
+                ],
                 wash,
                 2.0,
             );
@@ -305,7 +317,9 @@ fn draw_text(scene: &mut UiScene, view: &OutputView, doc: &Doc, geo: &Geo, color
     let total = fit.segs.len();
     if total > geo.rows && geo.bar[3] > 0.0 {
         fill(scene, geo.bar, tokens::tray(colors.dark), 3.0);
-        let thumb = (geo.bar[3] * geo.rows as f32 / total as f32).max(24.0).min(geo.bar[3]);
+        let thumb = (geo.bar[3] * geo.rows as f32 / total as f32)
+            .max(24.0)
+            .min(geo.bar[3]);
         let at = if total > geo.rows {
             top as f32 / (total - geo.rows) as f32
         } else {
@@ -313,7 +327,12 @@ fn draw_text(scene: &mut UiScene, view: &OutputView, doc: &Doc, geo: &Geo, color
         };
         fill(
             scene,
-            [geo.bar[0], geo.bar[1] + (geo.bar[3] - thumb) * at, geo.bar[2], thumb],
+            [
+                geo.bar[0],
+                geo.bar[1] + (geo.bar[3] - thumb) * at,
+                geo.bar[2],
+                thumb,
+            ],
             colors.muted,
             3.0,
         );
@@ -330,7 +349,11 @@ fn selected_cols(doc: &Doc, seg: super::output_doc::Seg, a: Pos, b: Pos) -> Opti
     if b < here(seg.from) || a > here(seg.to) || (a == b) {
         return None;
     }
-    let from = if a >= here(seg.from) { a.byte } else { seg.from };
+    let from = if a >= here(seg.from) {
+        a.byte
+    } else {
+        seg.from
+    };
     let to = if b <= here(seg.to) { b.byte } else { seg.to };
     let c0 = doc.col_of(seg, from);
     let mut c1 = doc.col_of(seg, to);
@@ -386,7 +409,11 @@ pub(super) fn accessible(view: &OutputView) -> panels::AccessiblePanel {
         },
         false,
     ));
-    rows.push((A11Y_CLOSE, "Close. Escape closes the view".to_owned(), false));
+    rows.push((
+        A11Y_CLOSE,
+        "Close. Escape closes the view".to_owned(),
+        false,
+    ));
     match &view.body {
         Body::Failed(why) => rows.push((A11Y_LINE, why.clone(), true)),
         Body::Ready(doc) => {

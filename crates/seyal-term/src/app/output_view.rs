@@ -17,8 +17,8 @@ use super::output_doc::{Doc, Hit, Pos, Seg};
 use super::text_edit::TextEditState;
 use super::*;
 use std::cell::{Cell, RefCell};
-use winit::event::MouseScrollDelta;
 use std::sync::Mutex;
+use winit::event::MouseScrollDelta;
 
 pub(super) const A11Y_OUTPUT: u64 = 0x7805_0000;
 pub(super) const A11Y_CLOSE: u64 = A11Y_OUTPUT + 1;
@@ -464,7 +464,8 @@ impl App {
     /// Whether the focused pane has a finished command to open, from the list the window already
     /// holds (no call): what the menu bar, the right-click menu and the palette say.
     pub(super) fn output_available(&self) -> bool {
-        self.active_session().is_some_and(|session| self.output_in(session))
+        self.active_session()
+            .is_some_and(|session| self.output_in(session))
     }
 
     /// The same for the pane that was right-clicked.
@@ -670,8 +671,7 @@ impl App {
         let Some(find) = view.find.as_mut() else {
             return false;
         };
-        find.edit
-            .insert(&mut find.text, &line, super::cx::HOLD_MAX)
+        find.edit.insert(&mut find.text, &line, super::cx::HOLD_MAX)
     }
 
     /// Typed or pasted text (an input method's commit) goes to the find field, if it is open.
@@ -815,7 +815,7 @@ impl App {
 impl App {
     /// A scene step of a scripted capture: `{"find":"text","top":N,"select":[l,b,l,b]}` after
     /// opening the chosen or last command's output.
-    pub(super) fn output_script(&mut self, step: &Value) -> Result<(), String> {
+    pub(super) fn output_script(&mut self, step: &Value) -> Result<(), &'static str> {
         if self.commands.output.is_none()
             && let Some(text) = step["text"].as_str()
         {
@@ -840,12 +840,17 @@ impl App {
         if self.commands.output.is_none() {
             self.open_chosen_output();
             if self.commands.output.is_none() {
-                return Err("no finished command was reported in the focused pane".into());
+                return Err("no finished command was reported in the focused pane");
             }
             let end = Instant::now() + Duration::from_secs(10);
-            while self.commands.output.as_ref().is_none_or(|v| v.doc().is_none()) {
+            while self
+                .commands
+                .output
+                .as_ref()
+                .is_none_or(|v| v.doc().is_none())
+            {
                 if Instant::now() > end {
-                    return Err("the output never arrived".into());
+                    return Err("the output never arrived");
                 }
                 self.output_take_reply();
                 std::thread::sleep(Duration::from_millis(10));
@@ -871,8 +876,14 @@ impl App {
         if let Some(s) = step["select"].as_array() {
             let n = |i: usize| s.get(i).and_then(Value::as_u64).unwrap_or(0) as usize;
             view.sel = Some((
-                Pos { line: n(0), byte: n(1) },
-                Pos { line: n(2), byte: n(3) },
+                Pos {
+                    line: n(0),
+                    byte: n(1),
+                },
+                Pos {
+                    line: n(2),
+                    byte: n(3),
+                },
             ));
         }
         self.force_dirty = true;
@@ -884,7 +895,7 @@ impl App {
 impl App {
     /// A scene step of a scripted capture: the pointer on the newest command, the dropdown of
     /// its Copy Output button open.
-    pub(super) fn command_menu_script(&mut self) -> Result<(), String> {
+    pub(super) fn command_menu_script(&mut self) -> Result<(), &'static str> {
         let pane = self.focused.clone();
         let view = self
             .views
@@ -907,16 +918,21 @@ impl App {
             app.move_pointer((f64::from(x) * scale, f64::from(y) * scale));
             app.command_hover_moved();
         };
-        at(self, geo.content[0] + 4.0 * cw, geo.content[1] + (command as f32 + 0.5) * ch);
+        at(
+            self,
+            geo.content[0] + 4.0 * cw,
+            geo.content[1] + (command as f32 + 0.5) * ch,
+        );
         let target = self.command_target().ok_or("no strip on the command")?;
-        let laid = super::command_results_draw::lay_out(self, &target).ok_or("no room for the strip")?;
+        let laid =
+            super::command_results_draw::lay_out(self, &target).ok_or("no room for the strip")?;
         at(
             self,
             laid.arrow[0] + laid.arrow[2] * 0.5,
             laid.arrow[1] + laid.arrow[3] * 0.5,
         );
         if !self.command_press() {
-            return Err("the arrow did not open the dropdown".into());
+            return Err("the arrow did not open the dropdown");
         }
         self.force_dirty = true;
         Ok(())

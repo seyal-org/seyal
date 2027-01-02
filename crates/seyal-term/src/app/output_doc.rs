@@ -158,10 +158,7 @@ pub(super) fn runs(text: &str) -> Vec<Run> {
                     plain += 1;
                 }
                 _ => {
-                    out.push(Run {
-                        col,
-                        text: shown,
-                    });
+                    out.push(Run { col, text: shown });
                     plain = usize::from(simple);
                 }
             }
@@ -211,11 +208,7 @@ impl Doc {
             for (at, c) in text.char_indices() {
                 let w = cells(c);
                 if used + w > cols && at > from {
-                    segs.push(Seg {
-                        line,
-                        from,
-                        to: at,
-                    });
+                    segs.push(Seg { line, from, to: at });
                     from = at;
                     used = 0;
                 }
@@ -291,7 +284,9 @@ impl Doc {
         }
         let b = Pos {
             line: b.line.min(self.lines.len() - 1),
-            byte: b.byte.min(self.line(b.line.min(self.lines.len() - 1)).len()),
+            byte: b
+                .byte
+                .min(self.line(b.line.min(self.lines.len() - 1)).len()),
         };
         if a.line == b.line {
             return self.line(a.line)[a.byte.min(b.byte)..b.byte].to_owned();
@@ -331,9 +326,7 @@ impl Doc {
                     .map(|(_, c)| *c)
                     .eq(needle.iter().copied())
                 {
-                    let to = hay
-                        .get(i + needle.len())
-                        .map_or(text.len(), |(at, _)| *at);
+                    let to = hay.get(i + needle.len()).map_or(text.len(), |(at, _)| *at);
                     hits.push(Hit {
                         line,
                         from: hay[i].0,

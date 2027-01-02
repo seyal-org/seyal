@@ -516,7 +516,6 @@ impl Runtime {
                 .collect()
         })
     }
-
 }
 
 use std::sync::Arc;
@@ -615,26 +614,49 @@ mod tests {
         rt.persist_task_checked("t2").unwrap();
         let saved = std::fs::read_to_string(&file).unwrap();
         assert!(saved.contains("do this again"));
-        assert!(!saved.contains("finished words"), "finished text is not kept");
+        assert!(
+            !saved.contains("finished words"),
+            "finished text is not kept"
+        );
         assert_eq!(
-            std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions())
-                & 0o777,
+            std::os::unix::fs::PermissionsExt::mode(
+                &std::fs::metadata(&file).unwrap().permissions()
+            ) & 0o777,
             0o600
         );
         drop(rt);
 
         let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
-        let ask = rt.x_team(|i| i.tasks.get("t1").map(|t| t.ext.as_ref().unwrap().ask.clone()));
-        assert_eq!(ask.as_deref(), Some("do this again"), "restored with the task");
+        let ask = rt.x_team(|i| {
+            i.tasks
+                .get("t1")
+                .map(|t| t.ext.as_ref().unwrap().ask.clone())
+        });
+        assert_eq!(
+            ask.as_deref(),
+            Some("do this again"),
+            "restored with the task"
+        );
         let mut row = json!({});
         rt.add_task_choices("t1", "failed", &mut row);
         // The agent that had it is not running: the card says so and offers Give to Another Agent.
         assert_eq!(row["retry"]["possible"], false, "{row}");
-        assert!(row["retry"]["why"].as_str().unwrap().contains("not running"));
+        assert!(
+            row["retry"]["why"]
+                .as_str()
+                .unwrap()
+                .contains("not running")
+        );
         assert_eq!(row["retry"]["text"], "do this again");
         // Once it was tried again the text leaves the file.
         rt.x_team(|i| {
-            i.tasks.get_mut("t1").unwrap().ext.as_mut().unwrap().retried_as = Some("t9".into());
+            i.tasks
+                .get_mut("t1")
+                .unwrap()
+                .ext
+                .as_mut()
+                .unwrap()
+                .retried_as = Some("t9".into());
         });
         rt.persist_task_checked("t1").unwrap();
         assert!(!file.exists(), "nothing left to keep");
@@ -643,7 +665,10 @@ mod tests {
         assert!(file.exists());
         assert!(rt.erase_waiting().is_empty());
         assert!(!file.exists());
-        assert_eq!(rt.x_team(|i| i.tasks["t3"].ext.as_ref().unwrap().ask.clone()), "");
+        assert_eq!(
+            rt.x_team(|i| i.tasks["t3"].ext.as_ref().unwrap().ask.clone()),
+            ""
+        );
         drop(rt);
         let _ = crate::test_support::remove_own(&dir);
     }
@@ -661,8 +686,11 @@ mod tests {
         put(&rt, "t1", "failed", "private words");
         rt.persist_task_checked("t1").unwrap();
         assert!(dir.join(FILE).exists());
-        rt.call("settings.set", json!({"key": "runs.enabled", "value": false}))
-            .unwrap();
+        rt.call(
+            "settings.set",
+            json!({"key": "runs.enabled", "value": false}),
+        )
+        .unwrap();
         rt.persist_task_checked("t1").unwrap();
         assert!(!dir.join(FILE).exists(), "history off removes the file");
         drop(rt);
