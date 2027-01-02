@@ -73,7 +73,7 @@ fn reconnect_during_a_check(method: &'static str, host: &str, port: u16) {
 
 #[test]
 fn a_reconnect_during_a_status_check_is_left_alone() {
-    reconnect_during_a_check("host.status", "status.example", 48620);
+    reconnect_during_a_check("host.status", "status.example", 28620);
 }
 
 #[test]

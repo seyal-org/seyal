@@ -325,7 +325,7 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
         code(
             &r,
             "forward.open",
-            req(48003, json!({"target_host": "a;b"}))
+            req(28003, json!({"target_host": "a;b"}))
         ),
         "invalid_params"
     );
