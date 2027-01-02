@@ -215,7 +215,7 @@ pub(super) fn in_tab(app: &App) -> bool {
 
 /// The text field with the keyboard, when the panel has it.
 fn typing(app: &App) -> Option<(String, Field)> {
-    let up = app.overlay == Overlay::ConnectionsView || app.cx_is_under();
+    let up = app.connections_front();
     if !up || view::focus(app) != Column::Panel {
         return None;
     }
@@ -414,7 +414,7 @@ pub(in crate::app) fn settle(app: &mut App, host: &str) -> bool {
     let Some(field) = app.cx.panel.drafts.fields_of(host).first().copied() else {
         return true;
     };
-    if app.overlay != Overlay::ConnectionsView || app.cx_selected_host().as_deref() != Some(host) {
+    if !app.connections_front() || app.cx_selected_host().as_deref() != Some(host) {
         // This window only goes to its own field: Core is not asked to show anything.
         if let Some(show) = Show::parse(&json!({"view": "manage", "host_id": host})) {
             app.cx_show(show);

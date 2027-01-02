@@ -13,7 +13,7 @@ fn install_with_cached_key(file: &str) -> App {
     set_page(&mut app, Page::Keys);
     let cached = reply(&app, 0, &[file]);
     app.cx_answered("sshkey.list", &cached);
-    app.cx_close();
+    app.cx_reset_for_test();
     app.cx_show(manage());
     app.cx_card(cards::Card::InstallKey {
         host_id: "h5".into(),
@@ -75,9 +75,10 @@ fn the_reopened_keys_page_and_sidebar_ignore_an_older_reply() {
         let mut app = opened_with(stub());
         set_page(&mut app, Page::Keys);
         if close {
-            app.cx_close();
+            app.cx_reset_for_test();
         }
-        app.cx_show(manage());
+        // Asking for a page again reads it again; a plain ask goes to the tab as it is.
+        app.cx_show(Show::parse(&json!({"view": "manage", "page": "keys"})).expect("a show"));
         set_page(&mut app, Page::Keys);
         let old = reply(&app, 0, &["/keys/old"]);
         let fresh = reply(&app, 1, &["/keys/current-a", "/keys/current-b"]);

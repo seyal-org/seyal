@@ -71,7 +71,7 @@ fn palette() -> Seen {
         .collect();
     let words = json!({"scopes": [{"id": "ssh", "words": ["ssh"]}]});
     let mut app = opened_with(hosts(&list).with("palette.scopes", words));
-    app.cx_close();
+    app.cx_reset_for_test();
     app.set_overlay(Overlay::Palette);
     app.reset_palette_items();
     app.settle_palette();

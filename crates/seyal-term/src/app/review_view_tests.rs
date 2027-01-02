@@ -897,7 +897,7 @@ fn opening_the_view_keeps_every_pane_size_and_nothing_typed_reaches_a_terminal()
             "{leaked} reached a terminal: {seen}"
         );
     }
-    app.cx_close();
+    app.cx_reset_for_test();
     assert_eq!(sizes(&mut app), before, "closed");
     // The control: with the view closed, the same calls do reach the pane.
     app.ime_commit("reaches".into());

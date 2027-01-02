@@ -610,7 +610,7 @@ fn the_keys_page_never_reads_a_key_file() {
 fn install_on_host_picks_the_host_and_asks_for_the_card() {
     let mut app = app();
     // The page is only ever shown by the view, which the card sits over.
-    app.overlay = crate::app::Overlay::ConnectionsView;
+    app.show_connections_for_test();
     reads::keys_answered(&mut app, &key_list());
     let lines = page(&mut app, Page::Keys);
     press(&mut app, &lines, "Install on Host\u{2026}: id_ed25519");
@@ -893,7 +893,7 @@ fn the_wheel_reaches_the_last_host_of_a_long_list() {
         .map(|i| host(&format!("h{i}"), &format!("box-{i:02}"), "disconnected", 0))
         .collect();
     let mut app = app_with(stub().with("host.list", json!(hosts)));
-    app.overlay = crate::app::Overlay::ConnectionsView;
+    app.show_connections_for_test();
     app.cx.view.page = Page::Forwards;
     let lines = page(&mut app, Page::Forwards);
     press(&mut app, &lines, "Server");

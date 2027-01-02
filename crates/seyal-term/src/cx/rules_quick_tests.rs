@@ -174,7 +174,7 @@ fn tab_reveals_save_these_hosts_and_wheeling_it_out_disables_activation() {
 fn late_context_reply_cannot_release_return_on_a_reopened_card() {
     let destination = "ops@hello.example";
     let mut app = opened_with(Stub::default().with("host.read_address", address(destination)));
-    app.cx_close();
+    app.cx_reset_for_test();
     show_quick(&mut app);
     answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
     type_in(&mut app, destination);

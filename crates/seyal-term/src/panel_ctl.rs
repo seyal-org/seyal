@@ -10,7 +10,7 @@ use super::{
     panels::{
         ActItem, NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH,
         RightHit, RightLayout, RightMode, RightPref, SidebarHit, TreeDepth, act_hit,
-        act_keep_visible, goto_actions, join_path, keep_visible, navigator_rows, pane_rows,
+        act_keep_visible, goto_actions, join_path, keep_visible, navigator_rows_with, pane_rows,
         panel_layout, parent_of, parse_activity, parse_changes, plan, right_hit, right_layout,
         sidebar_hit,
     },
@@ -683,11 +683,12 @@ impl App {
         } else {
             self.panels.tree_depth
         };
-        let navigator = navigator_rows(
+        let navigator = navigator_rows_with(
             &self.last_layout,
             &self.panels.rows,
             depth,
             &mut self.panels.tab_disclosure,
+            &self.window_tabs,
         );
         self.panels.workspace_names = self.last_layout["model"]["workspaces"]
             .as_array()
@@ -1047,6 +1048,10 @@ impl App {
             Some(NavigatorRow::Workspace(workspace)) => {
                 let id = workspace.id.clone();
                 self.action("workspace.activate", json!({"workspace": id}));
+            }
+            Some(NavigatorRow::Tab(tab)) if tab.window => {
+                let id = tab.id.clone();
+                self.activate_tab(&id);
             }
             Some(NavigatorRow::Tab(tab)) => {
                 self.focus_tab(tab.id.clone(), None);

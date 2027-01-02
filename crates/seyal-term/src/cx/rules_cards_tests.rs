@@ -39,6 +39,6 @@ fn the_button_an_answer_moves_the_keyboard_to_waits() {
             sent_named(&app, "remote.open_session").is_empty(),
             "{key:?}"
         );
-        assert_eq!(app.overlay, Overlay::ConnectionsView);
+        assert!(app.connections_front());
     }
 }

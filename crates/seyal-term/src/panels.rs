@@ -30,7 +30,9 @@ pub(super) use right::{
 pub(super) use right::{local_time, story};
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
-pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows};
+#[cfg(test)]
+pub(super) use navigator::navigator_rows;
+pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows_with};
 #[cfg(test)]
 use sidebar_layout::sidebar_layout;
 #[cfg(test)]

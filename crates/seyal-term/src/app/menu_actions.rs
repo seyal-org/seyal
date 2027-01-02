@@ -160,13 +160,15 @@ impl App {
             MenuAction::GiveToAgent => self.give_to_agent(),
             MenuAction::Paste => self.handle_paste(),
             MenuAction::CloseTab => {
-                let tab = self.tab.clone();
+                let tab = self.shown_tab_id().to_owned();
                 self.confirm_action("tab.close", "tab", &tab);
             }
-            MenuAction::CloseOtherTabs => {
+            // The others are the ordinary tabs: a window tab in front leaves them be.
+            MenuAction::CloseOtherTabs if !self.window_tab_front() => {
                 let tab = self.tab.clone();
                 self.confirm_action("tab.close_others", "tab", &tab);
             }
+            MenuAction::CloseOtherTabs => {}
             MenuAction::CloseWorkspace => {
                 let workspace = self.workspace.clone();
                 self.confirm_action("workspace.close", "workspace", &workspace);

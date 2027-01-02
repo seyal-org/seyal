@@ -401,7 +401,6 @@ fn choose(app: &mut App, act: Act) {
         }
         Act::Choose => choose_config(app),
         Act::Labels | Act::Protected => {
-            app.cx_close();
             app.open_settings(Some("Connections"));
         }
         Act::Rename(key) => ask_rename(app, &key),
@@ -427,7 +426,6 @@ fn choose_config(app: &mut App) {
     }
     #[cfg(any(not(target_os = "macos"), test))]
     {
-        app.cx_close();
         app.open_settings(Some("SSH config to import from"));
     }
 }
@@ -768,13 +766,14 @@ fn edit_each(app: &mut App, ids: &[String], key: &str, value: &Value) {
 
 /// What a form or card of this view submitted, and what a row menu launched over it.
 pub(super) fn action(app: &mut App, name: &str, params: &Value) -> bool {
-    // A pane opened from the row menu would be hidden under the view.
+    // A pane opened from the row menu would be hidden behind the page: the tab it opens in
+    // comes to the front, the Connections tab stays where it is.
     if matches!(
         name,
         "remote.open_session" | "remote.open_typed" | "kube.open_pane"
-    ) && app.overlay == Overlay::ConnectionsView
+    ) && app.connections_front()
     {
-        app.cx_close();
+        app.leave_window_tab();
         return false;
     }
     let ids: Vec<String> = params["ids"]

@@ -268,15 +268,6 @@ impl Show {
     }
 }
 
-impl View {
-    fn overlay(self) -> Overlay {
-        match self {
-            View::Quick => Overlay::QuickConnect,
-            View::Manage => Overlay::ConnectionsView,
-        }
-    }
-}
-
 /// How much room the Connections view has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Width {
@@ -336,23 +327,31 @@ impl App {
     pub(super) fn cx_open(&self) -> bool {
         match self.overlay {
             Overlay::QuickConnect => !closing(self),
-            Overlay::ConnectionsView | Overlay::ReviewView => true,
-            Overlay::None => self.chip_menu_open(),
+            Overlay::ReviewView => true,
+            Overlay::None => self.chip_menu_open() || self.connections_front(),
             _ => false,
         }
     }
 
     /// Whether this module draws the overlay layer (also while Quick Connect fades out).
     pub(super) fn cx_draws(&self) -> bool {
-        matches!(
-            self.overlay,
-            Overlay::QuickConnect | Overlay::ConnectionsView | Overlay::ReviewView
-        ) || self.cx_open()
+        matches!(self.overlay, Overlay::QuickConnect | Overlay::ReviewView) || self.cx_open()
+    }
+
+    /// What the Connections tab holds that closing it would lose: a New Host form with text, or
+    /// a field typed in and not taken by Core.
+    pub(super) fn cx_unsaved(&self) -> bool {
+        self.cx.sheets.add.has_text() || !self.cx.panel.drafts.is_empty()
+    }
+
+    /// Whether Manage Connections is the tab in front.
+    pub(super) fn connections_front(&self) -> bool {
+        self.window_tabs.front() == Some(&super::window_tabs::WindowTabKind::Connections)
     }
 
     /// The key or command for one of the two: asks Core to show it, or closes it when it is up.
     pub(super) fn cx_request(&mut self, view: View) {
-        if self.overlay == view.overlay() && !closing(self) {
+        if view == View::Quick && self.overlay == Overlay::QuickConnect && !closing(self) {
             self.cx_close();
             return;
         }
@@ -405,14 +404,12 @@ impl App {
     /// Lets a dialog the Connections or review view is about to open (a confirmation, a form)
     /// sit over the view instead of replacing it. Call it right before the dialog opens.
     pub(super) fn cx_keep_under(&mut self) {
-        self.cx.under = matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
-            .then_some(self.overlay);
+        self.cx.under = (self.overlay == Overlay::ReviewView).then_some(self.overlay);
     }
 
     /// The Connections view shows under the dialog that is up.
     pub(super) fn cx_is_under(&self) -> bool {
-        self.cx.under == Some(Overlay::ConnectionsView)
-            && !matches!(self.overlay, Overlay::None | Overlay::ConnectionsView)
+        self.connections_front() && self.overlay != Overlay::None
     }
 
     /// The review view shows under the dialog that is up.
@@ -432,16 +429,16 @@ impl App {
 
     /// The overlay is changing to `next`: the one to show instead, when the view was kept.
     pub(super) fn cx_leaving(&mut self, next: Overlay) -> Overlay {
-        if matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView) {
+        if self.overlay == Overlay::ReviewView {
             let dialog = matches!(next, Overlay::Confirm | Overlay::Palette | Overlay::Paste);
             if !(self.cx.under == Some(self.overlay) && dialog) {
                 self.cx.under = None;
-                if self.overlay == Overlay::ConnectionsView {
-                    self.cx_closed();
-                }
             }
         } else if self.overlay == Overlay::QuickConnect {
-            self.cx_closed();
+            // The page tab under it keeps what it holds.
+            if !self.connections_front() {
+                self.cx_closed();
+            }
         } else if let Some(view) = self.cx.under {
             if next == Overlay::None {
                 self.cx.under = None;
@@ -449,9 +446,6 @@ impl App {
             }
             if !matches!(next, Overlay::Confirm | Overlay::Palette) {
                 self.cx.under = None;
-                if view == Overlay::ConnectionsView {
-                    self.cx_closed();
-                }
             }
         }
         next
@@ -547,7 +541,6 @@ impl App {
             return;
         }
         self.cx_let_go();
-        let target = show.view.overlay();
         if closing(self) {
             self.overlay = Overlay::None;
             self.popover_transition = None;
@@ -555,11 +548,31 @@ impl App {
         let view = show.view;
         let refused = show.refused;
         // Leaving the other overlay forgets its request, so the new one is stored after.
-        self.set_overlay(target);
+        let plain = show.page.is_none()
+            && show.host_id.is_none()
+            && show.group.is_none()
+            && show.tab.is_none()
+            && !show.new_host
+            && show.text.is_none()
+            && show.refused.is_none();
+        let mut fresh = true;
+        match view {
+            View::Quick => self.set_overlay(Overlay::QuickConnect),
+            View::Manage => {
+                if self.overlay != Overlay::None {
+                    self.set_overlay(Overlay::None);
+                }
+                // Asking again goes to the tab there is, with what it holds, unless the
+                // request names a page, a host or a text.
+                let new = self.show_window_tab(super::window_tabs::WindowTabKind::Connections);
+                fresh = new || !plain;
+            }
+        }
         self.cx.request = Some(show);
         match view {
             View::Quick => quick::opened(self),
-            View::Manage => view::opened(self),
+            View::Manage if fresh => view::opened(self),
+            View::Manage => {}
         }
         if let Some(why) = refused {
             match view {
@@ -625,21 +638,14 @@ impl App {
     pub(super) fn cx_close(&mut self) {
         self.chip_menu_close();
         self.cx.under = None;
-        if matches!(
-            self.overlay,
-            Overlay::QuickConnect | Overlay::ConnectionsView | Overlay::ReviewView
-        ) {
+        if matches!(self.overlay, Overlay::QuickConnect | Overlay::ReviewView) {
             self.set_overlay(Overlay::None);
         }
         self.force_dirty = true;
     }
 
-    /// The overlay is being left, by whatever way (`set_overlay`).
+    /// The Connections tab is closed, or Quick Connect is left: what they held is forgotten.
     pub(super) fn cx_closed(&mut self) {
-        // What the view changed shows in the host chip and pane headers.
-        if self.overlay == Overlay::ConnectionsView {
-            self.refresh_hosts();
-        }
         panel::closed(self);
         cards::closed(self);
         self.cx.request = None;
@@ -672,7 +678,7 @@ impl App {
             } else {
                 View::Quick
             };
-            if self.overlay == view.overlay() {
+            if view == View::Quick && self.overlay == Overlay::QuickConnect {
                 self.cx_close();
             } else if params.is_object() {
                 self.cx_ask(params);
@@ -709,11 +715,15 @@ impl App {
         }
         let taken = match self.overlay {
             Overlay::QuickConnect => quick::key(self, key, text),
-            Overlay::ConnectionsView => view::key(self, key, text),
             Overlay::ReviewView => self.review_view_key(key),
+            _ if self.connections_front() => view::key(self, key, text),
             _ => false,
         };
-        if !taken && *key == WinitKey::Named(NamedKey::Escape) {
+        // Esc closes a list or a card, a quick choice; it never closes a tab.
+        if !taken
+            && *key == WinitKey::Named(NamedKey::Escape)
+            && matches!(self.overlay, Overlay::QuickConnect | Overlay::ReviewView)
+        {
             self.cx_close();
         }
     }
@@ -730,7 +740,7 @@ impl App {
             Err(why) => {
                 match self.overlay {
                     Overlay::QuickConnect => quick::refuse(self, why),
-                    Overlay::ConnectionsView => cards::refuse(self, why),
+                    _ if self.connections_front() => cards::refuse(self, why),
                     _ => {}
                 }
                 self.announce(why.to_owned());
@@ -742,7 +752,7 @@ impl App {
         let line: String = line.chars().take(HOLD_MAX + 1).collect();
         match self.overlay {
             Overlay::QuickConnect => quick::text(self, &line),
-            Overlay::ConnectionsView => view::typed(self, &line),
+            _ if self.connections_front() => view::typed(self, &line),
             _ => {}
         }
         self.force_dirty = true;
@@ -768,8 +778,8 @@ impl App {
         !self.cx_open() && self.finish_paste(session, text, result)
     }
 
-    /// A press while one of these is up. False when the press is for what stays outside the view
-    /// (the sidebar, the title bar), which closes it and goes on as usual.
+    /// A press while one of these is up. False when the press is for what stays outside the page
+    /// (the sidebar, the title bar), which goes on as usual.
     pub(super) fn cx_click(&mut self) -> bool {
         let point = self.logical_pointer();
         if self.chip_menu_open() {
@@ -787,16 +797,8 @@ impl App {
             let geometry = self.geometry();
             let [_, _, width, height] = geometry.viewport;
             if !contains(pane_area(&geometry, width, height), point) {
-                // A sidebar that gave the view room moves back as it closes: the press would
-                // land on another row than the one pressed, so it only closes.
-                let moved = self.cx_sidebar_yields(width).is_some()
-                    && geometry.left_panel.is_some_and(|r| contains(r, point));
-                // The host chip closes the view it opened, and nothing opens it again.
-                let chip = geometry
-                    .left_panel
-                    .is_some_and(|r| contains(self.panels.sidebar_view(r).host, point));
-                self.cx_close();
-                return moved || chip;
+                // The sidebar and the title bar are the window's: the press goes on there.
+                return false;
             }
             view::click(self);
         }
@@ -820,7 +822,13 @@ impl App {
         if !self.cx_open() {
             return false;
         }
-        if self.overlay == Overlay::ConnectionsView {
+        if self.overlay == Overlay::None && self.connections_front() {
+            let geometry = self.geometry();
+            let [_, _, width, height] = geometry.viewport;
+            // The sidebar and the title bar keep their own menus.
+            if !contains(pane_area(&geometry, width, height), self.logical_pointer()) {
+                return false;
+            }
             view::right_click(self);
         }
         true
@@ -833,7 +841,7 @@ impl App {
         self.clear_hover_link();
         match self.overlay {
             Overlay::QuickConnect => quick::hover(self),
-            Overlay::ConnectionsView => view::hover(self),
+            Overlay::None if self.connections_front() => view::hover(self),
             Overlay::ReviewView => {
                 self.review_view_hover();
                 if let Some(window) = &self.window
@@ -857,7 +865,7 @@ impl App {
         }
         match self.overlay {
             Overlay::QuickConnect => quick::wheel(self, delta),
-            Overlay::ConnectionsView => view::wheel(self, delta),
+            Overlay::None if self.connections_front() => view::wheel(self, delta),
             Overlay::ReviewView => self.review_view_wheel(delta),
             _ => {}
         }
@@ -876,7 +884,7 @@ impl App {
             return false;
         }
         self.drop_hover_ended();
-        if let (Some(path), Overlay::ConnectionsView) = (path, self.overlay) {
+        if let (Some(path), true) = (path, self.connections_front()) {
             view::drop_file(self, path);
         }
         self.force_dirty = true;
@@ -947,8 +955,8 @@ impl App {
         }
         match self.overlay {
             Overlay::QuickConnect => quick::draw(self, scene, width, height),
-            Overlay::ConnectionsView => view::draw(self, scene, width, height),
             Overlay::ReviewView => self.review_view_draw(scene, width, height),
+            Overlay::None if self.connections_front() => view::draw(self, scene, width, height),
             _ => {}
         }
     }
@@ -961,8 +969,8 @@ impl App {
             return menu;
         }
         match self.overlay {
-            Overlay::ConnectionsView => view::accessible(self),
             Overlay::ReviewView => self.review_view_accessible(),
+            Overlay::None if self.connections_front() => view::accessible(self),
             _ => quick::accessible(self),
         }
     }
@@ -984,20 +992,21 @@ impl App {
         if self.chip_menu_open() {
             self.chip_menu_accessible_click(node);
         } else if owns(node.0) || node.0 >= a11y_ids::BOUND {
-            match self.overlay {
-                Overlay::QuickConnect => quick::accessible_click(self, node),
-                Overlay::ReviewView => self.review_view_accessible_click(node.0),
-                _ => {
-                    if !view::page_accessible_click(self, node) {
-                        view::accessible_click(self, node);
-                    }
-                }
+            if self.overlay == Overlay::QuickConnect {
+                quick::accessible_click(self, node);
+            } else if self.overlay == Overlay::ReviewView {
+                self.review_view_accessible_click(node.0);
+            } else if self.connections_front() && !view::page_accessible_click(self, node) {
+                view::accessible_click(self, node);
+            }
+        } else if self.connections_front() && self.overlay == Overlay::None {
+            // A node of the sidebar or the title bar is the window's, not the page's.
+            if node.0 == super::connections::A11Y_HOST_CHIP || self.outside_the_view(node) {
+                return false;
             }
         } else if node.0 == super::connections::A11Y_HOST_CHIP {
             self.cx_close();
-        } else if matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
-            && self.outside_the_view(node)
-        {
+        } else if self.overlay == Overlay::ReviewView && self.outside_the_view(node) {
             self.cx_close();
             return false;
         }

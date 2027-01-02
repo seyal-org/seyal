@@ -61,8 +61,6 @@ pub(super) use a11y::{SHEET_ID, accessible, accessible_click};
 use list::Cursor;
 pub(super) use list::raised;
 use menus::{Menu, MenuKind};
-#[cfg(test)]
-pub(super) use rail::done_rect;
 use sheets::forget_typed;
 pub(super) use sheets::{
     ask_export_path, body_area, hop_of, host_saved, keys_known, page_accessible_click, select_host,
@@ -154,7 +152,6 @@ pub(super) enum Column {
 /// What a press at a point means.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Hit {
-    Done,
     NewHost,
     More,
     PageMenu,
@@ -277,7 +274,7 @@ impl App {
 
     /// Whether the narrow view's panel is still sliding in: frames are drawn until it rests.
     pub(in crate::app) fn cx_sliding(&self, now: Instant) -> bool {
-        self.overlay == Overlay::ConnectionsView
+        self.connections_front()
             && (cards::spinning(self)
                 || self
                     .cx
@@ -290,7 +287,7 @@ impl App {
     /// does not, else whether it is hidden altogether (else it is its rail). Read when the
     /// layout is made; no setting changes, and closing the view brings the sidebar back.
     pub(in crate::app) fn cx_sidebar_yields(&self, window_width: f32) -> Option<bool> {
-        let up = self.overlay == Overlay::ConnectionsView || self.cx_is_under();
+        let up = self.connections_front();
         (up && window_width < SIDEBAR_RAIL_UNDER).then_some(window_width < SIDEBAR_HIDDEN_UNDER)
     }
 
@@ -454,7 +451,7 @@ pub(super) const KEYS_OWNER: &str = "view-keys";
 
 /// A reply to one of the slow reads, or to an action this view launched.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
-    if app.overlay != Overlay::ConnectionsView && !app.cx_is_under() {
+    if !app.connections_front() {
         return false;
     }
     let state = &mut app.cx.view;
@@ -514,7 +511,7 @@ pub(super) fn core_event(app: &mut App, event: &Value) {
     let kind = event["kind"].as_str().unwrap_or("");
     let ours =
         kind.starts_with("host.") || kind.starts_with("forward.") || kind.starts_with("token.");
-    if !ours || (app.overlay != Overlay::ConnectionsView && !app.cx_is_under()) {
+    if !ours || (!app.connections_front()) {
         return;
     }
     let lit = menus::lit(app);
@@ -633,7 +630,7 @@ pub(super) fn toggle_favorite(app: &mut App, id: &str) {
 /// The panel's primary button and its chords: what Enter on the row does.
 pub(super) fn connect_host(app: &mut App, id: &str, how: How) {
     connect(app, &Cursor::Host(id.to_owned()), how);
-    if app.overlay == Overlay::ConnectionsView {
+    if app.connections_front() {
         app.cx.view.focus = Column::Panel;
     }
 }
@@ -784,10 +781,10 @@ fn placed(app: &App, mut params: Value, how: How) -> Value {
     params
 }
 
-/// `name` opened a pane: the view closes and the window shows it.
+/// `name` opened a pane: the window shows it; the Connections tab stays in its list.
 fn pane_opened(app: &mut App, name: &str, value: &Value) {
     app.result = None;
-    app.cx_close();
+    app.leave_window_tab();
     app.after_action(name, value);
     app.refresh_layout();
 }
@@ -816,7 +813,7 @@ pub(super) fn go_to_host_pane(app: &mut App, id: &str) {
 }
 
 fn go_to(app: &mut App, pane: &str) {
-    app.cx_close();
+    app.leave_window_tab();
     #[cfg(test)]
     if let Some(stub) = app.cx.view.stub.as_mut() {
         stub.sent
@@ -982,7 +979,7 @@ fn seek_hosts(app: &mut App) {
 
 /// A read a near name waited for answered: a Return pressed meanwhile, on the same text, acts.
 pub(super) fn exact_read(app: &mut App) {
-    if app.overlay != Overlay::ConnectionsView || list::waits(app) {
+    if !app.connections_front() || list::waits(app) {
         return;
     }
     let Some((text, how)) = app.cx.view.held.take() else {
@@ -1107,7 +1104,6 @@ fn slide_up(app: &mut App) {
 fn press(app: &mut App, hit: Hit) {
     app.cx.view.held = None;
     match hit {
-        Hit::Done => app.cx_close(),
         Hit::NewHost => show(app, json!({"view": "manage", "new_host": true})),
         Hit::More => menus::open(app, MenuKind::More, None),
         Hit::PageMenu => menus::open(app, MenuKind::Pages, None),

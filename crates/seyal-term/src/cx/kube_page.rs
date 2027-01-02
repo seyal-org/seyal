@@ -823,7 +823,7 @@ fn run(app: &mut App, act: Act, split: bool) {
     };
     if let Some((name, params)) = pods::pane_call(&shown, &named, act, !split) {
         // The new pane would be hidden under the view.
-        app.cx_close();
+        app.leave_window_tab();
         launch_once(app, name, params);
     }
 }

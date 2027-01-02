@@ -190,7 +190,6 @@ impl App {
                     | Overlay::Bell
                     | Overlay::Workspaces
                     | Overlay::Sessions
-                    | Overlay::ConnectionsView
                     | Overlay::ReviewView
             )
     }
@@ -294,13 +293,14 @@ impl App {
         if !chrome::tabs_in_titlebar(self) {
             return;
         }
-        let count = active_workspace_tabs(&self.last_layout).len();
+        let count = self.shown_tabs().len();
         let width = self.geometry().viewport[2];
         let toolbar = Toolbar::new(self, width);
         let Some(strip) = toolbar.strip() else {
             return;
         };
-        if !self.tab_strip.follow_due(&self.tab, count, strip.view[2]) {
+        let shown = self.shown_tab_id().to_owned();
+        if !self.tab_strip.follow_due(&shown, count, strip.view[2]) {
             return;
         }
         let Some(&(start, each)) = strip.spans.get(strip.active) else {
@@ -767,7 +767,7 @@ impl App {
         if let Some(drag) = self.tab_drag.as_ref().filter(|d| d.moved)
             && let Some(to) = drag.to
         {
-            let tabs = active_workspace_tabs(&self.last_layout);
+            let tabs = self.shown_tabs();
             let from = tabs.iter().position(|t| t["id"] == drag.tab);
             let target = tabs.get(to).and_then(|t| t["id"].as_str());
             if let (Some(from), Some(target)) = (from, target)
@@ -894,7 +894,7 @@ impl App {
                 host,
                 &self.host_chip(),
                 self.panels.rail_shown(),
-                self.overlay == Overlay::ConnectionsView
+                self.connections_front()
                     || (self.overlay == Overlay::None && super::scene::contains(host, pointer)),
                 colors,
             );

@@ -259,11 +259,13 @@ impl App {
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
             Tool::Tab(id) => {
                 let target = accessibility::NavigationTarget::Tab(id.clone());
-                if self.double_clicked_name(&target) {
+                // A window tab has a fixed name and no tab to come back to.
+                let window = window_tabs::is_window_id(id);
+                if !window && self.double_clicked_name(&target) {
                     self.start_inline_rename(&target);
                     return true;
                 }
-                let from = (self.tab != *id).then(|| self.tab.clone());
+                let from = (!window && self.tab != *id).then(|| self.tab.clone());
                 self.activate_tab(id);
                 self.tab_drag = Some(TabDrag {
                     from,
@@ -723,7 +725,8 @@ impl App {
         if self.composer_press() {
             return;
         }
-        let covered_pane = matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
+        let covered_pane = (self.overlay == Overlay::ReviewView
+            || (self.connections_front() && self.overlay == Overlay::None))
             && self.pane_at(self.logical_pointer()).is_some();
         if self.cx_press() || covered_pane {
             return;

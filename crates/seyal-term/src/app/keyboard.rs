@@ -40,6 +40,10 @@ impl App {
             let id = workspaces[target]["id"].as_str().unwrap_or("");
             let _ = self.rt.call("workspace.activate", json!({"workspace":id}));
         } else {
+            if !self.window_tabs.is_empty() {
+                self.step_tab(tab_delta);
+                return;
+            }
             let direction = if tab_delta < 0 { "previous" } else { "next" };
             let _ = self.rt.call("tab.navigate", json!({"direction":direction}));
         }
@@ -110,7 +114,7 @@ impl App {
             )
         })
     }
-    fn window_default_disabled(&self, key: &WinitKey, base: Option<keys::Key>) -> bool {
+    pub(super) fn window_default_disabled(&self, key: &WinitKey, base: Option<keys::Key>) -> bool {
         let chord = base
             .map(|base| palette_rows::chord_string(commands::mods_of(self.modifiers), base))
             .or_else(|| key_chord(key, self.modifiers));
@@ -369,6 +373,9 @@ impl App {
         }
         // A comment being written has its keys before any window or pane command.
         if self.composer_key(input, base) {
+            return;
+        }
+        if self.window_tab_command(input, base) {
             return;
         }
         if self.cx_open() {

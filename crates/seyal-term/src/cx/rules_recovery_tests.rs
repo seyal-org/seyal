@@ -84,7 +84,6 @@ fn every_surface_is_one_a_held_key_cannot_press_on() {
             | Overlay::Paste
             | Overlay::Quit
             | Overlay::QuickConnect
-            | Overlay::ConnectionsView
             | Overlay::ChooseLayout
             | Overlay::ReviewView
             | Overlay::Keymap
@@ -113,7 +112,6 @@ fn every_surface_is_one_a_held_key_cannot_press_on() {
         Overlay::Settings,
         Overlay::Workspaces,
         Overlay::QuickConnect,
-        Overlay::ConnectionsView,
         Overlay::ReviewView,
     ] {
         assert!(takes_keys(&overlay));
@@ -127,4 +125,10 @@ fn every_surface_is_one_a_held_key_cannot_press_on() {
         handled(&mut app, WinitKey::Named(NamedKey::Enter), true);
         assert_eq!(app.overlay as u8, before);
     }
+    // The Connections tab is a tab of the window: it takes the keys the same way.
+    app.overlay = Overlay::None;
+    app.show_connections_for_test();
+    assert!(app.surface_has_keys());
+    handled(&mut app, WinitKey::Named(NamedKey::Enter), true);
+    assert!(app.connections_front());
 }

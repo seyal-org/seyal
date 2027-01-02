@@ -18,7 +18,7 @@ const UNFIT: [&str; 5] = [
 
 fn quick() -> App {
     let mut app = opened_with(stub());
-    app.cx_close();
+    app.cx_reset_for_test();
     app.cx_show(Show::parse(&json!({"view": "quick"})).unwrap());
     app
 }
@@ -61,7 +61,7 @@ fn a_panel_field_takes_nothing_it_would_have_to_change() {
 fn new_host_takes_nothing_it_would_have_to_change() {
     for text in UNFIT {
         let mut app = opened_with(stub());
-        app.cx_close();
+        app.cx_reset_for_test();
         let show = json!({"view": "manage", "new_host": true, "text": text});
         app.cx_show(Show::parse(&show).unwrap());
         assert!(says(&app, WHY), "prefill {text:?}");
@@ -76,7 +76,7 @@ fn a_prefill_is_taken_whole_or_not_at_all() {
     let long = "a".repeat(crate::app::cx::HOLD_MAX + 1);
     for text in UNFIT.into_iter().chain(["one\ntwo", long.as_str()]) {
         let mut app = opened_with(stub());
-        app.cx_close();
+        app.cx_reset_for_test();
         app.cx_show(Show::parse(&json!({"view": "quick", "text": text})).unwrap());
         assert_eq!(app.cx.quick.field, "", "{text:?}");
     }
@@ -88,7 +88,7 @@ fn a_prefill_is_taken_whole_or_not_at_all() {
 #[test]
 fn the_palette_refuses_a_line_that_would_run_and_a_search_alike() {
     let mut app = opened_with(stub());
-    app.cx_close();
+    app.cx_reset_for_test();
     app.set_overlay(Overlay::Palette);
     for text in ["ssh db\u{202e}.example", "ssh\tdb.example", "spl\u{7}it"] {
         app.query.clear();

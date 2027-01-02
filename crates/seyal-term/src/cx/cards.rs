@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
 
 use super::view::{self, Column};
-use super::{App, Overlay, UiRect, UiScene, contains, panels};
+use super::{App, UiRect, UiScene, contains, panels};
 use crate::app::appearance::ChromeColors;
 use crate::app::chrome::{self, Icon};
 use crate::app::gpu::{UiColor, UiShape, UiText};
@@ -117,9 +117,9 @@ impl App {
     pub(in crate::app) fn cx_card(&mut self, card: Card) {
         let (Card::InstallKey { host_id, .. } | Card::Test { host_id }) = &card;
         let host_id = host_id.clone();
-        if self.overlay != Overlay::ConnectionsView {
+        if !self.connections_front() {
             self.cx_ask(json!({"view": "manage", "host_id": host_id, "tab": "details"}));
-            if self.overlay != Overlay::ConnectionsView {
+            if !self.connections_front() {
                 return;
             }
         }
@@ -180,7 +180,7 @@ pub(super) fn closed(app: &mut App) {
 
 /// A slow read or action answered. True when it was one of these surfaces'.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
-    if app.overlay != Overlay::ConnectionsView && !app.cx_is_under() {
+    if !app.connections_front() {
         return false;
     }
     let taken = install_key::answered(app, name, value) || import::answered(app, name, value);

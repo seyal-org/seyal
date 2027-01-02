@@ -833,11 +833,17 @@ fn footer_keys(scene: &mut UiScene, rect: UiRect, keys: &[(&str, &str)], colors:
 }
 
 pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    // The Connections tab is a page of the window: a card or a dialog stands over it.
+    if app.cx_is_under() && width > 0.0 && height > 0.0 {
+        app.cx_draw_under(scene, width, height);
+        scene.field_caret = None;
+        scene.field_hit = None;
+    }
     if app.cx_draws() && width > 0.0 && height > 0.0 {
         app.cx_draw(scene, width, height);
         return;
     }
-    if (app.cx_is_under() || app.cx_review_is_under()) && width > 0.0 && height > 0.0 {
+    if app.cx_review_is_under() && width > 0.0 && height > 0.0 {
         app.cx_draw_under(scene, width, height);
         scene.field_caret = None;
         scene.field_hit = None;

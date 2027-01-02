@@ -121,8 +121,6 @@ mod input;
 mod key_tests;
 #[path = "app/keyboard.rs"]
 mod keyboard;
-#[path = "app/paste_flow.rs"]
-mod paste_flow;
 #[path = "keys.rs"]
 mod keys;
 #[path = "kit.rs"]
@@ -142,6 +140,8 @@ mod macos_menu;
 #[cfg(test)]
 #[path = "app/motion_idle_tests.rs"]
 mod motion_idle_tests;
+#[path = "app/paste_flow.rs"]
+mod paste_flow;
 #[path = "text_edit.rs"]
 mod text_edit;
 #[cfg(test)]
@@ -510,8 +510,6 @@ enum Overlay {
     /// Quick Connect (`cx`).
     QuickConnect,
     ChooseLayout,
-    /// The Connections view, over the pane area (`cx`).
-    ConnectionsView,
     /// The wide review view over the panes.
     ReviewView,
 }
@@ -763,6 +761,8 @@ struct App {
     /// The first title-bar tab a wheel scroll chose, with the tab that was active then.
     /// Where the title-bar tab strip is scrolled to, and the animation toward it.
     tab_strip: tabstrip::StripScroll,
+    /// Pages that are tabs of this window, not of Core's layout (`window_tabs`).
+    window_tabs: window_tabs::WindowTabs,
     /// Wheel travel over the title-bar tabs not yet worth a whole tab.
     /// The first row the tab-overflow dropdown shows (the list scrolls by whole rows).
     overflow_first: usize,
@@ -1085,6 +1085,11 @@ mod theme_sync;
 #[cfg(test)]
 #[path = "app/theme_sync_tests.rs"]
 mod theme_sync_tests;
+#[cfg(test)]
+#[path = "app/window_tab_tests.rs"]
+mod window_tab_tests;
+#[path = "app/window_tabs.rs"]
+mod window_tabs;
 #[path = "app/workspace_state.rs"]
 mod workspace_state;
 

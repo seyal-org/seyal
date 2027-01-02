@@ -183,7 +183,7 @@ fn a_server_pane_that_is_not_a_saved_host_keeps_only_what_needs_no_host() {
 #[test]
 fn the_connections_page_has_its_commands_and_a_selected_host_fills_the_rest() {
     let mut app = opened_in(|_| {});
-    app.set_overlay(Overlay::ConnectionsView);
+    app.show_connections_for_test();
     app.cx_keep_under();
     app.set_overlay(Overlay::Palette);
     app.refilter_now();

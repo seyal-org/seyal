@@ -23,9 +23,9 @@ fn older() -> Stub {
 #[test]
 fn the_view_opens_anyway_and_says_one_quiet_line() {
     let mut app = opened_with(older());
-    app.cx_close();
+    app.cx_reset_for_test();
     app.cx_asked(json!({"view": "manage"}), Err(lacks("connections.show")));
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert!(app.result.is_none(), "{:?}", app.result);
     let said = spoken_rows(&app);
     assert_eq!(said.iter().filter(|r| *r == OLDER_SERVICE).count(), 1);
@@ -47,7 +47,7 @@ fn the_view_opens_anyway_and_says_one_quiet_line() {
 #[test]
 fn another_refusal_still_opens_nothing() {
     let mut app = opened_with(older());
-    app.cx_close();
+    app.cx_reset_for_test();
     let refused = ErrorBody::new("busy", "the service is busy");
     app.cx_asked(json!({"view": "manage"}), Err(refused));
     assert_eq!(app.overlay, Overlay::None);

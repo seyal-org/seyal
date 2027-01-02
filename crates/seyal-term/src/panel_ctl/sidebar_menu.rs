@@ -175,6 +175,15 @@ impl App {
                 }
                 actions
             }
+            // A window tab has a fixed name, belongs to no layout and cannot be moved to a pane.
+            NavigationTarget::Tab(id) if crate::app::window_tabs::is_window_id(id) => vec![
+                CloseTab,
+                if tabs_in_titlebar {
+                    MoveTabsToSidebar
+                } else {
+                    MoveTabsToTitleBar
+                },
+            ],
             NavigationTarget::Tab(_) => vec![
                 RenameTab,
                 MoveTab,
@@ -588,7 +597,9 @@ impl App {
                         .navigator
                         .get(i)
                         .filter(|row| {
-                            !self.panels.rail_shown() && !matches!(row, NavigatorRow::Workspace(_))
+                            !self.panels.rail_shown()
+                                && !matches!(row, NavigatorRow::Workspace(_))
+                                && !matches!(row, NavigatorRow::Tab(tab) if tab.window)
                         })
                         .map(NavigatorRow::target);
                     if let Some(target) = rename

@@ -1085,11 +1085,11 @@ fn ask_form(app: &mut App, form: crate::app::form::Form) {
     app.set_overlay(Overlay::Palette);
 }
 
-/// A call that opens a pane: the view closes when it did, and keeps Core's words when not.
+/// A call that opens a pane: the window shows it when it did, and keeps Core's words when not.
 fn open_pane(app: &mut App, (name, params): (&'static str, Value)) {
     match call(app, name, params) {
         Ok(_) => {
-            app.cx_close();
+            app.leave_window_tab();
             app.refresh_layout();
         }
         Err(e) => {

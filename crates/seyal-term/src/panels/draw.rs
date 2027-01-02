@@ -64,6 +64,25 @@ pub(super) fn tile(
     );
 }
 
+/// The tile of a window tab: the servers glyph, whatever the settings say about program icons.
+fn window_tile(
+    scene: &mut UiScene,
+    origin: [f32; 2],
+    size: f32,
+    surface: UiColor,
+    colors: ChromeColors,
+) {
+    crate::app::process_tile::draw_kind(
+        scene,
+        origin,
+        size,
+        crate::app::process_tile::TileKind::Servers,
+        None,
+        surface,
+        colors,
+    );
+}
+
 /// The tab row's subtitle: the program, the branch, then the last folder of the path (the tab's
 /// workspace is not named: the tab list is one workspace's).
 pub(super) fn tab_subtitle(
@@ -143,16 +162,26 @@ pub(super) fn draw_tab_row_with(
     let status = word
         .or_else(|| tab.status.map(|status| (status, status.tag())))
         .filter(|_| appearance.show_status);
-    tile(
-        scene,
-        [tile_x, mid - tile_size * 0.5],
-        tile_size,
-        tab.tile.as_deref().or(tab.process.as_deref()),
-        None,
-        surface,
-        colors,
-        appearance,
-    );
+    if tab.window {
+        window_tile(
+            scene,
+            [tile_x, mid - tile_size * 0.5],
+            tile_size,
+            surface,
+            colors,
+        );
+    } else {
+        tile(
+            scene,
+            [tile_x, mid - tile_size * 0.5],
+            tile_size,
+            tab.tile.as_deref().or(tab.process.as_deref()),
+            None,
+            surface,
+            colors,
+            appearance,
+        );
+    }
     let subtitle = tab_subtitle(tab, appearance);
     right = text_x
         + crate::app::kit::trailing_tab_mark(
@@ -383,17 +412,21 @@ fn draw_rail_item(
     };
     let rail = crate::app::icon_metrics::TILE_RAIL;
     let top = y + (h - rail - 5.0 - 13.0) * 0.5;
-    tile(
-        scene,
-        [x + (w - rail) * 0.5, top],
-        rail,
-        tab.tile.as_deref().or(tab.process.as_deref()),
-        tab.status
-            .map(|status| crate::app::kit::lifecycle_mark(status).unwrap_or(status)),
-        surface,
-        colors,
-        appearance,
-    );
+    if tab.window {
+        window_tile(scene, [x + (w - rail) * 0.5, top], rail, surface, colors);
+    } else {
+        tile(
+            scene,
+            [x + (w - rail) * 0.5, top],
+            rail,
+            tab.tile.as_deref().or(tab.process.as_deref()),
+            tab.status
+                .map(|status| crate::app::kit::lifecycle_mark(status).unwrap_or(status)),
+            surface,
+            colors,
+            appearance,
+        );
+    }
     scene.text(UiText {
         rect: [x + 3.0, top + rail + 5.0, w - 6.0, 13.0],
         text: tab.title.clone(),

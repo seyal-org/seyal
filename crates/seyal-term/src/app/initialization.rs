@@ -147,6 +147,7 @@ impl App {
             font_family: "monospace".into(),
             ui_font: "system".into(),
             tab_strip: tabstrip::StripScroll::default(),
+            window_tabs: Default::default(),
             overflow_first: 0,
             cx: Default::default(),
             scopes: Default::default(),

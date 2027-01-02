@@ -406,7 +406,7 @@ fn rows_are_announced_with_their_state() {
     }
     // Opening again does not announce the same trouble again.
     app.announce("other".into());
-    app.cx_close();
+    app.cx_reset_for_test();
     show_quick(&mut app);
     assert_eq!(app.announcement_now(), "other");
     // A screen reader's press on a row is Enter on it.
@@ -750,7 +750,7 @@ fn typing_finds_config_hosts_beside_saved_ones_and_reads_at_most_every_five_minu
     named(&mut app, NamedKey::Backspace);
     assert_eq!(listed(&app), ["# Favorites", "bastion"]);
     // Opening again uses what was read.
-    app.cx_close();
+    app.cx_reset_for_test();
     show_quick(&mut app);
     type_in(&mut app, "build");
     assert_eq!(config_reads(&app), 1);
@@ -898,7 +898,7 @@ fn the_palettes_host_rows_never_lead_with_another_machine() {
         let mut app = opened_with(ssh_pill(hosts(&fleet)));
         panes_on(&mut app, "h10", "api-10", &["p10"]);
         no_contexts(&mut app);
-        app.cx_close();
+        app.cx_reset_for_test();
         app.set_overlay(Overlay::Palette);
         app.query = text.to_owned();
         let mut rows = Vec::new();
@@ -937,7 +937,7 @@ fn hosts_that_cannot_be_read_are_not_an_empty_card() {
     let stub = app.cx.quick.stub.as_mut().expect("stub");
     let gone = ErrorBody::new("unavailable", "gone");
     stub.replies.insert("host.list".into(), Err(gone));
-    app.cx_close();
+    app.cx_reset_for_test();
     show_quick(&mut app);
     assert_eq!(listed(&app), ["# Saved hosts", "db"]);
     assert!(says(&app, "Could not read your saved hosts: gone"));
@@ -970,7 +970,7 @@ fn the_palettes_host_rows_lead_with_the_best_match() {
         saved("h1", "web-1", "10.0.0.1"),
     ];
     let mut app = opened_with(ssh_pill(hosts(&fleet)));
-    app.cx_close();
+    app.cx_reset_for_test();
     app.set_overlay(Overlay::Palette);
     app.query = "web".to_owned();
     let mut rows = Vec::new();
@@ -1150,7 +1150,7 @@ fn a_typed_user_that_differs_in_any_way_never_selects_the_host() {
     // The palette's rows.
     let mut app = opened_with(ssh_pill(hosts(&fleet)));
     no_contexts(&mut app);
-    app.cx_close();
+    app.cx_reset_for_test();
     app.set_overlay(Overlay::Palette);
     app.query = "Root@h.example".to_owned();
     let mut rows = Vec::new();
@@ -1295,7 +1295,7 @@ fn a_long_line_is_kept_whole_and_past_the_limit_says_so_and_runs_nothing() {
 
     // The palette's query, pilled or not.
     let mut app = opened_with(Stub::default());
-    app.cx_close();
+    app.cx_reset_for_test();
     app.set_overlay(Overlay::Palette);
     app.push_palette_query(&line(4097));
     app.refilter();
@@ -1361,7 +1361,7 @@ fn what_the_window_prefills_is_never_sent_to_core() {
             Some(line),
             "{view}"
         );
-        app.cx_close();
+        app.cx_reset_for_test();
     }
     let events = app
         .rt

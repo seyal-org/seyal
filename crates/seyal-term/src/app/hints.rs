@@ -733,9 +733,7 @@ impl App {
 
     /// The 1-based position of a tab among the active workspace's tabs.
     fn tab_ordinal(&self, id: &str) -> Option<u8> {
-        let at = active_workspace_tabs(&self.last_layout)
-            .iter()
-            .position(|tab| tab["id"] == id)?;
+        let at = self.shown_tabs().iter().position(|tab| tab["id"] == id)?;
         u8::try_from(at + 1).ok().filter(|n| *n <= 9)
     }
 

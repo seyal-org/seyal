@@ -18,6 +18,7 @@ impl App {
         #[cfg(test)]
         LAUNCHED.with(|log| log.borrow_mut().push(name.clone()));
         if self.cx_action(&name, &params)
+            || self.window_tab_action(&name, &params)
             || self.review_action(&name, &params)
             || self.place_action(&name, &params)
         {

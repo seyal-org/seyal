@@ -128,7 +128,15 @@ fn show(app: &mut App, view: View) {
         refused: None,
         text: None,
     });
-    assert!(app.cx_open() && app.overlay == view.overlay());
+    assert!(app.cx_open() && is_up(app, view));
+}
+
+/// The surface is up: Quick Connect as a card, Connections as the tab in front.
+fn is_up(app: &App, view: View) -> bool {
+    match view {
+        View::Quick => app.overlay == Overlay::QuickConnect,
+        View::Manage => app.connections_front() && app.overlay == Overlay::None,
+    }
 }
 
 fn press(app: &mut App, key: WinitKey, text: Option<&str>) {
@@ -195,7 +203,7 @@ fn typed_keys_do_not_reach_the_pane() {
             // Backspace took the last letter; a named Space without text types nothing.
             assert_eq!(app.cx.quick.field, "ls -l");
         }
-        app.cx_close();
+        app.cx_reset_for_test();
         assert_eq!(rec.received(), SENTINEL, "{view:?}");
     }
 }
@@ -209,7 +217,7 @@ fn an_ime_commit_does_not_reach_the_pane() {
         if view == View::Quick {
             assert_eq!(rec.app.cx.quick.field, "\u{306b}\u{307b}\u{3093}");
         }
-        rec.app.cx_close();
+        rec.app.cx_reset_for_test();
         assert_eq!(rec.received(), SENTINEL, "{view:?}");
     }
 }
@@ -225,7 +233,10 @@ fn preedit_is_cleared_on_close() {
             "the pane's preedit does not move in"
         );
         app.preedit = "\u{306b}".into();
-        press(&mut app, WinitKey::Named(NamedKey::Escape), None);
+        match view {
+            View::Quick => press(&mut app, WinitKey::Named(NamedKey::Escape), None),
+            View::Manage => app.cx_reset_for_test(),
+        }
         assert!(
             app.preedit.is_empty() && app.cx.request.is_none(),
             "{view:?}"
@@ -243,7 +254,7 @@ fn a_paste_does_not_reach_the_pane() {
         RealClipboard.set_text("first line\nrm -rf /\n").unwrap();
         app.handle_paste();
         chord(app, primary(), "v");
-        assert!(app.overlay == view.overlay(), "no paste prompt");
+        assert!(is_up(app, view), "no paste prompt");
         assert!(app.pending_paste.is_none() && app.paste_summary.is_none());
         if view == View::Quick {
             // Two commands: neither is taken.
@@ -256,8 +267,8 @@ fn a_paste_does_not_reach_the_pane() {
             Some("a\nb".into()),
             Ok(json!({"needs_confirm": true})),
         ));
-        assert!(app.overlay == view.overlay() && app.pending_paste.is_none());
-        app.cx_close();
+        assert!(is_up(app, view) && app.pending_paste.is_none());
+        app.cx_reset_for_test();
         RealClipboard::reset();
         assert_eq!(rec.received(), SENTINEL, "{view:?}");
     }
@@ -274,8 +285,8 @@ fn a_dropped_file_does_not_reach_the_pane() {
         app.drop_hover();
         assert!(app.drops.highlight.is_none());
         app.dropped_file(std::path::Path::new("/etc/hostname"));
-        assert!(app.pending_upload.is_none() && app.overlay == view.overlay());
-        app.cx_close();
+        assert!(app.pending_upload.is_none() && is_up(app, view));
+        app.cx_reset_for_test();
         assert_eq!(rec.received(), SENTINEL, "{view:?}");
     }
 }
@@ -325,7 +336,7 @@ fn a_click_and_a_drag_do_not_select_or_focus_a_pane() {
             assert!(app.pane_drag.is_none() && app.resize_drag.is_none());
             assert_eq!(app.focused, focused, "{view:?} {point:?}");
             assert_eq!(app.views.iter().map(|v| v.rect).collect::<Vec<_>>(), rects);
-            app.cx_close();
+            app.cx_reset_for_test();
         }
     }
 }
@@ -346,21 +357,28 @@ fn a_click_outside_the_card_closes_it_and_one_inside_does_not() {
 }
 
 #[test]
-fn a_click_on_the_sidebar_or_done_closes_the_view() {
+fn a_click_on_the_sidebar_leaves_the_tab_open_and_there_is_no_done_button() {
     let (mut app, _) = app_with_real_tabs(1);
     app.viewport_size = (1280, 720);
     app.reduced_motion = true;
     app.animations = false;
-    let done = view::done_rect(view_rect(&app, 1280.0, 720.0));
-    show(&mut app, View::Manage);
-    move_to(&mut app, [done[0] + 2.0, done[1] + 2.0]);
-    app.left_press();
-    assert!(app.overlay == Overlay::None, "Done");
     show(&mut app, View::Manage);
     let sidebar = app.geometry().left_panel.expect("a sidebar");
     move_to(&mut app, [sidebar[2] * 0.5, sidebar[1] + sidebar[3] * 0.5]);
     app.left_press();
-    assert!(app.overlay == Overlay::None, "a press on the sidebar");
+    assert!(
+        app.window_tabs.get("window:connections").is_some(),
+        "a press on the sidebar closes no tab"
+    );
+    show(&mut app, View::Manage);
+    let mut scene = UiScene::default();
+    app.cx_draw(&mut scene, 1280.0, 720.0);
+    assert!(
+        scene
+            .texts()
+            .iter()
+            .all(|t| t.text != "Done" && t.text != "esc")
+    );
 }
 
 #[test]
@@ -396,7 +414,7 @@ fn the_wheel_does_not_scroll_the_pane() {
         show(&mut app, view);
         move_to(&mut app, at);
         app.wheel(MouseScrollDelta::LineDelta(0.0, 20.0));
-        app.cx_close();
+        app.cx_reset_for_test();
         app.force_dirty = true;
         app.sync();
         assert_eq!(screen_of(&app), before, "{view:?}");
@@ -432,7 +450,7 @@ fn mouse_reporting_panes_get_no_events() {
         app.open_workspace_row_menu();
         app.wheel(MouseScrollDelta::LineDelta(0.0, 3.0));
         assert!(app.mouse_drag.is_none());
-        app.cx_close();
+        app.cx_reset_for_test();
         assert_eq!(rec.received(), SENTINEL, "{view:?}");
     }
 }
@@ -448,7 +466,7 @@ fn a_press_the_program_was_told_of_is_released_when_an_overlay_opens() {
     show(app, View::Manage);
     assert!(app.mouse_drag.is_none());
     app.left_release();
-    app.cx_close();
+    app.cx_reset_for_test();
     let got = rec.received();
     assert_eq!(got.matches("\u{1b}[<0;").count(), 2, "{got:?}");
     assert!(got.trim_end_matches(SENTINEL).ends_with('m'), "{got:?}");
@@ -474,11 +492,14 @@ fn user_key_bindings_do_not_fire_pane_actions() {
             .unwrap()
             .len();
         chord(&mut app, ModifiersState::CONTROL, "j");
-        // The window's own leader chords are as quiet.
-        for c in ["d", "z", "r", "p", "s", "a", "t", "w"] {
-            chord(&mut app, primary() | ModifiersState::SHIFT, c);
+        // The window's own leader chords are as quiet. In the Connections tab they are the
+        // window's commands about tabs, so only Quick Connect is held to it.
+        if view == View::Quick {
+            for c in ["d", "z", "r", "p", "s", "a", "t", "w"] {
+                chord(&mut app, primary() | ModifiersState::SHIFT, c);
+            }
         }
-        assert!(app.overlay == view.overlay(), "{view:?}");
+        assert!(is_up(&app, view), "{view:?}");
         assert_eq!(
             app.call("session.list", json!({}))
                 .as_array()
@@ -492,7 +513,11 @@ fn user_key_bindings_do_not_fire_pane_actions() {
             View::Manage => primary() | ModifiersState::SHIFT | ModifiersState::ALT,
         };
         chord(&mut app, toggle, "k");
-        assert!(app.overlay == Overlay::None, "{view:?}");
+        match view {
+            View::Quick => assert!(app.overlay == Overlay::None, "{view:?}"),
+            // Asking for the tab again goes to it: no chord closes a tab.
+            View::Manage => assert!(app.connections_front(), "{view:?}"),
+        }
     }
 }
 
@@ -504,7 +529,15 @@ fn escape_closes_and_the_same_pane_has_the_keyboard_again() {
         let focused = app.focused.clone();
         show(app, view);
         press(app, WinitKey::Named(NamedKey::Escape), None);
-        assert!(app.overlay == Overlay::None && !app.cx_open());
+        match view {
+            View::Quick => assert!(app.overlay == Overlay::None && !app.cx_open()),
+            // Esc never closes a tab: ⌘W does, and the pane has its keys again.
+            View::Manage => {
+                assert!(app.connections_front());
+                app.run_command(crate::app::keys::Command::ClosePane);
+                assert!(!app.connections_front() && !app.cx_open());
+            }
+        }
         assert_eq!(app.focused, focused);
         assert_eq!(rec.received(), SENTINEL, "{view:?}");
     }
@@ -524,8 +557,8 @@ fn each_overlay_is_named_in_the_accessibility_tree() {
         assert!(owns(panel.id) && !panel.rows.is_empty());
         // A reader's press on a pane stops at the overlay.
         assert!(app.cx_accessible_click(accesskit::NodeId(12_345)));
-        assert!(app.overlay == view.overlay());
-        app.cx_close();
+        assert!(is_up(&app, view));
+        app.cx_reset_for_test();
         assert!(app.cx_or_recovery_accessible().is_none());
     }
 }
@@ -534,7 +567,7 @@ fn each_overlay_is_named_in_the_accessibility_tree() {
 fn each_overlay_draws_its_title() {
     for (view, words) in [
         (View::Quick, vec![quick::PLACEHOLDER]),
-        (View::Manage, vec!["Connections", "Done", "esc"]),
+        (View::Manage, vec!["Connections"]),
     ] {
         let (mut app, _) = app_with_real_tabs(1);
         app.reduced_motion = true;
@@ -556,12 +589,13 @@ fn each_overlay_draws_its_title() {
 }
 
 #[test]
-fn the_view_has_no_drop_and_quick_connect_has() {
+fn the_tab_has_no_drop_and_quick_connect_has() {
     let mut app = App::with_runtime(None, Runtime::new());
     app.overlay = Overlay::QuickConnect;
     assert!(app.popover_drop());
-    app.overlay = Overlay::ConnectionsView;
-    assert!(!app.popover_drop());
+    app.overlay = Overlay::None;
+    app.show_connections_for_test();
+    assert!(app.popover_transition.is_none(), "a tab does not pop in");
 }
 
 #[test]
@@ -599,12 +633,12 @@ fn shift_cmd_k_asks_core_to_show_quick_connect() {
         let mut after = app.rt.local().unwrap().last_seq();
         chord(&mut app, mods, "k");
         assert!(
-            app.overlay == view.overlay(),
+            is_up(&app, view),
             "{view:?} is up before the next key can be typed"
         );
         assert_eq!(app.cx.request.as_ref().map(|s| s.view), Some(view));
         // Its own event, coming later, does not open it again once it was closed.
-        app.cx_close();
+        app.cx_reset_for_test();
         hear(&mut app, &mut events, &mut after);
         assert!(app.overlay == Overlay::None, "{view:?}");
     }
@@ -621,12 +655,12 @@ fn a_dialog_the_view_opens_returns_to_the_view() {
     app.set_overlay(Overlay::Confirm);
     assert!(app.cx_is_under() && !app.cx_open());
     app.set_overlay(Overlay::None);
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert_eq!(app.cx.request, Some(show()), "where it was");
-    // Without asking to stay, a dialog replaces the view.
+    // A dialog never replaces the tab: it stands over it, asked to stay or not.
     app.set_overlay(Overlay::Confirm);
     app.set_overlay(Overlay::None);
-    assert!(app.overlay == Overlay::None && app.cx.request.is_none());
+    assert!(app.connections_front() && app.cx.request.is_some());
 }
 
 #[test]
@@ -637,7 +671,7 @@ fn the_event_opens_the_view_at_a_host_and_tab() {
     app.apply_events(json!([{"seq": 9_000, "kind": "connections.show", "data":
         {"view":"manage","host_id":"h1","page":"hosts","tab":"forwards","group":"Lab",
          "new_host":true,"text":"ops@10.0.4.21\nsecond"}}]));
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert_eq!(
         app.cx.request,
         Some(Show {

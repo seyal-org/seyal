@@ -558,7 +558,7 @@ impl App {
             Command::NewWorkspace => self.new_workspace(),
             Command::NewAgentTask => self.open_palette_for("agent.start"),
             Command::TabAt(n) => {
-                let tabs = active_workspace_tabs(&self.last_layout);
+                let tabs = self.shown_tabs();
                 if let Some(id) = tabs
                     .get(usize::from(n) - 1)
                     .and_then(|t| t["id"].as_str())
@@ -567,8 +567,8 @@ impl App {
                     self.activate_tab(&id);
                 }
             }
-            Command::NextTab => self.action("tab.navigate", json!({"direction":"next"})),
-            Command::PreviousTab => self.action("tab.navigate", json!({"direction":"previous"})),
+            Command::NextTab => self.step_tab(1),
+            Command::PreviousTab => self.step_tab(-1),
             Command::SplitRight => self.action("pane.split", json!({"pane":focused,"dir":"right"})),
             Command::SplitDown => self.action("pane.split", json!({"pane":focused,"dir":"down"})),
             Command::NextPane => self.action(
@@ -1019,7 +1019,7 @@ impl App {
         let moved = drag.moved
             || (drag.start[0] - point[0]).abs() + (drag.start[1] - point[1]).abs() >= 5.0;
         let slots = Toolbar::new(self, self.geometry().viewport[2]).tab_slots();
-        let tabs = active_workspace_tabs(&self.last_layout);
+        let tabs = self.shown_tabs();
         let to = moved
             .then(|| tab_drop_index(&slots, point[0]))
             .flatten()
@@ -1048,17 +1048,20 @@ impl App {
         let Some(drag) = self.tab_drag.take() else {
             return;
         };
-        if let Some(tab) = clicked.filter(|tab| *tab != self.tab) {
+        if let Some(tab) = clicked.filter(|tab| *tab != self.tab && !window_tabs::is_window_id(tab))
+        {
             self.focus_tab(tab, None);
             self.refresh_layout();
         }
         self.force_dirty = true;
         if let (true, Some(to)) = (drag.moved, drag.to) {
-            let from = active_workspace_tabs(&self.last_layout)
-                .iter()
-                .position(|t| t["id"] == drag.tab);
+            let from = self.shown_index(&drag.tab);
             if from != Some(to) {
-                self.action("tab.reorder", json!({"tab":drag.tab,"index":to}));
+                // A window tab is placed in the window's list; Core is told only of ordinary
+                // tabs, and counts only them.
+                if let Some(index) = self.move_shown_tab(&drag.tab, to) {
+                    self.action("tab.reorder", json!({"tab":drag.tab,"index":index}));
+                }
             }
         }
         self.sync();

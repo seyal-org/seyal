@@ -17,7 +17,7 @@ fn drawing_a_page_asks_the_service_nothing() {
 fn held() -> App {
     let mut app = activity_app();
     app.cx.pages.0.borrow_mut().stub.as_mut().unwrap().held = true;
-    app.overlay = crate::app::Overlay::ConnectionsView;
+    app.show_connections_for_test();
     app.cx.view.page = Page::Forwards;
     app
 }

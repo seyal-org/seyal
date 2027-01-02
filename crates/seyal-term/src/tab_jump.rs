@@ -145,16 +145,18 @@ pub(super) fn tabs(app: &App, all: bool) -> Vec<TabEntry> {
                 || super::DEFAULT_WORKSPACE_NAME.to_owned(),
                 |name| super::panels::plain(name, 60),
             );
-        for (index, tab) in workspace["tabs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
+        // The active workspace's list has the window's own tabs among Core's.
+        let listed: Vec<serde_json::Value> = if slot == active {
+            app.shown_tabs()
+        } else {
+            workspace["tabs"].as_array().cloned().unwrap_or_default()
+        };
+        for (index, tab) in listed.iter().enumerate() {
             let Some(id) = tab["id"].as_str() else {
                 continue;
             };
             let directory = directory_of(app, tab);
+            let window = tab["window"] == true;
             out.push(TabEntry {
                 id: id.to_owned(),
                 workspace_id: workspace_id.to_owned(),
@@ -164,7 +166,7 @@ pub(super) fn tabs(app: &App, all: bool) -> Vec<TabEntry> {
                 title: super::panels::plain(&title_of(app, tab, index), 60),
                 directory,
                 process: app.panels.tab_process(id).map(str::to_owned),
-                status: app.panels.tab_status(id),
+                status: app.panels.tab_status(id).filter(|_| !window),
             });
         }
     }

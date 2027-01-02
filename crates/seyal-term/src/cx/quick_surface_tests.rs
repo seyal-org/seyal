@@ -34,7 +34,7 @@ fn on(surface: &str, stub: Stub, text: &str, reply: Value) -> App {
         }
         "opened" => {
             let mut app = opened_with(stub);
-            app.cx_close();
+            app.cx_reset_for_test();
             app.cx_ask(json!({"view": "quick", "text": text}));
             app
         }

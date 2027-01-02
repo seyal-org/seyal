@@ -12,7 +12,6 @@ use crate::app::kit::{self, ButtonKind, ButtonState, Weight};
 use crate::app::menu_glyphs::{self, Glyph};
 use crate::app::tokens;
 
-pub(super) const DONE: &str = "Done";
 pub(super) const NEW_HOST_BUTTON: &str = "New Host";
 pub(super) const GROUPS: &str = "Groups";
 /// What the rail is to a screen reader.
@@ -22,9 +21,6 @@ const ITEM: f32 = 32.0;
 const GAP: f32 = 1.0;
 const SEARCH_W: f32 = 250.0;
 const PAGE_MENU_HEIGHT: f32 = 28.0;
-const DONE_SIZE: f32 = 13.0;
-const ESC: &str = "esc";
-const ESC_SIZE: f32 = 12.0;
 const ICON: f32 = 28.0;
 
 /// One line of the rail.
@@ -132,22 +128,16 @@ pub(super) fn step(app: &mut App, down: bool) {
 /// The header controls Tab stops at.
 pub(super) fn header_stops(mode: Width) -> Vec<Hit> {
     match mode {
-        Width::Full => vec![Hit::NewHost, Hit::More, Hit::Done],
-        Width::Medium => vec![Hit::PageMenu, Hit::NewHost, Hit::More, Hit::Done],
-        Width::Narrow => vec![
-            Hit::PageMenu,
-            Hit::SearchIcon,
-            Hit::NewHost,
-            Hit::More,
-            Hit::Done,
-        ],
+        Width::Full => vec![Hit::NewHost, Hit::More],
+        Width::Medium => vec![Hit::PageMenu, Hit::NewHost, Hit::More],
+        Width::Narrow => vec![Hit::PageMenu, Hit::SearchIcon, Hit::NewHost, Hit::More],
     }
 }
 
 /// The header's stops now: under a narrow window's panel only the way back and what stays.
 pub(super) fn stops(app: &App, mode: Width) -> Vec<Hit> {
     if panel_covers(app, mode) {
-        vec![Hit::Back, Hit::More, Hit::Done]
+        vec![Hit::Back, Hit::More]
     } else {
         header_stops(mode)
     }
@@ -182,7 +172,6 @@ pub(super) struct Head {
     pub search_icon: Option<UiRect>,
     pub new_host: UiRect,
     pub more: UiRect,
-    pub done: UiRect,
 }
 
 /// What the search field asks for: shorter where the header is short of room.
@@ -193,18 +182,15 @@ pub(super) fn search_words(page: &Page, mode: Width) -> Option<&'static str> {
     }
 }
 
-/// The `Done` link and, but in a narrow window, `esc` after it, at the right of the header.
-pub(in crate::app::cx) fn done_rect(view: UiRect) -> UiRect {
-    let [x, y, w, _] = view;
-    let mode = super::width_of(view);
-    let (esc, inset) = if mode == Width::Narrow {
-        (0.0, 18.0)
+/// The right edge of the header's controls.
+fn head_edge(view: UiRect) -> f32 {
+    let [x, _, w, _] = view;
+    let inset = if super::width_of(view) == Width::Narrow {
+        18.0
     } else {
-        (8.0 + kit::text_width(ESC, ESC_SIZE), 20.0)
+        20.0
     };
-    let width = kit::text_width(DONE, DONE_SIZE) + esc;
-    let top = y + (head_height(mode) - 24.0) * 0.5;
-    [x + w - width - inset, top, width, 24.0]
+    x + w - inset
 }
 
 fn page_menu_width(app: &App, room: f32) -> f32 {
@@ -216,16 +202,9 @@ fn page_menu_width(app: &App, room: f32) -> f32 {
 pub(super) fn head(app: &App, frame: &Frame) -> Head {
     let [x, y, _, _] = frame.view;
     let mid = y + head_height(frame.mode) * 0.5;
-    let done = done_rect(frame.view);
     let square = |right: f32| [right - ICON, mid - ICON * 0.5, ICON, ICON];
-    let gap = if frame.mode == Width::Narrow {
-        16.0
-    } else {
-        18.0
-    };
-    let more = square(done[0] - gap);
+    let more = square(head_edge(frame.view));
     let mut head = Head {
-        done,
         more,
         ..Head::default()
     };
@@ -353,7 +332,7 @@ fn add_rect([x, y, w, _]: UiRect) -> UiRect {
 
 pub(super) fn hits(app: &App, frame: &Frame) -> Vec<(UiRect, Hit)> {
     let head = head(app, frame);
-    let mut out = vec![(head.done, Hit::Done), (head.more, Hit::More)];
+    let mut out = vec![(head.more, Hit::More)];
     if head.back.is_none() {
         out.push((head.new_host, Hit::NewHost));
     }
@@ -536,29 +515,6 @@ fn draw_head(app: &App, scene: &mut UiScene, frame: &Frame, colors: ChromeColors
         second,
     );
     ring(app, scene, frame.mode, &Hit::More, head.more, colors);
-    let done = head.done;
-    let label = kit::text_width(DONE, DONE_SIZE);
-    let link = tokens::accent_ink(colors.accent, colors.dark);
-    words(
-        scene,
-        [done[0], done[1] + 3.0, label + 2.0, 18.0],
-        DONE,
-        DONE_SIZE,
-        link,
-        Weight::Medium,
-    );
-    if !narrow {
-        let left = done[0] + label + 8.0;
-        words(
-            scene,
-            [left, done[1] + 4.0, done[0] + done[2] - left + 2.0, 17.0],
-            ESC,
-            ESC_SIZE,
-            [link[0], link[1], link[2], 204],
-            Weight::Regular,
-        );
-    }
-    ring(app, scene, frame.mode, &Hit::Done, done, colors);
     fill(
         scene,
         [x, y + height, w, 0.5],

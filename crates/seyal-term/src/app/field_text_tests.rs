@@ -451,7 +451,7 @@ fn the_connections_search_and_what_it_opens_with_take_a_line_as_it_is_or_not_at_
         app.cx_text("db");
         app.cx_text(text);
         assert_eq!(app.cx_view_query(), "db", "typed {text:?}");
-        app.cx_close();
+        app.cx_reset_for_test();
         app.cx_show(Show::parse(&json!({"view": "manage", "text": text})).expect("view"));
         assert_eq!(app.cx_view_query(), "", "opened with {text:?}");
     }

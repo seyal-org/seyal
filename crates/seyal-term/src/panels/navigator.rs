@@ -2,6 +2,7 @@
 
 use super::{PaneRow, StateMark, Status, opt, plain};
 use crate::app::tabstrip;
+use crate::app::window_tabs::{Slot, WindowTab, WindowTabs};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -41,6 +42,8 @@ pub(in crate::app) struct TabRow {
     /// A live pane of it runs an agent, whether or not the activity list names it.
     pub has_agent: bool,
     pub persistent_disclosure: bool,
+    /// A tab of the window, not of Core's layout (`window_tabs`): no panes, no directory.
+    pub window: bool,
     /// The tilde-abbreviated path of the tab's focused pane.
     pub directory: Option<String>,
     /// The foreground program of the tab's focused pane.
@@ -131,11 +134,23 @@ impl NavigatorRow {
 /// [`TreeDepth::Workspaces`] every workspace is a group header with its tabs nested under it
 /// (no panes); the group is open when it is active or was opened, and not folded
 /// (`workspace.collapse`).
+#[cfg(test)]
 pub(in crate::app) fn navigator_rows(
     layout: &Value,
     panes: &[PaneRow],
     depth: TreeDepth,
     tab_disclosure: &mut HashMap<String, bool>,
+) -> Vec<NavigatorRow> {
+    navigator_rows_with(layout, panes, depth, tab_disclosure, &WindowTabs::default())
+}
+
+/// [`navigator_rows`] with the window's own tabs standing among the active workspace's.
+pub(in crate::app) fn navigator_rows_with(
+    layout: &Value,
+    panes: &[PaneRow],
+    depth: TreeDepth,
+    tab_disclosure: &mut HashMap<String, bool>,
+    windows: &WindowTabs,
 ) -> Vec<NavigatorRow> {
     let model = &layout["model"];
     let pane_values = model["panes"].as_array().map_or(&[][..], Vec::as_slice);
@@ -148,6 +163,7 @@ pub(in crate::app) fn navigator_rows(
             .iter()
             .map(|pane| (pane.pane.as_str(), pane))
             .collect(),
+        windows,
     };
     let active_workspace = model["active_workspace"].as_u64().unwrap_or(0) as usize;
     let workspaces = model["workspaces"]
@@ -220,6 +236,8 @@ pub(in crate::app) fn navigator_rows(
 struct Source<'a> {
     layout_panes: HashMap<&'a str, &'a Value>,
     live: HashMap<&'a str, &'a PaneRow>,
+    /// The window's own tabs, listed among the active workspace's.
+    windows: &'a WindowTabs,
 }
 
 impl Source<'_> {
@@ -241,6 +259,7 @@ impl Source<'_> {
         kept: &mut HashMap<String, bool>,
         out: &mut Vec<NavigatorRow>,
     ) {
+        let windows = if active { self.windows } else { &NO_WINDOWS };
         let Some(id) = workspace["id"].as_str() else {
             return;
         };
@@ -250,7 +269,21 @@ impl Source<'_> {
         let live = &self.live;
         // A pane row is named by its folder alone; the tab row shows the whole path.
         let leaf_title = |path: &str| plain(&tabstrip::cwd_name(path), 256);
-        for (index, tab) in tabs.iter().enumerate() {
+        let core_ids: Vec<String> = tabs
+            .iter()
+            .filter_map(|tab| tab["id"].as_str().map(str::to_owned))
+            .collect();
+        for slot in windows.merged(&core_ids) {
+            let index = match slot {
+                Slot::Window(at) => {
+                    if let Some(window) = windows.tab_at(at) {
+                        out.push(NavigatorRow::Tab(window_row(window, id, windows)));
+                    }
+                    continue;
+                }
+                Slot::Core(index) => index,
+            };
+            let tab = &tabs[index];
             let Some(tab_id) = tab["id"].as_str() else {
                 continue;
             };
@@ -264,7 +297,7 @@ impl Source<'_> {
                 }
                 disclosed
             };
-            let selected = active && index == active_tab;
+            let selected = active && index == active_tab && windows.front_id().is_none();
             let mut ids = Vec::new();
             tabstrip::collect(&tab["root"], &mut ids);
             // A tab with one pane has nothing to nest: no tree, no disclosure.
@@ -311,6 +344,7 @@ impl Source<'_> {
                         .is_some_and(|pane| pane.agent.is_some())
                 }),
                 persistent_disclosure,
+                window: false,
                 directory: lead
                     .and_then(|id| self.directory(id))
                     .map(tabstrip::tilde_path),
@@ -354,5 +388,30 @@ impl Source<'_> {
                 }));
             }
         }
+    }
+}
+
+static NO_WINDOWS: WindowTabs = WindowTabs::none();
+
+/// The row of a window tab: a name and nothing of a pane.
+fn window_row(window: &WindowTab, workspace: &str, windows: &WindowTabs) -> TabRow {
+    TabRow {
+        id: window.kind.id(),
+        workspace: workspace.to_owned(),
+        title: window.kind.title(),
+        active: windows.front_id() == Some(window.kind.id().as_str()),
+        expanded: false,
+        pane_count: 0,
+        status: None,
+        state_mark: None,
+        has_projection: false,
+        has_agent: false,
+        persistent_disclosure: false,
+        window: true,
+        directory: None,
+        process: None,
+        tile: None,
+        environment: None,
+        branch: None,
     }
 }
