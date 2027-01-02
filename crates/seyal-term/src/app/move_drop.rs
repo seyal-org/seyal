@@ -137,6 +137,8 @@ impl App {
             return;
         };
         let (source, point) = (drag.tab.clone(), self.logical_pointer());
+        // A window tab is only moved in the list: no pane, tab or other workspace takes it.
+        let window = window_tabs::is_window_id(&source);
         let geometry = self.geometry();
         // The tab that was shown before the press comes back only when the pointer is over a
         // pane; a click that wobbled in the bar or the sidebar keeps the clicked tab.
@@ -152,7 +154,9 @@ impl App {
             self.refresh_layout();
         }
         let geometry = self.geometry();
-        self.drop_preview = if contains(chrome::window_drag_strip(self, geometry), point) {
+        self.drop_preview = if contains(chrome::window_drag_strip(self, geometry), point)
+            || (window && self.pane_at(point).is_some())
+        {
             None
         } else if let Some((view, bounds, point)) = self.pane_at(point) {
             let [left, top, width, height] = bounds.card;
@@ -175,7 +179,7 @@ impl App {
             (!own && edge != "center").then(|| (view.pane.clone(), edge.to_owned()))
         } else {
             match self.tab_spot_at(point) {
-                Some(TabSpot::Onto(tab)) if tab != source => Some((tab, "tab".into())),
+                Some(TabSpot::Onto(tab)) if tab != source && !window => Some((tab, "tab".into())),
                 Some(TabSpot::Gap { workspace, index }) => {
                     Some((format!("{workspace}{US}{index}"), "gap".into()))
                 }
@@ -194,6 +198,15 @@ impl App {
             return false;
         };
         self.tab_drag = None;
+        if let Source::Tab(id) = &source
+            && window_tabs::is_window_id(id)
+        {
+            if kind == "gap" {
+                let (workspace, index) = target.split_once(US).unwrap_or(("", "0"));
+                self.place_window_tab_at_gap(id, workspace, index.parse().unwrap_or(0));
+            }
+            return true;
+        }
         let name = self
             .panels
             .navigator

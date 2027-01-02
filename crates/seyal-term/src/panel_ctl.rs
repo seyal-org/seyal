@@ -10,7 +10,7 @@ use super::{
     panels::{
         ActItem, NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH,
         RightHit, RightLayout, RightMode, RightPref, SidebarHit, TreeDepth, act_hit,
-        act_keep_visible, goto_actions, join_path, keep_visible, navigator_rows, pane_rows,
+        act_keep_visible, goto_actions, join_path, keep_visible, navigator_rows_with, pane_rows,
         panel_layout, parent_of, parse_activity, parse_changes, plan, right_hit, right_layout,
         sidebar_hit,
     },
@@ -101,6 +101,8 @@ pub(in crate::app) mod review;
 mod right_resize;
 #[path = "panel_ctl/row_menu.rs"]
 pub(in crate::app) mod row_menu;
+#[path = "panel_ctl/run_mismatch.rs"]
+mod run_mismatch;
 #[path = "panel_ctl/sidebar_actions.rs"]
 mod sidebar_actions;
 #[path = "panel_ctl/sidebar_menu.rs"]
@@ -148,7 +150,8 @@ impl App {
                     .sidebar_drag
                     .as_ref()
                     .map_or(self.panels.sidebar_width, |drag| drag.preview_width),
-                right: self.panels.right_shown(),
+                // The side panel is hidden behind a page tab and is there with the tab before.
+                right: self.panels.right_shown() && !self.window_tab_front(),
                 right_width: right_resize::right_width(self.panels.right_width, window_width),
                 right_min: right_resize::RIGHT_MIN_WIDTH,
                 right_first: self.panels.right_first,
@@ -530,9 +533,11 @@ impl App {
             self.clamp_panel_scroll();
             return;
         }
-        let repo = focus
-            .as_ref()
-            .and_then(|r| r.repo.clone())
+        // The review in front reads its own project, whatever pane has the focus behind it.
+        let repo = self
+            .review_front_repo()
+            .map(str::to_owned)
+            .or_else(|| focus.as_ref().and_then(|r| r.repo.clone()))
             .unwrap_or_default();
         let focused_pane = self.panels.focused_row().map(|row| row.pane.as_str());
         if self.panels.loading.is_some()
@@ -556,9 +561,12 @@ impl App {
                 REFRESH_HIDDEN
             };
             // Files change while a terminal prints; without output, look again only rarely.
+            // The pane behind a page tab still prints: the changes are read as often as with it.
             let generation = self
-                .active_session()
-                .and_then(|session| self.rt.generation(session));
+                .views
+                .iter()
+                .find(|view| view.pane == self.focused)
+                .and_then(|view| self.rt.generation(&view.session));
             let waited = self.panels.changes_at.map(|at| at.elapsed());
             let due = match waited {
                 None => true,
@@ -694,11 +702,12 @@ impl App {
         } else {
             self.panels.tree_depth
         };
-        let navigator = navigator_rows(
+        let navigator = navigator_rows_with(
             &self.last_layout,
             &self.panels.rows,
             depth,
             &mut self.panels.tab_disclosure,
+            &self.window_tabs,
         );
         self.panels.workspace_names = self.last_layout["model"]["workspaces"]
             .as_array()
@@ -799,8 +808,7 @@ impl App {
             self.apply_agent_changes(&repo, &value);
             return;
         }
-        let current = self.panels.focused_row().and_then(|r| r.repo.as_deref());
-        if current != Some(repo.as_str()) {
+        if self.review_subject().as_deref() != Some(repo.as_str()) {
             return;
         }
         self.show_reading(&repo, &value);
@@ -818,6 +826,7 @@ impl App {
         }
         self.review_reading(repo, value);
         self.take_changes(reading);
+        self.review_tab_changes(repo);
     }
 
     /// Shows a new reading, keeping the selected and the open file by path.
@@ -1059,6 +1068,10 @@ impl App {
                 let id = workspace.id.clone();
                 self.action("workspace.activate", json!({"workspace": id}));
             }
+            Some(NavigatorRow::Tab(tab)) if tab.window => {
+                let id = tab.id.clone();
+                self.activate_tab(&id);
+            }
             Some(NavigatorRow::Tab(tab)) => {
                 self.focus_tab(tab.id.clone(), None);
             }
@@ -1187,7 +1200,7 @@ impl App {
     /// Tells Core the focused pane was looked at, when the window is in front and the pane
     /// changed or its agent finished unseen. Older Cores without the action are fine.
     pub(super) fn mark_focused_seen(&mut self) {
-        if !self.window_focused {
+        if !self.window_focused || self.window_tab_front() {
             return;
         }
         let Some(pane) = self.panels.focused_row().map(|r| r.pane.clone()) else {

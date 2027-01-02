@@ -210,7 +210,7 @@ fn tab_reaches_the_selection_bar() {
     let form = app.form.as_ref().expect("the question");
     assert_eq!(form.preset["ids"].as_array().unwrap().len(), 2);
     app.form = None;
-    app.overlay = Overlay::ConnectionsView;
+    app.show_connections_for_test();
     assert!(tab_to(&mut app, list::LABEL_BUTTON), "Label\u{2026}");
     named(&mut app, NamedKey::Space);
     assert_eq!(app.form.as_ref().expect("the question").title, "Label");
@@ -304,7 +304,7 @@ fn a_late_press_does_nothing_under_a_card_or_a_page() {
     let mut app = opened_with(stub_with(super::tests::fleet_hosts()));
     select_host(&mut app, "h5");
     let other = node_of(&app, "orders-db");
-    let done = node_of(&app, rail::DONE);
+    let done = node_of(&app, "More");
     let connect = node_of(&app, "Connect");
     app.cx_card(Card::InstallKey {
         host_id: "h5".into(),
@@ -313,7 +313,7 @@ fn a_late_press_does_nothing_under_a_card_or_a_page() {
     for node in [other, done, connect] {
         app.cx_accessible_click(node);
     }
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert_eq!(app.cx_selected_host().as_deref(), Some("h5"));
     assert!(sent_named(&app, "remote.open_session").is_empty());
     named(&mut app, NamedKey::Escape);
@@ -321,7 +321,7 @@ fn a_late_press_does_nothing_under_a_card_or_a_page() {
     for node in [other, done, connect] {
         app.cx_accessible_click(node);
     }
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert_eq!(app.cx_selected_host().as_deref(), Some("h5"));
     assert!(sent_named(&app, "remote.open_session").is_empty());
 }

@@ -411,7 +411,7 @@ pub(super) fn config_moved(app: &mut App) {
     state.data.barred_config.clear();
     state.data.config_cut = false;
     state.data.config_path = Default::default();
-    if app.overlay == Overlay::ConnectionsView || app.cx_is_under() {
+    if app.connections_front() {
         super::view::seek_again(app);
         app.force_dirty = true;
         return;

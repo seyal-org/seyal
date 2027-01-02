@@ -156,7 +156,7 @@ fn a_passphrase_does_not_hide_the_copy_public_key_control() {
 fn inline_forward_saves_and_opens_from_the_page_in_both_directions() {
     for reverse in [false, true] {
         let mut app = app_with(stub().with("forward.rule_add", json!({"rule_id": "inline"})));
-        app.overlay = Overlay::ConnectionsView;
+        app.show_connections_for_test();
         app.cx.view.page = Page::Forwards;
         let lines = page(&mut app, Page::Forwards);
         if reverse {
@@ -182,7 +182,7 @@ fn inline_forward_saves_and_opens_from_the_page_in_both_directions() {
             assert!(text(&mut app, Page::Forwards, port));
         }
         press(&mut app, &lines, "Open");
-        assert_eq!(app.overlay, Overlay::ConnectionsView);
+        assert!(app.connections_front());
         assert_eq!(app.cx.view.page, Page::Forwards);
         assert!(app.form.is_none());
         assert_eq!(
@@ -294,7 +294,7 @@ fn the_new_forward_form_scrolls_into_view_with_its_focused_field_in_a_small_wind
         .map(|i| host(&format!("h{i}"), &format!("box-{i:02}"), "disconnected", 0))
         .collect();
     let mut app = app_with(stub().with("host.list", json!(hosts)));
-    app.overlay = Overlay::ConnectionsView;
+    app.show_connections_for_test();
     app.cx.view.page = Page::Forwards;
     let small: UiRect = [100.0, 90.0, 520.0, 200.0];
     app.cx.pages.0.borrow_mut().area = small;

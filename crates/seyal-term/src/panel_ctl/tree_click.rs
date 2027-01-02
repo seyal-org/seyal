@@ -90,9 +90,9 @@ impl App {
             return;
         };
         let (id, was_active, expanded) = (tab.id.clone(), tab.active, tab.expanded);
-        let nests = tab.pane_count > 1;
+        let (nests, tab_is_window) = (tab.pane_count > 1, tab.window);
         let repeat = self.repeated_row_click(&id);
-        let from = (self.tab != id).then(|| self.tab.clone());
+        let from = (self.tab != id && !tab_is_window).then(|| self.tab.clone());
         self.activate_sidebar_row(index);
         self.panels.focus = None;
         // The press may become a drag of the tab onto a pane or among the tabs.

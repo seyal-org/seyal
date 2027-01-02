@@ -215,7 +215,7 @@ pub(super) fn in_tab(app: &App) -> bool {
 
 /// The text field with the keyboard, when the panel has it.
 fn typing(app: &App) -> Option<(String, Field)> {
-    let up = app.overlay == Overlay::ConnectionsView || app.cx_is_under();
+    let up = app.connections_front();
     if !up || view::focus(app) != Column::Panel {
         return None;
     }
@@ -414,7 +414,7 @@ pub(in crate::app) fn settle(app: &mut App, host: &str) -> bool {
     let Some(field) = app.cx.panel.drafts.fields_of(host).first().copied() else {
         return true;
     };
-    if app.overlay != Overlay::ConnectionsView || app.cx_selected_host().as_deref() != Some(host) {
+    if !app.connections_front() || app.cx_selected_host().as_deref() != Some(host) {
         // This window only goes to its own field: Core is not asked to show anything.
         if let Some(show) = Show::parse(&json!({"view": "manage", "host_id": host})) {
             app.cx_show(show);
@@ -554,7 +554,6 @@ fn upload(app: &mut App, host: &Host) {
     let Some(at) = menu.items.iter().position(|i| i.action == "host.copy_to") else {
         return;
     };
-    app.cx_keep_under();
     app.query.clear();
     app.pick = None;
     app.set_overlay(Overlay::Palette);
@@ -570,13 +569,11 @@ fn download(app: &mut App, host: &Host) {
         app.announce(NEED_PANE.to_owned());
         return;
     };
-    app.cx_keep_under();
     app.open_download(&pane);
 }
 
 /// A card over the view whose first button, the default, does nothing.
 fn card(app: &mut App, title: String, detail: &str, action: &str, params: Value, label: &str) {
-    app.cx_keep_under();
     app.confirm = Some(Confirm {
         title,
         subject: String::new(),
@@ -754,7 +751,6 @@ fn ask_group(app: &mut App, host: &str) {
     asked.hint = Some("string".to_owned());
     let mut form = Form::new(NEW_GROUP, "New Group", "Set Group", vec![asked]);
     form.preset.insert("host_id".into(), json!(host));
-    app.cx_keep_under();
     app.query.clear();
     app.pick = None;
     app.set_overlay(Overlay::Palette);

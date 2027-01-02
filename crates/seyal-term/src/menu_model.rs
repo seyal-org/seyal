@@ -149,6 +149,10 @@ pub(crate) struct MenuState {
     pub shortcuts: Vec<(MenuAction, String)>,
     /// A pane has the focus.
     pub has_pane: bool,
+    /// Edit > Copy has something to copy: a pane's, or the page in front's (Output).
+    pub can_copy: bool,
+    /// Edit > Paste has a place for the text: a pane, or a page's text field.
+    pub can_paste: bool,
     /// The focused pane has a finished command whose output can be opened.
     pub has_output: bool,
     /// Tabs in the shown workspace.
@@ -298,7 +302,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                     state.edits.redo.is_some(),
                 ),
                 Separator,
-                item("Copy", MenuAction::Copy, pane),
+                item("Copy", MenuAction::Copy, state.can_copy),
                 item("Copy Command Output", MenuAction::CopyOutput, pane),
                 item(
                     "Copy Command and Output",
@@ -314,7 +318,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                     MenuAction::OpenOutput,
                     pane && state.has_output,
                 ),
-                item("Paste", MenuAction::Paste, pane),
+                item("Paste", MenuAction::Paste, state.can_paste),
                 Separator,
                 item("Give to Agent\u{2026}", MenuAction::GiveToAgent, pane),
                 Separator,
@@ -805,6 +809,8 @@ mod tests {
         assert!(enabled(&none, "New Tab"));
         let one = MenuState {
             has_pane: true,
+            can_copy: true,
+            can_paste: true,
             tabs: 1,
             workspaces: 1,
             ..MenuState::default()

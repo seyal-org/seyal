@@ -313,9 +313,9 @@ fn pick(value: &'static str) -> impl Fn(&mut crate::app::form::Field) {
 }
 
 #[test]
-fn the_view_covers_the_panes_and_done_or_esc_brings_them_back() {
+fn the_page_covers_the_panes_and_esc_never_closes_its_tab() {
     let mut app = opened_with(stub());
-    assert!(app.overlay == Overlay::ConnectionsView && app.cx_open());
+    assert!(app.connections_front() && app.cx_open());
     let frame = super::frame(&app);
     let [_, _, width, height] = app.geometry().viewport;
     assert_eq!(frame.view, view_rect(&app, width, height));
@@ -323,10 +323,13 @@ fn the_view_covers_the_panes_and_done_or_esc_brings_them_back() {
     assert_eq!(frame.rail.expect("rail")[2], 182.0);
     assert_eq!(frame.panel.expect("panel")[2], 404.0);
     named(&mut app, NamedKey::Escape);
-    assert!(app.overlay == Overlay::None, "Esc closes");
-    app.cx_show(manage());
-    click_on(&mut app, &Hit::Done, ModifiersState::empty());
-    assert!(app.overlay == Overlay::None, "Done closes");
+    assert!(app.connections_front(), "Esc does not close a tab");
+    assert!(app.window_tabs.get("window:connections").is_some());
+    // There is no Done button: its words are nowhere on the page or in what a reader hears.
+    assert!(app.cx_accessible().rows.iter().all(|row| row.1 != "Done"));
+    // ⌘W closes the tab and the ordinary tab before it is in front again.
+    app.request_close_window_tab("window:connections");
+    assert!(!app.connections_front() && app.window_tabs.is_empty());
 }
 
 #[test]
@@ -429,7 +432,7 @@ fn search_filters_groups_tags_and_labels() {
     assert!(spoken.contains(&"No host matches \u{201c}zzz\u{201d}.".to_owned()));
     assert!(spoken.contains(&"New Host\u{2026}".to_owned()));
     named(&mut app, NamedKey::Escape);
-    assert!(app.overlay == Overlay::ConnectionsView, "Esc clears first");
+    assert!(app.connections_front(), "Esc clears first");
     assert_eq!(list::hosts_shown(&app).len(), 5);
 }
 
@@ -456,7 +459,6 @@ fn tab_cycles_rail_list_panel() {
             Column::Tabs,
             Column::Header(0),
             Column::Header(1),
-            Column::Header(2),
             // The rail's `+` has a stop of its own.
             Column::Add,
             Column::Rail,
@@ -493,7 +495,7 @@ fn shift_arrows_select_several_and_show_the_bar() {
         assert!(spoken.contains(&want.to_owned()), "{want}");
     }
     named(&mut app, NamedKey::Escape);
-    assert!(app.cx.view.marked.is_empty() && app.overlay == Overlay::ConnectionsView);
+    assert!(app.cx.view.marked.is_empty() && app.connections_front());
     click_on(
         &mut app,
         &Hit::Row(Cursor::Host("h5".into())),
@@ -516,7 +518,7 @@ fn group_for_three_hosts_edits_each() {
             &json!({"host_id": "h5", "group": "Lab"}),
         ]
     );
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     // Empty clears the group.
     click_on(&mut app, &Hit::BarGroup, ModifiersState::empty());
     submit(&mut app, |_| {});
@@ -542,7 +544,7 @@ fn removing_a_protected_label_asks_first_and_cancel_is_default() {
         sent_named(&app, "host.edit").is_empty(),
         "Cancel is default"
     );
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     click_on(&mut app, &Hit::BarLabel, ModifiersState::empty());
     submit(&mut app, pick("staging"));
     app.close_confirm(true);
@@ -660,7 +662,7 @@ fn turning_remembering_off_offers_remove_all_and_keeps_by_default() {
     assert_eq!(card.accepted_params(), json!({"all": true}));
     app.confirm_key(&WinitKey::Named(NamedKey::Enter));
     assert!(sent_named(&app, "host.typed_remove").is_empty());
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
 }
 
 #[test]
@@ -680,7 +682,7 @@ fn narrow_width_shows_one_thing_at_a_time_and_esc_goes_back() {
     assert!(!app.cx_sliding(Instant::now()), "reduced motion: no slide");
     named(&mut app, NamedKey::Escape);
     assert!(super::frame(&app).panel.is_none());
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     click_on(&mut app, &Hit::SearchIcon, ModifiersState::empty());
     assert!(rail::head(&app, &super::frame(&app)).search.is_some());
     named(&mut app, NamedKey::Escape);
@@ -841,7 +843,7 @@ fn export_asks_for_a_new_file_over_the_view() {
     );
     assert!(app.cx_is_under(), "the view stays under the form");
     app.set_overlay(Overlay::None);
-    assert!(app.overlay == Overlay::ConnectionsView, "and comes back");
+    assert!(app.connections_front(), "and comes back");
 }
 
 #[test]
@@ -899,7 +901,7 @@ fn a_menu_opened_by_a_press_has_no_row_lit_until_something_moves() {
 fn a_smaller_window_takes_the_room_from_the_sidebar_while_the_view_is_up() {
     for (width, during) in [(1488, None), (980, Some(false)), (500, Some(true))] {
         let mut app = app_at(width, stub(), manage());
-        named(&mut app, NamedKey::Escape);
+        app.cx_reset_for_test();
         let before = app.geometry().left_panel.map(|r| r[2]);
         let kept = app.panels.rail;
         app.pane_sizes.insert("p".into(), (80, 24));
@@ -911,11 +913,18 @@ fn a_smaller_window_takes_the_room_from_the_sidebar_while_the_view_is_up() {
             Some(false) => assert!(now < before, "the rail: {now:?} {before:?}"),
             Some(true) => assert_eq!(now, None),
         }
-        assert_eq!(app.cx_keeps_size("p"), during.is_some());
+        assert!(
+            app.cx_keeps_size("p"),
+            "a page tab keeps the panes their size"
+        );
         assert_eq!(app.panels.rail, kept, "no setting changes");
-        named(&mut app, NamedKey::Escape);
+        // Going to another tab brings the sidebar back; the tab waits in the list.
+        app.leave_window_tab();
         assert_eq!(app.geometry().left_panel.map(|r| r[2]), before, "{width}");
         assert!(!app.cx_keeps_size("p"));
+        app.activate_tab("window:connections");
+        app.cx_reset_for_test();
+        assert_eq!(app.geometry().left_panel.map(|r| r[2]), before, "{width}");
     }
 }
 

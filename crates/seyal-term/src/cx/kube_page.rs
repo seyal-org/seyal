@@ -813,7 +813,6 @@ fn run(app: &mut App, act: Act, split: bool) {
     if act == Act::Forward {
         let mut form = pods::forward_form(&shown, &row.name);
         form.description = Some(FORWARD_HELP.to_owned());
-        app.cx_keep_under();
         app.form = Some(form);
         app.set_overlay(Overlay::Palette);
         return;
@@ -823,7 +822,7 @@ fn run(app: &mut App, act: Act, split: bool) {
     };
     if let Some((name, params)) = pods::pane_call(&shown, &named, act, !split) {
         // The new pane would be hidden under the view.
-        app.cx_close();
+        app.leave_window_tab();
         launch_once(app, name, params);
     }
 }
@@ -955,7 +954,6 @@ fn open_pod_menu(app: &mut App, index: usize) -> bool {
     };
     let menu = crate::app::panel_ctl::row_menu::pod_menu(&row.name, index);
     app.cx.kube.0.borrow_mut().pod = index;
-    app.cx_keep_under();
     app.open_window_menu(menu);
     true
 }

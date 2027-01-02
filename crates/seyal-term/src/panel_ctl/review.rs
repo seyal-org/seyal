@@ -67,6 +67,7 @@ impl App {
             self.composer_change_checkout(repo);
             self.panels.review.reset(repo);
         }
+        self.review_apply_saved(repo);
         let failed = value.get("error").is_some();
         // The view's loading words give way even when the diff stays empty.
         self.force_dirty |= self.review_view_up() && (failed || self.panels.changes.repo != repo);

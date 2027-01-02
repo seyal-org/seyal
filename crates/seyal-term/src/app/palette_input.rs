@@ -65,13 +65,15 @@ impl App {
     /// The thing each reference parameter means right now, for context-dependent availability.
     pub(super) fn palette_scope(&self) -> Value {
         let mut context = serde_json::Map::new();
+        // A window tab in front has no pane, tab or session a command could mean.
+        let page = self.window_tab_front();
         for (key, value) in [
             ("pane", self.focused.as_str()),
             ("tab", self.tab.as_str()),
             ("workspace", self.workspace.as_str()),
             ("session", self.active_session().unwrap_or("")),
         ] {
-            if !value.is_empty() {
+            if !value.is_empty() && !(page && key != "workspace") {
                 context.insert(key.into(), json!(value));
             }
         }
@@ -81,7 +83,7 @@ impl App {
     /// Where the person is, for the rows that fit it (`palette_here`).
     fn palette_place(&self) -> palette_here::Place {
         use palette_here::Place;
-        if self.cx_is_under() {
+        if self.cx_is_under() && self.connections_front() {
             return Place::Connections;
         }
         let Some(row) = self.panels.pane_metadata(&self.focused) else {
@@ -114,7 +116,7 @@ impl App {
                 .find(|host| host.id == id)
                 .map(|host| panels::plain(&host.label, 40))
         };
-        if self.cx_is_under() {
+        if self.cx_is_under() && self.connections_front() {
             if let Some(id) = self.cx_selected_host() {
                 target.host_label = label_of(&id);
                 target.host_id = Some(id);
@@ -729,7 +731,8 @@ impl App {
                 .unwrap_or_else(|| fallback.to_owned())
         };
         let mut ctx = Context::default();
-        let focused = (!self.focused.is_empty()).then(|| self.focused.clone());
+        let focused =
+            (!self.focused.is_empty() && !self.window_tab_front()).then(|| self.focused.clone());
         // The folder the pane's shell is in now (as the sidebar shows it), else the layout's.
         ctx.cwd = focused.as_deref().and_then(|id| {
             self.panels
@@ -738,7 +741,7 @@ impl App {
                 .or_else(|| find(id).and_then(|p| p["cwd"].as_str().map(str::to_owned)))
         });
         ctx.pane = focused;
-        ctx.tab = (!self.tab.is_empty()).then(|| self.tab.clone());
+        ctx.tab = (!self.tab.is_empty() && !self.window_tab_front()).then(|| self.tab.clone());
         ctx.workspace = (!self.workspace.is_empty()).then(|| self.workspace.clone());
         ctx.session = self.active_session().map(str::to_owned);
         let agents = &self.palette_agents;
@@ -748,7 +751,12 @@ impl App {
             }
         }
         ctx.agent = self.agent_status.get(&self.focused).map(|a| a.0.clone());
-        for view in &self.views {
+        let shown: &[PaneView] = if self.window_tab_front() {
+            &[]
+        } else {
+            &self.views
+        };
+        for view in shown {
             let pane = find(&view.pane).unwrap_or(Value::Null);
             ctx.panes.push(Choice::new(
                 view.pane.clone(),
@@ -834,6 +842,8 @@ impl App {
             return;
         };
         if row["kind"] == "pane" {
+            // Going to a pane shows it: a window tab in front makes way.
+            self.leave_window_tab();
             if let Some(workspace) = row["workspace"].as_str() {
                 let _ = self
                     .rt
@@ -927,6 +937,11 @@ impl App {
             self.confirm("That pane is no longer open.");
             return;
         }
+        // Choose Layout and Move Pane are about the panes of a tab: a window tab has none.
+        if self.window_tab_front() && matches!(name.as_str(), layout_picker::ACTION | "pane.move") {
+            self.set_overlay(Overlay::None);
+            return self.refused_in_page();
+        }
         match name.as_str() {
             pick::recently_closed::LIST => return self.request_recently_closed(from_list),
             pick::recently_closed::REOPEN_LAST => return self.reopen_last_closed(),
@@ -984,6 +999,9 @@ impl App {
             self.set_overlay(Overlay::None);
             let method = run["action"].as_str().unwrap_or("").to_owned();
             if method == move_flow::TAB_ROW_ACTION {
+                if self.window_tab_front() {
+                    return;
+                }
                 return self.open_move_picker(move_pick::Source::Tab(self.tab.clone()));
             }
             if self.review_action(&method, &run["params"]) {

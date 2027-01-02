@@ -34,7 +34,6 @@ pub(super) fn ask_stop(app: &mut App, token: &str, label: &str) {
     let lead = "Its token stops working at once and its forwards close.".to_owned();
     let note = format!("{panes}\nA command already running on a host is not stopped.");
     let detail = format!("{lead} {}", note.replace('\n', " "));
-    app.cx_keep_under();
     app.confirm = Some(Confirm {
         title: format!("Stop access for {label}?"),
         subject: String::new(),

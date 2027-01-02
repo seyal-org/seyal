@@ -60,7 +60,7 @@ impl App {
     pub(super) fn ime_area(&self, cursor: Option<[f64; 4]>) -> Option<[f64; 4]> {
         match self.editor_caret().or(self.chrome.field_caret) {
             Some(caret) => Some(caret.map(|v| f64::from(v * self.scale))),
-            None if self.composer_focused() || self.overlay == Overlay::ConnectionsView => None,
+            None if self.composer_focused() || self.connections_front() => None,
             None => cursor,
         }
     }

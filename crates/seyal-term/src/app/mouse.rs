@@ -20,6 +20,9 @@ impl App {
         ]
     }
     pub(super) fn pane_at(&self, pointer: Point) -> Option<(&PaneView, PaneGeometry, Point)> {
+        if self.window_tab_front() {
+            return None;
+        }
         let geometry = self.geometry();
         self.views.iter().rev().find_map(|view| {
             let pane = geometry.view(view);
@@ -148,7 +151,7 @@ impl App {
     }
     /// Middle-click on a tab closes it, after the usual confirmation.
     pub(super) fn middle_press(&mut self) {
-        if self.overlay != Overlay::None || self.cx_open() {
+        if self.overlay != Overlay::None || self.cx_layer_open() {
             return;
         }
         let width = self.geometry().viewport[2];
@@ -260,11 +263,13 @@ impl App {
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
             Tool::Tab(id) => {
                 let target = accessibility::NavigationTarget::Tab(id.clone());
-                if self.double_clicked_name(&target) {
+                // A window tab has a fixed name and no tab to come back to.
+                let window = window_tabs::is_window_id(id);
+                if !window && self.double_clicked_name(&target) {
                     self.start_inline_rename(&target);
                     return true;
                 }
-                let from = (self.tab != *id).then(|| self.tab.clone());
+                let from = (!window && self.tab != *id).then(|| self.tab.clone());
                 self.activate_tab(id);
                 self.tab_drag = Some(TabDrag {
                     from,
@@ -279,6 +284,7 @@ impl App {
         true
     }
     pub(super) fn activate_pane_control(&mut self, pane: &str, control: PaneControl) {
+        self.pick_pane(pane);
         match control {
             PaneControl::SplitRight => {
                 self.action("pane.split", json!({"pane":pane,"dir":"right"}))
@@ -710,6 +716,7 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
+        self.page_input();
         self.left_press_on_drawn_rows();
         // The click ran on the rows that are drawn; now it ends the pointer's hold on them.
         self.panels.end_pointer_hold();
@@ -731,7 +738,7 @@ impl App {
         if self.composer_press() {
             return;
         }
-        let covered_pane = matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
+        let covered_pane = (self.page_front() && self.overlay == Overlay::None)
             && self.pane_at(self.logical_pointer()).is_some();
         if self.cx_press() || covered_pane {
             return;
@@ -893,7 +900,15 @@ impl App {
         if self.form_drag() || self.composer_drag() {
             return;
         }
-        if self.cx_open() {
+        if self.output_front() && self.output_dragging() {
+            return self.output_view_hover();
+        }
+        // A drag that began on the tabs, the sidebar or a panel goes on over the page too.
+        let dragging = self.tab_drag.is_some()
+            || self.sidebar_drag.is_some()
+            || self.right_drag.is_some()
+            || self.panels.agents_drag.is_some();
+        if self.cx_takes_pointer() && !dragging {
             return self.cx_hover();
         }
         if self.overlay == Overlay::Confirm {
@@ -1094,6 +1109,7 @@ impl App {
     }
 
     pub(super) fn wheel_phased(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        self.page_input();
         if self.overlay == Overlay::ChooseLayout {
             self.wheel_remainder = WheelRemainder::default();
             self.layout_picker_wheel(delta);

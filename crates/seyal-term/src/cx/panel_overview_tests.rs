@@ -94,7 +94,7 @@ fn return_opens_a_pane_and_option_return_splits_from_the_overview() {
 fn copy_files_needs_an_open_pane_and_says_so() {
     let mut app = fresh("h1");
     press(&mut app, Stop::CopyFiles);
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert!(app.form.is_none());
     let spoken = spoken_rows(&app);
     assert!(
@@ -152,7 +152,7 @@ fn a_protected_host_says_what_seyal_asks_first_and_another_says_nothing() {
 #[test]
 fn a_request_for_the_details_tab_shows_the_settings() {
     let mut app = opened_with(stub());
-    app.cx_close();
+    app.cx_reset_for_test();
     let mut show = manage();
     show.tab = Some("details".into());
     app.cx_show(show);

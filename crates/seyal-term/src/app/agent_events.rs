@@ -37,7 +37,9 @@ impl App {
     /// alert policy stays quiet about what the person is looking at and marks it seen. Called
     /// when it may have changed; one call only when it did.
     pub(super) fn report_attention_focus(&mut self) {
-        let looking = (self.window_focused && !self.tab.is_empty()).then(|| self.tab.clone());
+        // A window tab in front shows no tab of Core's: nobody looks at the one behind it.
+        let looking = (self.window_focused && !self.tab.is_empty() && !self.window_tab_front())
+            .then(|| self.tab.clone());
         let generation = self.rt.link_generation();
         // Core forgets a window's focus with its connection, so a reopened one is told again.
         if self.alert_focus.as_ref() == Some(&(generation, looking.clone())) {

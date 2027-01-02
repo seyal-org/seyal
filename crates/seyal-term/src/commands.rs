@@ -453,6 +453,9 @@ impl App {
     /// Closing works like a document app: the last pane of a tab closes the tab, and closing the
     /// last tab closes the window. The service and its shells keep running either way.
     pub(super) fn after_action(&mut self, name: &str, value: &Value) {
+        // Something this window launched answered with a pane or tab that is new or shown: a
+        // window tab in front makes way, whatever started it.
+        self.answer_may_leave_the_page(name, value);
         if name == "layout.template.delete"
             && let (Some(name), Some(revision)) = (
                 value["deleted_layout"].as_str(),
@@ -558,7 +561,8 @@ impl App {
             let _ = self.rt.call("tab.close", json!({"tab":tab,"confirm":true}));
         }
         self.refresh_layout();
-        if layout_is_empty(&self.last_layout) {
+        // A window tab with text not kept keeps the window; closing that tab asks first.
+        if layout_is_empty(&self.last_layout) && !self.window_tabs_hold_text() {
             self.close_window = true;
             self.force_dirty = true;
         }
@@ -566,6 +570,11 @@ impl App {
 
     /// Runs a default-key command. The focused pane and active tab are the targets.
     pub(super) fn run_command(&mut self, command: Command) {
+        // A window tab in front has no pane: what belongs to one is not done to the pane behind.
+        if self.window_tab_front() && !self.page_allows(&command) {
+            self.refused_in_page();
+            return;
+        }
         let focused = self.focused.clone();
         let session = self.active_session().map(str::to_owned);
         match command {
@@ -573,7 +582,7 @@ impl App {
             Command::NewWorkspace => self.new_workspace(),
             Command::NewAgentTask => self.open_palette_for("agent.start"),
             Command::TabAt(n) => {
-                let tabs = active_workspace_tabs(&self.last_layout);
+                let tabs = self.shown_tabs();
                 if let Some(id) = tabs
                     .get(usize::from(n) - 1)
                     .and_then(|t| t["id"].as_str())
@@ -582,8 +591,8 @@ impl App {
                     self.activate_tab(&id);
                 }
             }
-            Command::NextTab => self.action("tab.navigate", json!({"direction":"next"})),
-            Command::PreviousTab => self.action("tab.navigate", json!({"direction":"previous"})),
+            Command::NextTab => self.step_tab(1),
+            Command::PreviousTab => self.step_tab(-1),
             Command::SplitRight => self.action("pane.split", json!({"pane":focused,"dir":"right"})),
             Command::SplitDown => self.action("pane.split", json!({"pane":focused,"dir":"down"})),
             Command::NextPane => self.action(
@@ -705,6 +714,10 @@ impl App {
 
     /// Sessions that receive typed input now.
     pub(super) fn input_sessions(&self) -> Vec<String> {
+        // Nothing typed in a window tab reaches a shell, whatever else is on screen.
+        if self.window_tab_front() {
+            return Vec::new();
+        }
         let views: Vec<(&str, &str)> = self
             .views
             .iter()
@@ -1034,7 +1047,7 @@ impl App {
         let moved = drag.moved
             || (drag.start[0] - point[0]).abs() + (drag.start[1] - point[1]).abs() >= 5.0;
         let slots = Toolbar::new(self, self.geometry().viewport[2]).tab_slots();
-        let tabs = active_workspace_tabs(&self.last_layout);
+        let tabs = self.shown_tabs();
         let to = moved
             .then(|| tab_drop_index(&slots, point[0]))
             .flatten()
@@ -1063,17 +1076,20 @@ impl App {
         let Some(drag) = self.tab_drag.take() else {
             return;
         };
-        if let Some(tab) = clicked.filter(|tab| *tab != self.tab) {
+        if let Some(tab) = clicked.filter(|tab| *tab != self.tab && !window_tabs::is_window_id(tab))
+        {
             self.focus_tab(tab, None);
             self.refresh_layout();
         }
         self.force_dirty = true;
         if let (true, Some(to)) = (drag.moved, drag.to) {
-            let from = active_workspace_tabs(&self.last_layout)
-                .iter()
-                .position(|t| t["id"] == drag.tab);
+            let from = self.shown_index(&drag.tab);
             if from != Some(to) {
-                self.action("tab.reorder", json!({"tab":drag.tab,"index":to}));
+                // A window tab is placed in the window's list; Core is told only of ordinary
+                // tabs, and counts only them.
+                if let Some(index) = self.move_shown_tab(&drag.tab, to) {
+                    self.action("tab.reorder", json!({"tab":drag.tab,"index":index}));
+                }
             }
         }
         self.sync();

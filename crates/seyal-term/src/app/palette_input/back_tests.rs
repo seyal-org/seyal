@@ -198,8 +198,7 @@ fn p20_search_with_nothing_typed_leads_with_what_fits_a_plain_shell() {
 #[test]
 fn p20_search_on_the_connections_page_leads_with_its_commands() {
     let mut app = opened("");
-    app.set_overlay(Overlay::ConnectionsView);
-    app.cx_keep_under();
+    app.show_connections_for_test();
     app.set_overlay(Overlay::Palette);
     assert!(app.cx_is_under(), "the page stays under the palette");
     app.query.clear();

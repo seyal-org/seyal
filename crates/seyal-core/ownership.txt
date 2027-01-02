@@ -78,6 +78,13 @@ keyactions.rs workspace
 keyactions/broadcast.rs workspace
 # Term file owners (Core's architecture checks apply to the entries without comments).
 # crates/seyal-term/src/app/window_report.rs desktop event loop
+# crates/seyal-term/src/app/window_tabs.rs desktop window tabs
+# crates/seyal-term/src/panel_ctl/run_mismatch.rs desktop agents
+# crates/seyal-term/src/app/window_review.rs desktop window tabs
+# crates/seyal-term/src/app/review_tab_tests.rs desktop window tabs
+# crates/seyal-term/src/cx/guard_page_tests.rs desktop window tabs
+# crates/seyal-term/src/app/window_tab_tests.rs desktop window tabs
+# crates/seyal-term/src/app/paste_flow.rs desktop input
 # crates/seyal-term/src/app/whats_new.rs desktop notices
 # crates/seyal-term/src/app/first_steps.rs desktop notices
 # crates/seyal-term/src/app/agent_reports.rs desktop agents

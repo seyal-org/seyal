@@ -15,7 +15,7 @@ fn a_remembered_rows_remove_is_that_entrys_or_nothing() {
     let entry = |id: &str, host: &str| json!({"id": id, "display": host, "host": host});
     let two = json!({"hosts": [entry("t1", "alpha.example"), entry("t2", "beta.example")]});
     let mut app = opened_with(stub().with("host.typed_list", two));
-    app.cx_close();
+    app.cx_reset_for_test();
     let mut recent = manage();
     recent.page = Some("recent".into());
     app.cx_show(recent);
@@ -40,7 +40,7 @@ fn a_panel_button_read_for_one_host_does_not_act_on_another() {
     assert_eq!(app.cx.card, None);
     app.cx_accessible_click(connect);
     assert!(sent_named(&app, "remote.open_session").is_empty());
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
     let own = node(&app, "Connect, button");
     app.cx_accessible_click(own);
     assert_eq!(sent_named(&app, "remote.open_session")[0]["host_id"], "h2");

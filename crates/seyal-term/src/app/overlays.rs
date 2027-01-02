@@ -25,7 +25,7 @@ impl App {
         if self.overlay == Overlay::Palette {
             self.palette_closed();
         }
-        let next = self.cx_leaving(next);
+        self.cx_leaving();
         if next == Overlay::ChooseLayout {
             self.end_layout_picker_gestures();
         }
@@ -53,14 +53,7 @@ impl App {
             self.attention_edit = Default::default();
             self.attention_shown_at = None;
             if self.motion_allowed()
-                && !matches!(
-                    self.overlay,
-                    Overlay::None
-                        | Overlay::WorkspaceMenu
-                        | Overlay::ConnectionsView
-                        | Overlay::ReviewView
-                        | Overlay::OutputView
-                )
+                && !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu)
             {
                 self.popover_transition = Some((Instant::now(), false));
             } else {
@@ -74,13 +67,7 @@ impl App {
             }
             self.popover_transition = (self.motion_allowed()
                 && !matches!(next, Overlay::WorkspaceMenu))
-            .then_some((Instant::now(), true))
-            .filter(|_| {
-                !matches!(
-                    next,
-                    Overlay::ConnectionsView | Overlay::ReviewView | Overlay::OutputView
-                )
-            });
+            .then_some((Instant::now(), true));
         }
         self.force_dirty = true;
     }
@@ -165,6 +152,7 @@ impl App {
     }
 
     pub(super) fn rename_pane_at(&mut self, id: &str) {
+        self.pick_pane(id);
         let Some(pane) = self.last_layout["model"]["panes"]
             .as_array()
             .into_iter()
@@ -217,6 +205,10 @@ impl App {
     pub(super) fn rename_focused(&mut self, action: &str, params: &Value) -> bool {
         if !params.is_null() && !params.as_object().is_some_and(|params| params.is_empty()) {
             return false;
+        }
+        // A window tab in front has no tab or pane of its own to name.
+        if self.window_tab_front() && matches!(action, "tab.rename" | "pane.title") {
+            return true;
         }
         match action {
             "workspace.rename" => self.rename_workspace_prompt(),
@@ -555,6 +547,18 @@ impl App {
     }
     /// Asks before a destructive action runs; accepting the card runs it with `confirm: true`.
     pub(super) fn open_confirm(&mut self, name: &str, params: Value) {
+        // A question about a pane is not asked for the pane behind a window tab.
+        if self.page_blocks(name, &params) {
+            self.refused_in_page();
+            return;
+        }
+        // A window tab is the window's, not Core's: closing it asks only when text would be lost.
+        if name == "tab.close"
+            && let Some(id) = params["tab"].as_str().map(str::to_owned)
+            && self.request_close_window_tab(&id)
+        {
+            return;
+        }
         // A single pane closes through the inline strip (or at once), never through the card.
         if name == "pane.close"
             && let Some(pane) = params["pane"].as_str().map(str::to_owned)
@@ -769,7 +773,16 @@ impl App {
                     json!({"key":format!("confirm.{kind}"),"value":false}),
                 );
             }
-            self.launch_action(asked.action.clone(), asked.accepted_params());
+            if asked.action == super::window_tabs::LEAVE_ACTION {
+                let verb = asked.params["verb"].as_str().unwrap_or("close").to_owned();
+                self.leave_now(&verb);
+            } else if asked.action == super::window_tabs::CLOSE_ACTION {
+                if let Some(id) = asked.params["tab"].as_str() {
+                    self.close_window_tab(id);
+                }
+            } else {
+                self.launch_action(asked.action.clone(), asked.accepted_params());
+            }
         }
         if resume_card {
             self.resume_card_answered(accept);
@@ -806,6 +819,10 @@ impl App {
         true
     }
     pub(super) fn confirm_focused_pane_close(&mut self) {
+        if let Some(id) = self.window_tabs.front_id().map(str::to_owned) {
+            self.request_close_window_tab(&id);
+            return;
+        }
         self.request_pane_close(&self.focused.clone());
     }
     pub(super) fn accept_param_field(&mut self) {

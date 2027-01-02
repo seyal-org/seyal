@@ -297,15 +297,15 @@ fn edit_host_and_test_connection_open_the_hosts_details() {
     let (mut app, host) = window();
     ended(&mut app, &host, "no_answer");
     press(&mut app, Act::EditHost);
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
     let shown = app.cx.request.clone().expect("request");
     assert_eq!(shown.host_id.as_deref(), Some(host.as_str()));
     assert_eq!(shown.tab.as_deref(), Some("details"));
-    app.cx_close();
+    app.cx_reset_for_test();
 
     ended(&mut app, &host, "unknown");
     press(&mut app, Act::Test);
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert_eq!(
         asked(&app),
         [(
@@ -775,9 +775,8 @@ fn tab_moves_between_the_cards_buttons_and_return_or_space_presses_the_one_with_
             "{press_key:?}: {:?}",
             asked(&app)
         );
-        assert_ne!(
-            app.overlay,
-            Overlay::None,
+        assert!(
+            app.overlay != Overlay::None || app.connections_front(),
             "{press_key:?}: the second button ran"
         );
     }
@@ -1047,7 +1046,7 @@ fn the_card_starts_nothing_over_an_unsaved_field() {
         press(&mut app, act);
         assert_eq!(reopens(&app), 0, "{act:?}: {:?}", asked(&app));
         assert_eq!(app.cx.card, None, "{act:?}");
-        assert_eq!(app.overlay, Overlay::ConnectionsView, "{act:?}");
+        assert!(app.connections_front(), "{act:?}");
         assert!(app.cx.panel.drafts.of_host(&host), "{act:?}");
     }
 }

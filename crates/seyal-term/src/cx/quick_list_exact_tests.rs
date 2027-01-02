@@ -25,7 +25,7 @@ fn config(alias: &str) -> Value {
 }
 
 fn palette_on(app: &mut App, text: &str) {
-    app.cx_close();
+    app.cx_reset_for_test();
     app.set_overlay(Overlay::Palette);
     app.reset_palette_items();
     app.settle_palette();
@@ -77,7 +77,7 @@ fn every_surface_waits_for_a_config_that_was_never_read() {
     // Opened with the text already in it.
     let mut app = opened_with(hosts(&web()));
     assert!(!read_asked(&app), "nothing typed, nothing read");
-    app.cx_close();
+    app.cx_reset_for_test();
     app.cx_ask(json!({"view": "quick", "text": "web"}));
     assert_eq!(default_of(&app), None);
     assert!(read_asked(&app));
@@ -204,7 +204,7 @@ fn the_palette_waits_for_the_contexts_once_the_config_has_answered() {
         "kube.contexts",
         json!({"contexts": [], "recent": []}),
     );
-    app.cx_close();
+    app.cx_reset_for_test();
     app.set_overlay(Overlay::Palette);
     app.reset_palette_items();
     app.settle_palette();
@@ -247,7 +247,7 @@ fn a_match_that_an_unread_source_may_beat_waits_in_the_card_pill_and_palette() {
         let mut app = match surface {
             "palette" => {
                 let mut app = opened_with(hosts(&fleet));
-                app.cx_close();
+                app.cx_reset_for_test();
                 app.set_overlay(Overlay::Palette);
                 app.reset_palette_items();
                 app.settle_palette();

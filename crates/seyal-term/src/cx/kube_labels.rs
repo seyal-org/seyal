@@ -9,7 +9,7 @@ pub(super) fn labels(app: &App) -> Vec<(String, EnvTag)> {
 /// Asks for the environment labels while the page is up and they were not read, off the drawing
 /// path: the page draws without them until the answer.
 pub(in crate::app::cx) fn refresh(app: &mut App) {
-    let up = app.overlay == Overlay::ConnectionsView || app.cx_is_under();
+    let up = app.connections_front();
     if !up || app.cx.view.page != Page::Kubernetes {
         return;
     }

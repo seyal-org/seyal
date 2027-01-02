@@ -220,7 +220,7 @@ fn run(app: &mut App) {
         Ok(value) => {
             close(app);
             app.result = None;
-            app.cx_close();
+            app.leave_window_tab();
             app.after_action(ACTION, &value);
             app.refresh_layout();
         }

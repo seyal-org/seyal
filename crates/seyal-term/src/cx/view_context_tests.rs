@@ -27,7 +27,7 @@ fn reopened_view_uses_one_current_context_reply_for_the_rail_and_actions() {
     show.page = Some("kubernetes".into());
     let mut app = app_at(1488, stub(), show.clone());
     let stale = reply(&["earlier-context"], read_tag(&app, 0));
-    app.cx_close();
+    app.cx_reset_for_test();
     app.cx_show(show);
     let fresh = reply(&["current-context", "other-context"], read_tag(&app, 1));
 

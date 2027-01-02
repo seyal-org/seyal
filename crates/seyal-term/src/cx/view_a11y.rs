@@ -5,7 +5,6 @@ use super::rail::{self, Entry};
 use super::{App, Column, Hit, cards, list, menus, pages, panel};
 
 /// The node ids: fixed ones, then a block for the rail, the list (four per line) and the menu.
-const DONE_ID: u64 = A11Y_VIEW + 1;
 const NEW_ID: u64 = A11Y_VIEW + 2;
 const MORE_ID: u64 = A11Y_VIEW + 3;
 const SEARCH_ID: u64 = A11Y_VIEW + 4;
@@ -90,7 +89,6 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
         );
     }
     say(MORE_ID, "More, menu button".into(), at == Some(Hit::More));
-    say(DONE_ID, rail::DONE.into(), at == Some(Hit::Done));
     if frame.rail.is_some() {
         say(SECTIONS_ID, format!("{}, list", rail::SECTIONS), false);
         for (i, entry) in rail::entries(app).into_iter().enumerate() {
@@ -266,7 +264,6 @@ fn press_node(app: &mut App, id: u64) {
     }
     app.cx.view.menu = None;
     let hit = match id {
-        DONE_ID => Some(Hit::Done),
         NEW_ID | EMPTY_NEW_ID => Some(Hit::NewHost),
         MORE_ID => Some(Hit::More),
         SEARCH_ID => Some(Hit::Search),

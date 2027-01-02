@@ -260,6 +260,12 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(5.0, 5.0, 5.0, 5.0),
             Line(5.0, 11.0, 5.0, 11.0),
         ],
+        // A plus over a minus: what a review shows, lines added and taken away.
+        REVIEW => vec![
+            Line(8.0, 2.8, 8.0, 7.2),
+            Line(5.8, 5.0, 10.2, 5.0),
+            Line(5.8, 11.0, 10.2, 11.0),
+        ],
         "bell" => vec![
             Line(3.5, 11.5, 12.5, 11.5),
             Line(4.8, 11.5, 5.2, 6.8),
@@ -377,6 +383,9 @@ fn strokes(name: &str) -> Vec<Stroke> {
         ],
     }
 }
+
+/// The glyph of a review tab (`TileKind::Action`).
+pub(crate) const REVIEW: &str = "review";
 
 /// The glyph of a saved host in the Connections surfaces (`TileKind::Servers`).
 pub(crate) const SERVERS: &str = "servers";

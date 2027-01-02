@@ -114,7 +114,7 @@ fn an_invalid_port_is_never_sent_and_the_draft_stays() {
         named(&mut app, NamedKey::Escape);
         assert!(!app.cx.panel.drafts.of_host("h1"), "esc discards");
         assert!(spoken_rows(&app).contains(&"Port, 22".to_owned()));
-        assert!(app.overlay == Overlay::ConnectionsView);
+        assert!(app.connections_front());
         assert!(edits(&app).is_empty());
     }
 }
@@ -164,7 +164,7 @@ fn a_valid_edit_is_sent_when_focus_leaves_and_only_that_field() {
     );
     select_host(&mut app, "h1");
     retype(&mut app, Field::Address, "10.0.9.9");
-    app.cx_close();
+    app.cx_reset_for_test();
     assert_eq!(
         edits(&app).last().unwrap(),
         &json!({"host_id": "h1", "host": "10.0.9.9"})
@@ -216,7 +216,7 @@ fn a_draft_survives_selecting_another_host_and_marks_the_row() {
     );
     select_host(&mut app, "h1");
     assert!(says(&app, "70000"));
-    app.cx_close();
+    app.cx_reset_for_test();
     app.cx_show(manage());
     select_host(&mut app, "h1");
     super::switch_tab(&mut app, super::SETTINGS);
@@ -229,7 +229,7 @@ fn esc_discards_the_draft_then_leaves() {
     let mut app = on(stub(), "h1");
     retype(&mut app, Field::User, "zed");
     named(&mut app, NamedKey::Escape);
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert!(says(&app, "ops"));
     named(&mut app, NamedKey::Escape);
     assert!(app.overlay == Overlay::None);
@@ -311,7 +311,7 @@ fn remove_is_disabled_while_panes_are_open_and_a_protected_server_asks() {
     let mut app = on(stub(), "h1");
     give_pane(&mut app, "h1", "orders-db");
     press(&mut app, Stop::Remove);
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert!(app.confirm.is_none());
     assert!(spoken_rows(&app).contains(&"Remove\u{2026}, dimmed, Close panes first".to_owned()));
     // A protected server keeps its question, and it says so.
@@ -481,7 +481,7 @@ fn upload_and_download_need_an_open_pane() {
     let mut app = on(stub(), "h1");
     press(&mut app, Stop::Upload);
     press(&mut app, Stop::Download);
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert!(app.form.is_none());
     let spoken = spoken_rows(&app);
     for want in [
@@ -1102,7 +1102,7 @@ fn a_refused_draft_is_shown_as_typed_when_it_is_come_back_to() {
     press(&mut app, Stop::CardEdit);
     retype(&mut app, Field::Port, "70000");
     named(&mut app, NamedKey::Tab);
-    app.cx_close();
+    app.cx_reset_for_test();
     app.cx_show(manage());
     select_host(&mut app, "h1");
     assert!(!crate::app::cx::panel::settle(&mut app, "h1"));

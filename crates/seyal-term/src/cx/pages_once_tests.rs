@@ -141,7 +141,7 @@ fn a_new_forward_is_made_without_leaving_the_page() {
         json!({"label": "db", "host": "db.example", "user": "ops"}),
     );
     let id = added["host_id"].as_str().expect("host").to_owned();
-    app.overlay = crate::app::Overlay::ConnectionsView;
+    app.show_connections_for_test();
     let mut form = forward_form::new_form(&id, "db");
     for field in &mut form.fields {
         match field.key.as_str() {
@@ -152,10 +152,10 @@ fn a_new_forward_is_made_without_leaving_the_page() {
     }
     // As New Forward on the page opens it: over the view, which is kept under it.
     ask_form(&mut app, form.clone());
-    assert!(app.overlay != crate::app::Overlay::ConnectionsView);
+    assert!(app.overlay == Overlay::Palette && app.connections_front());
     app.forward_form_run(form);
     assert!(app.form.is_none(), "the form is done: {:?}", app.form);
-    assert!(app.overlay == crate::app::Overlay::ConnectionsView);
+    assert!(app.connections_front());
     let rules = app.call("forward.rule_list", json!({"host_id": id}));
     let rules = rules.as_array().expect("rules");
     assert!(

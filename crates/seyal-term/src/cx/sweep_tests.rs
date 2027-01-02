@@ -165,7 +165,7 @@ fn former_host_rows_are_gone_and_each_action_needs_a_host() {
     }
     // `host.add` acts on no host: it is Connections' New Host.
     app.cx_ask(json!({"view": "manage", "new_host": true}));
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     let spoken = app.cx_accessible().rows;
     assert!(spoken.iter().any(|r| r.1.starts_with("Save")), "{spoken:?}");
 }
@@ -286,7 +286,7 @@ fn keyboard_alone_reaches_every_control() {
     let stub: Stub = stub_with(fleet_hosts()).with("actions.search", core);
     app.cx.view.stub = Some(stub);
     chord(&mut app, true, true, "k");
-    assert!(app.overlay == Overlay::ConnectionsView, "⌥⇧⌘K");
+    assert!(app.connections_front(), "⌥⇧⌘K");
 
     // ↓ picks a host.
     let before = app.cx_selected_host();
@@ -342,7 +342,7 @@ fn keyboard_alone_reaches_every_control() {
     key(&mut app, NamedKey::Enter);
     assert_eq!(sent(&app, "host.check").len(), 1);
     key(&mut app, NamedKey::Escape);
-    assert!(app.overlay == Overlay::ConnectionsView, "the card closed");
+    assert!(app.connections_front(), "the card closed");
 
     // Esc steps out and then closes the view.
     for _ in 0..4 {
@@ -383,8 +383,6 @@ fn no_popover_code_remains() {
     for file in files {
         let text = std::fs::read_to_string(&file).expect("source");
         for (at, line) in text.lines().enumerate() {
-            // `Overlay::ConnectionsView` is the view that took its place.
-            let line = line.replace("Overlay::ConnectionsView", "");
             let overlay = line.contains(concat!("Overlay::", "Connections"));
             if overlay || gone.iter().any(|word| line.contains(word)) {
                 found.push(format!("{}:{}", file.display(), at + 1));

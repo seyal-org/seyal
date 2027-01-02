@@ -284,7 +284,7 @@ fn read_activity(app: &mut App, host: Option<&str>) {
 
 /// The page or host tab the view shows, when it lists records.
 pub(super) fn visible(app: &App) -> Option<Scope> {
-    if app.overlay != Overlay::ConnectionsView && !app.cx_is_under() {
+    if !app.connections_front() {
         return None;
     }
     let scope = match app.cx.view.page.clone() {

@@ -314,10 +314,10 @@ impl Toolbar {
         // capsules, and the "+" and "⋯" buttons follow it, outside the tray.
         let tray_start = left_end + 8.0;
         let region_end = tools_left - 6.0;
-        let tabs = active_workspace_tabs(&app.last_layout);
+        let tabs = app.shown_tabs();
         let active = tabs
             .iter()
-            .position(|tab| tab["id"] == app.tab)
+            .position(|tab| tab["id"] == app.shown_tab_id())
             .unwrap_or(0);
         let (natural, mins): (Vec<_>, Vec<_>) = tabs
             .iter()
@@ -665,7 +665,7 @@ impl Toolbar {
         let tabs_start = scene.len();
         for (hit, index, tab, rect) in &self.tabs {
             let [x, y, w, h] = *rect;
-            let active = tab["id"] == app.tab;
+            let active = tab["id"] == app.shown_tab_id();
             let hot = contains(*hit, pointer);
             let tab_id = tab["id"].as_str();
             let status = tab_status(app, tab_id);
@@ -692,17 +692,33 @@ impl Toolbar {
             }
             // Keep the process tile separate from the trailing lifecycle mark.
             let tile = CAPSULE_TILE;
-            super::process_tile::draw(
-                scene,
-                [x + 8.0, y + (h - tile) * 0.5],
-                tile,
-                tab_id
-                    .and_then(|id| app.panels.tab_tile(id))
-                    .filter(|_| app.appearance.show_process_icon),
-                None,
-                surface,
-                colors,
-            );
+            if tab["window"] == true {
+                super::process_tile::draw_kind(
+                    scene,
+                    [x + 8.0, y + (h - tile) * 0.5],
+                    tile,
+                    tab["glyph"]
+                        .as_str()
+                        .map_or(super::process_tile::TileKind::Servers, |name| {
+                            super::process_tile::TileKind::Action(name)
+                        }),
+                    None,
+                    surface,
+                    colors,
+                );
+            } else {
+                super::process_tile::draw(
+                    scene,
+                    [x + 8.0, y + (h - tile) * 0.5],
+                    tile,
+                    tab_id
+                        .and_then(|id| app.panels.tab_tile(id))
+                        .filter(|_| app.appearance.show_process_icon),
+                    None,
+                    surface,
+                    colors,
+                );
+            }
             let title_x = x + CAPSULE_PAD_LEFT + tile + CAPSULE_GAP;
             let shows_close = active || hot;
             // The close button sits at the right end; the name ends before it.

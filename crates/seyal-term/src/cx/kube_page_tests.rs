@@ -81,7 +81,7 @@ fn app_with(contexts: Value) -> App {
 
 /// What a frame asks for while the page is up.
 fn look(app: &mut App) {
-    app.overlay = Overlay::ConnectionsView;
+    app.show_connections_for_test();
     app.cx.view.page = Page::Kubernetes;
     super::refresh(app);
     app.overlay = Overlay::None;
@@ -204,7 +204,7 @@ fn namespace_click_selection_preedit_history_and_length_use_the_shared_editor() 
     let mut app = app();
     pick_context(&mut app, "staging-eu");
     let context = selected(&app).unwrap();
-    app.overlay = Overlay::ConnectionsView;
+    app.show_connections_for_test();
     focus_on(&app, Focus::Namespace);
     assert!(text(&mut app, "staging-blue"));
     let field = places(&app, AREA).field;
@@ -551,7 +551,7 @@ fn show_manage_contexts(app: &mut App) {
     app.cx_event(&json!({"kind": "connections.show", "data": {
         "view": "manage", "page": "kubernetes"
     }}));
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
 }
 
 fn opened_manage_contexts() -> App {

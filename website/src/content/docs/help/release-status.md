@@ -72,6 +72,8 @@ These are in the source after 1.0.0. They are not in that release, and the guide
 
 Open [the Connections view](/terminal/connecting-machines/#the-connections-view) with **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux).
 
+**Not in release 1.0.0.** Connections is a tab of the window, **Cmd+W** closes it and there is no **Done** button. Review is a tab too, one for each project. See [the Connections view](/terminal/connecting-machines/#the-connections-view) and [Review in the wide view](/terminal/git-review/#review-in-the-wide-view).
+
 **Not in release 1.0.0.** **Hosts**, **Kubernetes**, **Forwards**, **Keys**, **Activity** and **Agent Access** are in one row. It sits beside the title in a wide window and has a line of its own in a narrower one. **Tab** reaches the row as one stop, and **Left** and **Right** move along it. The host list menu contains **All Hosts**, **Favorites**, **Recent**, **Open Now** and your groups.
 
 **Not in release 1.0.0.** On **All Hosts**, servers with an open pane or forward appear once at the top under **Open now**. Each row gives the number of panes. Opening or closing a pane updates the count and moves its server to or from the top as needed.

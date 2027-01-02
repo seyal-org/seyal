@@ -1,4 +1,5 @@
 use super::panels::run_now::{NowButtonKind, NowRowKind, RunAction, now_summary, run_segments};
+use super::run_mismatch::RunMismatch;
 use super::*;
 
 impl App {
@@ -174,6 +175,9 @@ impl App {
         in_text: bool,
     ) {
         use super::panels::{SidebarMenu, SidebarMenuAction::*};
+        if let NavigationTarget::Pane(id) = &target {
+            self.pick_pane(id);
+        }
         self.commands.menu_pick = match &target {
             NavigationTarget::Pane(id) if in_text => self.output_pick(id),
             _ => None,
@@ -203,6 +207,15 @@ impl App {
                 }
                 actions
             }
+            // A window tab has a fixed name, belongs to no layout and cannot be moved to a pane.
+            NavigationTarget::Tab(id) if crate::app::window_tabs::is_window_id(id) => vec![
+                CloseTab,
+                if tabs_in_titlebar {
+                    MoveTabsToSidebar
+                } else {
+                    MoveTabsToTitleBar
+                },
+            ],
             NavigationTarget::Tab(_) => self.row_menu_actions(&target),
             NavigationTarget::Pane(id) if in_text => [
                 Some(CopySelection),
@@ -402,7 +415,9 @@ impl App {
                         .navigator
                         .get(i)
                         .filter(|row| {
-                            !self.panels.rail_shown() && !matches!(row, NavigatorRow::Workspace(_))
+                            !self.panels.rail_shown()
+                                && !matches!(row, NavigatorRow::Workspace(_))
+                                && !matches!(row, NavigatorRow::Tab(tab) if tab.window)
                         })
                         .map(NavigatorRow::target);
                     if let Some(target) = rename
@@ -1268,27 +1283,4 @@ impl App {
     }
 
     // ----------------------------------------------------------- palette
-}
-
-/// Why a request meant for one run of an agent is not sent: the name is now another run's, or
-/// nothing.
-#[derive(Debug, PartialEq, Eq)]
-pub(in crate::app) enum RunMismatch<'a> {
-    Another(&'a str),
-    NotRunning(&'a str),
-}
-
-impl std::fmt::Display for RunMismatch<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Another(agent) => write!(
-                f,
-                "{agent} is now working on another run. Open that run to ask it for a change."
-            ),
-            Self::NotRunning(agent) => write!(
-                f,
-                "{agent} is not running this work now. Start it again to ask it for a change."
-            ),
-        }
-    }
 }

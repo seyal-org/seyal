@@ -611,7 +611,10 @@ fn retry_into_an_ended_pane_stops_over_an_unsaved_field() {
         "{:?}",
         acts(&app)
     );
-    assert!(app.overlay != Overlay::None, "the field is come back to");
+    assert!(
+        app.overlay != Overlay::None || app.connections_front(),
+        "the field is come back to"
+    );
 }
 
 #[test]
@@ -721,7 +724,7 @@ fn a_kubernetes_answer_after_the_card_closed_is_said_and_closes_nothing() {
         enter(&mut app, ModifiersState::empty());
         assert!(launched(&app).iter().any(|(n, _)| n == "kube.open_pane"));
         let n = app.cx.quick.opening_kube.expect("under way");
-        app.cx_close();
+        app.cx_reset_for_test();
         (app, crate::app::cx::requests::tag("quick-kube", n))
     };
     let (mut app, tag) = asked_for();
@@ -764,7 +767,8 @@ fn a_kubernetes_answer_after_the_card_closed_is_said_and_closes_nothing() {
     let mut opened = json!({"pane": "p7"});
     crate::app::cx::requests::attach(&mut opened, &tag);
     assert!(app.cx_answered("kube.open_pane", &opened));
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    // The page was asked for after the launch: the answer does not take it away.
+    assert!(app.connections_front());
 }
 
 #[test]
@@ -798,7 +802,7 @@ fn a_kubernetes_answer_during_the_closing_fade_is_said_in_the_window() {
     enter(&mut app, ModifiersState::empty());
     let n = app.cx.quick.opening_kube.expect("under way");
     (app.animations, app.reduced_motion) = (true, false);
-    app.cx_close();
+    app.cx_reset_for_test();
     assert_eq!(app.overlay, Overlay::QuickConnect, "still fading");
     let mut refused = json!({"error": {"code": "denied", "message": "no kubectl"}});
     let tag = crate::app::cx::requests::tag("quick-kube", n);
@@ -823,3 +827,22 @@ mod rules_quick;
 
 #[path = "rules_lists_tests.rs"]
 mod rules_lists;
+
+#[test]
+fn quick_connect_over_a_page_shows_the_pane_it_opened() {
+    let mut app = opened_with(
+        hosts(&[host("h1", "web", json!({}))]).with("remote.open_session", json!({"pane":"p7"})),
+    );
+    app.cx_reset_for_test();
+    app.show_connections_for_test();
+    show_quick(&mut app);
+    no_contexts(&mut app);
+    type_in(&mut app, "web");
+    enter(&mut app, ModifiersState::empty());
+    assert!(
+        acts(&app).iter().any(|(n, _)| n == "remote.open_session"),
+        "{:?}",
+        acts(&app)
+    );
+    assert!(!app.page_front(), "the page stays over the new pane");
+}

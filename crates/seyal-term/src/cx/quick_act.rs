@@ -52,6 +52,8 @@ fn open(app: &mut App, name: &str, params: Value) -> bool {
 fn opened(app: &mut App, name: &str, value: &Value) {
     app.result = None;
     app.cx_close();
+    // A pane or tab opened here is shown: a page tab in front makes way.
+    app.leave_window_tab();
     app.after_action(name, value);
     app.refresh_layout();
 }

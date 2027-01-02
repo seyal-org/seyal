@@ -186,6 +186,11 @@ impl App {
     }
 
     pub(super) fn terminal_input(&self, method: &'static str, params: Value) {
+        // The last net under typing: a window tab in front has no pane to type into, so the
+        // calls that type, paste, drop or report the pointer go nowhere.
+        if self.window_tab_front() && method != "pane.focus" {
+            return;
+        }
         // The first thing typed into a restored pane ends its "restored" strip for good.
         // Only typing, a key or a dropped path counts: a mouse report, wheel or focus does not.
         if matches!(
@@ -243,6 +248,8 @@ impl App {
 
     pub(super) fn change_focus(&mut self, target: FocusTarget) {
         self.release_review_keys();
+        // Going to a tab, a pane or an agent leaves a window tab; it waits in the list.
+        self.leave_window_tab();
         let exact_agent = matches!(&target, FocusTarget::Agent { .. });
         if self.input_transition.pending {
             self.input_transition.push(DeferredInput::Focus(target));
@@ -325,6 +332,8 @@ impl App {
     }
 
     pub(super) fn open_terminal(&mut self, tab: Value, workspace: Option<Value>) {
+        // A new tab or workspace asked for here is shown: a window tab in front makes way.
+        self.leave_window_tab();
         if self.input_transition.pending {
             self.input_transition
                 .push(DeferredInput::OpenTerminal(tab, workspace));

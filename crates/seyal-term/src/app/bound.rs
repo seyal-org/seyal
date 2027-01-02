@@ -26,6 +26,15 @@ impl App {
     /// before they destroy run their own confirmation, unless the binding stores `confirm:true`.
     /// Rename actions open their inline field, as they do from the palette.
     pub(super) fn run_user_binding(&mut self, action: &str, params: &Value) {
+        // A page tab holds no pane: what a binding would do to the pane behind it is not done.
+        if self.window_tab_front()
+            && (action.starts_with("pane.")
+                || action.starts_with("session.")
+                || action == "tab.close_others")
+        {
+            self.refused_in_page();
+            return;
+        }
         if action == pick::recently_closed::REOPEN_LAST {
             self.reopen_last_closed();
             return;
@@ -54,7 +63,7 @@ impl App {
             "pane.close" | "pane.terminate" | "pane.close_others" => {
                 Some(("pane", self.focused.clone()))
             }
-            "tab.close" | "tab.close_others" => Some(("tab", self.tab.clone())),
+            "tab.close" | "tab.close_others" => Some(("tab", self.shown_tab_id().to_owned())),
             "workspace.close" | "tab.create" => Some(("workspace", self.workspace.clone())),
             _ => None,
         };

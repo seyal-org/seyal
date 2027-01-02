@@ -127,6 +127,8 @@ impl App {
         }
         let ti = w["active_tab"].as_u64().unwrap_or(0) as usize;
         let t = &tabs[ti.min(tabs.len() - 1)];
+        // The tabs of the window stand among Core's: read where they stood before this layout.
+        let tabs_before = self.core_tab_ids();
         let previous_workspace = std::mem::replace(
             &mut self.workspace,
             w["id"].as_str().unwrap_or("").to_owned(),
@@ -142,6 +144,10 @@ impl App {
         let previous_focus = self.focused.clone();
         let previous_tab =
             std::mem::replace(&mut self.tab, t["id"].as_str().unwrap_or("").to_owned());
+        // A tab or workspace Core shows that this window did not ask for (a hidden tab that
+        // ended, an agent's new tab, another window) leaves the window tab in front: it makes way
+        // only for navigation this window started (`window_tabs::navigates`).
+        let same_workspace = previous_workspace == self.workspace;
         self.focused = t["focus"].as_str().unwrap_or("").to_owned();
         if previous_tab != self.tab || previous_focus != self.focused {
             self.clear_run_detail_for_context_change();
@@ -173,6 +179,7 @@ impl App {
         }
         self.views = vs;
         self.last_layout = l;
+        self.window_tabs_follow(&tabs_before, same_workspace);
         self.refresh_navigator();
         self.force_dirty = true;
         self.refresh_panels();
