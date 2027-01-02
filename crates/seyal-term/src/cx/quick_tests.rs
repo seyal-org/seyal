@@ -767,8 +767,8 @@ fn a_kubernetes_answer_after_the_card_closed_is_said_and_closes_nothing() {
     let mut opened = json!({"pane": "p7"});
     crate::app::cx::requests::attach(&mut opened, &tag);
     assert!(app.cx_answered("kube.open_pane", &opened));
-    // The pane it opened is shown: the page makes way, and waits in the list of tabs.
-    assert!(!app.connections_front() && app.connections_exists());
+    // The page was asked for after the launch: the answer does not take it away.
+    assert!(app.connections_front());
 }
 
 #[test]

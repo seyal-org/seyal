@@ -605,3 +605,68 @@ fn control_rename_without_a_page() {
     app.refresh_layout();
     assert!(app.last_layout.to_string().contains("zzname"));
 }
+
+// ---- an answer never takes the keyboard from a person who used the page again
+#[test]
+fn a_late_answer_does_not_pull_a_person_who_came_back_and_types() {
+    for review in [false, true] {
+        for name in [
+            "agent.start",
+            "agent.start_preset",
+            "kube.logs_pane",
+            "layout.template.load",
+            "worktree.create",
+            "remote.open_session",
+        ] {
+            let mut rec = recording("xxlate", "");
+            let app = &mut rec.app;
+            page_in_front(app, review);
+            // Asked for from the page; the page steps aside.
+            assert!(
+                !app.page_refuses(name, &json!({})) && !app.page_front(),
+                "{name}"
+            );
+            // It takes its time; the person goes back and types.
+            page_in_front(app, review);
+            press(app, WinitKey::Character("a".into()), Some("a"));
+            let pane = app.focused.clone();
+            app.note_action_result(name, &json!({"pane":pane,"tab":app.tab}));
+            for c in ["r", "m"] {
+                press(app, WinitKey::Character(c.into()), Some(c));
+            }
+            let front = app.page_front();
+            app.cx_reset_for_test();
+            assert_eq!(
+                (front, rec.received().as_str()),
+                (true, SENTINEL),
+                "{name} review={review}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_agents_own_pane_or_a_read_leaves_the_page_in_front() {
+    for review in [false, true] {
+        let (mut app, _) = app_with_real_tabs(1);
+        app.viewport_size = (1280, 720);
+        page_in_front(&mut app, review);
+        let ws = app.workspace.clone();
+        let made = app.call(
+            "tab.create",
+            json!({"workspace":ws,"name":"x","argv":["/bin/sh","-c","sleep 30"]}),
+        );
+        app.apply_events(json!([{"seq": 9_200, "kind": "layout.changed", "data": made}]));
+        app.refresh_layout();
+        for name in [
+            "host.status",
+            "edit.history",
+            "run.list",
+            "agent.list",
+            "changes.get",
+        ] {
+            app.note_action_result(name, &json!({"pane":"p1","tab":"t1","panes":["p1"]}));
+        }
+        assert!(app.page_front(), "review={review}");
+    }
+}

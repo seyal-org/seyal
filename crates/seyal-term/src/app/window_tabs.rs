@@ -386,24 +386,31 @@ fn navigates(name: &str) -> bool {
 }
 
 /// The answer of an action names a pane or tab it opened or showed.
-pub(super) fn answer_shows_a_pane(name: &str, value: &Value) -> bool {
-    const OPENING: [&str; 13] = [
-        "agent.start",
-        "agent.focus",
-        "agent.show",
-        "kube.",
-        "layout.template.load",
-        "remote.open",
-        "worktree.create",
-        "pane.new",
-        "pane.split",
-        "tab.create",
-        "workspace.create",
-        "diff.view",
-        "closed.reopen",
-    ];
+/// Actions whose answer may name a pane or tab they opened or showed.
+const OPENING: [&str; 13] = [
+    "agent.start",
+    "agent.focus",
+    "agent.show",
+    "kube.",
+    "layout.template.load",
+    "remote.open",
+    "worktree.create",
+    "pane.new",
+    "pane.split",
+    "tab.create",
+    "workspace.create",
+    "diff.view",
+    "closed.reopen",
+];
+
+fn answer_opens(name: &str) -> bool {
+    OPENING.iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// The answer of an action names a pane or tab it opened or showed.
+fn answer_shows_a_pane(name: &str, value: &Value) -> bool {
     value.get("error").is_none()
-        && OPENING.iter().any(|prefix| name.starts_with(prefix))
+        && answer_opens(name)
         && (value["pane"].is_string()
             || value["tab"].is_string()
             || value["panes"]
@@ -412,9 +419,48 @@ pub(super) fn answer_shows_a_pane(name: &str, value: &Value) -> bool {
 }
 
 impl App {
+    /// The person used a page tab (came to it, typed, clicked, pasted): an answer that was
+    /// asked for earlier must not take it away.
+    pub(super) fn page_touched(&mut self) {
+        self.page_touch = self.page_touch.wrapping_add(1);
+    }
+
+    /// An action that may open or show a pane is launched: its answer may leave the page only if
+    /// the page has not been used again by then.
+    fn remember_open(&mut self, name: &str) {
+        if answer_opens(name) {
+            self.pending_opens.retain(|(asked, _)| asked != name);
+            if self.pending_opens.len() >= 16 {
+                self.pending_opens.remove(0);
+            }
+            self.pending_opens.push((name.to_owned(), self.page_touch));
+        }
+    }
+
+    /// The answer of an action this window launched names a pane or tab it opened or showed: a
+    /// page tab in front makes way, unless the person used the page again since the launch.
+    ///
+    /// The rule: an answer never changes what has the keyboard once the person has used it
+    /// again. The new pane or tab waits in the list of tabs.
+    pub(super) fn answer_may_leave_the_page(&mut self, name: &str, value: &Value) {
+        let Some(at) = self
+            .pending_opens
+            .iter()
+            .position(|(asked, _)| asked == name)
+        else {
+            return;
+        };
+        let (_, touched) = self.pending_opens.remove(at);
+        if self.window_tab_front() && touched == self.page_touch && answer_shows_a_pane(name, value)
+        {
+            self.leave_window_tab();
+        }
+    }
+
     /// Before an action runs: navigation leaves the window tab, and an action on a pane is refused
     /// while a window tab is in front (it would change what nobody sees). True: refused.
     pub(super) fn page_refuses(&mut self, name: &str, params: &Value) -> bool {
+        self.remember_open(name);
         if !self.window_tab_front() {
             return false;
         }
@@ -597,6 +643,7 @@ impl App {
         }
         let id = kind.id();
         self.picked_pane = None;
+        self.page_touched();
         let (new, left) = self.window_tabs.open(kind);
         let moved_in = left.as_deref() != Some(id.as_str());
         self.window_tab_left(left);
@@ -614,6 +661,7 @@ impl App {
             self.cx_let_go();
         }
         self.picked_pane = None;
+        self.page_touched();
         let left = self.window_tabs.bring_front(id);
         let moved_in = left.as_deref() != Some(id);
         self.window_tab_left(left);

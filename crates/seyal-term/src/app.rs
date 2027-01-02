@@ -763,6 +763,10 @@ struct App {
     window_tabs: window_tabs::WindowTabs,
     /// The pane the person chose in the sidebar while a window tab is in front.
     picked_pane: Option<String>,
+    /// Counts what the person does in a page tab; an earlier answer must not outlive it.
+    page_touch: u64,
+    /// Actions launched that may open a pane, with `page_touch` at the launch.
+    pending_opens: Vec<(String, u64)>,
     /// Wheel travel over the title-bar tabs not yet worth a whole tab.
     /// The first row the tab-overflow dropdown shows (the list scrolls by whole rows).
     overflow_first: usize,

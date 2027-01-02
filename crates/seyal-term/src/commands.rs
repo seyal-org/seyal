@@ -445,9 +445,7 @@ impl App {
     pub(super) fn after_action(&mut self, name: &str, value: &Value) {
         // Something this window launched answered with a pane or tab that is new or shown: a
         // window tab in front makes way, whatever started it.
-        if self.window_tab_front() && window_tabs::answer_shows_a_pane(name, value) {
-            self.leave_window_tab();
-        }
+        self.answer_may_leave_the_page(name, value);
         if name == "layout.template.delete"
             && let (Some(name), Some(revision)) = (
                 value["deleted_layout"].as_str(),

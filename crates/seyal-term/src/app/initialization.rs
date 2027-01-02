@@ -149,6 +149,8 @@ impl App {
             tab_strip: tabstrip::StripScroll::default(),
             window_tabs: Default::default(),
             picked_pane: None,
+            page_touch: 0,
+            pending_opens: Vec::new(),
             overflow_first: 0,
             cx: Default::default(),
             scopes: Default::default(),
