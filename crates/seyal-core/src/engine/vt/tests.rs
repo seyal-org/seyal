@@ -107,7 +107,7 @@ fn keys_follow_terminal_modes() {
 }
 
 #[test]
-fn modified_return_normalization_requires_a_live_primary_prompt_and_no_keyboard_protocol() {
+fn modified_return_normalization_requires_a_live_primary_prompt_and_the_shell_at_the_keyboard() {
     let mut e = VtEngine::new(80, 24).unwrap();
     let keys = [
         Mods {
@@ -124,28 +124,33 @@ fn modified_return_normalization_requires_a_live_primary_prompt_and_no_keyboard_
         },
     ]
     .map(|mods| press(Key::Enter, mods, Some("\r")));
-    let eligible = |e: &VtEngine| {
+    let eligible = |e: &VtEngine, shell: bool| {
         keys.iter()
-            .map(|key| e.modified_return_at_prompt(key))
+            .map(|key| e.modified_return_at_prompt(key, || shell))
             .collect::<Vec<_>>()
     };
-    assert_eq!(eligible(&e), [false; 3]);
+    assert_eq!(eligible(&e, true), [false; 3]);
     e.feed(b"\x1b]133;A\x07");
-    assert_eq!(eligible(&e), [true, true, false]);
+    assert_eq!(eligible(&e, true), [true, true, false]);
+    assert_eq!(eligible(&e, false), [false; 3]);
     e.feed(b"\x1b]133;C\x07");
-    assert_eq!(eligible(&e), [false; 3]);
+    assert_eq!(eligible(&e, true), [false; 3]);
     e.feed(b"\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07");
-    assert_eq!(eligible(&e), [true, true, false]);
+    assert_eq!(eligible(&e, true), [true, true, false]);
+    // fish 4 switches a keyboard protocol on at each prompt: with the shell at the keyboard
+    // that is the shell's own doing, not a program's request.
     for mode in [
         b"\x1b[>1u".as_slice(),
         b"\x1b[>4;1m",
         b"\x1b[>4;2m",
-        b"\x1b[?1049h",
     ] {
         e.feed(mode);
-        assert_eq!(eligible(&e), [false; 3], "{mode:?}");
-        e.feed(b"\x1b[<u\x1b[>4;0m\x1b[?1049l");
+        assert_eq!(eligible(&e, true), [true, true, false], "{mode:?}");
+        assert_eq!(eligible(&e, false), [false; 3], "{mode:?}");
+        e.feed(b"\x1b[<u\x1b[>4;0m");
     }
+    e.feed(b"\x1b[?1049h");
+    assert_eq!(eligible(&e, true), [false; 3]);
 }
 
 #[test]
