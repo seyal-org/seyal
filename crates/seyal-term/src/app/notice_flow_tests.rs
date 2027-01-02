@@ -216,3 +216,24 @@ fn an_expired_pane_or_limited_grant_gets_guidance_without_an_enable_button() {
             .all(|p| p.agent_settings.is_none())
     );
 }
+
+#[test]
+fn going_where_there_is_nothing_is_not_an_error_card() {
+    let mut app = fresh();
+    for (action, message) in [
+        ("pane.focus_directional", "no pane in that direction"),
+        ("pane.cycle", "pane focus reached the edge"),
+        ("pane.focus_previous", "no earlier focus in this tab"),
+        ("tab.history", "no further tab in the history"),
+    ] {
+        app.fail(action, "invalid", message);
+        app.note_action_result(action, &json!({"error":{"code":"invalid","message":message}}));
+    }
+    assert!(app.notices.latest().is_none(), "nothing reaches the screen");
+    assert_eq!(app.notices.recent().count(), 0);
+    // Any other failure of the same actions keeps its card.
+    app.fail("pane.focus_directional", "not_found", "no pane p9");
+    app.fail("pane.focus_directional", "invalid", "direction must be up, down, left or right");
+    app.fail("pane.close", "invalid", "no pane in that direction");
+    assert_eq!(app.notices.recent().count(), 3);
+}
