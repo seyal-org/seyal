@@ -107,6 +107,8 @@ pub(super) struct State {
     pub menu: Option<Menu>,
     /// The Open Output view while it is up (`output_view`).
     pub output: Option<super::output_view::OutputView>,
+    /// The command the right-click menu was opened on: session and id, kept until it is used.
+    pub menu_pick: Option<(String, u64)>,
     /// What the accessibility tree says about the strip now (set when it is drawn).
     pub a11y: Option<super::command_results_a11y::Shown>,
 }
@@ -184,7 +186,7 @@ impl App {
     }
 
     /// The command under the pointer, if the pointer is on a command of a pane that reports them.
-    fn command_under_pointer(&mut self) -> Option<Target> {
+    pub(super) fn command_under_pointer(&mut self) -> Option<Target> {
         if self.mouse_drag.is_some() || self.selecting.is_some() || self.pane_drag.is_some() {
             return None;
         }
@@ -356,8 +358,8 @@ impl App {
         };
         if let Some(part) = PARTS.get(row) {
             self.copy_part(&session, Some(menu.id), *part);
-        } else if let Some(item) = self.command_item_of(&session, menu.id) {
-            self.open_output(&session, &item);
+        } else {
+            self.open_command(&session, menu.id);
         }
     }
 
