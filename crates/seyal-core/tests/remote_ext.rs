@@ -299,22 +299,22 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
         p
     };
     assert_eq!(
-        code(&r, "forward.open", req(48001, json!({}))),
+        code(&r, "forward.open", req(28001, json!({}))),
         "not_connected"
     );
     ok(&r, "host.connect", json!({"host_id": h}));
-    let f = ok(&r, "forward.open", req(48001, json!({})));
-    assert_eq!(f["listen"], "127.0.0.1:48001");
+    let f = ok(&r, "forward.open", req(28001, json!({})));
+    assert_eq!(f["listen"], "127.0.0.1:28001");
     assert_eq!(f["exposed"], false);
     assert!(
         log_lines(host)
             .iter()
-            .any(|l| l.contains("-O forward -L 127.0.0.1:48001:127.0.0.1:3000"))
+            .any(|l| l.contains("-O forward -L 127.0.0.1:28001:127.0.0.1:3000"))
     );
-    assert_eq!(code(&r, "forward.open", req(48001, json!({}))), "conflict");
-    let _busy = std::net::TcpListener::bind(("127.0.0.1", 48002)).unwrap();
+    assert_eq!(code(&r, "forward.open", req(28001, json!({}))), "conflict");
+    let _busy = std::net::TcpListener::bind(("127.0.0.1", 28002)).unwrap();
     assert_eq!(
-        code(&r, "forward.open", req(48002, json!({}))),
+        code(&r, "forward.open", req(28002, json!({}))),
         "port_in_use"
     );
     assert_eq!(
@@ -329,7 +329,7 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
         ),
         "invalid_params"
     );
-    let wide = ok(&r, "forward.open", req(48004, json!({"expose": true})));
+    let wide = ok(&r, "forward.open", req(28004, json!({"expose": true})));
     assert_eq!(wide["exposed"], true);
     assert!(
         wide["note"]
@@ -761,15 +761,15 @@ fn no_agent_x11_or_port_forwarding_unless_the_profile_asks_and_forwards_are_expl
     let f = ok(
         &r,
         "forward.open",
-        json!({"host_id": h, "direction": "local", "listen_port": 48411, "target_port": 3000}),
+        json!({"host_id": h, "direction": "local", "listen_port": 28411, "target_port": 3000}),
     );
-    assert_eq!(f["listen"], "127.0.0.1:48411");
+    assert_eq!(f["listen"], "127.0.0.1:28411");
     let fl: Vec<String> = log_lines("plain.ok")
         .into_iter()
         .filter(|l| l.contains("-O forward"))
         .collect();
     assert_eq!(fl.len(), 1, "{fl:?}");
-    assert!(fl[0].contains("-L 127.0.0.1:48411:127.0.0.1:3000"));
+    assert!(fl[0].contains("-L 127.0.0.1:28411:127.0.0.1:3000"));
     assert!(!fl[0].contains("ClearAllForwardings") && fl[0].contains("-x"));
     // ...and it never reads the user's ssh config, whose LocalForward/RemoteForward/DynamicForward
     // entries `ssh -O forward` would otherwise request too. A look at the held connection reads

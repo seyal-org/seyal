@@ -1000,8 +1000,7 @@ mod once;
 #[test]
 fn a_port_taken_by_a_program_offers_the_next_free_port_and_uses_it() {
     // A real listener on the loopback address holds a port, so the next one is really asked.
-    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
-    let port = held.local_addr().unwrap().port();
+    let (_held, port) = ports::held_for_test();
     let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": port,
         "target_host": "127.0.0.1", "target_port": 3000, "label": "Grafana", "state": "failed",
         "last_error": format!("local port {port} is already in use by node (pid 4121)")}]);
@@ -1085,8 +1084,7 @@ fn a_forward_whose_connection_was_lost_says_so() {
 /// The suggested port is the one drawn; a port taken since is refused, never swapped for another.
 #[test]
 fn use_port_checks_the_port_that_was_drawn_again_when_pressed() {
-    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
-    let port = held.local_addr().unwrap().port();
+    let (_held, port) = ports::held_for_test();
     let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": port,
         "target_host": "127.0.0.1", "target_port": 3000, "label": "Grafana", "state": "failed",
         "last_error": format!("local port {port} is already in use by node (pid 4121)")}]);
@@ -1113,8 +1111,7 @@ fn use_port_checks_the_port_that_was_drawn_again_when_pressed() {
 /// does not look again.
 #[test]
 fn a_refused_use_port_is_replaced_by_a_new_suggestion_once() {
-    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
-    let port = held.local_addr().unwrap().port();
+    let (_held, port) = ports::held_for_test();
     let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": port,
         "target_host": "127.0.0.1", "target_port": 3000, "label": "Grafana", "state": "failed",
         "last_error": format!("local port {port} is already in use by node (pid 4121)")}]);

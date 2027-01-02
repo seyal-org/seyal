@@ -78,7 +78,7 @@ fn a_reconnect_during_a_status_check_is_left_alone() {
 
 #[test]
 fn a_check_that_gets_no_answer_drops_nothing() {
-    let (r, h) = connected("silent.example", 48630);
+    let (r, h) = connected("silent.example", 28630);
     let id = call(&r, "forward.list", json!({"host_id": h}))[0]["forward_id"].clone();
     std::fs::write(fake_dir().join("hang-silent.example"), "").unwrap();
     let asked = std::time::Instant::now();
@@ -94,7 +94,7 @@ fn a_check_that_gets_no_answer_drops_nothing() {
 
 #[test]
 fn connecting_when_the_control_check_gets_no_answer_keeps_the_forward() {
-    let (r, h) = connected("connect-silent.example", 48632);
+    let (r, h) = connected("connect-silent.example", 28632);
     let forward = call(&r, "forward.list", json!({"host_id": h}))[0]["forward_id"].clone();
     let hang = fake_dir().join("hang-connect-silent.example");
     std::fs::write(&hang, "").unwrap();
