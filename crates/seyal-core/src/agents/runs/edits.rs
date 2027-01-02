@@ -291,14 +291,15 @@ pub(crate) struct PaneEditBinding {
 
 impl PaneEditBinding {
     fn foreground_matches(&self, foreground: Option<i32>) -> bool {
-        use crate::platform::process::start_identity;
+        use crate::platform::process::{group_id, start_identity};
         foreground == i32::try_from(self.group).ok()
             && start_identity(self.group) == Some(self.start)
             && self.peer.is_none_or(|peer| {
                 start_identity(peer.pid) == Some(peer.start)
-                    && rustix::process::Pid::from_raw(peer.pid as i32)
-                        .and_then(|pid| rustix::process::getpgid(Some(pid)).ok())
-                        .is_some_and(|group| group.as_raw_nonzero().get() as u32 == self.group)
+                    && i32::try_from(peer.pid)
+                        .ok()
+                        .and_then(|pid| group_id(pid).ok().flatten())
+                        .is_some_and(|group| u32::try_from(group) == Ok(self.group))
             })
     }
 }

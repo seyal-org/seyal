@@ -71,9 +71,19 @@ impl App {
         if !self.reread.bindings_loaded || self.bindings_pending() {
             return None;
         }
+        // Read before the claim: the claim is given once, and the words must not be lost with it.
+        let ended = match self.access_ended() {
+            Ok(ended) => ended,
+            Err(error) if crate::app::reread::unanswered(&error.code) => {
+                let retry = now + QUIET;
+                self.notices.whats_new.pending = Some(retry);
+                return Some(retry);
+            }
+            Err(_) => false,
+        };
         self.notices.whats_new.pending = None;
         match self.rt.call("notice.claim", claim_args()) {
-            Ok(reply) if reply["first"] == true => self.show_shortcut_update(now),
+            Ok(reply) if reply["first"] == true => self.push_shortcut_update(ended, now),
             Err(error) if crate::app::reread::unanswered(&error.code) => {
                 let retry = now + QUIET;
                 self.notices.whats_new.pending = Some(retry);
@@ -85,10 +95,19 @@ impl App {
     }
 
     pub(in crate::app) fn show_shortcut_update(&mut self, now: Instant) {
+        let ended = self.access_ended().unwrap_or(false);
+        self.push_shortcut_update(ended, now);
+    }
+
+    /// Access given out before the rules changed has ended: said only to a person it concerns.
+    fn access_ended(&self) -> Result<bool, seyal_protocol::ErrorBody> {
+        let tokens = self.rt.call("token.list", serde_json::json!({}))?;
+        Ok(ended_by_update(&tokens))
+    }
+
+    fn push_shortcut_update(&mut self, ended: bool, now: Instant) {
         let mut body = release_rows(self, kit::MAC);
-        // Access given out before the rules changed has ended: said only to a person it concerns.
-        let tokens = self.rt.call("token.list", serde_json::json!({}));
-        if tokens.is_ok_and(|list| ended_by_update(&list)) {
+        if ended {
             body = format!("{ACCESS_ENDED} · {body}");
         }
         self.notices
