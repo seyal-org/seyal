@@ -368,14 +368,19 @@ fn two_panes_with_one_name_are_told_apart_by_where_they_are() {
 }
 
 #[test]
-fn the_arrow_keys_in_the_picker_put_the_pane_directly_beside_the_other_one() {
+fn an_arrow_in_the_picker_chooses_a_side_and_return_puts_the_pane_there() {
     let mut app = window();
     let (left, right) = two_panes(&mut app);
     app.call("pane.focus", json!({"pane":left}));
     app.focused = left.clone();
     app.run_command(keys::Command::MovePane);
     app.settle_palette();
+    let before = (rect_of(&app, &left), rect_of(&app, &right));
     app.pick_key(&WinitKey::Named(NamedKey::ArrowRight), false);
+    app.refresh_layout();
+    assert!(app.pick.is_some(), "the arrow only chooses the place");
+    assert_eq!(before, (rect_of(&app, &left), rect_of(&app, &right)));
+    app.pick_key(&WinitKey::Named(NamedKey::Enter), false);
     app.refresh_layout();
     assert!(app.pick.is_none());
     assert!(rect_of(&app, &left)[0] > rect_of(&app, &right)[0]);
