@@ -121,6 +121,8 @@ mod input;
 mod key_tests;
 #[path = "app/keyboard.rs"]
 mod keyboard;
+#[path = "app/paste_flow.rs"]
+mod paste_flow;
 #[path = "keys.rs"]
 mod keys;
 #[path = "kit.rs"]
