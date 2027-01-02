@@ -54,9 +54,11 @@ if [[ $- == *i* && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
   # restricted shell (it refuses the redirection and says so).
   __seyal_entry() {
     __seyal_en= __seyal_et=
-    [[ $- != *[xTEr]* && ${__seyal_htf_ok-} == 1 ]] || return 0
+    [[ $- != *[xTEr]* ]] || return 0
     local __seyal_e
-    __seyal_e=$(HISTTIMEFORMAT= builtin history 1 2>/dev/null) || return 0
+    # A HISTTIMEFORMAT made read-only cannot be emptied: then nothing is read, and nothing is
+    # printed (the group's redirect hides bash's own message).
+    __seyal_e=$({ HISTTIMEFORMAT=; } 2>/dev/null && builtin history 1 2>/dev/null) || return 0
     # "history" prints the number right-aligned, an asterisk or a space, a space, the text.
     __seyal_e=${__seyal_e#"${__seyal_e%%[![:space:]]*}"}
     __seyal_en=${__seyal_e%%[!0-9]*}
@@ -66,28 +68,29 @@ if [[ $- == *i* && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
 
   # The text of a command for the report, URL-encoded into __seyal_encoded. The marks that
   # occur in most commands are replaced in one pass each over the whole text; what is left
-  # (bytes above ASCII, control characters) is done one character at a time, and a text with
-  # more than a few of those gives no report rather than a slow prompt.
+  # (bytes above ASCII, control characters) is done one distinct byte at a time, each over the
+  # whole text, so an ordinary command in any language is quick; a long text with many distinct
+  # such bytes (about 200 KB of passes) gives no report rather than a slow prompt.
   __seyal_encode_text() {
-    local __seyal_s=$1 __seyal_c __seyal_e __seyal_p __seyal_n=0 __seyal_out= __seyal_i
+    local __seyal_s=$1 __seyal_c __seyal_e __seyal_p __seyal_n=0
     __seyal_encoded=
-    [[ ${__seyal_lc_ok-} == 1 ]] && local LC_ALL=C
+    # Bytes, not characters: a read-only LC_ALL cannot be set, and then there is no report.
+    { local LC_ALL=C; } 2>/dev/null || return 1
     __seyal_s=${__seyal_s//"%"/%25}
     for __seyal_c in ' ' $'\t' $'\n' '!' '"' '#' '$' '&' "'" '(' ')' '*' '+' ',' ':' ';' '<' '=' '>' '?' '@' '[' '\' ']' '^' '`' '{' '|' '}'; do
       [[ $__seyal_s == *"$__seyal_c"* ]] || continue
       builtin printf -v __seyal_e '%%%02X' "'$__seyal_c"
       __seyal_s=${__seyal_s//"$__seyal_c"/$__seyal_e}
     done
+    local __seyal_len=${#__seyal_s}
     while [[ $__seyal_s == *[!a-zA-Z0-9/_.~%-]* ]]; do
-      [[ ${__seyal_lc_ok-} == 1 ]] && (( ++__seyal_n <= 64 )) || return 1
+      (( ++__seyal_n <= 160 && __seyal_n * __seyal_len <= 262144 )) || return 1
       __seyal_p=${__seyal_s%%[!a-zA-Z0-9/_.~%-]*}
-      __seyal_i=${#__seyal_p}
-      __seyal_c=${__seyal_s:__seyal_i:1}
+      __seyal_c=${__seyal_s:${#__seyal_p}:1}
       builtin printf -v __seyal_e '%%%02X' "'$__seyal_c"
-      __seyal_out+=$__seyal_p$__seyal_e
-      __seyal_s=${__seyal_s:__seyal_i+1}
+      __seyal_s=${__seyal_s//"$__seyal_c"/$__seyal_e}
     done
-    __seyal_encoded=$__seyal_out$__seyal_s
+    __seyal_encoded=$__seyal_s
   }
 
   # The command just run, for the window's Copy Command. Text is reported only when nothing could
@@ -180,10 +183,6 @@ if [[ $- == *i* && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
     fi
     return "$__seyal_status"
   }
-
-  # Whether these may be set is asked once, here, not at every prompt (each ask is a process).
-  if __seyal_writable HISTTIMEFORMAT; then __seyal_htf_ok=1; fi
-  if __seyal_writable LC_ALL; then __seyal_lc_ok=1; fi
 
   if __seyal_writable PROMPT_COMMAND; then
     if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then
