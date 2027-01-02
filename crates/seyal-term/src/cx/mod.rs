@@ -1014,6 +1014,14 @@ impl App {
         if !self.cx_open() {
             return self.overlay == Overlay::None && self.recovery_accessible_click(node);
         }
+        // The sidebar, the tabs and the window controls stay pressable under the output view.
+        if self.overlay == Overlay::OutputView
+            && !super::output_view::owns(node.0)
+            && self.outside_the_view(node)
+        {
+            self.cx_close();
+            return false;
+        }
         if self.chip_menu_open() {
             self.chip_menu_accessible_click(node);
         } else if owns(node.0) || node.0 >= a11y_ids::BOUND {
@@ -1029,8 +1037,10 @@ impl App {
             }
         } else if node.0 == super::connections::A11Y_HOST_CHIP {
             self.cx_close();
-        } else if matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
-            && self.outside_the_view(node)
+        } else if matches!(
+            self.overlay,
+            Overlay::ConnectionsView | Overlay::ReviewView | Overlay::OutputView
+        ) && self.outside_the_view(node)
         {
             self.cx_close();
             return false;

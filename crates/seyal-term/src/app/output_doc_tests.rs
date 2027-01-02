@@ -30,18 +30,77 @@ fn random_text(rng: &mut Lcg) -> String {
 }
 
 #[test]
-fn lines_split_and_a_last_line_break_ends_the_last_line() {
+fn text_is_kept_exactly_and_only_the_drawing_cleans_it() {
     assert_eq!(Doc::new("").line_count(), 0);
-    assert_eq!(Doc::new("a\nb\n").line_count(), 2);
     assert_eq!(Doc::new("a\nb").line_count(), 2);
-    assert_eq!(Doc::new("a\n\nb\n").line_count(), 3);
-    assert_eq!(Doc::new("a\r\nb\r").all(), "a\nb");
+    for text in [
+        "a\n\n\n",
+        "\n",
+        "a\r\nb\r",
+        "\u{1F468}\u{200d}\u{1F469}\u{200d}\u{1F467} family",
+        "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+        "a\u{1b}[31mred\u{7}\u{200b}\u{202e}x\ty\n",
+    ] {
+        let doc = Doc::new(text);
+        assert_eq!(doc.all(), text, "{text:?}");
+        assert_eq!(doc.slice(Pos::default(), doc.end()), text);
+    }
+    assert_eq!(
+        display("a\u{1b}[31mred\u{7}\u{200b}\u{202e}x\ty"),
+        "a[31mredx y"
+    );
+    assert_eq!(display("\u{645}\u{200c}\u{62e}"), "\u{645}\u{200c}\u{62e}");
 }
 
 #[test]
-fn controls_and_hidden_characters_are_removed_and_tabs_are_spaces() {
-    let doc = Doc::new("a\u{1b}[31mred\u{7}\u{200b}\u{202e}x\ty\n");
-    assert_eq!(doc.line(0), "a[31mredx    y");
+fn search_sees_through_hidden_characters() {
+    let doc = Doc::new("re\u{200b}d alert\u{7}");
+    assert_eq!(doc.find("red").len(), 1);
+    assert_eq!(doc.find("alert").len(), 1);
+}
+
+#[test]
+fn every_drawn_piece_starts_at_its_own_column_for_ascii_cjk_and_emoji() {
+    // x = column * cell width, at any cell width (1x and 2x displays alike).
+    let text = "ab cd\u{4e2d}\u{6587}e\u{1F600}f\tgh\u{301}ij klmnopqrs";
+    let runs = runs(text);
+    let mut expected = Vec::new();
+    let mut col = 0;
+    for g in unicode_segmentation::UnicodeSegmentation::graphemes(text, true) {
+        expected.push((col, g));
+        col += g.chars().map(cells).sum::<usize>();
+    }
+    for run in &runs {
+        let first: String = run.text.chars().take(1).collect();
+        let at = expected
+            .iter()
+            .find(|(c, g)| *c == run.col && g.starts_with(&first))
+            .unwrap_or_else(|| panic!("run {:?} at {} is on no character", run.text, run.col));
+        assert!(at.0 == run.col);
+        for cw in [8.0_f32, 17.0] {
+            let x = run.col as f32 * cw;
+            assert_eq!(x, at.0 as f32 * cw);
+        }
+    }
+    // A wide character and an emoji are pieces of their own; plain letters go in fours.
+    let at = |c: usize| runs.iter().find(|r| r.col == c).map(|r| r.text.as_str());
+    assert_eq!(at(0), Some("ab"));
+    assert_eq!(at(3), Some("cd"));
+    assert_eq!(at(5), Some("\u{4e2d}"));
+    assert_eq!(at(7), Some("\u{6587}"));
+    assert_eq!(at(9), Some("e"));
+    assert_eq!(at(10), Some("\u{1F600}"));
+    assert!(runs.iter().all(|r| r.text.chars().count() <= 4 || r.text.chars().any(|c| cells(c) != 1)));
+    // Random rows: pieces never overlap and never start before the end of the one before.
+    let mut rng = Lcg(3);
+    for _ in 0..200 {
+        let row: String = (0..rng.next(60)).map(|_| ALPHABET[rng.next(ALPHABET.len())]).collect();
+        let mut end = 0;
+        for r in super::output_doc::runs(&row) {
+            assert!(r.col >= end, "{row:?}");
+            end = r.col + r.text.chars().map(cells).sum::<usize>();
+        }
+    }
 }
 
 #[test]
@@ -198,4 +257,20 @@ fn a_very_long_line_wraps_without_losing_text() {
     let segs = doc.layout(80);
     assert_eq!(segs.len(), 2500);
     assert_eq!(segs.last().map(|s| s.to), Some(200_000));
+}
+
+#[test]
+fn a_continuation_row_starts_without_the_space_it_was_broken_at_but_copy_keeps_it() {
+    let doc = Doc::new("aaaa bbbb cccc");
+    let segs = doc.layout(5);
+    assert_eq!(doc.line(0)[segs[0].from..segs[0].to].to_owned(), "aaaa ");
+    assert_eq!(doc.lead(segs[0]), 0);
+    let second = &doc.line(0)[segs[1].from..segs[1].to];
+    assert_eq!(second, "bbbb ");
+    // Broken mid-run of spaces: the next row starts with them and drawing skips them.
+    let doc = Doc::new("abcde   fgh");
+    let segs = doc.layout(5);
+    assert_eq!(doc.lead(segs[1]), 3);
+    assert_eq!(doc.all(), "abcde   fgh");
+    assert_eq!(doc.slice(Pos::default(), doc.end()), "abcde   fgh");
 }

@@ -305,6 +305,7 @@ fn the_parts_of_the_view_fit_in_any_rectangle_from_the_smallest_window_up() {
                 let rect = [8.0, 8.0, width as f32, height];
                 let g = output_view::geo(rect, (8.0, 17.0), 13.0, find, notice, width < 560);
                 assert!(g.cols >= 1 && g.rows >= 1);
+                let find_fits = g.find_button[0] + g.find_button[2] <= g.copy[0] + 0.01;
                 let inside = |r: [f32; 4]| {
                     r[0] >= rect[0] - 0.01
                         && r[1] >= rect[1] - 0.01
@@ -312,7 +313,7 @@ fn the_parts_of_the_view_fit_in_any_rectangle_from_the_smallest_window_up() {
                         && r[1] + r[3] <= rect[1] + rect[3] + 0.01
                 };
                 if width >= 340 {
-                    assert!(inside(g.close) && inside(g.copy), "{width}");
+                    assert!(inside(g.close) && inside(g.copy) && find_fits, "{width}");
                     assert!(g.close[0] >= g.copy[0] + g.copy[2], "buttons overlap at {width}");
                     assert!(g.header[0] + g.header[2] <= g.copy[0] + 0.01, "{width}");
                 }
@@ -323,4 +324,278 @@ fn the_parts_of_the_view_fit_in_any_rectangle_from_the_smallest_window_up() {
             }
         }
     }
+}
+
+/// Lists the palette rows of this window for `name`.
+fn palette_row(app: &App, name: &str) -> Option<Value> {
+    app.palette_extras().into_iter().find(|r| r["name"] == name)
+}
+
+const PALETTE_NAME: &str = "Open Command Output\u{2026}";
+
+#[test]
+fn the_dropdown_behind_the_arrow_opens_the_output_by_pointer_and_by_keys() {
+    let Some(mut app) = window() else { return };
+    run(&mut app, "PROMPT='$ '; PS1='$ '");
+    let (session, id) = run(&mut app, "seq 1 3");
+    let pane = app.focused.clone();
+    let view = app.views.iter().find(|v| v.pane == pane).unwrap().clone();
+    let geo = app.geometry().view(&view);
+    app.settle_commands();
+    let (screen, _) = app.rt.screen(&session).unwrap();
+    let items = app.command_items(&session, &screen);
+    let (_, command, _) = items[0].rows(command_results::viewport_top(&screen));
+    let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
+    pointer_at(
+        &mut app,
+        [geo.content[0] + 4.0 * cw, geo.content[1] + (command as f32 + 0.5) * ch],
+    );
+    let target = app.command_target().expect("pointer on a command");
+    let laid = command_results_draw::lay_out(&app, &target).expect("a free place");
+    // By pointer: the arrow, then the last row.
+    pointer_at(
+        &mut app,
+        [laid.arrow[0] + laid.arrow[2] * 0.5, laid.arrow[1] + laid.arrow[3] * 0.5],
+    );
+    app.left_press();
+    assert!(app.commands.menu.is_some());
+    let target = app.command_target().unwrap();
+    let laid = command_results_draw::lay_out(&app, &target).unwrap();
+    let rows = command_results_draw::ROWS;
+    assert_eq!(rows, 4);
+    let menu = command_results_draw::menu_rect_for_test(&app, &laid);
+    let last = command_results_draw::row_rect_for_test(menu, rows - 1);
+    pointer_at(&mut app, [last[0] + last[2] * 0.5, last[1] + last[3] * 0.5]);
+    app.left_press();
+    assert_eq!(app.overlay, Overlay::OutputView);
+    wait_for(&mut app, "the text", |a| {
+        a.commands.output.as_ref().is_some_and(|v| v.doc().is_some())
+    });
+    assert_eq!(text_of(&app), "1\n2\n3");
+    app.output_close();
+    // By keys: open the dropdown, Up wraps to the last row, Return.
+    app.commands.menu = Some(command_results::Menu {
+        pane,
+        id,
+        selected: 0,
+    });
+    assert!(app.command_menu_key(&WinitKey::Named(NamedKey::ArrowUp)));
+    assert!(app.command_menu_key(&WinitKey::Named(NamedKey::Enter)));
+    assert_eq!(app.overlay, Overlay::OutputView);
+}
+
+#[test]
+fn search_the_menu_bar_and_the_right_click_menu_offer_it_only_where_there_is_a_command() {
+    let Some(mut app) = window() else { return };
+    // A fresh pane: nothing finished, so the entries say so and do not open anything.
+    let row = palette_row(&app, PALETTE_NAME).expect("a row to find by typing output");
+    assert_eq!(row["available"], false);
+    assert!(row["description"].as_str().unwrap().contains("No command has reported"));
+    assert!(!app.menu_state().has_output);
+    // Typing "output" finds it; browsing or other words do not list it.
+    let found = |app: &App, q: &str| {
+        app.local_palette_rows(q)
+            .iter()
+            .any(|r| r["name"] == PALETTE_NAME)
+    };
+    assert!(found(&app, "output") && found(&app, "command output"));
+    assert!(!found(&app, "copy") && !found(&app, ""));
+    let entry = |state: &menu_model::MenuState| {
+        menu_model::model(state)
+            .into_iter()
+            .flat_map(|m| m.entries)
+            .find_map(|e| match e {
+                menu_model::Entry::Item(i) if i.action == menu_model::MenuAction::OpenOutput => {
+                    Some((i.title.to_owned(), i.enabled))
+                }
+                _ => None,
+            })
+            .expect("the Edit entry")
+    };
+    let (title, enabled) = entry(&app.menu_state());
+    assert!(!enabled && title.contains("no finished command"), "{title}");
+    let pane = app.focused.clone();
+    app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
+    let before = app.panels.workspace_menu.as_ref().unwrap().actions.clone();
+    app.finish_workspace_menu(None);
+    assert!(!before.contains(&panels::SidebarMenuAction::OpenOutput));
+    // After a command the list is kept and all three offer it.
+    let (session, id) = run(&mut app, "echo there");
+    wait_for(&mut app, "the kept list", |a| {
+        a.settle_commands();
+        a.output_available()
+    });
+    let row = palette_row(&app, PALETTE_NAME).unwrap();
+    assert_eq!(row["available"], true);
+    assert!(app.menu_state().has_output);
+    let (title, enabled) = entry(&app.menu_state());
+    assert!(enabled && title == "Open Command Output");
+    app.show_sidebar_menu_in_text_for_test(&pane);
+    let actions = app.panels.workspace_menu.as_ref().unwrap().actions.clone();
+    app.finish_workspace_menu(None);
+    assert!(actions.contains(&panels::SidebarMenuAction::OpenOutput), "{actions:?}");
+    // Picking the palette row opens the chosen or last command.
+    app.start_palette_action(PALETTE_NAME.to_owned(), &row, false);
+    assert_eq!(app.overlay, Overlay::OutputView);
+    let _ = (session, id);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_real_finished_command_opens_through_the_edit_menu_entry() {
+    RealClipboard::reset();
+    let Some(mut app) = window() else { return };
+    let (session, _) = run(&mut app, "printf 'first\\nsecond\\n'");
+    wait_for(&mut app, "the kept list", |a| {
+        a.settle_commands();
+        a.output_available()
+    });
+    assert!(app.menu_state().has_output, "the Edit entry is enabled");
+    app.apply_menu_action(menu_model::MenuAction::OpenOutput);
+    assert_eq!(app.overlay, Overlay::OutputView);
+    wait_for(&mut app, "the text", |a| {
+        a.commands.output.as_ref().is_some_and(|v| v.doc().is_some())
+    });
+    assert_eq!(text_of(&app), "first\nsecond");
+    let view = app.commands.output.as_ref().unwrap();
+    assert_eq!(view.command, "printf 'first\\nsecond\\n'");
+    assert!(view.result.starts_with("Finished in "));
+    // The terminal behind is as it was, and Esc gives it back.
+    key(&mut app, WinitKey::Named(NamedKey::Escape), ModifiersState::empty(), None);
+    assert_eq!(app.overlay, Overlay::None);
+    assert!(app.rt.screen(&session).is_some());
+}
+
+fn fixture_item() -> command_results::Item {
+    command_results::Item {
+        id: 1,
+        exit: 0,
+        elapsed_ms: 1000,
+        first_row: None,
+        command_row: None,
+        last_row: 0,
+        output_lines: 1,
+        command_lines: Some(1),
+    }
+}
+
+/// A view over `text` wrapped for `geo`, ready to draw.
+fn fixture_view(text: &str, geo: &output_view::Geo) -> output_view::OutputView {
+    let mut view = output_view::OutputView::new(&fixture_item());
+    view.body = output_view::Body::Ready(Doc::new(text));
+    view.refit(geo.cols, geo.rows);
+    view
+}
+
+#[test]
+fn drawn_text_sits_on_the_column_grid_at_scale_one_and_two_and_no_row_is_shortened() {
+    let Some(app) = window() else { return };
+    let colors = app.chrome_colors();
+    for (cw, ch, size) in [(8.0_f32, 17.0_f32, 14.0_f32), (17.0, 34.0, 28.0)] {
+        let rect = [8.0, 8.0, 120.0 * cw + 40.0, 400.0];
+        let geo = output_view::geo(rect, (cw, ch), size, false, false, false);
+        let full: String = ('a'..='z').cycle().take(geo.cols).collect();
+        let text = format!("ab cd\u{4e2d}\u{6587}e\u{1F600}f\n{full}\n");
+        let view = fixture_view(&text, &geo);
+        let mut scene = UiScene::default();
+        output_view_draw::draw(&mut scene, &view, &geo, [0.0, 0.0], colors, "");
+        let texts = scene.texts();
+        let at = |s: &str, row: f32| {
+            texts
+                .iter()
+                .find(|t| t.text == s && (t.rect[1] - (geo.body[1] + row * ch)).abs() < 0.01)
+                .unwrap_or_else(|| panic!("no piece {s:?} at scale cell {cw}"))
+                .rect[0]
+        };
+        assert_eq!(at("\u{4e2d}", 0.0), geo.body[0] + 5.0 * cw);
+        assert_eq!(at("\u{6587}", 0.0), geo.body[0] + 7.0 * cw);
+        assert_eq!(at("e", 0.0), geo.body[0] + 9.0 * cw);
+        assert_eq!(at("\u{1F600}", 0.0), geo.body[0] + 10.0 * cw);
+        assert_eq!(at("f", 0.0), geo.body[0] + 12.0 * cw);
+        // The full row is there piece by piece, each with room for more than its own width.
+        let mut row: Vec<_> = texts
+            .iter()
+            .filter(|t| (t.rect[1] - (geo.body[1] + ch)).abs() < 0.01)
+            .collect();
+        row.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
+        assert_eq!(row.iter().map(|t| t.text.as_str()).collect::<String>(), full);
+        for (i, t) in row.iter().enumerate() {
+            assert_eq!(t.rect[0], geo.body[0] + (i * 4) as f32 * cw);
+            assert!(t.rect[2] > t.text.chars().count() as f32 * cw * 1.2);
+            assert!(!t.ellipsize_middle);
+        }
+    }
+}
+
+#[test]
+fn copy_all_and_a_selection_are_the_text_copy_output_gives_joiners_and_blank_lines_too() {
+    RealClipboard::reset();
+    let Some(mut app) = window() else { return };
+    let (session, id) = run(
+        &mut app,
+        "printf 'x\\342\\200\\215y \\331\\205\\333\\214\\342\\200\\214\\330\\256\\n\\n\\n'",
+    );
+    open(&mut app, &session, id);
+    app.copy_part(&session, Some(id), command_results::Part::Output);
+    let core = RealClipboard::peek().unwrap();
+    assert!(core.contains('\u{200d}') && core.contains('\u{200c}'), "{core:?}");
+    assert_eq!(text_of(&app), core);
+    RealClipboard::reset();
+    app.output_copy(true);
+    assert_eq!(RealClipboard::peek().as_deref(), Some(core.as_str()));
+    app.commands.output.as_mut().unwrap().select_all();
+    RealClipboard::reset();
+    app.output_copy(false);
+    assert_eq!(RealClipboard::peek().as_deref(), Some(core.as_str()));
+}
+
+#[test]
+fn a_trackpad_moves_by_parts_of_a_row_and_closing_never_waits_for_a_slow_read() {
+    let Some(mut app) = window() else { return };
+    let (session, id) = run(&mut app, "seq 1 300");
+    open(&mut app, &session, id);
+    let ch = app.cell.1 / app.scale;
+    let px = |dy: f64| {
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, dy * f64::from(app.scale)))
+    };
+    // Two thirds of a row, twice: one row in all, and none after the first.
+    let third = -f64::from(ch) * 2.0 / 3.0;
+    let delta = px(third);
+    app.output_view_wheel(delta);
+    assert_eq!(app.commands.output.as_ref().unwrap().top.get(), 0);
+    app.output_view_wheel(delta);
+    assert_eq!(app.commands.output.as_ref().unwrap().top.get(), 1);
+    // A read that never ends does not hold up Close.
+    let slow = dispatch::Dispatch::start(app.rt.clone(), "slow-test").unwrap();
+    assert!(slow.submit(|_| std::thread::sleep(Duration::from_secs(4))));
+    app.commands.output.as_mut().unwrap().worker = Some(slow);
+    let began = Instant::now();
+    app.output_close();
+    assert!(began.elapsed() < Duration::from_millis(500), "{:?}", began.elapsed());
+}
+
+#[test]
+fn a_screen_reader_can_press_the_window_controls_while_the_view_is_up() {
+    let Some(mut app) = window() else { return };
+    let (session, id) = run(&mut app, "echo up");
+    open(&mut app, &session, id);
+    let node = accessibility::A11Y_NEW_TAB;
+    assert!(!app.cx_accessible_click(node), "the press goes on");
+    assert_eq!(app.overlay, Overlay::None);
+    assert!(app.commands.output.is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn edit_copy_copies_the_selection_of_the_view_not_the_terminal_behind() {
+    RealClipboard::reset();
+    let Some(mut app) = window() else { return };
+    let (session, id) = run(&mut app, "printf 'alpha\\nbeta\\n'");
+    open(&mut app, &session, id);
+    app.commands.output.as_mut().unwrap().sel = Some((
+        super::output_doc::Pos { line: 1, byte: 0 },
+        super::output_doc::Pos { line: 1, byte: 4 },
+    ));
+    app.apply_menu_action(menu_model::MenuAction::Copy);
+    assert_eq!(RealClipboard::peek().as_deref(), Some("beta"));
 }

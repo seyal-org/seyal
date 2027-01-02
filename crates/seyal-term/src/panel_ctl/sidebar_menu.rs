@@ -186,17 +186,21 @@ impl App {
                     MoveTabsToTitleBar
                 },
             ],
-            NavigationTarget::Pane(_) if in_text => vec![
-                CopySelection,
-                GiveToAgent,
-                PasteText,
-                FindInPane,
-                SplitPaneRight,
-                SplitPaneDown,
-                MovePaneToTab,
-                ZoomPane,
-                ClosePane,
-            ],
+            NavigationTarget::Pane(id) if in_text => [
+                Some(CopySelection),
+                Some(GiveToAgent),
+                self.output_available_in_pane(id).then_some(OpenOutput),
+                Some(PasteText),
+                Some(FindInPane),
+                Some(SplitPaneRight),
+                Some(SplitPaneDown),
+                Some(MovePaneToTab),
+                Some(ZoomPane),
+                Some(ClosePane),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             NavigationTarget::Pane(id) => {
                 let mut actions = vec![
                     RenamePane,
@@ -537,6 +541,13 @@ impl App {
                         self.focused = id;
                     }
                     self.give_to_agent();
+                }
+                (OpenOutput, NavigationTarget::Pane(id)) => {
+                    if self.focused != id {
+                        self.terminal_input("pane.focus", json!({"pane": id}));
+                        self.focused = id;
+                    }
+                    self.open_chosen_output();
                 }
                 (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),
                 (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {

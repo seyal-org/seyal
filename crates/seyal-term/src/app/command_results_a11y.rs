@@ -75,6 +75,11 @@ pub(super) fn shown(app: &App, target: &Target) -> Shown {
                 i == *selected,
             ));
         }
+        rows.push((
+            A11Y_COMMANDS + FIRST_PART + 3,
+            format!("Open Output, {}", lines_label(Some(item.output_lines))),
+            *selected == PARTS.len(),
+        ));
     }
     Shown {
         pane: target.view.pane.clone(),
@@ -114,6 +119,12 @@ impl App {
             }
             AGAIN => self.run_again(&pane, &session, id),
             OPEN => {
+                if let Some(item) = self.commands.a11y.as_ref().map(|s| s.item.clone()) {
+                    self.open_output(&session, &item);
+                }
+            }
+            n if n == FIRST_PART + 3 => {
+                self.commands.menu = None;
                 if let Some(item) = self.commands.a11y.as_ref().map(|s| s.item.clone()) {
                     self.open_output(&session, &item);
                 }

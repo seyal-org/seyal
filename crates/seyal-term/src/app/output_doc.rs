@@ -36,11 +36,21 @@ pub(super) struct Doc {
     lines: Vec<String>,
 }
 
-/// How many cells a character takes: 0 for combining marks and joiners, 2 for wide and emoji.
+/// How many cells a character takes: 0 for hidden characters, combining marks and joiners, 4 for
+/// a tab, 2 for wide and emoji.
 pub(super) fn cells(c: char) -> usize {
     let u = c as u32;
+    if c == '\t' {
+        return TAB;
+    }
+    if u < 0x20 || (0x7f..0xa0).contains(&u) {
+        return 0;
+    }
     if u < 0x300 {
         return 1;
+    }
+    if seyal_protocol::text::is_invisible(c) {
+        return 0;
     }
     match u {
         0x0300..=0x036F | 0x200B..=0x200F | 0xFE00..=0xFE0F | 0x20D0..=0x20FF => 0,
@@ -63,32 +73,73 @@ pub(super) fn cells(c: char) -> usize {
     }
 }
 
+/// Characters the view never draws: controls (but the tab) and invisible ones. They stay in the
+/// text, so copying gives the output exactly as Core read it.
 fn hidden(c: char) -> bool {
-    (c.is_control() && c != '\n' && c != '\t') || seyal_protocol::text::is_invisible(c)
+    (c.is_control() && c != '\t') || seyal_protocol::text::is_invisible(c)
 }
 
-/// One line with controls and hidden characters removed and tabs as spaces.
-fn clean_line(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    for c in line.chars() {
-        if c == '\t' {
-            out.push_str(&" ".repeat(TAB));
-        } else if !hidden(c) {
-            out.push(c);
+/// What is drawn of `text`: tabs as spaces, controls and invisible characters left out, except the
+/// joiners that make one character of several (emoji sequences, Persian).
+pub(super) fn display(text: &str) -> String {
+    text.chars()
+        .filter_map(|c| match c {
+            '\t' => Some(' '),
+            '\u{200c}' | '\u{200d}' => Some(c),
+            c if hidden(c) => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
+/// One piece of a row, drawn at its own column: up to four plain letters, or one character with
+/// whatever joins it.
+pub(super) struct Run {
+    pub col: usize,
+    pub text: String,
+}
+
+/// The pieces of `text` (a row) with the cell column each starts at. Every piece is placed by
+/// column, so text never drifts from the grid that selection and find use, whatever the font's
+/// own advance is. Spaces and hidden characters take columns and draw nothing.
+pub(super) fn runs(text: &str) -> Vec<Run> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut out: Vec<Run> = Vec::new();
+    let mut col = 0;
+    let mut plain = 0;
+    for g in text.graphemes(true) {
+        let width: usize = g.chars().map(cells).sum();
+        let shown = display(g);
+        let simple = g.len() == 1 && shown.len() == 1 && g != " ";
+        if !shown.is_empty() && shown != " " {
+            match out.last_mut() {
+                Some(last) if simple && plain > 0 && plain < 4 && last.col + plain == col => {
+                    last.text += &shown;
+                    plain += 1;
+                }
+                _ => {
+                    out.push(Run {
+                        col,
+                        text: shown,
+                    });
+                    plain = usize::from(simple);
+                }
+            }
         }
+        col += width;
     }
     out
 }
 
 impl Doc {
-    /// `text` as Core read it: lines split at line breaks, a final break ending the last line.
+    /// `text` as Core read it: lines split at line breaks, kept exactly (joiners, controls and
+    /// empty lines at the end too), so that copying gives the same text as Copy Output. Only the
+    /// drawing leaves characters out (`display`, `runs`).
     pub(super) fn new(text: &str) -> Self {
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        let body = text.strip_suffix('\n').unwrap_or(&text);
         let lines = if text.is_empty() {
             Vec::new()
         } else {
-            body.split('\n').map(clean_line).collect()
+            text.split('\n').map(str::to_owned).collect()
         };
         Self { lines }
     }
@@ -178,6 +229,18 @@ impl Doc {
         self.line(seg.line)[seg.from..to].chars().map(cells).sum()
     }
 
+    /// The spaces a continuation row starts with (the line was broken at a space): drawing leaves
+    /// them out, copy and selection keep them.
+    pub(super) fn lead(&self, seg: Seg) -> usize {
+        if seg.from == 0 {
+            return 0;
+        }
+        self.line(seg.line)[seg.from..seg.to]
+            .bytes()
+            .take_while(|b| *b == b' ')
+            .count()
+    }
+
     /// The text from `a` to `b` (either order), lines joined with line breaks.
     pub(super) fn slice(&self, a: Pos, b: Pos) -> String {
         let (a, b) = if a <= b { (a, b) } else { (b, a) };
@@ -214,7 +277,11 @@ impl Doc {
             return hits;
         }
         for (line, text) in self.lines.iter().enumerate() {
-            let hay: Vec<(usize, char)> = text.char_indices().map(|(i, c)| (i, fold(c))).collect();
+            let hay: Vec<(usize, char)> = text
+                .char_indices()
+                .filter(|(_, c)| !hidden(*c))
+                .map(|(i, c)| (i, fold(c)))
+                .collect();
             let mut i = 0;
             while i + needle.len() <= hay.len() {
                 if hay[i..i + needle.len()]

@@ -7,6 +7,7 @@
 //! (`Command::PreviousPrompt`, `NextPrompt`), and only on cells that hold no text (`command_place`).
 
 use super::*;
+use super::command_results_draw::ROWS;
 use std::collections::HashMap;
 
 /// What a copy takes from a command.
@@ -307,14 +308,8 @@ impl App {
                 return false;
             };
             self.force_dirty = true;
-            if let Some(part) = hit.flatten()
-                && let Some(target) = self
-                    .views
-                    .iter()
-                    .find(|v| v.pane == menu.pane)
-                    .map(|v| v.session.clone())
-            {
-                self.copy_part(&target, Some(menu.id), part);
+            if let Some(row) = hit.flatten() {
+                self.menu_chosen(&menu, row);
             }
             self.sync();
             return true;
@@ -349,15 +344,32 @@ impl App {
         true
     }
 
+    /// A row of the dropdown was chosen: one of the copies, or Open Output.
+    pub(super) fn menu_chosen(&mut self, menu: &Menu, row: usize) {
+        let Some(session) = self
+            .views
+            .iter()
+            .find(|v| v.pane == menu.pane)
+            .map(|v| v.session.clone())
+        else {
+            return;
+        };
+        if let Some(part) = PARTS.get(row) {
+            self.copy_part(&session, Some(menu.id), *part);
+        } else if let Some(item) = self.command_item_of(&session, menu.id) {
+            self.open_output(&session, &item);
+        }
+    }
+
     fn command_menu_hover(&mut self) {
         let point = self.logical_pointer();
         let Some(target) = self.command_target() else {
             return;
         };
-        if let Some(Some(part)) = super::command_results_draw::menu_hit(self, &target, point)
+        if let Some(Some(row)) = super::command_results_draw::menu_hit(self, &target, point)
             && let Some(menu) = &mut self.commands.menu
         {
-            menu.selected = PARTS.iter().position(|p| *p == part).unwrap_or(0);
+            menu.selected = row;
         }
     }
 
@@ -379,19 +391,17 @@ impl App {
                 | NamedKey::Super
                 | NamedKey::Meta,
             ) => return true,
-            WinitKey::Named(NamedKey::ArrowDown) => menu.selected = (menu.selected + 1) % 3,
-            WinitKey::Named(NamedKey::ArrowUp) => menu.selected = (menu.selected + 2) % 3,
+            WinitKey::Named(NamedKey::ArrowDown) => menu.selected = (menu.selected + 1) % ROWS,
+            WinitKey::Named(NamedKey::ArrowUp) => menu.selected = (menu.selected + ROWS - 1) % ROWS,
             WinitKey::Named(NamedKey::Enter) => {
-                let (pane, id, part) = (menu.pane.clone(), menu.id, PARTS[menu.selected]);
+                let (chosen, row) = (std::mem::take(&mut menu.pane), menu.selected);
+                let menu = Menu {
+                    pane: chosen,
+                    id: menu.id,
+                    selected: row,
+                };
                 self.commands.menu = None;
-                if let Some(session) = self
-                    .views
-                    .iter()
-                    .find(|v| v.pane == pane)
-                    .map(|v| v.session.clone())
-                {
-                    self.copy_part(&session, Some(id), part);
-                }
+                self.menu_chosen(&menu, row);
             }
             _ => self.commands.menu = None,
         }

@@ -22,6 +22,8 @@ const GAP: f32 = 4.0;
 const ARROW: f32 = 18.0;
 const MENU_W: f32 = 300.0;
 const MENU_PAD: f32 = 6.0;
+/// The dropdown's rows: the three parts to copy, then Open Output.
+pub(super) const ROWS: usize = PARTS.len() + 1;
 
 /// Where the buttons of `target` go, or `None` when no line of the command has a free right side.
 /// Open Output is the last button to be given room: where the older ones fit and it does not, they
@@ -118,7 +120,7 @@ pub(super) fn under_floating_card(app: &App, target: &Target, rect: Rect) -> boo
 
 fn menu_rect(app: &App, laid: &Laid) -> Rect {
     let [_, _, vw, vh] = app.geometry().viewport;
-    let h = PARTS.len() as f32 * kit::ROW_MENU + 2.0 * MENU_PAD;
+    let h = ROWS as f32 * kit::ROW_MENU + 2.0 * MENU_PAD;
     let x = (laid.rect[0] + laid.rect[2] - MENU_W).clamp(4.0, (vw - MENU_W - 4.0).max(4.0));
     let below = laid.rect[1] + laid.rect[3] + 4.0;
     let y = if below + h <= vh - 4.0 {
@@ -138,16 +140,17 @@ fn row_rect(menu: Rect, index: usize) -> Rect {
     ]
 }
 
-/// `Some(Some(part))` for a pointer on a row, `Some(None)` elsewhere inside the dropdown, `None`
-/// outside it. A row of a part the shell did not report is not a hit.
-pub(super) fn menu_hit(app: &App, target: &Target, point: Point) -> Option<Option<Part>> {
+/// `Some(Some(row))` for a pointer on a row, `Some(None)` elsewhere inside the dropdown, `None`
+/// outside it. A row of a part the shell did not report is not a hit; Open Output is always one.
+pub(super) fn menu_hit(app: &App, target: &Target, point: Point) -> Option<Option<usize>> {
     let laid = lay_out(app, target)?;
     let menu = menu_rect(app, &laid);
     if !contains(menu, point) {
         return None;
     }
-    Some(PARTS.iter().enumerate().find_map(|(i, part)| {
-        (contains(row_rect(menu, i), point) && target.item.lines(*part).is_some()).then_some(*part)
+    Some((0..ROWS).find(|&i| {
+        contains(row_rect(menu, i), point)
+            && PARTS.get(i).is_none_or(|part| target.item.lines(*part).is_some())
     }))
 }
 
@@ -236,6 +239,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, target: &Target, colors: Chro
             };
             kit::menu_row(scene, row_rect(menu, i), &spec, state, colors);
         }
+        let hint = lines_label(Some(target.item.output_lines));
+        let mut spec = RowSpec::new("Open Output");
+        spec.hint = Some(&hint);
+        spec.leading = Leading::None;
+        let state = if open.selected == PARTS.len() {
+            RowState::Selected
+        } else {
+            RowState::Normal
+        };
+        kit::menu_row(scene, row_rect(menu, PARTS.len()), &spec, state, colors);
     }
 }
 
@@ -247,4 +260,14 @@ pub(super) fn spoken(target: &Target) -> String {
         time_text(item.elapsed_ms, item.exit),
         lines_label(Some(item.output_lines)),
     )
+}
+
+#[cfg(test)]
+pub(super) fn menu_rect_for_test(app: &App, laid: &Laid) -> Rect {
+    menu_rect(app, laid)
+}
+
+#[cfg(test)]
+pub(super) fn row_rect_for_test(menu: Rect, index: usize) -> Rect {
+    row_rect(menu, index)
 }
