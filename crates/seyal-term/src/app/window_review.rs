@@ -188,6 +188,22 @@ impl App {
         }
     }
 
+    /// Text written for a review and not sent: the comment box, the boxes kept for their
+    /// places and the note of the send sheet. Closing the tab keeps it; leaving the window does
+    /// not.
+    pub(super) fn review_text_at_risk(&self) -> bool {
+        let review = &self.panels.review;
+        review
+            .composer
+            .iter()
+            .chain(self.composer_drafts.iter())
+            .any(|c| !c.editor.text().is_empty())
+            || review
+                .sheet
+                .as_ref()
+                .is_some_and(|sheet| !sheet.message.text().is_empty())
+    }
+
     /// The review tab was closed: what was written stays with its place.
     pub(super) fn review_tab_closed(&mut self) {
         self.release_review_keys();

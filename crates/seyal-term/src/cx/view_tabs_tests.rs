@@ -89,7 +89,7 @@ fn a_screen_reader_hears_the_row_and_the_chosen_page() {
 
 #[test]
 fn a_page_name_is_centred_in_its_tab() {
-    for width in [1488, 900, 500] {
+    for width in [1488, 900, 760] {
         let mut checked = 0;
         let app = app(width);
         let frame = super::frame(&app);

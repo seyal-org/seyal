@@ -547,9 +547,12 @@ impl App {
                 REFRESH_HIDDEN
             };
             // Files change while a terminal prints; without output, look again only rarely.
+            // The pane behind a page tab still prints: the changes are read as often as with it.
             let generation = self
-                .active_session()
-                .and_then(|session| self.rt.generation(session));
+                .views
+                .iter()
+                .find(|view| view.pane == self.focused)
+                .and_then(|view| self.rt.generation(&view.session));
             let waited = self.panels.changes_at.map(|at| at.elapsed());
             let due = match waited {
                 None => true,

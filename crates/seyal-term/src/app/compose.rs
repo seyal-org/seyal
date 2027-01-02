@@ -1012,6 +1012,8 @@ impl App {
             draw_overlay(self, &mut chrome, logical_width, logical_height);
             // A page tab covers the pop-ups drawn before it: they show over it, Undo too.
             if self.page_front() {
+                // The tab's hover card hangs over the page, beside the row it belongs to.
+                self.draw_hints(&mut chrome, &toolbar, &geometry, colors);
                 popover::draw_pane_close(self, &mut chrome, &geometry);
                 panels::draw_popups(
                     &mut chrome,

@@ -374,14 +374,17 @@ impl App {
         if self.command_menu_key(&key) || self.waiting_key(&key, input.repeat) {
             return;
         }
+        // The window's commands about tabs work in a page tab even while a comment is being
+        // written there (⌘W closes the tab, the text waits for its place).
+        if self.window_tab_command(input, base) {
+            return;
+        }
         // A comment being written has its keys before any window or pane command.
         if self.composer_key(input, base) {
             return;
         }
-        if self.window_tab_command(input, base) {
-            return;
-        }
-        if self.cx_open() || self.page_has_keys() {
+        // A question drawn over the page (a busy pane closed from the sidebar) has its keys.
+        if (self.cx_open() || self.page_has_keys()) && !self.strip_has_keys() {
             return self.cx_input(input, base);
         }
         if self.strip_has_keys() {

@@ -414,7 +414,7 @@ fn window_row(window: &WindowTab, workspace: &str, windows: &WindowTabs) -> TabR
         detail: Some(window.detail.clone()).filter(|text| !text.is_empty()),
         directory: None,
         process: None,
-        tile: None,
+        tile: window.kind.glyph().map(str::to_owned),
         environment: None,
         branch: None,
     }

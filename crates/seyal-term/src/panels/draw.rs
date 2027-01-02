@@ -69,6 +69,7 @@ fn window_tile(
     scene: &mut UiScene,
     origin: [f32; 2],
     size: f32,
+    glyph: Option<&str>,
     surface: UiColor,
     colors: ChromeColors,
 ) {
@@ -76,7 +77,10 @@ fn window_tile(
         scene,
         origin,
         size,
-        crate::app::process_tile::TileKind::Servers,
+        glyph.map_or(
+            crate::app::process_tile::TileKind::Servers,
+            crate::app::process_tile::TileKind::Action,
+        ),
         None,
         surface,
         colors,
@@ -170,6 +174,7 @@ pub(super) fn draw_tab_row_with(
             scene,
             [tile_x, mid - tile_size * 0.5],
             tile_size,
+            tab.tile.as_deref(),
             surface,
             colors,
         );
@@ -416,7 +421,14 @@ fn draw_rail_item(
     let rail = crate::app::icon_metrics::TILE_RAIL;
     let top = y + (h - rail - 5.0 - 13.0) * 0.5;
     if tab.window {
-        window_tile(scene, [x + (w - rail) * 0.5, top], rail, surface, colors);
+        window_tile(
+            scene,
+            [x + (w - rail) * 0.5, top],
+            rail,
+            tab.tile.as_deref(),
+            surface,
+            colors,
+        );
     } else {
         tile(
             scene,

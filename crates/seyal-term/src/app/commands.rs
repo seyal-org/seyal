@@ -17,6 +17,10 @@ impl App {
     pub(in crate::app) fn launch_asked(&mut self, name: String, params: Value, asked: Value) {
         #[cfg(test)]
         LAUNCHED.with(|log| log.borrow_mut().push(name.clone()));
+        // The page leaves for what this window launched to show; a pane action is refused.
+        if self.page_refuses(&name) {
+            return;
+        }
         if self.cx_action(&name, &params)
             || self.window_tab_action(&name, &params)
             || self.review_action(&name, &params)

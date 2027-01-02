@@ -14,7 +14,7 @@ Seyal has two surfaces for your hosts.
 | Surface | Open it with | Use it to |
 |---|---|---|
 | **Quick Connect**, a card over the window | **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) | Find a host, or type an address, and connect |
-| **Connections**, a view over the panes | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the sidebar’s **Connections** row (**not in release 1.0.0**, where it shows the host name), or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order |
+| **Connections**, a tab of the window (**not in release 1.0.0**; there it is a view over the panes) | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the sidebar’s **Connections** row (**not in release 1.0.0**, where it shows the host name), or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order |
 
 In the palette, **Connections** opens Quick Connect and **Manage Connections** opens the view. Add, edit or remove a host using its menu and fields. The CLI and agents can still run those actions. Opening, searching and browsing either surface makes no remote connection.
 
@@ -98,6 +98,8 @@ words = ["ssh", "host", "box"]
 ### The Connections view
 
 Press **Cmd+Option+Shift+K**. The view covers the panes, and the sidebar and title bar stay. The programs in the panes keep running, and what you type goes to the view, not to a pane. **Done** or **Esc** closes it.
+
+**Not in release 1.0.0.** Connections is a tab of the window, named **Connections**, in the list of tabs beside your terminal tabs (left list, tabs on top and the rail). It is not part of any terminal layout: agents do not see it and it is not saved with your tabs. There is one in a window; asking for it again (the shortcut, the palette, the host chip) goes to it. It counts for **Cmd+1** to **Cmd+9** and the next and previous tab keys, and you can drag it in the list. It cannot be split or dropped on a pane. **Cmd+W** or its close button closes it and shows the tab before; there is no **Done** button, and **Esc** closes lists and cards, never the tab. Typing in it never reaches a terminal. Going to another tab keeps what you typed and where you were, and closing with a half-filled New Host form asks first.
 
 The left rail lists **All Hosts**, **Favorites**, **Recent**, **Open Now**, your groups, and under **More**: **Kubernetes**, **Forwards**, **SSH Keys**, **Activity** and **Agent Access**. In a narrower window the rail becomes a menu, and in a very narrow one the view shows one thing at a time.
 

@@ -283,12 +283,13 @@ impl App {
                     .is_some_and(|at| now.saturating_duration_since(at) < SLIDE))
     }
 
-    /// Whether the app's sidebar gives the open view room in a window this wide: `None` when it
-    /// does not, else whether it is hidden altogether (else it is its rail). Read when the
-    /// layout is made; no setting changes, and closing the view brings the sidebar back.
+    /// Whether the app's sidebar gives the open page room in a window this wide: `None` when it
+    /// does not, else `Some(false)`: it becomes its rail. It is never hidden, because the list of
+    /// tabs is the way out of a tab. Read when the layout is made; no setting changes, and
+    /// leaving the page brings the sidebar back.
     pub(in crate::app) fn cx_sidebar_yields(&self, window_width: f32) -> Option<bool> {
         let up = self.connections_front();
-        (up && window_width < SIDEBAR_RAIL_UNDER).then_some(window_width < SIDEBAR_HIDDEN_UNDER)
+        (up && window_width < SIDEBAR_RAIL_UNDER).then_some(false)
     }
 
     /// Whether `pane`'s terminal keeps the size it has: the view covers it, and only the view
@@ -466,6 +467,13 @@ pub(super) fn opened(app: &mut App) {
     list::reveal(app);
     panel::opened(app);
     cards::opened(app);
+    say_page_in_tab(app);
+}
+
+/// The list of tabs says the page under the tab's name.
+pub(super) fn say_page_in_tab(app: &mut App) {
+    let page = rail::page_title(app);
+    app.cx_tab_detail(page);
 }
 
 pub(super) const CONTEXTS_OWNER: &str = "view-contexts";
@@ -681,8 +689,6 @@ const PANEL_MIN: f32 = 330.0;
 /// The line of the page menu button above the list, where there is no rail.
 /// Under this window width the app's sidebar is its rail while the view is open.
 const SIDEBAR_RAIL_UNDER: f32 = 1100.0;
-/// Under this window width the app's sidebar is hidden while the view is open.
-const SIDEBAR_HIDDEN_UNDER: f32 = 640.0;
 
 /// The header's height.
 pub(super) fn head_height(mode: Width) -> f32 {
@@ -980,6 +986,7 @@ fn set_page(app: &mut App, page: Page) {
     if app.cx.view.page == Page::Keys {
         need_keys(app);
     }
+    say_page_in_tab(app);
 }
 
 /// The search changed: the first host that still matches is selected.

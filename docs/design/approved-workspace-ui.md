@@ -16,7 +16,7 @@ The owner approved the [design system](design-system.md) as the target for deskt
 
 Added by the owner on 25 December 2026:
 
-8. **Connections** is a view over the panes (⌥⇧⌘K) and replaces the planned Targets sidebar view. New Host opens inside it. The Connections row at the foot of the sidebar opens it.
+8. **Connections** is a tab of the window (⌥⇧⌘K), not a layer over the panes, and replaces the planned Targets sidebar view. A page where you stay and work is a tab; a quick choice opens beside what was clicked; esc closes lists and cards, never a tab. New Host opens inside it. The Connections row at the foot of the sidebar opens it. The tab is in the list of tabs (left, top, rail), counts for ⌘1 to ⌘9, is not in Core's layout, and closes with ⌘W; there is no Done button.
 9. **Quick Connect**, a centred card (⇧⌘K), replaces the Connections popover. The right panel stays as approved (Changes, Files, Activity).
 
 Measurements and states: [design system §9](design-system.md#9-connections-surfaces-owner-decision-2026-12-25-built).
@@ -89,7 +89,7 @@ Use the runtime's existing shell integration, OSC and agent signals where availa
 
 ## Proposed: review view and Changes panel (awaiting owner approval)
 
-Not yet approved. **Not in release 0.0.1-beta.6.** The Changes panel shows one thing at a time: the changed files under folder headings, or one file (‹ All files, position, previous/next, Expand, name and folder) with its diff. Comments show in full under their lines as cards; new and edited comments are written in a box under the lines. The footer counts the comments and has a primary **Send N…** that opens a small sheet (agent, message, Cancel, Send). The wide review view is a card (radius 14, card elevation) over the panes and the right panel, right of the sidebar, with a 40 pt header (title, All changes / New since I sent, Unified / Side by side, Send N comments, close), a file list, the same diff rows and a 30 pt footer. It reuses the existing tokens, segmented control, buttons, text editor and confirmation card. Captures: `docs/screens/review/capture.sh`.
+Not yet approved. **Not in release 0.0.1-beta.6.** The Changes panel shows one thing at a time: the changed files under folder headings, or one file (‹ All files, position, previous/next, Expand, name and folder) with its diff. Comments show in full under their lines as cards; new and edited comments are written in a box under the lines. The footer counts the comments and has a primary **Send N…** that opens a small sheet (agent, message, Cancel, Send). The wide review is a tab named Review (one for each project, the project and its files under the name in the list), a card (radius 14, card elevation) covering the panes and the right panel, right of the sidebar, with no close button of its own, with a 40 pt header (title, All changes / New since I sent, Unified / Side by side, Send N comments, close), a file list, the same diff rows and a 30 pt footer. It reuses the existing tokens, segmented control, buttons, text editor and confirmation card. Captures: `docs/screens/review/capture.sh`.
 
 ## Window, Agents and attention
 

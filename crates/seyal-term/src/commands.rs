@@ -554,7 +554,7 @@ impl App {
     pub(super) fn run_command(&mut self, command: Command) {
         // A window tab in front has no pane: what belongs to one is not done to the pane behind.
         if self.window_tab_front() && !self.page_allows(&command) {
-            self.announce("Not available in this tab".to_owned());
+            self.refused_in_page();
             return;
         }
         let focused = self.focused.clone();

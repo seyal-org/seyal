@@ -1195,3 +1195,227 @@ fn a_middle_click_closes_the_tab_while_the_page_is_in_front() {
     app.middle_press();
     assert!(app.window_tabs.is_empty());
 }
+
+// ---- the second review: getting away from a page, and the cards over it
+fn page_in_front(app: &mut App, review: bool) {
+    if review {
+        app.show_window_tab(crate::app::window_tabs::WindowTabKind::Review(
+            "/nonexistent/page".into(),
+        ));
+    } else {
+        show(app, View::Manage);
+    }
+    assert!(app.page_front());
+}
+
+#[test]
+fn zz_nothing_reaches_the_shell_from_either_page_with_and_without_layers() {
+    use crate::clipboard::{Clipboard, RealClipboard};
+    for review in [false, true] {
+        for over in [
+            "none",
+            "card",
+            "card-focused",
+            "palette",
+            "confirm",
+            "bell",
+            "sessions",
+        ] {
+            let mut rec = recording("zzall", "\\033[?1000h\\033[?1006h");
+            let app = &mut rec.app;
+            page_in_front(app, review);
+            match over {
+                "card" | "card-focused" => {
+                    app.call(
+                        "request.create",
+                        json!({"kind":"pick","title":"t","options":["a","b"]}),
+                    );
+                    app.reload_pending(false);
+                    app.open_attention(over == "card-focused");
+                }
+                "palette" => app.open_palette_list(""),
+                "confirm" => {
+                    let ws = app.workspace.clone();
+                    app.confirm_action("workspace.close", "workspace", &ws);
+                }
+                "bell" => app.show_notifications(),
+                "sessions" => app.set_overlay(Overlay::Sessions),
+                _ => {}
+            }
+            RealClipboard.set_text("zzpaste\n").unwrap();
+            app.handle_paste();
+            for c in ["q", "x", "7"] {
+                press(app, WinitKey::Character(c.into()), Some(c));
+            }
+            for named in [
+                NamedKey::ArrowDown,
+                NamedKey::Tab,
+                NamedKey::Backspace,
+                NamedKey::PageUp,
+            ] {
+                press(app, WinitKey::Named(named), None);
+            }
+            chord(app, ModifiersState::CONTROL, "c");
+            chord(app, primary(), "v");
+            app.ime_commit("ime".into());
+            app.dropped_file(std::path::Path::new("/etc/hostname"));
+            move_to(app, [700.0, 300.0]);
+            app.wheel(MouseScrollDelta::LineDelta(0.0, 3.0));
+            app.open_workspace_row_menu();
+            RealClipboard::reset();
+            app.set_overlay(Overlay::None);
+            app.overlay = Overlay::None;
+            app.pending_paste = None;
+            app.cx_reset_for_test();
+            assert_eq!(rec.received(), SENTINEL, "review={review} over={over}");
+        }
+    }
+}
+
+#[test]
+fn zz_a_click_lands_on_no_hidden_pane_under_a_card() {
+    for review in [false, true] {
+        let mut rec = recording("zzclick", "\\033[?1000h\\033[?1006h");
+        let app = &mut rec.app;
+        page_in_front(app, review);
+        app.call(
+            "request.create",
+            json!({"kind":"pick","title":"t","options":["a","b"]}),
+        );
+        app.reload_pending(false);
+        app.open_attention(false);
+        for p in [[300.0, 600.0], [700.0, 300.0], [1000.0, 650.0]] {
+            move_to(app, p);
+            app.left_press();
+            app.left_release();
+        }
+        app.set_overlay(Overlay::None);
+        app.overlay = Overlay::None;
+        app.cx_reset_for_test();
+        assert_eq!(rec.received(), SENTINEL, "review={review}");
+    }
+}
+
+#[test]
+fn zz_a_hidden_tab_that_ends_leaves_either_page_in_front() {
+    for review in [false, true] {
+        let (mut app, _) = app_with_real_tabs(2);
+        app.viewport_size = (1280, 720);
+        page_in_front(&mut app, review);
+        let pane = app.focused.clone();
+        app.call("pane.close", json!({"pane":pane,"confirm":true}));
+        app.reap_empty_tabs();
+        assert!(app.page_front(), "review={review}");
+    }
+}
+
+#[test]
+fn zz_choosing_a_tab_in_the_palette_shows_it() {
+    // With an event loop a palette row goes through launch_action (palette_input.rs).
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.viewport_size = (1280, 720);
+    page_in_front(&mut app, false);
+    app.launch_action("tab.activate".into(), json!({"tab":tabs[0]}));
+    app.refresh_layout();
+    assert_eq!(
+        (app.tab.clone(), app.page_front()),
+        (tabs[0].clone(), false)
+    );
+}
+
+#[test]
+fn zz_an_agent_row_in_the_tab_before_shows_that_tab() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.viewport_size = (1280, 720);
+    app.sync();
+    page_in_front(&mut app, false);
+    let place = crate::app::panels::Place {
+        workspace: app.workspace.clone(),
+        tab: app.tab.clone(),
+        pane: app.focused.clone(),
+    };
+    app.panels.activity.active_workspace = app.workspace.clone();
+    app.goto_place(&place);
+    assert!(
+        !app.page_front(),
+        "the page stays and nothing is said: {:?}",
+        app.result
+    );
+}
+
+#[test]
+fn zz_palette_layout_and_move_do_not_act_on_the_hidden_tab() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.viewport_size = (1280, 720);
+    page_in_front(&mut app, false);
+    app.start_palette_action(
+        "layout.choose".into(),
+        &json!({"name":"layout.choose"}),
+        false,
+    );
+    let layout = app.overlay == Overlay::ChooseLayout;
+    app.set_overlay(Overlay::None);
+    app.overlay = Overlay::None;
+    app.start_palette_action("pane.move".into(), &json!({"name":"pane.move"}), false);
+    let moving = app.pick.is_some();
+    assert_eq!((layout, moving), (false, false));
+}
+
+#[test]
+fn zz_a_toast_over_the_page_is_pressed_not_the_page() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 720);
+    app.scale = 1.0;
+    page_in_front(&mut app, false);
+    app.failed("Something failed", "detail");
+    let laid = app.popup_layout();
+    assert!(!laid.is_empty(), "a toast is up");
+    let id = laid[0].id;
+    let mut hit = None;
+    'outer: for x in 0..1280 {
+        for y in 0..720 {
+            if matches!(crate::app::notices::popup_hit(&laid, [x as f32, y as f32]), Some(crate::app::notices::PopupHit::Dismiss(i)) if i == id)
+            {
+                hit = Some([x as f32 + 2.0, y as f32 + 2.0]);
+                break 'outer;
+            }
+        }
+    }
+    move_to(&mut app, hit.expect("a dismiss button"));
+    app.left_press();
+    assert!(app.popup_layout().iter().all(|p| p.id != id), "still up");
+}
+
+#[test]
+fn zz_reopening_a_closed_tab_shows_it() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.viewport_size = (1280, 720);
+    app.call("tab.close", json!({"tab":tabs[0],"confirm":true}));
+    app.refresh_layout();
+    page_in_front(&mut app, false);
+    app.run_command(crate::app::keys::Command::ReopenClosed);
+    app.refresh_layout();
+    assert_eq!((app.core_tab_ids().len(), app.page_front()), (2, false));
+}
+
+#[test]
+fn zz_closing_a_busy_pane_from_the_sidebar_can_be_answered() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 720);
+    let ws = app.workspace.clone();
+    app.call(
+        "tab.create",
+        json!({"workspace":ws,"name":"busy","argv":["/bin/sh","-c","sleep 31"]}),
+    );
+    app.refresh_layout();
+    page_in_front(&mut app, false);
+    let pane = app.focused.clone();
+    app.request_pane_close(&pane);
+    if app.strip.is_some() {
+        press(&mut app, WinitKey::Named(NamedKey::Escape), None);
+        assert!(
+            app.strip.is_none(),
+            "the question cannot be answered over the page"
+        );
+    }
+}

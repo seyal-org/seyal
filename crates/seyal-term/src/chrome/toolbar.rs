@@ -697,7 +697,11 @@ impl Toolbar {
                     scene,
                     [x + 8.0, y + (h - tile) * 0.5],
                     tile,
-                    super::process_tile::TileKind::Servers,
+                    tab["glyph"]
+                        .as_str()
+                        .map_or(super::process_tile::TileKind::Servers, |name| {
+                            super::process_tile::TileKind::Action(name)
+                        }),
                     None,
                     surface,
                     colors,

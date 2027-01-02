@@ -153,7 +153,7 @@ impl App {
                     | MenuAction::GiveToAgent
             )
         {
-            self.announce("Not available in this tab".to_owned());
+            self.refused_in_page();
             return;
         }
         match action {

@@ -212,11 +212,15 @@ fn a_comment_of_two_thousand_characters_is_shown_and_spoken_whole() {
     assert_eq!(spoken, long);
     assert!(panel.rows.iter().all(|(_, words, _)| words.len() <= 600));
     // It scrolls: every row is reachable.
-    let visible = app.review_view_layout().visible();
     for _ in 0..40 {
         press(&mut app, NamedKey::PageDown);
     }
-    assert!(app.panels.review.view.first + visible >= view_rows(&app).len());
+    // At the end: one more page moves nothing (the rows have different heights, so the count of
+    // rows that fit is not the test).
+    let end = app.panels.review.view.first;
+    assert!(end > 0);
+    press(&mut app, NamedKey::PageDown);
+    assert_eq!(app.panels.review.view.first, end);
 }
 
 #[test]
@@ -1138,6 +1142,7 @@ fn review_attribution_stays_readable_in_both_palettes_and_keyboard_only() {
 
 // ---------------------------------------------------------------- Review as a tab of the window
 
+use super::app_commands::LAUNCHED;
 use super::window_tabs::WindowTabKind;
 
 /// Every text being written in a comment box, open or kept for its place.
@@ -1277,4 +1282,186 @@ fn the_side_panel_is_behind_the_review_and_is_there_with_the_tab_before() {
     assert_eq!(app.geometry().right_panel, Some(right));
     point_at(&mut app, right);
     assert!(!app.cx_press(), "the page does not take a press any more");
+}
+
+#[test]
+fn a_change_is_undone_after_accepting_the_question_and_kept_after_rejecting_it_in_the_review_tab() {
+    let mut app = view_app();
+    let button = super::super::panels::hunk_undo_button(row_rect(&app, 0, true));
+    // Reject: Cancel leaves the file and the tab as they are, nothing is asked of Core.
+    click(&mut app, button);
+    assert_eq!(
+        app.confirm.as_ref().expect("the question").title,
+        "Undo this change?"
+    );
+    app.close_confirm(false);
+    assert!(app.review_front() && !app.panels.review.reverting);
+    assert!(app.confirm.is_none());
+    assert!(!LAUNCHED.with(|log| log.borrow().iter().any(|n| n == "changes.revert_hunk")));
+    // Accept: the undo is asked of Core and the tab stays in front.
+    click(&mut app, button);
+    app.close_confirm(true);
+    assert!(app.review_front());
+    assert!(
+        LAUNCHED.with(|log| log.borrow().iter().any(|n| n == "changes.revert_hunk")),
+        "the undo is on its way"
+    );
+}
+
+#[test]
+fn zz_a_comment_being_written_is_asked_about_before_the_window_closes() {
+    let mut app = view_app();
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::Enter);
+    for c in ["h", "a", "l", "f"] {
+        letter(&mut app, c);
+    }
+    assert_eq!(written(&app), ["half"]);
+    assert!(
+        app.ask_before_leaving("close"),
+        "the comment is lost without a word"
+    );
+}
+
+#[test]
+fn zz_the_last_tab_ending_does_not_drop_a_comment_being_written() {
+    let mut app = view_app();
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::Enter);
+    for c in ["h", "a", "l", "f"] {
+        letter(&mut app, c);
+    }
+    assert_eq!(written(&app), ["half"]);
+    app.snapshot_mode = false;
+    let pane = app.focused.clone();
+    app.call("pane.close", json!({"pane":pane,"confirm":true}));
+    app.reap_empty_tabs();
+    assert!(!app.close_window, "the window closes over the comment");
+}
+
+#[test]
+fn zz_command_w_closes_the_review_while_a_comment_has_the_keys() {
+    let mut app = view_app();
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::Enter);
+    letter(&mut app, "h");
+    app.modifiers = if cfg!(target_os = "macos") {
+        winit::keyboard::ModifiersState::SUPER
+    } else {
+        winit::keyboard::ModifiersState::CONTROL | winit::keyboard::ModifiersState::SHIFT
+    };
+    letter(&mut app, "w");
+    assert!(app.window_tabs.is_empty(), "the key does nothing");
+}
+
+fn zz_repo(name: &str, files: &[&str]) -> (std::path::PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!("seyal-zz-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@e.x",
+                    "-c",
+                    "commit.gpgsign=false"
+                ])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    };
+    git(&["init", "-q"]);
+    for f in files {
+        std::fs::write(
+            dir.join(f),
+            (0..40).map(|i| format!("{i}\n")).collect::<String>(),
+        )
+        .unwrap();
+    }
+    git(&["add", "."]);
+    git(&["commit", "-qm", "a"]);
+    for f in files {
+        std::fs::write(
+            dir.join(f),
+            (0..40).map(|i| format!("new {i}\n")).collect::<String>(),
+        )
+        .unwrap();
+    }
+    let real = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+    (dir, real)
+}
+
+#[test]
+fn zz_two_projects_keep_their_own_file_place_comment_and_text() {
+    let (da, a) = zz_repo("a", &["a1.rs", "a2.rs", "a3.rs"]);
+    let (db, b) = zz_repo("b", &["b1.rs", "b2.rs"]);
+    let (mut app, _) = app_with_real_tabs(1);
+    app.animations = false;
+    app.viewport_size = (1400, 900);
+    app.show_window_tab(WindowTabKind::Review(a.clone()));
+    assert_eq!(app.panels.changes.files.len(), 3);
+    letter(&mut app, "]");
+    for _ in 0..6 {
+        press(&mut app, NamedKey::ArrowDown);
+    }
+    press(&mut app, NamedKey::Enter);
+    for c in ["h", "i"] {
+        letter(&mut app, c);
+    }
+    assert_eq!(written(&app), ["hi"]);
+    let (file, cursor) = (view::shown_path(&app.panels), app.panels.review.view.cursor);
+    app.show_window_tab(WindowTabKind::Review(b.clone()));
+    assert_eq!(app.panels.review.repo, b);
+    assert!(
+        app.panels
+            .changes
+            .files
+            .iter()
+            .all(|f| f.path.starts_with('b'))
+    );
+    assert!(
+        app.panels
+            .review
+            .composer
+            .as_ref()
+            .is_none_or(|c| c.repo == b),
+        "another project's text"
+    );
+    // The folder of the first project changes while away.
+    std::fs::write(da.join("a0.rs"), "x\n").unwrap();
+    app.show_window_tab(WindowTabKind::Review(a.clone()));
+    let back = (
+        view::shown_path(&app.panels),
+        app.panels.review.view.cursor,
+        written(&app),
+    );
+    let _ = (std::fs::remove_dir_all(&da), std::fs::remove_dir_all(&db));
+    assert_eq!(back, (file, cursor, vec!["hi".to_owned()]));
+}
+
+#[test]
+fn zz_the_palette_sends_the_review_in_front() {
+    let (da, a) = zz_repo("send", &["a1.rs"]);
+    let (mut app, _) = app_with_real_tabs(1);
+    app.animations = false;
+    app.viewport_size = (1400, 900);
+    app.show_window_tab(WindowTabKind::Review(a.clone()));
+    let before = app.window_tabs.ids();
+    app.launch_action("ui.review.send".into(), json!({}));
+    let _ = std::fs::remove_dir_all(&da);
+    assert_eq!(
+        (
+            app.window_tabs.ids(),
+            app.review_front_repo().map(str::to_owned)
+        ),
+        (before, Some(a))
+    );
 }

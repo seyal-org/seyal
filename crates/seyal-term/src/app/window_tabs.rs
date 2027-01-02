@@ -46,6 +46,14 @@ impl WindowTabKind {
         }
     }
 
+    /// The glyph the tab's tile shows, when it is not the servers of Connections.
+    pub(super) fn glyph(&self) -> Option<&'static str> {
+        match self {
+            Self::Connections => None,
+            Self::Review(_) => Some(crate::app::process_glyph::REVIEW),
+        }
+    }
+
     /// The line under the name on a hover card.
     pub(super) fn about(&self) -> &'static str {
         match self {
@@ -299,6 +307,7 @@ pub(super) fn tab_value(tab: &WindowTab, title: &str) -> Value {
         "name": title,
         "name_is_custom": true,
         "window": true,
+        "glyph": tab.kind.glyph(),
         "root": Value::Null,
     })
 }
@@ -360,7 +369,14 @@ fn navigates(name: &str) -> bool {
             | "agent.start"
             | "pane.focus"
             | "pane.focus_directional"
+            | "pane.reveal"
             | "attention.jump"
+            | "diff.view"
+            | "closed.reopen"
+            | "closed.reopen_last"
+            | "remote.open_session"
+            | "remote.open_typed"
+            | "kube.open_pane"
     )
 }
 
@@ -376,10 +392,15 @@ impl App {
             return false;
         }
         if acts_on_a_pane(name) {
-            self.announce("Not available in this tab".to_owned());
+            self.refused_in_page();
             return true;
         }
         false
+    }
+
+    /// Says, where the person looks, that what was asked is not for a window tab.
+    pub(super) fn refused_in_page(&mut self) {
+        self.confirm("Not available in this tab");
     }
 
     /// Whether the command can be run while a window tab is in front.
@@ -401,8 +422,11 @@ impl App {
         let Some(base) = base else {
             return false;
         };
+        // A comment being written takes every key but the few that move between tabs.
+        let writing = self.composer_focused();
         // A person's own key for a tab or a workspace works here as it does everywhere.
-        if !input.repeat
+        if !writing
+            && !input.repeat
             && let Some(chord) = super::keyboard::key_chord(&input.logical, self.modifiers)
             && let Some(binding) = self
                 .user_bindings
@@ -422,7 +446,8 @@ impl App {
         }
         let mods = commands::mods_of(self.modifiers);
         // The palette is the window's search over actions and tabs: it opens from a page too.
-        if !input.repeat
+        if !writing
+            && !input.repeat
             && keys::window::window_chord(
                 keys::window::MAC,
                 mods,
@@ -437,6 +462,15 @@ impl App {
             return false;
         };
         if !page_takes(&command)
+            || (writing
+                && !matches!(
+                    command,
+                    Command::ClosePane
+                        | Command::TabAt(_)
+                        | Command::NextTab
+                        | Command::PreviousTab
+                        | Command::NewTab
+                ))
             || self.window_default_disabled(&input.logical, Some(base))
             || self.user_binding_claims(&input.logical)
         {
@@ -639,6 +673,7 @@ impl App {
             .ids_all()
             .iter()
             .any(|id| self.window_tab_unsaved(id))
+            || self.review_text_at_risk()
     }
 
     /// The window is to close or Seyal to quit (`verb`: `close`, `quit` or `exit`). With text
@@ -656,7 +691,8 @@ impl App {
                 "Close this window?".into()
             },
             subject: String::new(),
-            detail: "What you typed in Connections and did not save is lost.".into(),
+            detail: "What you typed in a tab of this window and did not save or send is lost."
+                .into(),
             agents: None,
             action: LEAVE_ACTION.into(),
             params: json!({"verb": verb}),

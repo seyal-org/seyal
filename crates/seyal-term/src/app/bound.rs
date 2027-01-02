@@ -32,7 +32,7 @@ impl App {
                 || action.starts_with("session.")
                 || action == "tab.close_others")
         {
-            self.announce("Not available in this tab".to_owned());
+            self.refused_in_page();
             return;
         }
         if action == pick::recently_closed::REOPEN_LAST {

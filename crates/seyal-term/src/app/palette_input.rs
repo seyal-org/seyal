@@ -913,6 +913,11 @@ impl App {
             self.confirm("That pane is no longer open.");
             return;
         }
+        // Choose Layout and Move Pane are about the panes of a tab: a window tab has none.
+        if self.window_tab_front() && matches!(name.as_str(), layout_picker::ACTION | "pane.move") {
+            self.set_overlay(Overlay::None);
+            return self.refused_in_page();
+        }
         match name.as_str() {
             pick::recently_closed::LIST => return self.request_recently_closed(from_list),
             pick::recently_closed::REOPEN_LAST => return self.reopen_last_closed(),

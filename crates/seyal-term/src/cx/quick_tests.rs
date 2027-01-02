@@ -826,3 +826,22 @@ mod rules_quick;
 
 #[path = "rules_lists_tests.rs"]
 mod rules_lists;
+
+#[test]
+fn zz_quick_connect_over_a_page_shows_the_pane_it_opened() {
+    let mut app = opened_with(
+        hosts(&[host("h1", "web", json!({}))]).with("remote.open_session", json!({"pane":"p7"})),
+    );
+    app.cx_reset_for_test();
+    app.show_connections_for_test();
+    show_quick(&mut app);
+    no_contexts(&mut app);
+    type_in(&mut app, "web");
+    enter(&mut app, ModifiersState::empty());
+    assert!(
+        acts(&app).iter().any(|(n, _)| n == "remote.open_session"),
+        "{:?}",
+        acts(&app)
+    );
+    assert!(!app.page_front(), "the page stays over the new pane");
+}

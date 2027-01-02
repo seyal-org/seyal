@@ -334,6 +334,16 @@ impl App {
         self.overlay == Overlay::QuickConnect || self.cx_open()
     }
 
+    /// The page the Connections tab shows, said under its name in the list of tabs.
+    pub(super) fn cx_tab_detail(&mut self, page: String) {
+        if let Some(tab) = self.window_tabs.get_mut("window:connections")
+            && tab.detail != page
+        {
+            tab.detail = page;
+            self.refresh_navigator();
+        }
+    }
+
     /// The Connections tab came back to the front.
     pub(super) fn cx_returned(&mut self) {
         view::returned(self);
@@ -833,7 +843,10 @@ impl App {
             self.popover_transition = None;
         }
         // A pop-up shows over the page, and its buttons are pressed there.
-        if self.page_front() && self.overlay == Overlay::None && self.toast_click() {
+        if self.page_front()
+            && self.overlay == Overlay::None
+            && (self.toast_click() || self.popup_click() || self.strip_click())
+        {
             return true;
         }
         self.cx_open() && self.cx_click()
