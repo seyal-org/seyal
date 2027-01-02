@@ -2,14 +2,18 @@
 //! to starts in a window of a profile that has no reports yet.
 //!
 //! Nothing is installed without the yes: the card runs `hooks.install` for that agent only when
-//! it is accepted. The question is recorded with `notice.claim` when it is shown, so No is
-//! remembered for every agent and is never asked again. A profile that already has a hook
+//! it is accepted. The question is recorded with `notice.claim` when it is shown. Esc means
+//! later: it is asked once more after `LATER_DAYS`, then never again. Yes or No settles it for
+//! good, for every agent. A profile that already has a hook
 //! (1.0.0 integrations) is never asked. Settings, Agents stays the place to change it later.
 
 use super::confirm::{Confirm, Rich};
 use super::*;
 
 const NOTICE_ID: &str = "agent-reports";
+
+/// How long Esc leaves the question alone before it is asked the one more time.
+const LATER_DAYS: u64 = 3;
 
 /// The question waits until nothing has been typed for this long, so a key meant for a terminal
 /// never lands on it.
@@ -24,6 +28,15 @@ fn quiet_enough(last_typed: Option<Instant>, now: Instant) -> bool {
 #[derive(Default)]
 pub(super) struct State {
     looked_at: std::collections::HashSet<String>,
+    /// The question card is on screen.
+    asking: bool,
+    /// Esc was what closed it.
+    pub(super) escaped: bool,
+}
+
+/// What an answer to the card does to the notice: Esc leaves it waiting, Yes and No end it.
+fn settles(accepted: bool, escaped: bool) -> bool {
+    accepted || !escaped
 }
 
 /// The kinds `integration.inventory` finds installed, and for each whether its hook is in place
@@ -107,6 +120,19 @@ pub(super) fn decide(
 }
 
 impl App {
+    /// The card was closed: an explicit Yes or No ends the question; Esc leaves it for later.
+    pub(super) fn agent_reports_answered(&mut self, accepted: bool) {
+        let escaped = std::mem::take(&mut self.agent_reports.escaped);
+        if !std::mem::take(&mut self.agent_reports.asking) {
+            return;
+        }
+        if settles(accepted, escaped) {
+            let _ = self
+                .rt
+                .call("notice.claim", json!({"notice": NOTICE_ID, "settle": true}));
+        }
+    }
+
     /// After the agents list changed: asks once, when nothing else is on screen.
     pub(super) fn offer_agent_reports(&mut self) {
         if self.overlay != Overlay::None || self.confirm.is_some() || self.window_mode {
@@ -133,12 +159,17 @@ impl App {
             }
             let rt = &self.rt;
             let claim = || {
-                rt.call("notice.claim", json!({"notice": NOTICE_ID}))
-                    .is_ok_and(|reply| reply["first"] == true)
+                rt.call(
+                    "notice.claim",
+                    json!({"notice": NOTICE_ID, "later_days": LATER_DAYS}),
+                )
+                .is_ok_and(|reply| reply["first"] == true)
             };
             let Some(card) = decide(&states, &kind, claim) else {
                 return; // asked before, or reports are already on
             };
+            self.agent_reports.asking = true;
+            self.agent_reports.escaped = false;
             self.confirm = Some(card);
             self.set_overlay(Overlay::Confirm);
             self.confirm_arrived = Some(Instant::now());
@@ -215,6 +246,115 @@ mod tests {
             !app.agent_reports.looked_at.contains("claude"),
             "deferred, not forgotten"
         );
+    }
+
+    #[test]
+    fn only_esc_leaves_the_question_for_later() {
+        assert!(settles(true, false), "Yes");
+        assert!(settles(false, false), "No");
+        assert!(!settles(false, true), "Esc");
+    }
+
+    #[test]
+    fn esc_asks_again_once_no_never_and_it_holds_across_restarts() {
+        let dir = crate::test_support::unique_dir("reports-later");
+        let state = dir.join("terminal-runtime.json");
+        let app_on = || {
+            let mut app = App::with_runtime(None, Runtime::with_state(Some(state.clone())));
+            app.agent_reports.asking = true;
+            app
+        };
+        let claim = |app: &App| {
+            app.rt
+                .call(
+                    "notice.claim",
+                    json!({"notice": NOTICE_ID, "later_days": LATER_DAYS}),
+                )
+                .unwrap()["first"]
+                == true
+        };
+        let first = app_on();
+        assert!(claim(&first), "asked the first time");
+        let mut first = first;
+        first.agent_reports.escaped = true;
+        first.agent_reports_answered(false);
+        // Esc keeps it waiting, so a restart or a second window is not asked within the days.
+        assert!(!claim(&app_on()));
+        // An explicit No from the window that was asked ends it for good.
+        let mut no = app_on();
+        no.agent_reports_answered(false);
+        assert!(!claim(&app_on()));
+    }
+
+    fn press(app: &mut App, named: NamedKey) {
+        let key = WinitKey::Named(named);
+        app.handle_key(&super::super::keyboard::KeyInput {
+            logical: key.clone(),
+            bare: key,
+            text: None,
+            repeat: false,
+        });
+    }
+
+    /// A window of `state` showing the question, as `offer_agent_reports` leaves it.
+    fn asking(state: &std::path::Path) -> App {
+        let mut app = App::with_runtime(None, Runtime::with_state(Some(state.to_owned())));
+        app.viewport_size = (1300, 820);
+        let first = app
+            .rt
+            .call(
+                "notice.claim",
+                json!({"notice": NOTICE_ID, "later_days": LATER_DAYS}),
+            )
+            .unwrap()["first"]
+            == true;
+        assert!(first);
+        app.agent_reports.asking = true;
+        app.confirm = Some(card("claude"));
+        app.set_overlay(Overlay::Confirm);
+        app
+    }
+
+    fn again(state: &std::path::Path) -> bool {
+        Runtime::with_state(Some(state.to_owned()))
+            .call(
+                "notice.claim",
+                json!({"notice": NOTICE_ID, "later_days": LATER_DAYS}),
+            )
+            .unwrap()["first"]
+            == true
+    }
+
+    #[test]
+    fn esc_on_the_card_means_later_and_asks_exactly_once_more() {
+        let dir = crate::test_support::unique_dir("reports-esc");
+        let state = dir.join("terminal-runtime.json");
+        let mut app = asking(&state);
+        press(&mut app, NamedKey::Escape);
+        assert!(app.confirm.is_none());
+        assert!(
+            !again(&state),
+            "not asked again within the days, in any window"
+        );
+        // Where the file says the days have passed, the one more ask is exactly one.
+        let notices = dir.join("notices").join(NOTICE_ID);
+        std::fs::write(&notices, "asks=1\nagain_at=1\n").unwrap();
+        assert!(again(&state), "asked once more");
+        assert!(!again(&state), "a second window is not asked too");
+    }
+
+    #[test]
+    fn an_explicit_no_settles_the_notice_even_after_its_days_pass() {
+        let dir = crate::test_support::unique_dir("reports-no-late");
+        let state = dir.join("terminal-runtime.json");
+        let mut app = asking(&state);
+        app.confirm_arrived = None;
+        press(&mut app, NamedKey::Enter);
+        assert!(app.confirm.is_none(), "No closes the card");
+        // Its days pass: the settled notice does not come back.
+        let file = dir.join("notices").join(NOTICE_ID);
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("asks=1"));
+        assert!(!again(&state));
     }
 
     #[test]

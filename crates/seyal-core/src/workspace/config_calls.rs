@@ -307,6 +307,10 @@ impl Runtime {
             "config.issues" => {
                 let mut issues = self.sx.config_issues.locked().clone();
                 issues.extend(self.consent_issues());
+                if let Err(why) = self.shell_program() {
+                    issues.push(json!({"field": "shell.program",
+                        "message": format!("shell.program is ignored, the login shell starts: {why}")}));
+                }
                 Ok(json!({"issues": issues, "count": issues.len()}))
             }
             "config.print" => {

@@ -55,7 +55,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `terminal.shell_integration` | `true` | Let zsh, bash and fish report prompts and command results. Needed for command status. |
 | `terminal.pane_env` | `"TERM_PROGRAM=ghostty"` | (**Not in release 1.0.0**) Variables (`NAME=value`, comma separated) every new pane starts with, unless the pane sets its own. The default (`TERM_PROGRAM=ghostty`) tells agents that go by `TERM_PROGRAM` to use their image support, which some enable only for terminals they know by name. Remove it to turn that off. Each agent profile that is active also adds its own variables to every new pane (the bundled Claude profile adds `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` so Claude Code shows image previews); an entry here with the same name wins. Empty adds nothing from this setting. Applies to panes started afterwards. |
 | `terminal.image_paste` | `"auto"` | `auto` pastes nonempty text first and uses the saved image’s file path when there is no text. `path` prefers the image path. `ctrl_v` bypasses image-path pasting. |
-| `shell.program` | `""` | Program to start in new panes. Empty uses your login shell. |
+| `shell.program` | `""` | Program to start in new panes. Empty uses your login shell. **Not in release 1.0.0:** the value has an effect. It is the full path of an executable file, or a name found on `PATH`. A value that cannot start is ignored, the login shell starts, and the status line names the problem. |
 
 ### Workspaces & tabs
 
@@ -192,10 +192,10 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | The widths, from 0.2 to 1.0 of the tab, that the cycle-columns command steps through. Separate them with commas. |
 | `workspace.name_adjectives` | `"quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene"` | Adjectives (comma separated) for generated workspace names such as `quiet-harbor`. A `workspace.create` without a name, from any client, picks one adjective and one noun and never repeats a name in use |
 | `workspace.name_nouns` | `"harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden"` | Nouns (comma separated) for generated workspace names. An empty list falls back to the default |
-| `mux.drop_preview_delay_ms` | `150` | How long a dragged pane rests over a spot before Seyal shows where it would land. Typical: 150 ms. |
+| `mux.drop_preview_delay_ms` | `150` | Kept for old config files; it has no effect. A dragged pane shows where it would land at once, because the preview is also the drop target. |
 | `ui.sidebar_row` | `"{name}  {state}"` | What each row of the `sidebar.rows` action says, for other clients. Seyal's own sidebar does not use it, and Settings does not list it. On agent rows, `{host}` shows the session's host label, `local` for a known local session, or `unknown` when the endpoint is unknown. |
 | `term.title_template` | `"{title}"` | What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} where you want those details. |
-| `term.font_fallback` | `""` | One more font to try for characters the terminal font lacks. |
+| `term.font_fallback` | `""` | One more font to try for characters the terminal font lacks. **Not in release 1.0.0:** the value has an effect. |
 | `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | Fonts to try, in order, when the terminal font is missing or lacks a character. Separate them with commas. |
 | `term.theme_file` | `""` | Path to a colour theme file in a format Seyal can import. |
 | `term.theme_mode` | `"fixed"` | `auto` chooses a terminal theme from `term.theme_light` or `term.theme_dark` as the appearance changes. Their default names, `light` and `dark`, let the normal theme selection continue. |

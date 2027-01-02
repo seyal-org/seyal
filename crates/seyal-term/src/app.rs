@@ -140,6 +140,18 @@ mod macos_menu;
 #[cfg(test)]
 #[path = "app/motion_idle_tests.rs"]
 mod motion_idle_tests;
+#[path = "app/output_doc.rs"]
+mod output_doc;
+#[cfg(test)]
+#[path = "app/output_doc_tests.rs"]
+mod output_doc_tests;
+#[path = "app/output_view.rs"]
+mod output_view;
+#[path = "app/output_view_draw.rs"]
+mod output_view_draw;
+#[cfg(test)]
+#[path = "app/output_view_tests.rs"]
+mod output_view_tests;
 #[path = "text_edit.rs"]
 mod text_edit;
 #[cfg(test)]
@@ -512,6 +524,8 @@ enum Overlay {
     ConnectionsView,
     /// The wide review view over the panes.
     ReviewView,
+    /// One command's whole output, read only (`output_view`).
+    OutputView,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 

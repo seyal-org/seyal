@@ -48,6 +48,7 @@ session/message.rs terminal
 session/report_capture.rs terminal
 session/zsh_prompt_end.rs terminal
 shell_integ.rs terminal
+shell_program.rs terminal
 termnav.rs terminal
 termnav/command_results.rs terminal
 system_theme.rs terminal
@@ -84,6 +85,7 @@ keyactions/broadcast.rs workspace
 # crates/seyal-term/src/app/settings_sheet/key_lookup.rs desktop settings
 # crates/seyal-term/src/app/settings_sheet/rebind.rs desktop settings
 running.rs workspace
+notice_later.rs workspace
 settings.rs workspace
 settings_meta.rs workspace
 workspace_names.rs workspace
@@ -162,6 +164,8 @@ agents/task_start_now.rs agents
 agents/task_store/retained_text.rs agents
 agents/start.rs agents
 agents/queue_manage.rs agents
+agents/waiting_store.rs agents
+agents/waiting_store_tests.rs agents
 agents/task/completion.rs agents
 agents/titles.rs agents
 agents/task_state/wait_titles.rs agents
@@ -354,3 +358,8 @@ frozen-dirs
 # seyal-term/src/panels/tests/many_agents_tests.rs terminal
 # seyal-term/src/panels/agents/rail.rs terminal
 # seyal-term/src/app/panel_tests/agent_list.rs terminal
+# seyal-term/src/app/output_doc.rs terminal
+# seyal-term/src/app/output_doc_tests.rs terminal
+# seyal-term/src/app/output_view.rs terminal
+# seyal-term/src/app/output_view_draw.rs terminal
+# seyal-term/src/app/output_view_tests.rs terminal

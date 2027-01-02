@@ -409,7 +409,11 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "aspect_sensitive}",
         "aspect_sensitive, expected_missing_session?:string}",
     ),
-    ("notice.claim", "notice}", "notice, expected_boot?:string}"),
+    (
+        "notice.claim",
+        "notice}",
+        "notice, expected_boot?:string, later_days?:number, settle?:bool}",
+    ),
     ("pane.multifocus", "selected}", "selected, confirm?:bool}"),
     (
         "tab.broadcast",

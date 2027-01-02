@@ -69,6 +69,19 @@ impl Why {
 pub(super) struct Msg {
     pub id: u64,
     pub text: String,
+    /// Not sent (a restart, or the agent went away): nothing types it by itself.
+    pub unsent: bool,
+    /// It was being typed when Seyal stopped, so the agent may have it already.
+    pub maybe_sent: bool,
+}
+
+/// The line above the messages: the agent's own state, unless some messages were not sent.
+pub(super) fn title_of(why: Why, items: &[Msg]) -> &'static str {
+    if items.iter().any(|m| m.unsent) {
+        "Not sent. Seyal stopped, so these wait for you"
+    } else {
+        why.title()
+    }
 }
 
 /// The messages of one agent, as Core last listed them: those still waiting, in order.
@@ -81,16 +94,23 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    fn parse(v: &Value) -> Option<Self> {
+    pub(super) fn parse(v: &Value) -> Option<Self> {
         let items = v["items"]
             .as_array()?
             .iter()
-            .filter(|i| matches!(i["status"].as_str(), Some("queued" | "sending" | "dropped")))
+            .filter(|i| {
+                matches!(
+                    i["status"].as_str(),
+                    Some("queued" | "sending" | "dropped" | "unsent")
+                )
+            })
             // A message whose text is not ours to read is not shown.
             .filter_map(|i| {
                 Some(Msg {
                     id: i["id"].as_u64()?,
                     text: i["text"].as_str().map(|t| panels::plain(t, 4096))?,
+                    unsent: i["status"] == "unsent",
+                    maybe_sent: i["maybe_sent"] == true,
                 })
             })
             .collect();
@@ -144,12 +164,26 @@ pub(super) struct Edit {
     pub id: u64,
 }
 
+/// A message that was not sent, for an agent that is gone.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Gone {
+    pub agent: String,
+    pub id: u64,
+    pub text: String,
+    pub queued_ms: u64,
+    pub maybe_sent: bool,
+}
+
 struct Reply {
+    /// The messages not sent for agents that are gone, and whether to say so (first time).
+    gone: Option<(Option<Vec<Gone>>, usize)>,
     agent: String,
     /// `None` when Core could not list them (the agent is gone).
     queue: Option<Queue>,
     /// The answer to a Send Now: the message and Core's refusal in words, if it refused.
-    sent: Option<(u64, Result<(), String>)>,
+    sent: Option<(String, u64, Result<(), String>)>,
+    /// How many lists had been asked for when this one was (0 for an answer to a Send Now).
+    ask: u64,
 }
 
 #[derive(Default)]
@@ -161,11 +195,21 @@ pub(super) struct State {
     worker: Option<dispatch::Dispatch>,
     /// Send Now runs here: a slow refusal never holds up the list or the window.
     sender: Option<dispatch::Dispatch>,
-    /// Messages being sent now (agent, id): shown as "Sending…", pressed once.
-    pub(super) sending: HashSet<(String, u64)>,
+    /// Messages being sent now (agent, session, id): shown as "Sending…", pressed once.
+    pub(super) sending: HashSet<(String, String, u64)>,
+    /// Not sent, for agents that are gone (the notification centre lists them).
+    pub(super) gone: Vec<Gone>,
+    gone_asked: bool,
+    /// A capture pinned synthetic rows: what Core says is not read over them.
+    scene_hold: bool,
+    /// Core answered the read of the messages not sent at least once (captures wait for it).
+    gone_read: bool,
+    gone_stale: bool,
     /// Messages this window removed or sent (session, id): an answer that was already on its way
     /// when it did so does not bring them back.
-    hidden: HashSet<(String, u64)>,
+    hidden: HashMap<(String, u64), u64>,
+    /// Lists asked for so far: an answer to an ask made before a removal is old news.
+    pub(super) asks: u64,
     inbox: Arc<Mutex<Vec<Reply>>>,
     pub(super) undo: Option<Undo>,
     /// Core's words for a refusal, shown in the strip until something changes.
@@ -191,6 +235,28 @@ fn list_from_core(
     #[cfg(test)]
     OWN_CALLS.with(|n| n.set(n.get() + 1));
     Queue::parse(&call("agent.queue_messages", json!({"agent": agent})).ok()?)
+}
+
+fn read_gone(call: impl FnOnce(&str, Value) -> backend::CallResult) -> Option<(Vec<Gone>, usize)> {
+    let done = call("agent.queue_messages", json!({})).ok()?;
+    let fresh = done["new"].as_u64().unwrap_or(0) as usize;
+    Some((
+        done["items"]
+            .as_array()?
+            .iter()
+            .filter(|i| i["status"] == "unsent")
+            .filter_map(|i| {
+                Some(Gone {
+                    agent: panels::plain(i["agent"].as_str()?, 48),
+                    id: i["id"].as_u64()?,
+                    text: panels::plain(i["text"].as_str()?, 4096),
+                    queued_ms: i["queued_ms"].as_u64().unwrap_or(0),
+                    maybe_sent: i["maybe_sent"] == true,
+                })
+            })
+            .collect(),
+        fresh,
+    ))
 }
 
 /// Core's refusal in words for a person.
@@ -240,10 +306,15 @@ impl App {
         for event in events.as_array().into_iter().flatten() {
             // Events were missed: whatever waits is read again.
             if event["kind"] == backend::GAP_KIND {
+                self.waiting.gone_stale = true;
                 let known: Vec<String> = self.waiting.known.iter().cloned().collect();
                 self.waiting.stale.extend(known);
                 any = true;
                 continue;
+            }
+            if event["kind"] == "agent.queue_changed" {
+                self.waiting.gone_stale = true;
+                any = true;
             }
             let (Some(kind), Some(agent)) =
                 (event["kind"].as_str(), event["data"]["agent"].as_str())
@@ -287,6 +358,9 @@ impl App {
                 self.waiting_ask(agent);
             }
         }
+        if !self.waiting.gone_asked || self.waiting.gone_stale {
+            self.waiting_ask_gone();
+        }
         // An agent that is no longer in a pane leaves nothing behind.
         self.waiting.lists.retain(|a, _| agents.contains(a));
         self.waiting.known.retain(|a| agents.contains(a));
@@ -303,6 +377,62 @@ impl App {
         }
     }
 
+    /// Reads the messages not sent for agents that are gone, and says so once: the first time a
+    /// newest message is seen, and never again at the next start (Core keeps that in `waiting.json`).
+    fn waiting_ask_gone(&mut self) {
+        self.waiting.gone_stale = false;
+        self.waiting.gone_asked = true;
+        let state = &mut self.waiting;
+        if state.worker.is_none() {
+            state.worker = dispatch::Dispatch::start(self.rt.clone(), "window-waiting");
+        }
+        let inbox = state.inbox.clone();
+        let proxy = self.proxy.clone();
+        let submitted = state.worker.as_ref().is_some_and(|w| {
+            w.submit(move |worker| {
+                // Core counts the messages that are new to a person (`new`) and keeps, in its own
+                // file, how far they were told: once, never by a one-time notice name.
+                let (gone, fresh) = match read_gone(|m, p| worker.call(m, p)) {
+                    Some((rows, fresh)) => (Some(rows), fresh),
+                    None => (None, 0),
+                };
+                if let Ok(mut inbox) = inbox.lock() {
+                    inbox.push(Reply {
+                        gone: Some((gone, fresh)),
+                        agent: String::new(),
+                        queue: None,
+                        sent: None,
+                        ask: 0,
+                    });
+                }
+                if let Some(proxy) = proxy {
+                    let _ = proxy.send_event(UserEvent::WaitingReady);
+                }
+            })
+        });
+        if !submitted {
+            self.waiting.gone_asked = false;
+        }
+    }
+
+    pub(super) fn waiting_gone_store(&mut self, gone: Vec<Gone>, fresh: usize) {
+        if fresh > 0 {
+            self.confirm(format!(
+                "{fresh} {} not sent. Find {} in the notification centre",
+                if fresh == 1 {
+                    "message was"
+                } else {
+                    "messages were"
+                },
+                if fresh == 1 { "it" } else { "them" }
+            ));
+        }
+        if self.waiting.gone != gone {
+            self.waiting.gone = gone;
+            self.force_dirty = true;
+        }
+    }
+
     fn waiting_ask(&mut self, agent: &str) {
         self.waiting.known.insert(agent.to_owned());
         self.waiting.stale.remove(agent);
@@ -313,14 +443,18 @@ impl App {
         let inbox = state.inbox.clone();
         let proxy = self.proxy.clone();
         let name = agent.to_owned();
+        state.asks += 1;
+        let ask = state.asks;
         let sent = state.worker.as_ref().is_some_and(|w| {
             w.submit(move |worker| {
                 let queue = list_from_core(|m, p| worker.call(m, p), &name);
                 if let Ok(mut inbox) = inbox.lock() {
                     inbox.push(Reply {
+                        gone: None,
                         agent: name,
                         queue,
                         sent: None,
+                        ask,
                     });
                 }
                 if let Some(proxy) = proxy {
@@ -338,13 +472,19 @@ impl App {
         }
     }
 
-    fn waiting_store(&mut self, agent: &str, queue: Option<Queue>) {
+    pub(super) fn waiting_store(&mut self, agent: &str, queue: Option<Queue>, ask: u64) {
+        if self.waiting.scene_hold {
+            return;
+        }
         match queue {
             Some(mut queue) => {
-                let hidden = &self.waiting.hidden;
+                // Only an answer to a list asked for before the removal can be stale. A later
+                // one is what Core says now: a message another client put back is shown again.
+                let hidden = &mut self.waiting.hidden;
+                hidden.retain(|_, at| ask <= *at);
                 queue
                     .items
-                    .retain(|m| !hidden.contains(&(queue.session.clone(), m.id)));
+                    .retain(|m| !hidden.contains_key(&(queue.session.clone(), m.id)));
                 if self.waiting.lists.get(agent) != Some(&queue) {
                     // Something changed under the person's hands: an old refusal is not news.
                     if self.waiting.note.as_ref().is_some_and(|(a, _)| a == agent)
@@ -376,6 +516,52 @@ impl App {
         self.force_dirty = true;
     }
 
+    /// A button of a message that was not sent, in the notification centre.
+    pub(in crate::app) fn unsent_act(&mut self, row: &Value, act: panels::Act) {
+        let (Some(agent), Some(id)) = (row["agent"].as_str(), row["message_id"].as_u64()) else {
+            return;
+        };
+        let Some(msg) = self
+            .waiting
+            .gone
+            .iter()
+            .find(|g| g.agent == agent && g.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        match act {
+            panels::Act::CopyText => {
+                if self.copy_text(
+                    &mut crate::clipboard::RealClipboard,
+                    "The message",
+                    &msg.text,
+                ) {
+                    self.confirm("Copied");
+                }
+            }
+            panels::Act::SendText => {
+                self.set_overlay(Overlay::None);
+                self.give_unsent(&msg.agent, msg.id, &msg.text);
+            }
+            _ => match self
+                .rt
+                .call("agent.queue_remove", json!({"agent": agent, "id": id}))
+            {
+                Ok(_) => {
+                    self.waiting
+                        .gone
+                        .retain(|g| !(g.agent == agent && g.id == id));
+                    self.announce("Message removed".to_owned());
+                    self.read_inbox();
+                }
+                Err(e) => self.failed("Couldn\u{2019}t remove it", refusal(&e)),
+            },
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
     /// Takes the worker's answers into what the window draws from.
     pub(super) fn waiting_take_replies(&mut self) {
         let replies: Vec<Reply> = self
@@ -385,12 +571,20 @@ impl App {
             .map(|mut inbox| std::mem::take(&mut *inbox))
             .unwrap_or_default();
         for reply in replies {
-            if let Some((id, result)) = reply.sent {
-                self.waiting_sent(&reply.agent, id, result);
+            if let Some((gone, fresh)) = reply.gone {
+                self.waiting.gone_asked = true;
+                self.waiting.gone_read = true;
+                if let Some(gone) = gone {
+                    self.waiting_gone_store(gone, fresh);
+                }
+                continue;
+            }
+            if let Some((session, id, result)) = reply.sent {
+                self.waiting_sent(&reply.agent, &session, id, result);
                 continue;
             }
             self.waiting.asking.remove(&reply.agent);
-            self.waiting_store(&reply.agent, reply.queue);
+            self.waiting_store(&reply.agent, reply.queue, reply.ask);
         }
     }
 
@@ -400,7 +594,10 @@ impl App {
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
             self.waiting_frame(geometry);
-            if self.waiting.asking.is_empty() && self.waiting.stale.is_empty() {
+            if self.waiting.asking.is_empty()
+                && self.waiting.stale.is_empty()
+                && self.waiting.gone_read
+            {
                 return;
             }
             std::thread::sleep(Duration::from_millis(3));
@@ -417,8 +614,56 @@ impl App {
 
     /// A capture step `{"waiting": {"open": true, "remove": 0, "edit": 0}}` on the focused pane.
     pub(super) fn waiting_scene(&mut self, v: &Value) {
-        self.settle_waiting_for_capture();
+        // Only opening the list: what an earlier step set up stays as it is.
+        if v["open"] != true || v["remove"].is_u64() || v["edit"].is_u64() {
+            self.settle_waiting_for_capture();
+        }
         let pane = self.focused.clone();
+        // Capture only: synthetic "not sent" state, drawn as Core's would be.
+        if let Some(rows) = v["unsent"].as_array()
+            && let Some(agent) = self.waiting_agent(&pane)
+        {
+            self.waiting.scene_hold = true;
+            let session = self
+                .waiting
+                .lists
+                .get(&agent)
+                .map(|q| q.session.clone())
+                .unwrap_or_default();
+            self.waiting.lists.insert(
+                agent,
+                Queue {
+                    session,
+                    why: Why::Working,
+                    items: rows
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| Msg {
+                            id: (1 << 40) + i as u64,
+                            text: r["text"].as_str().unwrap_or("").to_owned(),
+                            unsent: true,
+                            maybe_sent: r["maybe_sent"] == true,
+                        })
+                        .collect(),
+                },
+            );
+        }
+        if let Some(rows) = v["gone"].as_array() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            self.waiting.gone = rows
+                .iter()
+                .enumerate()
+                .map(|(i, r)| Gone {
+                    agent: r["agent"].as_str().unwrap_or("agent").to_owned(),
+                    id: (1 << 40) + 100 + i as u64,
+                    text: r["text"].as_str().unwrap_or("").to_owned(),
+                    queued_ms: now.saturating_sub(r["ago_ms"].as_u64().unwrap_or(0)),
+                    maybe_sent: r["maybe_sent"] == true,
+                })
+                .collect();
+        }
         if let Some(i) = v["remove"].as_u64() {
             self.waiting_act(&pane, i as usize, Button::Remove);
         }
@@ -460,14 +705,19 @@ impl App {
                     json!({"agent": agent, "id": msg.id, "session": queue.session}),
                 );
                 match removed {
-                    Ok(_) => {
+                    Ok(done) => {
                         self.waiting_take_out(&agent, msg.id);
-                        self.waiting.undo = Some(Undo {
-                            agent: agent.clone(),
-                            session: queue.session,
-                            id: msg.id,
-                        });
-                        self.announce("Message removed. Undo is available".to_owned());
+                        // A message that was not sent is erased at once: nothing to take back.
+                        if done["undo"].is_null() {
+                            self.announce("Message removed".to_owned());
+                        } else {
+                            self.waiting.undo = Some(Undo {
+                                agent: agent.clone(),
+                                session: queue.session,
+                                id: msg.id,
+                            });
+                            self.announce("Message removed. Undo is available".to_owned());
+                        }
                     }
                     Err(e) => self.waiting_refused(&agent, refusal(&e)),
                 }
@@ -478,7 +728,11 @@ impl App {
 
     /// Send Now on the action worker: the row says "Sending…" and takes no second press.
     fn waiting_send(&mut self, agent: &str, session: &str, id: u64) {
-        if !self.waiting.sending.insert((agent.to_owned(), id)) {
+        if !self
+            .waiting
+            .sending
+            .insert((agent.to_owned(), session.to_owned(), id))
+        {
             return;
         }
         if self.waiting.sender.is_none() {
@@ -488,6 +742,7 @@ impl App {
         let proxy = self.proxy.clone();
         let params = json!({"agent": agent, "id": id, "session": session});
         let name = agent.to_owned();
+        let session_of = session.to_owned();
         let sent = self.waiting.sender.as_ref().is_some_and(|w| {
             w.submit(move |worker| {
                 let result = worker
@@ -496,9 +751,11 @@ impl App {
                     .map_err(|e| refusal(&e));
                 if let Ok(mut inbox) = inbox.lock() {
                     inbox.push(Reply {
+                        gone: None,
                         agent: name,
                         queue: None,
-                        sent: Some((id, result)),
+                        sent: Some((session_of, id, result)),
+                        ask: 0,
                     });
                 }
                 if let Some(proxy) = proxy {
@@ -507,15 +764,19 @@ impl App {
             })
         });
         if !sent {
-            self.waiting.sending.remove(&(agent.to_owned(), id));
+            self.waiting
+                .sending
+                .remove(&(agent.to_owned(), session.to_owned(), id));
             self.waiting_refused(agent, "Could not send it now. Try again".into());
         }
         self.force_dirty = true;
     }
 
     /// Core's answer to a Send Now.
-    fn waiting_sent(&mut self, agent: &str, id: u64, result: Result<(), String>) {
-        self.waiting.sending.remove(&(agent.to_owned(), id));
+    fn waiting_sent(&mut self, agent: &str, session: &str, id: u64, result: Result<(), String>) {
+        self.waiting
+            .sending
+            .remove(&(agent.to_owned(), session.to_owned(), id));
         match result {
             Ok(()) => {
                 self.waiting_take_out(agent, id);
@@ -557,7 +818,10 @@ impl App {
             if self.waiting.hidden.len() > 256 {
                 self.waiting.hidden.clear();
             }
-            self.waiting.hidden.insert((queue.session.clone(), id));
+            let asks = self.waiting.asks;
+            self.waiting
+                .hidden
+                .insert((queue.session.clone(), id), asks);
         }
         self.waiting.stale.insert(agent.to_owned());
     }

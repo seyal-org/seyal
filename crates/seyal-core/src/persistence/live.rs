@@ -324,6 +324,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .map_err(|e| bad(e.message))?;
     rt.save_layout();
     crate::persistence::restore::save_all(rt);
+    // What waits for agents and was not sent is on disk before the successor starts.
+    rt.persist_waiting();
 
     let history = super::restore::history_to_wire(rt);
     let mut envelope = json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),

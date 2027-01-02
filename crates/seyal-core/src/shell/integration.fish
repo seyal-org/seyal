@@ -45,6 +45,19 @@ if set -q SEYAL_FISH_DATA_DIR
     end
     set -e SEYAL_FISH_DATA_DIR SEYAL_FISH_XDG_UNSET
 end
+# fish 4 switches a keyboard protocol on at each prompt and then reads Shift+Return as a newline.
+# Seyal's Shift+Return and Control+Return are a plain Return at a prompt, so they submit the line.
+# The bindings are presets, the lowest priority: a person's own `bind` for these keys wins. They are
+# made at the first prompt, after fish has set up its own presets.
+if status is-interactive; and isatty stdout; and test (string match -r '^\d+' -- $version) -ge 4
+    function _seyal_return_keys --on-event fish_prompt
+        for mode in default insert
+            bind --preset -M $mode shift-enter execute
+            bind --preset -M $mode ctrl-enter execute
+        end
+        functions -e _seyal_return_keys
+    end
+end
 # A Kubernetes pane: say whether KUBECONFIG still starts with the pane's own file, at each
 # prompt and whenever it changes. fish 4 marks prompts itself but does not report this.
 if status is-interactive; and isatty stdout; and set -q SEYAL_KUBE_FRONT

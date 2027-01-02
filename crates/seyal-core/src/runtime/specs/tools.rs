@@ -113,7 +113,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.task_retry",
-        description: "Give a failed task again, with the same text, to the same agent, as a new task. Needs the task text Core still holds in memory; after a restart it answers task_text_gone. Allowed for a person and for the caller who gave the task",
+        description: "Give a failed task again, with the same text, to the same agent, as a new task. Needs the task text: Core holds it in memory, and on disk only with runs.save_text on; otherwise it answers task_text_gone after a restart. Allowed for a person and for the caller who gave the task",
         scope: "control",
         params: "{task:string, run:string}",
     },

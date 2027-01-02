@@ -835,6 +835,19 @@ impl Runtime {
         Ok(out)
     }
 
+    /// The program `shell.program` names, when it can start (see `shell_program::resolve`).
+    pub(crate) fn shell_program(
+        &self,
+    ) -> Result<Option<std::path::PathBuf>, crate::shell_program::Unusable> {
+        let value = self
+            .settings
+            .locked()
+            .get("shell.program")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        crate::shell_program::resolve(&value)
+    }
+
     pub(crate) fn setting_int(&self, key: &str) -> i64 {
         self.settings
             .locked()

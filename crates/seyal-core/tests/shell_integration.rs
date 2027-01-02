@@ -3,6 +3,8 @@ mod common;
 
 #[path = "shell_integration/command_results.rs"]
 mod command_results;
+#[path = "shell_integration/return_keys.rs"]
+mod return_keys;
 
 use std::{
     path::{Path, PathBuf},

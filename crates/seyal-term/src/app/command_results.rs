@@ -6,6 +6,7 @@
 //! The buttons show only while the pointer is on a command or it is chosen with the keys
 //! (`Command::PreviousPrompt`, `NextPrompt`), and only on cells that hold no text (`command_place`).
 
+use super::command_results_draw::ROWS;
 use super::*;
 use std::collections::HashMap;
 
@@ -104,6 +105,10 @@ pub(super) struct State {
     /// `commands_finished` of the session when `chosen` was set: a newer command ends the choice.
     pub chosen_at: u64,
     pub menu: Option<Menu>,
+    /// The Open Output view while it is up (`output_view`).
+    pub output: Option<super::output_view::OutputView>,
+    /// The command the right-click menu was opened on: session and id, kept until it is used.
+    pub menu_pick: Option<(String, u64)>,
     /// What the accessibility tree says about the strip now (set when it is drawn).
     pub a11y: Option<super::command_results_a11y::Shown>,
 }
@@ -181,7 +186,7 @@ impl App {
     }
 
     /// The command under the pointer, if the pointer is on a command of a pane that reports them.
-    fn command_under_pointer(&mut self) -> Option<Target> {
+    pub(super) fn command_under_pointer(&mut self) -> Option<Target> {
         if self.mouse_drag.is_some() || self.selecting.is_some() || self.pane_drag.is_some() {
             return None;
         }
@@ -305,14 +310,8 @@ impl App {
                 return false;
             };
             self.force_dirty = true;
-            if let Some(part) = hit.flatten()
-                && let Some(target) = self
-                    .views
-                    .iter()
-                    .find(|v| v.pane == menu.pane)
-                    .map(|v| v.session.clone())
-            {
-                self.copy_part(&target, Some(menu.id), part);
+            if let Some(row) = hit.flatten() {
+                self.menu_chosen(&menu, row);
             }
             self.sync();
             return true;
@@ -337,6 +336,8 @@ impl App {
             });
         } else if contains(laid.again, point) {
             self.run_again(&target.view.pane, &session, id);
+        } else if laid.open.is_some_and(|r| contains(r, point)) {
+            self.open_output(&session, &target.item);
         } else {
             return false;
         }
@@ -345,15 +346,32 @@ impl App {
         true
     }
 
+    /// A row of the dropdown was chosen: one of the copies, or Open Output.
+    pub(super) fn menu_chosen(&mut self, menu: &Menu, row: usize) {
+        let Some(session) = self
+            .views
+            .iter()
+            .find(|v| v.pane == menu.pane)
+            .map(|v| v.session.clone())
+        else {
+            return;
+        };
+        if let Some(part) = PARTS.get(row) {
+            self.copy_part(&session, Some(menu.id), *part);
+        } else {
+            self.open_command(&session, menu.id);
+        }
+    }
+
     fn command_menu_hover(&mut self) {
         let point = self.logical_pointer();
         let Some(target) = self.command_target() else {
             return;
         };
-        if let Some(Some(part)) = super::command_results_draw::menu_hit(self, &target, point)
+        if let Some(Some(row)) = super::command_results_draw::menu_hit(self, &target, point)
             && let Some(menu) = &mut self.commands.menu
         {
-            menu.selected = PARTS.iter().position(|p| *p == part).unwrap_or(0);
+            menu.selected = row;
         }
     }
 
@@ -375,19 +393,17 @@ impl App {
                 | NamedKey::Super
                 | NamedKey::Meta,
             ) => return true,
-            WinitKey::Named(NamedKey::ArrowDown) => menu.selected = (menu.selected + 1) % 3,
-            WinitKey::Named(NamedKey::ArrowUp) => menu.selected = (menu.selected + 2) % 3,
+            WinitKey::Named(NamedKey::ArrowDown) => menu.selected = (menu.selected + 1) % ROWS,
+            WinitKey::Named(NamedKey::ArrowUp) => menu.selected = (menu.selected + ROWS - 1) % ROWS,
             WinitKey::Named(NamedKey::Enter) => {
-                let (pane, id, part) = (menu.pane.clone(), menu.id, PARTS[menu.selected]);
+                let (chosen, row) = (std::mem::take(&mut menu.pane), menu.selected);
+                let menu = Menu {
+                    pane: chosen,
+                    id: menu.id,
+                    selected: row,
+                };
                 self.commands.menu = None;
-                if let Some(session) = self
-                    .views
-                    .iter()
-                    .find(|v| v.pane == pane)
-                    .map(|v| v.session.clone())
-                {
-                    self.copy_part(&session, Some(id), part);
-                }
+                self.menu_chosen(&menu, row);
             }
             _ => self.commands.menu = None,
         }
@@ -497,29 +513,7 @@ impl App {
         id: Option<u64>,
         part: Part,
     ) -> Result<Copied, seyal_protocol::ErrorBody> {
-        let mut params = json!({"session":session,"part":part.wire()});
-        if let Some(id) = id {
-            params["id"] = json!(id);
-        }
-        let mut joined = String::new();
-        let mut first: Option<Value> = None;
-        loop {
-            let reply = self.rt.call("session.copy_command", params.clone())?;
-            joined += reply["text"].as_str().unwrap_or("");
-            let next = reply["next_offset"].as_u64();
-            first.get_or_insert_with(|| reply.clone());
-            let Some(offset) = next else { break };
-            params["id"] = reply["result"]["id"].clone();
-            params["offset"] = json!(offset);
-            params["revision"] = reply["revision"].clone();
-        }
-        let first = first.unwrap_or(Value::Null);
-        Ok(Copied {
-            lines: first["lines"].as_u64().unwrap_or(0) as usize,
-            beginning_gone: first["beginning_gone"].as_bool().unwrap_or(false),
-            text: joined,
-            command: None,
-        })
+        read_all(&mut |m, p| self.rt.call(m, p), session, id, part)
     }
 
     /// Puts one part of a command on the clipboard and says what was copied.
@@ -574,6 +568,39 @@ impl App {
         );
         self.finish_paste(session.to_owned(), Some(text), result);
     }
+}
+
+/// The one read of a command's text: Copy Output, Run Again and Open Output all use it. `call`
+/// is the window's own or a worker's.
+pub(super) fn read_all(
+    call: &mut dyn FnMut(&str, Value) -> backend::CallResult,
+    session: &str,
+    id: Option<u64>,
+    part: Part,
+) -> Result<Copied, seyal_protocol::ErrorBody> {
+    let mut params = json!({"session":session,"part":part.wire()});
+    if let Some(id) = id {
+        params["id"] = json!(id);
+    }
+    let mut joined = String::new();
+    let mut first: Option<Value> = None;
+    loop {
+        let reply = call("session.copy_command", params.clone())?;
+        joined += reply["text"].as_str().unwrap_or("");
+        let next = reply["next_offset"].as_u64();
+        first.get_or_insert_with(|| reply.clone());
+        let Some(offset) = next else { break };
+        params["id"] = reply["result"]["id"].clone();
+        params["offset"] = json!(offset);
+        params["revision"] = reply["revision"].clone();
+    }
+    let first = first.unwrap_or(Value::Null);
+    Ok(Copied {
+        lines: first["lines"].as_u64().unwrap_or(0) as usize,
+        beginning_gone: first["beginning_gone"].as_bool().unwrap_or(false),
+        text: joined,
+        command: None,
+    })
 }
 
 pub(super) const PARTS: [Part; 3] = [Part::Output, Part::Command, Part::Both];

@@ -107,7 +107,9 @@ pub(super) fn over(text: &str) -> bool {
 
 /// Whether an accessibility panel is one that holds the keyboard while it is up.
 pub(super) fn owns(panel: u64) -> bool {
-    (A11Y_CX..A11Y_CX + 0x30_0000).contains(&panel) || panels::review_view::view_owns(panel)
+    (A11Y_CX..A11Y_CX + 0x30_0000).contains(&panel)
+        || panels::review_view::view_owns(panel)
+        || super::output_view::owns(panel)
 }
 
 /// Everything the two overlays and the pane hooks remember (`App::cx`).
@@ -336,7 +338,7 @@ impl App {
     pub(super) fn cx_open(&self) -> bool {
         match self.overlay {
             Overlay::QuickConnect => !closing(self),
-            Overlay::ConnectionsView | Overlay::ReviewView => true,
+            Overlay::ConnectionsView | Overlay::ReviewView | Overlay::OutputView => true,
             Overlay::None => self.chip_menu_open(),
             _ => false,
         }
@@ -346,7 +348,10 @@ impl App {
     pub(super) fn cx_draws(&self) -> bool {
         matches!(
             self.overlay,
-            Overlay::QuickConnect | Overlay::ConnectionsView | Overlay::ReviewView
+            Overlay::QuickConnect
+                | Overlay::ConnectionsView
+                | Overlay::ReviewView
+                | Overlay::OutputView
         ) || self.cx_open()
     }
 
@@ -432,6 +437,9 @@ impl App {
 
     /// The overlay is changing to `next`: the one to show instead, when the view was kept.
     pub(super) fn cx_leaving(&mut self, next: Overlay) -> Overlay {
+        if self.overlay == Overlay::OutputView {
+            self.commands.output = None;
+        }
         if matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView) {
             let dialog = matches!(next, Overlay::Confirm | Overlay::Palette | Overlay::Paste);
             if !(self.cx.under == Some(self.overlay) && dialog) {
@@ -627,8 +635,12 @@ impl App {
         self.cx.under = None;
         if matches!(
             self.overlay,
-            Overlay::QuickConnect | Overlay::ConnectionsView | Overlay::ReviewView
+            Overlay::QuickConnect
+                | Overlay::ConnectionsView
+                | Overlay::ReviewView
+                | Overlay::OutputView
         ) {
+            self.commands.output = None;
             self.set_overlay(Overlay::None);
         }
         self.force_dirty = true;
@@ -711,6 +723,7 @@ impl App {
             Overlay::QuickConnect => quick::key(self, key, text),
             Overlay::ConnectionsView => view::key(self, key, text),
             Overlay::ReviewView => self.review_view_key(key),
+            Overlay::OutputView => self.output_view_key(key, text),
             _ => false,
         };
         if !taken && *key == WinitKey::Named(NamedKey::Escape) {
@@ -722,6 +735,9 @@ impl App {
     /// all. Every field here, the searches too, can open or connect on Return.
     pub(super) fn cx_text(&mut self, text: &str) {
         // The review view takes no text: an input method or a paste goes nowhere.
+        if self.overlay == Overlay::OutputView {
+            return self.output_view_text(text);
+        }
         if self.chip_menu_open() || self.overlay == Overlay::ReviewView {
             return;
         }
@@ -776,6 +792,8 @@ impl App {
             self.chip_menu_pick((point[0], point[1]));
         } else if self.overlay == Overlay::QuickConnect {
             quick::click(self);
+        } else if self.overlay == Overlay::OutputView {
+            return self.output_view_press();
         } else if self.overlay == Overlay::ReviewView {
             if !contains(self.review_region(), point) {
                 // The sidebar and title bar close the view, and the press goes on.
@@ -834,6 +852,7 @@ impl App {
         match self.overlay {
             Overlay::QuickConnect => quick::hover(self),
             Overlay::ConnectionsView => view::hover(self),
+            Overlay::OutputView => self.output_view_hover(),
             Overlay::ReviewView => {
                 self.review_view_hover();
                 if let Some(window) = &self.window
@@ -859,6 +878,7 @@ impl App {
             Overlay::QuickConnect => quick::wheel(self, delta),
             Overlay::ConnectionsView => view::wheel(self, delta),
             Overlay::ReviewView => self.review_view_wheel(delta),
+            Overlay::OutputView => self.output_view_wheel(delta),
             _ => {}
         }
         self.force_dirty = true;
@@ -949,6 +969,7 @@ impl App {
             Overlay::QuickConnect => quick::draw(self, scene, width, height),
             Overlay::ConnectionsView => view::draw(self, scene, width, height),
             Overlay::ReviewView => self.review_view_draw(scene, width, height),
+            Overlay::OutputView => self.output_view_draw(scene, width, height),
             _ => {}
         }
     }
@@ -963,6 +984,7 @@ impl App {
         match self.overlay {
             Overlay::ConnectionsView => view::accessible(self),
             Overlay::ReviewView => self.review_view_accessible(),
+            Overlay::OutputView => self.output_view_accessible(),
             _ => quick::accessible(self),
         }
     }
@@ -981,12 +1003,21 @@ impl App {
         if !self.cx_open() {
             return self.overlay == Overlay::None && self.recovery_accessible_click(node);
         }
+        // The sidebar, the tabs and the window controls stay pressable under the output view.
+        if self.overlay == Overlay::OutputView
+            && !super::output_view::owns(node.0)
+            && self.outside_the_view(node)
+        {
+            self.cx_close();
+            return false;
+        }
         if self.chip_menu_open() {
             self.chip_menu_accessible_click(node);
         } else if owns(node.0) || node.0 >= a11y_ids::BOUND {
             match self.overlay {
                 Overlay::QuickConnect => quick::accessible_click(self, node),
                 Overlay::ReviewView => self.review_view_accessible_click(node.0),
+                Overlay::OutputView => self.output_view_accessible_click(node.0),
                 _ => {
                     if !view::page_accessible_click(self, node) {
                         view::accessible_click(self, node);
@@ -995,8 +1026,10 @@ impl App {
             }
         } else if node.0 == super::connections::A11Y_HOST_CHIP {
             self.cx_close();
-        } else if matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
-            && self.outside_the_view(node)
+        } else if matches!(
+            self.overlay,
+            Overlay::ConnectionsView | Overlay::ReviewView | Overlay::OutputView
+        ) && self.outside_the_view(node)
         {
             self.cx_close();
             return false;

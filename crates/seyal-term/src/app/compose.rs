@@ -192,6 +192,7 @@ impl App {
                     | Overlay::Sessions
                     | Overlay::ConnectionsView
                     | Overlay::ReviewView
+                    | Overlay::OutputView
             )
     }
     /// How long a popover takes to appear (240 ms, a dialog 300 ms, both on the spring) or to
