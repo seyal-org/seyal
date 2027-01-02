@@ -67,7 +67,7 @@ const NAMED: &[&str] = &[
     "left",
     "right",
 ];
-const MAX_USER: usize = 512;
+pub(crate) const MAX_USER: usize = 512;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Binding {
@@ -144,6 +144,21 @@ pub struct Registry {
     /// A change was dropped because saving is off, and whether that was reported once.
     change_dropped: bool,
     drop_reported: bool,
+    /// The keys (and the prefix setting, if it was changed) from before the last import or
+    /// reset, for one Undo. Held in memory only.
+    pub(crate) undo: Option<UndoPoint>,
+}
+
+/// What one Undo brings back.
+pub(crate) struct UndoPoint {
+    pub own: Own,
+    /// The `keys.prefix` setting before an import changed it.
+    pub prefix: Option<String>,
+}
+
+/// A prefix chord in Seyal's form, or why it cannot be one.
+pub(crate) fn parse_prefix_chord(raw: &str) -> Result<String, String> {
+    normalize_chord(raw, false)
 }
 
 #[cfg(test)]
@@ -241,7 +256,7 @@ fn binding(action: &str, params: &str) -> Binding {
 }
 
 /// The user's own bindings, where presets put them, and the stored ones that could not be used.
-type Own = (
+pub(crate) type Own = (
     BTreeMap<(String, String), Option<Binding>>,
     BTreeMap<(String, String), String>,
     Vec<(String, String, String)>,
@@ -331,6 +346,7 @@ impl Registry {
             loaded: status,
             change_dropped: false,
             drop_reported: false,
+            undo: None,
         }
     }
 
@@ -805,6 +821,12 @@ impl Runtime {
                         json!({"chord": chord, "context": context, "binding": reg.get(&context, &chord, &prefixes)})
                     }
                     None => {
+                        if !reg.user.is_empty() {
+                            reg.undo = Some(UndoPoint {
+                                own: before.clone(),
+                                prefix: None,
+                            });
+                        }
                         reg.user.clear();
                         reg.presets.clear();
                         reg.dropped.clear();

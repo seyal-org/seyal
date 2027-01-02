@@ -1042,6 +1042,22 @@ visibility = "advanced"
 settings_home = "shortcuts:Shortcut style"
 palette_destination = "Settings › Shortcuts › Shortcut style"
 
+["keys.import"]
+title = "Bring Your Keys…"
+description = "Read a file of keys and see what each one does before anything changes."
+group = "Settings"
+visibility = "advanced"
+settings_home = "shortcuts:Shortcut style"
+palette_destination = "Settings › Shortcuts › Shortcut style"
+
+["keys.undo"]
+title = "Undo Keyboard Shortcut Change"
+description = "Bring back the keys from before the last import or reset."
+group = "Settings"
+visibility = "advanced"
+settings_home = "shortcuts:Shortcut style"
+palette_destination = "Settings › Shortcuts › Shortcut style"
+
 ["config.reload"]
 title = "Reload Configuration File"
 description = "Apply changes made in config.toml."

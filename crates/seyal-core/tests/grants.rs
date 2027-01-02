@@ -424,6 +424,8 @@ const BANNED: &[&str] = &[
     "keys.preset",
     "keys.reset",
     "keys.unbind",
+    "keys.import",
+    "keys.undo",
     "clipboard.write",
     "clipboard.request",
     "approval.request",

@@ -2,6 +2,9 @@
 
 pub(crate) mod config;
 pub(crate) mod config_calls;
+pub(crate) mod keyimport;
+pub(crate) mod keyimport_map;
+pub(crate) mod keyimport_plan;
 pub(crate) mod keymap;
 pub(crate) mod keys;
 pub(crate) mod mux;

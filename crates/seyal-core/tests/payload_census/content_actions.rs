@@ -188,6 +188,10 @@ pub(super) const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("actions.search", "reply: limit"),
     ("keys.list", "reply: metadata class"),
     ("keys.export", "reply: metadata class"),
+    (
+        "keys.import",
+        "text or file at most 256 KiB, otherwise none of it is read; the reply lists at most 512 keys and every line left out",
+    ),
     ("history.policy", "control frame"),
     ("fan.start", "control frame"),
     (

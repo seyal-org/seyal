@@ -57,6 +57,9 @@ pty_input.rs terminal
 # workspace: layout, panes, sessions table, settings, themes, keys
 workspace workspace
 workspace/keys/move_binding.rs workspace
+workspace/keyimport.rs workspace
+workspace/keyimport_map.rs workspace
+workspace/keyimport_plan.rs workspace
 settings workspace
 layout workspace
 layout_api.rs workspace

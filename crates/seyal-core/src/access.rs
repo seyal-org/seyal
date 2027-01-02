@@ -722,7 +722,14 @@ pub(crate) fn as_pane_opener<T>(f: impl FnOnce() -> T) -> T {
 /// pressed, so only a person (no token: the window, or the command line from a terminal) sets one
 /// up. A token, even one with `control`, could otherwise run actions its own limits forbid. The gate
 /// refuses them, so a bridged or stored call is refused too.
-const KEY_CHANGES: &[&str] = &["keys.bind", "keys.unbind", "keys.reset", "keys.preset"];
+const KEY_CHANGES: &[&str] = &[
+    "keys.bind",
+    "keys.unbind",
+    "keys.reset",
+    "keys.preset",
+    "keys.import",
+    "keys.undo",
+];
 
 /// The one predicate for "acts with the person's own authority": the embedding app, or a
 /// connection holding every scope with no target or action limit and no grant (the window or the

@@ -256,6 +256,8 @@ appearance presets are generated from the current window.
 | Remove Keyboard Shortcut… | Stays until P20 stage 2 | Search | — | `keys.unbind` |
 | Reset Keyboard Shortcuts | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.reset` |
 | Keyboard Shortcut Style… | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.preset` |
+| Bring Your Keys… | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.import` |
+| Undo Keyboard Shortcut Change | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.undo` |
 | Reload Configuration File | Keep | Default | — | `config.reload` |
 | Create Configuration File | Stays until P20 stage 2 | Search | — | `config.init` |
 | Show Configuration File Location | Stays until P20 stage 2 | Search | — | `config.path` |

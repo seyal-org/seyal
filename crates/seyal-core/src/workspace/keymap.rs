@@ -207,7 +207,12 @@ struct A {
 
 impl Runtime {
     /// The actions added to the key registry; `None` for the ones the registry itself serves.
-    pub(crate) fn keymap_call(&self, method: &str, p: &Value) -> Option<CallResult> {
+    pub(crate) fn keymap_call(self: &std::sync::Arc<Self>, method: &str, p: &Value) -> Option<CallResult> {
+        match method {
+            "keys.import" => return Some(self.keys_import(p)),
+            "keys.undo" => return Some(self.keys_undo()),
+            _ => {}
+        }
         let f: fn(&Runtime, A) -> CallResult = match method {
             "keys.preset" => Runtime::keys_preset,
             "keys.doctor" => |rt, _| rt.keys_doctor(),
