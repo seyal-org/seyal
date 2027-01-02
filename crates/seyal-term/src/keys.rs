@@ -89,6 +89,8 @@ pub(crate) enum Command {
     OpenSettings,
     /// New Agent Task (Option+Command+N on macOS).
     NewAgentTask,
+    /// The workflows list: open it, or close it (Shift+Command+R on macOS).
+    RunWorkflow,
 }
 
 /// The legacy Reopen key freed by the shortcut update.
@@ -170,6 +172,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, true, Key::Char('k')) => Some(ToggleConnections),
             (false, true, Key::Char('l')) => Some(ChooseLayout),
             (false, false, Key::Char('i')) => Some(MovePane),
+            (false, true, Key::Char('r')) => Some(RunWorkflow),
             (true, true, Key::Char('k')) => Some(OpenConnections),
             (false, false, Key::Char('\\')) => Some(CompactSidebar),
             (true, false, Key::Char('\\')) => Some(ToggleSidebar),
@@ -198,6 +201,10 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
         };
     }
     // Other platforms.
+    // Run a Workflow: Ctrl+Alt+Shift+R (Ctrl+Shift+R still rotates a split).
+    if mods.ctrl && mods.alt && mods.shift && !mods.logo && key == Key::Char('r') {
+        return Some(RunWorkflow);
+    }
     if mods.ctrl && !mods.alt && !mods.logo {
         if !mods.shift {
             return match key {
@@ -256,7 +263,6 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
         };
     }
     // Pending picker packages. Install each default when its typed picker is available:
-    // Run a Workflow: Shift+Cmd+R (Ctrl+Alt+Shift+R; Ctrl+Shift+R still rotates a split).
     // Move Pane: Cmd+I (Ctrl+Shift+I) opens the move picker (Command::MovePane).
     None
 }
@@ -319,6 +325,7 @@ fn command_action(
         ToggleBroadcast => ("tab.broadcast", None),
         ChooseLayout => ("layout.choose", None),
         MovePane => ("pane.move", None),
+        RunWorkflow => ("workflow.list", None),
         ToggleConnections => ("connections.show", Some(("view", "quick"))),
         OpenConnections => ("connections.show", Some(("view", "manage"))),
         _ => return None,
@@ -444,6 +451,7 @@ pub(crate) fn command_title(command: Command) -> String {
         ToggleInbox => "Notifications",
         ChooseLayout => "Choose Layout…",
         MovePane => "Move Pane\u{2026}",
+        RunWorkflow => "Run a Workflow\u{2026}",
         ToggleConnections => "Quick Connect",
         OpenConnections => "Connections",
         CompactSidebar => "Sidebar Rail",
@@ -572,7 +580,7 @@ mod tests {
                 "{action} {variant:?}"
             );
         }
-        for (mods, key) in [(CMD, 'z'), (CMD, 'p'), (CMD_SHIFT, 'l'), (CMD_SHIFT, 'r')] {
+        for (mods, key) in [(CMD, 'z'), (CMD, 'p'), (CMD_SHIFT, 'l')] {
             assert_eq!(
                 window::window_chord(true, mods, window::Press::Text(&key.to_string())),
                 None
@@ -582,9 +590,8 @@ mod tests {
                 None
             );
         }
-        for (mods, key) in [(CMD, 'p'), (CMD_SHIFT, 'r')] {
-            assert_eq!(command(true, mods, c(key)), None);
-        }
+        assert_eq!(command(true, CMD, c('p')), None);
+        assert_eq!(command(true, CMD_SHIFT, c('r')), Some(RunWorkflow));
         assert_eq!(
             window::pane_chord(true, CMD, window::Press::Text("i"))
                 .unwrap()

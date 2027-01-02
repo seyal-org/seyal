@@ -1003,6 +1003,7 @@ impl App {
         }
         self.waiting.a11y = super::waiting_a11y::shown(self);
         super::waiting_draw::draw(self, &mut chrome, colors);
+        self.workflows_run_draw(&mut chrome, colors);
         panels::draw_popups(
             &mut chrome,
             &self.popup_layout(),

@@ -16,12 +16,15 @@ const PAD: f32 = 10.0;
 const FOOT: f32 = 40.0;
 const NOTE: f32 = 26.0;
 const TOP: f32 = 74.0;
+pub(super) const NEW_LABEL: &str = "New\u{2026}";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Hit {
     Row(usize),
     Menu(usize),
     Undo,
+    /// Save as a workflow.
+    New,
 }
 
 pub(super) struct Layout {
@@ -84,11 +87,18 @@ impl Layout {
         let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + FOOT + if note { NOTE } else { 0.0 };
         let height_all = (fixed + body).min(room);
         let card = [left, top, w, height_all];
+        let new_w = kit::button_width(NEW_LABEL, None, false);
         let field = [
             card[0] + PAD,
             card[1] + PAD,
-            (w - 2.0 * PAD).max(0.0),
+            (w - 2.0 * PAD - new_w - 8.0).max(0.0),
             kit::FIELD_HEIGHT,
+        ];
+        let new_rect = [
+            field[0] + field[2] + 8.0,
+            field[1] + (kit::FIELD_HEIGHT - kit::BUTTON_HEIGHT) * 0.5,
+            new_w,
+            kit::BUTTON_HEIGHT,
         ];
         let list_top = field[1] + field[3] + 8.0;
         let foot = [card[0], card[1] + card[3] - FOOT, w, FOOT];
@@ -140,6 +150,9 @@ impl Layout {
                 }
                 y += h;
             }
+        }
+        if state.menu.is_none() {
+            controls.push((new_rect, Hit::New));
         }
         if state.undo.is_some()
             && let Some(note) = note_rect
@@ -269,6 +282,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     if app.workflows.form.is_some() {
         return super::ask_draw::draw(app, scene, width, height);
     }
+    if app.workflows.save.is_some() {
+        return super::save_draw::draw(app, scene, width, height);
+    }
     let state = &app.workflows;
     let colors = app.chrome_colors();
     let layout = Layout::new(width, height, state);
@@ -344,6 +360,17 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         );
     }
     for (rect, hit) in &layout.controls {
+        if *hit == Hit::New {
+            kit::pill_button(
+                scene,
+                *rect,
+                NEW_LABEL,
+                kit::ButtonKind::Secondary,
+                kit::ButtonState::default(),
+                None,
+                colors,
+            );
+        }
         if *hit == Hit::Undo {
             kit::pill_button(
                 scene,
@@ -511,6 +538,9 @@ pub(super) fn accessible(app: &App) -> panels::AccessiblePanel {
     if let Some(form) = &state.form {
         return super::ask_draw::accessible(form);
     }
+    if let Some(save) = &state.save {
+        return super::save_draw::accessible(save);
+    }
     let mut rows = Vec::new();
     {
         let field = if state.query.is_empty() {
@@ -574,7 +604,8 @@ pub(super) fn accessible(app: &App) -> panels::AccessiblePanel {
 
 impl App {
     pub(in crate::app) fn workflows_accessible_click(&mut self, node: u64) {
-        if self.workflows_form_accessible_click(node) {
+        if self.workflows_form_accessible_click(node) || self.workflows_save_accessible_click(node)
+        {
         } else if node == A11Y_UNDO {
             self.workflows_undo();
         } else if let Some(menu) = &self.workflows.menu {

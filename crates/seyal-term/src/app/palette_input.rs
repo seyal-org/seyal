@@ -203,6 +203,7 @@ impl App {
             && action_matches(&palette_rows::recording_toggle(), &form::fold(&asked));
         let latest = self.palette_latest.clone();
         let hook = self.palette_hook.clone();
+        let workflow_project = self.form_context().cwd;
         // The place's own commands are asked for by id: Core's first page may not hold them.
         let here_ids: Vec<&'static str> = if browsing {
             self.palette_place().commands()
@@ -300,6 +301,7 @@ impl App {
                         },
                         "search": search,
                         "panes": panes,
+                        "workflows": workflows::palette_read(worker, &pane_query, workflow_project.as_deref()),
                         "favorites": favorites,
                         "favorite_rows": saved_rows,
                         "captures": captures,
@@ -520,6 +522,9 @@ impl App {
             && pane_rows[0]["objective_match"].as_str().is_some())
         .then(|| palette_rows::key_of(&pane_rows[0]).to_owned());
         rows.extend(pane_rows);
+        if offset == 0 {
+            rows.extend(workflows::palette_rows(&reply["workflows"]));
+        }
         // The row named by what was typed comes first; sections follow their best row.
         rows.sort_by_key(|row| super::palette::title_rank(row, &query));
         let all_rows = query.is_empty().then(|| rows.clone());
@@ -536,7 +541,14 @@ impl App {
             let section = row["section"].as_str().unwrap_or("");
             if !matches!(
                 section,
-                "Favorites" | "Recent" | "Popular" | "Advanced" | "Tabs" | "Panes" | "More"
+                "Favorites"
+                    | "Recent"
+                    | "Popular"
+                    | "Advanced"
+                    | "Tabs"
+                    | "Panes"
+                    | "Workflows"
+                    | "More"
             ) {
                 row["section"] = json!(palette_rows::ACTION_SECTION);
             }
@@ -825,6 +837,9 @@ impl App {
         let Some(row) = self.filtered.get(index).cloned() else {
             return;
         };
+        if row["kind"] == "workflow" {
+            return self.open_workflow_row(&row);
+        }
         if row["kind"] == "pane" {
             if let Some(workspace) = row["workspace"].as_str() {
                 let _ = self
@@ -939,6 +954,10 @@ impl App {
                 return self.hide_first_steps();
             }
             layout_picker::ACTION => return self.open_layout_picker(),
+            "workflow.list" => {
+                self.set_overlay(Overlay::None);
+                return self.open_workflows(None);
+            }
             "pane.move" => {
                 return match row["preset"]["pane"].as_str() {
                     Some(pane) => self.open_move_picker(move_pick::Source::Pane(pane.to_owned())),

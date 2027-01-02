@@ -406,6 +406,15 @@ impl App {
         }
     }
 
+    /// What a workflow run's pane shows, given to an agent chosen there.
+    pub(in crate::app) fn give_run_text(&mut self, text: &str) {
+        let lines = prepare(text);
+        if lines.total == 0 {
+            return self.confirm("The run has not printed anything yet");
+        }
+        self.open_give(lines, None);
+    }
+
     fn open_give(&mut self, chosen: Lines, whole: Option<Lines>) {
         if chosen.total == 0 {
             return self.confirm("There is nothing to give");

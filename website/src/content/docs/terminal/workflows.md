@@ -42,9 +42,23 @@ Set `quit.behavior = "keep"` to leave shells running when you close or quit, or 
 
 See [session state and restore](/terminal/session-state/) before ending the service or rebooting.
 
+## Run a workflow from the window
+
+**Not in release 1.0.0.** A workflow is a few commands you keep and run again. Open the list with the play button in the title bar, with **Shift+Cmd+R** (**Ctrl+Alt+Shift+R** on Linux), or by typing part of its name or of a command in **Jump to Anything**. The list shows what you pinned, what belongs to this project and what is only on this Mac. It opens under the button, or in the middle when the button is not on screen.
+
+- **Find one.** Type a part of its name or of any command in it. Each row says what it asks for, for example "Asks for version and where. 4 steps", on the right the last time it ran, its key, or "New, look first" for a project file nobody has looked at yet.
+- **Run one that asks nothing.** Press **Return** or click the row. It runs in a new pane beside yours, and you see everything it prints as it comes, so you can search it, copy it or give it to an agent. Nothing is typed into a shell you are using.
+- **More on a row.** Press **Cmd+K** (**Ctrl+K**) for Run, Pin or Unpin, Give It a Key, Copy Commands and Delete. Delete offers Undo.
+- **One that asks.** A card asks for every value first, filled with the last answer, and shows the exact commands while you type: a value is always one piece of text for the shell, whatever it holds. A secret is typed hidden, is never shown, read out, saved or kept in the run, and reaches its step as a variable. **Type It, Do Not Run** puts the one line at the prompt of the pane you came from and never runs it; it refuses when a program is running there.
+- **Read before it runs.** A workflow from a project file shows every line of every command, wrapped, with line breaks and hidden characters made visible, and **Run After Reading** works only after you have scrolled to the end; a change of the file starts that again. On a production place, such as a saved server, the card names it and asks again, even for a workflow that asks nothing; nothing runs by itself when you connect or start Seyal.
+- **What happened.** While a run is going, and after it stopped short, a card at the bottom of its pane lists the steps: which passed, which failed and which did not start. **Stop** ends the running step and what it started. **Run Again From Step 3** goes on from the step that failed, with the same values, in a new pane. **Give to Agent…** hands the pane's text to an agent. Closing the list or the card does not end a run, and Activity keeps one line for it, without its output or any secret.
+- **Save one.** **New…** (or **Cmd+N** in the list) opens Save as a workflow: a name, the steps (the newest five commands that finished in this tab, in the order they ran; a failed one starts left out), the parts to ask for each time (select a part of a command, name it and choose **Ask for Selection**; the same name is asked once), and where to keep it: only on this Mac, or in the project for everyone who has it. Nothing runs when you save.
+
+The steps of a run use your own shell and its start files, so the tools a start file sets up are the ones the steps find.
+
 ## Save and run a workflow through Core
 
-**Not in release 1.0.0.** These actions are available in builds that include the saved workflow action registry. Run `seyal --ctl help workflow.run` to check your build. Workflows are reached through the CLI, MCP and agents only. The window has no workflow list, picker or run card yet. By default a run uses its own child process and shows no output; you can ask for a pane of its own (below).
+**Not in release 1.0.0.** These actions are available in builds that include the saved workflow action registry. Run `seyal --ctl help workflow.run` to check your build. They are what the window above uses, and what the CLI, MCP and agents use. By default a run through them uses its own child process and shows no output; you can ask for a pane of its own (below).
 
 A workflow is a TOML definition with a name, a place and ordered steps. This example asks for one value and passes it to the command as one shell argument.
 

@@ -29,5 +29,65 @@ mod list_tests;
 mod model;
 #[path = "workflows/row_menu.rs"]
 mod row_menu;
+#[path = "workflows/run_card.rs"]
+mod run_card;
+#[cfg(test)]
+#[path = "workflows/run_card_tests.rs"]
+mod run_card_tests;
+#[path = "workflows/save.rs"]
+mod save;
+#[path = "workflows/save_draw.rs"]
+mod save_draw;
+#[path = "workflows/save_input.rs"]
+mod save_input;
+#[cfg(test)]
+#[path = "workflows/save_tests.rs"]
+mod save_tests;
 
 pub(super) use list::State;
+
+/// The palette's worker asks for the workflows that fit what is typed, beside the commands.
+pub(super) fn palette_read(
+    worker: &mut dispatch::ServiceWorker,
+    query: &str,
+    project: Option<&str>,
+) -> Value {
+    if query.is_empty() {
+        return Value::Null;
+    }
+    let mut params = json!({"query": query, "limit": 6});
+    if let Some(project) = project {
+        params["project"] = json!(project);
+    }
+    worker.call("workflow.list", params).unwrap_or(Value::Null)
+}
+
+/// Palette rows for what `palette_read` found: a workflow is a row of its own kind, run by the
+/// list it comes from.
+pub(super) fn palette_rows(reply: &Value) -> Vec<Value> {
+    reply["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(model::Item::read)
+        .map(|item| {
+            json!({
+                "kind": "workflow",
+                "key": format!("workflow:{}:{}", item.project.as_deref().unwrap_or(""), item.id),
+                "title": item.name, "name": item.name, "group": "Workflows", "section": "Workflows",
+                "description": item.summary(), "icon": "run", "available": true,
+                "workflow": item.selector(),
+            })
+        })
+        .collect()
+}
+
+impl App {
+    /// A workflow chosen in the palette: the list opens on it and acts as Return does there.
+    pub(in crate::app) fn open_workflow_row(&mut self, row: &Value) {
+        let id = row["workflow"]["id"].as_str().unwrap_or("").to_owned();
+        let project = row["workflow"]["project"].as_str().map(str::to_owned);
+        self.set_overlay(Overlay::None);
+        self.open_workflows_with(None, Some((id, project)));
+    }
+}

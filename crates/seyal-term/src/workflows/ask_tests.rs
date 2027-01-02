@@ -946,3 +946,120 @@ mod review {
         );
     }
 }
+
+#[cfg(feature = "embedded")]
+pub(in crate::app) mod type_it {
+    use super::*;
+
+    /// A bash tab of the test's own: the program a new pane starts is a bash that keeps to a
+    /// private home (an environment cannot say so: a pane refuses `HOME` and `SHELL`), shell
+    /// integration on, at its prompt.
+    pub(in crate::app) fn shell_tab(app: &mut App, dir: &std::path::Path) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(dir.join(".bash_profile"), "PS1='$ '\n").unwrap();
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let wrapper = dir.join("bin/bash");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nHOME='{}' INPUTRC=/dev/null exec /bin/bash \"$@\"\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        app.call(
+            "settings.set",
+            json!({"key": "shell.program", "value": wrapper}),
+        );
+        let ws = app.call("workspace.create", json!({"name": "T"}))["workspace"]
+            .as_str()
+            .expect("workspace")
+            .to_owned();
+        let made = app.call("tab.create", json!({"workspace": ws, "cwd": dir}));
+        app.refresh_layout();
+        made["session"].as_str().expect("a session").to_owned()
+    }
+
+    fn wait(what: &str, mut done: impl FnMut() -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !done() {
+            assert!(std::time::Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    #[test]
+    fn type_it_puts_the_line_at_a_real_prompt_and_runs_nothing_and_a_running_program_refuses_it() {
+        let mut app = crate::app::ui_tests::empty_app();
+        let dir = crate::test_support::unique_dir("wf-typeit");
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = shell_tab(&mut app, &dir);
+        app.rt
+            .call(
+                "workflow.save",
+                json!({"id": "mark", "source": "name = 'Mark'\nplace = 'mac'\n[[prompts]]\nname = 'file'\nkind = 'text'\n[[steps]]\ncommand = 'touch {{file}}'\n"}),
+            )
+            .expect("saved");
+        app.workflows.session = Some(session.clone());
+        // The shell reports its prompt a moment after it starts: ask until Core takes the line.
+        let mut typed = false;
+        wait("the prompt", || {
+            app.overlay = Overlay::None;
+            app.popover_transition = None;
+            app.open_workflows(None);
+            app.workflows.session = Some(session.clone());
+            app.workflows_activate(0);
+            let Some(form) = app.workflows.form.as_mut() else {
+                return false;
+            };
+            form.fields[0].value = "typed-marker".into();
+            form.fresh = true;
+            app.workflows_form_run(true);
+            typed = !app.cx_open();
+            typed
+        });
+        // The text is on the prompt, and nothing was submitted.
+        let seen = app
+            .rt
+            .call(
+                "session.wait",
+                json!({"session": session, "contains": "touch typed-marker", "timeout_ms": 20000}),
+            )
+            .expect("waited");
+        assert_eq!(seen["matched"], true);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(!dir.join("typed-marker").exists(), "Type It runs nothing");
+        // Clear the line, then start a program: while it runs, the line is refused.
+        app.rt
+            .call(
+                "session.send_key",
+                json!({"session": session, "key": "u", "ctrl": true}),
+            )
+            .unwrap();
+        app.rt
+            .call(
+                "session.type_text",
+                json!({"session": session, "text": "sleep 20\n"}),
+            )
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        app.overlay = Overlay::None;
+        app.popover_transition = None;
+        app.open_workflows(None);
+        app.workflows.session = Some(session.clone());
+        app.workflows_activate(0);
+        app.workflows.form.as_mut().expect("a card").fields[0].value = "refused-marker".into();
+        app.workflows.form.as_mut().expect("a card").fresh = true;
+        app.workflows_form_run(true);
+        let wrong = app.workflows.form.as_ref().and_then(|f| f.wrong.clone());
+        assert!(wrong.is_some(), "a program in the pane refuses Type It");
+        app.rt
+            .call(
+                "session.send_key",
+                json!({"session": session, "key": "c", "ctrl": true}),
+            )
+            .unwrap();
+        crate::test_support::remove_own(dir).unwrap();
+    }
+}

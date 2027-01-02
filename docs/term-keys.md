@@ -36,6 +36,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Zoom or restore a pane (**Not in release 1.0.0**) | ⇧⌘↵ | None by default |
 | Reopen the last closed pane or tab (**Not in release 1.0.0**) | ⇧⌘T | Ctrl+Alt+Shift+T |
 | Broadcast typing to every pane of the tab | ⌥⌘I | Ctrl+Alt+Shift+I (**Not in release 1.0.0**) |
+| Run a Workflow (the list of saved workflows) | ⇧⌘R | Ctrl+Alt+Shift+R (**Not in release 1.0.0**) |
 | Workspace quick slot 1–9 | ⌘⌥1–⌘⌥9 | Ctrl+Alt+1–9 |
 | Right panel, Activity | ⌘⌥0 | Ctrl+Alt+0 |
 | Line start / end (to the program) | ⌘← / ⌘→ | Home / End |

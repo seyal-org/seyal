@@ -621,7 +621,15 @@ impl App {
                 form.wrong = Some((None, "Read the commands first, then run again.".into()));
             }
             None => {
-                // Core opened the pane and runs it there; the card has done its work.
+                // Core opened the pane and runs it there; the card has done its work. What the
+                // person saw is what the run's card lists.
+                if let (Some(run), Some(form)) = (body["run_id"].as_str(), &self.workflows.form) {
+                    let commands = form
+                        .commands
+                        .clone()
+                        .unwrap_or_else(|| form.template.clone());
+                    self.workflows.runs.remember(run, commands);
+                }
                 self.workflows.form = None;
                 self.close_workflows();
             }

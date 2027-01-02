@@ -783,6 +783,7 @@ impl App {
             }
         }
         if self.waiting_press()
+            || self.workflows_run_press()
             || self.command_press()
             || self.begin_agents_drag()
             || self.begin_sidebar_drag()

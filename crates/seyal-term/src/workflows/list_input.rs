@@ -21,6 +21,9 @@ impl App {
         if self.workflows.form.is_some() {
             return self.workflows_form_key(key, text);
         }
+        if self.workflows.save.is_some() {
+            return self.workflows_save_key(key, text);
+        }
         if self.workflows.starting() && named != Some(NamedKey::Escape) {
             // A run is on its way: nothing is edited, and Return cannot start it twice.
             return true;
@@ -69,6 +72,13 @@ impl App {
             && !self.modifiers.shift_key()
         {
             self.workflows_undo();
+            return true;
+        }
+        if primary
+            && matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("n"))
+            && !self.modifiers.shift_key()
+        {
+            self.workflows_new();
             return true;
         }
         if self.is_actions_key(key) {
@@ -146,6 +156,9 @@ impl App {
         if self.workflows.form.is_some() {
             return self.workflows_form_text(text);
         }
+        if self.workflows.save.is_some() {
+            return self.workflows_save_text(text);
+        }
         if self.workflows.menu.is_some() || self.workflows.starting() {
             return;
         }
@@ -171,6 +184,9 @@ impl App {
         if self.workflows.form.is_some() {
             return self.workflows_form_click();
         }
+        if self.workflows.save.is_some() {
+            return self.workflows_save_click();
+        }
         let point = self.logical_pointer();
         let layout = Layout::for_app(self);
         if !scene::contains(layout.card, point) {
@@ -179,6 +195,7 @@ impl App {
         }
         match layout.hit(point) {
             Some(Hit::Undo) => self.workflows_undo(),
+            Some(Hit::New) => self.workflows_new(),
             Some(Hit::Menu(index)) => {
                 if let Some(menu) = &self.workflows.menu {
                     let item = menu.item;
@@ -193,7 +210,9 @@ impl App {
                 }
             }
             Some(Hit::Row(index))
-                if self.workflows.menu.is_none() && self.workflows.form.is_none() =>
+                if self.workflows.menu.is_none()
+                    && self.workflows.form.is_none()
+                    && self.workflows.save.is_none() =>
             {
                 self.workflows.selected = index;
                 self.workflows_activate(index);
@@ -253,7 +272,7 @@ impl App {
         if self.workflows.form.is_some() {
             return self.workflows_form_scroll(lines);
         }
-        if lines == 0 || self.workflows.menu.is_some() {
+        if lines == 0 || self.workflows.menu.is_some() || self.workflows.save.is_some() {
             return;
         }
         let total = model::lines(&self.workflows.items).len();

@@ -450,6 +450,49 @@ mod window {
     }
 
     #[test]
+    fn the_shortcut_opens_the_list_and_the_same_key_closes_it() {
+        let (mut app, _) = app_with_real_tabs(1);
+        saved(&app, "word", SOURCE);
+        app.run_command(keys::Command::RunWorkflow);
+        assert_eq!(app.overlay, Overlay::Workflows);
+        assert_eq!(app.workflows.items.len(), 1);
+        app.run_command(keys::Command::RunWorkflow);
+        assert!(!app.cx_open());
+    }
+
+    #[test]
+    fn a_workflow_shows_in_jump_to_anything_beside_commands_and_opens_the_list_on_it() {
+        let (mut app, _) = app_with_real_tabs(1);
+        saved(
+            &app,
+            "ask",
+            "name = 'Ask'\nplace = 'mac'\n[[prompts]]\nname = 'who'\nkind = 'text'\n[[steps]]\ncommand = 'echo {{who}}'\n",
+        );
+        let found = app
+            .rt
+            .call("workflow.list", json!({"query": "echo"}))
+            .expect("listed");
+        app.palette_hook = Some(std::sync::Arc::new(
+            move |_| json!({"search": {"results": []}, "agents": [], "workflows": found.clone()}),
+        ));
+        app.open_palette_list("");
+        app.query = "echo".into();
+        app.refilter_now();
+        app.settle_palette();
+        let at = app
+            .filtered
+            .iter()
+            .position(|row| row["kind"] == "workflow")
+            .expect("a workflow row");
+        assert_eq!(app.filtered[at]["section"], "Workflows");
+        assert_eq!(app.filtered[at]["title"], "Ask");
+        app.run_palette_entry(at);
+        assert_eq!(app.overlay, Overlay::Workflows);
+        // It asks for a value, so its card shows the commands instead of running it.
+        assert!(app.workflows.form.is_some(), "{:?}", app.workflows.message);
+    }
+
+    #[test]
     fn the_last_run_shows_on_the_row() {
         let (mut app, _) = app_with_real_tabs(1);
         saved(&app, "word", SOURCE);

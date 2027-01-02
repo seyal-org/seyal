@@ -1,10 +1,15 @@
 //! The list's state and what it asks Core: the list, the last runs, a run, a pin, a delete.
 
-use super::{ask, model::Item, row_menu::Choice, *};
+use super::{ask, model::Item, row_menu::Choice, run_card, *};
 use std::{collections::BTreeMap, time::Duration};
 
 /// How long a run may be on its way without an answer before the window says it does not know.
 const LOST_AFTER: Duration = Duration::from_secs(30);
+
+/// The owner tags of what the list asks that outlives it: the runs, the commands of a run just
+/// started, and Stop or Run Again on a run card.
+pub(super) const STARTED_OWNER: &str = "workflow_started";
+pub(super) const RUN_ACT_OWNER: &str = "workflow_run_act";
 
 /// The owner tag on every request of the list (`cx::requests`).
 pub(super) const OWNER: &str = "workflows";
@@ -30,6 +35,8 @@ pub(in crate::app) enum Op {
     Pin,
     Delete(String),
     Undo,
+    /// Save as a workflow.
+    SaveNew,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +66,8 @@ pub(in crate::app) struct State {
     pub(super) menu: Option<Menu>,
     /// The card that asks for values and shows the commands.
     pub(super) form: Option<ask::Form>,
+    /// The form that saves a workflow.
+    pub(super) save: Option<super::save::Save>,
     pub(super) message: Option<String>,
     /// The revision that brings back the workflow just deleted.
     pub(super) undo: Option<(u64, String)>,
@@ -69,8 +78,12 @@ pub(in crate::app) struct State {
     pub(super) starting_row: Option<(String, Option<String>)>,
     /// How long a run may be on its way before the window stops saying so (a test sets it).
     pub(super) lost_after: Option<Duration>,
+    /// The runs: their cards stay while the list is closed.
+    pub(in crate::app) runs: run_card::Runs,
     /// When each workflow last ran, by name, in milliseconds.
     pub(super) last_runs: BTreeMap<String, u64>,
+    /// A workflow chosen in the palette: acted on as soon as the list has it.
+    pub(super) then_run: Option<(String, Option<String>)>,
     /// The folder the list was asked for, and whether that ask was refused.
     pub(super) project: Option<String>,
     /// The folder of the pane the list was opened from: where a workflow of this Mac runs.
@@ -159,11 +172,16 @@ impl State {
 
 impl App {
     /// Opens the list, or closes it when it is up. `anchor` is the button it opens under.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "the button and the key come with the last stage")
-    )]
     pub(in crate::app) fn open_workflows(&mut self, anchor: Option<[f32; 4]>) {
+        self.open_workflows_with(anchor, None);
+    }
+
+    /// Opens the list, and when `then_run` names a workflow, acts on it as Return does.
+    pub(in crate::app) fn open_workflows_with(
+        &mut self,
+        anchor: Option<[f32; 4]>,
+        then_run: Option<(String, Option<String>)>,
+    ) {
         let fading = matches!(self.popover_transition, Some((_, false)));
         if self.overlay == Overlay::Workflows && !fading {
             self.close_workflows();
@@ -186,7 +204,15 @@ impl App {
                 self.workflows.lost_after,
             )
         });
+        // What ran stays known while the list is closed.
+        let (runs, last_runs) = (
+            std::mem::take(&mut self.workflows.runs),
+            std::mem::take(&mut self.workflows.last_runs),
+        );
         self.workflows = State {
+            runs,
+            last_runs,
+            then_run,
             project: context.cwd.clone(),
             cwd: context.cwd,
             session: self.active_session().map(str::to_owned),
@@ -221,6 +247,7 @@ impl App {
     /// the card, so no way of closing has to remember to drop it.
     pub(in crate::app) fn workflows_left(&mut self) {
         self.workflows.form = None;
+        self.workflows.save = None;
     }
 
     pub(super) fn workflows_send(&mut self, action: &str, op: Op, params: Value) {
@@ -258,16 +285,6 @@ impl App {
             params["project"] = json!(project);
         }
         self.workflows_send("workflow.list", Op::List, params);
-    }
-
-    /// The runs Core keeps, for the date on each row. Asked once; the list does not wait for it.
-    fn workflows_runs_read(&mut self) {
-        let id = cx::requests::next();
-        self.launch_asked(
-            "workflow.runs".into(),
-            json!({}),
-            cx::requests::tag(RUNS_OWNER, id),
-        );
     }
 
     /// Return or a click on a row.
@@ -368,6 +385,14 @@ impl App {
                 self.workflows_runs_answered(reply);
                 return true;
             }
+            Some(STARTED_OWNER) => {
+                self.workflows_commands_answered(reply);
+                return true;
+            }
+            Some(RUN_ACT_OWNER) => {
+                self.workflows_run_act_answered(reply);
+                return true;
+            }
             _ => return false,
         }
         let pending = self
@@ -425,6 +450,10 @@ impl App {
                     self.workflows_check();
                 }
                 Op::FormRun => self.workflows_form_failed(error, false),
+                Op::SaveNew => {
+                    let code = body["error"]["code"].as_str().unwrap_or("").to_owned();
+                    self.workflows_saved(Err((code, error)));
+                }
                 _ => self.workflows.message = Some(error),
             }
             return true;
@@ -434,6 +463,7 @@ impl App {
             Op::Run(index) => self.workflows_ran(index, body),
             Op::Check => self.workflows_checked(body),
             Op::FormRun => self.workflows_form_ran(body),
+            Op::SaveNew => self.workflows_saved(Ok(())),
             Op::Read(index, purpose) => self.workflows_read_done(index, purpose, body),
             Op::Pin => self.workflows_list(),
             Op::Delete(name) => {
@@ -527,6 +557,7 @@ impl App {
 
     fn workflows_runs_answered(&mut self, reply: &Value) {
         let body = cx::requests::body(reply);
+        self.workflows_runs_store(body);
         self.workflows.last_runs.clear();
         for run in body.as_array().into_iter().flatten() {
             if let (Some(name), Some(at)) = (run["name"].as_str(), run["created_ms"].as_u64()) {
@@ -565,6 +596,16 @@ impl App {
             .unwrap_or(0);
         self.workflows.first = 0;
         self.workflows.phase = Phase::Ready;
+        if let Some((id, project)) = self.workflows.then_run.take()
+            && let Some(at) = self
+                .workflows
+                .items
+                .iter()
+                .position(|item| item.id == id && item.project == project)
+        {
+            self.workflows.selected = at;
+            self.workflows_activate(at);
+        }
     }
 
     /// A workflow that asks nothing was sent to Core: it started, or Core wants it looked at.
@@ -573,7 +614,13 @@ impl App {
             // Project commands to read, or a protected place to agree on: the card does both.
             return self.workflows_read(index, Purpose::Card);
         }
-        // The pane is Core's and shows the run; the list has done its work.
+        // The pane is Core's and shows the run; the list has done its work. Its card wants the
+        // commands, which Core gives from the saved workflow.
+        if let (Some(run), Some(item)) = (body["run_id"].as_str(), self.workflows.items.get(index))
+        {
+            let (run, item) = (run.to_owned(), item.clone());
+            self.workflows_want_commands(&run, &item);
+        }
         self.close_workflows();
     }
 

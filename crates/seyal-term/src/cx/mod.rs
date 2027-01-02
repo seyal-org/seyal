@@ -506,6 +506,7 @@ impl App {
 
     /// One Core event.
     pub(super) fn cx_event(&mut self, event: &Value) {
+        self.workflows_event(event);
         if event["replayed"] == true {
             return;
         }

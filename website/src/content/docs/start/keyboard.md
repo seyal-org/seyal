@@ -23,6 +23,7 @@ These are the macOS defaults. Linux keys are in the [complete keyboard reference
 | Zoom the pane, or restore the split | Cmd+Z in 1.0.0. Cmd+Shift+Return (**Not in release 1.0.0**) |
 | Undo / redo a Seyal edit (**Not in release 1.0.0**) | Cmd+Z / Cmd+Shift+Z |
 | Move the pane: new tab, beside a pane, another tab or a new workspace (**Not in release 1.0.0**) | Cmd+I |
+| Run a workflow: the list of what you keep, and what to run (**Not in release 1.0.0**) | Shift+Cmd+R |
 | [Choose Layout…](/terminal/layout/#choose-a-layout-scheme) (**Not in release 1.0.0**) | Cmd+Shift+L |
 | Close the pane | Cmd+W |
 | Full screen | Ctrl+Cmd+F or F11 |

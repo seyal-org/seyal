@@ -604,6 +604,7 @@ impl App {
             Command::ToggleInbox => self.show_notifications(),
             Command::ChooseLayout => self.open_layout_picker(),
             Command::MovePane => self.open_move_picker_for_focus(),
+            Command::RunWorkflow => self.open_workflows(None),
             Command::ToggleConnections => self.cx_request(super::cx::View::Quick),
             Command::OpenConnections => self.cx_request(super::cx::View::Manage),
             Command::CompactSidebar => self.compact_sidebar(),
