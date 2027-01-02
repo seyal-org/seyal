@@ -224,39 +224,47 @@ PROMPT_COMMAND='printf "bash-prompt-hook=%s\n" "$?"'
         assert_eq!(first["result"]["exit"], 7, "{shell:?}: {first}");
         assert!(first["result"]["elapsed_ms"].as_u64().unwrap() >= 50);
         wait_text(&fx.rt, &sid, "bash-prompt-hook=7");
-        assert_eq!(
-            first["result"]["command_unavailable"],
-            "history_unavailable"
-        );
+        // Bash recorded this command, so its own text is there to copy.
+        assert!(first["result"]["command_unavailable"].is_null(), "{first}");
+        let copy_command = || {
+            ok(
+                &fx.rt,
+                "session.copy_command",
+                json!({"session": sid, "part": "command"}),
+            )["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(copy_command(), command);
 
         let mut previous = copied_id(&first);
-        for (command, expected) in [
-            (" printf 'history ignored\\n'", "history ignored"),
-            (
-                "printf '%s\\n' \\\n'multiline history'",
-                "multiline history",
-            ),
-        ] {
-            send(&fx.rt, &sid, command);
-            let unavailable = copy_next(&fx.rt, &sid, previous);
-            assert_eq!(unavailable["text"], expected);
-            assert!(unavailable["result"]["command_lines"].is_null());
-            assert_eq!(
-                unavailable["result"]["command_unavailable"],
-                "history_unavailable"
-            );
-            assert_eq!(
-                fx.rt
-                    .call(
-                        "session.copy_command",
-                        json!({"session": sid, "part": "command"})
-                    )
-                    .unwrap_err()
-                    .code,
-                "command_unavailable"
-            );
-            previous = copied_id(&unavailable);
-        }
+        // A line that a leading space kept out of the history has no command text.
+        send(&fx.rt, &sid, " printf 'history ignored\\n'");
+        let unavailable = copy_next(&fx.rt, &sid, previous);
+        assert_eq!(unavailable["text"], "history ignored");
+        assert!(unavailable["result"]["command_lines"].is_null());
+        assert_eq!(
+            unavailable["result"]["command_unavailable"],
+            "history_unavailable"
+        );
+        assert_eq!(
+            fx.rt
+                .call(
+                    "session.copy_command",
+                    json!({"session": sid, "part": "command"})
+                )
+                .unwrap_err()
+                .code,
+            "command_unavailable"
+        );
+        previous = copied_id(&unavailable);
+        // Bash joins a continued line in its history: the text that ran.
+        send(&fx.rt, &sid, "printf '%s\\n' \\\n'multiline history'");
+        let multi = copy_next(&fx.rt, &sid, previous);
+        assert_eq!(multi["text"], "multiline history");
+        assert!(multi["result"]["command_unavailable"].is_null(), "{multi}");
+        assert_eq!(copy_command(), "printf '%s\\n' 'multiline history'");
     }
     assert!(!tested.is_empty(), "no real Bash available");
 }
