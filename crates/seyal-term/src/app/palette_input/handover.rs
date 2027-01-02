@@ -3,6 +3,54 @@
 
 use super::*;
 
+/// The agent kinds a hand-over to another folder can start, or why it cannot: without an installed
+/// agent program there is nobody to pass the task to, and the person is told how to add one.
+pub(in crate::app) fn handoff_kinds(presets: &Value) -> Result<Vec<form::Choice>, &'static str> {
+    let choices: Vec<_> = presets
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|preset| {
+            let kind = preset["kind"].as_str()?;
+            let mut choice = form::Choice::new(kind, kind);
+            choice.disabled = preset["installed"] != true;
+            Some(choice)
+        })
+        .collect();
+    if choices.is_empty() {
+        return Err("No agent kinds are available.");
+    }
+    if choices.iter().all(|c| c.disabled) {
+        return Err(
+            "No agent program is installed. Install one so it is on your PATH, or name its \
+             folder in the setting agents.command_path, then try again.",
+        );
+    }
+    Ok(choices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_no_agent_installed_the_person_is_told_and_how_to_add_one() {
+        let none =
+            json!([{"kind": "claude", "installed": false}, {"kind": "codex", "installed": false}]);
+        let why = handoff_kinds(&none).unwrap_err();
+        assert!(why.contains("No agent program is installed"), "{why}");
+        assert!(
+            why.contains("PATH") && why.contains("agents.command_path"),
+            "{why}"
+        );
+        let some =
+            json!([{"kind": "claude", "installed": false}, {"kind": "codex", "installed": true}]);
+        let choices = handoff_kinds(&some).unwrap();
+        assert_eq!(choices.iter().filter(|c| !c.disabled).count(), 1);
+        assert!(handoff_kinds(&json!([])).is_err());
+    }
+}
+
 impl App {
     /// Turns the handoff form into a review card; no target-folder write occurs in this client.
     pub(in crate::app) fn review_handover(&mut self, form: &form::Form) {
@@ -165,21 +213,13 @@ impl App {
         }
         let reply = preview["reply"].as_str().unwrap_or("");
         let presets = self.call("agent.presets", json!({}));
-        let choices = presets
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|preset| {
-                let kind = preset["kind"].as_str()?;
-                let mut choice = form::Choice::new(kind, kind);
-                choice.disabled = preset["installed"] != true;
-                Some(choice)
-            })
-            .collect::<Vec<_>>();
-        if choices.is_empty() {
-            self.failed("Couldn’t pass the task on", "No agent kinds are available.");
-            return;
-        }
+        let choices = match handoff_kinds(&presets) {
+            Ok(choices) => choices,
+            Err(why) => {
+                self.failed("Couldn’t pass the task on", why);
+                return;
+            }
+        };
         let mut agent = form::Field::new("kind", "Agent kind", form::Control::Pick(choices));
         agent.help = Some("Uses the enabled agent profile for this kind.".into());
         let mut folder = form::Field::new("cwd", "Destination folder", form::Control::Folder);

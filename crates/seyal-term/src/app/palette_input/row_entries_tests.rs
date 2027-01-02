@@ -10,6 +10,18 @@ use crate::app::panels::SidebarMenuAction;
 use crate::app::ui_tests::app_with_real_tabs;
 use winit::keyboard::{Key, NamedKey};
 
+/// Actions whose submission would start a real program (an agent the person has installed, a
+/// browser) or connect to a real host. The table opens their forms and stops there: no test may
+/// ever start one.
+const STARTS_A_PROGRAM: &[&str] = &[
+    "agent.start",
+    "agent.start_preset",
+    "agent.handover",
+    "browser.open",
+    "host.connect",
+    "remote.open_session",
+];
+
 /// What is not sent here, and why.
 const NOT_SENT: &[(&str, &str)] = &[
     ("Copy Workspace ID", "writes the system clipboard"),
@@ -78,11 +90,20 @@ fn menu_of(app: &mut App, kind: &str, id: &str) -> row_actions::Menu {
 fn send(app: &mut App) {
     for _ in 0..8 {
         if let Some(card) = app.confirm.take() {
+            if STARTS_A_PROGRAM.contains(&card.action.as_str()) {
+                app.set_overlay(Overlay::None);
+                break;
+            }
             app.set_overlay(Overlay::None);
             app.launch_action(card.action.clone(), card.accepted_params());
             continue;
         }
         if let Some(mut form) = app.form.take() {
+            if STARTS_A_PROGRAM.contains(&form.action.as_str()) || form.kind == form::Kind::Handover
+            {
+                // Opened, and that is as far as a test may go with a program of the person's.
+                break;
+            }
             // What is asked is filled in; when everything is optional (a recovery choice), the
             // first one only, as a person chooses one thing.
             let all_optional = form.fields.iter().all(|f| f.optional);
@@ -161,6 +182,19 @@ fn refused(_app: &App) -> Option<String> {
 
 fn check(app: &mut App, what: &str) {
     send(app);
+    // Nothing was started besides the stand-in agents the fixture made itself (a `/bin/sh` each).
+    let listed = app.call("agent.list", json!({}));
+    let strangers: Vec<&str> = listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a["agent"].as_str())
+        .filter(|name| !["bot", "other"].contains(name))
+        .collect();
+    assert!(
+        strangers.is_empty(),
+        "{what}: a test started an agent: {strangers:?}"
+    );
     if let Some(why) = refused(app) {
         panic!("{what}: Core refused what the window sent: {why}");
     }
