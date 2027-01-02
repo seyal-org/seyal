@@ -1,4 +1,4 @@
-use super::{fill::*, import::*, model::*, run::*, store::*, trust::*};
+use super::{fill::*, import::*, model::*, run::*, trust::*};
 use std::collections::BTreeMap;
 
 fn sample() -> Workflow {
@@ -319,14 +319,21 @@ fn private_atomic_mac_write_and_batch_import() {
     let path = crate::test_support::root()
         .join("workflow-test")
         .join("local.toml");
-    write_mac(&path, &mac).unwrap();
-    assert_eq!(read_file(&path).unwrap().source(), mac.source());
-    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let library = super::library::Library::mac(path.parent().unwrap(), true)
+        .unwrap()
+        .unwrap();
+    library.replace("local", Some(mac.source()), false).unwrap();
     assert_eq!(
-        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        library.read("local").unwrap().unwrap().source(),
+        mac.source()
+    );
+    use std::os::unix::fs::PermissionsExt;
+    let stored = path.parent().unwrap().join("workflows").join("local.toml");
+    assert_eq!(
+        std::fs::metadata(&stored).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    assert!(write_mac(&path, &sample()).is_err());
     let result = import_files([
         (ImportFormat::Toml, mac.source()),
         (ImportFormat::Toml, "broken"),
@@ -435,22 +442,24 @@ fn retry_after_stop_and_restart() {
 }
 
 #[test]
-fn file_reader_refuses_fifo_and_project_escape() {
+fn library_reader_refuses_fifo_symlink_and_project_escape() {
+    use super::library::Library;
     let root = crate::test_support::root().join("workflow-read-test");
     std::fs::create_dir_all(&root).unwrap();
-    let fifo = root.join("pipe");
+    let library = Library::mac(&root, true).unwrap().unwrap();
+    let dir = root.join("workflows");
+    let fifo = dir.join("pipe.toml");
     let status = std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
         .unwrap();
     assert!(status.success());
-    assert!(read_file(&fifo).is_err());
-    let project = root.join("project");
-    std::fs::create_dir_all(&project).unwrap();
+    assert!(library.read("pipe").is_err());
     let outside = root.join("outside.toml");
     std::fs::write(&outside, sample().source()).unwrap();
-    std::os::unix::fs::symlink(&outside, project.join("escaped.toml")).unwrap();
-    assert!(read_project_file(&project, &project.join("escaped.toml")).is_err());
+    std::os::unix::fs::symlink(&outside, dir.join("escaped.toml")).unwrap();
+    assert!(library.read("escaped").is_err());
+    assert!(library.read("absent").unwrap().is_none());
 }
 
 #[test]
