@@ -9,15 +9,6 @@
 
 use super::*;
 
-/// A port nothing listens on now (the OS picks it; the fake ssh does not bind it).
-fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 fn forward_lines(host: &str, needle: &str) -> usize {
     log_lines(host)
         .iter()

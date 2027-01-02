@@ -16,6 +16,17 @@ use seyal_core::{client::Client, runtime::Runtime, server};
 
 const FAKE_SSH: &str = include_str!("remote_ext/fake_ssh.sh");
 
+/// A port nothing listens on, never the same one twice in a run. It comes from a range the system
+/// gives to no program that asks for just any port, so none can take it before the test uses it.
+fn free_port() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    (0..2_000)
+        .map(|_| 30_000 + NEXT.fetch_add(1, Ordering::Relaxed) % 2_000)
+        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .expect("a free port")
+}
+
 const FAKE_SEYALCTL: &str = r#"#!/bin/sh
 case "$1" in
   core.info) echo '{"protocol":1,"min_protocol":1,"version":"x","features":[]}';;
@@ -1582,12 +1593,7 @@ fn ctl_path_of(host: &str) -> PathBuf {
 fn a_reconnect_reopens_auto_start_forwards_after_a_silent_drop() {
     let (r, _d) = rt_in("reconn-auto");
     let h = add(&r, "as", "reconn.ok", json!({}));
-    // A port that is free now: a fixed one can be taken by any connection on the machine.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = free_port();
     ok(
         &r,
         "forward.rule_add",
